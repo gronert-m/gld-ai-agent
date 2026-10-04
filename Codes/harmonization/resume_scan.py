@@ -375,6 +375,21 @@ def _failed_card(survey: Path, variable: str, revision: str,
     return card_reason(issue, code)
 
 
+def _route_documents(survey: Path, payload: Any) -> bool:
+    """True when the document list of the LAB payload holds a document: a
+    file of Doc/Questionnaires, a file of Doc/Technical or a DDI codebook
+    (Added 2026-10-04, lstatus fix A2, F12). It is the rule of
+    questionnaire_extract.has_documents, which this module cannot import.
+    document_access makes no model call, so the plan page can still use
+    this module. A payload that does not load raises."""
+    import document_access  # noqa: PLC0415 - no model module
+
+    shared, _tasks = payload_builder.load_verified_payload_records(
+        payload, ("lstatus",))
+    manifest = document_access.document_set(survey, shared).manifest
+    return bool(manifest.get("documents") or manifest.get("files"))
+
+
 def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...]:
     """The agents of the retry question, in run order (Added 2026-10-03,
     retry question).
@@ -420,8 +435,21 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
             if reason is not None:
                 names.append(variable)
                 reasons.append(reason)
-        if names:
-            listed.append(FailedFind(agent.code, reasons[0], tuple(names)))
+        if not names:
+            continue
+        if agent.route is not None:
+            # CHANGED (2026-10-04, lstatus fix A2, F12): with no document at
+            # all, a new read cannot run (read_or_load gives None), so the
+            # question does not list LS. Before, each run asked it, and a
+            # yes sent no request. An error of the check asks nothing.
+            route = resumed.payloads[1] if len(resumed.payloads) > 1 else None
+            try:
+                if route is None or route.state != "current" \
+                        or not _route_documents(survey, route.payload):
+                    continue
+            except Exception:  # noqa: BLE001 - an unknown state asks nothing
+                continue
+        listed.append(FailedFind(agent.code, reasons[0], tuple(names)))
     return tuple(listed)
 
 

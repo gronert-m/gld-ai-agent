@@ -316,7 +316,11 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         # little to no value, please just remove". R10: the line about the
         # stored labels is gone.
         self.assertNotIn("No reviewed labels", shown)
-        self.assertIn("Labor-status proposal received", shown)
+        # CHANGED (2026-10-04, lstatus fix A3, F26): the assertion was
+        # 'Labor-status proposal received'. The lstatus lines name the variable as the
+        # lines of the other cards do. Owner, 2026-10-04: "yes" to "card
+        # fixes now".
+        self.assertIn("lstatus proposal received", shown)
         # CHANGED (2026-09-29, lstatus MVP): the review is the card. The
         # SOURCE block lists each questionnaire file the model received.
         # CHANGED (2026-10-02, card cuts): SOURCE has no questionnaire rows

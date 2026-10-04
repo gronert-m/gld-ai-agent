@@ -1324,9 +1324,13 @@ keys. An empty line ends the talk, and the key row of the card comes back.
 Each message allows 10 requests and stops after 3 requests with no
 progress; every request is paid and counted. The agent gets no
 **last-request notice**. The new attempt names the card attempt in
-`conversation_of`, and no retry.json is written. The lstatus card, the
-local-failure card, the "waits for" cards, a card whose **parent** has no
-approval and the cards that code rules decide keep the note of `s`. The
+`conversation_of`, and no retry.json is written. The local-failure card,
+the "waits for" cards, a card whose **parent** has no approval and the cards
+that code rules decide keep the note of `s`. Since 2026-10-04 (the lstatus
+fix) the lstatus card opens the talk too, with the LAB payload, the saved
+questionnaire extract and the labor-status rules, and a revised lstatus
+proposal gets no automatic revision. On the lstatus card that waits for a
+parent, `s` says why no agent runs. The
 code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
 just do A... then that convesatoin agent can also revise the proposal").
 Since 2026-10-02 the question is cyan, and the reply comes under the dim

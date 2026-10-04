@@ -116,6 +116,11 @@ _ROUTE_STATE_COUNTS = (
     "later_route_rows",
 )
 _AGE_GATE_STATUSES = frozenset({"applied", "pending_dependencies"})
+# CHANGED (2026-10-04, lstatus fix A3, F20): True in the diagnostics of a
+# result whose route counts leave out the rows that the labor-age rule set
+# to missing (proposal_executor.execute_lstatus). A result saved before has
+# no key, and its route table keeps the form of before.
+_AFTER_RULE = "route_counts_after_rule"
 
 _LABELS = {
     1: "Employed",
@@ -1223,9 +1228,13 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     }
     optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY}
     if not isinstance(diagnostics, Mapping) \
-            or set(diagnostics) - optional != expected_diagnostics:
+            or set(diagnostics) - optional - {_AFTER_RULE} != expected_diagnostics:
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics"
+        )
+    if _AFTER_RULE in diagnostics and diagnostics[_AFTER_RULE] is not True:
+        raise ProposalReviewError(
+            "result.json contains invalid aggregate execution diagnostics"
         )
     for name in (*_DIAGNOSTIC_COUNTS,
                  *(item for item in optional if item in diagnostics)):
@@ -1599,6 +1608,7 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     # display holds one. A 0 for a count that was not made would be false.
     if _summary_count(display.get(_ANSWERED_ANYWAY)):
         counts[_ANSWERED_ANYWAY] = display[_ANSWERED_ANYWAY]
+    after_rule = {_AFTER_RULE: True} if display.get(_AFTER_RULE) is True else {}
     routes: list[dict[str, Any]] = []
     seen_routes: set[int] = set()
     for item in display.get("route_counts") or []:
@@ -1638,6 +1648,7 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
             "rows_set_missing": rows_set_missing,
         },
         **counts,
+        **after_rule,
     }
 
 
@@ -1988,7 +1999,8 @@ MAP_ROW_LIMIT = 15
 # "outside the labor force (3)", has 27.
 _DATA_WIDTHS = (27, 30, 12)
 _CHAIN_WIDTHS = (45, 27)
-_WHAT = "Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)"
+# CHANGED (2026-10-04, lstatus fix A3, F26): _WHAT is gone. The lstatus WHAT
+# line comes from the contract (_what_line), as on every card.
 # CHANGED (2026-09-29, card keys): the key row of the card approved on
 # 2026-09-21. [s] asks one line for the note of the new attempt.
 _NOTE_PROMPT = "What should the agent change? "
@@ -2384,27 +2396,38 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
     return lines
 
 
-def _universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
-                    age_gate: Mapping[str, Any]) -> list[str]:
+# CHANGED (2026-10-04, lstatus fix A3, F25): the lstatus card has no UNIVERSE
+# block. Owner, 2026-10-04: "yes" to "remove the UNIVERSE block". Its three
+# facts move: the universe is the first fact line of NUMBERS, as on every
+# card (_universe_numbers); the recall period is the first fact line of LOGIC
+# (_recall_lines); and the labor-age rule is a fact line of NUMBERS under the
+# people asked (_labor_age_lines). Before, the card showed "UNIVERSE always"
+# above "universe everyone".
+LABOR_AGE_PENDING = ("labor-age rule pending, so approval applies to routing "
+                     "logic only")
+LABOR_AGE_WORDS = "missing when approved age < minlaborage or blank: {people}"
+
+
+def _recall_lines(proposal: Mapping[str, Any]) -> list[str]:
+    """The recall period of the lstatus scope as one fact, then a blank
+    line, or nothing when the scope has none. One fact a line (CARD-RULES
+    section 7, rule 11)."""
     scope = proposal.get("scope")
     scope = scope if isinstance(scope, Mapping) else {}
-    text = _condition_text(scope.get("applies_if"))
     period = _terminal_text(scope.get("reference_period")).strip()
-    # CHANGED (2026-10-02, one fact a line): the recall period has its own
-    # lines under the universe, in place of " · recall period: ..." at the
-    # end of the universe line. Owner, 2026-10-02: "Card universe line two
-    # lines yes".
-    lines = [text] + (_fold(f"recall period: {period}") if period else [])
-    if age_gate.get("status") == "applied":
-        lines.append(_flagged(
-            screen, "done",
-            f"labor-age rule applied: {_count(age_gate.get('rows_set_missing')):,} "
-            "rows set to missing"))
-    else:
-        lines.append(_flagged(
-            screen, "flag",
-            "labor-age rule pending, so approval applies to routing logic only"))
-    return lines
+    return [*_fact("recall period", period), ""] if period else []
+
+
+def _labor_age_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                     age_gate: Mapping[str, Any]) -> list[str]:
+    """The labor-age rule as one fact of NUMBERS. It names the approved age,
+    because the universe tests the column of the scope and the rule tests
+    the approved age and minlaborage (F24). A pending rule keeps its flag."""
+    if age_gate.get("status") != "applied":
+        return [_flagged(screen, "flag", LABOR_AGE_PENDING)]
+    count = _count(age_gate.get("rows_set_missing"))
+    return _fact("labor-age rule", LABOR_AGE_WORDS.format(
+        people=_people(count, proposal)))
 
 
 def _stata_codes(proposal: Mapping[str, Any]) -> tuple[dict, dict]:
@@ -3021,10 +3044,17 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                    if isinstance(routes, list) and routes
                    and not _count(diagnostics.get("unresolved_route_rows"))
                    and not gate_missing else "No status")
+    # CHANGED (2026-10-04, lstatus fix A3, F24 and F25): the universe fact
+    # names its input as the scope line of every card does ("column Age >=
+    # 15", "approved age >= 15"), and the labor-age rule follows the people
+    # asked. They were the UNIVERSE block.
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=_count(summary["unexpected_rows"]),
-        missing=missing, blank_label=blank_label)
+        missing=missing, blank_label=blank_label,
+        head=_labor_age_lines(screen, proposal,
+                              gate if isinstance(gate, Mapping) else {}),
+        universe=_scope_words(proposal))
     if summary["unexpected_rows"]:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected labor-status values: "
@@ -3038,8 +3068,90 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
     lines += check_flag_lines(screen, proposal, checker)
+    # CHANGED (2026-10-04, lstatus fix A3, F19): the coverage reviews of the
+    # checker give flags with their counts.
+    lines += _coverage_lines(screen, proposal, checker)
     lines += _comparison_lines(screen, proposal, checker)
     return lines + _route_lines(screen, proposal, diagnostics)
+
+
+def _scope_words(proposal: Mapping[str, Any]) -> str | None:
+    """The universe of the lstatus card in the words of the scope line
+    (_condition_text: "column Age >= 15"), or None for the scope always,
+    which keeps "everyone" (Added 2026-10-04, lstatus fix A3, F24)."""
+    if _everyone(proposal):
+        return None
+    scope = proposal.get("scope")
+    condition = scope.get("applies_if") if isinstance(scope, Mapping) else None
+    return _condition_text(condition)
+
+
+# CHANGED (2026-10-04, lstatus fix A3, F19): the flag words of the two
+# coverage reviews of lstatus (specialized_checks._lstatus_thresholds and
+# _labor). Before, the card showed no line for them.
+COVERAGE_WORDS = ("labor status for {classified:,} of {eligible:,} eligible "
+                  "{unit} ({percent:.1f}%, below {minimum:g}%)")
+NO_ELIGIBLE_WORDS = "no eligible person to classify"
+ROUTE_GAP_WORDS = "no route gives {missing}"
+NO_ROUTES_WORDS = ("no routes: the definition, the period and the codes of the "
+                   "source need review")
+
+
+def _coverage_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                    checker: Mapping[str, Any] | None) -> list[str]:
+    """The flags of the eligible coverage and of the route coverage, when
+    the checker gives them as a review. Counts and code names only."""
+    lines: list[str] = []
+    coverage = _review_metrics(checker, "eligible_coverage")
+    if coverage is not None and "unclassified_rows" in coverage:
+        eligible = _count(coverage.get("eligible_rows"))
+        scope = proposal.get("scope")
+        unit = ("people" if isinstance(scope, Mapping)
+                and scope.get("row_unit") == "person" else "rows")
+        percent = coverage.get("coverage_percent")
+        minimum = coverage.get("minimum_percent")
+        if not eligible:
+            lines.append(_flagged(screen, "flag", NO_ELIGIBLE_WORDS))
+        elif _finite(percent) and _finite(minimum):
+            lines += _flag_fold(screen, COVERAGE_WORDS.format(
+                classified=_count(coverage.get("classified_rows")),
+                eligible=eligible, unit=unit, percent=float(percent),
+                minimum=float(minimum)))
+    if _review_metrics(checker, "labor_route_coverage") is not None:
+        construction = proposal.get("construction")
+        routes = construction.get("routes") if isinstance(construction, Mapping) else None
+        if isinstance(routes, list) and routes:
+            given = {route.get("assign", {}).get("value") for route in routes
+                     if isinstance(route, Mapping)
+                     and isinstance(route.get("assign"), Mapping)}
+            missing = [f"{_LABELS[value].lower()} ({value})" for value in (1, 2)
+                       if value not in given]
+            if missing:
+                lines += _flag_fold(screen, ROUTE_GAP_WORDS.format(
+                    missing=" or ".join(missing)))
+        else:
+            lines += _flag_fold(screen, NO_ROUTES_WORDS)
+    return lines
+
+
+def _review_metrics(checker: Mapping[str, Any] | None,
+                    check: str) -> Mapping[str, Any] | None:
+    """The metrics of the first review finding of one check, or None."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report if isinstance(report, Mapping) else {}).get(
+            "findings") or []:
+        if isinstance(finding, Mapping) and finding.get("check") == check \
+                and finding.get("status") == "review":
+            metrics = finding.get("metrics")
+            return metrics if isinstance(metrics, Mapping) else {}
+    return None
+
+
+def _flag_fold(screen: plan_page.Screen, text: str) -> list[str]:
+    """One flag line, folded within the card; the folded lines start two
+    spaces in."""
+    pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+    return [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
 
 
 # CHANGED (2026-09-30, universe rule): the NUMBERS block of CARD-RULES
@@ -3101,7 +3213,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       between: Sequence[str] = (),
                       head: Sequence[str] = (),
                       before: tuple[Sequence[int], int, int] | None = None,
-                      universe: str | None = None
+                      universe: str | None = None,
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
@@ -3154,8 +3266,12 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     longest = max(len(label) for label, _ in rows)
     width = (_UNIVERSE_WIDTH if longest < _UNIVERSE_WIDTH
              else min(longest + 2, _UNIVERSE_WIDEST))
-    words = (universe if universe is not None
-             else _terminal_text(_universe_words(proposal)).strip()) or "unknown"
+    # CHANGED (2026-10-04, lstatus fix A3, F24): ``universe`` gives the
+    # words of the universe fact in place of _universe_words (the lstatus
+    # card names the input of its scope). The route card of every category
+    # variable passes its universe words in the same keyword (routes).
+    words = _terminal_text(_universe_words(proposal) if universe is None
+                           else universe).strip() or "unknown"
     # CHANGED (2026-10-02, one fact a line): the universe and the people
     # asked are two lines, "universe       everyone" and "people asked
     # 121,665", in place of "universe: everyone · 121,665 people asked".
@@ -3211,6 +3327,10 @@ def _condition_sources(condition: Any) -> set[str]:
     return found
 
 
+UNALIGNED_WORDS = ("no comparison with {names}: the proposal gives no code "
+                   "alignment")
+
+
 def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                       checker: Mapping[str, Any] | None) -> list[str]:
     """The result compared by code with the provided variables.
@@ -3231,6 +3351,13 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                     and isinstance(finding.get("metrics"), Mapping)
                     and "agree_rows" in finding["metrics"]), None)
     if finding is None:
+        # CHANGED (2026-10-04, lstatus fix A3, F22): a comparison that waits
+        # for a code alignment gives one flag that names the sources. Before,
+        # the card showed no line, and it read "Ready for your decision".
+        unaligned = _review_metrics(checker, "provided_comparison") or {}
+        names = [_terminal_text(name) for name in unaligned.get("sources") or []]
+        if names:
+            return _flag_fold(screen, UNALIGNED_WORDS.format(names=", ".join(names)))
         return []
     metrics = finding["metrics"]
     groups = metrics.get("disagreements_by_group")
@@ -3380,6 +3507,9 @@ def _outside_words(proposal: Mapping[str, Any]) -> str | None:
     return f"not ({_unwrapped(text)})"
 
 
+LABOR_AGE_ROW = "set to missing by the labor-age rule"
+
+
 def _route_table(proposal: Mapping[str, Any],
                  diagnostics: Mapping[str, Any], *,
                  describe: Callable[[Any, Any], str] | None = None) -> list[str]:
@@ -3413,6 +3543,15 @@ def _route_table(proposal: Mapping[str, Any],
         universe = len(rows)
         rows.append(("-", words, outside))
     rows.append(("-", "no route fits", _count(diagnostics.get("no_true_route_rows"))))
+    # CHANGED (2026-10-04, lstatus fix A3, F20): a result whose route counts
+    # leave out the rows of the labor-age rule (_AFTER_RULE) shows those rows
+    # in their own row, above zero. The rows then add up to the total.
+    gate = diagnostics.get("labor_age_gate")
+    cleared = (_count(gate.get("rows_set_missing"))
+               if diagnostics.get(_AFTER_RULE) is True and isinstance(gate, Mapping)
+               and gate.get("status") == "applied" else 0)
+    if cleared:
+        rows.append(("-", LABOR_AGE_ROW, cleared))
     undecided = _count(diagnostics.get("unresolved_route_rows"))
     if undecided:
         rows.append(("-", "could not be decided", undecided))
@@ -5783,8 +5922,10 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-02, card titles): the short title, for example
     # "Labour (LS) 2/3 · lstatus" in place of "labor status".
     card_box(screen, proposal.get("survey_id") or "survey", [variable])
-    what = _WHAT if variable == VARIABLE else _what_line(variable)
-    _block(screen, "WHAT", [what, "proposal: unresolved"])
+    # CHANGED (2026-10-04, lstatus fix A3, F26): the lstatus WHAT line comes
+    # from the contract too, as on every card. It was "Labor status (GLD: 1
+    # employed, 2 unemployed, 3 outside the labor force)".
+    _block(screen, "WHAT", [_what_line(variable), "proposal: unresolved"])
     if any(isinstance(source, Mapping) for source in proposal.get("sources") or []):
         _block(screen, "SOURCE", _source_lines(proposal, root))
     logic, codes_case = unresolved_logic(proposal, task)
@@ -5843,7 +5984,14 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
 
     CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
     after NUMBERS when its attempt has comparison rows. With no
-    comparison.json it does not change."""
+    comparison.json it does not change.
+
+    CHANGED (2026-10-04, lstatus fix A3): the lstatus card follows the card
+    rules of every card. WHAT comes from the contract (F26). The UNIVERSE
+    block is gone (F25, owner: "yes"): the recall period opens LOGIC, and
+    the labor-age rule is a fact of NUMBERS. A proposal that the card
+    conversation revised names the message of the person in NOTES ("set by
+    you in the conversation: ..."), as on every card (F4)."""
     root = _attempt_root(attempt_root)
     variable = _attempt_variable(root)
     if _unresolved_proposal(root):
@@ -5855,17 +6003,13 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     proposal, result, checker = _display_records(root)
     # CHANGED (2026-10-02, card titles): "Labour (LS) 2/3 · lstatus".
     card_box(screen, proposal.get("survey_id") or "survey", [variable])
-    diagnostics = result.get("diagnostics")
-    diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
-    age_gate = diagnostics.get("labor_age_gate")
-    age_gate = age_gate if isinstance(age_gate, Mapping) else {}
     construction = proposal.get("construction")
     construction = construction if isinstance(construction, Mapping) else {}
 
-    _block(screen, "WHAT", [_WHAT] + proposal_lines(proposal))
+    _block(screen, "WHAT", [_what_line(variable)] + proposal_lines(proposal))
     _block(screen, "SOURCE", _source_lines(proposal, root))
-    _block(screen, "UNIVERSE", _universe_lines(screen, proposal, age_gate))
-    _block(screen, "LOGIC", _logic_lines(screen, construction, proposal, root))
+    _block(screen, "LOGIC", _recall_lines(proposal)
+           + _logic_lines(screen, construction, proposal, root))
     mapped = _map_lines(screen, proposal, root)
     if mapped:
         _block(screen, "MAP", mapped)
@@ -5880,6 +6024,14 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
         # CHANGED (2026-09-29, check cleanup): the Stata template could not
         # write this proposal. The numbers come from the Python executor.
         notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
+    # CHANGED (2026-10-04, lstatus fix A1, F4): the message of the person
+    # that the conversation followed, cut to one line (_render_variable_review
+    # has the same line).
+    task = _task_record(root)
+    asked = (_terminal_text(task.get("human_review_feedback")).strip()
+             if task.get("agent") == CONVERSATION_AGENT else "")
+    if asked:
+        notes = [_cut(SET_BY_YOU + asked, LINE_LIMIT - CARD_LABEL - 4)] + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -5928,11 +6080,21 @@ def revision_context(attempt_root: Path | str) -> dict[str, Any] | None:
     return {
         "proposal": proposal,
         "result_summary": model_summary(result["summary"]),
-        "diagnostics": result["diagnostics"],
+        "diagnostics": model_diagnostics(result["diagnostics"]),
         "checker_status": checker["status"],
         "checker_findings": findings,
         "provided_comparison": comparison,
     }
+
+
+def model_diagnostics(diagnostics: Any) -> Any:
+    """The result diagnostics that a model gets: the saved diagnostics
+    without the format key _AFTER_RULE (Added 2026-10-04, lstatus fix A3).
+    The openings of a model session keep their bytes of before."""
+    if isinstance(diagnostics, Mapping):
+        return {key: value for key, value in diagnostics.items()
+                if key != _AFTER_RULE}
+    return diagnostics
 
 
 def model_summary(summary: Any) -> Any:
@@ -5996,8 +6158,8 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         "proposal": proposal,
         "result_summary": (model_summary(result.get("summary"))
                            if result is not None else None),
-        "diagnostics": (result.get("diagnostics") if result is not None
-                        else None),
+        "diagnostics": (model_diagnostics(result.get("diagnostics"))
+                        if result is not None else None),
         "checker_status": checker["status"] if checker is not None else None,
         "checker_findings": findings,
     }
@@ -6310,7 +6472,9 @@ def review_failed_attempt(
         answer = screen.ask(prompt)
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
-            if answer is not None and not answer.strip():
+            # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
+            # printable character is no note, as on the review card.
+            if answer is not None and not _terminal_text(answer).strip():
                 continue
             key = "s"
         else:
@@ -6378,6 +6542,11 @@ def review_attempt(
     the approval state do not change, and the card shows again with its
     COMPARE rows. Owner, 2026-10-03: "so i can ask it, can you compare our
     estimates with the official report or ILOSTAT?".
+
+    CHANGED (2026-10-04, lstatus fix A1): the run gives the lstatus card a
+    ``converse`` callback too, so it passes no ``compare`` now. The
+    parameter stays for a direct call. On a card that keeps the note, a
+    note with no printable character (an Escape and Enter) is no note.
     """
     root = _attempt_root(attempt_root)
     state = inspect_attempt(root)
@@ -6429,7 +6598,11 @@ def review_attempt(
             continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
-            if answer is not None and not answer.strip():
+            # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
+            # printable character (an Escape and Enter) is no note, as an
+            # empty line. Before, "\x1b" was saved as the note, and a paid
+            # session started.
+            if answer is not None and not _terminal_text(answer).strip():
                 continue
             folded = "s"
         else:
@@ -6456,23 +6629,25 @@ def review_attempt(
             acknowledged = status == "review"
             path = save_approval(root, review_acknowledged=acknowledged)
             approval_scope = _read_json(path).get("approval_scope")
-            if variable != VARIABLE:
-                screen.mark("done", f"{variable} approved", whole=True)
-            elif approval_scope == LSTATUS_ROUTING_PENDING_AGE:
+            # CHANGED (2026-10-04, lstatus fix A3, F26): "lstatus approved",
+            # as on every card. It was "Labor status approved".
+            if variable == VARIABLE \
+                    and approval_scope == LSTATUS_ROUTING_PENDING_AGE:
                 screen.mark(
                     "done",
                     "Labor-status routing approved; the labor-age rule remains pending",
                     whole=True,
                 )
             else:
-                screen.mark("done", "Labor status approved", whole=True)
+                screen.mark("done", f"{variable} approved", whole=True)
             return ReviewDecision(
                 "approve", path, approval_scope=approval_scope
             )
         if folded in {"k", "skip", "skip for now"}:
             path = save_skip(root)
-            screen.mark("flag", "Labor status skipped for now" if variable == VARIABLE
-                        else f"{variable} skipped for now", whole=True)
+            # CHANGED (2026-10-04, lstatus fix A3, F26): "lstatus skipped for
+            # now", as on every card. It was "Labor status skipped for now".
+            screen.mark("flag", f"{variable} skipped for now", whole=True)
             return ReviewDecision("skip", path)
         if folded == "s" and compare is not None and _asks_compare(answer):
             stamp = _compare_stamp(root)

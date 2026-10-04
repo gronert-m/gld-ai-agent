@@ -744,11 +744,17 @@ class ProposalReviewTests(unittest.TestCase):
         # CHANGED (2026-10-01, B4b item 15): the labels had CHECKER. The card
         # has no CHECKER block now. Owner, 2026-10-01: "Can we also remove
         # the checker in the output? we dont need that".
-        for block in ("WHAT", "SOURCE", "UNIVERSE", "LOGIC", "MAP",
+        # CHANGED (2026-10-04, lstatus fix A3, F25): UNIVERSE left the list
+        # of the blocks that the card shows, and it joined the blocks that
+        # it does not show. Its facts are in NUMBERS (the universe and the
+        # labor-age rule) and in LOGIC (the recall period). Owner,
+        # 2026-10-04: "yes" to "remove the UNIVERSE block".
+        for block in ("WHAT", "SOURCE", "LOGIC", "MAP",
                       "NUMBERS", "NOTES"):
             self.assertTrue(any(line.startswith(block) for line in lines),
                             block)
         self.assertFalse(any(line.startswith("CHECKER") for line in lines))
+        self.assertFalse(any(line.startswith("UNIVERSE") for line in lines))
         self.assertIn("proposal: partial", text)
         self.assertIn('Q1 "Did you work on your farm fo...', text)
         # CHANGED (2026-09-29, card keys): LOGIC has two tables of the same

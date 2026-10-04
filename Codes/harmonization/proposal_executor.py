@@ -862,6 +862,10 @@ def execute_lstatus(
     values: list[Any] = [None] * row_count
     routes = construction.get("routes", []) if construction else []
     route_counts = [0] * len(routes)
+    # CHANGED (2026-10-04, lstatus fix A3, F20): the route of each row, so
+    # the route counts can leave out the rows that the labor-age rule sets
+    # to missing.
+    route_of_row: list[Optional[int]] = [None] * row_count
     route_walk = checker_layer.RouteDiagnostics(
         routes, proposal_copy.get("questions", [])
     )
@@ -928,6 +932,7 @@ def execute_lstatus(
                 route_walk.routes[index]["assign"]["value"]
             )
             route_counts[index] += 1
+            route_of_row[row] = index
         elif outcome == "unknown":
             unresolved_route_rows += 1
         else:
@@ -941,9 +946,20 @@ def execute_lstatus(
     # template block (template_adapter.fixed_rules), and its inputs are the
     # approved dependencies or the approved columns of the run. Decision D1:
     # "lstatus is missing when age is below minlaborage or blank".
+    routed = values
     values, labor_age_rows_set_missing, pending = _apply_fixed_rules(
         "lstatus", values, {**dependency_values, **approved_values})
     labor_age_gate_status = "pending_dependencies" if pending else "applied"
+    # CHANGED (2026-10-04, lstatus fix A3, F20): the route counts are the
+    # people that each route gives after the labor-age rule, as NUMBERS
+    # counts them. A row that the rule set to missing leaves its route count;
+    # the card shows those rows in their own row. Before, the route table
+    # counted them in their route, so "Employed 2" in NUMBERS stood over
+    # "1 employed 4" in the route table.
+    for row, index in enumerate(route_of_row):
+        if index is not None and not _missing(routed[row]) \
+                and _missing(values[row]):
+            route_counts[index] -= 1
 
     revision = _result_revision(values)
     after["lstatus"] = values
@@ -968,6 +984,7 @@ def execute_lstatus(
         route_states=route_walk.counts,
         answered_anyway_rows=answered_anyway_rows,
     )
+    display["route_counts_after_rule"] = True
     return LstatusExecution(result=result, display=display)
 
 

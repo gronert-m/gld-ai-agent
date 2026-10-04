@@ -59,8 +59,9 @@ whose universe is everyone showed "not asked (outside the universe) 0" and
 For lstatus, employed, unemployed, outside the labor force and no status
 are all inside the universe. On GEO_2024_LFS:
 
-    NUMBERS    universe       Age >= 15
+    NUMBERS    universe       column Age >= 15
                people asked   58,978
+               labor-age rule missing when approved age < minlaborage or blank: 0 people
                Employed                      27,351   46.4%
                Unemployed                     4,190    7.1%
                Outside the labor force       26,005   44.1%
@@ -71,6 +72,24 @@ are all inside the universe. On GEO_2024_LFS:
 
 The four rows inside the universe add up to 58,978. The 11,838 people
 under 15 are outside the universe and outside the percentages.
+
+The lstatus card has no UNIVERSE block (2026-10-04, lstatus fix A3). Owner,
+2026-10-04: "yes" to "remove the UNIVERSE block". It repeated the universe
+of NUMBERS in other words ("UNIVERSE always" over "universe everyone"). Its
+facts moved:
+- The universe fact of the lstatus card names the input of the scope, as
+  the scope line of every card does: "column Age >= 15" tests the
+  assembled column, and "approved age >= 15" would test the approved age.
+  The LAB payload has no approved dependency, so the lstatus scope tests
+  the assembled column.
+- The labor-age rule is the line after the people asked. It tests the
+  approved age and minlaborage, and it gives the people that it set to
+  missing. A pending rule keeps its flag "labor-age rule pending, so
+  approval applies to routing logic only".
+- The recall period is the first fact line of LOGIC.
+- The route table counts each route after the labor-age rule. The people
+  that the rule set to missing have their own row, "set to missing by the
+  labor-age rule", above zero.
 
 ## 2. Weighted results after weight
 
@@ -287,6 +306,15 @@ pattern sends that variable to the SUR fill batch instead.
   category variable (rule 3), the classification lines and the chain from
   the data (rule 3), and the data minimum of minlaborage and ed_mod_age
   (rule 3).
+- Built on the branch lsfix (lstatus fix A, hash pending): the lstatus card
+  follows the rules of every card. WHAT comes from the contract, and the
+  decision lines say "lstatus approved" and "lstatus skipped for now". The
+  UNIVERSE block is gone (section 1). NUMBERS flags a low eligible
+  coverage ("labor status for 1 of 5 eligible people (20.0%, below 95%)")
+  and a missing route ("no route gives unemployed (2)"). The comparison
+  with the provided variables counts only the people inside the universe,
+  and a comparison with no code alignment gives a flag. NOTES names the
+  message of a conversation that revised the proposal.
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.
@@ -312,10 +340,11 @@ unless the rule names a card.
    - A review finding gives no line. The approved default: the review
      lines do not move to NOTES. The flags inside LOGIC and NUMBERS stay,
      because they come from the checker metrics.
-2. The block labels (WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS, NOTES)
-   are blue in the styled screen: the same color as the title box and the
-   verdict rule (ANSI 36, which the theme calls cyan). The plain screen
-   does not change. Owner, 2026-10-02: "Change the color -- i dont think we
+2. The block labels (WHAT, SOURCE, LOGIC, MAP, NUMBERS, NOTES, and
+   COMPARE when a card has comparison rows) are blue in the styled screen:
+   the same color as the title box and the verdict rule (ANSI 36, which
+   the theme calls cyan). The plain screen does not change. The lstatus
+   card had a UNIVERSE block until 2026-10-04 (section 1). Owner, 2026-10-02: "Change the color -- i dont think we
    used magenta for that i the harmonization consople? i think we used
    blue or something?", then "no i like the blue". (Build B4b made them
    magenta. Owner, 2026-10-01: "magenta!".)
@@ -356,7 +385,19 @@ unless the rule names a card.
    that convesatoin agent can also revise the proposal".
    - A model card is the variable card and the unresolved card of a model
      proposal, or of the reasons no_source, find_failed, fill_failed,
-     fill_stopped, cannot_run and result_changed.
+     fill_stopped, cannot_run and result_changed. The lstatus card is a
+     model card too, and so is its free copy with the labor-age rule
+     (labor_age_rule). CHANGED (2026-10-04, lstatus fix A1): before, the
+     lstatus card kept the note. Owner, 2026-10-04: "the spawn agent still
+     ask what should the agent change, you need to do a deep review of
+     lstatus somethings wrong there".
+   - The conversation of the lstatus card uses the LAB payload. Its
+     evidence holds every question of the saved questionnaire extract and
+     the printed labor universe, and its prompt adds the labor-status rules
+     (prompts/card-conversation-lstatus.md). It never reads the
+     questionnaire: with no saved extract, one dim line says so, and the
+     agent works from the card and the message. A revised lstatus proposal
+     gets no automatic revision.
    - [s] asks: "Ask the agent a question or ask for a change (an empty
      line ends the talk): ". The agent answers a question in text. When
      the person asks for a change, the agent sends a revised proposal
@@ -392,17 +433,22 @@ unless the rule names a card.
      2026-10-02: "can we not use control C to stop one message can we use
      escape?".
    - An empty line ends the conversation, and the key row of the same card
-     comes back. A message holds at most 4,000 characters.
+     comes back. A line with no printable character (an Escape and Enter)
+     ends it too (2026-10-04, lstatus fix A1); before, it went to the agent
+     as a paid message. A message holds at most 4,000 characters.
    - Each message allows 10 requests, and a message stops after 3 requests
      with no progress. Every request is paid, and the end line counts it.
      A failed request ends the conversation with one line ("The
      conversation stopped: ..."), and the card stays.
-   - [s] keeps the note ("What should the agent change? ") on the lstatus
-     card, the local-failure card, every "waits for" card, a card whose
-     parent has no approval, the keys_unclear card, and the cards that code
-     rules decide: `isic_version`, `isco_version`, and `industrycat10` and
-     `occup` when the detailed variable is approved. A card that code
-     built has no [s].
+   - [s] keeps the note ("What should the agent change? ") on the
+     local-failure card, every "waits for" card, a card whose parent has no
+     approval, the keys_unclear card, and the cards that code rules decide:
+     `isic_version`, `isco_version`, and `industrycat10` and `occup` when
+     the detailed variable is approved. A card that code built has no [s].
+     On the lstatus card that waits for a parent, [s] shows one line,
+     "lstatus waits for <names>. No agent runs until it has an approved
+     result.", and saves no note (2026-10-04, lstatus fix A1). A note with
+     no printable character, for example an Escape and Enter, is no note.
 9. The box "GLD HARMONIZATION · <survey>" shows once, before the first card
    of one harmonization command. A resumed run is a new command, so it
    shows the box again before its first card. The title box of each card
@@ -444,6 +490,7 @@ unless the rule names a card.
     line two lines yes". A fact line has its name in a column of 15, then
     its value, for example `universe       everyone` and `people asked
     121,665`. The universe and the people asked, the recall period of the
-    lstatus UNIVERSE block, the comparison with the provided variables
+    lstatus card (the first fact of LOGIC since 2026-10-04; it was in the
+    UNIVERSE block), the comparison with the provided variables
     (the names, agree, disagree and each group) and the statistics of a
     number (mean, median, min, max, SD) each take one line a fact.

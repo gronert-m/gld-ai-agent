@@ -429,10 +429,11 @@ The person then presses one of these keys and Enter at the `lstatus ▶` prompt:
 - `a` (or `approve`) saves an approval when the checker status is `pass` or `review`.
   Since build B4b, a `review` result is approved at once, with no `reviewed`
   prompt, and its findings stay in `checker.json`;
-- `s` (spawn agent, billable) asks "What should the agent change?", saves
-  that note and immediately starts a new, separate billable model session in a
-  new attempt, then continues the review loop (an empty note returns to the
-  keys);
+- `s` (spawn agent, billable) opens the card conversation (since
+  2026-10-04, the lstatus fix): the agent answers a question in text, and a
+  change gives a revised card with no automatic revision. Before, `s` asked
+  "What should the agent change?", saved that note and started a new,
+  separate billable model session in a new attempt;
 - `k` (or `skip`) records that this result was left unapproved for now; or
 - `c` (or `code`) prints the rendered Stata block, in color on a styled
   terminal, then shows the keys again.

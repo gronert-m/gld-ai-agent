@@ -677,7 +677,11 @@ class LstatusPilotEntryTests(unittest.TestCase):
             self.assertEqual(0, code)
             self.assertEqual([(survey.resolve(), payload, attempt)], calls)
             text = "\n".join(lines)
-            self.assertIn("Labor-status proposal received", text)
+            # CHANGED (2026-10-04, lstatus fix A3, F26): the assertion was
+            # 'Labor-status proposal received'. The lstatus lines name the variable as the
+            # lines of the other cards do. Owner, 2026-10-04: "yes" to "card
+            # fixes now".
+            self.assertIn("lstatus proposal received", text)
             self.assertIn(lstatus_pilot.FINISHED_MESSAGE, text)
 
     def test_unfinished_review_resumes_without_model_or_execution(self):

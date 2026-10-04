@@ -107,29 +107,49 @@ class TheOneFactTests(unittest.TestCase):
                     self.assertIn(count, text)
 
     def test_the_recall_period_has_its_own_line(self):
+        # CHANGED (2026-10-04, lstatus fix A3, F25): the lstatus card has no
+        # UNIVERSE block, so the test reads its three facts where they are
+        # now. The universe is the universe fact of NUMBERS
+        # (_scope_words: "column Age >= 15"), the recall period is the first
+        # fact of LOGIC (_recall_lines: "recall period  Employment: ...", it
+        # was "recall period: Employment: ..." in UNIVERSE), and the
+        # labor-age rule is a fact of NUMBERS (_labor_age_lines, it was the
+        # mark line "labor-age rule applied: 0 rows set to missing"). The
+        # checks of before stay: one fact a line, no " · ", the fold within
+        # the card, and no line with no recall period. Owner, 2026-10-04:
+        # "yes" to "remove the UNIVERSE block".
         screen = plan_page.Screen(say=lambda _line: None)
         proposal = {"scope": {
             "applies_if": {"input": {"source_id": "Age"}, "operator": "ge",
                            "value": 15},
+            "row_unit": "person",
             "reference_period": "Employment: the last 7 days. Job search: the "
                                 "last 4 weeks. Availability: the next two "
                                 "weeks after the interview week."}}
-        lines = review._universe_lines(screen, proposal, {"status": "applied",
-                                                          "rows_set_missing": 0})
-        self.assertEqual("column Age >= 15", lines[0])
-        self.assertTrue(lines[1].startswith("recall period: Employment:"))
-        self.assertTrue(lines[-1].endswith("labor-age rule applied: 0 rows set to missing"))
+        self.assertEqual("column Age >= 15", review._scope_words(proposal))
+        lines = review._recall_lines(proposal)
+        self.assertTrue(lines[0].startswith("recall period  Employment:"))
+        self.assertEqual("", lines[-1])
         self.assertFalse(any("·" in line or ", recall period" in line for line in lines))
         # The recall period folds within the card.
-        self.assertGreater(len(lines), 3)
+        self.assertGreater(len(lines), 2)
         self.assertTrue(all(len(line) <= review.LINE_LIMIT - review.CARD_LABEL - 4
-                            for line in lines[:-1]))
-        # The other direction: no recall period gives no recall line.
-        del proposal["scope"]["reference_period"]
-        lines = review._universe_lines(screen, proposal, {"status": "applied",
+                            for line in lines))
+        rule = review._labor_age_lines(screen, proposal, {"status": "applied",
                                                           "rows_set_missing": 0})
-        self.assertEqual("column Age >= 15", lines[0])
-        self.assertEqual(2, len(lines))
+        self.assertEqual(["labor-age rule missing when approved age < "
+                          "minlaborage or blank: 0 people"], rule)
+        # The other direction: no recall period gives no recall line, and a
+        # pending rule keeps its flag.
+        del proposal["scope"]["reference_period"]
+        self.assertEqual([], review._recall_lines(proposal))
+        pending = review._labor_age_lines(screen, proposal, {
+            "status": "pending_dependencies", "rows_set_missing": 0})
+        self.assertEqual(1, len(pending))
+        self.assertTrue(pending[0].endswith(review.LABOR_AGE_PENDING))
+        # The scope always keeps "everyone".
+        proposal["scope"]["applies_if"] = {"always": True}
+        self.assertIsNone(review._scope_words(proposal))
 
     def test_the_statistics_are_one_a_line(self):
         lines = review._stats_lines({"mean": 12.5, "median": 10, "min": 0,

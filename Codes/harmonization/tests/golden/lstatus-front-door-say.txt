@@ -21,23 +21,20 @@ master    persons.dta
 merged    industry_codes.dta, m:1 on industry_code
 
 Type yes to build the payload, start one billable lstatus session when needed for the current attempt, and show its routing result for TST_2024_LFS; any other response spawns an agent. 
-ok    Labor-status proposal received
+ok    lstatus proposal received
 flag  The proposal is partial (0 people have no labor status), so the agent revises it once
       (billable).
-ok    Revised labor-status proposal received
+ok    Revised lstatus proposal received
 
 GLD HARMONIZATION - TST_2024_LFS
 
 Labour (LS) 2/3 - lstatus
 
-WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
+WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
            proposal: partial
 ------------------------------------------------------------------
 SOURCE     source variable kind            question                            page
            q_work          raw answer      Q1 "Did you work for pay or prof... 1
-------------------------------------------------------------------
-UNIVERSE   always
-           flag labor-age rule pending, so approval applies to routing logic only
 ------------------------------------------------------------------
 LOGIC         questionnaire                                conclusion
            1  Q1 "Did you work for pay or profit last..."  employed (1)
@@ -69,6 +66,7 @@ MAP        Every stored label agrees with the questionnaire.
 ------------------------------------------------------------------
 NUMBERS    universe       everyone
            people asked   4
+           flag labor-age rule pending, so approval applies to routing logic only
            Employed                           2   50.0%
            Unemployed                         0    0.0%
            Outside the labor force            2   50.0%
@@ -78,6 +76,7 @@ NUMBERS    universe       everyone
            1      employed                      2
            2      outside the labor force       2
            -      no route fits                 0
+           flag no route gives unemployed (2)
            flag Partial result: 0 people have no labor status, because no route supports them
            A person must review a partial result. It is never approved automatically.
 ------------------------------------------------------------------
@@ -525,6 +524,7 @@ repair_variable_proposal
         "rows": 2
       }
     ],
+    "route_counts_after_rule": true,
     "scope_unknown_rows": 0,
     "structural_skip_rows": 0,
     "unmapped_rows": 0,

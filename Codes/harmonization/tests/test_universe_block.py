@@ -90,9 +90,15 @@ def geo_result(answered=0, undecided_routes=0) -> dict:
     rows = {1: 27351, 2: 4190, 3: 26005, None: 13270}
     labels = {1: "Employed", 2: "Unemployed", 3: "Outside the labor force",
               None: "Missing"}
+    # CHANGED (2026-10-04, lstatus fix A3, F25): the labor-age rule of the
+    # GEO counts is "applied" with 0 rows, as on the GEO card (its printed
+    # age and its minlaborage are both 15). It was "pending_dependencies".
+    # NUMBERS now shows the rule as a fact (the UNIVERSE block held it), so
+    # the GEO block of CARD-RULES section 1 has its line. Owner, 2026-10-04:
+    # "yes" to "remove the UNIVERSE block".
     diagnostics = {
         "route_counts": [], "labor_age_gate": {
-            "status": "pending_dependencies", "rows_set_missing": 0},
+            "status": "applied", "rows_set_missing": 0},
         "out_of_scope_rows": 11838, "scope_unknown_rows": 0,
         "unresolved_route_rows": undecided_routes,
         "no_true_route_rows": 1432 - undecided_routes, "unmapped_rows": 0,
@@ -156,21 +162,33 @@ def has_not_asked(lines) -> bool:
 
 class LstatusBlockTests(unittest.TestCase):
     def test_the_geo_block_is_the_card_rules_block_line_for_line(self):
+        # CHANGED (2026-10-04, lstatus fix A3, F24 and F25): the block has 10
+        # lines, and it had 9. The universe fact names its input ("column
+        # Age >= 15", it was "Age >= 15"), and the line of the labor-age rule
+        # follows the people asked. The answered-anyway line is line 10.
+        # The test still compares every line with CARD-RULES section 1.
+        # Owner, 2026-10-04: "yes" to "card fixes now" and to "remove the
+        # UNIVERSE block".
         screen = styled_screen()
         lines = review._number_lines(screen, geo_lstatus(), geo_result())
         expected = card_rules_block()
-        self.assertEqual(9, len(expected))
-        shown = [ESCAPE.sub("", line) for line in lines[:9]]
+        self.assertEqual(10, len(expected))
+        shown = [ESCAPE.sub("", line) for line in lines[:10]]
         self.assertEqual(expected, shown)
-        self.assertEqual(["universe       Age >= 15", "people asked   58,978"],
+        self.assertEqual(["universe       column Age >= 15", "people asked   58,978"],
                          shown[:2])
+        self.assertEqual("labor-age rule missing when approved age < minlaborage "
+                         "or blank: 0 people", shown[2])
         # The zero count has no flag mark.
-        self.assertNotIn(screen.marks["flag"], lines[8])
+        self.assertNotIn(screen.marks["flag"], lines[9])
 
     def test_answered_anyway_above_zero_is_flagged(self):
+        # CHANGED (2026-10-04, lstatus fix A3, F25): the line is line 10, and
+        # it was line 9, because the labor-age rule takes one line after the
+        # people asked. The assertions do not change.
         for screen in (styled_screen(), plain_screen()):
             lines = review._number_lines(screen, geo_lstatus(), geo_result(3))
-            line = ESCAPE.sub("", lines[8])
+            line = ESCAPE.sub("", lines[9])
             self.assertTrue(line.startswith(screen.marks["flag"]), line)
             self.assertTrue(line.endswith("of which answered anyway             3"),
                             line)

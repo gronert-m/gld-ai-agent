@@ -4,15 +4,12 @@
 
 11:23:45 Labour (LS) 2/3 - lstatus
 
-11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
+11:23:45 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
 11:23:45            proposal: partial
 ------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q1              raw answer      Q1 "Did you work on your farm fo... 1
 11:23:45            q2              raw answer      Q2 "Was production mainly for sa... 1
-------------------------------------------------------------------
-11:23:45 UNIVERSE   always
-11:23:45            flag labor-age rule pending, so approval applies to routing logic only
 ------------------------------------------------------------------
 11:23:45 LOGIC         questionnaire                                conclusion
 11:23:45            1  Q1 "Did you work on your farm for at..." =   employed (1)
@@ -39,6 +36,7 @@
 ------------------------------------------------------------------
 11:23:45 NUMBERS    universe       everyone
 11:23:45            people asked   5
+11:23:45            flag labor-age rule pending, so approval applies to routing logic only
 11:23:45            Employed                           2   40.0%
 11:23:45            Unemployed                         1   20.0%
 11:23:45            Outside the labor force            1   20.0%

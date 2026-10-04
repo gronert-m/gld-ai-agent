@@ -586,12 +586,20 @@ class ProvidedComparisonTests(unittest.TestCase):
         self.assertEqual(list(FLAGS), metrics['sources'])
         self.assertEqual({name: 'proposal' for name in FLAGS},
                          metrics['alignment_origin'])
-        self.assertEqual((10, 10, 0, 0), (metrics['compared_rows'], metrics['agree_rows'],
-                                          metrics['disagree_rows'], metrics['conflict_rows']))
+        # CHANGED (2026-10-04, lstatus fix A3, F21): the counts are (9, 9,
+        # 0, 0), and they were (10, 10, 0, 0). The comparison counts only the
+        # people inside the universe (CARD-RULES section 1, rule 1), and the
+        # young row (age 10) is outside the universe age >= 15. The crosstab
+        # cell "missing"/"missing" of 1 row was that row, so it is gone. The
+        # other direction (every row with no scope state) is in
+        # test_lstatus_fix.TheCardTests. Owner, 2026-10-04: "yes" to "card
+        # fixes now".
+        self.assertEqual((9, 9, 0, 0), (metrics['compared_rows'], metrics['agree_rows'],
+                                        metrics['disagree_rows'], metrics['conflict_rows']))
         self.assertEqual({'employed': 0, 'unemployed': 0, 'outside': 0, 'missing': 0},
                          metrics['disagreements_by_group'])
-        self.assertIn({'result': 'missing', 'provided': 'missing', 'rows': 1},
-                      metrics['crosstab'])
+        self.assertNotIn({'result': 'missing', 'provided': 'missing', 'rows': 1},
+                         metrics['crosstab'])
         self.assertEqual(10, metrics['maximum_disagreements_per_group'])
 
     def test_more_than_ten_disagreements_in_a_group_are_a_review(self):

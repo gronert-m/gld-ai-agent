@@ -101,6 +101,17 @@ agent answered that the card does not report it. The owner: "NO i am just
 asking, i want you to summarize the data". card-conversation.md now says
 that a question about the data is answered with the data tools, and the
 refusal of a document tool (NOT_ASKED) names the data tools too.
+
+CHANGED (2026-10-04, lstatus fix A1). Owner, 2026-10-04: "the spawn agent
+still ask what should the agent change, you need to do a deep review of
+lstatus somethings wrong there". [s] on the lstatus card opens this
+conversation too. Its payload is the LAB payload (section LAB), and its
+find is extract_find: every question of the saved questionnaire extract and
+the source columns of the card. The printed labor universe of the extract
+goes into the evidence. The prompt adds the labor-status rules
+(LSTATUS_TALK_PROMPT). A revised lstatus proposal becomes the current
+attempt as for any card, and no automatic revision follows it
+(lstatus_pilot._revision_context).
 """
 from __future__ import annotations
 
@@ -128,6 +139,17 @@ import section_session  # noqa: E402
 import session_limits  # noqa: E402
 
 TALK_PROMPT = HERE / "prompts" / "card-conversation.md"
+# CHANGED (2026-10-04, lstatus fix A1): the rules of a labor-status route
+# proposal, which the conversation of the lstatus card adds after the
+# conversation rules. section-fill.md and card-conversation.md hold none of
+# them.
+LSTATUS_TALK_PROMPT = HERE / "prompts" / "card-conversation-lstatus.md"
+LSTATUS = "lstatus"
+# The strategies of the lstatus executor (proposal_executor.
+# _SUPPORTED_STRATEGIES; a test keeps the two equal), in the order of the
+# fill list, then the routes.
+LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
+                      "recode_or_standardize", "multi_question_construction")
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
 MAX_MESSAGE_CHARS = 4000
@@ -354,9 +376,19 @@ class CardConversation(section_session.SectionFillSession):
             and section_session.benchmark_tools.asks_report(self.message))
 
     def _prompt_text(self) -> str:
-        """The fill rules, a blank line, then the conversation rules."""
-        return (super()._prompt_text().rstrip("\n") + "\n\n"
+        """The fill rules, a blank line, then the conversation rules.
+
+        CHANGED (2026-10-04, lstatus fix A1): the conversation of the
+        lstatus card also gets the labor-status rules
+        (LSTATUS_TALK_PROMPT) after a blank line: the two logics, the route
+        order, the substitutes, the code alignment, the blank reading and the
+        labor universe as the scope."""
+        text = (super()._prompt_text().rstrip("\n") + "\n\n"
                 + TALK_PROMPT.read_text(encoding="utf-8"))
+        if list(self.variables) == [LSTATUS]:
+            text = (text.rstrip("\n") + "\n\n"
+                    + LSTATUS_TALK_PROMPT.read_text(encoding="utf-8"))
+        return text
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """write_readme, when the conversation has a note tool."""
@@ -434,8 +466,23 @@ class CardConversation(section_session.SectionFillSession):
             super()._tell(**fields)
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
-        parts = [(key, "card_conversation_task" if key == "message_type" else value)
-                 for key, value in super()._opening_parts()]
+        """The fill opening with its own message type, then the card facts
+        and the message.
+
+        CHANGED (2026-10-04, lstatus fix A1): the runtime part of the
+        lstatus conversation lists the strategies that the lstatus executor
+        runs (LSTATUS_STRATEGIES), the routes included. The fill list has no
+        route strategy, so the prompt rule "use only the strategies in
+        runtime.executable_strategies" would refuse every route."""
+        parts = []
+        for key, value in super()._opening_parts():
+            if key == "message_type":
+                value = "card_conversation_task"
+            elif key == "runtime" and list(self.variables) == [LSTATUS] \
+                    and isinstance(value, Mapping):
+                value = {**value,
+                         "executable_strategies": list(LSTATUS_STRATEGIES)}
+            parts.append((key, value))
         return [*parts, ("card", self.card_facts), ("person_message", self.message)]
 
     @property
@@ -913,7 +960,10 @@ def talk(
             screen.end_prompt_line()
             return False
         message = answer.strip()
-        if not message:
+        # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
+        # printable character (an Escape and Enter) ends the talk as an
+        # empty line does. Before, it went to the agent as a paid message.
+        if not proposal_review._terminal_text(message).strip():
             return False
         if len(message) > MAX_MESSAGE_CHARS:
             screen.mark("flag", TOO_LONG, whole=True)
@@ -987,6 +1037,30 @@ def card_find(variable: str, proposal: Any,
         if isinstance(item, Mapping) and str(item.get("id")) in names))
     return {"questions": [],
             "shortlist": {variable: {"columns": columns, "question_ids": []}}}
+
+
+def extract_find(variable: str, proposal: Any, shared: Mapping[str, Any],
+                 extract: Mapping[str, Any]) -> dict[str, Any]:
+    """The find of the conversation of a card whose agent has no find
+    shortlist: the lstatus card (Added 2026-10-04, lstatus fix A1).
+
+    It is card_find with every question of the saved questionnaire extract,
+    in its order, and the layout variables of the extract. The evidence then
+    holds the questions that the lstatus session had, the profiles of the
+    source columns of the card, and the layout rows of those columns. The
+    printed labor universe goes to the conversation as ``labor_universe``.
+    Code builds it from saved files only; it never reads a document."""
+    found = card_find(variable, proposal, shared)
+    questions = [copy.deepcopy(dict(item))
+                 for item in extract.get("questions") or []
+                 if isinstance(item, Mapping)]
+    found["questions"] = questions
+    found["shortlist"][variable]["question_ids"] = list(dict.fromkeys(
+        str(item.get("id")) for item in questions if item.get("id")))
+    layout = extract.get("layout_variables")
+    if isinstance(layout, list) and layout:
+        found["layout_variables"] = copy.deepcopy(layout)
+    return found
 
 
 def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,

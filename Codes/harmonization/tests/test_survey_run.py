@@ -106,7 +106,11 @@ class WholeRunTests(rf.RunCase):
         for variable in ("age", "subnatid1", "urban", "minlaborage", "icls_v"):
             self.assertIn(f"{variable} approved", text)
         # The lstatus approval is complete: the run applied the labor-age rule.
-        self.assertIn("Labor status approved", text)
+        # CHANGED (2026-10-04, lstatus fix A3, F26): the assertion was
+        # 'Labor status approved'. The lstatus lines name the variable as the
+        # lines of the other cards do. Owner, 2026-10-04: "yes" to "card
+        # fixes now".
+        self.assertIn("lstatus approved", text)
 
     def test_a_rerun_makes_no_request_and_shows_no_card(self):
         # [k] on lstatus: a skipped card is not shown again, for every
@@ -709,19 +713,32 @@ class FailedLstatusSessionTests(rf.RunCase):
         self.assertEqual("fill_failed", self.lstatus_origin())
         self.assertIn("0 requests", text)
 
-    def test_s_on_the_fill_failed_card_runs_one_session_with_the_note(self):
-        # The other direction: the card does not block a retry. [s] runs one
-        # new lstatus session with the note, and its valid proposal gets the
-        # normal card.
+    def test_s_on_the_fill_failed_card_talks_and_a_change_gives_the_card(self):
+        # CHANGED (2026-10-04, lstatus fix A1): the test was
+        # test_s_on_the_fill_failed_card_runs_one_session_with_the_note. It
+        # asserted 2 lstatus sessions, the second with the note as
+        # human_review_feedback. [s] on the fill_failed card opens the card
+        # conversation now, as on every model card: the note is the message
+        # of the conversation, and its change becomes the current attempt
+        # with no second lstatus session. Owner, 2026-10-04: "the spawn agent
+        # still ask what should the agent change, you need to do a deep
+        # review of lstatus somethings wrong there". The other assertions
+        # stay: the card does not block a change, the revised proposal gets
+        # the normal card, and every LS card is approved.
         script = rf.RunScript()
-        good = script.lstatus
+        script.lstatus = failed_lstatus
 
-        def bad_then_good(opening):
-            if opening.get("human_review_feedback"):
-                return good(opening)
-            return failed_lstatus(opening)
+        def change(opening, first):
+            if opening["message_type"] != "card_conversation_task":
+                return []
+            task = json.loads(Path(LaborStatusAgentTests.lstatus_payload(self)
+                                   .task_paths["lstatus"]).read_text())
+            proposal = rf.lstatus_proposal({"shared_payload": first["shared_payload"],
+                                            "variable_task": task})
+            return [("submit_variable_proposal",
+                     {"variable": "lstatus", "proposal": proposal})]
 
-        script.lstatus = bad_then_good
+        script.talk_with = change
         # CHANGED (2026-10-01, B3 short fixes, F2): icls_v gets "a" only (it
         # got "a" and "reviewed"). Owner: "On the short-fix: yes do them".
         # Reason: F2 removes the only review line of the icls_v card of this
@@ -735,9 +752,13 @@ class FailedLstatusSessionTests(rf.RunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        sessions = self.lstatus_sessions(script)
-        self.assertEqual(2, len(sessions))
-        self.assertEqual(NOTE, sessions[1]["opening"]["human_review_feedback"])
+        self.assertEqual(1, len(self.lstatus_sessions(script)))
+        talks = [item for item in script.sessions
+                 if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(1, len(talks))
+        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertIn("Revised lstatus proposal received", text)
+        self.assertIn("set by you in the conversation: " + NOTE, text)
         self.assertIsNone(self.lstatus_origin())
         self.assertIn("LS: 3 approved, 0 skipped, 0 unresolved, 0 open", text)
 

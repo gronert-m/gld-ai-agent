@@ -17,6 +17,20 @@ response shape (measured on 2026-10-03). One scripted runner gives every
 reply, so no model call happens, and the module refuses a network socket.
 Payload construction, the finds, the fills, the executor, the checks, the
 cards, the conversation and the comparison stay real.
+
+CHANGED (2026-10-04, lstatus fix A1): [s] on the lstatus card opens the card
+conversation, as on the educat7 card. Owner, 2026-10-04: "the spawn agent
+still ask what should the agent change, you need to do a deep review of
+lstatus somethings wrong there". The lstatus request goes to the talk
+question in place of the note prompt, and the conversation of the lstatus
+card makes the comparison with its comparison tools (one request with the
+lookup and the row). Before, the note ran one comparison session
+(benchmark_compare). The asserts that changed: the talk question is asked 4
+times (2 a card) and the note prompt 0 times (they were 2 and 1); the
+lstatus decision line is "lstatus approved" (it was "Labor status
+approved"); and no comparison session runs. Every assert of the COMPARE
+block, the reply, the one attempt with no retry and the share of ours
+stays.
 """
 from __future__ import annotations
 
@@ -220,9 +234,26 @@ class TheReplayTests(rf.RunCase):
 
     def talk(self, opening, first):
         """The educat7 conversation: one request with the search, the lookup
-        and the row; a later message gets no call."""
+        and the row; a later message gets no call.
+
+        CHANGED (2026-10-04, lstatus fix A1): the lstatus conversation makes
+        its comparison in one request with the lookup and the row, and its
+        reply is LS_REPLY."""
         if opening["message_type"] != "card_conversation_task":
             return []
+        if first["tasks"]["variables"][0]["variable"] == "lstatus":
+            self.script.talk_reply = LS_REPLY
+            return [(bt.LOOKUP_TOOL, {"variable": "lstatus",
+                                      "indicator": "UNE_DEAP_SEX_AGE_RT_A",
+                                      "filters": compare_tests.UNE_FILTERS}),
+                    (bt.RECORD_TOOL, {"variable": "lstatus", "source": "ILOSTAT",
+                                      "indicator": "UNE_DEAP_SEX_AGE_RT_A",
+                                      "filters": compare_tests.UNE_FILTERS,
+                                      "ours": {"codes": [2], "among": [1, 2],
+                                               "age_min": 15},
+                                      "pairing": "ILOSTAT unemployment rate 15+ vs "
+                                                 "ours lstatus 2 among 1, 2"})]
+        self.script.talk_reply = EDU_REPLY
         return [(bt.SEARCH_ILOSTAT_TOOL, {"words": "working-age population education"}),
                 (bt.LOOKUP_TOOL, {"variable": "educat7", "indicator": EDU_SERIES,
                                   "filters": EDU_FILTERS}),
@@ -236,11 +267,15 @@ class TheReplayTests(rf.RunCase):
         lines: list[str] = []
         asked: list[str] = []
         said = {"talk": 0, "note": 0}
+        # CHANGED (2026-10-04, lstatus fix A1): the message of each card goes
+        # to its first talk question; the next talk question ends the talk.
+        messages = {"educat7": EDU_MESSAGE, "lstatus": LS_NOTE}
+        pending: list[str] = []
 
         def ask(prompt):
             if prompt == card_conversation.TALK_QUESTION:
                 said["talk"] += 1
-                answer = EDU_MESSAGE if said["talk"] == 1 else ""
+                answer = pending.pop() if pending else ""
             elif prompt == review._NOTE_PROMPT:
                 said["note"] += 1
                 answer = LS_NOTE
@@ -248,6 +283,7 @@ class TheReplayTests(rf.RunCase):
                 name = prompt.rstrip().rsplit(" ", 1)[0]
                 if name in ("educat7", "lstatus") and name not in asked:
                     answer = "s"
+                    pending[:] = [messages[name]]
                 elif name in b2.APPROVE and asked.count(name) < 2:
                     answer = "a"
                 else:
@@ -282,7 +318,10 @@ class TheReplayTests(rf.RunCase):
     def test_the_compare_blocks_of_the_educat7_and_the_lstatus_card(self):
         code, text, asked, said = self.run_all()
         self.assertEqual(0, code, text)
-        self.assertEqual((2, 1), (said["talk"], said["note"]))
+        self.assertEqual((4, 0), (said["talk"], said["note"]))
+        # The other direction: the one-message comparison session of the
+        # note is gone.
+        self.assertNotIn(benchmark_compare.COMPARE_TASK, self.script.kinds())
         # The educat7 card: first with no COMPARE block, then again with it.
         # The fill keeps its automatic educat7 comparison (one line here).
         first, again = self.cards(text, "educat7")
@@ -300,14 +339,14 @@ class TheReplayTests(rf.RunCase):
                       "7 among every code, aged 25+, both sexes", joined)
         self.assertIn(bt.OURS_LINE, block)
         self.assertIn("educat7 approved", text)
-        # The lstatus card: the note ran the comparison, no retry.
+        # The lstatus card: the conversation ran the comparison, no retry.
         first, again = self.cards(text, "lstatus")
         self.assertNotIn("COMPARE", first)
         block = again[again.index("COMPARE"):]
         self.assertRegex(block, r"ILOSTAT UNE_DEAP_SEX_AGE_RT_A +2024 +9\.5 +"
                                 r"[0-9.]+ +-?[0-9.]+")
         self.assertNotIn("before the survey", block)
-        self.assertIn("Labor status approved", text)
+        self.assertIn("lstatus approved", text)
         # The reply of each request gives the numbers.
         self.assertIn(LS_REPLY, text)
         self.assertIn(EDU_REPLY, text)

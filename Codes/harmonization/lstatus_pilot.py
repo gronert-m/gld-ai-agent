@@ -19,6 +19,16 @@ so it is gone, as the direct command of section_run.py is. The run starts
 only from the plan page of harmonize.py and its one yes. Spec R3: "Remove the
 direct command of lstatus_pilot.py (its main()), which can start a paid
 session with no plan page, as we did for section_run.py."
+
+CHANGED (2026-10-04, lstatus fix A1 and A2). Owner, 2026-10-04: "the spawn
+agent still ask what should the agent change, you need to do a deep review
+of lstatus somethings wrong there". In the run, [s] on the lstatus card
+opens the card conversation (section_run passes the review with its
+``converse``). A revised proposal ("revised") is the current attempt: run()
+shows its card and starts no session, and no automatic revision follows a
+change of the person (_revision_context). The session of the run gets the
+held or saved extract and never reads the questionnaire; with none it gets
+the questionnaire set and one flag line (NO_EXTRACT_MESSAGE).
 """
 from __future__ import annotations
 
@@ -85,6 +95,23 @@ READ_FAILED_LISTED_MESSAGE = (
     "The questionnaire extract failed. The labor-status agent reads the pages "
     "that it needs."
 )
+# CHANGED (2026-10-04, lstatus fix A2): the flag lines when no extract is
+# saved for the LAB payload and the run may not read the questionnaire (a
+# read runs only in the pre-pass of the agent, or after a yes to the retry
+# question). The session then gets the questionnaire set of document access.
+NO_EXTRACT_MESSAGE = (
+    "No questionnaire extract is saved, so the full questionnaire is attached."
+)
+NO_EXTRACT_LISTED_MESSAGE = (
+    "No questionnaire extract is saved. The labor-status agent reads the pages "
+    "that it needs."
+)
+# CHANGED (2026-10-04, lstatus fix A3, F26): the lstatus lines name the
+# variable as the other cards do ("minlaborage approved"). They were
+# "Labor-status proposal received" and "Revised labor-status proposal
+# received".
+RECEIVED_MESSAGE = "lstatus proposal received"
+REVISED_MESSAGE = "Revised lstatus proposal received"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -819,7 +846,13 @@ def _decision_outcome(
     screen: plan_page.Screen,
     decision: proposal_review.ReviewDecision,
 ) -> tuple[str | None, int | None]:
-    """Return retry feedback or the truthful terminal status for a review."""
+    """Return retry feedback or the truthful terminal status for a review.
+
+    CHANGED (2026-10-04, lstatus fix A1): "revised" (the card conversation
+    gave a revised proposal, which is now the current attempt) gives (None,
+    None) with no line. The loop of run() then shows the new card."""
+    if decision.decision == "revised":
+        return None, None
     if decision.decision == "retry":
         if not decision.instructions:
             raise LstatusPilotError(
@@ -849,7 +882,16 @@ def _run_outcome(
     """The outcome of a review inside the harmonization run, with no line.
 
     Added (2026-09-30, B1 run loop). An approval and a skip are decisions
-    (0), a pause gives 2, and [s] gives the feedback of the next attempt."""
+    (0), a pause gives 2, and [s] gives the feedback of the next attempt.
+
+    CHANGED (2026-10-04, lstatus fix A1): [s] on the lstatus card opens the
+    card conversation. "revised" gives (None, None): the revised proposal is
+    the current attempt, and run() shows its card with no new session.
+    Before, "revised" stopped the run with "The labor-status review returned
+    an unknown decision." Owner, 2026-10-04: "the spawn agent still ask what
+    should the agent change"."""
+    if decision.decision == "revised":
+        return None, None
     if decision.decision == "retry":
         if not decision.instructions:
             raise LstatusPilotError(
@@ -913,12 +955,24 @@ def _revision_context(attempt: Path, build: Callable) -> dict[str, Any] | None:
 
     An attempt that is itself a revision gets no revision. ``build`` returns
     None when the checker passed and the proposal is not partial.
+
+    CHANGED (2026-10-04, lstatus fix A1): an attempt that holds a change
+    that the person asked for gets no revision either: a revised proposal
+    of the card conversation (task.json ``conversation_of``) and a session
+    with a note (``human_review_feedback``). Before, a failed check or a
+    partial proposal of such an attempt started a second paid session with
+    no key press. The owner's decision of 2026-10-04 ("yes" to "stop the
+    automatic revision after your change"). The partial trigger itself does
+    not change: the owner set partial proposals aside on 2026-09-29.
     """
     if _revision_of(attempt) is not None:
         return None
     try:
         task = _read_json(attempt / "task.json", "attempt task")
         if task.get("revision_of") is not None:
+            return None
+        if task.get("conversation_of") is not None \
+                or task.get("human_review_feedback") is not None:
             return None
         return build(attempt)
     except (LstatusPilotError, proposal_review.ProposalReviewError, OSError):
@@ -1195,6 +1249,12 @@ def run(
                 )
             except questionnaire_extract.SavedExtractError:
                 raise
+            except questionnaire_extract.NoSavedExtract:
+                # CHANGED (2026-10-04, lstatus fix A2): in the run, the
+                # lstatus session never reads the questionnaire. With no
+                # saved extract it gets the questionnaire set, and one flag
+                # line says so.
+                screen.mark("flag", read_failed_line(failed=False), whole=True)
             except Exception as error:  # noqa: BLE001 - the full PDFs replace it
                 # CHANGED (2026-10-01, B4a item 2): a gateway error stops
                 # the run (decision D5). The approved default: "a gateway
@@ -1204,17 +1264,22 @@ def run(
                 screen.mark("flag", read_failed_line(), whole=True)
         return extract_state["value"]
 
-    def read_failed_line() -> str:
+    def read_failed_line(*, failed: bool = True) -> str:
         """READ_FAILED_MESSAGE when the set is attached, else the line of a
-        listed questionnaire PDF (document access)."""
+        listed questionnaire PDF (document access). CHANGED (2026-10-04,
+        lstatus fix A2): with ``failed`` False, the lines of a missing
+        extract (NO_EXTRACT_MESSAGE, NO_EXTRACT_LISTED_MESSAGE)."""
+        attached, listed_line = ((READ_FAILED_MESSAGE, READ_FAILED_LISTED_MESSAGE)
+                                 if failed else
+                                 (NO_EXTRACT_MESSAGE, NO_EXTRACT_LISTED_MESSAGE))
         try:
             shared, _task = _payload_records(payload)
             documents = document_access.document_set(survey, shared)
         except Exception:  # noqa: BLE001 - the line of before
-            return READ_FAILED_MESSAGE
+            return attached
         listed = [item for item in documents.listed_pdfs
                   if item in documents.questionnaire_ids]
-        return READ_FAILED_LISTED_MESSAGE if listed else READ_FAILED_MESSAGE
+        return listed_line if listed else attached
 
     def session_options(feedback: str | None) -> dict[str, Any]:
         options: dict[str, Any] = {}
@@ -1250,7 +1315,7 @@ def run(
             raise LstatusPilotError(
                 "The revised proposal does not match the current labor-status attempt."
             )
-        screen.mark("done", "Revised labor-status proposal received", whole=True)
+        screen.mark("done", REVISED_MESSAGE, whole=True)
         return revised
 
     def execute_review(root: Path, feedback: str | None):
@@ -1304,6 +1369,10 @@ def run(
             prior_context: tuple[Path, dict[str, Any]] | None = None
             if attempt is not None:
                 state = inspect_attempt(attempt)
+                # CHANGED (2026-10-04, lstatus fix A1): a "revised" decision
+                # (the card conversation gave a revised proposal) starts no
+                # session. The loop reads the current attempt again, so the
+                # free local stages and the new card follow.
                 if state.next_action == "complete":
                     if state.decision != "retry":
                         if in_run:
@@ -1316,6 +1385,8 @@ def run(
                     feedback, code = outcome(decision)
                     if code is not None:
                         return code
+                    if decision.decision == "revised":
+                        continue
                     attempt = None
                 elif state.next_action == "review":
                     if in_run and state.decision == "skip":
@@ -1324,6 +1395,8 @@ def run(
                     feedback, code = outcome(decision)
                     if code is not None:
                         return code
+                    if decision.decision == "revised":
+                        continue
                     attempt = None
                 elif state.next_action == "failure_review":
                     if in_run and state.decision == "skip":
@@ -1332,12 +1405,16 @@ def run(
                     feedback, code = outcome(decision)
                     if code is not None:
                         return code
+                    if decision.decision == "revised":
+                        continue
                     attempt = None
                 elif state.next_action in {"acceptance", "execution", "result", "checker"}:
                     decision = execute_review(attempt, feedback)
                     feedback, code = outcome(decision)
                     if code is not None:
                         return code
+                    if decision.decision == "revised":
+                        continue
                     attempt = None
                 elif state.next_action == "proposal":
                     feedback = load_review_feedback(
@@ -1372,7 +1449,7 @@ def run(
                 raise LstatusPilotError(
                     "The saved proposal does not match the current labor-status attempt."
                 )
-            screen.mark("done", "Labor-status proposal received", whole=True)
+            screen.mark("done", RECEIVED_MESSAGE, whole=True)
             if prior_context is not None:
                 decision = _execute_then_review(
                     survey, payload, attempt,
@@ -1387,6 +1464,9 @@ def run(
             feedback, code = outcome(decision)
             if code is not None:
                 return code
+            # CHANGED (2026-10-04, lstatus fix A1): the next pass of the loop
+            # reads the current attempt, which is the revised attempt after
+            # "revised"; no session starts for it.
             attempt = None
     except KeyboardInterrupt:
         live.close()

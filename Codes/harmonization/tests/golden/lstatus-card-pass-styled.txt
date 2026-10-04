@@ -8,15 +8,12 @@
 [36m║  Labour (LS) 2/3 · lstatus                                       ║[0m
 [36m╚══════════════════════════════════════════════════════════════════╝[0m
 
-  [36mWHAT       [0mLabor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
+  [36mWHAT       [0mLabor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
   [36m           [0mproposal: partial
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mSOURCE     [0msource variable kind            question                            page
   [36m           [0mq1              raw answer      Q1 "Did you work on your farm fo... 1
   [36m           [0mq2              raw answer      Q2 "Was production mainly for sa... 1
-  [2m──────────────────────────────────────────────────────────────────[0m
-  [36mUNIVERSE   [0malways
-  [36m           [0m[33m⚑[0m labor-age rule pending, so approval applies to routing logic only
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mLOGIC      [0m   questionnaire                                conclusion
   [36m           [0m1  Q1 "Did you work on your farm for at..." =   employed (1)
@@ -43,6 +40,7 @@
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mNUMBERS    [0muniverse       everyone
   [36m           [0mpeople asked   5
+  [36m           [0m[33m⚑[0m labor-age rule pending, so approval applies to routing logic only
   [36m           [0mEmployed                           2   40.0%
   [36m           [0mUnemployed                         1   20.0%
   [36m           [0mOutside the labor force            1   20.0%

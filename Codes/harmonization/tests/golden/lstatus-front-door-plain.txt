@@ -26,7 +26,7 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 11:23:45 labor status, reading the questionnaire, checking the questionnaire extract, 0:00
 11:23:45 labor status, model, waiting for the model, 0:00, 125 tokens
 11:23:45 labor status, model, checking the proposal, 0:00, 125 tokens
-11:23:45 ok    Labor-status proposal received
+11:23:45 ok    lstatus proposal received
 11:23:45 labor status, checking, reading the assembled dataset, 0:00, 250 tokens
 11:23:45 labor status, checking, applying routes to 4 rows, 0:00, 250 tokens
 11:23:45 labor status, checking, running checks, 0:00, 250 tokens
@@ -34,7 +34,7 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 11:23:45       (billable).
 11:23:45 labor status, revising, waiting for the model, 0:00, 250 tokens
 11:23:45 labor status, revising, checking the proposal, 0:00, 250 tokens
-11:23:45 ok    Revised labor-status proposal received
+11:23:45 ok    Revised lstatus proposal received
 11:23:45 labor status, checking, reading the assembled dataset, 0:00, 375 tokens
 11:23:45 labor status, checking, applying routes to 4 rows, 0:00, 375 tokens
 11:23:45 labor status, checking, running checks, 0:00, 375 tokens
@@ -44,14 +44,11 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 
 11:23:45 Labour (LS) 2/3 - lstatus
 
-11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
+11:23:45 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
 11:23:45            proposal: partial
 ------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q_work          raw answer      Q1 "Did you work for pay or prof... 1
-------------------------------------------------------------------
-11:23:45 UNIVERSE   always
-11:23:45            flag labor-age rule pending, so approval applies to routing logic only
 ------------------------------------------------------------------
 11:23:45 LOGIC         questionnaire                                conclusion
 11:23:45            1  Q1 "Did you work for pay or profit last..."  employed (1)
@@ -83,6 +80,7 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 ------------------------------------------------------------------
 11:23:45 NUMBERS    universe       everyone
 11:23:45            people asked   4
+11:23:45            flag labor-age rule pending, so approval applies to routing logic only
 11:23:45            Employed                           2   50.0%
 11:23:45            Unemployed                         0    0.0%
 11:23:45            Outside the labor force            2   50.0%
@@ -92,6 +90,7 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 11:23:45            1      employed                      2
 11:23:45            2      outside the labor force       2
 11:23:45            -      no route fits                 0
+11:23:45            flag no route gives unemployed (2)
 11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
 11:23:45            A person must review a partial result. It is never approved automatically.
 ------------------------------------------------------------------

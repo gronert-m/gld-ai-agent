@@ -2161,7 +2161,7 @@ def _status_group(value):
                 'missing')
 
 
-def provided_status_comparison(values, provided, maps, origins=None):
+def provided_status_comparison(values, provided, maps, origins=None, rows=None):
     """Compare the result with the aligned provided status, row by row.
 
     ``provided`` holds the values of each provided source after its missing
@@ -2172,13 +2172,22 @@ def provided_status_comparison(values, provided, maps, origins=None):
     by the lstatus result: employed, unemployed, outside and missing. A
     result outside 1, 2 and 3 counts as missing. The return value holds
     counts, source names and group names only, never a data value.
+
+    CHANGED (2026-10-04, lstatus fix A3, F21): ``rows`` holds the rows to
+    compare, the people inside the universe (None: every row, as before).
+    CARD-RULES section 1, rule 1: every count on a card counts only the
+    people inside the universe. Before, a person outside the universe with
+    a blank result and a blank provided status counted as an agreement, and
+    one with a provided status counted as a disagreement.
     """
     sources = list(provided)
     groups = [name for _, name in _PROVIDED_GROUPS] + ['missing']
     disagreements = dict.fromkeys(groups, 0)
     cells = Counter()
     agree = conflicts = 0
-    for row, value in enumerate(values):
+    compared = range(len(values)) if rows is None else list(rows)
+    for row in compared:
+        value = values[row]
         targets = []
         for source in sources:
             raw = provided[source][row]
@@ -2207,9 +2216,9 @@ def provided_status_comparison(values, provided, maps, origins=None):
     return {
         'sources': sources,
         'alignment_origin': dict(origins or {}),
-        'compared_rows': len(values),
+        'compared_rows': len(compared),
         'agree_rows': agree,
-        'disagree_rows': len(values) - agree,
+        'disagree_rows': len(compared) - agree,
         'disagreements_by_group': disagreements,
         'conflict_rows': conflicts,
         'crosstab': crosstab,
@@ -2236,9 +2245,13 @@ def _compare_lstatus(run, provided):
         return
     columns = {source: [run.source_value(source, row) for row in range(run.n)]
                for source in present}
+    # CHANGED (2026-10-04, lstatus fix A3, F21): only the people inside the
+    # universe (the scope state True) are compared.
+    inside = (None if run.scope_states is None else
+              [row for row, state in enumerate(run.scope_states) if state is True])
     metrics = provided_status_comparison(
         run.values, columns, {source: maps[source] for source in present},
-        {source: origins[source] for source in present})
+        {source: origins[source] for source in present}, rows=inside)
     over = any(count > PROVIDED_GROUP_MAX_DISAGREEMENTS
                for count in metrics['disagreements_by_group'].values())
     # CHANGED (2026-10-02, lighter checks): over the limit is a review with

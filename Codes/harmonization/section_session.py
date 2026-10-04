@@ -3634,6 +3634,26 @@ class VariableAgentSession:
             or self.observed_requests >= self.REQUEST_LIMIT
         )
 
+    def stop_words(self) -> str:
+        """The requests of a session with no accepted proposal and the rule
+        that stopped it, with no data value, for example "3 requests (it
+        stopped after 3 requests with no progress)" (Added 2026-10-04,
+        lstatus fix A2, F13)."""
+        count = self.observed_requests
+        requests = f"{count:,} request{'' if count == 1 else 's'}"
+        if self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS:
+            rule = (f"it stopped after {MAX_CONSECUTIVE_NO_PROGRESS} requests "
+                    "with no progress")
+        elif count >= self.REQUEST_LIMIT:
+            rule = f"it used its {self.REQUEST_LIMIT}-request limit"
+        elif not self.submission_attempted:
+            rule = "it sent no submission"
+        elif self.no_valid_path_remaining:
+            rule = "its submission and repairs did not pass the check"
+        else:
+            rule = "it ended its turn with no valid proposal"
+        return f"{requests} ({rule})"
+
     def _observe_request(self, record: Mapping[str, Any]) -> None:
         """Persist one audit row and update the consecutive-stall breaker."""
         self.observed_requests += 1
@@ -3970,9 +3990,12 @@ class VariableAgentSession:
                 )
             reason = (f" The last local check said: {self.last_check_message}"
                       if self.last_check_message else "")
+            # CHANGED (2026-10-04, lstatus fix A2, F13): the text names the
+            # requests and the stop rule (stop_words). Before, a failed
+            # lstatus session named neither, and its card gave no reason.
             raise SectionSessionError(
-                f"The {self.variable} agent ended without a valid proposal; "
-                "nothing was saved." + reason
+                f"The {self.variable} agent ended without a valid proposal "
+                f"after {self.stop_words()}; nothing was saved." + reason
             )
         return SessionResult(
             proposal_path=self.proposal_path,

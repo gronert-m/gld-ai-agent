@@ -21,6 +21,12 @@ after 3 requests with no progress. Each request gets one value-free row in
 the request log. The reply is shown as the reply of the [s] conversation.
 No respondent value goes to the model or to the screen: the tools return
 percentages of 30 or more people, years and published values.
+
+CHANGED (2026-10-04, lstatus fix A1): the run no longer starts this session.
+[s] on the lstatus card opens the card conversation, which compares with the
+comparison tools on the words of every card (card_conversation.asks_compare).
+The module stays for a direct call; the clean-up of the pilot code is item A4
+of the lstatus review.
 """
 from __future__ import annotations
 

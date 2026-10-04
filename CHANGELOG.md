@@ -17,6 +17,62 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the lstatus card talks with its agent, and its read obeys the rules (hash: pending)
+
+What changed: the lstatus card works like every other card now. The review
+of lstatus found that its card still ran the pilot loop of 2026-09-29.
+
+1. **[s] on the lstatus card opens the conversation.** Before, [s] asked
+   "What should the agent change?", and each note bought a new paid session
+   that saw neither the card nor the earlier proposal. Now the agent sees
+   the card, the saved questionnaire extract and the printed universe of
+   the labor module. A question gets an answer in text, and the card stays
+   as it was. A change gives a revised card, and NOTES says "set by you in
+   the conversation: <your message>". Escape stops one message. This holds
+   for the normal card, the card of a failed session and the copy with the
+   labor-age rule. On the lstatus card that waits for minlaborage, [s] says
+   why no agent can run yet.
+2. **No automatic revision after your change.** A revised proposal from the
+   conversation never starts the second paid session. The revision of a
+   first proposal that is partial or fails a check does not change.
+3. **No questionnaire read after a card.** The questionnaire read of the
+   labor-status agent runs only before the first card of the agent, or
+   after you say yes to the question "run these finds again". [s] and the
+   lstatus session never read. With no saved extract, one line says so, and
+   the agent works from the card or from the questionnaire files.
+4. **Doc/Technical counts.** A survey with no file in Doc/Questionnaires
+   but a codebook in Doc/Technical (or a DDI codebook) now gets its
+   questionnaire read. A survey with no document at all gets a true reason,
+   and the start question no longer offers a read that cannot run.
+5. **A failed lstatus session says why.** One line names its requests and
+   the rule that stopped it, for example "after 3 requests (it stopped
+   after 3 requests with no progress)".
+6. **The card.** WHAT comes from the GLD contract. The UNIVERSE block is
+   gone: the universe is the first line of NUMBERS ("column Age >= 15"),
+   the labor-age rule is the line after "people asked", and the recall
+   period opens LOGIC. NUMBERS flags a low share of eligible people with a
+   labor status and a missing unemployment route. The route table counts
+   each route after the labor-age rule, and the people that the rule sets
+   to missing have their own row. The comparison with the NSO status counts
+   only the people inside the universe, and a comparison with no code
+   alignment gets a flag. The lines say "lstatus approved" and "lstatus
+   skipped for now".
+
+What you will see: the same talk question as on the other cards, a card
+with no UNIVERSE block, and no "Agent revision requested" on the lstatus
+card. Nothing costs a new paid rebuild: no contract and no payload format
+changed, so the saved payloads and the saved approvals stay valid.
+
+Why: the owner, 2026-10-04: "Can you fix lstatus? its still based on the old
+system i think... then the spawn agent still ask what should the agent
+change, you need to do a deep review of lstatus somethings wrong there".
+Asked about "option A now, stop the automatic revision after your change,
+remove the UNIVERSE block, and card fixes now", he answered "yes". The
+partial lines of the card did not change: partial proposals stay set aside
+since 2026-09-29.
+
+---
+
 ## 2026-10-04: routes for every category variable, and the minimum ages (hash: pending)
 
 What changed: any **category variable** can now be built from two or more

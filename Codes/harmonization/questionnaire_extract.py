@@ -131,6 +131,20 @@ class SavedExtractError(SectionSessionError):
     """A saved extract exists for this payload revision, but it is not valid."""
 
 
+class NoSavedExtract(SectionSessionError):
+    """No extract is saved for this payload revision, and the caller may not
+    read the questionnaire now (Added 2026-10-04, lstatus fix A2). The
+    lstatus session of the run raises it in place of a paid read."""
+
+
+# CHANGED (2026-10-04, lstatus fix A2, F12): the reason of an LS find when
+# the survey has no document at all. It was "The questionnaire extract has
+# no question, so the labor-status find cannot be built", also when no read
+# ran.
+NO_DOCUMENT = ("The survey has no questionnaire, Doc/Technical file or DDI "
+               "codebook, so the labor-status find cannot be built")
+
+
 def _original_text() -> dict[str, Any]:
     return {"type": ["string", "null"], "description": (
         "The text as printed when it is not in English. Null when the "
@@ -1619,11 +1633,37 @@ DDI_LOG_FAILED = ("The DDI codebook could not be written to the questionnaire "
 
 
 def _payload_records(payload: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The shared payload and the lstatus task of the LAB payload.
+
+    CHANGED (2026-10-04, lstatus fix A2, F33): a payload build opens its
+    files through the manifest check (payload_builder.
+    load_verified_payload_records), as every find does. A changed file then
+    stops the read before a request. Before, the read opened the files
+    directly, so a changed file still went into a paid read. An object that
+    is not a payload build (the unit fixtures of the read) is read as
+    before."""
+    import payload_builder  # noqa: PLC0415
+
+    if isinstance(payload, payload_builder.PayloadBuild):
+        try:
+            shared, tasks = payload_builder.load_verified_payload_records(
+                payload, (VARIABLE,))
+        except payload_builder.PayloadBuildError as error:
+            raise SectionSessionError(str(error)) from None
+        return dict(shared), dict(tasks[VARIABLE])
     shared = section_session._load_json(Path(payload.shared_path))
     task = section_session._load_json(Path(payload.task_paths[VARIABLE]))
     if not isinstance(shared, dict) or not isinstance(task, dict):
         raise SectionSessionError("A persisted payload artifact is malformed")
     return shared, task
+
+
+def has_documents(survey: Path | str, shared: Mapping[str, Any]) -> bool:
+    """True when the document list of the survey holds a document: a file
+    of Doc/Questionnaires, a file of Doc/Technical or a DDI codebook (Added
+    2026-10-04, lstatus fix A2, F12)."""
+    manifest = document_access.document_set(survey, shared).manifest
+    return bool(manifest.get("documents") or manifest.get("files"))
 
 
 def saved_extract(
@@ -1686,12 +1726,18 @@ def read_or_load(
     and the log entries. The saved record holds ``reads``, and the accepted
     items go into the questionnaire log. ``say`` prints the one line of a
     log write that fails (stdout by default).
+
+    CHANGED (2026-10-04, lstatus fix A2, F12): None means that the document
+    list (document_access.document_set) holds no document. The files of
+    Doc/Technical and the DDI codebooks count, as for every find. Before,
+    only the Doc/Questionnaires manifest of the payload counted, so a survey
+    with a codebook in Doc/Technical and no file in Doc/Questionnaires got
+    no read and a false reason. The payload files open through the manifest
+    check (_payload_records).
     """
     survey = Path(survey).resolve()
     shared, task = _payload_records(payload)
-    holder = shared.get("questionnaires")
-    if not isinstance(holder, Mapping) or not (holder.get("documents")
-                                               or holder.get("files")):
+    if not has_documents(survey, shared):
         return None
     saved = saved_extract(survey, payload, shared, task)
     if saved is not None:
@@ -1931,6 +1977,11 @@ def find_from_extract(
         if isinstance(extract, Mapping) else []
     ids = list(dict.fromkeys(str(item.get("id")) for item in questions
                              if item.get("id")))
+    if not ids and extract is None \
+            and not has_documents(survey, shared):
+        # CHANGED (2026-10-04, lstatus fix A2, F12): no read ran because the
+        # survey has no document, and the reason says so.
+        raise SectionSessionError(NO_DOCUMENT)
     if not ids:
         raise SectionSessionError(
             "The questionnaire extract has no question, so the labor-status "

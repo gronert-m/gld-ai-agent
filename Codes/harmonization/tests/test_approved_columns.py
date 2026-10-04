@@ -329,7 +329,15 @@ class TheSkippedParentTests(JobRunCase):
         # [a] approves a review result at once. Owner, 2026-10-01: "Can we
         # also remove the checker in the output? we dont need that". The
         # spec: "The "Type reviewed" prompt goes away."
-        ask, lines, held = self.answers("a", "s", NOTE, "k", "k")
+        # CHANGED (2026-10-04, lstatus fix A1, F8): [s] on the lstatus card
+        # that waits asks no note now. It shows one line that says why no
+        # agent runs, and the key row of the same card comes back, so the
+        # answers lose NOTE and the card shows once (it showed twice, after
+        # the note wrote the same card again). Owner, 2026-10-04: "the spawn
+        # agent still ask what should the agent change, you need to do a deep
+        # review of lstatus somethings wrong there". The rule of C6 stays: no
+        # model call, and the same card.
+        ask, lines, held = self.answers("a", "s", "k", "k")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         text = "\n".join(lines)
@@ -338,7 +346,10 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual(["questionnaire_read_task", "section_fill_task"],
                          script.kinds())
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
-        self.assertEqual(2, boxes(lines).count("lstatus"))
+        self.assertEqual(1, boxes(lines).count("lstatus"))
+        self.assertIn(section_run.WAITS_NO_AGENT.format(
+            variable="lstatus", names="age", them="it has"), text)
+        self.assertNotIn(proposal_review._NOTE_PROMPT, text)
         self.assertIn("waits for age", text)
         task = self.record("lstatus", "task.json")
         self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))

@@ -246,6 +246,31 @@ lines 220 to 231 and 383 to 394), and in the tool names of sessions 2 and
 lines 319 and 320, and 482 and 483). lstatus-session.txt did not change:
 its session has no column loader. No other golden changed.
 
+CHANGED (2026-10-04, lstatus fix A3): eight files were made again once
+from build_texts(), after the card fixes. Owner, 2026-10-04: "yes" to
+"card fixes now" and to "remove the UNIVERSE block". The changed lines:
+- WHAT. In lstatus-card-pass, -card-review and -card-fail (plain and
+  styled), lstatus-front-door-plain and lstatus-front-door-say, the line
+  "Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor
+  force)" becomes the line of the contract, "Labor status (7-day ref
+  period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)" (F26).
+- UNIVERSE. The block rule, "UNIVERSE   always" and the flag line of the
+  pending labor-age rule are gone from the same eight files (F25). The
+  flag line of the pending rule comes back as the line after "people
+  asked" in NUMBERS. The universe of these fixtures is everyone, so the
+  universe fact does not change.
+- The front-door run (plain and say). "Labor-status proposal received"
+  and "Revised labor-status proposal received" become "lstatus proposal
+  received" and "Revised lstatus proposal received" (F26). NUMBERS gets
+  the flag "no route gives unemployed (2)" under the route table, because
+  the checker gives labor_route_coverage as a review (F19). The saved
+  result.json of lstatus-front-door-say holds one more line,
+  "route_counts_after_rule": true (F20). The openings of the sessions do
+  not change, because the model gets the diagnostics without that key.
+A diff of the old and the new files holds only these lines. The partial
+lines ("Partial result: ...") did not change, because the owner set
+partial proposals aside on 2026-09-29. No other golden changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

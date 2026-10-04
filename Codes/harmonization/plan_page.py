@@ -973,8 +973,12 @@ class PlanPage:
               "the proposal is partial.", 4)
         if agent:
             self.row(4, "fill minlaborage and icls_v", s.c("y", "billable"))
+            # CHANGED (2026-10-04, lstatus fix A1, F9): the page of LS says
+            # what [s] does, as the page of another agent says it. [s] on the
+            # lstatus card opens the conversation now too.
             s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} "
-                  "requests.", 4)
+                  "requests. [s] on a card opens a conversation with the agent.",
+                  4)
             self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
             self.row(6, "show one card per variable", s.c("dim", "free"))
             s.dim("The labor-age rule runs after age and minlaborage are approved.")

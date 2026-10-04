@@ -71,7 +71,10 @@ CHANGED (2026-10-03, compare): when the run asked the benchmark questions,
 comparison session (benchmark_compare.compare_card) in place of the retry.
 Owner, 2026-10-03: "so i can ask it, can you compare our estimates with the
 official report or ILOSTAT?". The card keeps its attempt, and it shows again
-with its COMPARE rows. Another note is the retry of before.
+with its COMPARE rows. Another note is the retry of before. (CHANGED
+2026-10-04, lstatus fix A1: the lstatus card opens the card conversation,
+which compares as on every card. The note and this session are gone from the
+run.)
 
 CHANGED (2026-10-03, retry question): the start check asks whether to run
 a failed find again when its agent has find_failed cards with no decision
@@ -81,6 +84,24 @@ at the start?": "yes". After a yes, the pre-pass of the agent puts those
 cards into the fill batch, as the refill from a saved find does, so the
 find runs (paid; for LS, the questionnaire read) and the fill gives the
 cards. With no yes, nothing changes and no request starts.
+
+CHANGED (2026-10-04, lstatus fix A1 and A2). Owner, 2026-10-04: "Can you fix
+lstatus? its still based on the old system i think... then the spawn agent
+still ask what should the agent change". The review of lstatus
+(scratchpad/lsreview/REPORT.md, option A) found that the lstatus card kept
+the pilot loop of 2026-09-29.
+
+1. [s] on every lstatus card (the model card, the fill_failed and
+   result_changed cards, and the free copy card labor_age_rule) opens the
+   card conversation with the LAB payload. It replaces the note and the
+   one-message comparison of the lstatus card. A question gets an answer,
+   and a change gives a revised card with no automatic revision. [s] on
+   the lstatus card that waits for a parent says why no agent runs.
+2. The questionnaire read of LS runs only in the pre-pass of the agent (for
+   the find of the batch, or for an lstatus session of this pass), or after
+   a yes to the retry question. The lstatus session and [s] never read. A
+   read that failed earlier, with its find_failed cards, waits for the retry
+   question. A failed lstatus session shows its reason and its requests.
 """
 from __future__ import annotations
 
@@ -100,7 +121,6 @@ for _folder in (HERE, HERE.parent / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import approved_columns  # noqa: E402
-import benchmark_compare  # noqa: E402
 import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
 import child_screen  # noqa: E402
@@ -179,8 +199,21 @@ _DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
 # the unresolved cards of the reasons no_source, find_failed, fill_failed,
 # fill_stopped, cannot_run and result_changed. Owner, 2026-10-01: "lets just
 # do A... then that convesatoin agent can also revise the proposal".
+# CHANGED (2026-10-04, lstatus fix A1): and the free copy card of lstatus
+# (labor_age_rule), whose proposal is a model proposal that runs again with
+# the labor-age rule.
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
-              "cannot_run", "result_changed")
+              "cannot_run", "result_changed", "labor_age_rule")
+# CHANGED (2026-10-04, lstatus fix A1, F8): the line of [s] on the lstatus
+# card that waits for a parent. No agent runs and no note is saved. Before,
+# [s] asked for a note, said "Agent revision requested", and wrote the same
+# card again.
+WAITS_NO_AGENT = ("{variable} waits for {names}. No agent runs until "
+                  "{them} an approved result.")
+# CHANGED (2026-10-04, lstatus fix A2, F13): the flag line of a failed lstatus
+# session. A dim line under it gives the reason.
+SESSION_FAILED = ("The {variable} session gave no valid proposal. Its card is "
+                  "unresolved.")
 _FAILED_FILL = "The fill gave no valid proposal for this variable."
 # CHANGED (2026-10-01, B4a item 2): the stop line of a gateway error. Owner
 # (the investigation fixes 1 and 2, approved with "yes approve"): "The stop
@@ -1588,24 +1621,138 @@ def run_agent(
         elif not failed:
             screen.mark("done", f"Revised {names[0]} proposal received", whole=True)
 
-    def read_for_route(_survey: Path, _payload: Any, **options: Any) -> Any:
-        return route_read(status=options.get("status"),
-                          before_read=options.get("before_read"))
+    def saved_extract_of() -> Mapping[str, Any] | None:
+        """The questionnaire extract of the route payload with no model
+        request (Added 2026-10-04, lstatus fix A2): the held extract, else
+        the saved extract, else None. A saved extract that does not validate
+        stops the run (SavedExtractError), as in saved_find_of. A held None
+        means that the survey has no document (read_or_load)."""
+        if "extract" in held:
+            return held["extract"]
+        shared, task = questionnaire_extract._payload_records(
+            held["route_payload"])
+        extract = questionnaire_extract.saved_extract(
+            survey, held["route_payload"], shared, task)
+        if extract is not None:
+            held["extract"] = extract
+            held.pop("read_error", None)
+        return extract
+
+    def extract_for_route(_survey: Path, _payload: Any, **_options: Any) -> Any:
+        """The extract of the lstatus session (CHANGED 2026-10-04, lstatus
+        fix A2). It never reads the questionnaire: the read runs only in the
+        pre-pass of the agent, or after a yes to the retry question (the
+        hotfix rule of [s], owner, 2026-10-03: "when i spawned an agent, it
+        just started readin g the questionnaire files and started doing the
+        find again? Thats wrong"). A read that failed in this process raises
+        its error again, so the session gets the questionnaire set and the
+        line of a failed read. With no saved extract it raises
+        NoSavedExtract, or gives None when the survey has no document.
+        Before, the session read the questionnaire whenever no extract was
+        held, also after [s] and after Enter at the retry question (F10)."""
+        extract = saved_extract_of()
+        if extract is not None or "extract" in held:
+            return extract
+        if "read_error" in held:
+            raise held["read_error"]
+        shared, _task = questionnaire_extract._payload_records(
+            held["route_payload"])
+        if not questionnaire_extract.has_documents(survey, shared):
+            return None
+        raise questionnaire_extract.NoSavedExtract(
+            "No questionnaire extract is saved for the lstatus payload.")
+
+    def route_needs_session(attempt: Path | None, state_record: Any) -> bool:
+        """True when the route step of this pass starts a model session for
+        lstatus (Added 2026-10-04, lstatus fix A2): no current attempt, an
+        interrupted session, or a retry decision of an earlier build. A
+        failed session gives its card from code, and a decided or shown
+        card starts none."""
+        if attempt is None or state_record is None:
+            return True
+        if decided(state_record) is not None:
+            return False
+        if state_record.next_action == "proposal":
+            return not _failed_receipt(_failure_record(attempt))
+        return (state_record.next_action == "complete"
+                and state_record.decision == "retry")
+
+    def read_failed_before() -> bool:
+        """True when a card of the agent says that its find (for LS, the
+        read) failed (Added 2026-10-04, lstatus fix A2). That read runs
+        again only after a yes to the retry question."""
+        return any(_origin(state_of(name)[0]) == "find_failed" for name in own)
+
+    def route_pre_read() -> None:
+        """The questionnaire read of the route variable in the pre-pass,
+        when its session runs in this pass and no extract is held or saved
+        (Added 2026-10-04, lstatus fix A2). It is the read that the session
+        started before, at the same cost, but before the first card. It does
+        not run when a card of the agent says that the read failed, unless
+        the person said yes to the retry question. A failed read gives one
+        flag line with its reason, and the session then gets the
+        questionnaire set."""
+        if "extract" in held or saved_extract_of() is not None \
+                or "read_error" in held:
+            return
+        if read_failed_before() and section not in state.retry:
+            return
+        live.label = section
+        ask_exports()
+        try:
+            route_read(status=tell, before_read=lambda: live.step(
+                "reading the questionnaire", child_screen.WAITING))
+        except questionnaire_extract.SavedExtractError:
+            raise
+        except Exception as error:  # noqa: BLE001 - the session goes on
+            if section_session.gateway_fault(error) is not None:
+                raise
+            state.paid_step = None
+            live.close()
+            screen.mark("flag", f"The {section} questionnaire read gave no "
+                        "valid result.", whole=True)
+            screen.dim("Reason: "
+                       f"{questionnaire_extract.failure_reason(error)}.", 4)
+
+    def route_find(card: Path) -> tuple[Mapping[str, Any] | None,
+                                        Mapping[str, Any] | None]:
+        """The find and the labor universe of the conversation of the route
+        card, from the saved extract only (Added 2026-10-04, lstatus fix
+        A1). With no extract: (None, None) and the dim line NO_SAVED_FIND."""
+        extract = saved_extract_of()
+        if extract is None:
+            screen.dim(NO_SAVED_FIND.format(agent=section))
+            return None, None
+        shared, _task = questionnaire_extract._payload_records(
+            held["route_payload"])
+        found = card_conversation.extract_find(
+            route, proposal_of(model_attempt_of(card)), shared, extract)
+        return found, extract.get("labor_universe")
 
     def conversation_for(variable: str, attempt: Path
                          ) -> Callable[[Path], bool] | None:
         """The [s] callback of a card: the card conversation, or None when
         [s] keeps the note (B4b item 13, decision B4b-D8).
 
-        [s] keeps the note on the lstatus card, on a card whose origin is
-        not in _TALK_FROM (every "waits for" card and every card from code),
-        on a card whose variable has a parent with no approval (CHECKER K2:
-        the parents of the model proposal, operation inputs included), on
-        isic_version and isco_version, and on industrycat10 and occup when
-        the detailed variable is approved, because code rules decide those
-        cards. The broad fallback card (no approved detailed code) opens a
-        conversation."""
-        if variable == route or variable in schema_catalog.CODE_DERIVED:
+        [s] keeps the note on a card whose origin is not in _TALK_FROM
+        (every "waits for" card and every card from code), on a card whose
+        variable has a parent with no approval (CHECKER K2: the parents of
+        the model proposal, operation inputs included), on isic_version and
+        isco_version, and on industrycat10 and occup when the detailed
+        variable is approved, because code rules decide those cards. The
+        broad fallback card (no approved detailed code) opens a
+        conversation.
+
+        CHANGED (2026-10-04, lstatus fix A1): the lstatus card opens the
+        conversation too. Before, [s] on it asked "What should the agent
+        change?", and each note bought a new paid session that saw neither
+        the card nor the earlier proposal. Owner, 2026-10-04: "the spawn
+        agent still ask what should the agent change, you need to do a deep
+        review of lstatus somethings wrong there". The conversation gets the
+        LAB payload, its section and its column loader (payload_of,
+        section_of, loader_of), and the find of the saved extract
+        (route_find). It never reads."""
+        if variable in schema_catalog.CODE_DERIVED:
             return None
         if _origin(attempt) not in _TALK_FROM:
             return None
@@ -1627,14 +1774,19 @@ def run_agent(
             # ticks (the old [s] left "checking the find result" running
             # over the question).
             live.close()
-            found = saved_find_of()
-            if found is None:
-                screen.dim(NO_SAVED_FIND.format(agent=section))
             options: dict[str, Any] = {}
-            if route is not None:
-                universe = (held.get("extract") or {}).get("labor_universe")
-                if universe is not None:
-                    options["labor_universe"] = universe
+            if variable == route:
+                # CHANGED (2026-10-04, lstatus fix A1): the lstatus card
+                # takes its find from the saved extract (route_find).
+                found, universe = route_find(card)
+            else:
+                found = saved_find_of()
+                if found is None:
+                    screen.dim(NO_SAVED_FIND.format(agent=section))
+                universe = ((held.get("extract") or {}).get("labor_universe")
+                            if route is not None else None)
+            if universe is not None:
+                options["labor_universe"] = universe
 
             def before_turn() -> None:
                 live.label = f"{section} {variable}"
@@ -1648,17 +1800,21 @@ def run_agent(
                 survey, screen, pause=live.close, resume=before_turn)
             if readme is not None:
                 options["readme"] = readme
+            # CHANGED (2026-10-04, lstatus fix A1): the paid step of the
+            # route step stays after the talk, so a gateway stop of a later
+            # lstatus session still names it.
+            earlier = state.paid_step
             try:
-                return talk(survey, payload, variable=variable, card_attempt=card,
-                            section=section, find=found,
-                            column_loader=held["columns"],
+                return talk(survey, payload_of(variable), variable=variable,
+                            card_attempt=card, section=section_of(variable),
+                            find=found, column_loader=loader_of(variable),
                             runner_factory=runner_factory, screen=screen,
                             status=tell, before_turn=before_turn,
                             after_turn=live.close, **options)
             finally:
                 # B4a's gateway stop reads the paid step. A failed turn does
                 # not stop the run, so no paid step stays open.
-                state.paid_step = None
+                state.paid_step = earlier
 
         return converse
 
@@ -2028,27 +2184,36 @@ def run_agent(
         return code_cards.automatic_step(survey, child, found,
                                          inputs=automatic_inputs(), screen=screen)
 
-    def compare_route(card: Path, note: str) -> bool:
-        """[s] on the lstatus card with a note that asks to compare: one
-        comparison session in place of the retry (benchmark_compare).
+    # CHANGED (2026-10-04, lstatus fix A1): compare_route is gone. [s] on the
+    # lstatus card opens the card conversation, which offers the comparison
+    # tools on the words of every card (card_conversation.asks_compare). The
+    # note of the lstatus card and its one-message comparison session
+    # (benchmark_compare.compare_card) knew only "compare" and "benchmark"
+    # (F6).
 
-        Added (2026-10-03, compare). Owner, 2026-10-03: "so i can ask it,
-        can you compare our estimates with the official report or
-        ILOSTAT?". The card keeps the note (decision B4b-D8); the session
-        saves no proposal and no decision."""
-        live.label = f"{section} {route}"
-        live.step("comparing", child_screen.WAITING)
-        earlier = state.paid_step
-        state.paid_step = (section, "comparison")
-        try:
-            return benchmark_compare.compare_card(
-                survey, held["route_payload"], card, note,
-                section=payload_builder.POINTER_SECTION,
-                column_loader=held["route_columns"], runner_factory=runner_factory,
-                screen=screen, status=tell, after_turn=live.close)
-        finally:
-            state.paid_step = earlier
+    def route_review(root: Path, *, screen: plan_page.Screen, **options: Any):
+        """The review of an lstatus card in the route step, with the card
+        conversation as its [s] (Added 2026-10-04, lstatus fix A1). The
+        guards of conversation_for decide, as on every card."""
+        converse = conversation_for(route, Path(root))
+        if converse is not None:
+            options["converse"] = converse
+        return review_attempt(root, screen=screen, **options)
+
+    def waits_converse(names: Sequence[str]) -> Callable[[Path], bool]:
+        """[s] on the lstatus card that waits for a parent: one flag line,
+        no request and no note (Added 2026-10-04, lstatus fix A1, F8). The
+        key row of the same card comes back."""
+        text = approved_columns.names_text(names)
+
+        def converse(_card: Path) -> bool:
             live.close()
+            screen.mark("flag", WAITS_NO_AGENT.format(
+                variable=route, names=text,
+                them="it has" if len(names) == 1 else "they have"), whole=True)
+            return False
+
+        return converse
 
     def the_route_step() -> str:
         """lstatus on its route path: its reader, its session and its card.
@@ -2087,7 +2252,8 @@ def run_agent(
                     waits(route, missing, found)
                     continue
                 live.close()
-                decision = show_card(route, found, state_record)
+                decision = show_card(route, found, state_record,
+                                     waits_converse(missing))
                 if decision.decision in {"approve", "skip"}:
                     continue
                 if decision.decision == "none":
@@ -2102,7 +2268,8 @@ def run_agent(
             # failed lstatus session leaves its model attempt with a
             # failure.json, as a failed fill does. The card from code then
             # becomes the current attempt, so a rerun starts no new paid
-            # session. [s] on the card runs one session with the note.
+            # session. [s] on the card opens the card conversation (CHANGED
+            # 2026-10-04, lstatus fix A1; it ran one session with the note).
             if found is not None and state_record is not None \
                     and state_record.next_action == "proposal":
                 failure = _failure_record(found)
@@ -2120,13 +2287,12 @@ def run_agent(
                 _copied_attempt(survey, held["route_payload"], found)
                 continue
             live.close()
-            # CHANGED (2026-10-03, compare): when the run asked the benchmark
-            # questions, the lstatus card offers the comparison on request
-            # (compare_route). Another run passes nothing new.
-            route_options: dict[str, Any] = {}
-            if benchmark_tools.context_of(survey) is not None:
-                route_options["review_attempt"] = functools.partial(
-                    review_attempt, compare=compare_route)
+            # CHANGED (2026-10-04, lstatus fix A1): every lstatus card of the
+            # route step has the card conversation as its [s] (route_review).
+            # Before, the lstatus card kept the note, and a run that asked
+            # the benchmark questions added the one-message comparison.
+            # CHANGED (2026-10-04, lstatus fix A2): the lstatus session gets
+            # the held or saved extract (extract_for_route) and never reads.
             # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
             state.paid_step = (section, "lstatus session")
             try:
@@ -2134,8 +2300,8 @@ def run_agent(
                     survey, screen=screen,
                     build_payload=lambda _survey, **_options: held["route_payload"],
                     runner_factory=runner_factory, confirmation=confirmation,
-                    in_run=True, usage=usage, read_questionnaire=read_for_route,
-                    approved=store, **route_options)
+                    in_run=True, usage=usage, read_questionnaire=extract_for_route,
+                    approved=store, review_attempt=route_review)
                 state.paid_step = None
             except section_session.SectionSessionError:
                 state.paid_step = None
@@ -2148,6 +2314,16 @@ def run_agent(
                                       and failed.resolve() == found.resolve()) \
                         or (_failure_record(failed) or {}).get("status") != "failed":
                     raise
+                # CHANGED (2026-10-04, lstatus fix A2, F13): one flag line and
+                # the reason of the failed session (its requests and its stop
+                # rule, section_session.VariableAgentSession.stop_words), as
+                # a failed find shows its reason. Before, no line said why.
+                live.close()
+                screen.mark("flag", SESSION_FAILED.format(variable=route),
+                            whole=True)
+                reason = (_failure_record(failed) or {}).get("reason")
+                if isinstance(reason, str) and reason.strip():
+                    screen.dim(f"Reason: {' '.join(reason.split())}", 4)
                 continue
             state.attempt = None
             if code == REVIEW_PENDING:
@@ -2225,6 +2401,7 @@ def run_agent(
                 open_names.add(route)
         batch: list[str] = []
         small: list[tuple[str, str]] = []
+        route_session = False
         for variable in variables:
             if variable not in open_names:
                 continue
@@ -2232,6 +2409,10 @@ def run_agent(
             if variable == route:
                 if store.missing(route, open_names=open_names):
                     open_names.discard(route)
+                elif route_needs_session(attempt, state_record):
+                    # CHANGED (2026-10-04, lstatus fix A2): the read of the
+                    # route session runs below, in the pre-pass.
+                    route_session = True
                 continue
             if state_record is not None and state_record.next_action != "proposal":
                 # CHANGED (2026-10-03, hotfix): a find_failed card with no
@@ -2301,6 +2482,12 @@ def run_agent(
                     fill_and_mark(batch)
                 for variable, note in small:
                     fill_and_mark([variable], note)
+        # CHANGED (2026-10-04, lstatus fix A2): the questionnaire read of an
+        # lstatus session of this pass runs here, before the first card, when
+        # the find of the batch did not run it (route_pre_read). The session
+        # itself never reads (extract_for_route).
+        if route_session:
+            route_pre_read()
 
         shown: set[tuple[str, ...]] = set()
         for variable in variables:

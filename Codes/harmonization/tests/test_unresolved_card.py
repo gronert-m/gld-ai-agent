@@ -336,7 +336,13 @@ class UnresolvedLstatusCardTests(unittest.TestCase):
         # CHANGED (2026-10-02, card titles): the title is "Labour (LS) 2/3 -
         # lstatus", and it was "GLD HARMONIZATION - <survey> - labor status".
         self.assertIn("Labour (LS) 2/3 - lstatus", lines)
-        self.assertIn(review._WHAT, text)
+        # CHANGED (2026-10-04, lstatus fix A3, F26): the WHAT line comes
+        # from the contract, as on every card. The assertion was
+        # review._WHAT ("Labor status (GLD: 1 employed, 2 unemployed, 3
+        # outside the labor force)"), which is gone. Owner, 2026-10-04:
+        # "yes" to "card fixes now".
+        self.assertIn(review._what_line("lstatus"), text)
+        self.assertIn("Labor status (7-day ref period)", text)
         self.assertIn("proposal: unresolved", text)
         self.assertEqual("the agent found no construction that runs today",
                          logic(lines))
