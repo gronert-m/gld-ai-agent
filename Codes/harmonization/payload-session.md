@@ -236,10 +236,18 @@ model does the following:
    example age 0-14, 15-19 and 20 and over. It lives only in the memory of
    the session, and the cross-tab and `summarize_by` accept it. The
    cross-tab also takes the bands or groups of a column in the same call;
-7. submit one complete proposal for its assigned variable; and
-8. if local validation rejects that draft, make up to two restricted JSON Patch
-   repairs. One answer lists every schema error with its place. The second
-   repair is allowed only when the first one left fewer errors.
+7. count the rows that meet a condition with `count_where` (added
+   2026-10-04): the condition language of a scope, on assembled columns,
+   temporary variables and the approved GLD results of the run, with
+   "among" and "by"; the answer gives counts, percents and the unknown rows;
+8. check the households with `household_check` (added 2026-10-04): a
+   column that must be constant in each household, the household sizes,
+   and the heads, spouses, children and parents, by the approved `hhid` or
+   the prep key; the answer gives counts only;
+9. submit one complete proposal for its assigned variable; and
+10. if local validation rejects that draft, make up to two restricted JSON
+    Patch repairs. One answer lists every schema error with its place. The
+    second repair is allowed only when the first one left fewer errors.
 
 CHANGED (2026-10-02, document access): the document list lives outside the
 payload revision. document_access.document_set adds the files of

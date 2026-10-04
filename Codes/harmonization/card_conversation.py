@@ -189,11 +189,15 @@ TALK_HELP = ("The agent reads the documents only when your message asks it "
 # CHANGED (2026-10-04, data questions): the refusal names the data tools.
 # It was "... Answer from the card facts and the evidence of the first
 # message, or say in one line that the answer needs a document."
+# CHANGED (2026-10-04, checks): it names the two checks too. Owner,
+# 2026-10-04: "ok do 1 and 2". It was "... the evidence of the first
+# message and the data tools (...), or say ...".
 NOT_ASKED = ("The person did not ask you to look in the documents in this "
              "message. Answer from the card facts, the evidence of the "
-             "first message and the data tools (summarize_by, "
-             "cross_tabulate_columns, make_variable, read_column_profiles), "
-             "or say in one line that the answer needs a document.")
+             "first message, the data tools (summarize_by, "
+             "cross_tabulate_columns, make_variable, read_column_profiles) "
+             "and the checks (count_where, household_check), or say in one "
+             "line that the answer needs a document.")
 NOT_ASKED_COMPARE = ("The person did not ask for a comparison in this message. "
                      "Answer from the card facts, or say in one line that the "
                      "answer needs a comparison.")

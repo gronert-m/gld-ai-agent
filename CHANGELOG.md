@@ -17,6 +17,66 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the agent can count rows and check the households (hash: pending)
+
+What changed: the fill, the `lstatus` session and the [s] conversation get
+two new tools, `count_where` (the **count tool**) and `household_check`
+(the **household check**). Both tools give counts only. They never give a
+row or a household id.
+
+1. **Count the rows of a condition.** `count_where` counts the rows that
+   meet a condition. The agent writes the condition as the `when` of a
+   scope, so the count is the count of the rows that such a scope selects.
+   An input is a column of the assembled dataset, a temporary variable, or
+   an approved GLD result of the run, such as `lstatus` or `age`. One
+   example is the employed with no industry: `lstatus` 1 and
+   `industrycat10` missing. Other examples are the unemployed with hours
+   above 0 and the people younger than `minlaborage` with a labor status.
+2. **What the count gives.** The count and its percent of all rows. With
+   "among" (a second condition), the answer also gives the count and its
+   percent among those rows, for example among the employed. With "by"
+   (one categorical column), it gives the same numbers for each group. The
+   answer also gives the **unknown rows**. In an unknown row, a blank in a
+   tested column leaves the condition open. An example is an unemployed
+   person with no hours, for the condition "hours above 0".
+3. **Check the households.** `household_check` groups the rows by the
+   approved `hhid`. When `hhid` is not approved yet, it uses the household
+   parts of the prep key. With no key, it says so in one line. It has three
+   kinds:
+   - "constant": the households where a column differs among the members,
+     such as `urban`, `subnatid1`, a household weight, `int_month` or
+     `wave`. It gives the households, the people, and how many households
+     have 2, 3, ... values. It also counts the households with one value
+     and some blank members, and the households where every member is
+     blank.
+   - "size": the households by size, the mean, the median and the largest.
+   - "composition": the households with no head, with two or more heads,
+     with a spouse younger than 12, with a child older than the head, with
+     a parent younger than the head, and with a head younger than 15. It
+     reads `relationharm` and the age. For `relationcs` or a column of the
+     survey, the agent gives the codes of the head, the spouse, the child
+     and the parent.
+4. **What they refuse.** They refuse a row key, an identifier (also the
+   approved `hhid` and `pid` in a condition), a GLD result that is not
+   approved, and a condition that does not follow the language of a scope.
+   A text column whose values the profile withholds can only be tested for
+   a blank. Each refusal is one plain line.
+5. **Where the answers go.** The answers go only to the agent of the
+   session. Nothing is saved, and the request log keeps only the tool
+   name, as for every tool. The comparison session of a card keeps its
+   comparison tools only.
+
+Why: the owner asked "what other tools do you expect the agent to need but
+not there? think like a harmonizer". Four tools came back, and the owner
+answered "ok do 1 and 2".
+
+What you will see: in [s], "how many employed have no industry?" gets the
+count, its percent among the employed and the unknown rows. "how big are
+the households?" gets the household sizes. Before, the agent had no tool
+for these questions.
+
+---
+
 ## 2026-10-04: the agent can make age groups and other temporary variables (hash: pending)
 
 What changed: the fill, the `lstatus` session and the [s] conversation get

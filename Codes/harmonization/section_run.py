@@ -107,6 +107,7 @@ import child_screen  # noqa: E402
 import code_built  # noqa: E402
 import code_cards  # noqa: E402
 import constructions  # noqa: E402
+import data_checks  # noqa: E402
 import document_access  # noqa: E402
 import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
@@ -1182,6 +1183,10 @@ def run_agent(
     # CHANGED (2026-10-02, benchmarks): compute_shares reads the approved
     # weight and age of the run from this store.
     benchmark_tools.bind_store(survey, store)
+    # CHANGED (2026-10-04, checks): count_where and household_check read the
+    # approved results of the run, and the survey of the prep key, from this
+    # binding. Owner, 2026-10-04: "ok do 1 and 2".
+    data_checks.bind_run(survey, store)
     held: dict[str, Any] = {}
     payload: Any = None
 

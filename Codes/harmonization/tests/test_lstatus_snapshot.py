@@ -233,6 +233,19 @@ names of sessions 2 and 3 the line "make_variable" after "summarize_by"
 (new lines 306 and 455). lstatus-session.txt did not change: its session
 has no column loader. No other golden changed.
 
+CHANGED (2026-10-04, checks): lstatus-front-door-say.txt was made again
+once from build_texts(). The owner asked "what other tools do you expect
+the agent to need but not there? think like a harmonizer", and he answered
+"ok do 1 and 2". The lstatus session with a column loader gets
+count_where and household_check after make_variable, and
+lstatus-specialist.md names each in a tool-marked passage. These lines are
+new, and no line is gone: in the system prompts of sessions 2 and 3, the
+twelve lines of the two passages after the make_variable passage (new
+lines 220 to 231 and 383 to 394), and in the tool names of sessions 2 and
+3 the lines "count_where" and "household_check" after "make_variable" (new
+lines 319 and 320, and 482 and 483). lstatus-session.txt did not change:
+its session has no column loader. No other golden changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

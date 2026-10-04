@@ -217,6 +217,18 @@ Use `make_variable` to make a temporary variable, for example age in the
 groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
 `cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
 session. The cross-tab also takes such groups of a column in `groupings`.
+Use `count_where` to count the rows that meet a condition, before and after
+a route. For example, count the people younger than minlaborage who
+answered the work question, or the people who worked but have no hours.
+Write the condition as the `when` of a route. An input is an assembled
+column or a temporary variable (`source_id`), or an approved GLD result
+such as age or minlaborage (`gld_variable`). The answer gives the count,
+its percent and the unknown rows, where a blank leaves the condition open.
+Use `household_check` to check a rule of the households. The kind
+"constant" checks a column that must be the same for each member, and
+"size" gives the household sizes. The kind "composition" checks the heads
+and the ages of the other members. It uses the approved hhid, or the prep
+key before hhid is approved, and it gives counts only.
 There is no prebuilt question index.
 If a page has no usable text layer, read it with `image` true and inspect it
 visually, and treat the wording as verified only when it is legible.
@@ -304,6 +316,8 @@ read_questionnaire_pages
 cross_tabulate_columns
 summarize_by
 make_variable
+count_where
+household_check
 submit_variable_proposal
 repair_variable_proposal
 == first message ==
@@ -366,6 +380,18 @@ Use `make_variable` to make a temporary variable, for example age in the
 groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
 `cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
 session. The cross-tab also takes such groups of a column in `groupings`.
+Use `count_where` to count the rows that meet a condition, before and after
+a route. For example, count the people younger than minlaborage who
+answered the work question, or the people who worked but have no hours.
+Write the condition as the `when` of a route. An input is an assembled
+column or a temporary variable (`source_id`), or an approved GLD result
+such as age or minlaborage (`gld_variable`). The answer gives the count,
+its percent and the unknown rows, where a blank leaves the condition open.
+Use `household_check` to check a rule of the households. The kind
+"constant" checks a column that must be the same for each member, and
+"size" gives the household sizes. The kind "composition" checks the heads
+and the ages of the other members. It uses the approved hhid, or the prep
+key before hhid is approved, and it gives counts only.
 There is no prebuilt question index.
 If a page has no usable text layer, read it with `image` true and inspect it
 visually, and treat the wording as verified only when it is legible.
@@ -453,6 +479,8 @@ read_questionnaire_pages
 cross_tabulate_columns
 summarize_by
 make_variable
+count_where
+household_check
 submit_variable_proposal
 repair_variable_proposal
 == first message ==

@@ -41,6 +41,20 @@ make them with `make_variable` (the cut points 15 and 20), or give them in
 many values, use the groups that the person named in the message, or ask
 the person for the groups. Never choose the groups yourself.
 <!-- end tool -->
+<!-- tool: count_where -->
+A question that asks "how many", for example "how many employed have no
+industry?", asks for a count. Answer it with `count_where`: for that
+question, lstatus 1 and the industry variable missing, among lstatus 1.
+When a GLD variable of the question has no approved result yet, use the
+assembled columns that hold it. Reply with the count, its percent and the
+unknown rows of the answer.
+<!-- end tool -->
+<!-- tool: household_check -->
+A question about the households asks for `household_check` with the kind
+constant, size or composition. Examples are "is urban the same for each
+member?", "how big are the households?" and "does each household have one
+head?". Reply with the counts of its answer, never a household id.
+<!-- end tool -->
 When no tool can answer a question about the data, say in one line which
 tool is missing. Answer another question from the card facts and the
 evidence of the first message. When the answer needs a document and the

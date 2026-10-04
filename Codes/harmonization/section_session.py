@@ -100,6 +100,7 @@ for _folder in (HERE, READINESS):
         sys.path.insert(0, str(_folder))
 
 import benchmark_tools  # noqa: E402
+import data_checks  # noqa: E402
 import document_text  # noqa: E402
 import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
@@ -3078,6 +3079,11 @@ class VariableAgentSession:
         # cross-tab, so the lstatus session gets it too.
         self.summary = (ColumnSummary(self.crosstab)
                         if self.crosstab is not None else None)
+        # CHANGED (2026-10-04, checks): count_where and household_check come
+        # with the cross-tab. Owner, 2026-10-04: "ok do 1 and 2".
+        self.checks = (data_checks.DataChecks(self.crosstab, self.shared_payload,
+                                              self.output_root)
+                       if self.crosstab is not None else None)
         # CHANGED (2026-10-02, benchmarks): the benchmark tools of a run that
         # asked the benchmark questions (None in a direct call and a slot).
         # CHANGED (2026-10-03, compare): a session of one card binds its card
@@ -3098,6 +3104,8 @@ class VariableAgentSession:
             # with the cross-tab.
             *([_make_schema(self.profiles.names)]
               if self.crosstab is not None else []),
+            # CHANGED (2026-10-04, checks).
+            *(self.checks.schemas() if self.checks is not None else []),
             *(self.benchmark_tools.schemas()
               if self.benchmark_tools is not None else []),
             proposal_transport.tool_schema(variable),
@@ -3312,6 +3320,11 @@ class VariableAgentSession:
             column = arguments.get("column")
             shown = str(column) if str(column) in self.profiles.names else "a column"
             return f"testing the codes of {shown}"
+        checks = getattr(self, "checks", None)
+        if checks is not None and checks.handles(name):
+            # CHANGED (2026-10-04, checks): the names that the session
+            # knows, and no value.
+            return checks.action_words(name, arguments)
         if name in {"read_questionnaire_pages", FILE_TOOL}:
             document = self._document_names.get(
                 str(arguments.get("document_id")), "a questionnaire")
@@ -3484,6 +3497,22 @@ class VariableAgentSession:
             return _canonical_json({"status": "refused", "reason": str(refusal)})
         self._record_evidence_read(SUMMARY_TOOL, arguments)
         return result
+
+    def _check_call(self, name: str, arguments: Any) -> str:
+        """One count_where or household_check call. A refusal is one plain
+        line and no progress; an answer is progress once per new request
+        (its inputs, the definition of a temporary variable and the
+        revision of an approved result count).
+
+        Added (2026-10-04, checks). Owner, 2026-10-04: "ok do 1 and 2". The
+        fill and the variable session share it."""
+        try:
+            answer, key = self.checks.call(name, arguments)
+        except (CrossTabRefused, data_checks.CheckRefused) as refusal:
+            self._made_no_progress()
+            return _canonical_json({"status": "refused", "reason": str(refusal)})
+        self._record_evidence_key(key)
+        return _canonical_json(answer)
 
     def _questionnaire_call(
         self, name: str, arguments: Mapping[str, Any]
@@ -3736,6 +3765,9 @@ class VariableAgentSession:
         # CHANGED (2026-10-04, temporary variables).
         if name == MAKE_TOOL and self.crosstab is not None:
             return self._make_call(arguments)
+        # CHANGED (2026-10-04, checks).
+        if self.checks is not None and self.checks.handles(name):
+            return self._check_call(name, arguments)
         if self.questionnaire_tools.handles(name):
             return self._questionnaire_call(name, arguments)
         # CHANGED (2026-10-02, benchmarks): the benchmark tools.
@@ -4248,6 +4280,11 @@ class SectionFillSession(VariableAgentSession):
         # cross-tab, so the fill and the [s] conversation get it.
         self.summary = (ColumnSummary(self.crosstab)
                         if self.crosstab is not None else None)
+        # CHANGED (2026-10-04, checks): count_where and household_check come
+        # with the cross-tab, so the fill and the [s] conversation get them.
+        self.checks = (data_checks.DataChecks(self.crosstab, self.shared_payload,
+                                              self.output_root)
+                       if self.crosstab is not None else None)
         # The trim reads the objects that passed the slot hash checks.
         # CHANGED (2026-10-01, B4b item 16): and the weight rule facts.
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
@@ -4298,6 +4335,8 @@ class SectionFillSession(VariableAgentSession):
             # with the cross-tab.
             *([_make_schema(self.profiles.names)]
               if self.crosstab is not None else []),
+            # CHANGED (2026-10-04, checks).
+            *(self.checks.schemas() if self.checks is not None else []),
             *([_classification_schema(self.profiles.names)]
               if self.classification_offered else []),
             *(self.benchmark_tools.schemas()
@@ -4448,6 +4487,10 @@ class SectionFillSession(VariableAgentSession):
         if name == MAKE_TOOL and self.crosstab is not None:
             self._tell(action=self._action_words(name, arguments))
             return self._make_call(arguments)
+        # CHANGED (2026-10-04, checks).
+        if self.checks is not None and self.checks.handles(name):
+            self._tell(action=self._action_words(name, arguments))
+            return self._check_call(name, arguments)
         if self.questionnaire_tools.handles(name):
             self._tell(action=self._action_words(name, arguments))
             return self._questionnaire_call(name, arguments)

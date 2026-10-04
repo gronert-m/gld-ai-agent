@@ -50,6 +50,27 @@ groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
 `cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
 session. The cross-tab also takes such groups of a column in `groupings`.
 <!-- end tool -->
+<!-- tool: count_where -->
+Use `count_where` to count the rows that meet a condition, for example the
+employed with no industry. Write that condition as lstatus 1 and
+industrycat10 missing, among lstatus 1. Other checks are the unemployed
+with hours above 0 and the people younger than minlaborage who have a labor
+status. Write the condition as the `when` of a scope, with an assembled
+column or a temporary variable (`source_id`), or an approved GLD result
+(`gld_variable`). The answer gives the count, its percent and the unknown
+rows, where a blank leaves the condition open. `by` gives the same counts
+for each group of one column.
+<!-- end tool -->
+<!-- tool: household_check -->
+Use `household_check` to check a rule of the households. The kind
+"constant" checks a column that must be the same for each member, for
+example urban, subnatid1, a household weight, int_month or wave. The kind
+"size" gives the household sizes. The kind "composition" counts the
+households with no head, with two heads, or with an age that does not fit
+a role. It reads relationharm, or relationcs with the codes of each role.
+It uses the approved hhid, or the prep key before hhid is approved, and it
+gives counts only.
+<!-- end tool -->
 <!-- tool: read_questionnaire_pages -->
 Use `search_questionnaire` and `read_questionnaire_pages` to see a page. A
 page read gives the text of the page, and also its image when the text is

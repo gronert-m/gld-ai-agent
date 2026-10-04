@@ -68,6 +68,22 @@ groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
 `cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
 session. The cross-tab also takes such groups of a column in `groupings`.
 <!-- end tool -->
+<!-- tool: count_where -->
+Use `count_where` to count the rows that meet a condition, before and after
+a route. For example, count the people younger than minlaborage who
+answered the work question, or the people who worked but have no hours.
+Write the condition as the `when` of a route. An input is an assembled
+column or a temporary variable (`source_id`), or an approved GLD result
+such as age or minlaborage (`gld_variable`). The answer gives the count,
+its percent and the unknown rows, where a blank leaves the condition open.
+<!-- end tool -->
+<!-- tool: household_check -->
+Use `household_check` to check a rule of the households. The kind
+"constant" checks a column that must be the same for each member, and
+"size" gives the household sizes. The kind "composition" checks the heads
+and the ages of the other members. It uses the approved hhid, or the prep
+key before hhid is approved, and it gives counts only.
+<!-- end tool -->
 There is no prebuilt question index.
 <!-- tool: read_questionnaire_pages -->
 If a page has no usable text layer, read it with `image` true and inspect it

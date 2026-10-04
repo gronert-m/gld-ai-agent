@@ -1851,6 +1851,45 @@ table shows the groups that the person named, also for a column with more
 than 40 values. It keeps nothing after the call. See **Temporary
 variable**.
 
+**Count tool.** The tool `count_where` of the **fill session**, the
+`lstatus` session and the [s] conversation (added 2026-10-04). It counts
+the rows that meet a condition. The agent writes the condition in the
+language of a scope, so the count is the count of the rows that a scope
+with that condition selects. An input is a column of the assembled
+dataset, a **temporary variable**, or an approved GLD result of the run.
+The answer gives the count, its percent of all rows and the **unknown
+rows**. With "among", it also gives the count and its percent among the
+rows of a second condition. With "by", it gives the same numbers for each
+group of one categorical column. The tool refuses a row key and an
+identifier. A text column whose values the profile withholds can only be
+tested for a blank. Owner, 2026-10-04: "ok do 1 and 2".
+
+**Unknown rows.** The rows of a **count tool** answer where the condition
+stays open. A blank in a tested column, or a test that cannot run, such as
+a range on a text, leaves it open. A test for a blank ("eq null") decides
+a blank row, so it gives no unknown row. In a scope, a blank is its own
+value (the blank reading), so a scope decides these rows anyway, and the
+count follows the scope. An unknown row that the count holds, for example
+"ne 3" on a blank, is in "unknown_in_count".
+
+**Household check.** The tool `household_check` of the **fill session**,
+the `lstatus` session and the [s] conversation (added 2026-10-04). It
+groups the rows into households by the **household key**. It gives counts
+only, never a household id. The kind "constant" finds the households where
+a column differs among the members, and "size" gives the household sizes.
+The kind "composition" counts the households with no head or with two or
+more heads. It also counts the households with a spouse younger than 12, a
+child older than the head, a parent younger than the head, or a head
+younger than 15. The household check is not the **household fill**: the
+fill changes values, and the check changes nothing.
+
+**Household key.** The columns that group the rows of a **household
+check** into households. The key is the approved `hhid` of the run. When
+`hhid` is not approved yet, the key is the household parts and the period
+part of the prep key in `unique-id-findings.json`: the parts of `hhid`. A
+row with a blank key part joins no household. With neither key, the check
+refuses in one line.
+
 > Added on 2026-09-30 (household fill and universe rule). The owner
 > ruled: "As for subnatid and urban, you are right that it should be
 > coded at the household level, so if the same member dont have it then
