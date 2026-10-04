@@ -55,6 +55,13 @@ figure each count as progress once. The reads of an official report count
 against its budget in _questionnaire_call. When a slot accepts the proposal
 of a variable of COMPARISONS, comparison.json goes into its attempt folder
 for the COMPARE block of the card.
+
+CHANGED (2026-10-04, summarize_by): a session with the cross-tab also gets
+summarize_by (ColumnSummary): the fill, the lstatus session and the [s]
+conversation. It gives the summary numbers of one numeric column for each
+group of one categorical column. A group with fewer than 10 rows with a
+number gets its counts only. Owner, 2026-10-04: "just summarize? its so
+simple".
 """
 from __future__ import annotations
 
@@ -63,6 +70,7 @@ import copy
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -1511,6 +1519,25 @@ class CrossTabulator:
         except (TypeError, ValueError):
             return value
 
+    def labels(self, name: str) -> dict[Any, str]:
+        """The label of each code of one admitted column. The refusal of
+        _category_rows comes first.
+
+        CHANGED (2026-10-04, summarize_by): the lines came out of table(),
+        so the summary tool reads the codes of its "by" column in the same
+        way. No behavior of the cross-tab changes."""
+        rows = self._category_rows(name)
+        kind = self.profiles._categories[name].get("kind")
+        held: dict[Any, str] = {}
+        for row in rows:
+            # The cache keeps every code as text. A numeric column's
+            # data hold numbers, so its codes become numbers here.
+            raw = row.get("raw_value")
+            code = raw if kind == "string" else self._code(self._number(raw))
+            held[code] = str(row.get("effective_value_label")
+                             or row.get("value_label") or "")
+        return held
+
     def table(self, names: Any) -> dict[str, Any]:
         if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
                 or not 2 <= len(names) <= 4 or len(set(names)) != len(names)
@@ -1519,18 +1546,7 @@ class CrossTabulator:
         labels: list[dict[Any, str]] = []
         cells = 1
         for name in names:
-            rows = self._category_rows(name)
-            kind = self.profiles._categories[name].get("kind")
-            held: dict[Any, str] = {}
-            for row in rows:
-                # The cache keeps every code as text. A numeric column's
-                # data hold numbers, so its codes become numbers here.
-                raw = row.get("raw_value")
-                code = raw if kind == "string" else self._code(
-                    self._number(raw))
-                label = str(row.get("effective_value_label")
-                            or row.get("value_label") or "")
-                held[code] = label
+            held = self.labels(name)
             labels.append(held)
             cells *= len(held) + 1
         if cells > MAX_CROSSTAB_CELLS:
@@ -1578,6 +1594,250 @@ def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
                 "items": {"type": "string", "enum": list(names)},
             }},
             "required": ["columns"],
+            "additionalProperties": False,
+        },
+    }
+
+
+# CHANGED (2026-10-04, summarize_by): the summary tool. Owner, 2026-10-04:
+# "so when i asked what is the age of the people with blank response to the
+# marital source variable, it says it would not tabulate this continuous
+# field because it has 114 distinct ages, but it couldnt collect that
+# information at all? just summarize? its so simple". The cross-tab refuses
+# a column with many values. summarize_by gives the summary numbers of one
+# such column for each group of one categorical column.
+SUMMARY_TOOL = "summarize_by"
+# A group with fewer rows with a number gets its two counts only.
+MIN_SUMMARY_ROWS = 10
+SMALL_GROUP_NOTE = "fewer than 10 people: no statistics"
+MAX_SUMMARY_GROUPS = 50
+MAX_SUMMARY_BANDS = 12
+# The profiler types of an identifier column (python_profiles).
+_IDENTIFIER_TYPES = frozenset({"numeric_id", "string_id"})
+# A number stored as text: a sign, digits with a decimal part, an exponent.
+_NUMBER_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_PERCENTILES = (("p10", 10), ("p25", 25), ("median", 50), ("p75", 75),
+                ("p90", 90))
+
+
+class SummaryRefused(CrossTabRefused):
+    """A summary request that the tool refuses, with one plain reason."""
+
+
+def summary_percentile(ordered: Sequence[float], percent: int) -> float:
+    """One percentile of sorted numbers, by the rule of Stata's
+    ``summarize, detail`` with no weight: P = n * percent / 100. When P is
+    a whole number i, the percentile is the mean of the numbers at the
+    ranks i and i + 1. Otherwise it is the number at the rank after P."""
+    rank, rest = divmod(len(ordered) * percent, 100)
+    if rest:
+        return ordered[rank]
+    if rank < 1:
+        return ordered[0]
+    return (ordered[rank - 1] + ordered[min(rank, len(ordered) - 1)]) / 2
+
+
+def _summary_number(value: float) -> int | float:
+    """A statistic rounded to 2 decimals; a whole number has no decimals."""
+    number = round(float(value), 2)
+    return int(number) if number.is_integer() else number
+
+
+def summary_statistics(numbers: Sequence[float]) -> dict[str, int | float]:
+    """The mean, the sample SD (n - 1), the minimum, the percentiles and
+    the maximum of at least two numbers, rounded to 2 decimals."""
+    ordered = sorted(numbers)
+    count = len(ordered)
+    mean = math.fsum(ordered) / count
+    spread = math.fsum((number - mean) ** 2 for number in ordered)
+    result = {"mean": _summary_number(mean),
+              "sd": _summary_number(math.sqrt(spread / (count - 1))),
+              "min": _summary_number(ordered[0]),
+              "max": _summary_number(ordered[-1])}
+    for name, percent in _PERCENTILES:
+        result[name] = _summary_number(summary_percentile(ordered, percent))
+    return result
+
+
+def _band_name(number: float) -> str:
+    return str(int(number)) if float(number).is_integer() else repr(float(number))
+
+
+def summary_band_names(cuts: Sequence[float]) -> list[str]:
+    """The band names of sorted cut points c1 to cn: "below c1", "c1 to
+    below c2", ..., "cn and over", and "missing"."""
+    names = [_band_name(cut) for cut in cuts]
+    return [f"below {names[0]}",
+            *(f"{low} to below {high}" for low, high in zip(names, names[1:])),
+            f"{names[-1]} and over", "missing"]
+
+
+class ColumnSummary:
+    """The summary numbers of one assembled column, for each group of one
+    categorical column (summarize_by).
+
+    Added (2026-10-04, summarize_by). The "by" column passes the gate of
+    the cross-tab (CrossTabulator), and its missing values form the group
+    "missing". The summarized column must hold numbers; a number stored as
+    text counts. A row key, an identifier and free text are refused. A
+    group with fewer than MIN_SUMMARY_ROWS rows with a number gets its row
+    count and its missing count only. The answer holds summary numbers,
+    labels and counts, never a row.
+    """
+
+    def __init__(self, crosstab: CrossTabulator) -> None:
+        self.crosstab = crosstab
+        self.profiles = crosstab.profiles
+
+    def _admit(self, name: Any) -> None:
+        """Refuse a row key or an identifier before the data is read."""
+        if not isinstance(name, str) or name not in self.profiles.names:
+            raise SummaryRefused("Name one column of the assembled dataset.")
+        if name in self.crosstab.row_keys:
+            raise SummaryRefused(f"{name} is refused: it is a row key.")
+        profile = self.profiles._categories.get(name)
+        record = self.profiles._columns.get(name) or {}
+        if (isinstance(profile, Mapping) and profile.get("withheld_reason")
+                == "row_identifier_values_not_enumerated") \
+                or record.get("rule_based_type") in _IDENTIFIER_TYPES:
+            raise SummaryRefused(f"{name} is refused: it identifies rows.")
+
+    @staticmethod
+    def _cuts(bands: Any) -> list[float]:
+        if bands is None:
+            return []
+        refusal = SummaryRefused(
+            f"Give 1 to {MAX_SUMMARY_BANDS} cut points in increasing order.")
+        if (not isinstance(bands, list)
+                or not 1 <= len(bands) <= MAX_SUMMARY_BANDS
+                or any(isinstance(cut, bool) or not isinstance(cut, (int, float))
+                       or not math.isfinite(cut) for cut in bands)
+                or any(low >= high for low, high in zip(bands, bands[1:]))):
+            raise refusal
+        return [float(cut) for cut in bands]
+
+    @staticmethod
+    def _numbers(name: str, values: Sequence[Any]) -> list[float | None]:
+        """Each value as a number, or None when it is missing. A text value
+        that is not a number refuses the column; the reason holds no value."""
+        import checker_layer  # noqa: PLC0415
+
+        numbers: list[float | None] = []
+        for value in values:
+            if checker_layer.missing(value):
+                numbers.append(None)
+                continue
+            if isinstance(value, str):
+                text = value.strip()
+                if not _NUMBER_TEXT.fullmatch(text):
+                    raise SummaryRefused(
+                        f"{name} is refused: it holds free text, not numbers.")
+                value = text
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                raise SummaryRefused(
+                    f"{name} is refused: it holds free text, not numbers.") from None
+            numbers.append(number if math.isfinite(number) else None)
+        return numbers
+
+    @staticmethod
+    def _line(numbers: Sequence[float | None],
+              cuts: Sequence[float]) -> dict[str, Any]:
+        """The line of one group: its counts, and its statistics and band
+        counts when it has at least MIN_SUMMARY_ROWS rows with a number."""
+        present = [number for number in numbers if number is not None]
+        line: dict[str, Any] = {"rows": len(numbers),
+                                "missing": len(numbers) - len(present)}
+        if len(present) < MIN_SUMMARY_ROWS:
+            line["note"] = SMALL_GROUP_NOTE
+            return line
+        line.update(summary_statistics(present))
+        if cuts:
+            counts = [0] * (len(cuts) + 1)
+            for number in present:
+                counts[sum(1 for cut in cuts if number >= cut)] += 1
+            line["bands"] = [
+                {"band": band, "rows": count} for band, count in zip(
+                    summary_band_names(cuts), [*counts, line["missing"]])]
+        return line
+
+    def summarize(self, arguments: Any) -> dict[str, Any]:
+        if not isinstance(arguments, Mapping):
+            raise SummaryRefused("Name one column of the assembled dataset.")
+        column = arguments.get("column")
+        by = arguments.get("by")
+        self._admit(column)
+        cuts = self._cuts(arguments.get("bands"))
+        labels: dict[Any, str] = {}
+        if by is not None:
+            if not isinstance(by, str) or by not in self.profiles.names:
+                raise SummaryRefused("Name one column of the assembled dataset.")
+            if by == column:
+                raise SummaryRefused("Name a by column other than the column.")
+            # The gate of the cross-tab: a row key, an identifier, free
+            # text and a column with more than 40 values are refused.
+            labels = self.crosstab.labels(by)
+        data = self.crosstab.loader()
+        numbers = self._numbers(column, data[column])
+        result: dict[str, Any] = {
+            "column": column, "by": by,
+            "rule": (f"A group with fewer than {MIN_SUMMARY_ROWS} rows with a "
+                     "number gets its row and missing counts only. The "
+                     "statistics count rows, with no weight."),
+            "all_rows": {"group": "all rows", **self._line(numbers, cuts)},
+        }
+        if by is None:
+            return result
+        groups: dict[Any, list[float | None]] = {}
+        for code, number in zip((self.crosstab._code(value)
+                                 for value in data[by]), numbers):
+            groups.setdefault(code, []).append(number)
+        if len(groups) > MAX_SUMMARY_GROUPS:
+            raise SummaryRefused(
+                f"{by} gives {len(groups)} groups. The limit is "
+                f"{MAX_SUMMARY_GROUPS}.")
+
+        def order(code: Any) -> tuple:
+            if code is None:
+                return (1, 0, 0.0, "")
+            if isinstance(code, (int, float)):
+                return (0, 0, float(code), "")
+            return (0, 1, 0.0, str(code))
+
+        result["groups"] = [
+            {"code": code,
+             "label": "missing" if code is None else labels.get(code, ""),
+             **self._line(groups[code], cuts)}
+            for code in sorted(groups, key=order)]
+        return result
+
+
+def _summary_schema(names: Sequence[str]) -> dict[str, Any]:
+    return {
+        "name": SUMMARY_TOOL,
+        "description": (
+            "Summarize the numbers of one column of the approved assembled "
+            "dataset, for example an age, for each group of one categorical "
+            "column ('by'). Missing values of 'by' form the group 'missing'. "
+            "Each group gets its rows and its missing count, and with at "
+            f"least {MIN_SUMMARY_ROWS} rows with a number the mean, the "
+            "median, the minimum, the maximum, the SD, the 10th, 25th, 75th "
+            "and 90th percentiles, and the counts of the bands of 'bands' "
+            "(sorted cut points). The answer also holds the line of all "
+            "rows. It holds summary numbers, labels and counts, never a row. "
+            "Row keys, identifiers and free text are refused."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "column": {"type": "string", "enum": list(names)},
+                "by": {"type": ["string", "null"], "enum": [*names, None]},
+                "bands": {"type": ["array", "null"], "minItems": 1,
+                          "maxItems": MAX_SUMMARY_BANDS,
+                          "items": {"type": "number"}},
+            },
+            "required": ["column"],
             "additionalProperties": False,
         },
     }
@@ -2236,6 +2496,10 @@ class VariableAgentSession:
             CrossTabulator(self.profiles, column_loader, hidden_row_keys(scope))
             if column_loader is not None else None
         )
+        # CHANGED (2026-10-04, summarize_by): the summary tool comes with the
+        # cross-tab, so the lstatus session gets it too.
+        self.summary = (ColumnSummary(self.crosstab)
+                        if self.crosstab is not None else None)
         # CHANGED (2026-10-02, benchmarks): the benchmark tools of a run that
         # asked the benchmark questions (None in a direct call and a slot).
         # CHANGED (2026-10-03, compare): a session of one card binds its card
@@ -2250,6 +2514,8 @@ class VariableAgentSession:
             *self.questionnaire_tools.tool_schemas(),
             *([_crosstab_schema(self.profiles.names)]
               if self.crosstab is not None else []),
+            *([_summary_schema(self.profiles.names)]
+              if self.summary is not None else []),
             *(self.benchmark_tools.schemas()
               if self.benchmark_tools is not None else []),
             proposal_transport.tool_schema(variable),
@@ -2445,6 +2711,11 @@ class VariableAgentSession:
             names = [str(item) for item in asked if str(item) in self.profiles.names] \
                 if isinstance(asked, list) else []
             return "cross-tabulating " + (" × ".join(names) or "columns")
+        if name == SUMMARY_TOOL:
+            # CHANGED (2026-10-04, summarize_by): column names only.
+            shown = [str(arguments.get(key)) for key in ("column", "by")
+                     if str(arguments.get(key)) in self.profiles.names]
+            return "summarizing " + (" by ".join(shown) or "a column")
         if name == CLASSIFICATION_TOOL:
             column = arguments.get("column")
             shown = str(column) if str(column) in self.profiles.names else "a column"
@@ -2523,6 +2794,13 @@ class VariableAgentSession:
                 tuple(sorted(str(item) for item in document_ids)),
                 int(max_results),
             )
+        if name == SUMMARY_TOOL:
+            # CHANGED (2026-10-04, summarize_by): one key per (column, by,
+            # bands). The call passed its checks, so the cut points are
+            # numbers.
+            bands = arguments.get("bands")
+            return (name, str(arguments.get("column")), str(arguments.get("by")),
+                    tuple(float(cut) for cut in bands or ()))
         if name == CLASSIFICATION_TOOL:
             return (name, str(arguments.get("classification", "")),
                     str(arguments.get("column", "")), str(arguments.get("width")),
@@ -2552,6 +2830,20 @@ class VariableAgentSession:
             return
         self._evidence_reads.add(key)
         self._made_progress()
+
+    def _summary_call(self, arguments: Any) -> str:
+        """One summarize_by call. A refusal is one plain line and no
+        progress; an answer is progress once per (column, by, bands).
+
+        Added (2026-10-04, summarize_by). The fill and the variable session
+        share it."""
+        try:
+            result = _canonical_json(self.summary.summarize(arguments))
+        except CrossTabRefused as refusal:
+            self._made_no_progress()
+            return _canonical_json({"status": "refused", "reason": str(refusal)})
+        self._record_evidence_read(SUMMARY_TOOL, arguments)
+        return result
 
     def _questionnaire_call(
         self, name: str, arguments: Mapping[str, Any]
@@ -2806,6 +3098,8 @@ class VariableAgentSession:
                                         "reason": str(refusal)})
             self._record_evidence_read(name, arguments)
             return result
+        if name == SUMMARY_TOOL and self.summary is not None:
+            return self._summary_call(arguments)
         if self.questionnaire_tools.handles(name):
             return self._questionnaire_call(name, arguments)
         # CHANGED (2026-10-02, benchmarks): the benchmark tools.
@@ -3314,6 +3608,10 @@ class SectionFillSession(VariableAgentSession):
             CrossTabulator(self.profiles, column_loader, hidden_row_keys(scope))
             if column_loader is not None else None
         )
+        # CHANGED (2026-10-04, summarize_by): the summary tool comes with the
+        # cross-tab, so the fill and the [s] conversation get it.
+        self.summary = (ColumnSummary(self.crosstab)
+                        if self.crosstab is not None else None)
         # The trim reads the objects that passed the slot hash checks.
         # CHANGED (2026-10-01, B4b item 16): and the weight rule facts.
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
@@ -3358,6 +3656,8 @@ class SectionFillSession(VariableAgentSession):
             *self.questionnaire_tools.tool_schemas(),
             *([_crosstab_schema(self.profiles.names)]
               if self.crosstab is not None else []),
+            *([_summary_schema(self.profiles.names)]
+              if self.summary is not None else []),
             *([_classification_schema(self.profiles.names)]
               if self.classification_offered else []),
             *(self.benchmark_tools.schemas()
@@ -3508,6 +3808,9 @@ class SectionFillSession(VariableAgentSession):
                                         "reason": str(refusal)})
             self._record_evidence_read(name, arguments)
             return result
+        if name == SUMMARY_TOOL and self.summary is not None:
+            self._tell(action=self._action_words(name, arguments))
+            return self._summary_call(arguments)
         if self.questionnaire_tools.handles(name):
             self._tell(action=self._action_words(name, arguments))
             return self._questionnaire_call(name, arguments)

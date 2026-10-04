@@ -17,6 +17,50 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the agent can summarize a column with many values for each group (hash: pending)
+
+What changed: the fill, the `lstatus` session and the [s] conversation get
+a new tool, `summarize_by` (the **summary tool**). It summarizes one column
+that holds numbers, such as an age, for each group of one categorical
+column.
+
+1. **What it gives.** For each group: the rows and the missing count (rows
+   with no number). With at least 10 rows with a number, also the mean, the
+   median, the minimum, the maximum, the SD, and the 10th, 25th, 75th and
+   90th percentiles, rounded to 2 decimals. The answer also has the line of
+   all rows. The missing values of the group column form the group
+   "missing". The numbers count rows, with no weight. The percentiles follow
+   Stata's `summarize, detail`.
+2. **The 10-person rule.** A group with fewer than 10 rows with a number
+   gets its two counts only, with the note "fewer than 10 people: no
+   statistics".
+3. **The bands.** The agent can give 1 to 12 cut points, for example 15,
+   25 and 65. Each group with statistics then gets the counts of the
+   **summary bands** "below 15", "15 to below 25", "25 to below 65", "65
+   and over" and "missing".
+4. **What it refuses.** A row key, an identifier, free text, a group column
+   that the cross-tab refuses, and more than 50 groups. Each refusal is one
+   plain line. A text column whose values are all numbers counts as
+   numbers.
+5. **The prompts.** The fill, the `lstatus` prompt and the [s] rules say
+   when to use it, for example for "the age of the people whose answer is
+   blank".
+
+Why: the owner asked in [s] for the age of the people with a blank answer
+to the marital source variable. The cross-tab refused the age, because it
+had 114 distinct values, and the agent had no other tool. The owner said:
+"so when i asked what is the age of the people with blank response to the
+marital source variable, it says it would not tabulate this continuous
+field because it has 114 distinct ages, but it couldnt collect that
+information at all? just summarize? its so simple".
+
+What you will see: in [s], such a question gets an answer with the mean,
+the median, the percentiles and the range of the ages of each group, and
+with the band counts when the agent uses bands. A group of fewer than 10
+people shows its counts only.
+
+---
+
 ## 2026-10-03: the population comes from ILOSTAT when WDI gives none (hash: 1fb3956)
 
 What changed: when the WDI request of the benchmark fetch gives no

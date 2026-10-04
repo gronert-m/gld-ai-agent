@@ -227,8 +227,11 @@ model does the following:
 4. count the rows of 2 to 4 categorical columns with `cross_tabulate_columns`
    (the labor-status run only; the privacy gate of the categorical profiles
    decides which columns are admitted, and a table has at most 200 cells);
-5. submit one complete proposal for its assigned variable; and
-6. if local validation rejects that draft, make up to two restricted JSON Patch
+5. summarize one column of numbers, such as an age, for each group of one
+   such categorical column with `summarize_by` (added 2026-10-04; a group
+   with fewer than 10 rows with a number gets its counts only);
+6. submit one complete proposal for its assigned variable; and
+7. if local validation rejects that draft, make up to two restricted JSON Patch
    repairs. One answer lists every schema error with its place. The second
    repair is allowed only when the first one left fewer errors.
 

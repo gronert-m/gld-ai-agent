@@ -56,6 +56,12 @@ The reference period of a question is the recall period printed in it.
 Use `cross_tabulate_columns` to see how 2 to 4 categorical columns
 combine, for example a filter question and its follow-up question. It
 returns counts and labels only.
+<!-- tool: summarize_by -->
+Use `summarize_by` for a column with many values, such as an age, which
+the cross-tab refuses. It gives the summary numbers of the column for each
+group of one categorical column, for example the age of the people whose
+answer is blank (the group "missing").
+<!-- end tool -->
 There is no prebuilt question index.
 <!-- tool: read_questionnaire_pages -->
 If a page has no usable text layer, read it with `image` true and inspect it

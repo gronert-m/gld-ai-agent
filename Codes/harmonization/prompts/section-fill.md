@@ -37,6 +37,13 @@ a column. `read_column_profiles` and `cross_tabulate_columns` accept every
 column name of the assembled dataset, so read another column when you need
 it. No questionnaire PDF is attached. An id that starts with `technical-` is
 a file of Doc/Technical.
+<!-- tool: summarize_by -->
+Use `summarize_by` for a column with many values, such as an age, which
+`cross_tabulate_columns` refuses. It gives the mean, the median, the
+percentiles and the band counts of the column for each group of one
+categorical column, for example the age of the people whose answer is
+blank (the group "missing").
+<!-- end tool -->
 <!-- tool: read_questionnaire_pages -->
 Use `search_questionnaire` and `read_questionnaire_pages` to see a page. A
 page read gives the text of the page, and also its image when the text is

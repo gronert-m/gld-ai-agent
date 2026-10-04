@@ -1809,6 +1809,24 @@ variable name or the question id." A search never counts toward the
 budget. Added in build B4a: on THA one request grew from about 25,000 to
 195,000 input tokens after 35 whole reads of one file.
 
+**Summary tool.** The tool `summarize_by` of the **fill session**, the
+`lstatus` session and the [s] conversation (added 2026-10-04). It
+summarizes one column that holds numbers, such as an age, for each group
+of one categorical column, and for all rows. The missing values of the
+categorical column form the group "missing". Each group gets its rows and
+its missing count. A group with at least 10 rows with a number also gets
+the mean, the median, the minimum, the maximum, the SD, the 10th, 25th,
+75th and 90th percentiles and its **summary band** counts. A group with
+fewer gets its two counts only: this is the **10-person rule**. The
+percentiles follow Stata's `summarize, detail` with no weight. The tool
+refuses a row key, an identifier and free text. A number stored as text
+counts as a number. Owner, 2026-10-04: "just summarize? its so simple".
+
+**Summary band.** One range of the numbers of a column in an answer of the
+**summary tool**. The agent gives the cut points, for example 15, 25 and
+65, and the bands are "below 15", "15 to below 25", "25 to below 65", "65
+and over" and "missing". It is not the **Band** of a benchmark comparison.
+
 > Added on 2026-09-30 (household fill and universe rule). The owner
 > ruled: "As for subnatid and urban, you are right that it should be
 > coded at the household level, so if the same member dont have it then

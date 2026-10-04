@@ -204,6 +204,22 @@ three changes only, and the result was equal to the new file.
 lstatus-card-failure has no NUMBERS block and did not change. No other
 golden changed.
 
+CHANGED (2026-10-04, summarize_by): lstatus-front-door-say.txt was made
+again once from build_texts(). Owner, 2026-10-04: "so when i asked what is
+the age of the people with blank response to the marital source variable,
+it says it would not tabulate this continuous field because it has 114
+distinct ages, but it couldnt collect that information at all? just
+summarize? its so simple". The lstatus session with a column loader gets
+summarize_by next to cross_tabulate_columns, and lstatus-specialist.md
+names it in a tool-marked passage. These lines are new, and no line is
+gone: in the system prompts of sessions 2 and 3, the four lines of the
+summarize_by passage after the cross-tab sentence (new lines 212 to 215
+and 356 to 359), and in the tool names of sessions 2 and 3 the line
+"summarize_by" after "cross_tabulate_columns" (new lines 301 and 445).
+lstatus-session.txt did not change: its session has no column loader, so
+it gets no summarize_by and its prompt loses the passage. No other golden
+changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes
