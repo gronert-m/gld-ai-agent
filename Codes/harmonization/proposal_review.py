@@ -4079,11 +4079,40 @@ def _population_years(root: Path | None) -> tuple[Any, Any]:
     return bench.population_year(cache), bench.population_15_year(cache)
 
 
-def population_year_line(words: str, used: Any, survey_year: Any) -> str | None:
+def _population_sources(root: Path | None) -> tuple[str | None, str | None]:
+    """(the source of the total population, the source of the population
+    aged 15 and over) of the benchmarks.json of the run: "WDI", "ILOSTAT (UN
+    estimates)" or None for each (Added 2026-10-03, ilopop)."""
+    if root is None:
+        return None, None
+    try:
+        folder = Path(root).parents[3]
+        if Path(root).parents[2].name != "variables":
+            return None, None
+        bench = _benchmarks_module()
+        cache = bench.read_cache(folder / bench.CACHE_NAME)
+    except (ImportError, OSError, ValueError, IndexError):
+        return None, None
+    return (bench.population_source(cache, bench.TOTAL),
+            bench.population_source(cache, bench.AGED_15_PLUS))
+
+
+def population_year_line(words: str, used: Any, survey_year: Any,
+                         source: str | None = None) -> str | None:
     """The line under a population of another year than the survey year, for
     example "population of 2024, the latest WDI year: WDI 2024, 1 year before
-    the survey", or None (Added 2026-10-02, benchmarks)."""
+    the survey", or None (Added 2026-10-02, benchmarks).
+
+    CHANGED (2026-10-03, ilopop): a population from ILOSTAT always has its
+    line, which names the year and the source, for example "population of
+    2003, ILOSTAT (UN estimates)". Another year than the survey year adds the
+    year note, for example "population of 2001, ILOSTAT (UN estimates):
+    ILOSTAT 2001, 2 years before the survey". Owner, 2026-10-03: "Yes. take it
+    from ILOSTAT"."""
     bench = _benchmarks_module()
+    if source == bench.ILOSTAT_POPULATION:
+        note = bench.year_note("ILOSTAT", used, survey_year)
+        return f"{words} of {used}, {source}" + (f": {note}" if note else "")
     note = bench.year_note("WDI", used, survey_year)
     if note is None:
         return None
@@ -4147,6 +4176,15 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
     # CHANGED (2026-10-02, benchmarks): the year of each population. A value
     # of another year than the survey year names its year and the gap.
     total_year, adults_year = _population_years(root)
+    # CHANGED (2026-10-03, ilopop): a population from ILOSTAT has no "WDI" in
+    # its label, and the line under it names the year and the source. Owner,
+    # 2026-10-03: "Yes. take it from ILOSTAT".
+    total_source, adults_source = _population_sources(root)
+
+    def prefix(source: str | None) -> str:
+        # A WDI population, and one of unknown source, keep the label "WDI".
+        return "" if source == _benchmarks_module().ILOSTAT_POPULATION else "WDI "
+
     rule = _finding_metrics(checker, "weight_rule")
     population = (adults if isinstance(rule, Mapping)
                   and rule.get("population") == "aged 15 and over" and adults
@@ -4165,18 +4203,20 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
     lines = [row("sum of weights (whole file)", total)]
     if total_population:
         shown = total_year if total_year is not None else year
-        lines.append(f"{_cut(f'WDI total population {shown}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
+        label = prefix(total_source) + f"total population {shown}"
+        lines.append(f"{_cut(label, _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
                      f"{number(total_population):>16}")
-        note = population_year_line("population", shown, year)
+        note = population_year_line("population", shown, year, total_source)
         if note is not None:
             lines += _fold(note)
     else:
         lines.append(_flagged(screen, "flag", POPULATION_MISSING))
     if adults:
         shown = adults_year if adults_year is not None else year
-        lines.append(f"{_cut(f'WDI population aged 15+ {shown}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
+        label = prefix(adults_source) + f"population aged 15+ {shown}"
+        lines.append(f"{_cut(label, _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
                      f"{number(adults):>16}")
-        note = population_year_line("population aged 15+", shown, year)
+        note = population_year_line("population aged 15+", shown, year, adults_source)
         if note is not None:
             lines += _fold(note)
     report = checker.get("report") if isinstance(checker, Mapping) else None

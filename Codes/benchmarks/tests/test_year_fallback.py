@@ -179,12 +179,19 @@ class TheCacheYearsTests(unittest.TestCase):
     """build_cache records the year of each value and keeps the lookups."""
 
     def opener(self, population_year=2023):
+        # CHANGED (2026-10-03, ilopop): the two ILOSTAT population series
+        # answer with no row, so a WDI population more than 5 years away
+        # gives no population from ILOSTAT either. Before, the fake answered
+        # every ILOSTAT URL with the rate rows, and no test asked these
+        # series. Owner, 2026-10-03: "Yes. take it from ILOSTAT".
         return Opener({
             "worldbank": wdi_body([
                 ("SP.POP.TOTL", population_year, 3_000_000.0),
                 ("SP.POP.1564.TO", 2024, 2_000_000.0),
                 ("SP.POP.65UP.TO", 2024, 400_000.0),
                 ("SL.UEM.TOTL.ZS", 2024, 11.0)]),
+            "POP_2WAP_SEX_AGE_NB_A": ilostat_body([]),
+            "CLD_2POP_SEX_AGE_NB_A": ilostat_body([]),
             "rplumber": ilostat_body([(2022, 7.0)])})
 
     def build(self, root: Path, opener):
@@ -438,14 +445,23 @@ class TheAnswerThatIsNotTheCsvTests(unittest.TestCase):
     def test_a_fetch_of_answers_that_are_not_the_data_fails_every_request(self):
         result = self.build(Opener({"worldbank": HTML_PAGE, "rplumber": HTML_PAGE}))
         self.assertEqual("written", result["status"])
-        self.assertEqual(7, result["requests"])
-        self.assertEqual(7, result["failed_requests"])
-        self.assertEqual(6, sum("not the expected CSV" in sentence
+        # CHANGED (2026-10-03, ilopop): the WDI request gives no population, so
+        # the fetch also asks ILOSTAT for the population aged 15+ and the
+        # children aged 0 to 14. The counts were 7 requests, 7 failed and 6
+        # sentences of an answer that is not the CSV; they are 9, 9 and 8. In
+        # the other direction they were (7, 0); they are (9, 0). Owner,
+        # 2026-10-03, on the offer "When the WDI data service fails, as it did
+        # today, the run would take the population from ILOSTAT instead":
+        # "Yes. take it from ILOSTAT".
+        self.assertEqual(9, result["requests"])
+        self.assertEqual(9, result["failed_requests"])
+        self.assertEqual(8, sum("not the expected CSV" in sentence
                                 for sentence in result["sentences"]))
+        self.assertIsNone(result["population_note"])
         # The other direction: real answers with no value fail no request.
         result = self.build(Opener({"worldbank": wdi_body([]),
                                     "rplumber": ilostat_body([])}))
-        self.assertEqual((7, 0), (result["requests"], result["failed_requests"]))
+        self.assertEqual((9, 0), (result["requests"], result["failed_requests"]))
         self.assertEqual({"wdi": (0, 9), "ilostat": (0, 11)}, result["counts"])
 
 

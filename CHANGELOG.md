@@ -17,6 +17,58 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-03: the population comes from ILOSTAT when WDI gives none (hash: pending)
+
+What changed: when the WDI request of the benchmark fetch gives no
+population, the fetch takes the population from ILOSTAT (UN estimates). WDI
+stays first: a WDI value is never replaced.
+
+1. **When it happens.** The WDI request failed, or it gave no value within
+   5 years of the survey year. The fetch then sends one or two more requests
+   to ILOSTAT, under the same yes. A WDI request that gave the total
+   population but not the population aged 15 and over gets only that one
+   from ILOSTAT.
+2. **The series.** The population aged 15 and over is POP_2WAP_SEX_AGE_NB_A
+   (both sexes, age 15+). The total population is that value plus the
+   children aged 0 to 14 of CLD_2POP_SEX_AGE_NB_A, of one common year. Both
+   are UN estimates in thousands, so the fetch multiplies them by 1,000. The
+   year rule is the same as for WDI: the survey year, else the nearest year
+   within 5 years. For THA 2003 on 2026-10-03, the total was 64,868,168
+   (WDI says 64,868,166), and the population aged 15 and over was
+   49,974,435.
+3. **What benchmarks.json keeps.** A new part, `population`, names the
+   source ("WDI" or "ILOSTAT (UN estimates)"), the year and the value of each
+   population. A failed ILOSTAT request keeps no value, as before.
+4. **The weight card.** A population from ILOSTAT has no "WDI" in its
+   label. The line under it names the year and the source, for example
+   "population of 2003, ILOSTAT (UN estimates)". A year that is not the
+   survey year adds the gap, as before.
+5. **The fetch line.** One dim line under it names the fallback, for example
+   "WDI did not answer; the population comes from ILOSTAT (UN estimates)."
+   The line of `python3 Codes/benchmarks/benchmarks.py <survey> --yes` does
+   the same. When WDI and ILOSTAT both fail, you see one line and no
+   population, as before.
+6. **The question and the plan page.** A population from ILOSTAT counts as
+   the population, so the plan page row "benchmark fetch" is done. A failed
+   WDI request still makes the next run ask the fetch question again,
+   because the WDI rates are missing.
+
+Why: on 2026-10-03 the WDI data service answered 502 to every data request
+for hours (THA 2003), while ILOSTAT answered. The offer was: "When the WDI
+data service fails, as it did today, the run would take the population from
+ILOSTAT instead". The owner said: "Yes. take it from ILOSTAT".
+
+A note on the series: the ILOSTAT series POP_2POP_SEX_NB_A is called
+"Population by sex", but its value is the population aged 15 and over (THA
+2003: 49,974,435, the same number as POP_2WAP_SEX_AGE_NB_A at age 15+). So
+the fetch does not use it for the total population.
+
+What you will see: when WDI is down, the weight card still shows the
+population and its ratios, with the ILOSTAT source and year, and the fetch
+line says where the population came from.
+
+---
+
 ## 2026-10-03: the relationharm card shows the codes before and after the head rule, and a household list keeps the ids (hash: pending)
 
 What changed: the NUMBERS table of the `relationharm` card has two count

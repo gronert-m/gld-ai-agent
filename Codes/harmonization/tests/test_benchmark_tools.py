@@ -259,11 +259,18 @@ class TheStartTests(unittest.TestCase):
                 self.assertEqual(prompt + 2, len(held.lines))
 
     def test_a_failed_fetch_prints_one_line_and_goes_on(self):
+        # CHANGED (2026-10-03, ilopop): the network is off for the two ILOSTAT
+        # population requests too. They are new: a fetch with no WDI
+        # population asks ILOSTAT for it. Without this input they answered
+        # with no row. The assertions do not change. Owner, 2026-10-03: "Yes.
+        # take it from ILOSTAT".
         opener = Opener(wdi={"SP.POP.TOTL": OSError("the network is off")},
                         ilostat={"UNE_DEAP_SEX_AGE_RT_A": OSError("off"),
                                  "EMP_TEMP_SEX_ECO_NB_A": OSError("off"),
                                  "EMP_TEMP_SEX_STE_NB_A": OSError("off"),
-                                 "EMP_TEMP_SEX_INS_NB_A": OSError("off")})
+                                 "EMP_TEMP_SEX_INS_NB_A": OSError("off"),
+                                 "POP_2WAP_SEX_AGE_NB_A": OSError("off"),
+                                 "CLD_2POP_SEX_AGE_NB_A": OSError("off")})
         # CHANGED (2026-10-03, compare): one "yes" (the lookup question is
         # gone), and the flag line is the last line; the test asserted a blank
         # line after it. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
@@ -330,8 +337,14 @@ class TheStartTests(unittest.TestCase):
 
         _found, held = self.start("yes", "no", opener=opener)
         answered = held.lines.index(bt.FETCH_PROMPT + "yes")
+        # CHANGED (2026-10-03, ilopop): the fetch also asks ILOSTAT for the
+        # population aged 15+ and the children aged 0 to 14, and both answer
+        # with no row, so the line counts 9 web requests. It said "1 of 7".
+        # Owner, 2026-10-03, on the offer "When the WDI data service fails, as
+        # it did today, the run would take the population from ILOSTAT
+        # instead": "Yes. take it from ILOSTAT".
         self.assertEqual("flag  benchmark fetch: no WDI population within 5 years of "
-                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 7 web requests "
+                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 9 web requests "
                          "failed. The weight card shows no population.",
                          held.lines[answered + 1])
 

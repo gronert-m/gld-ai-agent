@@ -59,6 +59,15 @@ POP_XWAP_SEX_AGE_EDU_NB_A) with the filters sex, classif1 and classif2.
 What leaves the machine is the country code, the years, the id and the
 filter codes, in a URL.
 
+CHANGED (2026-10-03, ilopop): the population from ILOSTAT when WDI gives
+none. Owner, 2026-10-03, on the offer "When the WDI data service fails, as it
+did today, the run would take the population from ILOSTAT instead": "Yes.
+take it from ILOSTAT". When the WDI request gives no total population, or no
+population aged 15 and over, the fetch asks ILOSTAT for the UN estimates of
+that population (ILOSTAT_POPULATION_SERIES), with the same year fallback.
+WDI stays first: a WDI value is never replaced. The block ``population`` of
+the cache records the source and the year of each population.
+
     python3 benchmarks.py <survey_dir> [--yes]
 """
 from __future__ import annotations
@@ -107,6 +116,35 @@ POPULATION_INDICATOR = "SP.POP.TOTL"
 # over." The two series go into the one WDI request of the rates, so the
 # fetch makes no new request (decision B4b-D12).
 POPULATION_15_INDICATORS = ("SP.POP.1564.TO", "SP.POP.65UP.TO")
+
+# CHANGED (2026-10-03, ilopop): the populations from ILOSTAT when WDI gives
+# none. Owner, 2026-10-03: "Yes. take it from ILOSTAT". On 2026-10-03 the WDI
+# data API answered 502 to every data request for hours, and rplumber.ilo.org
+# answered. Both series are UN estimates and projections (July 2024) in
+# thousands, so the fetch multiplies each value by 1,000. The population aged
+# 15 and over is the sex total of POP_2WAP_SEX_AGE_NB_A at AGE_YTHADULT_YGE15.
+# The total population is that value plus the sex total of
+# CLD_2POP_SEX_AGE_NB_A at AGE_CLDVERSION_Y00-14 (the children aged 0 to 14),
+# at one common year. Measured on 2026-10-03: THA 2003 gave 49,974.435 and
+# 14,893.733 (sum 64,868,168; WDI SP.POP.TOTL 64,868,166), and GHA 2025 gave
+# 22,641.114 and 12,423.159 (sum 35,064,273; WDI 35,064,272). The fetch does
+# not use POP_2POP_SEX_NB_A ("Population by sex"): its sex total equals the
+# population aged 15+ to the last digit (THA 2003 49,974.435, GHA 2020 to 2030),
+# so it is not the total population.
+ILOSTAT_POPULATION = "ILOSTAT (UN estimates)"
+WDI_POPULATION = "WDI"
+POPULATION_15_SERIES = ("POP_2WAP_SEX_AGE_NB_A", "AGE_YTHADULT_YGE15")
+POPULATION_0_14_SERIES = ("CLD_2POP_SEX_AGE_NB_A", "AGE_CLDVERSION_Y00-14")
+ILOSTAT_POPULATION_SERIES = (POPULATION_15_SERIES, POPULATION_0_14_SERIES)
+POPULATION_UNIT = 1000
+# The two populations of the cache block "population", and their words.
+TOTAL = "total"
+AGED_15_PLUS = "aged_15_plus"
+POPULATION_WORDS = {TOTAL: "total population", AGED_15_PLUS: "population aged 15+"}
+# The words of the live line for each ILOSTAT population request.
+_REQUEST_WORDS = {POPULATION_15_SERIES[0]: "ILOSTAT population aged 15+ (UN estimates)",
+                  POPULATION_0_14_SERIES[0]: "ILOSTAT population aged 0 to 14 "
+                                             "(UN estimates)"}
 
 # CHANGED (2026-10-02, benchmarks): one request asks for a range of years
 # (YEAR_WINDOW before and after the survey year), and a page holds 1,000
@@ -715,23 +753,79 @@ def read_cache(path: Path | str) -> dict[str, Any] | None:
         if isinstance(years, dict):
             source["years"] = {str(key): _year(entry)
                                for key, entry in years.items()}
+    # CHANGED (2026-10-03, ilopop): the source, the year and the value of each
+    # population. An edited value passes the tolerant number reader.
+    block = held.get("population")
+    if isinstance(block, dict):
+        for kind in (TOTAL, AGED_15_PLUS):
+            entry = block.get(kind)
+            if isinstance(entry, dict):
+                entry["value"] = _edited_number(entry.get("value"))
+                entry["year"] = _year(entry.get("year"))
     lookups = held.get("lookups")
     held["lookups"] = lookups if isinstance(lookups, dict) else {}
     return held
+
+
+def _wdi_values(cache: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The saved WDI values of the cache, or None."""
+    if not isinstance(cache, dict):
+        return None
+    wdi = (cache.get("sources") or {}).get("wdi")
+    values = wdi.get("values") if isinstance(wdi, dict) else None
+    return values if isinstance(values, dict) else None
+
+
+def _wdi_population(cache: dict[str, Any] | None) -> float | None:
+    """The saved WDI total population (SP.POP.TOTL), or None."""
+    values = _wdi_values(cache)
+    return None if values is None else _edited_number(values.get(POPULATION_INDICATOR))
+
+
+def _wdi_population_15(cache: dict[str, Any] | None) -> float | None:
+    """The saved WDI population aged 15 and over: the sum of the two series
+    of POPULATION_15_INDICATORS when both are numbers above 0, or None."""
+    values = _wdi_values(cache)
+    if values is None:
+        return None
+    parts = [_edited_number(values.get(name)) for name in POPULATION_15_INDICATORS]
+    if any(part is None or part <= 0 for part in parts):
+        return None
+    return float(sum(parts))
+
+
+def _ilostat_population(cache: dict[str, Any] | None,
+                        kind: str) -> tuple[float | None, int | None]:
+    """(the value, its year) of one ILOSTAT population of the block
+    ``population`` (TOTAL or AGED_15_PLUS), or (None, None).
+
+    Added (2026-10-03, ilopop). Only an entry whose source is
+    ILOSTAT_POPULATION and whose value is above 0 counts. A WDI value is read
+    from the WDI values of the cache, never from the block."""
+    block = cache.get("population") if isinstance(cache, dict) else None
+    entry = block.get(kind) if isinstance(block, dict) else None
+    if not isinstance(entry, dict) or entry.get("source") != ILOSTAT_POPULATION:
+        return None, None
+    value = _edited_number(entry.get("value"))
+    if value is None or value <= 0:
+        return None, None
+    return value, _year(entry.get("year"))
 
 
 def population(cache: dict[str, Any] | None) -> float | None:
     """The saved WDI total population (SP.POP.TOTL) of the cache, or None.
 
     Added (2026-10-01, B2 new constructions). A cache from before the
-    population, or a fetch with no value, gives None: an honest hole."""
-    if not isinstance(cache, dict):
-        return None
-    wdi = (cache.get("sources") or {}).get("wdi")
-    values = wdi.get("values") if isinstance(wdi, dict) else None
-    if not isinstance(values, dict):
-        return None
-    return _edited_number(values.get(POPULATION_INDICATOR))
+    population, or a fetch with no value, gives None: an honest hole.
+
+    CHANGED (2026-10-03, ilopop): when the cache holds no WDI total population
+    above 0, the ILOSTAT total population of the block ``population`` (owner:
+    "Yes. take it from ILOSTAT"). A WDI value above 0 always comes first."""
+    value = _wdi_population(cache)
+    if value is not None and value > 0:
+        return value
+    fallback, _used = _ilostat_population(cache, TOTAL)
+    return fallback if fallback is not None else value
 
 
 def population_15_plus(cache: dict[str, Any] | None) -> float | None:
@@ -740,17 +834,28 @@ def population_15_plus(cache: dict[str, Any] | None) -> float | None:
     Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "The benchmark step
     also fetches the population aged 15 and over." It is the sum of the two
     series of POPULATION_15_INDICATORS when both are numbers above 0. A
-    cache from before B4b, or a fetch with a null, gives None."""
-    if not isinstance(cache, dict):
-        return None
-    wdi = (cache.get("sources") or {}).get("wdi")
-    values = wdi.get("values") if isinstance(wdi, dict) else None
-    if not isinstance(values, dict):
-        return None
-    parts = [_edited_number(values.get(name)) for name in POPULATION_15_INDICATORS]
-    if any(part is None or part <= 0 for part in parts):
-        return None
-    return float(sum(parts))
+    cache from before B4b, or a fetch with a null, gives None.
+
+    CHANGED (2026-10-03, ilopop): when the WDI pair gives none, the ILOSTAT
+    population aged 15 and over of the block ``population``."""
+    value = _wdi_population_15(cache)
+    if value is not None:
+        return value
+    return _ilostat_population(cache, AGED_15_PLUS)[0]
+
+
+def population_source(cache: dict[str, Any] | None, kind: str = TOTAL) -> str | None:
+    """The source of one population of the cache (TOTAL or AGED_15_PLUS):
+    "WDI", "ILOSTAT (UN estimates)", or None when the cache holds none.
+
+    Added (2026-10-03, ilopop)."""
+    if kind == TOTAL:
+        wdi = _wdi_population(cache)
+        if wdi is not None and wdi > 0:
+            return WDI_POPULATION
+    elif _wdi_population_15(cache) is not None:
+        return WDI_POPULATION
+    return ILOSTAT_POPULATION if _ilostat_population(cache, kind)[0] is not None else None
 
 
 def failed_requests(cache: dict[str, Any] | None) -> int:
@@ -768,7 +873,10 @@ def holds_population(cache: dict[str, Any] | None) -> bool:
 
     Added (2026-10-02, benchmarks). The run fetches the benchmarks when
     benchmarks.json is missing or this is False, and the plan page row
-    "benchmark fetch" is done only when it is True."""
+    "benchmark fetch" is done only when it is True.
+
+    CHANGED (2026-10-03, ilopop): an ILOSTAT total population above 0 also
+    counts (population)."""
     value = population(cache)
     return value is not None and value > 0
 
@@ -792,16 +900,24 @@ def value_year(cache: dict[str, Any] | None, source: str,
 
 
 def population_year(cache: dict[str, Any] | None) -> int | None:
-    """The year of the saved total population (Added 2026-10-02)."""
+    """The year of the saved total population (Added 2026-10-02).
+
+    CHANGED (2026-10-03, ilopop): the year of the ILOSTAT total population when
+    the population comes from ILOSTAT."""
+    if population_source(cache, TOTAL) == ILOSTAT_POPULATION:
+        return _ilostat_population(cache, TOTAL)[1]
     return value_year(cache, "wdi", POPULATION_INDICATOR)
 
 
 def population_15_year(cache: dict[str, Any] | None) -> int | None:
     """The year of the saved population aged 15 and over: the one year of
     its two series (fetch_wdi takes one common year for them), or None
-    (Added 2026-10-02)."""
-    if population_15_plus(cache) is None:
-        return None
+    (Added 2026-10-02).
+
+    CHANGED (2026-10-03, ilopop): the year of the ILOSTAT population aged 15
+    and over when the WDI pair gives none."""
+    if _wdi_population_15(cache) is None:
+        return _ilostat_population(cache, AGED_15_PLUS)[1]
     years = {value_year(cache, "wdi", name) for name in POPULATION_15_INDICATORS}
     return years.pop() if len(years) == 1 else None
 
@@ -848,6 +964,96 @@ def _needed_series(rows: list[str]) -> dict[tuple, list[str]]:
     return needed
 
 
+# ---------------------------------------------------------------------------
+# the population from ILOSTAT (Added 2026-10-03, ilopop)
+# ---------------------------------------------------------------------------
+
+
+def _population_entry(source: str | None = None, year: Any = None,
+                      value: float | None = None,
+                      series: tuple[str, ...] = ()) -> dict[str, Any]:
+    """One population of the cache block ``population``."""
+    return {"source": source, "year": _year(year), "value": value,
+            "series": list(series)}
+
+
+def _wdi_population_block(wdi: dict[str, Any]) -> dict[str, Any]:
+    """The block ``population`` of one WDI answer: each population that WDI
+    gives above 0 has the source "WDI" and its year; the other has no
+    source."""
+    values = wdi.get("values") or {}
+    years = wdi.get("years") or {}
+    block = {TOTAL: _population_entry(), AGED_15_PLUS: _population_entry()}
+    total = _number(values.get(POPULATION_INDICATOR))
+    if total is not None and total > 0:
+        block[TOTAL] = _population_entry(WDI_POPULATION, years.get(POPULATION_INDICATOR),
+                                         total, (POPULATION_INDICATOR,))
+    parts = [_number(values.get(name)) for name in POPULATION_15_INDICATORS]
+    if all(part is not None and part > 0 for part in parts):
+        block[AGED_15_PLUS] = _population_entry(
+            WDI_POPULATION, years.get(POPULATION_15_INDICATORS[0]),
+            float(sum(parts)), POPULATION_15_INDICATORS)
+    return block
+
+
+def persons_by_year(rows: list[dict]) -> dict[int, float]:
+    """{year: persons} of one ILOSTAT population answer in thousands: the
+    first numeric obs_value above 0 of each year, times POPULATION_UNIT,
+    rounded to whole persons."""
+    found: dict[int, float] = {}
+    for row in rows:
+        found_year = _year(row.get("time"))
+        value = _obs_value(row)
+        if found_year is not None and value is not None and value > 0:
+            found.setdefault(found_year, float(round(value * POPULATION_UNIT)))
+    return found
+
+
+def ilostat_population_block(block: dict[str, Any], adults: dict[int, float] | None,
+                             children: dict[int, float] | None,
+                             year: int | str) -> dict[str, Any]:
+    """The block with the ILOSTAT populations in place of the missing ones.
+
+    ``adults`` and ``children`` are persons_by_year of the population aged
+    15+ and of the children aged 0 to 14 (None for a failed or unasked
+    request). A missing population aged 15+ takes the nearest year of
+    ``adults``. A missing total population is adults plus children at the
+    nearest year that both hold. An entry with a source (WDI) stays."""
+    held = {kind: dict(entry) for kind, entry in block.items()}
+    if held[AGED_15_PLUS]["source"] is None and adults:
+        picked = nearest_year(adults, year)
+        if picked is not None:
+            held[AGED_15_PLUS] = _population_entry(
+                ILOSTAT_POPULATION, picked, adults[picked], (POPULATION_15_SERIES[0],))
+    if held[TOTAL]["source"] is None and adults and children:
+        picked = nearest_year(set(adults) & set(children), year)
+        if picked is not None:
+            held[TOTAL] = _population_entry(
+                ILOSTAT_POPULATION, picked, adults[picked] + children[picked],
+                tuple(series for series, _code in ILOSTAT_POPULATION_SERIES))
+    return held
+
+
+def population_note(block: dict[str, Any], year: int | str,
+                    wdi_error: str | None) -> str | None:
+    """The sentence that names the fallback, for example "WDI did not answer;
+    the population comes from ILOSTAT (UN estimates).", or None when no
+    population comes from ILOSTAT. ``wdi_error`` is the error of a failed
+    WDI request, or None when WDI answered."""
+    kinds = [kind for kind in (TOTAL, AGED_15_PLUS)
+             if (block.get(kind) or {}).get("source") == ILOSTAT_POPULATION]
+    if not kinds:
+        return None
+    what = "population" if len(kinds) == 2 else POPULATION_WORDS[kinds[0]]
+    if wdi_error is None:
+        reason = f"WDI has no {what} within {YEAR_WINDOW} years of {year}"
+    elif "refused the request" in wdi_error:
+        reason = "WDI refused the request"
+    else:
+        reason = "WDI did not answer"
+    return f"{reason}; the {what} comes from {ILOSTAT_POPULATION}."
+
+
 def build_cache(survey_root: Path | str, *, country: str,
                 year: int | str, rows: list[str] | None = None,
                 opener=None, ask=None, on_request=None,
@@ -868,6 +1074,17 @@ def build_cache(survey_root: Path | str, *, country: str,
     CHANGED (2026-10-02, benchmarks): each value takes its year by the year
     fallback (nearest_year), and ``years`` of each source records it. The
     saved ``lookups`` of an earlier cache stay.
+
+    CHANGED (2026-10-03, ilopop): after the WDI request, a missing total
+    population or population aged 15 and over comes from ILOSTAT. Owner,
+    2026-10-03: "Yes. take it from ILOSTAT". The fetch then sends one request
+    for the population aged 15+ and, for a missing total, one for the
+    children aged 0 to 14 (ILOSTAT_POPULATION_SERIES), so ``requests`` grows
+    by 1 or 2 after the WDI answer. A WDI value is never replaced. The cache
+    block ``population`` records the source, the year and the value of each
+    population, and ``population_note`` of the result names the fallback. A
+    failed ILOSTAT request gives no value and counts as a failed request. A
+    fetch with no WDI request (no WDI row) asks ILOSTAT for no population.
     """
     survey_root = Path(survey_root)
     rows = [row_id for row_id in (rows or list(ROW_DEFINITIONS))
@@ -907,6 +1124,7 @@ def build_cache(survey_root: Path | str, *, country: str,
     requests = (1 if indicators else 0) + len(series)
     number = 0
     wdi: dict[str, Any] = {"url": None, "values": {}}
+    wdi_error: str | None = None
     if indicators:
         number += 1
         # CHANGED (2026-10-01, B2 new constructions): the same request also
@@ -927,6 +1145,36 @@ def build_cache(survey_root: Path | str, *, country: str,
             sentences.append(f"the WDI fetch failed: {exc}")
             failed["wdi"] += 1
             unanswered += "refused the request" not in str(exc)
+            wdi_error = str(exc)
+
+    # CHANGED (2026-10-03, ilopop): the populations that WDI did not give come
+    # from ILOSTAT (owner: "Yes. take it from ILOSTAT"). WDI stays first.
+    block = _wdi_population_block(wdi)
+    missing = ([kind for kind in (TOTAL, AGED_15_PLUS) if block[kind]["source"] is None]
+               if indicators else [])
+    # The total population needs the population aged 15+ and the children.
+    asked = ([POPULATION_15_SERIES] if missing else []) \
+        + ([POPULATION_0_14_SERIES] if TOTAL in missing else [])
+    requests += len(asked)
+    persons: dict[str, dict[int, float]] = {}
+    population_urls: list[str] = []
+    for series_id, code in asked:
+        number += 1
+        heard(number, requests, _REQUEST_WORDS[series_id])
+        try:
+            found = fetch_ilostat(series_id, country, year, opener,
+                                  sex="SEX_T", classif1=code)
+        except Exception as exc:  # noqa: BLE001 - transport or parse
+            sentences.append(f"the ILOSTAT fetch for {series_id} failed: {exc}")
+            failed["ilostat"] += 1
+            unanswered += "refused the request" not in str(exc)
+            continue
+        population_urls.append(found["url"])
+        persons[series_id] = persons_by_year(found["rows"])
+    block = ilostat_population_block(block, persons.get(POPULATION_15_SERIES[0]),
+                                     persons.get(POPULATION_0_14_SERIES[0]), year)
+    note = population_note(block, year, wdi_error)
+    block["urls"] = population_urls
 
     # CHANGED (2026-10-02, benchmarks): ``years`` gives the year of each
     # ILOSTAT value.
@@ -981,6 +1229,9 @@ def build_cache(survey_root: Path | str, *, country: str,
         "band_note": BAND_NOTE,
         "sources": {"wdi": wdi, "ilostat": ilostat, "report": report},
         "failed_requests": unanswered,
+        # CHANGED (2026-10-03, ilopop): the source and the year of each
+        # population.
+        "population": block,
     }
     if prior is not None and _edited_number(prior.get("band")) is not None:
         # A hand-edited band survives a re-fetch.
@@ -1000,7 +1251,8 @@ def build_cache(survey_root: Path | str, *, country: str,
     return {"status": "written", "path": path, "cache": cache,
             "consent": lines, "sentences": sentences, "counts": counts,
             "requests": requests,
-            "failed_requests": failed["wdi"] + failed["ilostat"]}
+            "failed_requests": failed["wdi"] + failed["ilostat"],
+            "population_note": note}
 
 
 # ---------------------------------------------------------------------------
@@ -1396,6 +1648,11 @@ def fetch_result_lines(result: dict[str, Any], screen: Any, *,
     "✓ benchmark rates: WDI 9 of 9 · ILOSTAT 11 of 11 · 0:09". A fetch
     whose web requests all failed gets the yellow line of section
     14.6; the run goes on, and the cache keeps no value for it.
+
+    CHANGED (2026-10-03, ilopop): a population from ILOSTAT adds one dim line
+    under the result line that names the fallback, for example "WDI did not
+    answer; the population comes from ILOSTAT (UN estimates)." (owner: "Yes.
+    take it from ILOSTAT").
     """
     import progress  # noqa: PLC0415
 
@@ -1415,6 +1672,7 @@ def fetch_result_lines(result: dict[str, Any], screen: Any, *,
     detail = [progress.task_clock(seconds)] if seconds is not None else []
     failed = int(result.get("failed_requests") or 0)
     requests = int(result.get("requests") or 0)
+    note = result.get("population_note")
     if failed and failed >= requests:
         screen.mark("flag", text + ". The web requests failed.", whole=True)
     elif failed:
@@ -1423,7 +1681,11 @@ def fetch_result_lines(result: dict[str, Any], screen: Any, *,
             detail=detail)
     else:
         screen.mark("done", text, detail=detail)
+        if note:
+            screen.dim(str(note), 4)
         return
+    if note:
+        screen.dim(str(note), 4)
     for sentence in result.get("sentences") or []:
         screen.dim(sentence[:1].upper() + sentence[1:], 4)
     screen.dim("The cache keeps no value for a failed request. The next "

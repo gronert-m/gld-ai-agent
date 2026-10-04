@@ -98,7 +98,18 @@ class TestTheBenchmarkScreens(unittest.TestCase):
             on_request=lambda *args: heard.append(args))
         self.assertEqual("", text)
         self.assertEqual("written", result["status"])
-        self.assertEqual(7, len(heard))
+        # CHANGED (2026-10-03, ilopop): the fake WDI answer holds no
+        # population, so the fetch asks ILOSTAT for the population aged 15+
+        # and the children aged 0 to 14 after the WDI answer. The count of
+        # requests was 7; it is 9, and the total of the live line grows from 7
+        # to 9 at the second request. Owner, 2026-10-03, on the offer "When the
+        # WDI data service fails, as it did today, the run would take the
+        # population from ILOSTAT instead": "Yes. take it from ILOSTAT".
+        self.assertEqual(9, len(heard))
+        self.assertEqual((2, 9, "ILOSTAT population aged 15+ (UN estimates)"),
+                         heard[1])
+        self.assertEqual((3, 9, "ILOSTAT population aged 0 to 14 (UN estimates)"),
+                         heard[2])
         # CHANGED (2026-10-01, B2 new constructions): the one WDI request also
         # fetches the total population (spec S5: "The benchmark step also
         # fetches the WDI total population (SP.POP.TOTL)"). The words were

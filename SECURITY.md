@@ -281,7 +281,14 @@ one download of the ILOSTAT catalogue and of the WDI indicator list (no
 country code, no survey data), and an ILOSTAT lookup also sends the filter
 codes of the series (sex, classif1, classif2). The fetch question also comes
 again after a fetch with a request that gave no answer, and after
-`--fresh`, which moves benchmarks.json into the archive folder.
+`--fresh`, which moves benchmarks.json into the archive folder. Since
+2026-10-03, when WDI gives no population, the same fetch (under the same
+yes) sends one or two more requests to rplumber.ilo.org for the UN estimates
+of the population: POP_2WAP_SEX_AGE_NB_A (sex=SEX_T,
+classif1=AGE_YTHADULT_YGE15) and, for the total population,
+CLD_2POP_SEX_AGE_NB_A (sex=SEX_T, classif1=AGE_CLDVERSION_Y00-14). Each sends
+the country code, the years, the series id and the two filter codes, and no
+survey data. The ids and the codes are fixed in the code.
 
 **The escape hatch is closed.** The older readiness and wba entry points used to
 accept a personal-key provider that sent the same content to a public API off

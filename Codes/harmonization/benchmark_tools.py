@@ -27,6 +27,9 @@ The parts of this module:
   the part where it asys "agents may look up WDI and ILOSTAT values for GHA"
   we dont care no need for permission". The fetch question also comes when
   the last fetch had a failed request (needs_fetch).
+  CHANGED (2026-10-03, ilopop): when WDI gives no population, the fetch takes
+  it from ILOSTAT (UN estimates), and the fetch line names the fallback in
+  one dim line. Owner, 2026-10-03: "Yes. take it from ILOSTAT".
 * ``SessionBenchmarks`` gives a session its tools. ``lookup_benchmark``
   (when the run context allows the look-ups) gives one WDI or ILOSTAT value,
   with the year fallback of benchmarks.lookup and the other series of
@@ -475,7 +478,14 @@ def _counts_text(result: Mapping[str, Any], sep: str) -> str:
 
 
 def fetch_line(screen: Any, result: Mapping[str, Any], year: int) -> None:
-    """The one line of a fetch that ran."""
+    """The one line of a fetch that ran.
+
+    CHANGED (2026-10-03, ilopop): a population from ILOSTAT adds one dim line
+    under it that names the fallback (benchmarks.population_note), for example
+    "WDI did not answer; the population comes from ILOSTAT (UN estimates)."
+    Owner, 2026-10-03: "Yes. take it from ILOSTAT". The year note of an
+    ILOSTAT population names ILOSTAT. A fetch with no ILOSTAT population keeps
+    its one line."""
     sep = getattr(screen, "sep", ", ")
     if str(result.get("status")) != "written":
         screen.mark("flag", FETCH_FAILED, whole=True)
@@ -496,12 +506,24 @@ def fetch_line(screen: Any, result: Mapping[str, Any], year: int) -> None:
         screen.mark("flag", FETCH_NO_POPULATION.format(
             window=benchmarks.YEAR_WINDOW, year=year, sep=sep,
             counts=counts), whole=True)
+        _fallback_line(screen, result)
         return
     used = benchmarks.population_year(cache)
-    note = benchmarks.year_note("WDI", used, year)
+    source = ("ILOSTAT" if benchmarks.population_source(cache)
+              == benchmarks.ILOSTAT_POPULATION else "WDI")
+    note = benchmarks.year_note(source, used, year)
     screen.mark("flag" if failed else "done", FETCH_DONE.format(
         year=used, note=f" ({note})" if note else "", sep=sep,
         counts=counts), whole=bool(failed))
+    _fallback_line(screen, result)
+
+
+def _fallback_line(screen: Any, result: Mapping[str, Any]) -> None:
+    """The dim line that names the ILOSTAT fallback, when the fetch took a
+    population from ILOSTAT (Added 2026-10-03, ilopop)."""
+    note = result.get("population_note")
+    if note:
+        screen.dim(str(note), 4)
 
 
 def needs_fetch(survey: Path | str) -> bool:
@@ -512,7 +534,12 @@ def needs_fetch(survey: Path | str) -> bool:
     failed request (benchmarks.failed_requests), so the next run asks the
     fetch question again. Owner, 2026-10-03: "when i did the --fresh, the
     question of fetching the bencharm rates and population was not asked".
-    A request that answered with no value is not a failure."""
+    A request that answered with no value is not a failure.
+
+    CHANGED (2026-10-03, ilopop): an ILOSTAT total population counts as a
+    population (benchmarks.holds_population). Owner, 2026-10-03: "Yes. take
+    it from ILOSTAT". A failed WDI request still makes the next run ask the
+    fetch question again, as above, because the WDI rates are missing."""
     try:
         cache = benchmarks.read_cache(benchmarks.cache_path(survey))
     except ValueError:

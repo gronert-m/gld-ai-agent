@@ -1074,7 +1074,10 @@ def weight_populations(survey: Path) -> dict[str, float | None]:
     one that the file does not hold. Reading the file never touches the
     network.
 
-    Added (2026-10-01, B4b item 16)."""
+    Added (2026-10-01, B4b item 16). CHANGED (2026-10-03, ilopop): a
+    population that WDI did not give comes from ILOSTAT (UN estimates) when
+    the fetch found it there (benchmarks.population and population_15_plus).
+    The code here does not change."""
     found: dict[str, float | None] = {TOTAL_POPULATION: None,
                                       POPULATION_15_PLUS: None}
     try:

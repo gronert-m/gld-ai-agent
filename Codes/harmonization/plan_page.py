@@ -251,7 +251,11 @@ def benchmarks_hold_values(survey: Path | str) -> bool:
     """True when the benchmarks.json of the survey holds the WDI total
     population (benchmarks.holds_population). A missing file, a file that
     does not read and a file with no population give False. Reading the
-    file never touches the network (Added 2026-10-02, benchmarks)."""
+    file never touches the network (Added 2026-10-02, benchmarks).
+
+    CHANGED (2026-10-03, ilopop): a total population from ILOSTAT (UN
+    estimates) also makes the row done. Owner, 2026-10-03: "Yes. take it from
+    ILOSTAT"."""
     folder = str(CODES / "benchmarks")
     if folder not in sys.path:
         sys.path.insert(0, folder)

@@ -1447,6 +1447,8 @@ is the source divided by k, the number of periods, with the operation
 `divide_by_periods`), "other" when both kinds or no kind hold (the agent
 reasons, and the card shows the ratios), and "no_population" with no
 population. The check `weight_rule` holds the proposal to the verdict.
+Since 2026-10-03, a population that WDI does not give comes from ILOSTAT
+(UN estimates) when ILOSTAT has it (see **ILOSTAT population**).
 
 **Benchmark fetch question.** The free question that the harmonization run
 asks before the first paid step when `Work/harmonization/benchmarks.json` is
@@ -1457,7 +1459,19 @@ The plan page row "benchmark fetch" is done only when the file holds the
 population. Since 2026-10-03 the question also comes when the last fetch had
 a request that gave no answer (a "no value" answer and an API refusal do not
 count), and `--fresh` of the whole run moves benchmarks.json into the
-archive, so the fresh run asks it.
+archive, so the fresh run asks it. Since 2026-10-03 a total population from
+ILOSTAT (UN estimates) also counts as the population.
+
+**ILOSTAT population.** The population that the benchmark fetch takes from
+ILOSTAT when WDI gives none (2026-10-03, owner: "Yes. take it from
+ILOSTAT"). The population aged 15 and over is the ILOSTAT series
+POP_2WAP_SEX_AGE_NB_A (both sexes, age 15+). The total population is that
+value plus the children aged 0 to 14 of CLD_2POP_SEX_AGE_NB_A, of one common
+year. Both series are UN estimates in thousands, so the fetch multiplies them
+by 1,000. The year fallback applies. A WDI value is never replaced.
+benchmarks.json names the source and the year of each population, and the
+weight card shows them, for example "population of 2003, ILOSTAT (UN
+estimates)".
 
 **Year fallback.** The rule that picks the year of a benchmark value
 (2026-10-02). The value of the survey year comes first. Without it, the

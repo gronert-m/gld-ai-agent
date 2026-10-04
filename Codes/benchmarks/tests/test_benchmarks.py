@@ -121,6 +121,13 @@ class FakeOpener:
             return RATE_CSV
         if "EMP_TEMP_SEX_ECO_NB_A" in url:
             return COUNTS_CSV
+        # CHANGED (2026-10-03, ilopop): the two ILOSTAT population series of
+        # a fetch with no WDI population answer with no row, as a real answer
+        # with no value. Before, no test asked them. Owner, 2026-10-03: "Yes.
+        # take it from ILOSTAT".
+        if any(series in url for series, _code in
+               benchmarks.ILOSTAT_POPULATION_SERIES):
+            return "\ufeff" + ILOSTAT_HEADER + "\n"
         raise AssertionError(f"unexpected URL: {url}")
 
 
@@ -343,7 +350,18 @@ class TestThePopulation(unittest.TestCase):
             # The rate counts stay over the 4 rates of the rows: the
             # population is not a rate.
             self.assertEqual((3, 4), result["counts"]["wdi"])
-            self.assertEqual(3, result["requests"])
+            # CHANGED (2026-10-03, ilopop): the WDI answer of this test holds
+            # the total population but not the two series of the population
+            # aged 15 and over, so the fetch asks ILOSTAT for that population
+            # in one more request. The count was 3. Owner, 2026-10-03, on the
+            # offer "When the WDI data service fails, as it did today, the run
+            # would take the population from ILOSTAT instead": "Yes. take it
+            # from ILOSTAT".
+            self.assertEqual(4, result["requests"])
+            self.assertEqual(["POP_2WAP_SEX_AGE_NB_A"],
+                             [series for url in opener.urls
+                              for series, _code in benchmarks.ILOSTAT_POPULATION_SERIES
+                              if series in url])
 
     def test_a_missing_population_stays_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -396,7 +414,14 @@ class TestThePopulationAged15AndOver(unittest.TestCase):
                              benchmarks.population_15_plus(cache))
             # The rate counts stay over the 4 rates of the rows.
             self.assertEqual((3, 4), result["counts"]["wdi"])
-            self.assertEqual(3, result["requests"])
+            # CHANGED (2026-10-03, ilopop): the WDI answer of this test holds
+            # no total population, so the fetch asks ILOSTAT for the
+            # population aged 15+ and the children aged 0 to 14 in two more
+            # requests. The count was 3. The population aged 15 and over stays
+            # the WDI sum above. Owner, 2026-10-03, on the offer "When the WDI
+            # data service fails, as it did today, the run would take the
+            # population from ILOSTAT instead": "Yes. take it from ILOSTAT".
+            self.assertEqual(5, result["requests"])
 
     def test_one_missing_series_gives_none(self):
         with tempfile.TemporaryDirectory() as tmp:
