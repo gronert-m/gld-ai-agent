@@ -73,6 +73,24 @@ default but flags it". The parts that this change adds:
 * ``card_lines`` shows each row on one line, then the pairing and the
   filters, a flag for a year that is not the survey year, and the flag of a
   gap of more than 10 points.
+
+CHANGED (2026-10-04, code compare): the stored series. Owner, 2026-10-04: "so
+it shoudl shortlist the relevant indicators already in our series rather than
+looking up the entire series... and its just code i dont understand why its
+using reasoning? its just code you can run". The parts that this change adds
+or changes:
+
+* ``card_share`` is the share of ``_ours`` as a function, so code computes
+  the stored comparison of a card (stored_compare.py) with the same rules:
+  the approved weight, the approved age for an age group, and at least 30
+  people.
+* ``card_lines`` shows the stored comparison first (stored_compare.lines),
+  when comparison.json holds one.
+* ``needs_fetch`` is also True when benchmarks.json holds no stored series
+  (a cache from before 2026-10-04), so the next run asks the fetch question
+  that it asks today. No new question.
+* ``search_ilostat`` and ``search_wdi`` give the stored series of the
+  session's variables that match the words first, then the catalogue.
 """
 from __future__ import annotations
 
@@ -95,6 +113,7 @@ for _folder in (HERE, CODES / "readiness", CODES / "benchmarks",
 
 import benchmarks  # noqa: E402
 import document_text  # noqa: E402
+import shortlist  # noqa: E402
 
 LOOKUP_TOOL = "lookup_benchmark"
 SHARES_TOOL = "compute_shares"
@@ -539,13 +558,20 @@ def needs_fetch(survey: Path | str) -> bool:
     CHANGED (2026-10-03, ilopop): an ILOSTAT total population counts as a
     population (benchmarks.holds_population). Owner, 2026-10-03: "Yes. take
     it from ILOSTAT". A failed WDI request still makes the next run ask the
-    fetch question again, as above, because the WDI rates are missing."""
+    fetch question again, as above, because the WDI rates are missing.
+
+    CHANGED (2026-10-04, code compare): also True when the cache holds no
+    block of stored series (shortlist.held), so a cache from before
+    2026-10-04 gets the stored series at the next run. Owner, 2026-10-04:
+    "so it shoudl shortlist the relevant indicators already in our series".
+    The question is the fetch question of today."""
     try:
         cache = benchmarks.read_cache(benchmarks.cache_path(survey))
     except ValueError:
         return True
     return (not benchmarks.holds_population(cache)
-            or benchmarks.failed_requests(cache) > 0)
+            or benchmarks.failed_requests(cache) > 0
+            or not shortlist.held(cache))
 
 
 def start(survey: Path | str, screen: Any, *, opener: Any = None) -> RunContext | None:
@@ -1424,6 +1450,15 @@ class SessionBenchmarks:
             return _refused(CATALOGUE_FAILED.format(
                 source=label, error=type(error).__name__)), None
         hits = benchmarks.search_catalogue(series, words)
+        # CHANGED (2026-10-04, code compare): the stored series of the
+        # session's variables that match the words come first, then the
+        # catalogue. Owner, 2026-10-04: "so it shoudl shortlist the relevant
+        # indicators already in our series rather than looking up the entire
+        # series".
+        first = shortlist.search_hits(self.variables, label, words)
+        named = {item["id"] for item in first}
+        hits = (first + [item for item in hits if item.get("id") not in named]
+                )[:benchmarks.SEARCH_LIMIT]
         key = (name, " ".join(words.casefold().split()))
         shown = " ".join(words.split())[:120]
         if not hits:
@@ -1437,86 +1472,10 @@ class SessionBenchmarks:
     def _ours(self, spec: Any) -> tuple[dict[str, Any] | None, str | None]:
         """(the share of the card's result, None) or (None, a refusal).
 
-        The share is the weighted percent of the rows with one of ``codes``
-        among the rows with one of ``among`` (null: every code that is not
-        blank), for an age group and a sex, with the approved weight. The
-        group needs MIN_SHARE_ROWS people with a weight above 0."""
-        if not isinstance(spec, Mapping):
-            typed = not isinstance(spec, bool) and _number(spec) is not None
-            return None, TYPED_OURS if typed else (
-                "Give ours: the codes, the among codes, the age group and the sex.")
-        if set(spec) - set(OURS_FIELDS):
-            return None, TYPED_OURS
-        variable = self.card.variable
-        codes = spec.get("codes")
-        among = spec.get("among")
-        if not isinstance(codes, list) or not codes or len(codes) > 30:
-            return None, f"Give 1 to 30 codes of {variable} in codes."
-        if among is not None and (not isinstance(among, list) or not among
-                                  or len(among) > 60):
-            return None, "among is null (every code) or a list of 1 to 60 codes."
-        wanted = {_code(code) for code in codes}
-        whole = None if among is None else {_code(code) for code in among}
-        if None in wanted or (whole is not None and None in whole):
-            return None, "A code cannot be blank."
-        if whole is not None and not wanted <= whole:
-            return None, "Each code of codes must also be a code of among."
-        low, high = spec.get("age_min"), spec.get("age_max")
-        for bound in (low, high):
-            if bound is not None and (isinstance(bound, bool) or not isinstance(bound, int)
-                                      or not 0 <= bound <= 120):
-                return None, "age_min and age_max are whole numbers from 0 to 120, or null."
-        if low is not None and high is not None and high < low:
-            return None, "age_max must be at or above age_min."
-        sex = spec.get("sex") or "all"
-        if sex not in {"all", "male", "female"}:
-            return None, "sex is all, male or female."
-        store = self.ctx.store
-        needed = ["weight"] + (["age"] if low is not None or high is not None else []) \
-            + (["male"] if sex != "all" else [])
-        missing = [name for name in needed if store is None or name not in store]
-        if missing:
-            return None, NEEDS_APPROVAL.format(
-                names=" and ".join(missing), verb="has" if len(missing) == 1 else "have",
-                them="it" if len(missing) == 1 else "them")
-        try:
-            column = list(self.card.values())
-        except Exception as error:  # noqa: BLE001 - one plain refusal
-            return None, CARD_RESULT_FAILED.format(error=" ".join(str(error).split())[:120]
-                                                   or type(error).__name__)
-        weight = store.column("weight")
-        age = store.column("age") if "age" in needed else None
-        male = store.column("male") if "male" in needed else None
-        if any(item is not None and len(item) != len(column) for item in (weight, age, male)):
-            return None, "The approved columns and the result of the card do not have the same rows."
-        part = total = 0.0
-        people = 0
-        for index, value in enumerate(column):
-            share = _number(weight[index])
-            if share is None or share <= 0:
-                continue
-            if age is not None:
-                years = _number(age[index])
-                if years is None or (low is not None and years < low) \
-                        or (high is not None and years > high):
-                    continue
-            if male is not None and _code(male[index]) != (1 if sex == "male" else 0):
-                continue
-            code = _code(value)
-            if code is None or (whole is not None and code not in whole):
-                continue
-            people += 1
-            total += share
-            if code in wanted:
-                part += share
-        if people < MIN_SHARE_ROWS or total <= 0:
-            return None, (f"The group holds fewer than {MIN_SHARE_ROWS} people with a "
-                          "weight, so code gives no share.")
-        canonical = {"codes": sorted(wanted, key=str),
-                     "among": None if whole is None else sorted(whole, key=str),
-                     "age_min": low, "age_max": high, "sex": sex}
-        return {"percent": round(100.0 * part / total, 1), "spec": canonical,
-                "words": ours_words(variable, canonical)}, None
+        CHANGED (2026-10-04, code compare): the rules moved to card_share,
+        so the stored comparison of a card uses them too. They did not
+        change."""
+        return card_share(self.ctx.store, self.card.values, self.card.variable, spec)
 
     def _card_shares(self, arguments: Mapping[str, Any]) -> tuple[str, tuple | None]:
         """compute_shares on the result of the card."""
@@ -1722,7 +1681,10 @@ class SessionBenchmarks:
                       "country": self.ctx.country, "survey_year": self.ctx.year}
         rows = [item for item in record.get("rows") or []
                 if isinstance(item, Mapping) and item.get("key") != row["key"]]
-        record = {**record, "schema_version": "1.1", "rows": [*rows, dict(row)]}
+        # CHANGED (2026-10-04, code compare): a record with the stored
+        # comparison keeps its version 1.2 (stored_compare.py).
+        version = "1.2" if "stored" in record else "1.1"
+        record = {**record, "schema_version": version, "rows": [*rows, dict(row)]}
         section_session._atomic_json(root / COMPARISON_FILE, record,
                                      root=self.output_root)
 
@@ -1827,6 +1789,95 @@ class SessionBenchmarks:
         self.saved.add(variable)
 
 
+def card_share(store: Any, values: Callable[[], Sequence[Any]], variable: str,
+               spec: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """(the share of a card's result, None) or (None, a refusal).
+
+    The share is the weighted percent of the rows with one of ``codes``
+    among the rows with one of ``among`` (null: every code that is not
+    blank), for an age group and a sex, with the approved weight. The group
+    needs MIN_SHARE_ROWS people with a weight above 0. ``values`` gives the
+    result column of the card, and ``store`` the approved columns.
+
+    Added (2026-10-04, code compare): the body of SessionBenchmarks._ours,
+    with no change, so the stored comparison of a card (stored_compare.py)
+    and record_comparison compute ours in the same way."""
+    if not isinstance(spec, Mapping):
+        typed = not isinstance(spec, bool) and _number(spec) is not None
+        return None, TYPED_OURS if typed else (
+            "Give ours: the codes, the among codes, the age group and the sex.")
+    if set(spec) - set(OURS_FIELDS):
+        return None, TYPED_OURS
+    codes = spec.get("codes")
+    among = spec.get("among")
+    if not isinstance(codes, list) or not codes or len(codes) > 30:
+        return None, f"Give 1 to 30 codes of {variable} in codes."
+    if among is not None and (not isinstance(among, list) or not among
+                              or len(among) > 60):
+        return None, "among is null (every code) or a list of 1 to 60 codes."
+    wanted = {_code(code) for code in codes}
+    whole = None if among is None else {_code(code) for code in among}
+    if None in wanted or (whole is not None and None in whole):
+        return None, "A code cannot be blank."
+    if whole is not None and not wanted <= whole:
+        return None, "Each code of codes must also be a code of among."
+    low, high = spec.get("age_min"), spec.get("age_max")
+    for bound in (low, high):
+        if bound is not None and (isinstance(bound, bool) or not isinstance(bound, int)
+                                  or not 0 <= bound <= 120):
+            return None, "age_min and age_max are whole numbers from 0 to 120, or null."
+    if low is not None and high is not None and high < low:
+        return None, "age_max must be at or above age_min."
+    sex = spec.get("sex") or "all"
+    if sex not in {"all", "male", "female"}:
+        return None, "sex is all, male or female."
+    needed = ["weight"] + (["age"] if low is not None or high is not None else []) \
+        + (["male"] if sex != "all" else [])
+    missing = [name for name in needed if store is None or name not in store]
+    if missing:
+        return None, NEEDS_APPROVAL.format(
+            names=" and ".join(missing), verb="has" if len(missing) == 1 else "have",
+            them="it" if len(missing) == 1 else "them")
+    try:
+        column = list(values())
+    except Exception as error:  # noqa: BLE001 - one plain refusal
+        return None, CARD_RESULT_FAILED.format(error=" ".join(str(error).split())[:120]
+                                               or type(error).__name__)
+    weight = store.column("weight")
+    age = store.column("age") if "age" in needed else None
+    male = store.column("male") if "male" in needed else None
+    if any(item is not None and len(item) != len(column) for item in (weight, age, male)):
+        return None, "The approved columns and the result of the card do not have the same rows."
+    part = total = 0.0
+    people = 0
+    for index, value in enumerate(column):
+        share = _number(weight[index])
+        if share is None or share <= 0:
+            continue
+        if age is not None:
+            years = _number(age[index])
+            if years is None or (low is not None and years < low) \
+                    or (high is not None and years > high):
+                continue
+        if male is not None and _code(male[index]) != (1 if sex == "male" else 0):
+            continue
+        code = _code(value)
+        if code is None or (whole is not None and code not in whole):
+            continue
+        people += 1
+        total += share
+        if code in wanted:
+            part += share
+    if people < MIN_SHARE_ROWS or total <= 0:
+        return None, (f"The group holds fewer than {MIN_SHARE_ROWS} people with a "
+                      "weight, so code gives no share.")
+    canonical = {"codes": sorted(wanted, key=str),
+                 "among": None if whole is None else sorted(whole, key=str),
+                 "age_min": low, "age_max": high, "sex": sex}
+    return {"percent": round(100.0 * part / total, 1), "spec": canonical,
+            "words": ours_words(variable, canonical)}, None
+
+
 def for_session(output_root: Path | str | None, *, variables: Sequence[str],
                 documents: Any = None,
                 column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
@@ -1917,6 +1968,12 @@ def card_lines(screen: Any, root: Path | str, variable: str) -> list[str]:
     if record is None or record.get("variable") != variable:
         return []
     lines: list[str] = []
+    # CHANGED (2026-10-04, code compare): the stored comparison of code comes
+    # first. Owner, 2026-10-04: "its just code you can run".
+    if isinstance(record.get("stored"), Mapping):
+        import stored_compare  # noqa: PLC0415 - it imports this module
+
+        lines += stored_compare.lines(screen, record["stored"])
 
     def add(text: str, *, flag: bool = False) -> None:
         indent = len(text) - len(text.lstrip(" "))
@@ -2057,5 +2114,5 @@ __all__ = [
     "REPORT_BUDGET", "RunContext", "SessionBenchmarks", "bind_store", "card_lines",
     "clear", "context", "for_session", "needs_fetch", "register", "report_documents",
     "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL", "asks_compare", "asks_report",
-    "card_values", "compare_only", "record_stamp",
+    "card_values", "compare_only", "record_stamp", "card_share",
 ]

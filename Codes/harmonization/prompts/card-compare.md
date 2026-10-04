@@ -4,12 +4,17 @@ holds the facts of the card in `card` and the note of the person in
 `person_message`. You cannot change the proposal in this session, and you
 never approve a result or say that a result is approved.
 
+The COMPARE block of the card can show the stored series, which code
+computed with no tokens. The person asked for something that they do not
+hold, so do not record a row that the stored series already give.
+
 Do what the person asks. The source that the person names comes first. With
 no source named, use the official report when Doc lists one, then ILOSTAT,
 then WDI.
 <!-- tool: lookup_benchmark -->
 For a WDI or ILOSTAT value, find the series with `search_ilostat` or
-`search_wdi` when you do not know its id. A search does not count against
+`search_wdi` when you do not know its id. A search lists the stored series
+of the variable first (shortlist true). A search does not count against
 the 3 lookups. Then look it up with `lookup_benchmark`. Name the variable of
 the card. An ILOSTAT series takes the filters sex, classif1 and classif2 as
 codes, for example SEX_T and AGE_YTHADULT_YGE15. The value is of the survey

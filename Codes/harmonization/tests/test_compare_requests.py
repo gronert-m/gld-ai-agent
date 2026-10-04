@@ -840,13 +840,20 @@ class TheConversationTests(unittest.TestCase):
         return calls
 
     def test_compare_gets_the_tools_and_a_plain_message_does_not(self):
+        # CHANGED (2026-10-04, code compare): "yes" answers the token question
+        # that a comparison request now gets before any request (the card
+        # holds no stored series, because the run answered no to the fetch).
+        # This is an input change only; no assertion changed. Owner,
+        # 2026-10-04: "we need to ask that first, say, the information
+        # requested ins not part of the stored series, do you want to use
+        # tokens to read?".
         code, lines, replies, offered, _held = self.run_geo(
             [self.compare_turn(),
              [(bt.RECORD_TOOL, {"variable": "urban", "source": "WDI",
                                 "indicator": URBAN_WDI,
                                 "ours": {"codes": [1], "among": [0, 1]},
                                 "pairing": PAIRING})]],
-            COMPARE, QUESTION)
+            COMPARE, "yes", QUESTION)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         compare, plain = offered
@@ -882,8 +889,15 @@ class TheConversationTests(unittest.TestCase):
         self.assertIn("urban approved", text)
 
     def test_a_comparison_leaves_the_proposal_and_the_approval_unchanged(self):
+        # CHANGED (2026-10-04, code compare): "yes" answers the token question
+        # that a comparison request now gets before any request (the card
+        # holds no stored series, because the run answered no to the fetch).
+        # This is an input change only; no assertion changed. Owner,
+        # 2026-10-04: "we need to ask that first, say, the information
+        # requested ins not part of the stored series, do you want to use
+        # tokens to read?".
         code, lines, replies, offered, held = self.run_geo(
-            [self.compare_turn(submit=True)], COMPARE)
+            [self.compare_turn(submit=True)], COMPARE, "yes")
         self.assertEqual(0, code, "\n".join(lines))
         # (C) The submit call of a comparison message is refused.
         self.assertEqual({"status": "refused", "reason": card_conversation.COMPARE_ONLY},
@@ -902,8 +916,15 @@ class TheConversationTests(unittest.TestCase):
     def test_a_message_that_names_a_source_keeps_the_submit_tool(self):
         # Owner: "it should just do what i told it to do". A change request
         # can name a source; it gets the comparison tools and the submit tool.
+        # CHANGED (2026-10-04, code compare): "yes" answers the token question
+        # that a message with the comparison tools now gets before any
+        # request, because the comparison tools can make a look-up (the card
+        # holds no stored series, because the run answered no to the fetch).
+        # This is an input change only; no assertion changed. Owner,
+        # 2026-10-04: "sometimes we will ask for variables outside the
+        # series, we need to ask that first".
         code, lines, _replies, offered, _held = self.run_geo(
-            [[]], "Recode urban as WDI defines it.")
+            [[]], "Recode urban as WDI defines it.", "yes")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn(bt.RECORD_TOOL, offered[0])
         self.assertIn("submit_variable_proposal", offered[0])
@@ -933,23 +954,37 @@ class TheConversationTests(unittest.TestCase):
 
     def test_a_refused_row_shows_no_card_again(self):
         # (C) A row that code refuses changes nothing, so the card shows once.
+        # CHANGED (2026-10-04, code compare): "yes" answers the token question
+        # that a comparison request now gets before any request (the card
+        # holds no stored series, because the run answered no to the fetch).
+        # This is an input change only; no assertion changed. Owner,
+        # 2026-10-04: "we need to ask that first, say, the information
+        # requested ins not part of the stored series, do you want to use
+        # tokens to read?".
         code, lines, replies, _offered, _held = self.run_geo(
             [[(bt.RECORD_TOOL, {"variable": "urban", "source": "WDI",
                                 "indicator": URBAN_WDI,
                                 "ours": {"codes": [1], "among": [0, 1]},
-                                "pairing": PAIRING})]], COMPARE)
+                                "pairing": PAIRING})]], COMPARE, "yes")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual("refused", replies[0]["status"])
         self.assertEqual(1, lines.count(run_tests.TITLES["urban"]))
 
     def test_the_report_with_no_report_in_doc(self):
+        # CHANGED (2026-10-04, code compare): "yes" answers the token question
+        # that a comparison request now gets before any request (the card
+        # holds no stored series, because the run answered no to the fetch).
+        # This is an input change only; no assertion changed. Owner,
+        # 2026-10-04: "we need to ask that first, say, the information
+        # requested ins not part of the stored series, do you want to use
+        # tokens to read?".
         code, lines, replies, offered, _held = self.run_geo(
             [[(bt.RECORD_TOOL, {"variable": "urban", "source": "report",
                                 "document_id": "technical-report", "page": 1,
                                 "published": 60.0, "quote": "Urban share: 60.0 percent",
                                 "ours": {"codes": [1]}, "pairing": PAIRING}),
               ("search_questionnaire", {"query": "urban share"})]],
-            "Compare the urban share with the official report.")
+            "Compare the urban share with the official report.", "yes")
         self.assertEqual(0, code, "\n".join(lines))
         # No report in Doc: no document tool, and the row is refused.
         self.assertIn(bt.RECORD_TOOL, offered[0])

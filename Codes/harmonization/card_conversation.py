@@ -112,6 +112,18 @@ goes into the evidence. The prompt adds the labor-status rules
 (LSTATUS_TALK_PROMPT). A revised lstatus proposal becomes the current
 attempt as for any card, and no automatic revision follows it
 (lstatus_pilot._revision_context).
+
+CHANGED (2026-10-04, code compare). Owner, 2026-10-04: "but sometimes we
+will ask for variables outside the series, we need to ask that first, say,
+the information requested ins not part of the stored series, do you want to
+use tokens to read? it would be 30,000 tokens (say that)". Before any
+request, code reads each message that gets the comparison tools
+(asks_compare: a word of compare or benchmark, or a named source). When the
+stored comparison of the card covers it (stored_compare.covers), one line
+says so and nothing is sent. Otherwise the token question comes, with the input
+tokens of this conversation's last request in the request log, or the size
+of its opening when it has none (a dry session that sends nothing). Only a
+yes sends the message.
 """
 from __future__ import annotations
 
@@ -137,6 +149,7 @@ import proposal_review  # noqa: E402
 import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
+import stored_compare  # noqa: E402
 
 TALK_PROMPT = HERE / "prompts" / "card-conversation.md"
 # CHANGED (2026-10-04, lstatus fix A1): the rules of a labor-status route
@@ -968,6 +981,30 @@ def talk(
         if len(message) > MAX_MESSAGE_CHARS:
             screen.mark("flag", TOO_LONG, whole=True)
             continue
+        # CHANGED (2026-10-04, code compare): a message that gets the
+        # comparison tools (asks_compare: a word of compare or benchmark, or
+        # a named source) goes through the stored comparison and the token
+        # question first, so no look-up runs without a yes.
+        if asks_compare(message):
+            def estimate(text: str = message) -> int | None:
+                if session is not None:
+                    return conversation_tokens(session)
+                dry = _start(survey, payload, variable=variable, card_root=card_root,
+                             section=section, find=find, message=text,
+                             column_loader=column_loader,
+                             runner_factory=stored_compare.dry_factory(),
+                             status=None, labor_universe=labor_universe, held={})
+                return stored_compare.dry_tokens(dry)
+
+            try:
+                allowed = stored_compare.gate(screen, card_root, variable, message,
+                                              estimate)
+            except Exception as error:  # noqa: BLE001 - one line, and the card stays
+                screen.mark("fail", STOPPED.format(reason=_stop_reason(error)),
+                            whole=True)
+                return False
+            if not allowed:
+                continue
         try:
             if pending is not None:
                 pending.settle(lambda: screen.dim(WAIT_LINE))
@@ -1021,6 +1058,20 @@ def talk(
         elif session.limit_reached:
             screen.mark("flag", LIMIT_LINE.format(limit=MAX_TALK_REQUESTS),
                         whole=True)
+
+
+def conversation_tokens(session: CardConversation) -> int:
+    """The tokens of one request of a conversation: the input tokens of its
+    last request in the request log, or the size of its opening when the log
+    holds none (Added 2026-10-04, code compare)."""
+    logger = session.request_logger
+    logged = stored_compare.last_input_tokens(logger.path, agent=logger.agent,
+                                              attempt_id=logger.attempt_id)
+    if logged is not None:
+        return logged
+    system = section_session.prompt_for_tools(session._prompt_text(), session._all_tools)
+    return stored_compare.opening_tokens(system, session._all_tools,
+                                         session._opening_text())
 
 
 def card_find(variable: str, proposal: Any,

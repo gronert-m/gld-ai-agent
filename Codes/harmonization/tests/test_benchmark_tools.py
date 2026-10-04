@@ -270,7 +270,18 @@ class TheStartTests(unittest.TestCase):
                                  "EMP_TEMP_SEX_STE_NB_A": OSError("off"),
                                  "EMP_TEMP_SEX_INS_NB_A": OSError("off"),
                                  "POP_2WAP_SEX_AGE_NB_A": OSError("off"),
-                                 "CLD_2POP_SEX_AGE_NB_A": OSError("off")})
+                                 "CLD_2POP_SEX_AGE_NB_A": OSError("off"),
+                                 # CHANGED (2026-10-04, code compare): the network
+                                 # is off for the 4 requests of the stored series
+                                 # too. They are new: the full fetch sends them
+                                 # (shortlist.own_requests). Without this input they
+                                 # answered with no row. The assertions do not
+                                 # change. Owner, 2026-10-04: "yes, do that
+                                 # shortlist, include occupation".
+                                 "EMP_DWAP_SEX_AGE_RT_A": OSError("off"),
+                                 "EAP_DWAP_SEX_AGE_RT_A": OSError("off"),
+                                 "POP_XWAP_SEX_AGE_EDU_NB_A": OSError("off"),
+                                 "EMP_TEMP_SEX_OCU_NB_A": OSError("off")})
         # CHANGED (2026-10-03, compare): one "yes" (the lookup question is
         # gone), and the flag line is the last line; the test asserted a blank
         # line after it. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
@@ -297,8 +308,12 @@ class TheStartTests(unittest.TestCase):
         # question that is gone. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
         # may look up WDI and ILOSTAT values for GHA" we dont care no need
         # for permission".
+        # CHANGED (2026-10-04, code compare): the fetch also sends the 4
+        # requests of the stored series, which answer, so the line counts 11
+        # web requests. It said "3 of 7". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 0 of 11, 3 of 7 web requests failed"],
+                          "ILOSTAT 0 of 11, 3 of 11 web requests failed"],
                          held.lines[answered + 1:])
 
     # Added (2026-10-03, benchmarks finish, item 2). When every request of the
@@ -343,8 +358,12 @@ class TheStartTests(unittest.TestCase):
         # Owner, 2026-10-03, on the offer "When the WDI data service fails, as
         # it did today, the run would take the population from ILOSTAT
         # instead": "Yes. take it from ILOSTAT".
+        # CHANGED (2026-10-04, code compare): the fetch also sends the 4
+        # requests of the stored series, which answer with no row, so the line
+        # counts 13 web requests. It said "1 of 9". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         self.assertEqual("flag  benchmark fetch: no WDI population within 5 years of "
-                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 9 web requests "
+                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 13 web requests "
                          "failed. The weight card shows no population.",
                          held.lines[answered + 1])
 
@@ -365,8 +384,15 @@ class TheStartTests(unittest.TestCase):
 
     def test_a_cache_with_the_population_asks_no_fetch_question(self):
         self.cache.parent.mkdir(parents=True)
+        # CHANGED (2026-10-04, code compare): the planted cache also holds the
+        # block of the stored series, as a fetch since 2026-10-04 writes it. A
+        # cache with no block asks the fetch question again
+        # (test_stored_compare.TheFetchQuestionTests). The assertions do not
+        # change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         self.cache.write_text(json.dumps({"year": 2024, "sources": {"wdi": {
-            "values": {"SP.POP.TOTL": 3.0}}}}), encoding="utf-8")
+            "values": {"SP.POP.TOTL": 3.0}}}, "shortlist": {"series": {}}}),
+            encoding="utf-8")
         found, held = self.start("yes", opener=no_web)
         # CHANGED (2026-10-03, compare): the start asks nothing at all; the
         # test asserted that it asked the lookup question only. Owner, 2026-10-03: "ok pls remove the part where it asys "agents

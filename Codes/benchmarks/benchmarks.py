@@ -68,6 +68,18 @@ that population (ILOSTAT_POPULATION_SERIES), with the same year fallback.
 WDI stays first: a WDI value is never replaced. The block ``population`` of
 the cache records the source and the year of each population.
 
+CHANGED (2026-10-04, code compare): the stored series. Owner, 2026-10-04: "so
+it shoudl shortlist the relevant indicators already in our series rather than
+looking up the entire series... and its just code i dont understand why its
+using reasoning? its just code you can run", then "yes, do that shortlist,
+include occupation". The full fetch (no rows named) also keeps the series of
+shortlist.SERIES in the block ``shortlist`` of the cache, under the same yes.
+The WDI series go into the one WDI request, the ILOSTAT series that a row of
+ROW_DEFINITIONS already fetches take its value, and the other ILOSTAT series
+get one request each (shortlist.own_requests: 4 requests). The year fallback
+applies to each. A failed request of a stored series counts as a failed
+request of the fetch, so the next run asks the fetch question again.
+
     python3 benchmarks.py <survey_dir> [--yes]
 """
 from __future__ import annotations
@@ -86,6 +98,10 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import shortlist  # noqa: E402
 # The screen modules (child_screen, progress, theme) are in
 # Codes/readiness, and the Work folder convention (question_index,
 # prep_paths) is in Codes/questionnaire_index and Codes/readiness.
@@ -1075,6 +1091,14 @@ def build_cache(survey_root: Path | str, *, country: str,
     fallback (nearest_year), and ``years`` of each source records it. The
     saved ``lookups`` of an earlier cache stay.
 
+    CHANGED (2026-10-04, code compare): a full fetch (``rows`` None) also
+    keeps the stored series of shortlist.SERIES in the block ``shortlist``.
+    Their WDI ids join the one WDI request, and ``counts`` still counts the
+    rates of ROW_DEFINITIONS only. The 4 ILOSTAT series of
+    shortlist.own_requests get one request each, after the other requests,
+    so ``requests`` grows by 4, and a failed one counts as a failed request.
+    A fetch that names its rows keeps no block ``shortlist``.
+
     CHANGED (2026-10-03, ilopop): after the WDI request, a missing total
     population or population aged 15 and over comes from ILOSTAT. Owner,
     2026-10-03: "Yes. take it from ILOSTAT". The fetch then sends one request
@@ -1087,6 +1111,9 @@ def build_cache(survey_root: Path | str, *, country: str,
     fetch with no WDI request (no WDI row) asks ILOSTAT for no population.
     """
     survey_root = Path(survey_root)
+    # CHANGED (2026-10-04, code compare): the full fetch keeps the stored
+    # series too.
+    full = rows is None
     rows = [row_id for row_id in (rows or list(ROW_DEFINITIONS))
             if row_id in ROW_DEFINITIONS]
     country = str(country).strip()
@@ -1121,7 +1148,8 @@ def build_cache(survey_root: Path | str, *, country: str,
                   if ROW_DEFINITIONS[row_id]["wdi"]]
     indicators = list(dict.fromkeys(indicators))
     series = _needed_series(rows)
-    requests = (1 if indicators else 0) + len(series)
+    own = shortlist.own_requests() if full else []
+    requests = (1 if indicators else 0) + len(series) + len(own)
     number = 0
     wdi: dict[str, Any] = {"url": None, "values": {}}
     wdi_error: str | None = None
@@ -1132,6 +1160,10 @@ def build_cache(survey_root: Path | str, *, country: str,
         # CHANGED (2026-10-01, B4b item 16): and the two series of the
         # population aged 15 and over. The live line keeps its words.
         requested = [*indicators, POPULATION_INDICATOR, *POPULATION_15_INDICATORS]
+        # CHANGED (2026-10-04, code compare): and the WDI ids of the stored
+        # series, in the same request.
+        if full:
+            requested += [ind for ind in shortlist.wdi_ids() if ind not in requested]
         heard(number, requests, f"WDI, {len(indicators)} rates and the population")
         try:
             # CHANGED (2026-10-02, benchmarks): the two series of the
@@ -1180,6 +1212,9 @@ def build_cache(survey_root: Path | str, *, country: str,
     # ILOSTAT value.
     ilostat: dict[str, Any] = {"urls": [], "values": {}, "notes": {},
                                "years": {}}
+    # CHANGED (2026-10-04, code compare): the rows of a failed request, so a
+    # stored series that takes the value of one of them is a failed one.
+    failed_rows: set[str] = set()
     for (series_id, sex, classif1), served in series.items():
         number += 1
         heard(number, requests, "ILOSTAT " + _series_label(served))
@@ -1194,6 +1229,8 @@ def build_cache(survey_root: Path | str, *, country: str,
                              f"failed: {exc}")
             failed["ilostat"] += 1
             unanswered += "refused the request" not in str(exc)
+            if "refused the request" not in str(exc):
+                failed_rows.update(served)
             continue
         ilostat["urls"].append(found["url"])
         for row_id in served:
@@ -1208,6 +1245,51 @@ def build_cache(survey_root: Path | str, *, country: str,
                     ilostat["notes"][row_id] = COUNTS_NOTE
             ilostat["values"][row_id] = value
             ilostat["years"][row_id] = used
+
+    # CHANGED (2026-10-04, code compare): the stored series.
+    stored: dict[str, Any] | None = None
+    if full:
+        stored = {"series": {}, "urls": []}
+        held_year = int(str(year).strip())
+        for item in shortlist.SERIES:
+            if item["fetch"] == "wdi":
+                if wdi_error is not None and "refused the request" not in wdi_error:
+                    entry = {"status": shortlist.FAILED, "year": None, "rows": {}}
+                else:
+                    entry = shortlist.rate_values(
+                        item, _number((wdi.get("values") or {}).get(item["id"])),
+                        _year((wdi.get("years") or {}).get(item["id"])))
+            elif item["fetch"] == "row":
+                if any(row_id in failed_rows for row_id in item["rows"].values()):
+                    entry = {"status": shortlist.FAILED, "year": None, "rows": {}}
+                else:
+                    entry = shortlist.row_values(item, ilostat["values"], ilostat["years"])
+            else:
+                continue
+            stored["series"][shortlist.key(item)] = entry
+        for item in own:
+            number += 1
+            heard(number, requests, f"ILOSTAT {item['title']} (stored series)")
+            try:
+                found = fetch_ilostat(item["id"], country, year, opener, form="both",
+                                      **item.get("filters", {}))
+            except Exception as exc:  # noqa: BLE001 - transport or parse
+                sentences.append(f"the ILOSTAT fetch for {item['id']} failed: {exc}")
+                refused = "refused the request" in str(exc)
+                failed["ilostat"] += 1
+                unanswered += not refused
+                stored["series"][shortlist.key(item)] = {
+                    "status": shortlist.NONE if refused else shortlist.FAILED,
+                    "year": None, "rows": {}, "error": str(exc)[:200]}
+                continue
+            stored["urls"].append(found["url"])
+            if item["fetch"] == "rate":
+                value, used = rate_pick(found["rows"], year)
+                entry = shortlist.rate_values(item, value, used)
+            else:
+                entry = shortlist.counts_values(item, found["rows"], held_year,
+                                                YEAR_WINDOW)
+            stored["series"][shortlist.key(item)] = entry
 
     path = cache_path(survey_root)
     report = {"file": None, "values": {}, "receipts": {}}
@@ -1233,6 +1315,9 @@ def build_cache(survey_root: Path | str, *, country: str,
         # population.
         "population": block,
     }
+    # CHANGED (2026-10-04, code compare): the stored series of a full fetch.
+    if stored is not None:
+        cache[shortlist.BLOCK] = stored
     if prior is not None and _edited_number(prior.get("band")) is not None:
         # A hand-edited band survives a re-fetch.
         cache["band"] = prior["band"]

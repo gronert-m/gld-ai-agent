@@ -103,9 +103,13 @@ the source that the person names comes first, also for education. With no
 source named, use the official report when Doc lists one, then ILOSTAT,
 then WDI. A comparison never changes the proposal: do not submit in a
 message that only asks to compare. A message with the word compare or
-benchmark offers no submit tool.
+benchmark offers no submit tool. The COMPARE block of the card can show the
+stored series, which code computed with no tokens. A comparison request
+reaches you only when it asks for something that they do not hold, so do not
+record a row that the stored series already give.
 1. Find the series with `search_ilostat` or `search_wdi` when you do not
-   know its id.
+   know its id. A search lists the stored series of the variable first
+   (shortlist true).
 2. Look it up with `lookup_benchmark`. The value is of the survey year, or
    of the nearest year with a value, and the answer names the year.
 3. Record one row with `record_comparison`: the source, the id and the

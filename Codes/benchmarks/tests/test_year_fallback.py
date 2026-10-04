@@ -453,15 +453,20 @@ class TheAnswerThatIsNotTheCsvTests(unittest.TestCase):
         # 2026-10-03, on the offer "When the WDI data service fails, as it did
         # today, the run would take the population from ILOSTAT instead":
         # "Yes. take it from ILOSTAT".
-        self.assertEqual(9, result["requests"])
-        self.assertEqual(9, result["failed_requests"])
-        self.assertEqual(8, sum("not the expected CSV" in sentence
-                                for sentence in result["sentences"]))
+        # CHANGED (2026-10-04, code compare): the full fetch also sends the 4
+        # ILOSTAT requests of the stored series, and each gets the page too.
+        # The counts were 9, 9 and 8; they are 13, 13 and 12. In the other
+        # direction they were (9, 0); they are (13, 0). Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.assertEqual(13, result["requests"])
+        self.assertEqual(13, result["failed_requests"])
+        self.assertEqual(12, sum("not the expected CSV" in sentence
+                                 for sentence in result["sentences"]))
         self.assertIsNone(result["population_note"])
         # The other direction: real answers with no value fail no request.
         result = self.build(Opener({"worldbank": wdi_body([]),
                                     "rplumber": ilostat_body([])}))
-        self.assertEqual((9, 0), (result["requests"], result["failed_requests"]))
+        self.assertEqual((13, 0), (result["requests"], result["failed_requests"]))
         self.assertEqual({"wdi": (0, 9), "ilostat": (0, 11)}, result["counts"])
 
 

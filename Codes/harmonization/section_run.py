@@ -76,6 +76,18 @@ with its COMPARE rows. Another note is the retry of before. (CHANGED
 which compares as on every card. The note and this session are gone from the
 run.)
 
+CHANGED (2026-10-04, code compare): before a card of a variable of the
+shortlist shows (Codes/benchmarks/shortlist.py), code computes its stored
+comparison (stored_compare.refresh), so the card shows the COMPARE block
+"stored series, computed by code (no tokens)" with no model request. Owner,
+2026-10-04: "its just code i dont understand why its using reasoning? its
+just code you can run". A run that asked no benchmark question computes
+nothing new. The comparison of the lstatus card starts its live line after
+the token question (before_turn). (The lstatus fix A1 removed that
+comparison from the run: [s] on the lstatus card opens the card
+conversation, which asks the token question first. The lstatus card gets
+its stored comparison in route_review.)
+
 CHANGED (2026-10-03, retry question): the start check asks whether to run
 a failed find again when its agent has find_failed cards with no decision
 and no saved find (run_start.confirm_retry). Owner, 2026-10-03, to the
@@ -142,6 +154,7 @@ import resume_scan  # noqa: E402
 import route_chain  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
+import stored_compare  # noqa: E402
 
 INTERRUPTED = 130
 REVIEW_PENDING = 2
@@ -1266,15 +1279,33 @@ def run_agent(
             usage["tokens"] += max(int(tokens), 0)
         live.tell(**fields)
 
-    def before_review(review: Callable, finish: Callable[[], None]) -> Callable:
+    def refresh_stored(root: Path) -> None:
+        """The stored comparison of a card, before it shows (Added
+        2026-10-04, code compare). A failure leaves the card as it was."""
+        if benchmark_tools.context_of(survey) is None:
+            return
+        variable = Path(root).parent.parent.name
+        try:
+            stored_compare.refresh(survey, payload_of(variable), root,
+                                   section=section_of(variable),
+                                   column_loader=loader_of(variable))
+        except Exception:  # noqa: BLE001 - the card shows with no stored part
+            pass
+
+    def before_review(review: Callable, finish: Callable[[], None], *,
+                      stored: bool = False) -> Callable:
         # CHANGED (2026-10-01, B4b item 13): the keyword options (the
         # ``converse`` callback of a card) go to the review.
+        # CHANGED (2026-10-04, code compare): a card that shows a result gets
+        # its stored comparison first.
         def call(root: Path, *, screen: plan_page.Screen, **options: Any):
             finish()
+            if stored:
+                refresh_stored(root)
             return review(root, screen=screen, **options)
         return call
 
-    review_card = before_review(review_attempt, live.done)
+    review_card = before_review(review_attempt, live.done, stored=True)
     review_failure = before_review(review_failed_attempt, live.close)
 
     def check(survey: Path, payload: Any, root: Path) -> Any:
@@ -2194,10 +2225,17 @@ def run_agent(
     def route_review(root: Path, *, screen: plan_page.Screen, **options: Any):
         """The review of an lstatus card in the route step, with the card
         conversation as its [s] (Added 2026-10-04, lstatus fix A1). The
-        guards of conversation_for decide, as on every card."""
+        guards of conversation_for decide, as on every card.
+
+        CHANGED (2026-10-04, code compare): the lstatus card gets its stored
+        comparison before it shows (refresh_stored). The code compare build
+        did this in its own route_review, next to compare_route; the
+        lstatus fix removed compare_route, so the join keeps the refresh
+        here."""
         converse = conversation_for(route, Path(root))
         if converse is not None:
             options["converse"] = converse
+        refresh_stored(Path(root))
         return review_attempt(root, screen=screen, **options)
 
     def waits_converse(names: Sequence[str]) -> Callable[[Path], bool]:

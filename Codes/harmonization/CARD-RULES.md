@@ -315,6 +315,13 @@ pattern sends that variable to the SUR fill batch instead.
   with the provided variables counts only the people inside the universe,
   and a comparison with no code alignment gives a flag. NOTES names the
   message of a conversation that revised the proposal.
+- Built on harmonization-2 (build code compare, hash pending): the COMPARE
+  block of the cards of lstatus, educat7, industrycat10, occup, empstat,
+  urban and male starts with the stored series, computed by code with no
+  model request (stored_compare.py): one table for each source and year
+  (the measure, ours, the published value, the gap), the source line, a
+  flag for a year that is not the survey year, and one line for each series
+  with no value. Owner, 2026-10-04: "its just code you can run".
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.

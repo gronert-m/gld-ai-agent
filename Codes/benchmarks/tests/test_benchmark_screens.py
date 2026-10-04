@@ -105,17 +105,22 @@ class TestTheBenchmarkScreens(unittest.TestCase):
         # to 9 at the second request. Owner, 2026-10-03, on the offer "When the
         # WDI data service fails, as it did today, the run would take the
         # population from ILOSTAT instead": "Yes. take it from ILOSTAT".
-        self.assertEqual(9, len(heard))
-        self.assertEqual((2, 9, "ILOSTAT population aged 15+ (UN estimates)"),
+        # CHANGED (2026-10-04, code compare): the full fetch also sends the 4
+        # ILOSTAT requests of the stored series (shortlist.own_requests) after
+        # the other requests, so each total grows by 4: 9 is 13 and 7 is 11.
+        # The words of each request do not change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.assertEqual(13, len(heard))
+        self.assertEqual((2, 13, "ILOSTAT population aged 15+ (UN estimates)"),
                          heard[1])
-        self.assertEqual((3, 9, "ILOSTAT population aged 0 to 14 (UN estimates)"),
+        self.assertEqual((3, 13, "ILOSTAT population aged 0 to 14 (UN estimates)"),
                          heard[2])
         # CHANGED (2026-10-01, B2 new constructions): the one WDI request also
         # fetches the total population (spec S5: "The benchmark step also
         # fetches the WDI total population (SP.POP.TOTL)"). The words were
         # "WDI, 9 rates". The request count stays 7, and the rate counts stay
         # over the 9 rates.
-        self.assertEqual((1, 7, "WDI, 9 rates and the population"), heard[0])
+        self.assertEqual((1, 11, "WDI, 9 rates and the population"), heard[0])
         self.assertIn("ILOSTAT unemployment rate", [row[2] for row in heard])
         self.assertEqual({"wdi": (1, 9), "ilostat": (0, 11)},
                          result["counts"])

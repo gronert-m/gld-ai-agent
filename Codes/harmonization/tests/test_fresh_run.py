@@ -218,9 +218,14 @@ class TheMoveTests(FreshCase):
         # --fresh, the question of fetching the bencharm rates and population
         # was not asked". (W) A benchmarks.json with the population asks no
         # fetch question; (C) after the fresh move it does.
+        # CHANGED (2026-10-04, code compare): the planted cache also holds the
+        # block of the stored series, as a fetch since 2026-10-04 writes it,
+        # because a cache with no block asks the fetch question again. The
+        # assertions do not change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         (self.work / "benchmarks.json").write_text(json.dumps({
-            "year": 2024, "sources": {"wdi": {"values": {"SP.POP.TOTL": 3.0}}}}),
-            encoding="utf-8")
+            "year": 2024, "sources": {"wdi": {"values": {"SP.POP.TOTL": 3.0}}},
+            "shortlist": {"series": {}}}), encoding="utf-8")
         self.assertFalse(benchmark_tools.needs_fetch(self.survey))
         outcome, _lines, _held = self.confirm("yes")
         self.assertEqual("moved", outcome.status)

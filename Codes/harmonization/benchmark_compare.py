@@ -27,6 +27,14 @@ CHANGED (2026-10-04, lstatus fix A1): the run no longer starts this session.
 comparison tools on the words of every card (card_conversation.asks_compare).
 The module stays for a direct call; the clean-up of the pilot code is item A4
 of the lstatus review.
+
+CHANGED (2026-10-04, code compare): before the session sends anything, code
+reads the note. When the stored comparison of the card covers it, one line
+says so and no request is made. Otherwise the token question comes, with the
+size of the opening of the session (a dry session that sends nothing), and
+only a yes sends the request. Owner, 2026-10-04: "the information requested
+ins not part of the stored series, do you want to use tokens to read? it
+would be 30,000 tokens (say that)".
 """
 from __future__ import annotations
 
@@ -46,6 +54,7 @@ import card_conversation  # noqa: E402
 import proposal_review  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
+import stored_compare  # noqa: E402
 
 COMPARE_PROMPT = HERE / "prompts" / "card-compare.md"
 COMPARE_AGENT = "card-compare"
@@ -152,7 +161,8 @@ def compare_card(survey: Path | str, payload: Any, card_root: Path | str,
                  column_loader: Callable[[], Mapping[str, Any]] | None,
                  runner_factory: Callable[..., Any] | None, screen: Any,
                  status: Callable[..., None] | None = None,
-                 after_turn: Callable[[], None] | None = None) -> bool:
+                 after_turn: Callable[[], None] | None = None,
+                 before_turn: Callable[[], None] | None = None) -> bool:
     """Run one comparison of a card and show the reply. True when the
     session recorded a row (comparison.json of the card changed).
 
@@ -160,7 +170,12 @@ def compare_card(survey: Path | str, payload: Any, card_root: Path | str,
     payload, section POINTER_SECTION). ``after_turn`` closes the live line
     before the reply. A failed session prints one line, and the card stays
     as it was. With no approved weight, or with no lookups and no official
-    report, one line says so and no request is made."""
+    report, one line says so and no request is made.
+
+    CHANGED (2026-10-04, code compare): then the gate of the stored
+    comparison (stored_compare.gate): a covered note, or a no to the token
+    question, makes no request and returns False. ``before_turn`` starts the
+    live line after a yes; ``after_turn`` closes it before the question."""
     survey = Path(survey).resolve()
     root = Path(card_root)
     harmonization = root.parents[3]
@@ -193,17 +208,33 @@ def compare_card(survey: Path | str, payload: Any, card_root: Path | str,
             root=root, variable=variable,
             values=benchmark_tools.card_values(survey, payload, root, section=section,
                                                column_loader=column_loader))
-        session = CompareSession(
-            card=card, message=message,
-            card_facts=proposal_review.conversation_facts(root),
-            shared_payload=shared, task_payload=task, questionnaire_paths=paths,
-            categorical_profiles=categorical,
-            proposal_path=root / "proposal.json",
-            request_log_path=harmonization / "request-log" / (
-                datetime.now(timezone.utc).date().isoformat() + ".jsonl"),
-            attempt_id=f"{root.name}-compare", runner_factory=runner_factory,
-            output_root=harmonization, column_loader=column_loader,
-            status=status, documents=documents)
+
+        def build(factory: Callable[..., Any] | None,
+                  tell: Callable[..., None] | None) -> CompareSession:
+            return CompareSession(
+                card=card, message=message,
+                card_facts=proposal_review.conversation_facts(root),
+                shared_payload=shared, task_payload=task, questionnaire_paths=paths,
+                categorical_profiles=categorical,
+                proposal_path=root / "proposal.json",
+                request_log_path=harmonization / "request-log" / (
+                    datetime.now(timezone.utc).date().isoformat() + ".jsonl"),
+                attempt_id=f"{root.name}-compare", runner_factory=factory,
+                output_root=harmonization, column_loader=column_loader,
+                status=tell, documents=documents)
+
+        # CHANGED (2026-10-04, code compare): the stored comparison and the
+        # token question come before the session sends anything.
+        if after_turn is not None:
+            after_turn()
+        if not stored_compare.gate(
+                screen, root, variable, message,
+                lambda: stored_compare.dry_tokens(build(stored_compare.dry_factory(),
+                                                        None))):
+            return False
+        if before_turn is not None:
+            before_turn()
+        session = build(runner_factory, status)
         reply = session.ask()
     except Exception as error:  # noqa: BLE001 - one line, and the card stays
         if after_turn is not None:

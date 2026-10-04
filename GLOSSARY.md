@@ -1534,7 +1534,9 @@ population. Since 2026-10-03 the question also comes when the last fetch had
 a request that gave no answer (a "no value" answer and an API refusal do not
 count), and `--fresh` of the whole run moves benchmarks.json into the
 archive, so the fresh run asks it. Since 2026-10-03 a total population from
-ILOSTAT (UN estimates) also counts as the population.
+ILOSTAT (UN estimates) also counts as the population. Since 2026-10-04 the
+question also comes when benchmarks.json holds no **stored series** (a file
+from before 2026-10-04), and a yes also fetches them.
 
 **ILOSTAT population.** The population that the benchmark fetch takes from
 ILOSTAT when WDI gives none (2026-10-03, owner: "Yes. take it from
@@ -1591,7 +1593,10 @@ agent the search tools, `compute_shares` of the card's result and
 `record_comparison`, and no submit tool, so it never changes the proposal or
 the approval state. A message that only names a source (official report,
 WDI, ILOSTAT) gets the same tools and keeps the submit tool. The source that
-the person names comes first.
+the person names comes first. Since 2026-10-04 code reads a comparison
+request, and a message that only names a source, before it sends anything:
+a request that the **stored comparison** covers sends nothing, and another
+one gets the **token question**.
 
 **Comparison row.** One row of the COMPARE block that `record_comparison`
 keeps in `comparison.json` of the card's attempt (2026-10-03): the source
@@ -1601,6 +1606,42 @@ pairing in words. Code computes ours from the card's result with the
 approved weight, for a group of at least 30 people, and takes the published
 value and its year from the lookup. The card shows the row on one line, then
 the pairing and the filters.
+
+**Stored series.** The published series that the benchmark fetch keeps for
+each variable in the part `shortlist` of benchmarks.json (2026-10-04, owner:
+"so it shoudl shortlist the relevant indicators already in our series"). A
+fixed list in `Codes/benchmarks/shortlist.py` names them and their pairing
+with the GLD codes: the unemployment rate, the employment to population
+ratio and the participation rate for `lstatus` (aged 15+); educat7 3 or more
+and 5 or more for `educat7` (aged 25+, ISCED-11 levels 1 to 8 and 3 to 8);
+the agriculture, industry and services shares for `industrycat10`; the
+ISCO-08 major groups for `occup` (ISCO 0 is occup 10); the wage worker share
+for `empstat`; the urban share for `urban`; and the female share for
+`male`. The year fallback applies.
+
+**Stored comparison.** The part "stored" of comparison.json of a card of a
+variable of the stored series (2026-10-04, owner: "its just code you can
+run"). Code computes it before the card shows: ours of each measure, with the
+approved weight and, for an age group, the approved age, next to each stored
+series, with the gap. No model request is made. The COMPARE block shows it
+first, under "stored series, computed by code (no tokens)", with one table
+for each source and year, the source line, a flag for a year that is not
+the survey year, and one line for each series with no value.
+
+**Token question.** The question that a comparison request gets when the
+stored comparison does not cover it (2026-10-04, owner: "we need to ask that
+first, say, the information requested ins not part of the stored series, do
+you want to use tokens to read? it would be 30,000 tokens (say that)"). It
+names the tokens of one request (the input tokens of the conversation's last
+request in the request log, or the size of its opening) and the 3 to 6
+requests of a look-up. Only a typed yes sends the request. A request that
+the stored comparison covers gets one line ("No tokens are needed.") and
+sends nothing. A request is covered only when each of its words is on a
+fixed list: a request word, a stored source, a stored series id or year,
+the variable, or a word of a stored measure with a published value. Any
+other word, for example informality or official, gives the token question.
+In `[s]` every message that gets the comparison tools (a word of compare
+or benchmark, or a named source) goes through this check.
 
 **Benchmark catalogue.** The ILOSTAT catalogue of series or the WDI list of
 indicators, which `search_ilostat` and `search_wdi` search (2026-10-03). The

@@ -57,6 +57,7 @@ import card_conversation  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
+import stored_compare  # noqa: E402
 import survey_run  # noqa: E402
 import test_compare_requests as compare_tests  # noqa: E402
 import test_whole_run_b2 as b2  # noqa: E402
@@ -279,6 +280,15 @@ class TheReplayTests(rf.RunCase):
             elif prompt == review._NOTE_PROMPT:
                 said["note"] += 1
                 answer = LS_NOTE
+            elif prompt == stored_compare.QUESTION:
+                # CHANGED (2026-10-04, code compare): "yes" answers the token
+                # question that each comparison request now gets first (the
+                # run holds no stored series). This is an input change only.
+                # Owner, 2026-10-04: "its just code you can run" and "we need
+                # to ask that first, say, the information requested ins not
+                # part of the stored series, do you want to use tokens to
+                # read?".
+                answer = "yes"
             else:
                 name = prompt.rstrip().rsplit(" ", 1)[0]
                 if name in ("educat7", "lstatus") and name not in asked:
@@ -325,8 +335,16 @@ class TheReplayTests(rf.RunCase):
         # The educat7 card: first with no COMPARE block, then again with it.
         # The fill keeps its automatic educat7 comparison (one line here).
         first, again = self.cards(text, "educat7")
-        self.assertIn("COMPARE    no official report in Doc: no comparison with a "
-                      "report", first)
+        # CHANGED (2026-10-04, code compare): the COMPARE block of every card
+        # of the shortlist starts with the stored series of code, so the label
+        # COMPARE is on that line, and the line of the fill comes after it.
+        # The assertion was the line "COMPARE    no official report in Doc: no
+        # comparison with a report". Owner, 2026-10-04: "its just code you can run" and "we need to ask that
+        # first, say, the information requested ins not part of the stored
+        # series, do you want to use tokens to read?".
+        self.assertIn("COMPARE    stored series, computed by code (no tokens)", first)
+        self.assertIn("\n" + " " * 11 + "no official report in Doc: no comparison "
+                      "with a report", first)
         self.assertNotIn("ILOSTAT", first)
         block = again[again.index("COMPARE"):]
         self.assertRegex(block, r"\n +ILOSTAT +2023 +50\.0 +[0-9.]+ +-?[0-9.]+\n"
@@ -341,7 +359,15 @@ class TheReplayTests(rf.RunCase):
         self.assertIn("educat7 approved", text)
         # The lstatus card: the conversation ran the comparison, no retry.
         first, again = self.cards(text, "lstatus")
-        self.assertNotIn("COMPARE", first)
+        # CHANGED (2026-10-04, code compare): the first lstatus card now has
+        # the COMPARE block of the stored series (none in this run), so the
+        # test asserts that it holds no comparison row. It asserted no COMPARE
+        # block. Owner, 2026-10-04: "its just code you can run" and "we need to ask that
+        # first, say, the information requested ins not part of the stored
+        # series, do you want to use tokens to read?".
+        self.assertIn("COMPARE    stored series, computed by code (no tokens)", first)
+        self.assertIn(stored_compare.NOT_HELD, first)
+        self.assertNotIn("UNE_DEAP_SEX_AGE_RT_A", first)
         block = again[again.index("COMPARE"):]
         self.assertRegex(block, r"ILOSTAT UNE_DEAP_SEX_AGE_RT_A +2024 +9\.5 +"
                                 r"[0-9.]+ +-?[0-9.]+")

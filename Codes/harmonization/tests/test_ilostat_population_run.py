@@ -93,8 +93,12 @@ class TheFetchLineTests(unittest.TestCase):
         # (W) The case of 2026-10-03: WDI answers 502, ILOSTAT answers.
         lines = self.after_yes(Opener(wdi=WDI_DOWN, ilostat={
             **RATES, ADULTS: [(2024, 2500.0)], CHILDREN: [(2024, 1200.0)]}))
+        # CHANGED (2026-10-04, code compare): the fetch also sends the 4
+        # requests of the stored series, which answer, so the line counts 13
+        # web requests. It said "1 of 9". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 0 of 9, "
-                          "ILOSTAT 3 of 11, 1 of 9 web requests failed",
+                          "ILOSTAT 3 of 11, 1 of 13 web requests failed",
                           "  WDI did not answer; the population comes from ILOSTAT "
                           "(UN estimates)."], lines)
         cache = benchmarks.read_cache(self.cache)
@@ -114,8 +118,11 @@ class TheFetchLineTests(unittest.TestCase):
         # population, as before the fallback.
         lines = self.after_yes(Opener(wdi=WDI_DOWN, ilostat={
             **RATES, ADULTS: OSError("off"), CHILDREN: OSError("off")}))
+        # CHANGED (2026-10-04, code compare): 13 web requests, with the 4 of
+        # the stored series. It said "3 of 9". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         self.assertEqual(["flag  benchmark fetch: no WDI population within 5 years of "
-                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 3 of 9 web requests "
+                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 3 of 13 web requests "
                           "failed. The weight card shows no population."], lines)
         self.assertFalse(benchmarks.holds_population(benchmarks.read_cache(self.cache)))
         self.assertTrue(bt.needs_fetch(self.survey))
@@ -125,8 +132,11 @@ class TheFetchLineTests(unittest.TestCase):
         # that the population aged 15+ comes from ILOSTAT.
         lines = self.after_yes(Opener(wdi=WDI_DOWN, ilostat={
             **RATES, ADULTS: [(2024, 2500.0)], CHILDREN: OSError("off")}))
+        # CHANGED (2026-10-04, code compare): 13 web requests, with the 4 of
+        # the stored series. It said "2 of 9". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
         self.assertEqual(["flag  benchmark fetch: no WDI population within 5 years of "
-                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 2 of 9 web requests "
+                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 2 of 13 web requests "
                           "failed. The weight card shows no population.",
                           "  WDI did not answer; the population aged 15+ comes from "
                           "ILOSTAT (UN estimates)."], lines)
@@ -146,7 +156,14 @@ class TheQuestionAndThePlanRowTests(unittest.TestCase):
         self.cache.parent.mkdir(parents=True)
 
     def plant(self, body) -> None:
-        self.cache.write_text(json.dumps(body), encoding="utf-8")
+        # CHANGED (2026-10-04, code compare): each planted cache also holds
+        # the block of the stored series, as a fetch since 2026-10-04 writes
+        # it, because a cache with no block asks the fetch question again. So
+        # each test still asks for its own reason (a failed request, no
+        # population). The assertions do not change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.cache.write_text(json.dumps({**body, "shortlist": {"series": {}}}),
+                              encoding="utf-8")
 
     def test_an_ilostat_population_is_a_population(self):
         # (W) No failed request: no fetch question, and the row is done.

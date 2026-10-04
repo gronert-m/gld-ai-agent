@@ -17,6 +17,103 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: code compares each card with the stored series, and [s] asks before it uses tokens (hash: pending)
+
+What changed: the cards of seven variables show a comparison with
+published figures that code computes, with no model request. A comparison
+request in `[s]` that these figures do not cover now asks first whether
+to use tokens.
+
+1. **The stored series.** A fixed list in
+   `Codes/benchmarks/shortlist.py` names the published series of each
+   variable and how they pair with our codes:
+   - `lstatus`, aged 15+: the unemployment rate (lstatus 2 among 1 and 2;
+     WDI SL.UEM.TOTL.ZS, ILOSTAT UNE_DEAP_SEX_AGE_RT_A), the employment to
+     population ratio (lstatus 1 among every code; WDI SL.EMP.TOTL.SP.ZS,
+     ILOSTAT EMP_DWAP_SEX_AGE_RT_A) and the labor force participation rate
+     (lstatus 1 and 2 among every code; ILOSTAT EAP_DWAP_SEX_AGE_RT_A).
+   - `educat7`, aged 25+: educat7 3 or more and 5 or more (WDI
+     SE.PRM.CUAT.ZS and SE.SEC.CUAT.UP.ZS). On the ILOSTAT side
+     (POP_XWAP_SEX_AGE_EDU_NB_A), 3 or more pairs with the ISCED-11 levels
+     1 to 8, and 5 or more with the levels 3 to 8, over the total less the
+     level that is not stated.
+   - `industrycat10`, the employed aged 15+: agriculture (code 1), industry
+     (codes 2 to 5) and services (codes 6 to 10). WDI SL.AGR.EMPL.ZS,
+     SL.IND.EMPL.ZS and SL.SRV.EMPL.ZS; ILOSTAT EMP_TEMP_SEX_ECO_NB_A.
+   - `occup`, the employed aged 15+: the share of each ISCO-08 major group
+     (ILOSTAT EMP_TEMP_SEX_OCU_NB_A). ISCO group 0, the armed forces, is
+     occup 10 ("Armed forces occupations" in the contract).
+   - `empstat`, the employed aged 15+: the wage worker share, empstat 1
+     (WDI SL.EMP.WORK.ZS; ILOSTAT EMP_TEMP_SEX_STE_NB_A, the employees).
+   - `urban`: urban 1 (WDI SP.URB.TOTL.IN.ZS). `male`: the female share,
+     male 0 (WDI SP.POP.TOTL.FE.ZS).
+   - `weight` keeps the populations on its card, as before.
+2. **The fetch.** The fetch question does not change. After a yes, the
+   fetch also keeps the stored series in benchmarks.json, in a new part
+   `shortlist`. The WDI series go into the one WDI request. The ILOSTAT
+   series that the fetch already reads take that value. Four ILOSTAT
+   series get one request each (EMP_DWAP_SEX_AGE_RT_A,
+   EAP_DWAP_SEX_AGE_RT_A, POP_XWAP_SEX_AGE_EDU_NB_A and
+   EMP_TEMP_SEX_OCU_NB_A), so the fetch sends 4 more requests. The year
+   rule is the same: the survey year, else the nearest year within 5
+   years. A failed request makes the next run ask the fetch question
+   again. A benchmarks.json from before this change has no `shortlist`
+   part, so the next run asks the fetch question again too.
+3. **The COMPARE block.** Before a card of these variables shows, code
+   computes ours with the approved weight, and with the approved age for
+   an age group. The block starts with "stored series, computed by code
+   (no tokens)". Then each source and year gets a small table: the measure,
+   ours, the published value and the gap. A source line names the series.
+   A year that is not the survey year gets a flag, for example "2024, 1
+   year before the survey". A series with no value gives one line. With no
+   approved weight, or fewer than 30 people, the block says why it gives
+   no ours.
+4. **The token question.** In `[s]`, code reads each message that gets
+   the comparison tools (a word of compare or benchmark, or the name of a
+   source: official report, WDI or ILOSTAT) before it sends anything. In a
+   note on the `lstatus` card, code reads a note with the word compare or
+   benchmark. When the stored comparison covers it, you see "The stored
+   comparison for occup is on the card above (ILOSTAT 2025, 10 groups). No
+   tokens are needed." and nothing is sent. A message is covered only when
+   each of its words is on a fixed list: a request word (compare, with, our
+   estimates, rate, share and the like), a stored source, a stored series
+   id or year, the variable, or a word of a stored measure that has a
+   published value (its label, the base of its table, the words of its
+   source line). Any other word makes the message not covered, for example
+   "Compare the informality rate with ILOSTAT." or "What does the official
+   report give for the urban share?". A change request that names a
+   source, for example "Recode urban as WDI defines it.", gets the question
+   too, because its comparison tools can make a look-up. Then
+   you see "The information requested is not part of the stored series.
+   Looking it up uses the agent: about 30,000 tokens a request, 3 to 6
+   requests (about 90,000 to 180,000 tokens). Type yes to use tokens to
+   look it up (Enter skips):". The number is the input tokens of the last
+   request of this conversation in the request log. With no request yet,
+   it is the size of the opening of the conversation, which code builds
+   with no sign-in and no request (4 characters for one token). Only a yes
+   sends the message.
+5. **The search of the agent.** `search_ilostat` and `search_wdi` list
+   the stored series of the variable first, marked shortlist, then the
+   catalogue.
+6. **What stays.** The comparison tools and the rows of 2026-10-03 stay
+   for the official report and for a request outside the stored series.
+
+Why: the owner said on 2026-10-04: "so it shoudl shortlist the relevant
+indicators already in our series rather than looking up the entire
+series... and its just code i dont understand why its using reasoning? its
+just code you can run". Then: "yes, do that shortlist, include
+occupation... but sometimes we will ask for variables outside the series,
+we need to ask that first, say, the information requested ins not part of
+the stored series, do you want to use tokens to read? it would be 30,000
+tokens (say that)... do a mock up". He approved the mockup with "yes".
+
+What you will see: the cards of lstatus, educat7, industrycat10, occup,
+empstat, urban and male show the comparison at once, with no model
+request. A comparison request that the card already answers costs no
+tokens, and any other comparison request tells you the cost first.
+
+---
+
 ## 2026-10-04: the lstatus card talks with its agent, and its read obeys the rules (hash: pending)
 
 What changed: the lstatus card works like every other card now. The review

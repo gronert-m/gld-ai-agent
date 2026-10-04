@@ -148,7 +148,10 @@ class TheFetchTests(unittest.TestCase):
                                                      CHILDREN: [(2024, 1.0)]})
         result = fetch(self.root, opener)
         self.assertEqual([], opener.population_urls())
-        self.assertEqual(7, result["requests"])
+        # CHANGED (2026-10-04, code compare): 4 more requests, those of the
+        # stored series (shortlist.own_requests). It was 7. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.assertEqual(11, result["requests"])
         self.assertIsNone(result["population_note"])
         cache = self.cache(result)
         self.assertEqual(3_700_000.0, benchmarks.population(cache))
@@ -187,7 +190,10 @@ class TheFetchTests(unittest.TestCase):
         self.assertEqual("WDI did not answer; the population comes from ILOSTAT "
                          "(UN estimates).", result["population_note"])
         # The failed WDI request counts, so the next run asks again.
-        self.assertEqual(9, result["requests"])
+        # CHANGED (2026-10-04, code compare): 4 more requests, those of the
+        # stored series. It was 9. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.assertEqual(13, result["requests"])
         self.assertEqual(1, result["failed_requests"])
         self.assertEqual(1, benchmarks.failed_requests(cache))
 
@@ -207,7 +213,10 @@ class TheFetchTests(unittest.TestCase):
         self.assertEqual("WDI has no population aged 15+ within 5 years of 2024; the "
                          "population aged 15+ comes from ILOSTAT (UN estimates).",
                          result["population_note"])
-        self.assertEqual((8, 0), (result["requests"], result["failed_requests"]))
+        # CHANGED (2026-10-04, code compare): 4 more requests, those of the
+        # stored series. It was (8, 0). Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.assertEqual((12, 0), (result["requests"], result["failed_requests"]))
 
     def test_wdi_with_no_value_in_the_window_gives_both_from_ilostat(self):
         # (W) WDI answers, but its populations are more than 5 years away.
@@ -300,11 +309,15 @@ class TheFetchTests(unittest.TestCase):
         opener = Opener(wdi=WDI_DOWN, ilostat={ADULTS: [(2024, 1.0)],
                                                CHILDREN: [(2024, 1.0)]})
         fetch(self.root, opener, heard=lambda *args: heard.append(args))
-        self.assertEqual([(1, 7, "WDI, 9 rates and the population"),
-                          (2, 9, "ILOSTAT population aged 15+ (UN estimates)"),
-                          (3, 9, "ILOSTAT population aged 0 to 14 (UN estimates)")],
+        # CHANGED (2026-10-04, code compare): the totals grow by the 4
+        # requests of the stored series: 7 is 11 and 9 is 13. The words do not
+        # change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
+        # already in our series" and "yes, do that shortlist, include occupation".
+        self.assertEqual([(1, 11, "WDI, 9 rates and the population"),
+                          (2, 13, "ILOSTAT population aged 15+ (UN estimates)"),
+                          (3, 13, "ILOSTAT population aged 0 to 14 (UN estimates)")],
                          heard[:3])
-        self.assertEqual(9, len(heard))
+        self.assertEqual(13, len(heard))
 
 
 class TheCacheTests(unittest.TestCase):
