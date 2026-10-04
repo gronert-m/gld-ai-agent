@@ -122,14 +122,15 @@ month is a direct copy. With no interview date the variable stays missing:
 send an unresolved proposal with the limitation.
 
 weight and weight_q: the evidence holds `weight_rule` for each candidate
-weight column. Code compared its sums with the WDI total population and
-the population aged 15 and over. When the verdict is "annual", weight is
-a copy of the column, and weight_q stays missing: send an unresolved
-weight_q with the limitation "The source weight is annual, so weight_q
-stays missing." When the verdict is "period", weight_q is a copy of the
-column, and weight uses the operation `divide_by_periods` with the
-period column of the verdict. With any other verdict, reason from the
-design documents and the ratios, and state the reason in a limitation.
+weight column. Code compared its sums with the total population and the
+population aged 15 and over (WDI, or ILOSTAT when WDI gives none). When
+the verdict is "annual", weight is a copy of the column, and weight_q
+stays missing: send an unresolved weight_q with the limitation "The
+source weight is annual, so weight_q stays missing." When the verdict is
+"period", weight_q is a copy of the column, and weight uses the
+operation `divide_by_periods` with the period column of the verdict.
+With any other verdict, reason from the design documents and the ratios,
+and state the reason in a limitation.
 
 wage_no_compen: keep a valid exact cash amount. When the survey has only
 earnings bands and no exact amount, use the operation `band_midpoint`.

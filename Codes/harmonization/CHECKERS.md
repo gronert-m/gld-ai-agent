@@ -452,9 +452,10 @@ result therefore goes to a person, also when every limit passes.
 - `weight_rule`, `geography_codes`, `metadata_expected`: independently
   sourced benchmarks. Build B4b (item 16): the run gives weight and weight_q
   `weight_rule`, the facts of code_built.weight_facts for the source column
-  (the sums, k and the ratios to the WDI total population and the population
-  aged 15 and over). It replaces `weight_population_total` and
-  `weight_population_tolerance`. Build B2: the run
+  (the sums, k and the ratios to the total population and the population
+  aged 15 and over, each from WDI, or from ILOSTAT when WDI gives none). It
+  replaces `weight_population_total` and `weight_population_tolerance`.
+  Build B2: the run
   gives the six survey constants `metadata_expected`, the values of the
   folder names (`code_built.expected_constants`), so `metadata_value`
   compares each value with its folder. Build B3 (F2): with no

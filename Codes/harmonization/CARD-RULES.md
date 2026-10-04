@@ -120,7 +120,7 @@ count. Before the approval, the card says that it is not weighted yet.
 | t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
 | unempldur_l and unempldur_u (months), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
 | firmsize_l and firmsize_u (workers), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
-| weight, weight_q | positive, zero, blank | below 0; the sum of the weights for the whole file and for each period of a pooled file, next to the WDI total population (SP.POP.TOTL) and the WDI population aged 15 and over, with the ratio; the rule line of the weight rule |
+| weight, weight_q | positive, zero, blank | below 0; the sum of the weights for the whole file and for each period of a pooled file, next to the total population and the population aged 15 and over (WDI, or ILOSTAT when WDI gives none; the WDI total is SP.POP.TOTL), with the ratio; the rule line of the weight rule |
 | wage_no_compen | no bands: the summary statistics, per pay period in unitwage | below 0; the pay period in unitwage |
 
 The sums on the card are from the owner, 2026-09-30: "Yes lets add that
@@ -132,14 +132,18 @@ with the population of the weight's universe; within 10% is close; an
 annual source weight gives weight = source and no weight_q; a period weight
 gives weight_q = source and weight = source / k; any other result shows the
 ratios, and the agent reasons. The benchmark step also fetches the
-population aged 15 and over." The card shows the line "WDI population aged
-15+ <year>" after the total population when benchmarks.json holds it. Each
-ratio uses the population of the rule, or the total population when the
-rule names none. The last line of NUMBERS is the rule line, for example
-"rule: a weight for each quarter period (k = 4). Each period sum is within
-10% of the population aged 15 and over, so weight_q = wgt and weight = wgt
-/ 4." With no population the rule line is absent, and the flag of the
-missing population stays.
+population aged 15 and over." The card shows the population aged 15 and
+over (WDI, or ILOSTAT when WDI gives none) after the total population when
+benchmarks.json holds it. A WDI value has the label "WDI population aged
+15+ <year>". A population from ILOSTAT has no "WDI" in its label, and the
+line under it names the year and the source, for example "population aged
+15+ of 2003, ILOSTAT (UN estimates)" (owner, 2026-10-03: "Yes. take it from
+ILOSTAT"). Each ratio uses the population of the rule, or the total
+population when the rule names none. The last line of NUMBERS is the rule
+line, for example "rule: a weight for each quarter period (k = 4). Each
+period sum is within 10% of the population aged 15 and over, so weight_q =
+wgt and weight = wgt / 4." With no population the rule line is absent, and
+the flag of the missing population stays.
 
 The band rows of the wage card (build B4b, item 17). Owner, 2026-10-01: "Ok
 if no exact amount then lets impute the wage_no_compen using the midpoint,
@@ -200,9 +204,9 @@ pattern sends that variable to the SUR fill batch instead.
   count, the uniqueness of `pid` and the blank keys, with the same keys);
   the weight row of rule 4 (positive, zero, below 0 and Blank, then the sum
   of the weights for the whole file and for each period, each with its
-  ratio to the WDI total population, or a flag when `benchmarks.json` has no
-  population); and the automatic cards in the run, each after the card of
-  its parent.
+  ratio to the total population (WDI, or ILOSTAT when WDI gives none), or a
+  flag when `benchmarks.json` has no population); and the automatic cards
+  in the run, each after the card of its parent.
 - Built on harmonization-2 (build B2, stage 3, ad1e94c): the
   number row of rule 3 and the rows of rule 4 for `age`, `whours`, the
   pairs and `wage_no_compen` (the numbers card: one count for each value of a

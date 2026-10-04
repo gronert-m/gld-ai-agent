@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-03: the population comes from ILOSTAT when WDI gives none (hash: pending)
+## 2026-10-03: the population comes from ILOSTAT when WDI gives none (hash: 1fb3956)
 
 What changed: when the WDI request of the benchmark fetch gives no
 population, the fetch takes the population from ILOSTAT (UN estimates). WDI
@@ -69,7 +69,7 @@ line says where the population came from.
 
 ---
 
-## 2026-10-03: the relationharm card shows the codes before and after the head rule, and a household list keeps the ids (hash: pending)
+## 2026-10-03: the relationharm card shows the codes before and after the head rule, and a household list keeps the ids (hash: c13e968)
 
 What changed: the NUMBERS table of the `relationharm` card has two count
 columns, and a new file in the attempt folder lists the people that the
@@ -152,7 +152,7 @@ to read the file answers with the one line above.
 
 ---
 
-## 2026-10-03: a run asks whether to run a failed find again (hash: pending)
+## 2026-10-03: a run asks whether to run a failed find again (hash: e0a0665)
 
 What changed: when the find of an agent failed and no result was saved, the
 next run asks at the start whether to run that find again. Before, the only
