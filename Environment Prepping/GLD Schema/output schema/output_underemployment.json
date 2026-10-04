@@ -1835,7 +1835,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_underemployment.json",
-    "source_sha256": "de67244e8998781f758cabfeb16a06bc7a021a551b7a805d4c447b1fa655f3ff",
+    "source_sha256": "b82a165d5e4be9ecb2d542320a3371fa9d67fe7f3c82576b73d2543b03be01b8",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

@@ -1967,7 +1967,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_nlfreason.json",
-    "source_sha256": "321cff5fa5579f95ddb54d1bb71d5ceebbb8fe85eff43c4050a9be4e6c9d6545",
+    "source_sha256": "acd933ddd2953783e6890bf32c66ce61bef29165a9281b7fdb4a807cf0402de9",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

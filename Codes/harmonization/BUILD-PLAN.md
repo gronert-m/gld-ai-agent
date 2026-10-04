@@ -569,14 +569,17 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
    but not available" or "available but did not search", 0 when both answers
    are known and neither is true, and missing when a part is blank;
    underemployment is 1 for an employed person who wants more work, with no
-   availability test (the owner's rule replaces the VAR page), and 0 for one
-   who was asked and does not; nlfreason takes the reason for no
-   availability first, then the reason for no job search. The check
-   blank_part fails a potential_lf or underemployment code that needs a
-   blank answer. The rule check (labor_rule, hash: pending) reads the
+   availability test, and 0 for one who was asked and does not; nlfreason
+   takes the reason for no availability first, then the reason for no job
+   search for a person who could start work and did not look for work. The
+   check blank_part fails a potential_lf or underemployment code that needs
+   a blank answer. The rule check (labor_rule, hash: pending) reads the
    question roles of the routes of potential_lf and nlfreason and flags,
    with counts and never a fail, the people whose code differs from the
-   owner's rule or comes from the wrong question.
+   owner's rule or comes from the wrong question. The VAR pages of
+   underemployment and nlfreason state the owner's rules too, and
+   schema-sources.json pins the two contracts to them (hash: pending). The
+   stamp commit at landing pins the two pages again after the rebase.
 2. hsize: a count per household. Landed in build D2a (hash: pending). Code
    counts the person records of each approved hhid (the operation
    household_count), with no model call. Every person record counts:

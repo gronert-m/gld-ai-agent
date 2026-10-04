@@ -1803,12 +1803,12 @@
       },
       {
         "id": "availability_first",
-        "statement": "Owner, 2026-09-30: \"start with why not available to work, if those people who are available to work are not looking for work, then we go and see what their reason was\". nlfreason has a value only for lstatus = 3. Code the reason why the person was not available first. When the person gives no reason for no availability, code the reason why the person did not look for work. Put the routes of the availability reason first. Each route of the search reason also tests that the availability reason is blank (eq null). When the questionnaire asks only one of the two reasons, use it and state the limitation. Do not make a reason that no question gives.",
+        "statement": "Owner, 2026-09-30: \"start with why not available to work, if those people who are available to work are not looking for work, then we go and see what their reason was\". nlfreason has a value only for lstatus = 3. Code the reason why the person was not available first. Code the reason why the person did not look for work only for a person who gives no reason for no availability, could start work and did not look for work. Put the routes of the availability reason first. Each route of the search reason also tests that the availability reason is blank (eq null), that the person could start work and that the person did not look for work. Write the last two tests on explicit answers (eq or in), so that a blank answer fits no route. When the survey does not ask whether the person could start work or whether the person looked for work, the route cannot test that part: state the limitation. When the questionnaire asks only one of the two reasons, use it inside this rule and state the limitation. Do not make a reason that no question gives.",
         "source_heading": "User decision"
       },
       {
         "id": "reason_priority",
-        "statement": "Use questionnaire category order, routing or another documented priority if multiple reasons apply; do not invent a combined reason.",
+        "statement": "When one reason question gives several reasons, use questionnaire category order, routing or another documented priority; do not invent a combined reason. Between the two reason questions, availability_first decides.",
         "source_heading": "Construction notes"
       },
       {

@@ -122,9 +122,20 @@ class ContractOutputAuditTests(unittest.TestCase):
         # so the page and the contract say the same. Owner, 2026-10-02: "So
         # there should be one household head" and "Treat them as other
         # relatives".
+        # CHANGED (2026-10-04, the contract text of build D2a): the set holds
+        # fourteen names. VAR-underemployment.md and VAR-nlfreason.md now
+        # state the owner's rules, and both are pinned to the commit of the
+        # pages on the branch d2a-on-routes, so each page and its contract
+        # say the same. Owner, 2026-10-04: "Underemployment should basically be a
+        # question among the employed, who still want to work more work";
+        # for nlfreason, 2026-09-30: "start with why not available to work,
+        # if those people who are available to work are not looking for
+        # work, then we go and see what their reason was". The stamp commit
+        # at landing pins the two pages again after the rebase.
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
-                     'weight', 'weight_q', 'unitwage', 'age', 'relationharm'}
+                     'weight', 'weight_q', 'unitwage', 'age', 'relationharm',
+                     'underemployment', 'nlfreason'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its

@@ -17,6 +17,60 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the VAR pages of underemployment and nlfreason state your rules (hash: pending)
+
+What changed: the contracts of underemployment and nlfreason no longer
+contradict your rules. The contract text comes from the VAR page, so the
+two pages changed (commit fe94d37), and `schema-sources.json` pins the
+contracts to them. This is the method of the earlier rulings for
+relationharm, age and ed_mod_age.
+
+1. **underemployment.** The page `LAB/VAR-underemployment.md` now says
+   what your rule says. The wish to work more (more hours, more work or
+   another job) alone gives 1. Availability is not required. Before, the
+   page said "code 1 only when the questionnaire evidence supports both
+   parts", and an escalation trigger made availability a required
+   condition. Both are gone. The User decision `wish_alone` stays in the
+   contract.
+2. **nlfreason.** The page `LAB/VAR-nlfreason.md` and the User decision
+   `availability_first` now say the same as your rule and as the rule
+   check below. The reason for no availability comes first. The reason for
+   no job search goes only to a person who gave no reason for no
+   availability, could start work and did not look for work. Before,
+   `availability_first` gave the reason for no job search to every person
+   with a blank availability reason. The escalation trigger for
+   "conflicting categories" of the two reasons is gone, because the order
+   decides. The statement `reason_priority` now applies only inside one
+   reason question.
+3. **potential_lf.** Its page does not change. No sentence on it
+   contradicts your rule.
+
+Why: the check of build D2a found: "The contract guidance still
+contradicts the owner's underemployment rule." The fill model reads the
+guidance and the User decision together. The rule check below found that
+the nlfreason statement and the check disagree. For the contract text you
+said "ok whatever you think is best". Your rules: "Underemployment should
+basically be a question among the employed, who still want to work more
+work" (2026-10-04), and for nlfreason "start with why not available to
+work, if those people who are available to work are not looking for work,
+then we go and see what their reason was" (2026-09-30).
+
+What you will see: no card and no value changes. The contracts and the
+output schemas of underemployment and nlfreason change, so JOB rebuilds
+once. A yes to the rebuild question runs the find and the fill of JOB
+again (billable). When this change lands with the D2a changes below, one
+rebuild of JOB covers all of them.
+
+**At landing:** the stack rebases onto harmonization-2, so the commit
+fe94d37 of the two pages gets a new hash. The stamp commit must then pin
+`LAB/VAR-underemployment.md` and `LAB/VAR-nlfreason.md` again to the new
+hash in `schema-sources.json` and build the catalog again. The same holds
+for `EDU/VAR-ed_mod_age.md`. Until then, the test
+`test_labor_var_pages.py` fails, because the old pin is not in the history.
+Run a survey after that stamp, not before it.
+
+---
+
 ## 2026-10-04: code checks the rules of potential_lf and nlfreason (hash: pending)
 
 What changed: the route cards of potential_lf and nlfreason get the
@@ -81,6 +135,8 @@ that the reason for no job search comes when the availability reason is
 blank. The check uses your words, "those people who are available to work
 are not looking for work", so routes that follow the contract statement can
 get the flag for people who could not start work or who looked for work.
+The change above ("the VAR pages of underemployment and nlfreason state
+your rules") makes the statement say the same as the check.
 
 The output schemas of potential_lf and nlfreason change, and the fill
 prompt asks for the question roles. JOB rebuilds once: a yes to the rebuild
@@ -212,9 +268,11 @@ work asks the rebuild question for DEM and JOB, and a yes runs the find and
 the fill of each again (billable). hsize itself costs no request. The other
 agents do not change. The audit still gives 51 of 51 for each probe; the
 four variables were in the active catalog before, and now they are in the
-agents too (51 agent variables, it was 47). The VAR pages of the four do not
-change; the User decision statements override the older guidance (the
-policy precedence of each contract). This change sits on the routes change
+agents too (51 agent variables, it was 47). This change does not change
+the VAR pages of the four; the User decision statements override the older
+guidance (the policy precedence of each contract). A later change ("the VAR
+pages of underemployment and nlfreason state your rules", above) changes
+two of the pages. This change sits on the routes change
 below (commit 764ee47). When both changes land before the next run, one
 rebuild of DEM and JOB covers both.
 
