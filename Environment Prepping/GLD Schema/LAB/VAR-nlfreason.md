@@ -76,9 +76,9 @@ This variable standardizes reason not in the labor force
 
 Construct `nlfreason` after the employment and unemployment decisions are complete. Populate it only for people with `lstatus = 3`.
 
-Prefer the source question that asks why the person was not available to work. This question usually identifies the binding reason for being outside the labour force. If the questionnaire asks only why the person did not look for work, use that question and document the limitation. Do not combine answers from separate branches to create a reason that the questionnaire did not report.
+Code the reason why the person was not available to work first. This question usually identifies the binding reason for being outside the labour force. Code the reason why the person did not look for work only for a person who gave no reason for no availability, could start work, and did not look for work. The owner set this rule on 2026-09-30: "start with why not available to work, if those people who are available to work are not looking for work, then we go and see what their reason was". Put the routes of the availability reason first. Each route of the search reason tests that the availability reason is blank, that the person could start work, and that the person did not look for work. If the survey does not ask whether the person could start work or whether the person looked for work, the route cannot test that part. Document this limitation. If the questionnaire asks only one of the two reasons, use it inside this rule and document the limitation. Do not combine answers from separate branches to create a reason that the questionnaire did not report.
 
-If more than one source reason applies, follow the questionnaire's own category order or routing unless the documentation gives another priority. State the priority in the harmonization note. Partial coverage is valid when the skip pattern asks a reason on only one branch of the outside-labour-force population.
+If one reason question gives more than one reason for the same person, follow the questionnaire's own category order or routing unless the documentation gives another priority. State the priority in the harmonization note. Partial coverage is valid when the skip pattern asks a reason on only one branch of the outside-labour-force population.
 
 Do not use `nlfreason` to assign `lstatus = 3`. The reason variable depends on the completed `lstatus` decision, so using it as the status source creates a circular derivation.
 
@@ -106,14 +106,14 @@ label values nlfreason lblnlfreason
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- Availability-reason and search-reason variables give conflicting categories for the same person.
-- Several source reasons apply and neither the questionnaire nor its routing supports a priority.
+- Several reasons of one reason question apply and neither the questionnaire nor its routing supports a priority.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
-- Preferring a reason for not searching when a reason for not being available is observed and more informative.
+- Coding a reason for not searching when the person gave a reason for not being available.
+- Coding a reason for not searching for a person who could not start work or who looked for work.
 - Creating a synthetic reason from separate questionnaire branches.
 - Using `nlfreason` to assign or revise `lstatus`.
 - Filling observations outside the applicable questionnaire universe.
@@ -126,3 +126,4 @@ label values nlfreason lblnlfreason
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added source priority, reason ordering, universe, and non-circular construction | GLADA knowledge audit |
+| 2026-10-04 | 0.3     | The reason for no availability comes first; the reason for no job search applies only to a person who could start work and did not look for work | Owner decision of 2026-09-30 |

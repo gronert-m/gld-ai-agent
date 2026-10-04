@@ -59,7 +59,7 @@ source_hints:
 `underemployment` is the GLD variable for underemployment
 (7-day ref period).
 
-A binary indicator taking value only if the person is in the labour force and working (missing if not or unemployed). Codes 1 if person would take on more jobs or more hours at their job if possible/available, 0 otherwise.
+A binary indicator that has a value only if the person is employed (`lstatus = 1`). It is missing for the unemployed and for people outside the labour force. Codes 1 if the employed person wants to work more: more hours, more work, or another job. Codes 0 if the employed person was asked and does not want to work more. The wish alone is enough, and availability is not required. The owner set this rule on 2026-10-04 (see the construction notes).
 
 ## Conceptual intent
 
@@ -70,7 +70,7 @@ This variable standardizes underemployment
 
 Construct `underemployment` after `lstatus`. Populate it only for people with `lstatus = 1` and within the labour-module age universe.
 
-Use a source question that asks an employed person whether the person wants more work, more hours, or another job and would take that work if it were available. When desire and availability are separate questions, code 1 only when the questionnaire evidence supports both parts. Code 0 only for employed people who were asked the applicable question and did not meet the condition. Leave the value missing when the source asks only about actual hours, job search, or another related concept without establishing underemployment.
+Use a source question that asks an employed person whether the person wants to work more: more hours, more work, or another job. The owner set this rule on 2026-10-04: "Underemployment should basically be a question among the employed, who still want to work more work." The wish alone is enough. Availability is not required, also when the survey asks it in a separate question. Code 1 when the employed person wants to work more. Code 0 only for employed people who were asked the applicable question and do not want to work more. Leave the value missing for an employed person with a blank answer. Also leave it missing when the source asks only about actual hours, job search, or another related concept and does not ask whether the person wants to work more.
 
 Do not use `underemployment` to assign or revise `lstatus`. Its employed universe depends on the completed `lstatus` decision.
 
@@ -99,7 +99,6 @@ label values underemployment lblunderemployment
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The source asks about desire for more work but does not establish availability where availability is a separate required condition.
 - The questionnaire routing conflicts with the apparent underemployment question universe.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
@@ -119,3 +118,4 @@ label values underemployment lblunderemployment
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added source-evidence, employed-universe, and non-circular construction rules | GLADA knowledge audit |
+| 2026-10-04 | 0.3     | The wish to work more alone gives code 1; availability is not required | Owner decision |
