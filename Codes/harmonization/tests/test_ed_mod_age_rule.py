@@ -26,9 +26,15 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
 import schema_catalog as catalog  # noqa: E402
 import section_session  # noqa: E402
 
+# CHANGED (2026-10-04, the minimum ages): the rule has no attainment
+# fallback. RULE held "With no attendance question, it is the minimum age at
+# which the questionnaire asks the educational attainment question." Owner,
+# 2026-10-04: "for minimum education that should be based on school
+# attendance, not educational attainment". The tests below now assert the
+# rule without the fallback, and that the fallback is gone.
 RULE = ("ed_mod_age is the minimum age at which the questionnaire asks the school "
-        "attendance question. With no attendance question, it is the minimum age at "
-        "which the questionnaire asks the educational attainment question.")
+        "attendance question.")
+FALLBACK = "With no attendance question"
 
 
 def contract(variable):
@@ -46,6 +52,11 @@ class TheRuleTests(unittest.TestCase):
         requirements = {item["id"]: item for item in
                         contract("ed_mod_age")["x-gld"]["semantic_requirements"]}
         self.assertIn(RULE, requirements["attendance_age"]["statement"])
+        self.assertIn("Do not use the educational attainment question",
+                      requirements["attendance_age"]["statement"])
+        self.assertNotIn(FALLBACK, json.dumps(requirements))
+        self.assertNotIn(FALLBACK, json.dumps(contract("ed_mod_age")["x-gld"][
+            "allowed_strategies"]))
         self.assertEqual("User decision", requirements["attendance_age"]["source_heading"])
         self.assertIn("survey_constant", requirements)
         # The two old statements are gone.
@@ -57,6 +68,14 @@ class TheRuleTests(unittest.TestCase):
         definition = page.split("## Definition", 1)[1].split("##", 1)[0]
         self.assertIn(RULE, flat(definition))
         self.assertIn("| 2026-10-01 | 0.3 |", page)
+        # CHANGED (2026-10-04, the minimum ages): the page has no attainment
+        # fallback, and its change log has the row of 2026-10-04. Owner:
+        # "for minimum education that should be based on school attendance,
+        # not educational attainment".
+        self.assertIn("| 2026-10-04 | 0.4 |", page)
+        notes = page.split("## Change log", 1)[0]
+        self.assertNotIn(FALLBACK, notes)
+        self.assertNotIn("for the attainment question", notes)
         # The old paragraph and the old trigger are gone (CHECKER K14).
         self.assertNotIn("common education-module threshold", page)
         self.assertNotIn("Education questions use different thresholds", page)
@@ -65,8 +84,14 @@ class TheRuleTests(unittest.TestCase):
         text = flat(section_session.FILL_PROMPT.read_text(encoding="utf-8"))
         self.assertIn("the minimum age at which the questionnaire asks the school "
                       "attendance question", text)
-        self.assertIn("With no attendance question, use the educational attainment "
-                      "question.", text)
+        # CHANGED (2026-10-04, the minimum ages): the prompt said "With no
+        # attendance question, use the educational attainment question." The
+        # test now asserts the opposite. Owner, 2026-10-04: "for minimum
+        # education that should be based on school attendance, not
+        # educational attainment".
+        self.assertNotIn("With no attendance question, use the educational attainment "
+                         "question.", text)
+        self.assertIn("Do not use the educational attainment question.", text)
 
     def test_other_education_contracts_do_not_hold_the_rule(self):
         for variable in ("school", "literacy"):

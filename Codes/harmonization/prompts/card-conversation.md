@@ -75,6 +75,12 @@ Propose the plain construction (for age, the copy of the age column) even
 when some values fall outside the range or the codes of the contract. The
 card shows their count as a flag, and the person decides.
 
+When the person asks to change the classification of the variable ("one
+question" or "several questions"), send the revised proposal with the
+strategy that fits: routes for several questions, a copy or a recode for
+one question. The person's message is the basis, so the runtime then
+follows the person, and the card names the change.
+
 When the person asks for another change, send one complete revised
 proposal with the rules above. The runtime checks it as it checks a
 fill. When the runtime accepts it, end your turn; the person then sees

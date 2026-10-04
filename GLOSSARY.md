@@ -914,10 +914,80 @@ label and the count of people. Then it has a row for the people outside the
 universe, a row for the people that no route fits, and a row for the people
 for whom a route could not be decided, only when there are some.
 
+**Category variable.** A GLD variable with a closed list of codes and
+labels in its contract that a fill can recode. There are 17: urban, male,
+relationharm, marital, school, literacy, educat7, lstatus, potential_lf,
+underemployment, nlfreason, empstat, ocusec, contract, industrycat10, occup
+and unitwage. `schema_catalog.CATEGORY_VARIABLES` lists them.
+
+**Route for any variable.** From 2026-10-04 every category variable can be
+built from two or more questions with routes, as lstatus is: ordered routes,
+each with its questionnaire logic, its data logic, its route label and one
+GLD code. The first route that is true gives the value. A person whom no
+route fits stays blank, and the card counts and flags these people. A value
+that one question gives stays a recode. lstatus keeps its own rules: the
+labor-age rule, the provided comparison, the labor universe and its own
+session. The route card shows the questionnaire table, the data table, the
+codes used, the route table and "routes: N from K questions". A route whose
+questionnaire chain cannot be reached (a printed filter excludes it, or the
+chain needs two answers to one question) gets a flag. Owner, 2026-10-04: "ok
+so that should be possible with any GLD variable.., to build with several
+questions".
+
+**Classification (one question or several questions).** The find gives each
+shortlisted variable one of two kinds, with a one-line reason that names the
+questions. "one question": one question gives the value, so the fill uses a
+copy, a recode or a fixed value. "several questions": the value needs two or
+more questions, so the fill may use routes. With no classification the
+variable is "one question". The fill check refuses routes for a "one
+question" variable. A recode of a "several questions" variable is allowed,
+and its card shows a flag such as "the find named 3 questions (E1, E2, E3);
+the proposal uses 1". The card of a "several questions" variable has the
+WHAT line "built from 3 questions (E1, E2, E3)". In the [s] conversation the
+person can change the classification. Owner, 2026-10-04: "it should first
+classify if this is a multi-varianle of multi-qeuestion resopnse".
+
+**Chain source.** Where the chain of a route comes from: "questionnaire" (a
+printed filter, the default) or "data" (inferred from who answered, when no
+document prints the filter). A route with the source "data" lists its
+**data steps**: the question, the filter question before it, the stored
+codes of the filter after which the question is asked (or "no skip"), and a
+one-line reason. Code counts each step with **skip_pattern**: for each answer
+of the filter column, and for blank, the people and the people who answered
+the question. The agent cannot type a count. People outside the condition
+of the step who answered count as answered anyway (the word of the universe
+block, here for one step) when they are at most 2% of the people outside the
+condition; above 2% code refuses the step unless the agent marks it "no
+skip" with a reason. Owner, 2026-10-04: "if no questionnaire, then it
+should imply the route based on the missing, or near missing responses".
+
+**Decision order of the chain.** Before the fill, code reads the file names
+of Doc/Questionnaires. A name with no codebook word is a questionnaire, and
+the agent works as before. With no questionnaire, code checks the codebook
+once: the universe lines of a DDI .xml codebook, the rule column of an Excel
+or CSV codebook (a column whose name holds universe, filter, skip, condition
+or "asked if"), or one search of the PDF codebooks for "skip", "go to", "if"
+and "universe". When the check finds no skip rule, every step comes from the
+data. No model request is made for the check.
+
+**Data minimum age.** The youngest approved age with an answer in the column
+that a minlaborage or ed_mod_age proposal names first (the school attendance
+question for ed_mod_age, the first question of the labour module for
+minlaborage), with the people at the three youngest ages. Code computes it,
+and the card shows it as a cross-check, on a resolved and on an unresolved
+card. It is never the value: the value comes from the questionnaire, and a
+questionnaire that states no minimum age gives an unresolved proposal with
+the reason "the questionnaire states no minimum age". The agent looks once
+for the age: the find's shortlist and at most one search.
+
 **Readable Stata form.** The form of the saved Stata block when every
 labor-status route can be decided. It has one `replace` command for each route
 and gives the same result as the executor. A proposal with an undecided route
-keeps the earlier form with temporary variables.
+keeps the earlier form with temporary variables. From 2026-10-04 the routes
+of another category variable get a readable form too: one `replace` line for
+each route, then one line that clears the people outside the universe. The
+routes of relationharm keep the earlier form, because its block ends with the
+head rule.
 
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as

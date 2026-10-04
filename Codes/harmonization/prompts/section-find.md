@@ -85,7 +85,21 @@ Put one entry for each assigned variable in `shortlist`:
   variable, the best first. Copy each name exactly. When the index has a
   column with the GLD name of the variable, put it first.
 - `question_ids`: the ids of the questions in `questions` that relate to the
-  variable. Use an empty list when no question relates to it.
+  variable. Use an empty list when no question relates to it. When the
+  value needs two or more questions (for example educat7 from "ever
+  attended", "completed" and "level"), list every question that the value
+  needs and the filter questions before them, and put the column of each
+  in `columns`.
+- `classification` (with `columns`, or with the empty `columns` of a fixed
+  value, never with `no_source`): classify the variable first. `kind` is
+  "one question" when one question gives the value, and "several
+  questions" when the value needs two or more questions. One question is
+  the default: do not assume that a value needs several questions.
+  `reason` is one line that names the questions, for example "educat7
+  needs E1, E2 and E3: E3 is asked only of E1 = Yes, and E2 splits
+  complete from incomplete". For "several questions", set `chain`:
+  "questionnaire" when a questionnaire, or the universe line of a DDI
+  codebook, prints the chain, else "data".
 - When no column of the index can give the variable, send
   `{"no_source": true, "reason": "..."}` in place of the two lists. Write the
   reason in one short sentence with names only and no data value.

@@ -17,6 +17,140 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: routes for every category variable, and the minimum ages (hash: pending)
+
+What changed: any **category variable** can now be built from two or more
+questions with routes, as lstatus is. The find first gives each variable a
+**classification**, and routes need "several questions". A route can take
+its chain from the data when no document prints it (the **chain source**).
+The cards of minlaborage and ed_mod_age show the **data minimum age**, and
+ed_mod_age uses the school attendance question only.
+
+1. **Which variables.** A category variable has a closed list of GLD codes
+   in its contract, and a fill can recode it. There are 17: urban, male,
+   relationharm, marital, school, literacy, educat7, lstatus, potential_lf,
+   underemployment, nlfreason, empstat, ocusec, contract, industrycat10,
+   occup and unitwage. None of them has text codes. lstatus keeps its own
+   path: the labor-age rule, the provided comparison, the labor universe
+   and its own session. The 16 others get the routes of this change. The
+   policies of urban, male, industrycat10, occup and unitwage did not allow
+   routes, and now they do. potential_lf, underemployment and nlfreason
+   still wait for build D.
+2. **The contracts.** The output schema of each category variable has the
+   route shape of lstatus: the questionnaire logic, the data logic, the
+   substitutes and the route label, and a condition may read a question.
+   A recode still needs no questionnaire evidence where it needed none
+   before. The operations stay the closed set. The audit gives 51 of 51 for
+   each probe (the constructive proposal, the forbidden strategy, the
+   unsupported operation and the three dependency-revision probes).
+3. **The fill.** The fill gets `route_variables`, the variables of its batch
+   that may use routes. The prompt says when: a value that needs two or more
+   questions, for example educat7 from "ever attended", "completed" and
+   "level". A value that one question gives stays a recode. The find lists
+   every question that such a value needs. The `[s]` conversation follows
+   the same rules, so it can revise the routes. The routes of a variable
+   that is not a category variable (for example wage_no_compen) still get
+   the card "needs several questions (build D)".
+4. **The card.** A route card shows UNIVERSE, then LOGIC with the
+   questionnaire table ("E1 = Yes -> E2 = No -> E3 = Primary" and
+   "primary incomplete (2)"), the data table ("e1 == 1 & e2 == 2 & e3 == 1"
+   and "educat7 == 2") and the codes used, one line for each column. NUMBERS
+   shows the GLD codes, "No level (no route fits)", "not asked", the route
+   table and a flag for each large group of people whom no route fits, for
+   example "3 people said Yes to E1 and No to E2 but have no answer to E3".
+   A route that the questionnaire chain cannot reach gets a flag. NOTES
+   starts with "routes: 8 from 3 questions (E1, E2, E3)". `[c]` shows one
+   `replace` line for each route and one line that clears the people
+   outside the universe. The routes of relationharm keep the long Stata
+   form, because the head rule follows them. This is the mockup that you
+   approved.
+5. **The minimum ages.** The agent looks once for minlaborage and
+   ed_mod_age: the find's shortlist and at most one search. When the
+   questionnaire states no minimum age, the proposal is unresolved, and the
+   card says "the questionnaire states no minimum age". The agent lists the
+   column of the question first in the sources: the school attendance
+   question for ed_mod_age, the first question of the labour module for
+   minlaborage. Code then shows, on a resolved and on an unresolved card,
+   "youngest age with an answer to <column> (<question>): N" and the people
+   at the three youngest ages, from the approved age. A proposed value that
+   differs gets a flag with both numbers. With no such column, or with no
+   approved age, the card says so. The data minimum is a cross-check and
+   never the value. Code does not count the searches of each variable,
+   because a search names no variable; the prompt and the contracts hold
+   the rule of one search.
+6. **ed_mod_age.** The prompt, the policy statements and the VAR page
+   `EDU/VAR-ed_mod_age.md` no longer fall back to the educational
+   attainment question.
+7. **Classify first.** The find gives each shortlisted variable the field
+   `classification`: "one question" or "several questions", with a one-line
+   reason that names the questions. It is part of the find submission, so it
+   costs no extra request, and the saved find keeps it. With no field the
+   variable is "one question", so a saved find of before stays valid. The
+   find of LS, which code builds from the extract, carries "one question".
+   The fill uses routes only for a "several questions" variable. Routes for
+   a "one question" variable are refused with one line, and the fill repairs
+   them within its repair rules. A recode of a "several questions" variable
+   is allowed, and its card shows the flag "the find named 3 questions (E1,
+   E2, E3); the proposal uses 1". The card of a "several questions" variable
+   shows "built from 3 questions (E1, E2, E3)" under WHAT. In the `[s]`
+   conversation the person can change the classification; the card then
+   says "as you asked in the conversation".
+8. **A chain from the data.** Each route of a category variable other than
+   lstatus has a chain source: "questionnaire" (the printed chain, the
+   default) or "data". A route with the source "data" lists its data steps:
+   the question, the filter question before it, the codes of the filter
+   after which the question is asked (or "no skip"), and a one-line reason.
+   Code counts each step: the new fill tool `skip_pattern` gives, for each
+   answer of the filter and for blank, the people and the people who
+   answered. The agent cannot type a count; a typed count fails the schema.
+   People outside the condition who answered are "answered anyway" when
+   they are at most 2% of the people outside it. Above 2% code refuses the
+   step, unless the agent marks it "no skip" with a reason. The card titles
+   the questionnaire table "chain inferred from the data (no
+   questionnaire)", lists each step with its counts and its source, and
+   shows the flag "Check the chain before you approve". One chain may mix a
+   printed step and a data step. lstatus does not change; its fix waits for
+   the lstatus review.
+9. **The decision order.** Before the fill, code reads the file names of
+   Doc/Questionnaires. With a questionnaire, the fill works as before, and a
+   step whose filter the agent does not cite from a page that it read is a
+   data step; no extra read or search classifies a step. With no
+   questionnaire, code checks the codebook once: the universe lines of a
+   DDI .xml codebook, the rule column of an Excel or CSV codebook, or one
+   search of the PDF codebooks for "skip", "go to", "if" and "universe".
+   With no skip rule, every step comes from the data, and the fill gets
+   `route_chain` in its runtime. The check makes no model request.
+
+Why: the owner, 2026-10-04: "ok suppose educat7 requires several questions
+to build like lstatus, it will not build it?", then "ok so that should be
+possible with any GLD variable.., to build with several questions" and "ok
+but isnt this just borrowing from the code of lstatus rather than starting
+from scratch", then "yes do that, but lets visualize first". After the
+mockup: "ok that looks good". On the minimum ages: "it should still show
+unresolved, BUT somewhere it should show the minimum age with non-missing
+values... It should not look so hard in the questionnaire... for minimum
+education that should be based on school attendance, not educational
+attainment". On the classification: "The routes -- it should first classify
+if this is a multi-varianle of multi-qeuestion resopnse rather than making
+all responses assumed to be multi-variable because the currentset up might
+work". On a survey with no questionnaire: "if no questionnaire, then it
+should imply the route based on the missing, or near missing responses (bec
+some people might be responding by mistake that can be judged by reason) in
+the variables...", and "it should just be reading off the file names in
+Doc/Questionnaires, not digging deep into the files right? we dont want to
+waste tokens for that".
+
+What you will see: all the contract changes of this build are one change,
+so each agent rebuilds once. The next run on a survey with saved work asks
+the rebuild question for DEM, GEO, EDU, LS, JOB, IND, OCC and WAGE ("a code
+update changed its GLD contracts or variables"). A yes runs the find and
+the fill of each again (billable). SUR does not change. The later stamp
+commit must pin `EDU/VAR-ed_mod_age.md` to the commit of this build and
+build the catalog again, which changes the ed_mod_age contract once more,
+so run a survey after that stamp, not before it.
+
+---
+
 ## 2026-10-04: the agent can count rows and check the households (hash: pending)
 
 What changed: the fill, the `lstatus` session and the [s] conversation get

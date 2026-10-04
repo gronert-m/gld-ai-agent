@@ -33,6 +33,23 @@ import questionnaire_extract as qx  # noqa: E402
 import section_session  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
 
+# CHANGED (2026-10-04, routes for every category variable): the golden
+# file holds the openings of the routes build. urban is a category variable,
+# so the GEO fill opening has "route_variables": ["urban"] in runtime, the
+# output schema of urban has the route shape of lstatus and the question
+# input, and the contract and the find brief of urban allow
+# multi_question_construction. The packed schemas moved "$defs/input" and
+# "description" from "shared" to each variable, because urban now differs.
+# No other byte changed (a structural diff of the two files gave only these
+# paths). Owner, 2026-10-04: "ok so that should be possible with any GLD
+# variable.., to build with several questions", then "yes do that".
+# CHANGED (2026-10-04, addition D of the routes build): the output schema of
+# urban also has "$defs/data_step" and the route properties chain_source and
+# data_steps. A structural diff of the two files gave only these three
+# paths, in the fill opening. The find opening did not change, and the GEO
+# fixture has a questionnaire, so the runtime has no route_chain. Owner,
+# 2026-10-04: "if no questionnaire, then it should imply the route based on
+# the missing, or near missing responses".
 GOLDEN = HERE / "golden" / "openings-fill-find.txt"
 PROMPTS = HERE.parent / "prompts"
 # The keys of a full column entry that the index never holds.

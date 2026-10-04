@@ -32,10 +32,12 @@ from typing import Any, Mapping, Optional, Sequence
 
 try:
     from . import checker_layer, constructions, proposal_runtime, schema_catalog
+    from . import route_chain
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
     import constructions
     import proposal_runtime
+    import route_chain
     import schema_catalog
 
 
@@ -1032,6 +1034,94 @@ _VARIABLE_STRATEGIES = frozenset({
     "recode_or_standardize",
     "fixed_value_or_metadata",
 })
+# CHANGED (2026-10-04, routes for every category variable): the routes run
+# for a category variable (schema_catalog.ROUTE_VARIABLES).
+ROUTE_STRATEGY = "multi_question_construction"
+# The patterns of the people whom no route fits that the display keeps.
+ROUTE_MISS_PATTERNS = 3
+# The answer mark of a column, or of a question without a code map: the
+# person has a value. No value is kept.
+ANSWERED = "answered"
+
+
+class RouteMisses:
+    """The answers of the people whom no route fits, as patterns.
+
+    Added (2026-10-04, routes for every category variable). The mockup that
+    the owner approved ("ok that looks good") flags "23 people said Yes to
+    E1 but have no E3 level". The inputs of the routes are walked in the
+    order of their first use in the data logic (``when``). A pattern holds
+    the answer of each input up to the first blank one, and that blank
+    input. A skipped question adds nothing. A question with a code map
+    gives its printed answer code. A column, and a question without a code
+    map, give only the mark ANSWERED, so no stored value is kept."""
+
+    def __init__(self, proposal: Mapping[str, Any]) -> None:
+        construction = proposal.get("construction") or {}
+        bindings = {item.get("question_id"): item
+                    for item in proposal.get("bindings") or []
+                    if isinstance(item, Mapping)}
+        questions = {item.get("id"): item for item in proposal.get("questions") or []
+                     if isinstance(item, Mapping)}
+        self.steps: list[tuple[str, str, bool]] = []
+        seen: set[tuple[str, str]] = set()
+        for route in construction.get("routes") or []:
+            stack = [route.get("when")] if isinstance(route, Mapping) else []
+            ordered: list[tuple[str, str]] = []
+            while stack:
+                node = stack.pop(0)
+                if isinstance(node, list):
+                    stack[:0] = node
+                elif isinstance(node, Mapping):
+                    for key in ("input", "left", "right"):
+                        reference = node.get(key)
+                        if isinstance(reference, Mapping):
+                            if isinstance(reference.get("question_id"), str):
+                                ordered.append(("question", reference["question_id"]))
+                            elif isinstance(reference.get("source_id"), str):
+                                ordered.append(("column", reference["source_id"]))
+                    stack[:0] = [node[key] for key in ("all", "any", "not")
+                                 if key in node]
+            for kind, name in ordered:
+                if (kind, name) in seen:
+                    continue
+                seen.add((kind, name))
+                binding = bindings.get(name) if kind == "question" else None
+                coded = (kind == "question" and isinstance(binding, Mapping)
+                         and bool(binding.get("code_map"))
+                         and (questions.get(name) or {}).get("response_type")
+                         == "single_choice")
+                self.steps.append((kind, name, coded))
+        self.counts: dict[tuple, int] = {}
+
+    def add(self, interpreter: "_Interpreter", row: int) -> None:
+        answers: list[tuple[str, Any]] = []
+        blank = None
+        for kind, name, coded in self.steps:
+            reference = {"question_id": name} if kind == "question" \
+                else {"source_id": name}
+            value = interpreter.input_value(reference, row)
+            if value is _NOT_APPLICABLE or value is _UNKNOWN:
+                continue
+            if _missing(value):
+                blank = name
+                break
+            answers.append((name, _json_scalar(value) if coded
+                            and not isinstance(value, list) else ANSWERED))
+        key = (tuple(answers), blank)
+        self.counts[key] = self.counts.get(key, 0) + 1
+
+    def summary(self) -> dict[str, Any]:
+        """The ROUTE_MISS_PATTERNS largest patterns, in the order of their
+        rows, and the rows of the others."""
+        ranked = sorted(self.counts.items(), key=lambda item: -item[1])
+        shown = ranked[:ROUTE_MISS_PATTERNS]
+        return {
+            "patterns": [{"answers": [[name, value] for name, value in key[0]],
+                          "blank": key[1], "rows": rows}
+                         for key, rows in shown],
+            "other_rows": sum(rows for _key, rows in ranked[ROUTE_MISS_PATTERNS:]),
+        }
 # A double holds each whole number below 2**53 exactly. Below that limit,
 # str(int(x)) in Python and strofreal(x, "%24.17g") in Stata write the same
 # text, so a text copy of a larger number is refused.
@@ -1159,6 +1249,69 @@ def _listed_targets(
         if target not in targets:
             targets.append(target)
     return sorted(targets)
+
+
+# CHANGED (2026-10-04, the minimum ages): the module minimum ages that show
+# the data minimum on their card. Owner, 2026-10-04: "so when minlaborage or
+# educat minimum age, or any minimum age is not shown... it should still show
+# unresolved, BUT somewhere it should show the minimum age with non-missing
+# values". No other contract defines a module minimum age.
+MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
+DATA_MINIMUM = "data_minimum"
+YOUNGEST_AGES = 3
+
+
+def data_minimum(proposal: Mapping[str, Any],
+                 before: Mapping[str, Sequence[Any]],
+                 age: Sequence[Any] | None) -> dict[str, Any]:
+    """The youngest approved age with an answer in the column that the
+    proposal names, with the rows of the YOUNGEST_AGES youngest ages.
+
+    Added (2026-10-04, the minimum ages). The agent names the column: the
+    first source of kind raw_answer. Code computes the number. ``question``
+    is the printed id of a matched question that the proposal binds to the
+    column, or None. ``status`` is "counted", "no_column" (the proposal
+    names no column), "no_age" (no approved age), "absent" (the column is
+    not in the data) or "no_answer" (nobody has an answer). An answer is a
+    value that is not blank and not a declared missing code. Ages and counts
+    only: no other value of the column is kept."""
+    # A column with the name of the variable holds the age limit itself, so
+    # it names no question.
+    sources = [item for item in proposal.get("sources") or []
+               if isinstance(item, Mapping) and item.get("kind") == "raw_answer"
+               and isinstance(item.get("id"), str)
+               and item["id"] != proposal.get("variable")]
+    if not sources:
+        return {"status": "no_column", "column": None, "question": None}
+    source = sources[0]
+    name = source["id"]
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    question = None
+    for binding in proposal.get("bindings") or []:
+        if isinstance(binding, Mapping) and binding.get("status") == "matched" \
+                and name in (binding.get("source_ids") or []):
+            found = questions.get(binding.get("question_id")) or {}
+            question = str(found.get("printed_id") or binding.get("question_id"))
+            break
+    record: dict[str, Any] = {"column": name, "question": question}
+    if age is None:
+        return {"status": "no_age", **record}
+    column = before.get(name)
+    if column is None:
+        return {"status": "absent", **record}
+    codes = source.get("missing_codes") or []
+    counts: dict[float, int] = {}
+    for value, years in zip(column, age):
+        if _missing(value) or _has(value, codes) or not checker_layer.numeric(years):
+            continue
+        counts[float(years)] = counts.get(float(years), 0) + 1
+    if not counts:
+        return {"status": "no_answer", **record}
+    youngest = sorted(counts)[:YOUNGEST_AGES]
+    return {"status": "counted", **record,
+            "youngest": [{"age": _plain(years), "rows": counts[years]}
+                         for years in youngest]}
 
 
 def _percent_of(count: int, total: int) -> float:
@@ -1578,8 +1731,14 @@ def execute_variable(
     construction = proposal_copy.get("construction")
     strategy = construction.get("strategy") if construction else None
     operation = constructions.operation_of(construction)
+    # CHANGED (2026-10-04, routes for every category variable): the routes
+    # of a category variable run with the route walk of lstatus. Owner,
+    # 2026-10-04: "ok but isnt this just borrowing from the code of lstatus
+    # rather than starting from scratch", then "yes do that".
+    routed = (strategy == ROUTE_STRATEGY and operation is None
+              and variable in schema_catalog.ROUTE_VARIABLES)
     if strategy is not None and strategy not in _VARIABLE_STRATEGIES \
-            and operation is None:
+            and operation is None and not routed:
         raise ProposalExecutionError(
             f"Unsupported {variable} construction strategy: {strategy}"
         )
@@ -1690,6 +1849,15 @@ def execute_variable(
     out_of_scope_rows = scope_unknown_rows = unmapped_rows = 0
     counted = _answered_anyway_columns(proposal_copy)
     answered_anyway_rows = 0
+    # CHANGED (2026-10-04, routes for every category variable): the shared
+    # walk of lstatus, its counts, and the answers of the people whom no
+    # route fits (route_misses).
+    routes = construction.get("routes", []) if routed else []
+    route_walk = checker_layer.RouteDiagnostics(
+        routes, proposal_copy.get("questions", [])) if routed else None
+    route_counts = [0] * len(routes)
+    unresolved_route_rows = no_true_route_rows = 0
+    misses = RouteMisses(proposal_copy) if routed else None
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
@@ -1701,6 +1869,18 @@ def execute_variable(
             continue
         in_scope[row] = applicable is True
         if strategy is None:
+            continue
+        if route_walk is not None:
+            index, outcome = route_walk.walk(interpreter, row)
+            if outcome == "assigned":
+                values[row] = copy.deepcopy(
+                    route_walk.routes[index]["assign"]["value"])
+                route_counts[index] += 1
+            elif outcome == "unknown":
+                unresolved_route_rows += 1
+            else:
+                no_true_route_rows += 1
+                misses.add(interpreter, row)
             continue
         if operation_row is not None:
             try:
@@ -1807,6 +1987,28 @@ def execute_variable(
         "answered_anyway_rows": answered_anyway_rows,
         "result_revision": revision,
     }
+    if route_walk is not None:
+        # CHANGED (2026-10-04, routes for every category variable): the
+        # route counts of the card, as for lstatus. Counts, codes and names
+        # only.
+        display["route_counts"] = [
+            {"index": index + 1, "assigned_value": route["assign"].get("value"),
+             "count": count}
+            for index, (route, count) in enumerate(zip(route_walk.routes,
+                                                       route_counts))]
+        display["unresolved_route_rows"] = unresolved_route_rows
+        display["no_true_route_rows"] = no_true_route_rows
+        for name in _ROUTE_STATE_DISPLAY:
+            display[name] = int(route_walk.counts.get(name, 0))
+        display["route_misses"] = misses.summary()
+        # CHANGED (2026-10-04, routes build, addition D): the counts of each
+        # data step of a chain from the data, computed by code from the
+        # bound columns. Owner, 2026-10-04: "it should imply the route based
+        # on the missing, or near missing responses". Counts and the codes
+        # of the filter column only.
+        if route_chain.data_routes(proposal_copy):
+            display["chain_steps"] = route_chain.step_counts(
+                proposal_copy, base_columns)
     if fill_counts is not None:
         display["household_fill"] = fill_counts
     if head_counts is not None:

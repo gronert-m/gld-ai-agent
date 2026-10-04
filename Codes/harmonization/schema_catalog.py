@@ -88,10 +88,34 @@ KEY_PART_ROLES = ('household', 'period', 'person line')
 ISIC_VERSIONS = ('isic_2', 'isic_3', 'isic_3.1', 'isic_4')
 # The occup derivation holds for ISCO-88 and ISCO-08 only (decision B2-D11).
 ISCO_DERIVED_VERSIONS = ('isco_1988', 'isco_2008')
+# CHANGED (2026-10-04, routes for every category variable): the category
+# variables. A category variable has a closed list of GLD codes with labels
+# in its contract, and its policy allows recode_or_standardize, so a fill
+# can recode it. Each one may use the routes of lstatus
+# (multi_question_construction). Owner, 2026-10-04: "ok so that should be
+# possible with any GLD variable.., to build with several questions" and
+# "yes do that". isic_version and isco_version have codes too, but code sets
+# them and no fill recodes them. check_category_variables() compares the
+# list with the policies and the contracts.
+CATEGORY_VARIABLES = (
+    'urban', 'male', 'relationharm', 'marital', 'school', 'literacy',
+    'educat7', 'lstatus', 'potential_lf', 'underemployment', 'nlfreason',
+    'empstat', 'ocusec', 'contract', 'industrycat10', 'occup', 'unitwage',
+)
+# The category variables with the routes of this build. lstatus keeps its
+# own route path (its specialist session, the labor-age rule, the provided
+# comparison and its card).
+ROUTE_VARIABLES = tuple(name for name in CATEGORY_VARIABLES if name != 'lstatus')
 STRUCTURED_ROUTE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
 })
+# CHANGED (2026-10-04, routes for every category variable): the variables
+# whose conditions may read a question (the input question_id): the
+# structured route variables and every category variable. The questionnaire
+# requirement of a task still follows STRUCTURED_ROUTE_VARIABLES, so a
+# recode of urban needs no questionnaire evidence, as before.
+QUESTION_INPUT_VARIABLES = STRUCTURED_ROUTE_VARIABLES | frozenset(CATEGORY_VARIABLES)
 # Compatibility for callers built before questionnaire evidence became part of
 # every proposal.  This set now identifies the variables whose construction may
 # execute conditions over questionnaire questions, rather than all variables
@@ -527,6 +551,34 @@ def check_agent_table():
     }
 
 
+def check_category_variables():
+    """Check CATEGORY_VARIABLES against the policies and the contracts.
+
+    Added (2026-10-04, routes for every category variable). A category
+    variable has value labels and an enum in its contract, and its policy
+    allows recode_or_standardize and multi_question_construction. The
+    function raises ValueError for a drift and returns the names in policy
+    order."""
+    policies = json.loads((ROOT / 'schema-policies.json').read_text())
+    found = []
+    for variable, policy in policies.items():
+        path = ROOT / 'contract schema' / f'contract_{variable}.json'
+        contract = json.loads(path.read_text()) if path.is_file() else {}
+        coded = bool((contract.get('x-gld') or {}).get('value_labels')) \
+            and 'enum' in (contract.get('$defs') or {}).get('value', {})
+        if coded and 'recode_or_standardize' in policy.get('allowed_strategies', []):
+            found.append(variable)
+    if tuple(found) != CATEGORY_VARIABLES:
+        raise ValueError('The category variables differ from the policies: '
+                         f'{found}')
+    without = [variable for variable in found if 'multi_question_construction'
+               not in policies[variable]['allowed_strategies']]
+    if without:
+        raise ValueError('A category variable does not allow routes: '
+                         + ', '.join(without))
+    return tuple(found)
+
+
 def obj(properties, required=None, **extra):
     return {'type': 'object', 'properties': properties,
             'required': list(properties) if required is None else required,
@@ -614,7 +666,7 @@ def condition_forms(input_schema, child):
 
 
 def definitions(variable, value):
-    has_structured_routes = variable in STRUCTURED_ROUTE_VARIABLES
+    has_structured_routes = variable in QUESTION_INPUT_VARIABLES
     input_kinds = ['source_id', 'gld_variable']
     if has_structured_routes:
         input_kinds.insert(1, 'question_id')
@@ -668,20 +720,30 @@ def definitions(variable, value):
     result = {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
               'evidence':evidence, 'source':source, 'question':question,
               'binding':binding}
-    if variable == 'lstatus':
+    if variable in CATEGORY_VARIABLES:
         # CHANGED (2026-09-29, data logic): each labor-status route keeps two
         # logics. questionnaire_when is the printed chain of questions and
         # answers. when is the data logic that runs. substitutes names each
         # chain step that the data logic replaces. label is a short name of
         # the route result (card, 2026-09-29).
+        # CHANGED (2026-10-04, routes for every category variable): every
+        # category variable gets the route shape of lstatus. Owner,
+        # 2026-10-04: "ok but isnt this just borrowing from the code of
+        # lstatus rather than starting from scratch", then "yes do that".
+        # code_alignment stays with lstatus, because only lstatus has the
+        # provided comparison by code.
         result['questionnaire_condition'] = {'oneOf': condition_forms(
             obj({'question_id': TEXT}), ref('questionnaire_condition'))}
         result['substitute'] = obj({'questions': arr(TEXT, 1, uniqueItems=True),
                                     'kind': {'enum': ['proxy', 'provided']},
                                     'source_ids': refs(1), 'reason': TEXT})
+    if variable == 'lstatus':
         result['code_alignment'] = obj({'source_id': TEXT,
                                         'source_codes': arr(SCALAR, 1, uniqueItems=True),
                                         'target': ref('value')})
+    if variable in CATEGORY_VARIABLES:
+        example = ('"unemployed, searched"' if variable == 'lstatus'
+                   else '"primary incomplete"')
         route = obj({
             'when': ref('condition'),
             'questionnaire_when': {**ref('questionnaire_condition'), 'description': (
@@ -696,9 +758,43 @@ def definitions(variable, value):
             'label': {'type': 'string', 'minLength': 1, 'maxLength': 40,
                       'not': {'pattern': '[\\r\\n]'},
                       'description': ('A short name of the route result on one line, '
-                                      'for example "unemployed, searched".')},
+                                      f'for example {example}.')},
             'assign': assignment, 'evidence_refs': refs(1), 'explanation': TEXT,
         }, required=['when', 'questionnaire_when', 'assign', 'evidence_refs', 'explanation'])
+    if variable in ROUTE_VARIABLES:
+        # CHANGED (2026-10-04, routes build, addition D): the chain source of
+        # each route and the data steps of a chain from the data. Owner,
+        # 2026-10-04: "if no questionnaire, then it should imply the route
+        # based on the missing, or near missing responses ... in the
+        # variables". A data step has no count: code counts it
+        # (route_chain.step_counts), so a typed count fails this shape.
+        # lstatus keeps its schema; its fix waits for the lstatus review.
+        result['data_step'] = obj({
+            'question': {**TEXT, 'description': (
+                'The question id that the step explains. It needs a matched '
+                'binding.')},
+            'given': {**TEXT, 'description': (
+                'The question id of the filter before it. It needs a matched '
+                'binding.')},
+            'asked_if': {**arr(SCALAR, 1, uniqueItems=True), 'description': (
+                'The stored codes of the given column after which the question '
+                'is asked. Use skip_pattern to see who answered.')},
+            'no_skip': {'const': True, 'description': (
+                'The question is asked whatever the given answer. Say why in '
+                'the reason.')},
+            'reason': {'type': 'string', 'minLength': 1, 'maxLength': 200,
+                       'not': {'pattern': '[\\r\\n]'},
+                       'description': 'One line: why the data show this step.'},
+        }, required=['question', 'given', 'reason'])
+        route['properties']['chain_source'] = {
+            'enum': ['questionnaire', 'data'], 'description': (
+                'Where the chain of the route comes from: "questionnaire" (the '
+                'printed chain, the default) or "data" (inferred from who '
+                'answered, when no document prints the filter).')}
+        route['properties']['data_steps'] = {
+            **arr(ref('data_step'), 1), 'description': (
+                'With chain_source "data": each step of the chain that no '
+                'document prints. Code counts each step.')}
     result.update(route=route, interval=interval)
     return result
 
@@ -1303,7 +1399,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':' + PROPOSAL_SCHEMA_VERSION,
         'title':'GLD '+variable+' agent output',
         'description':('Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. '
-                       + ('Selected questions may supply executable routing evidence for the single construction object. ' if variable in STRUCTURED_ROUTE_VARIABLES else 'Selected questions and bindings are supporting evidence only and cannot be executable inputs for this variable. ')
+                       + ('Selected questions may supply executable routing evidence for the single construction object. ' if variable in QUESTION_INPUT_VARIABLES else 'Selected questions and bindings are supporting evidence only and cannot be executable inputs for this variable. ')
                        + 'Every executable GLD reference requires an approved-result fingerprint in dependency_revisions. No separate independently authored executable rule set. Unresolved is a valid answer.'),
         '$defs':defs,'allOf':[guards,{
             'if':{'properties':{'status':{'const':'unresolved'}}},
@@ -1657,6 +1753,34 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     for source_id in substitute['source_ids']):
                 _refuse('A provided substitution needs a provided-classification source',
                         [at,('sources',)])
+        # CHANGED (2026-10-04, routes build, addition D): the data steps of a
+        # chain from the data. Each step names two questions with a matched
+        # binding, so code can count it, and gives asked_if or no_skip. A
+        # route with the chain source data has steps; another route has none.
+        steps=route.get('data_steps') or []
+        data_chain=route.get('chain_source')=='data'
+        if data_chain and not steps:
+            _refuse('A route with the chain source data needs data_steps',
+                    [('construction','routes',route_index,'chain_source')])
+        if steps and not data_chain:
+            _refuse('data_steps need the chain source data',
+                    [('construction','routes',route_index,'chain_source')])
+        for step_index,step in enumerate(steps):
+            at=('construction','routes',route_index,'data_steps',step_index)
+            named=[step[key] for key in ('question','given')]
+            unknown=[qid for qid in named if qid not in questions]
+            if unknown:
+                _refuse('A data step names an unknown question',[at,('questions',)],unknown)
+            unbound=[qid for qid in named if qid not in bindings
+                     or bindings[qid]['status']!='matched']
+            if unbound:
+                _refuse('A data step names a question with no matched binding',
+                        [at,('bindings',)],unbound)
+            if step['question']==step['given']:
+                _refuse('A data step needs two different questions',[at+('given',)],
+                        [step['given']])
+            if step.get('no_skip') is not True and not step.get('asked_if'):
+                _refuse('A data step needs asked_if or no_skip',[at])
     # CHANGED (2026-10-01, B4b item 17, CHECKER K1): the interval block runs
     # only for an imputation with no operation. band_midpoint has the
     # strategy imputation and no intervals, so the block raised KeyError

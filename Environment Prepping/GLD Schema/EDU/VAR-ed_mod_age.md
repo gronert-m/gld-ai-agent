@@ -49,7 +49,7 @@ source_hints:
 
 ## Definition
 
-ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. With no attendance question, it is the minimum age at which the questionnaire asks the educational attainment question. Use 0 when the question applies to people of all ages.
+ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. Do not use the educational attainment question. Use 0 when the question applies to people of all ages.
 
 ## Conceptual intent
 
@@ -57,7 +57,7 @@ This variable records the questionnaire universe that controls `school`, `litera
 
 ## Construction notes
 
-Read the printed filter ("asked if") of the school attendance question. With no attendance question, read the printed filter of the educational attainment question. Store its minimum age as one survey-level value. Do not infer the rule from the youngest observed person with education data alone.
+Read the printed filter ("asked if") of the school attendance question. Store its minimum age as one survey-level value. Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason "the questionnaire states no minimum age". Do not infer the rule from the youngest observed person with education data. The card shows the youngest age with an answer to the attendance question as a cross-check.
 
 Template implementation:
 
@@ -77,7 +77,7 @@ the survey-specific program.
 
 ## Escalation triggers
 
-- The questionnaire prints no age filter for the attendance question or, with no attendance question, for the attainment question.
+- The questionnaire prints no age filter for the attendance question.
 - Observed education responses appear below the documented threshold.
 
 ## Common mistakes
@@ -85,7 +85,7 @@ the survey-specific program.
 - Using the minimum observed age as the rule without checking questionnaire routing.
 - Using the school-entry age or labor-module age as the education-module age.
 - Applying the threshold to some education variables but not others.
-- Using the attainment question when the questionnaire has an attendance question.
+- Using the educational attainment question.
 
 ## Change log
 
@@ -94,3 +94,4 @@ the survey-specific program.
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added questionnaire-universe construction and age checks | GLADA knowledge audit |
 | 2026-10-01 | 0.3 | The minimum age of the school attendance question; with no attendance question, of the attainment question | Owner (Angelo), B4b |
+| 2026-10-04 | 0.4 | The school attendance question only; look once; the data minimum on the card | Owner (Angelo), routes build |

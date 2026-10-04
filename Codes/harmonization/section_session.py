@@ -106,6 +106,7 @@ import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
 import readiness_chat  # noqa: E402
+import route_chain  # noqa: E402
 import session_limits  # noqa: E402
 import source_labels  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
@@ -199,6 +200,45 @@ def model_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
                                  if not (isinstance(shape, Mapping)
                                          and shape.get("x-code-only") is True)]
     return result
+
+
+ROUTE_STRATEGY = "multi_question_construction"
+
+
+def chain_check_of(survey: Path | str, find: Any,
+                   variables: Sequence[str]) -> dict[str, Any] | None:
+    """The decision order of the chain (route_chain.chain_check) for a
+    batch with route variables, over the columns that the find shortlisted
+    for them, or None. It reads file names first and makes no model
+    request. A failure gives None, so it never stops a fill.
+
+    Added (2026-10-04, routes build, addition D). Owner, 2026-10-04: "it
+    should just be reading off the file names in Doc/Questionnaires, not
+    digging deep into the files right?"."""
+    names = route_variables(variables)
+    if not names:
+        return None
+    shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
+    columns: list[str] = []
+    for name in names:
+        entry = shortlist.get(name) if isinstance(shortlist, Mapping) else None
+        if isinstance(entry, Mapping) and not entry.get("no_source"):
+            columns += [str(item) for item in entry.get("columns") or []]
+    try:
+        return route_chain.chain_check(survey, columns=columns)
+    except Exception:  # noqa: BLE001 - the chain check never stops a fill
+        return None
+
+
+def route_variables(variables: Sequence[str]) -> list[str]:
+    """The variables of a batch that may use the routes (ROUTE_STRATEGY):
+    the category variables other than lstatus, in batch order.
+
+    Added (2026-10-04, routes for every category variable). Owner,
+    2026-10-04: "ok so that should be possible with any GLD variable.., to
+    build with several questions", then "yes do that". lstatus has its own
+    specialist session, so it is never in a fill batch."""
+    return [name for name in variables if name in schema_catalog.ROUTE_VARIABLES]
 
 
 def executable_operations(variables: Sequence[str]) -> dict[str, list[str]]:
@@ -3325,6 +3365,10 @@ class VariableAgentSession:
             # CHANGED (2026-10-04, checks): the names that the session
             # knows, and no value.
             return checks.action_words(name, arguments)
+        if name == route_chain.SKIP_TOOL:
+            names = [str(arguments.get(key)) for key in ("question", "given")
+                     if str(arguments.get(key)) in self.profiles.names]
+            return "counting who answered " + (" by ".join(names) or "a column")
         if name in {"read_questionnaire_pages", FILE_TOOL}:
             document = self._document_names.get(
                 str(arguments.get("document_id")), "a questionnaire")
@@ -3421,6 +3465,9 @@ class VariableAgentSession:
             return (name, str(arguments.get("column")),
                     self.crosstab.identity(arguments.get("by")),
                     tuple(float(cut) for cut in bands or ()))
+        if name == route_chain.SKIP_TOOL:
+            return (name, str(arguments.get("question", "")),
+                    str(arguments.get("given", "")))
         if name == CLASSIFICATION_TOOL:
             return (name, str(arguments.get("classification", "")),
                     str(arguments.get("column", "")), str(arguments.get("width")),
@@ -4219,9 +4266,14 @@ class SectionFillSession(VariableAgentSession):
         labor_universe: Mapping[str, Any] | None = None,
         weight_rule: Mapping[str, Any] | None = None,
         documents: Any = None,
+        chain_check: Mapping[str, Any] | None = None,
     ) -> None:
         self.status = status
         self.documents = documents
+        # CHANGED (2026-10-04, routes build, addition D): the result of
+        # route_chain.chain_check, the decision order of the chain, or None.
+        self.chain_check = dict(chain_check) if isinstance(chain_check, Mapping) \
+            else None
         names = list(dict.fromkeys(str(item) for item in variables))
         if not names:
             raise SectionSessionError("The fill batch has no variable")
@@ -4261,6 +4313,14 @@ class SectionFillSession(VariableAgentSession):
         # also counts when the find text of its page holds it.
         for slot in self.slots.values():
             slot._label_find = find
+        # CHANGED (2026-10-04, routes build, additions C and D): the route
+        # rules of each variable that may use routes: the classification of
+        # the find, the chain check and the counts of the data steps.
+        self._column_loader = column_loader
+        for name in route_variables(names):
+            found = route_chain.classification_of(find, name)
+            self.slots[name].draft.route_rule = self._route_rule(
+                found["kind"] if found is not None else None)
         first = self.slots[names[0]]
         self.shared_payload = first.shared_payload
         self.section = str(self.shared_payload.get("section"))
@@ -4305,9 +4365,12 @@ class SectionFillSession(VariableAgentSession):
         self._last_request = False
         # CHANGED (2026-10-01, B2 new constructions, stage 3): a batch with
         # industrycat_isic or occup_isco gets the classification tool.
-        self._column_loader = column_loader
         self.classification_offered = column_loader is not None and any(
             name in CLASSIFICATION_VARIABLES for name in names)
+        # CHANGED (2026-10-04, routes build, addition D): a batch with a
+        # variable that may use routes gets skip_pattern.
+        self.skip_offered = self.crosstab is not None \
+            and bool(route_variables(names))
         # CHANGED (2026-10-01, B3, R7): the columns that the tool accepts. They
         # come from the whole find of the agent, not only from the batch, so
         # an [s] fill of one variable can test the column of a sibling. A
@@ -4339,6 +4402,8 @@ class SectionFillSession(VariableAgentSession):
             *(self.checks.schemas() if self.checks is not None else []),
             *([_classification_schema(self.profiles.names)]
               if self.classification_offered else []),
+            *([route_chain.tool_schema(self.profiles.names)]
+              if self.skip_offered else []),
             *(self.benchmark_tools.schemas()
               if self.benchmark_tools is not None else []),
             proposal_transport.section_tool_schema(names),
@@ -4432,6 +4497,15 @@ class SectionFillSession(VariableAgentSession):
             ("runtime", {
                 "executable_strategies": list(EXECUTABLE_STRATEGIES),
                 "executable_operations": executable_operations(self.variables),
+                # CHANGED (2026-10-04, routes for every category variable):
+                # the variables of the batch that may use the routes.
+                **({"route_variables": route_variables(self.variables)}
+                   if route_variables(self.variables) else {}),
+                # CHANGED (2026-10-04, routes build, addition D): where the
+                # chain comes from when the survey has no questionnaire. With
+                # a questionnaire the runtime has no route_chain part.
+                **({"route_chain": self._chain_facts()}
+                   if self._chain_facts() is not None else {}),
                 "request_limit": self.REQUEST_LIMIT,
                 "rules": [
                     "One submit call is one variable. A reply may hold "
@@ -4494,6 +4568,14 @@ class SectionFillSession(VariableAgentSession):
         if self.questionnaire_tools.handles(name):
             self._tell(action=self._action_words(name, arguments))
             return self._questionnaire_call(name, arguments)
+        if name == route_chain.SKIP_TOOL and self.skip_offered:
+            self._tell(action=self._action_words(name, arguments))
+            try:
+                result = self._skip_pattern(arguments)
+            except CrossTabRefused as refusal:
+                return self._refused(str(refusal))
+            self._record_evidence_read(name, arguments)
+            return result
         if name == CLASSIFICATION_TOOL and self.classification_offered:
             self._tell(action=self._action_words(name, arguments))
             try:
@@ -4543,6 +4625,50 @@ class SectionFillSession(VariableAgentSession):
         # tools of the session, and no progress.
         return self._refused(UNKNOWN_TOOL.format(names=", ".join(
             str(tool.get("name")) for tool in self.tools)))
+
+    def _chain_facts(self) -> dict[str, Any] | None:
+        """The runtime part route_chain of a batch with route variables
+        (route_chain.runtime_facts), or None."""
+        if not route_variables(self.variables):
+            return None
+        return route_chain.runtime_facts(self.chain_check)
+
+    def _route_rule(self, kind: str | None) -> Callable[[Mapping[str, Any], bool], list]:
+        """The route rules of one slot (route_chain.route_problems). The
+        counts of the data steps read the columns when the session has a
+        column loader and the proposal has a data step; another proposal
+        loads no column."""
+        def rule(proposal: Mapping[str, Any], person_basis: bool) -> list:
+            columns = (self._column_loader() if self._column_loader is not None
+                       and route_chain.data_routes(proposal) else None)
+            return route_chain.route_problems(
+                proposal, kind=kind, chain=self.chain_check, columns=columns,
+                person_basis=person_basis)
+        return rule
+
+    def _skip_pattern(self, arguments: Mapping[str, Any]) -> str:
+        """One call of skip_pattern (addition D): the given column passes the
+        gate of the cross-tab, and the question column is no row key. The
+        answer holds counts and the codes of the given column only."""
+        if not isinstance(arguments, Mapping):
+            raise CrossTabRefused("Name the question column and the given column.")
+        question, given = arguments.get("question"), arguments.get("given")
+        names = set(self.profiles.names)
+        if not isinstance(question, str) or not isinstance(given, str) \
+                or question not in names or given not in names or question == given:
+            raise CrossTabRefused(
+                "Name two different columns of the assembled dataset.")
+        if question in self.crosstab.row_keys:
+            raise CrossTabRefused(f"{question} is refused: it is a row key.")
+        self.crosstab._category_rows(given)
+        columns = self.crosstab.loader()
+        result = route_chain.skip_pattern(columns[question], columns[given])
+        answers = result["answers"]
+        if len(answers) > route_chain.MAX_SKIP_ANSWERS:
+            raise CrossTabRefused(
+                f"{given} is refused: it has more than "
+                f"{route_chain.MAX_SKIP_ANSWERS} answers.")
+        return _canonical_json({"question": question, "given": given, **result})
 
     def _classification(self, arguments: Mapping[str, Any]) -> str:
         """One call of analyze_gld_classification on the counts of one
@@ -5376,6 +5502,7 @@ def run_section_fill(
             weight_rule=weight_rule_facts(survey, shared, find, names,
                                           column_loader),
             documents=inputs.documents,
+            chain_check=chain_check_of(survey, find, names),
         )
         result = session.run()
     except BaseException as error:

@@ -86,6 +86,7 @@ import document_access  # noqa: E402
 import document_text  # noqa: E402
 import questionnaire_log  # noqa: E402
 import readiness_chat  # noqa: E402
+import route_chain  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 from section_session import SectionSessionError  # noqa: E402
@@ -109,6 +110,10 @@ SECTIONS_FOLDER = "sections"
 # extract (2026-09-30, B1 run loop). Only the agent LS has it.
 EXTRACT_FIND_AGENT = "lstatus-extract"
 EXTRACT_FIND_SECTION = "LS"
+# CHANGED (2026-10-04, routes build, addition C): the reason of the
+# classification of the LS find, which code builds from the extract.
+EXTRACT_FIND_REASON = ("Code built this find from the lstatus extract; the "
+                       "variable takes one fixed value.")
 MAX_FIND_COLUMNS = 5
 MAX_REASON_CHARS = 300
 # CHANGED (2026-10-03, hotfix): the live line of a long loop over the cited
@@ -1083,6 +1088,30 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
         raise SectionSessionError(
             "The section output schemas differ in their question shape")
     question = question_schema(output_schemas[names[0]])
+    # CHANGED (2026-10-04, routes build, addition C): the classification of
+    # the variable, a field of the find submission (no extra request).
+    # Owner, 2026-10-04: "it should first classify if this is a
+    # multi-varianle of multi-qeuestion resopnse rather than making all
+    # responses assumed to be multi-variable". It is optional: with none,
+    # the variable is "one question", and a saved find of before stays
+    # valid. ``chain`` (addition D) says where the chain of a "several
+    # questions" variable comes from.
+    classification = {
+        "type": "object",
+        "description": (
+            "one question: one question gives the value. several questions: "
+            "the value needs two or more questions. The reason names the "
+            "questions in one line."),
+        "properties": {
+            "kind": {"enum": list(route_chain.KINDS)},
+            "reason": {"type": "string", "minLength": 1,
+                       "maxLength": MAX_REASON_CHARS,
+                       "not": {"pattern": "[\\r\\n]"}},
+            "chain": {"enum": list(route_chain.CHAIN_SOURCES)},
+        },
+        "required": ["kind", "reason"],
+        "additionalProperties": False,
+    }
     columns = {
         "type": "object",
         "description": (
@@ -1094,6 +1123,7 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
                         "items": {"type": "string", "minLength": 1}},
             "question_ids": {"type": "array", "uniqueItems": True,
                              "items": {"type": "string", "minLength": 1}},
+            "classification": classification,
         },
         "required": ["columns", "question_ids"],
         "additionalProperties": False,
@@ -1119,6 +1149,7 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
             "question_ids": {"type": "array", "minItems": 1,
                              "uniqueItems": True,
                              "items": {"type": "string", "minLength": 1}},
+            "classification": copy.deepcopy(classification),
         },
         "required": ["columns", "question_ids"],
         "additionalProperties": False,
@@ -1904,9 +1935,14 @@ def find_from_extract(
         raise SectionSessionError(
             "The questionnaire extract has no question, so the labor-status "
             "find cannot be built")
+    # CHANGED (2026-10-04, routes build, addition C): the LS find carries
+    # the classification too. Each of its variables takes one fixed value.
     find = {
         "questions": questions,
-        "shortlist": {name: {"columns": [], "question_ids": list(ids)}
+        "shortlist": {name: {"columns": [], "question_ids": list(ids),
+                             "classification": {
+                                 "kind": route_chain.ONE,
+                                 "reason": EXTRACT_FIND_REASON}}
                       for name in assigned},
     }
     # CHANGED (2026-10-01, B4a item 8): the LS find copies a nonempty layout

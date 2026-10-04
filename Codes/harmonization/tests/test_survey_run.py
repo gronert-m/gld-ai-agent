@@ -414,8 +414,17 @@ class LaborStatusAgentTests(rf.RunCase):
         self.assertEqual(self.lstatus_payload().revision,
                          record["extract_payload_revision"])
         self.assertEqual({"minlaborage", "icls_v"}, set(record["find"]["shortlist"]))
+        # CHANGED (2026-10-04, routes build, addition C): each entry of the LS
+        # find also carries the classification "one question". Brief C.1:
+        # "For LS, the find built from the extract carries it." Owner,
+        # 2026-10-04: "it should first classify if this is a multi-varianle of
+        # multi-qeuestion resopnse". The entry is still checked exactly.
         for entry in record["find"]["shortlist"].values():
-            self.assertEqual({"columns": [], "question_ids": ["Q1"]}, entry)
+            self.assertEqual({"columns": [], "question_ids": ["Q1"],
+                              "classification": {
+                                  "kind": "one question",
+                                  "reason": questionnaire_extract.EXTRACT_FIND_REASON}},
+                             entry)
         found = questionnaire_extract.load_saved_find(
             self.survey, self.ls_payload(), section="LS")
         self.assertEqual(record["find"], found)

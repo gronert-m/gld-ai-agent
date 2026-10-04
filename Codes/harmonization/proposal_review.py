@@ -54,12 +54,13 @@ from typing import Any, Callable, Mapping, Sequence
 
 try:
     from . import checker_layer, file_retry, plan_page, proposal_runtime
-    from . import schema_catalog, source_labels
+    from . import route_chain, schema_catalog, source_labels
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
     import file_retry
     import plan_page
     import proposal_runtime
+    import route_chain
     import schema_catalog
     import source_labels
 
@@ -211,6 +212,24 @@ _HOUSEHOLD_LIST_ROWS = "household_list"
 # summary before the head rule has it. The card compares the hash with the
 # file and gives a fail line when the file changed.
 _HOUSEHOLD_LIST_POINTER = "household_heads"
+# CHANGED (2026-10-04, routes for every category variable): the route counts
+# of a route result of a category variable other than lstatus, and the
+# patterns of the people whom no route fits. A result of another
+# construction has none of them.
+_ROUTE_COUNTS = "route_counts"
+_ROUTE_ROWS = ("unresolved_route_rows", "no_true_route_rows")
+_ROUTE_MISSES = "route_misses"
+# CHANGED (2026-10-04, the minimum ages): the data minimum of minlaborage
+# and ed_mod_age (proposal_executor.data_minimum).
+_DATA_MINIMUM = "data_minimum"
+_DATA_MINIMUM_STATUSES = frozenset({"counted", "no_column", "no_age", "absent",
+                                    "no_answer"})
+# CHANGED (2026-10-04, routes build, additions C and D): the classification
+# of the find (route_chain.classification_record) and the counts of the data
+# steps of a chain from the data (route_chain.step_counts).
+CLASSIFICATION = "classification"
+_CHAIN_STEPS = "chain_steps"
+_STEP_STATUSES = frozenset({"skip", "no_skip", "above", "no_column"})
 _SUMMARY_KEYS = {
     "codes": {"form", "total_rows", "distribution", "unexpected_rows"},
     "values": {"form", "total_rows", "distribution", "missing_rows"},
@@ -889,6 +908,190 @@ def _check_pad_direction(diagnostics: Mapping[str, Any],
             raise problem
 
 
+def route_card(proposal: Mapping[str, Any]) -> bool:
+    """True for the route card: a proposal with routes of a category
+    variable other than lstatus (schema_catalog.ROUTE_VARIABLES).
+
+    Added (2026-10-04, routes for every category variable)."""
+    construction = proposal.get("construction")
+    return (proposal.get("variable") in schema_catalog.ROUTE_VARIABLES
+            and isinstance(construction, Mapping)
+            and construction.get("strategy") == "multi_question_construction"
+            and construction.get("operation") is None)
+
+
+def _scalar_value(value: Any) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _check_route_diagnostics(diagnostics: Mapping[str, Any],
+                             proposal: Mapping[str, Any], *,
+                             required: bool = False) -> None:
+    """The route counts of a route result: one count for each route, in
+    route order, with the value of the route; the undecided and the
+    no-route rows; the route states; and the patterns of the people whom no
+    route fits, whose rows add up to the no-route rows.
+
+    Added (2026-10-04, routes for every category variable). A result of
+    another proposal has none of these keys. ``required``: a route result
+    must have them (persist_checked_attempt)."""
+    keys = {_ROUTE_COUNTS, *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS, _ROUTE_MISSES}
+    held = keys & set(diagnostics)
+    problem = ProposalReviewError("result.json does not contain valid route counts")
+    if not route_card(proposal):
+        if held:
+            raise problem
+        return
+    if not held and not required:
+        return
+    if held != keys:
+        raise problem
+    routes = proposal["construction"].get("routes") or []
+    counts = diagnostics[_ROUTE_COUNTS]
+    if not isinstance(counts, list) or len(counts) != len(routes):
+        raise problem
+    for number, (item, route) in enumerate(zip(counts, routes), start=1):
+        if not isinstance(item, Mapping) \
+                or set(item) != {"route", "assigned_value", "rows"} \
+                or item.get("route") != number \
+                or isinstance(item.get("rows"), bool) \
+                or not isinstance(item.get("rows"), int) or item["rows"] < 0 \
+                or not isinstance(route, Mapping) \
+                or not checker_layer.equal(item.get("assigned_value"),
+                                           (route.get("assign") or {}).get("value")):
+            raise problem
+    for name in (*_ROUTE_ROWS, *_ROUTE_STATE_COUNTS):
+        if not _summary_count(diagnostics[name]):
+            raise problem
+    misses = diagnostics[_ROUTE_MISSES]
+    if not isinstance(misses, Mapping) or set(misses) != {"patterns", "other_rows"} \
+            or not isinstance(misses.get("patterns"), list) \
+            or not _summary_count(misses.get("other_rows")):
+        raise problem
+    total = misses["other_rows"]
+    for item in misses["patterns"]:
+        if not isinstance(item, Mapping) or set(item) != {"answers", "blank", "rows"} \
+                or not isinstance(item.get("answers"), list) \
+                or not (item.get("blank") is None or isinstance(item["blank"], str)) \
+                or not _summary_count(item.get("rows")) or item["rows"] < 1:
+            raise problem
+        for answer in item["answers"]:
+            if not isinstance(answer, list) or len(answer) != 2 \
+                    or not isinstance(answer[0], str) or not _scalar_value(answer[1]):
+                raise problem
+        total += item["rows"]
+    if total != diagnostics["no_true_route_rows"]:
+        raise problem
+
+
+def _check_data_minimum(diagnostics: Mapping[str, Any], variable: str) -> None:
+    """The data minimum of minlaborage and ed_mod_age: its status, the
+    column and the question, and for "counted" up to three ages with their
+    rows, youngest first. Added (2026-10-04, the minimum ages)."""
+    held = diagnostics.get(_DATA_MINIMUM)
+    if held is None:
+        return
+    problem = ProposalReviewError("result.json does not contain a valid data minimum")
+    names = {"status", "column", "question"}
+    if variable not in MINIMUM_AGE_VARIABLES or not isinstance(held, Mapping) \
+            or held.get("status") not in _DATA_MINIMUM_STATUSES:
+        raise problem
+    counted = held["status"] == "counted"
+    if set(held) != (names | {"youngest"} if counted else names) \
+            or not (held.get("column") is None or isinstance(held["column"], str)) \
+            or not (held.get("question") is None or isinstance(held["question"], str)) \
+            or (held["column"] is None) != (held["status"] == "no_column"):
+        raise problem
+    if not counted:
+        return
+    ages = held["youngest"]
+    if not isinstance(ages, list) or not 1 <= len(ages) <= 3:
+        raise problem
+    for item in ages:
+        if not isinstance(item, Mapping) or set(item) != {"age", "rows"} \
+                or not checker_layer.numeric(item.get("age")) \
+                or not _summary_count(item.get("rows")) or item["rows"] < 1:
+            raise problem
+    if [item["age"] for item in ages] != sorted({item["age"] for item in ages}):
+        raise problem
+
+
+def _check_classification(diagnostics: Mapping[str, Any], variable: str) -> None:
+    """The classification of the find: its kind, the printed question ids,
+    the reason (or None) and who set it. Added (2026-10-04, routes build,
+    addition C)."""
+    held = diagnostics.get(CLASSIFICATION)
+    if held is None:
+        return
+    problem = ProposalReviewError("result.json does not contain a valid classification")
+    if variable not in schema_catalog.ROUTE_VARIABLES or not isinstance(held, Mapping) \
+            or set(held) != {"kind", "questions", "reason", "by"} \
+            or held.get("kind") not in route_chain.KINDS \
+            or held.get("by") not in ("find", "person") \
+            or not isinstance(held.get("questions"), list) \
+            or not all(isinstance(item, str) for item in held["questions"]) \
+            or not (held.get("reason") is None or isinstance(held["reason"], str)):
+        raise problem
+
+
+def _check_chain_steps(diagnostics: Mapping[str, Any], proposal: Mapping[str, Any],
+                       *, required: bool = False) -> None:
+    """The counts of the data steps: one record for each data step of each
+    route with the chain source data, in order, with counts that add up.
+    Added (2026-10-04, routes build, addition D). ``required``: a new
+    result with data steps must have them."""
+    held = diagnostics.get(_CHAIN_STEPS)
+    expected = [(number, index) for number, route in route_chain.data_routes(proposal)
+                for index, _step in enumerate(route.get("data_steps") or [], start=1)]
+    problem = ProposalReviewError("result.json does not contain valid data step counts")
+    if held is None:
+        if expected and required:
+            raise problem
+        return
+    if not isinstance(held, list) or len(held) != len(expected):
+        raise problem
+    keys = {"route", "step", "question", "given", "no_skip", "asked_if", "status",
+            "rows", "answers", "other_answers", "outside_rows", "answered_anyway"}
+    for (number, index), item in zip(expected, held):
+        if not isinstance(item, Mapping) or set(item) != keys \
+                or item.get("route") != number or item.get("step") != index \
+                or item.get("status") not in _STEP_STATUSES \
+                or not isinstance(item.get("answers"), list) \
+                or not isinstance(item.get("asked_if"), list) \
+                or not all(_summary_count(item.get(name)) for name in (
+                    "rows", "outside_rows", "answered_anyway")):
+            raise problem
+        total = 0
+        for answer in item["answers"]:
+            if not isinstance(answer, Mapping) \
+                    or set(answer) != {"answer", "rows", "answered", "percent"} \
+                    or not _scalar_value(answer.get("answer")) \
+                    or not _summary_count(answer.get("rows")) \
+                    or not _summary_count(answer.get("answered")) \
+                    or answer["answered"] > answer["rows"]:
+                raise problem
+            total += answer["rows"]
+        other = item.get("other_answers")
+        if other is not None:
+            if not isinstance(other, Mapping) or set(other) != {"rows", "answered"} \
+                    or not _summary_count(other.get("rows")) \
+                    or not _summary_count(other.get("answered")):
+                raise problem
+            total += other["rows"]
+        if item["status"] != "no_column" and total != item["rows"]:
+            raise problem
+        if item["answered_anyway"] > item["outside_rows"] \
+                or item["outside_rows"] > item["rows"]:
+            raise problem
+
+
+# The variables whose card shows the data minimum (the module minimum ages).
+MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
+# The reason of an unresolved minimum age that the fill prompt and the
+# contracts ask for. Owner, 2026-10-04: "it should still show unresolved".
+NO_MINIMUM_AGE = "the questionnaire states no minimum age"
+
+
 # CHANGED (2026-09-30, B1 run loop): the optional record of the approved
 # GLD columns that a result used, as name -> result revision.
 APPROVED_INPUTS = "approved_inputs"
@@ -939,7 +1142,10 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
         if isinstance(diagnostics, Mapping) else []
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY, _PAD_DIRECTION,
-                                   _HOUSEHOLD_HEAD, _HEAD_BEFORE} \
+                                   _HOUSEHOLD_HEAD, _HEAD_BEFORE, _ROUTE_COUNTS,
+                                   *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS,
+                                   _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
+                                   _CHAIN_STEPS} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -949,6 +1155,13 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     _check_head_before(diagnostics, result["summary"], variable, proposal)
     _check_household_pointer(result, diagnostics)
     _check_pad_direction(diagnostics, proposal)
+    # CHANGED (2026-10-04, routes for every category variable, the minimum
+    # ages): the route counts and the data minimum.
+    _check_route_diagnostics(diagnostics, proposal)
+    _check_data_minimum(diagnostics, variable)
+    # CHANGED (2026-10-04, routes build, additions C and D).
+    _check_classification(diagnostics, variable)
+    _check_chain_steps(diagnostics, proposal)
     return dict(result)
 
 
@@ -1458,6 +1671,27 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     before = display.get(_HEAD_BEFORE)
     if isinstance(before, Mapping):
         counts[_HEAD_BEFORE] = copy.deepcopy(dict(before))
+    # CHANGED (2026-10-04, routes for every category variable): the route
+    # counts of a route result, as for lstatus, and the patterns of the
+    # people whom no route fits. persist_checked_attempt checks them.
+    if isinstance(display.get("route_counts"), list):
+        counts[_ROUTE_COUNTS] = [
+            {"route": item.get("index"), "assigned_value": item.get("assigned_value"),
+             "rows": item.get("count")}
+            for item in display["route_counts"] if isinstance(item, Mapping)]
+        for name in (*_ROUTE_ROWS, *_ROUTE_STATE_COUNTS):
+            counts[name] = display.get(name)
+        counts[_ROUTE_MISSES] = copy.deepcopy(display.get(_ROUTE_MISSES))
+    # CHANGED (2026-10-04, the minimum ages): the youngest approved age with
+    # an answer in the named column (minlaborage, ed_mod_age).
+    if isinstance(display.get(_DATA_MINIMUM), Mapping):
+        counts[_DATA_MINIMUM] = copy.deepcopy(dict(display[_DATA_MINIMUM]))
+    # CHANGED (2026-10-04, routes build, additions C and D): the
+    # classification of the find and the counts of the data steps.
+    if isinstance(display.get(CLASSIFICATION), Mapping):
+        counts[CLASSIFICATION] = copy.deepcopy(dict(display[CLASSIFICATION]))
+    if isinstance(display.get(_CHAIN_STEPS), list):
+        counts[_CHAIN_STEPS] = copy.deepcopy(list(display[_CHAIN_STEPS]))
     return counts
 
 
@@ -1553,6 +1787,16 @@ def persist_checked_attempt(
                            checked.prepared.proposal, required=True,
                            rows=household_rows)
         _check_pad_direction(diagnostics, checked.prepared.proposal)
+        # CHANGED (2026-10-04, routes for every category variable, the
+        # minimum ages): a route result needs its route counts.
+        _check_route_diagnostics(diagnostics, checked.prepared.proposal,
+                                 required=True)
+        _check_data_minimum(diagnostics, variable)
+        # CHANGED (2026-10-04, routes build, additions C and D): the
+        # classification and the counts of the data steps.
+        _check_classification(diagnostics, variable)
+        _check_chain_steps(diagnostics, checked.prepared.proposal,
+                           required=True)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
     # CHANGED (2026-10-03, household list): the file goes before result.json,
@@ -2242,12 +2486,16 @@ def _stata_text(condition: Any, codes: Mapping, columns: Mapping,
 
 
 def _table(header: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]],
-           widths: Sequence[int]) -> list[str]:
+           widths: Sequence[int], *, spaced: bool = True) -> list[str]:
     """A LOGIC table: the heading, then the numbered rows with one blank
-    line between two rows."""
+    line between two rows.
+
+    CHANGED (2026-10-04, routes for every category variable): ``spaced``
+    False gives no blank line between two rows, as the mockup of the route
+    card shows (owner: "ok that looks good")."""
     lines = _table_lines(header, widths)
     for index, (number, cells) in enumerate(rows):
-        lines += ([""] if index else []) + _table_lines(cells, widths, number)
+        lines += ([""] if index and spaced else []) + _table_lines(cells, widths, number)
     return lines
 
 
@@ -2541,9 +2789,19 @@ def _chain_tree(condition: Any, questions: Mapping) -> tuple | None:
 
 
 def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
-                    proposal: Mapping[str, Any]) -> list[str]:
+                    proposal: Mapping[str, Any], *, wording: bool = True,
+                    conclude: Callable[[Any, Any], str] | None = None,
+                    otherwise: str = "no labor status",
+                    gap: str = "  ",
+                    widths: Sequence[int] = _CHAIN_WIDTHS,
+                    spaced: bool = True,
+                    heading: str = "questionnaire") -> list[str]:
     """The questionnaire table: for each route, the chain of questions and
     answers that leads to its conclusion.
+
+    CHANGED (2026-10-04, routes build, addition D): ``heading`` is the title
+    of the table, "chain inferred from the data (no questionnaire)" for a
+    chain from the data.
 
     CHANGED (2026-09-29, data logic): the chain is the route's
     questionnaire_when (the questionnaire logic), or its when for a proposal
@@ -2563,6 +2821,13 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     because the characters are also truncated... can we just show as many
     lines". The first mention of a question keeps its wording shortened to
     40 characters (decision B4b-D17).
+
+    CHANGED (2026-10-04, routes for every category variable): the route
+    card of another variable gives ``wording`` False (the question number
+    only, because SOURCE shows the wording), its ``conclude`` (route, value),
+    its ``otherwise`` words, one space around the arrow (``gap``) and its
+    ``widths``, as the mockup that the owner approved shows ("ok that looks
+    good"). The lstatus card does not change.
     """
     listed = [item for item in proposal.get("questions") or []
               if isinstance(item, Mapping)]
@@ -2570,8 +2835,7 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     place = {item.get("id"): (item.get("page") if isinstance(item.get("page"), int)
                               else 10 ** 6, index)
              for index, item in enumerate(listed)}
-    arrow = "  →  " if screen.glyph_set == "unicode" else "  ->  "
-    widths = _CHAIN_WIDTHS
+    arrow = gap + ("→" if screen.glyph_set == "unicode" else "->") + gap
     rows: list[tuple[str, Sequence[str]]] = []
     unstated = f"{screen.marks['flag']} not stated"
     seen: set[Any] = set()
@@ -2581,11 +2845,11 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         if question is None:
             return _terminal_text(key)
         number = _terminal_text(question.get("printed_id") or key).strip()
-        wording = _terminal_text(question.get("text_en")).strip()
-        if key in seen or not wording:
+        text = _terminal_text(question.get("text_en")).strip() if wording else ""
+        if key in seen or not text:
             return number
         seen.add(key)
-        return f'{number} "{textwrap.shorten(wording, 40, placeholder="...")}"'
+        return f'{number} "{textwrap.shorten(text, 40, placeholder="...")}"'
 
     def first(tree: tuple) -> tuple[int, int]:
         """The questionnaire place of the first question in a part."""
@@ -2632,12 +2896,15 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         assignment = assignment if isinstance(assignment, Mapping) else {}
         text = chain(route.get("questionnaire_when", route.get("when")))
         rows.append((str(number), (unstated if text is None else text,
-                                   conclusion(assignment.get("value")))))
-    rows.append(("", ("otherwise", "no labor status")))
+                                   conclusion(assignment.get("value"))
+                                   if conclude is None
+                                   else conclude(route, assignment.get("value")))))
+    rows.append(("", ("otherwise", otherwise)))
     # A rule that cannot be written in questionnaire terms gets the yellow
     # flag. The color codes do not change the width of the line.
     return [line.replace(unstated, _flagged(screen, "flag", "not stated"), 1)
-            for line in _table(("questionnaire", "conclusion"), rows, widths)]
+            for line in _table((heading, "conclusion"), rows, widths,
+                               spaced=spaced)]
 
 
 def _map_row(screen: plan_page.Screen, name: str, key: str, label: str | None,
@@ -2833,7 +3100,8 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       missing: int, blank_label: str,
                       between: Sequence[str] = (),
                       head: Sequence[str] = (),
-                      before: tuple[Sequence[int], int, int] | None = None
+                      before: tuple[Sequence[int], int, int] | None = None,
+                      universe: str | None = None
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
@@ -2853,6 +3121,11 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     header line and two count columns, "before" and "after", and the share
     of the "after" count. Owner, 2026-10-03: "I thinks its better to
     present it like that before the code and after the code".
+
+    CHANGED (2026-10-04, routes for every category variable): ``universe``
+    gives the words of the universe line, for the route card ("approved age
+    >= approved ed_mod_age" in the mockup that the owner approved). None
+    keeps the Stata-like words.
     """
     outside = _count(diagnostics.get("out_of_scope_rows"))
     undecided = _count(diagnostics.get("scope_unknown_rows"))
@@ -2881,7 +3154,8 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     longest = max(len(label) for label, _ in rows)
     width = (_UNIVERSE_WIDTH if longest < _UNIVERSE_WIDTH
              else min(longest + 2, _UNIVERSE_WIDEST))
-    words = _terminal_text(_universe_words(proposal)).strip() or "unknown"
+    words = (universe if universe is not None
+             else _terminal_text(_universe_words(proposal)).strip()) or "unknown"
     # CHANGED (2026-10-02, one fact a line): the universe and the people
     # asked are two lines, "universe       everyone" and "people asked
     # 121,665", in place of "universe: everyone · 121,665 people asked".
@@ -3107,11 +3381,16 @@ def _outside_words(proposal: Mapping[str, Any]) -> str | None:
 
 
 def _route_table(proposal: Mapping[str, Any],
-                 diagnostics: Mapping[str, Any]) -> list[str]:
+                 diagnostics: Mapping[str, Any], *,
+                 describe: Callable[[Any, Any], str] | None = None) -> list[str]:
     """The route table: one row for each route (number, label, people),
     then the people outside the universe, the people that no route fits
     and, above zero, the people for whom a route could not be decided.
-    Counts only. Empty when there are no routes and no route counts."""
+    Counts only. Empty when there are no routes and no route counts.
+
+    CHANGED (2026-10-04, routes for every category variable): ``describe``
+    gives the words of a route (route, value) on the route card of another
+    variable. None keeps the lstatus words."""
     construction = proposal.get("construction")
     routes = construction.get("routes") if isinstance(construction, Mapping) else None
     routes = routes if isinstance(routes, list) else []
@@ -3125,8 +3404,8 @@ def _route_table(proposal: Mapping[str, Any],
         route = (routes[number - 1] if isinstance(number, int)
                  and not isinstance(number, bool) and 0 < number <= len(routes)
                  else None)
-        rows.append((str(number), _route_words(route, item.get("assigned_value")),
-                     _count(item.get("rows"))))
+        rows.append((str(number), (describe or _route_words)(
+            route, item.get("assigned_value")), _count(item.get("rows"))))
     outside = _count(diagnostics.get("out_of_scope_rows"))
     words = _outside_words(proposal)
     universe = None
@@ -4711,9 +4990,593 @@ def _verdict(screen: plan_page.Screen, checker: Mapping[str, Any], *,
         screen.line(line)
 
 
+# ---------------------------------------------------------------------------
+# the route card of a category variable (2026-10-04)
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-10-04, routes for every category variable): a category
+# variable other than lstatus with routes gets the blocks of the lstatus
+# card: WHAT, SOURCE, UNIVERSE, LOGIC (the questionnaire table, the data
+# table and the codes used), MAP when a stored code needs attention,
+# NUMBERS (the categories, the people whom no route fits, the route table
+# and its flags) and NOTES ("routes: 8 from 3 questions"). Owner,
+# 2026-10-04, after the mockup of routes/MOCKUP.md: "ok that looks good".
+# The codes, the labels, the type and the missing rule are the variable's
+# own. Names, labels, codes and counts only, never a respondent value.
+
+# The words of a person with no value in LOGIC ("otherwise") and the short
+# word of the NUMBERS row ("No level (no route fits)").
+ROUTE_NOUNS = {
+    "urban": ("area type", "type"),
+    "male": ("sex", "value"),
+    "relationharm": ("relationship", "relationship"),
+    "marital": ("marital status", "status"),
+    "school": ("attendance status", "status"),
+    "literacy": ("literacy status", "status"),
+    "educat7": ("education level", "level"),
+    "potential_lf": ("potential labor force status", "status"),
+    "underemployment": ("underemployment status", "status"),
+    "nlfreason": ("reason", "reason"),
+    "empstat": ("employment status", "status"),
+    "ocusec": ("sector", "sector"),
+    "contract": ("contract status", "status"),
+    "industrycat10": ("industry group", "group"),
+    "occup": ("occupation group", "group"),
+    "unitwage": ("wage unit", "unit"),
+}
+# The two columns of the data table: the data condition, then the GLD map.
+_ROUTE_DATA_WIDTHS = (29, 20)
+# The questionnaire table of the mockup: the chain, then the conclusion.
+# "E1 = Yes -> E2 = Yes -> E3 = Upper secondary" has 44 characters.
+_ROUTE_CHAIN_WIDTHS = (46, 27)
+ROUTE_REACH = "route_reach"
+_MAP_AGREES = "Every stored label agrees with the questionnaire."
+
+
+def _contract_label(variable: str, value: Any) -> str | None:
+    """The contract label of one GLD code, or None."""
+    for item in _knowledge(variable).get("value_labels") or []:
+        if isinstance(item, Mapping) and not isinstance(value, bool) \
+                and checker_layer.equal(item.get("value"), value):
+            text = _terminal_text(item.get("label")).strip()
+            return text or None
+    return None
+
+
+def _route_result_words(variable: str, route: Any, value: Any) -> str:
+    """The words of one route: its label, else the contract label of its
+    code, else the code."""
+    label = route.get("label") if isinstance(route, Mapping) else None
+    text = _terminal_text(label).strip() if isinstance(label, str) else ""
+    if text:
+        return text
+    if value is None:
+        return "no " + ROUTE_NOUNS.get(variable, ("value", "value"))[0]
+    return _contract_label(variable, value) or f"code {_scalar_text(value)}"
+
+
+def _route_questions(proposal: Mapping[str, Any]) -> list[str]:
+    """The printed numbers of the questions that the routes name, in the
+    order of first use in the questionnaire logic (else the data logic)."""
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    construction = proposal.get("construction")
+    found: list[str] = []
+    for route in (construction.get("routes") or []
+                  if isinstance(construction, Mapping) else []):
+        if not isinstance(route, Mapping):
+            continue
+        for key in checker_layer.route_question_ids(
+                route.get("questionnaire_when", route.get("when"))):
+            number = _terminal_text((questions.get(key) or {}).get("printed_id")
+                                    or key).strip()
+            if number not in found:
+                found.append(number)
+    return found
+
+
+def _compact_codes_lines(proposal: Mapping[str, Any],
+                         used: Sequence[tuple[str, Any]],
+                         root: Path | None) -> list[str]:
+    """The codes used, one line for each source variable as the mockup
+    shows: "e1   1 = Yes, 2 = No". The labels come from the dataset, then
+    from the questionnaire answer of the code map. At most
+    LEGEND_CODE_LIMIT codes of a column; a longer list ends with "and N
+    more codes". A withheld column names its reason."""
+    profile = {str(column.get("variable")): column for column in
+               (_profile_columns(root) if root is not None else None) or []}
+    kinds = {name: column.get("kind") for name, column in profile.items()}
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    answers: dict[tuple[str, str], str | None] = {}
+    for binding in proposal.get("bindings") or []:
+        if not isinstance(binding, Mapping):
+            continue
+        question = questions.get(binding.get("question_id"), {})
+        for link in binding.get("code_map") or []:
+            if isinstance(link, Mapping):
+                source = _terminal_text(link.get("source_id"))
+                for code in link.get("stored_codes") or []:
+                    answers.setdefault((source, _stored_key(code, kinds.get(source))),
+                                       _option_label(question, link.get("question_code")))
+    groups: dict[str, dict[str, Any]] = {}
+    for name, code in used:
+        held = groups.setdefault(name, {})
+        if code is not _COMPARED:
+            held[_stored_key(code, kinds.get(name))] = code
+    if not groups:
+        return []
+    width = max(len(_cut(name, 20)) for name in groups) + 3
+    lines = ["codes used"]
+    for name, held in groups.items():
+        column = profile.get(name)
+        labels: dict[str, str] = {}
+        if column is not None and column.get("status") == "withheld":
+            reason = column.get("withheld_reason")
+            words = _WITHHELD_WORDS.get(reason) or _words(reason) or "withheld"
+            pieces = [f"codes not listed ({words})"]
+        else:
+            if column is not None:
+                values = [value for value in column.get("values") or []
+                          if isinstance(value, Mapping)]
+                held = {_stored_key(value.get("raw_value"), column.get("kind")):
+                        value.get("raw_value") for value in values} or held
+                labels = {_stored_key(value.get("raw_value"), column.get("kind")):
+                          _terminal_text(value.get("effective_value_label")).strip()
+                          for value in values}
+            order = sorted(held, key=_key_order)
+            pieces = []
+            for key in order[:LEGEND_CODE_LIMIT]:
+                label = labels.get(key) or answers.get((name, key)) or "no label"
+                pieces.append(f"{_cut(key, 20)} = {label}")
+            if len(order) > LEGEND_CODE_LIMIT:
+                pieces.append(f"and {_codes(len(order) - LEGEND_CODE_LIMIT)} more")
+            if not pieces:
+                pieces = ["values not listed (used in a comparison such as >= or <)"]
+        # A line breaks between two codes, never inside "5 = University".
+        text = ", ".join(piece.replace(" ", "\x00") for piece in pieces)
+        folded = [line.replace("\x00", " ") for line in textwrap.wrap(
+            text, LINE_LIMIT - CARD_LABEL - 4 - width) or [""]]
+        lines.append(f"{_cut(name, 20):<{width}}{folded[0]}")
+        lines += [" " * width + piece for piece in folded[1:]]
+    return lines
+
+
+# CHANGED (2026-10-04, routes build, addition D): the title of the
+# questionnaire table of a chain from the data, the title of a chain with
+# printed steps and data steps, and the flag that asks the person to check
+# the chain. Owner, 2026-10-04: "if no questionnaire, then it should imply
+# the route based on the missing, or near missing responses".
+DATA_CHAIN_TITLE = "chain inferred from the data (no questionnaire)"
+MIXED_CHAIN_TITLE = "chain: printed steps and data steps"
+_DATA_CHAIN_WIDTHS = (50, 27)
+
+
+def _chain_steps(proposal: Mapping[str, Any]) -> list[tuple[int, str, bool]]:
+    """The steps of each route chain: (route, question id, from the data).
+    A step is each question of the chain after the first
+    (route_chain.chain_steps). A route with the chain source
+    "questionnaire" has printed steps only."""
+    construction = proposal.get("construction")
+    routes = construction.get("routes") if isinstance(construction, Mapping) else None
+    found: list[tuple[int, str, bool]] = []
+    for number, route in enumerate(routes or [], start=1):
+        if not isinstance(route, Mapping):
+            continue
+        data = {step.get("question") for step in route.get("data_steps") or []
+                if isinstance(step, Mapping)} \
+            if route.get("chain_source") == route_chain.DATA else set()
+        found += [(number, key, key in data) for key in route_chain.chain_steps(route)]
+    return found
+
+
+def chain_title(proposal: Mapping[str, Any]) -> str:
+    """The title of the questionnaire table: "questionnaire" when no step
+    comes from the data; DATA_CHAIN_TITLE when every step comes from the
+    data; else MIXED_CHAIN_TITLE."""
+    steps = _chain_steps(proposal)
+    if not any(data for _route, _key, data in steps):
+        return "questionnaire"
+    if all(data for _route, _key, data in steps):
+        return DATA_CHAIN_TITLE
+    return MIXED_CHAIN_TITLE
+
+
+def _codes_words(column: str, codes: Sequence[Any]) -> str:
+    shown = ", ".join(_scalar_text(code) for code in codes)
+    return f"{column} = {shown}" if len(codes) == 1 else f"{column} in ({shown})"
+
+
+def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                     result: Mapping[str, Any] | None) -> list[str]:
+    """The steps of a chain from the data, under the questionnaire table:
+    each data step with its source, the counts that code computed, the
+    people who answered anyway and the reason; the printed steps of a mixed
+    chain; then the flag that asks the person to check the chain. [] when no
+    route has the chain source data."""
+    routes = route_chain.data_routes(proposal)
+    if not routes or chain_title(proposal) == "questionnaire":
+        return []
+    diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
+    counts = diagnostics.get(_CHAIN_STEPS) if isinstance(diagnostics, Mapping) else None
+    counted = {(item.get("route"), item.get("step")): item for item in counts or []
+               if isinstance(item, Mapping)}
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+
+    def number(key: Any) -> str:
+        return _terminal_text((questions.get(key) or {}).get("printed_id") or key).strip()
+
+    def column(key: Any) -> str:
+        return route_chain._bound_column(proposal, key) or number(key)
+
+    room = LINE_LIMIT - CARD_LABEL - 4
+    lines = ["steps of the chain"]
+    shown: dict[tuple, list[int]] = {}
+    held: dict[tuple, tuple[Mapping[str, Any], Mapping[str, Any] | None]] = {}
+    for route_number, route in routes:
+        for index, step in enumerate(route.get("data_steps") or [], start=1):
+            if not isinstance(step, Mapping):
+                continue
+            key = (step.get("question"), step.get("given"),
+                   tuple(_scalar_text(code) for code in step.get("asked_if") or []),
+                   step.get("no_skip") is True)
+            shown.setdefault(key, []).append(route_number)
+            held.setdefault(key, (step, counted.get((route_number, index))))
+    data_count = 0
+    for key, numbers in shown.items():
+        step, record = held[key]
+        data_count += 1
+        on = ", ".join(str(item) for item in numbers)
+        where = f"route{'' if len(numbers) == 1 else 's'} {on}"
+        if step.get("no_skip") is True:
+            head = (f"{number(step.get('question'))} is asked whatever "
+                    f"{number(step.get('given'))} (no skip; from the data; {where})")
+        else:
+            head = (f"{number(step.get('question'))} is asked if "
+                    + _codes_words(column(step.get("given")), step.get("asked_if") or [])
+                    + f" (from the data; {where})")
+        lines += _fold(head, room)
+        if isinstance(record, Mapping) and record.get("status") != "no_column":
+            parts = []
+            for answer in record.get("answers") or []:
+                code = answer.get("answer")
+                name = "blank" if code is None else \
+                    f"{column(step.get('given'))} = {_scalar_text(code)}"
+                parts.append(f"{name}: {_count(answer.get('answered')):,} of "
+                             f"{_count(answer.get('rows')):,} answered "
+                             f"({float(answer.get('percent') or 0.0):.1f}%)")
+            other = record.get("other_answers")
+            if isinstance(other, Mapping):
+                parts.append(f"other codes: {_count(other.get('answered')):,} of "
+                             f"{_count(other.get('rows')):,} answered")
+            # A line breaks between two answers, never inside one. The
+            # parts hold counts, codes and names that are terminal safe.
+            lines += ["  " + piece.replace("\x00", " ") for piece in textwrap.wrap(
+                "; ".join(_terminal_text(part).replace(" ", "\x00")
+                          for part in parts), room - 2) or [""]]
+            outside = _count(record.get("outside_rows"))
+            anyway = _count(record.get("answered_anyway"))
+            share = round(100.0 * anyway / outside, 1) if outside else 0.0
+            if record.get("status") == "above":
+                text = (f"{anyway:,} of the {outside:,} people outside the condition "
+                        f"answered ({share:.1f}%), above "
+                        f"{route_chain.ANSWERED_ANYWAY_LIMIT:g}%")
+                pieces = _fold(text, room - 6)
+                lines.append("  " + _flagged(screen, "flag", pieces[0]))
+                lines += ["    " + piece for piece in pieces[1:]]
+            elif record.get("status") == "skip":
+                lines += ["  " + piece for piece in _fold(
+                    f"answered anyway: {anyway:,} of the {outside:,} people outside "
+                    f"the condition ({share:.1f}%)", room - 2)]
+        elif isinstance(record, Mapping):
+            lines.append("  " + _flagged(screen, "flag",
+                                         "no column of a question is in the data"))
+        reason = _terminal_text(step.get("reason")).strip()
+        if reason:
+            lines += ["  " + piece for piece in _fold("reason: " + reason, room - 2)]
+    printed: dict[str, list[int]] = {}
+    for route_number, key, data in _chain_steps(proposal):
+        if not data:
+            printed.setdefault(key, [])
+            if route_number not in printed[key]:
+                printed[key].append(route_number)
+    for key, numbers in printed.items():
+        question = questions.get(key) or {}
+        routing = _terminal_text(question.get("routing")).strip()
+        page = question.get("page")
+        where = (f"printed, page {page}" if isinstance(page, int)
+                 and not isinstance(page, bool) else "printed")
+        on = ", ".join(str(item) for item in numbers)
+        text = (f"{number(key)}: {routing or 'a printed filter'} ({where}; "
+                f"route{'' if len(numbers) == 1 else 's'} {on})")
+        lines += _fold(text, room)
+    text = (f"Check the chain before you approve: {data_count} "
+            f"step{'' if data_count == 1 else 's'} come{'s' if data_count == 1 else ''} "
+            "from the data, not from a printed filter.")
+    pieces = _fold(text, room - 4)
+    lines.append(_flagged(screen, "flag", pieces[0]))
+    lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
+def classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                         result: Mapping[str, Any] | None) -> list[str]:
+    """The WHAT lines of the classification (addition C): "built from 3
+    questions (E1, E2, E3)" for a "several questions" variable, and the flag
+    of a copy or a recode of it: "the find named 3 questions (E1, E2, E3);
+    the proposal uses 1". [] for "one question" or with no classification.
+    Owner, 2026-10-04: "it should first classify if this is a
+    multi-varianle of multi-qeuestion resopnse"."""
+    diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
+    held = diagnostics.get(CLASSIFICATION) if isinstance(diagnostics, Mapping) else None
+    if not isinstance(held, Mapping):
+        return []
+    room = LINE_LIMIT - CARD_LABEL - 4
+    lines: list[str] = []
+    text = route_chain.built_from(held)
+    if text:
+        if held.get("by") == "person":
+            text += ", as you asked in the conversation"
+        lines += _fold(text, room)
+    flag = route_chain.uses_flag(held, proposal)
+    if flag:
+        pieces = _fold(flag, room - 4)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
+def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                      root: Path | None = None,
+                      result: Mapping[str, Any] | None = None) -> list[str]:
+    """LOGIC of the route card: the questionnaire table, the data table and
+    the codes used, as the mockup shows.
+
+    CHANGED (2026-10-04, routes build, addition D): a chain from the data
+    gets its title and, under the table, its steps with the counts of
+    ``result`` and the flag to check the chain."""
+    variable = str(proposal.get("variable"))
+    construction = proposal.get("construction") or {}
+    noun = ROUTE_NOUNS.get(variable, ("value", "value"))[0]
+
+    def conclude(route: Any, value: Any) -> str:
+        words = _route_result_words(variable, route, value)
+        return words if value is None else f"{words} ({_scalar_text(value)})"
+
+    title = chain_title(proposal)
+    lines = _question_lines(screen, construction, proposal, wording=False,
+                            conclude=conclude, otherwise="no " + noun,
+                            gap=" ", widths=(_ROUTE_CHAIN_WIDTHS
+                                             if title == "questionnaire"
+                                             else _DATA_CHAIN_WIDTHS),
+                            spaced=False, heading=title) + [""]
+    steps = chain_step_lines(screen, proposal, result)
+    if steps:
+        lines += steps + [""]
+    codes, columns = _stata_codes(proposal)
+    used: list[tuple[str, Any]] = []
+
+    def gld(value: Any) -> str:
+        return f"{variable} == {'.' if value is None else _scalar_text(value)}"
+
+    rows: list[tuple[str, Sequence[str]]] = []
+    for number, route in enumerate(construction.get("routes") or [], start=1):
+        if not isinstance(route, Mapping):
+            continue
+        assignment = route.get("assign")
+        assignment = assignment if isinstance(assignment, Mapping) else {}
+        rows.append((str(number), (_stata_text(route.get("when"), codes, columns,
+                                               used)[0],
+                                   gld(assignment.get("value")))))
+    rows.append(("", ("otherwise", gld(None))))
+    lines += _table(("data", "GLD map"), rows, _ROUTE_DATA_WIDTHS, spaced=False)
+    legend = _compact_codes_lines(proposal, used, root)
+    return lines + ([""] + legend if legend else [])
+
+
+def _miss_words(proposal: Mapping[str, Any], pattern: Mapping[str, Any],
+                count: int = 2) -> str:
+    """One pattern of the people whom no route fits in words: "said Yes to
+    E1 but have no answer to E3". ``count`` 1 gives "has"."""
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+
+    def number(key: Any) -> str:
+        question = questions.get(key)
+        return _terminal_text((question or {}).get("printed_id") or key).strip()
+
+    said: list[str] = []
+    held: list[str] = []
+    for key, value in pattern.get("answers") or []:
+        question = questions.get(key)
+        if question is None or value == "answered":
+            held.append(number(key))
+            continue
+        label = _option_label(question, value) or _scalar_text(value)
+        said.append(f"{label} to {number(key)}")
+    parts: list[str] = []
+    if said:
+        parts.append("said " + (" and ".join(said) if len(said) < 3
+                                else ", ".join(said[:-1]) + " and " + said[-1]))
+    have = "has" if count == 1 else "have"
+    if held:
+        parts.append(f"{have} a value in " + ", ".join(held))
+    blank = pattern.get("blank")
+    if blank is None:
+        tail = "no route fits"
+        return (" and ".join(parts) + ", but " + tail) if parts else tail
+    missing = (f"{have} no answer to {number(blank)}" if blank in questions
+               else f"{have} no value in {_terminal_text(blank)}")
+    return (" and ".join(parts) + " but " + missing) if parts else missing
+
+
+def _reach_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                 checker: Mapping[str, Any] | None) -> list[str]:
+    """The flag of each route that the questionnaire chain cannot reach,
+    from the review finding route_reach."""
+    metrics = _finding_metrics(checker, ROUTE_REACH) or {}
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    lines: list[str] = []
+    for item in metrics.get("unreachable") or []:
+        if not isinstance(item, Mapping):
+            continue
+        key = item.get("question")
+        shown = _terminal_text((questions.get(key) or {}).get("printed_id") or key).strip()
+        why = (f"{shown} is not asked after the answers before it"
+               if item.get("reason") == "not_asked"
+               else f"it needs two different answers to {shown}")
+        text = f"route {_count(item.get('route'))} cannot be reached: {why}"
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
+def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                       result: Mapping[str, Any],
+                       checker: Mapping[str, Any] | None = None) -> list[str]:
+    """NUMBERS of the route card: the universe block with the category rows
+    and the people whom no route fits, the route table, then the flags."""
+    variable = str(proposal.get("variable"))
+    summary = result["summary"]
+    diagnostics = result.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+    categories = [(f"{_scalar_text(item['code'])} "
+                   f"{_terminal_text(item['label']).strip()}", item["rows"])
+                  for item in summary["distribution"] if item["code"] is not None]
+    missing = sum(item["rows"] for item in summary["distribution"]
+                  if item["code"] is None)
+    outside = _count(diagnostics.get("out_of_scope_rows"))
+    undecided = _count(diagnostics.get("scope_unknown_rows"))
+    no_route = _count(diagnostics.get("no_true_route_rows"))
+    short = ROUTE_NOUNS.get(variable, ("value", "value"))[1]
+    exact = (missing - outside - undecided == no_route
+             and not _count(diagnostics.get("unresolved_route_rows")))
+    blank_label = f"No {short}" + (" (no route fits)" if exact else "")
+    scope = proposal.get("scope")
+    applies = scope.get("applies_if") if isinstance(scope, Mapping) else None
+    words = "everyone" if _everyone(proposal) else _condition_text(applies)
+    lines = _universe_numbers(
+        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
+        categories=categories, other=_count(summary["unexpected_rows"]),
+        missing=missing, blank_label=blank_label, universe=words)
+    lines += _route_table(proposal, diagnostics, describe=lambda route, value:
+                          _route_result_words(variable, route, value))
+    misses = diagnostics.get(_ROUTE_MISSES)
+    misses = misses if isinstance(misses, Mapping) else {}
+    for pattern in misses.get("patterns") or []:
+        if not isinstance(pattern, Mapping) or not _count(pattern.get("rows")):
+            continue
+        rows = _count(pattern["rows"])
+        text = f"{_people(rows, proposal)} {_miss_words(proposal, pattern, rows)}"
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    if _count(misses.get("other_rows")):
+        lines.append(f"  {_people(_count(misses['other_rows']), proposal)} more fit "
+                     "no route in other ways")
+    if summary["unexpected_rows"]:
+        lines.append(_flagged(screen, unexpected_mark(checker),
+                              f"Unexpected {variable} values: "
+                              f"{_rows(summary['unexpected_rows'])}"))
+    lines += _reach_lines(screen, proposal, checker)
+    lines += domain_flag_lines(screen, proposal, checker, skip=("codes_rows",))
+    lines += check_flag_lines(screen, proposal, checker)
+    for name, label in _DIAGNOSTIC_FLAGS:
+        count = _count(diagnostics.get(name))
+        if count:
+            lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
+    return lines
+
+
+def route_universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                         checker: Mapping[str, Any] | None) -> list[str]:
+    """UNIVERSE of the route card: the scope in words, the recall period
+    and the flag of a scope that no printed filter tests."""
+    scope = proposal.get("scope")
+    scope = scope if isinstance(scope, Mapping) else {}
+    lines = _fold("everyone" if _everyone(proposal)
+                  else _condition_text(scope.get("applies_if")))
+    period = _terminal_text(scope.get("reference_period")).strip()
+    if period:
+        lines += _fold(f"recall period: {period}")
+    return lines + _scope_flag_lines(screen, checker)
+
+
+def route_note_line(proposal: Mapping[str, Any]) -> str:
+    """"routes: 8 from 3 questions (E1, E2, E3)"."""
+    construction = proposal.get("construction") or {}
+    count = len([route for route in construction.get("routes") or []
+                 if isinstance(route, Mapping)])
+    numbers = _route_questions(proposal)
+    asked = (f" from {len(numbers)} question{'' if len(numbers) == 1 else 's'} "
+             f"({', '.join(numbers)})") if numbers else ""
+    return f"routes: {count}{asked}"
+
+
+# ---------------------------------------------------------------------------
+# the data minimum of a module minimum age (2026-10-04)
+# ---------------------------------------------------------------------------
+
+def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                       result: Mapping[str, Any] | None) -> list[str]:
+    """The data minimum of minlaborage or ed_mod_age, for a resolved and an
+    unresolved card: "youngest age with an answer to <column> (<question>):
+    N", the rows of the three youngest ages, and a flag when the proposed
+    value differs. [] when the result has no data minimum.
+
+    Added (2026-10-04, the minimum ages). Owner, 2026-10-04: "it should
+    still show unresolved, BUT somewhere it should show the minimum age with
+    non-missing values"."""
+    diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
+    held = diagnostics.get(_DATA_MINIMUM) if isinstance(diagnostics, Mapping) else None
+    if not isinstance(held, Mapping):
+        return []
+    variable = str(proposal.get("variable"))
+    column = _terminal_text(held.get("column")).strip()
+    question = _terminal_text(held.get("question")).strip()
+    named = f"{column} ({question})" if question else column
+    status = held.get("status")
+    room = LINE_LIMIT - CARD_LABEL - 4
+    if status == "no_column":
+        what = ("the school attendance question" if variable == "ed_mod_age"
+                else "the first question of the labour module")
+        return _fold(f"data minimum: no column of {what} is named, so code "
+                     "cannot show the youngest age with an answer", room)
+    if status == "no_age":
+        return _fold(f"data minimum: age is not approved, so code cannot show "
+                     f"the youngest age with an answer to {named}", room)
+    if status == "absent":
+        return _fold(f"data minimum: {column} is not in the data", room)
+    if status == "no_answer":
+        return _fold(f"data minimum: nobody has an answer to {named}", room)
+    ages = [item for item in held.get("youngest") or [] if isinstance(item, Mapping)]
+    youngest = ages[0]["age"]
+    lines = _fold(f"youngest age with an answer to {named}: {_scalar_text(youngest)}",
+                  room)
+    lines += _fold("three youngest ages: " + ", ".join(
+        f"{_scalar_text(item['age'])} ({_people(_count(item['rows']), proposal)})"
+        for item in ages), room)
+    construction = proposal.get("construction")
+    value = construction.get("value") if isinstance(construction, Mapping) else None
+    if checker_layer.numeric(value) and not checker_layer.equal(value, youngest):
+        text = (f"The proposed {variable} {_scalar_text(value)} differs from the "
+                f"data minimum {_scalar_text(youngest)}")
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
 def _render_variable_review(screen: plan_page.Screen, root: Path,
                             variable: str) -> None:
-    """Print the review card of one checked result of another variable."""
+    """Print the review card of one checked result of another variable.
+
+    CHANGED (2026-10-04, routes for every category variable): a route
+    result of a category variable gets the route card (route_card). The
+    card of minlaborage and ed_mod_age shows the data minimum under LOGIC."""
     proposal, result, checker = _display_records(root)
     # CHANGED (2026-10-02, card titles): the survey box shows once; the
     # title box names the template section, the agent, k/n and the variable.
@@ -4722,20 +5585,32 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # built ends with "computed by code", and NOTES gives its basis.
     task = _task_record(root)
     by_code = task.get("origin") == CODE_BUILT
+    # CHANGED (2026-10-04, routes build, addition C): the classification
+    # lines of WHAT (classification_lines).
     _block(screen, "WHAT", [_what_line(variable)]
-           + proposal_lines(proposal, by_code=by_code))
+           + proposal_lines(proposal, by_code=by_code)
+           + classification_lines(screen, proposal, result))
     _block(screen, "SOURCE", _source_lines(proposal, root))
-    _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
-                                                  result=result, checker=checker))
+    routed = route_card(proposal)
+    if routed:
+        _block(screen, "UNIVERSE", route_universe_lines(screen, proposal, checker))
+        _block(screen, "LOGIC", route_logic_lines(screen, proposal, root,
+                                                  result=result))
+    else:
+        _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
+                                                      result=result, checker=checker)
+               + data_minimum_lines(screen, proposal, result))
     mapped = _map_lines(screen, proposal, root)
-    if mapped:
+    if mapped and not (routed and mapped == [_MAP_AGREES]):
         _block(screen, "MAP", mapped)
-    _block(screen, "NUMBERS", _variable_number_lines(screen, proposal, result,
-                                                     checker=checker, root=root))
+    _block(screen, "NUMBERS",
+           route_number_lines(screen, proposal, result, checker) if routed
+           else _variable_number_lines(screen, proposal, result,
+                                       checker=checker, root=root))
     # CHANGED (2026-10-02, benchmarks): the comparison with the published
     # figures (benchmark_tools.card_lines), when the attempt has one.
     _compare_block(screen, root, variable)
-    notes = _note_lines(proposal)
+    notes = ([route_note_line(proposal)] if routed else []) + _note_lines(proposal)
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
         notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
@@ -4881,6 +5756,13 @@ def unresolved_logic(proposal: Mapping[str, Any],
         return f"needs {words} ({build})", False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False
+    # CHANGED (2026-10-04, the minimum ages): a minimum age that the
+    # questionnaire does not state gives its reason as the LOGIC line.
+    if origin is None and proposal.get("variable") in MINIMUM_AGE_VARIABLES \
+            and any(isinstance(item, Mapping) and isinstance(item.get("issue"), str)
+                    and item["issue"].strip().casefold().startswith(NO_MINIMUM_AGE)
+                    for item in proposal.get("limitations") or []):
+        return NO_MINIMUM_AGE, False
     if origin is None:
         column = _codes_column(proposal)
         if column is not None:
@@ -4906,7 +5788,13 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
     if any(isinstance(source, Mapping) for source in proposal.get("sources") or []):
         _block(screen, "SOURCE", _source_lines(proposal, root))
     logic, codes_case = unresolved_logic(proposal, task)
-    _block(screen, "LOGIC", [logic])
+    # CHANGED (2026-10-04, the minimum ages): the data minimum of
+    # minlaborage and ed_mod_age under the reason, from result.json.
+    try:
+        result = _read_result(root) if variable in MINIMUM_AGE_VARIABLES else None
+    except (ProposalReviewError, OSError, ValueError):
+        result = None
+    _block(screen, "LOGIC", [logic] + data_minimum_lines(screen, proposal, result))
     notes: list[str] = []
     for item in proposal.get("limitations") or []:
         if not isinstance(item, Mapping):

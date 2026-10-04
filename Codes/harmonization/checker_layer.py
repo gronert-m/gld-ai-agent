@@ -361,6 +361,150 @@ def _scope_printed(run, p):
                 columns=sorted(tested - printed))
 
 
+# CHANGED (2026-10-04, routes for every category variable): the check that
+# the questionnaire chain of each route can be reached. Brief of the build
+# (owner: "yes do that"): "a route that the questionnaire chain cannot reach
+# is flagged". A route cannot be reached when its chain needs two different
+# answers to one question, or when the printed filter (applies_if) of a
+# question in the chain is false under the answers of the chain. The check
+# decides only what the chain fixes; an unknown filter is no finding.
+ROUTE_REACH_MESSAGE = ('The questionnaire chain of a route cannot be reached. '
+                       'The card names the route and the question.')
+
+
+def _code_key(value):
+    return (isinstance(value, bool), value)
+
+
+def chain_answers(condition):
+    """The answers that a questionnaire chain fixes: {question id: ("in",
+    codes)} or {question id: ("not_in", codes)}. Only an all of tests on
+    question ids counts; an any, a blank test or a test of a column adds no
+    answer, so a chain that cannot be read fixes nothing."""
+    answers = {}
+
+    def add(qid, kind, codes):
+        held = answers.get(qid)
+        codes = {_code_key(code) for code in codes}
+        if held is None:
+            answers[qid] = (kind, codes)
+        elif held[0] == 'in' and kind == 'in':
+            answers[qid] = ('in', held[1] & codes)
+        elif held[0] == 'in':
+            answers[qid] = ('in', held[1] - codes)
+        elif kind == 'in':
+            answers[qid] = ('in', codes - held[1])
+        else:
+            answers[qid] = ('not_in', held[1] | codes)
+
+    def visit(node, negated=False):
+        if not isinstance(node, Mapping):
+            return
+        if 'all' in node and not negated and isinstance(node['all'], list):
+            for child in node['all']:
+                visit(child)
+            return
+        if 'not' in node:
+            visit(node['not'], not negated)
+            return
+        reference = node.get('input')
+        operator = node.get('operator')
+        if not isinstance(reference, Mapping) or 'question_id' not in reference \
+                or operator not in ('eq', 'ne', 'in', 'not_in'):
+            return
+        value = node.get('value')
+        codes = value if isinstance(value, list) else [value]
+        if any(code is None for code in codes):
+            return
+        positive = (operator in ('eq', 'in')) != negated
+        add(reference['question_id'], 'in' if positive else 'not_in', codes)
+
+    visit(condition)
+    return answers
+
+
+def _rule_state(rule, answers):
+    """The value of a printed filter under the answers of a chain: True,
+    False or None (not decided by the chain)."""
+    if not isinstance(rule, Mapping):
+        return None
+    if rule.get('always') is True:
+        return True
+    if rule.get('unresolved') is True:
+        return None
+    for key in ('all', 'any'):
+        if isinstance(rule.get(key), list):
+            states = [_rule_state(child, answers) for child in rule[key]]
+            if key == 'all':
+                return False if False in states else (True if all(
+                    state is True for state in states) else None)
+            return True if True in states else (False if all(
+                state is False for state in states) else None)
+    if 'not' in rule:
+        state = _rule_state(rule['not'], answers)
+        return None if state is None else not state
+    reference = rule.get('input')
+    operator = rule.get('operator')
+    if not isinstance(reference, Mapping) or reference.get('question_id') not in answers \
+            or operator not in ('eq', 'ne', 'in', 'not_in'):
+        return None
+    value = rule.get('value')
+    tested = value if isinstance(value, list) else [value]
+    if any(code is None for code in tested):
+        return None
+    tested = {_code_key(code) for code in tested}
+    kind, codes = answers[reference['question_id']]
+    if kind == 'in':
+        state = True if codes and codes <= tested else (False if not codes & tested
+                                                        else None)
+    else:
+        state = False if tested <= codes else None
+    return state if operator in ('eq', 'in') else (None if state is None else not state)
+
+
+def unreachable_routes(proposal):
+    """The routes that the questionnaire chain cannot reach: a list of
+    {"route": number, "question": question id, "reason": "two_answers" or
+    "not_asked"}, at most one item for each route."""
+    construction = proposal.get('construction') if isinstance(proposal, Mapping) else None
+    routes = construction.get('routes') if isinstance(construction, Mapping) else None
+    questions = {item.get('id'): item for item in proposal.get('questions') or []
+                 if isinstance(item, Mapping)}
+    found = []
+    for number, route in enumerate(routes or [], start=1):
+        if not isinstance(route, Mapping):
+            continue
+        chain = route.get('questionnaire_when', route.get('when'))
+        answers = chain_answers(chain)
+        for qid in route_question_ids(chain):
+            held = answers.get(qid)
+            if held is not None and held[0] == 'in' and not held[1]:
+                found.append({'route': number, 'question': qid,
+                              'reason': 'two_answers'})
+                break
+            question = questions.get(qid)
+            rule = question.get('applies_if') if isinstance(question, Mapping) else None
+            if _rule_state(rule, answers) is False:
+                found.append({'route': number, 'question': qid, 'reason': 'not_asked'})
+                break
+    return found
+
+
+def _route_reach(run, p):
+    """The review finding route_reach of the routes of a category variable
+    other than lstatus. A pass when every route can be reached."""
+    construction = p.get('construction')
+    if run.variable not in schema_catalog.ROUTE_VARIABLES \
+            or not isinstance(construction, Mapping) \
+            or construction.get('strategy') != 'multi_question_construction':
+        return
+    found = unreachable_routes(p)
+    run.add('route_reach', 'review' if found else 'pass',
+            ROUTE_REACH_MESSAGE if found else
+            'The questionnaire chain of each route can be reached.',
+            unreachable=found)
+
+
 def usable_applies_if(question, bindings):
     """Return the applies_if rule that the data logic can use.
 
@@ -1505,6 +1649,9 @@ def _common(run):
         run.add('universe', 'blocked', 'Neither a declared nor a trusted universe was supplied.')
     # CHANGED (2026-10-01, B4b item 19): the scope rule.
     _scope_printed(run, p)
+    # CHANGED (2026-10-04, routes for every category variable): the route
+    # chains that the questionnaire cannot reach.
+    _route_reach(run, p)
     for question in p.get('questions', []):
         bindings = [b for b in p.get('bindings', []) if b.get('question_id') == question['id']]
         # CHANGED (2026-10-02, lighter checks): the skip rule of the question

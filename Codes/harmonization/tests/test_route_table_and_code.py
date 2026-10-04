@@ -86,8 +86,18 @@ class RouteLabelTests(unittest.TestCase):
         route = transport.load_output_schema('lstatus')['$defs']['route']
         self.assertIn('label', route['properties'])
         self.assertNotIn('label', route['required'])
+        # CHANGED (2026-10-04, routes for every category variable): this
+        # test asserted that the route of school has no label. school is a
+        # category variable now, so its route has the optional label of
+        # lstatus. Owner, 2026-10-04: "ok so that should be possible with
+        # any GLD variable.., to build with several questions", then "yes do
+        # that". The old assertion now holds for wage_no_compen, which is not
+        # a category variable.
         school = transport.load_output_schema('school')['$defs']['route']
-        self.assertNotIn('label', school['properties'])
+        self.assertIn('label', school['properties'])
+        self.assertNotIn('label', school['required'])
+        wage = transport.load_output_schema('wage_no_compen')['$defs']['route']
+        self.assertNotIn('label', wage['properties'])
 
     def test_the_prompt_asks_for_the_route_label(self):
         text = ' '.join((PROMPTS / 'lstatus-specialist.md').read_text(encoding='utf-8').split())

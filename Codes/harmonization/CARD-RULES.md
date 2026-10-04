@@ -83,6 +83,34 @@ count. Before the approval, the card says that it is not weighted yet.
 
 - Routes (lstatus): the questionnaire chain and the data logic of each
   route, the route table and the comparison with provided NSO variables.
+- Routes of another category variable (for example educat7 from "ever
+  attended", "completed" and "level"): the blocks of the mockup that the
+  owner approved on 2026-10-04 ("ok that looks good"). UNIVERSE gives the
+  scope in words. LOGIC gives the questionnaire table (question numbers and
+  answers joined by "->", and the route label with its GLD code), the data
+  table (the data condition and the GLD map) and "codes used", one line for
+  each column. MAP shows only when a stored code needs attention. NUMBERS
+  gives the GLD codes, "No <word> (no route fits)", "not asked", the route
+  table, one flag for each of the three largest groups of people whom no
+  route fits (for example "3 people said Yes to E1 and No to E2 but have no
+  answer to E3"), and one flag for each route that the questionnaire chain
+  cannot reach. NOTES starts with "routes: 8 from 3 questions (E1, E2,
+  E3)". [c] shows one `replace` line for each route and one line that
+  clears the people outside the universe.
+- The classification (2026-10-04, addition C): a "several questions"
+  variable has the WHAT line "built from 3 questions (E1, E2, E3)". A copy
+  or a recode of it has the WHAT flag "the find named 3 questions (E1, E2,
+  E3); the proposal uses 1". A "one question" variable has no line. A
+  change in the [s] conversation adds "as you asked in the conversation".
+- A chain from the data (2026-10-04, addition D): the questionnaire table
+  is titled "chain inferred from the data (no questionnaire)", or "chain:
+  printed steps and data steps" when the chain mixes the two. Under it,
+  "steps of the chain" gives each data step ("E3 is asked if e1 = 1 (from
+  the data; routes 2, 3, 4)"), the counts of code for each answer of the
+  filter and for blank, the people who answered anyway, and the reason;
+  then each printed step with its page; then the flag "Check the chain
+  before you approve". The data table and the GLD map stay as in the
+  mockup.
 - A categorical recode (for example marital, urban, male): a table of
   each stored code and label and the GLD code it maps to; NUMBERS gives
   the count of each GLD code.
@@ -102,6 +130,18 @@ count. Before the approval, the card says that it is not weighted yet.
   occupation?" and then "Yes".
 - A constant of the survey (year, int_year, minlaborage, ed_mod_age): the
   value itself, because it is a setting of the survey and not an answer.
+- minlaborage and ed_mod_age also show the data minimum under LOGIC, on a
+  resolved and on an unresolved card: "youngest age with an answer to
+  <column> (<question>): N", then the three youngest ages with their
+  people, from the approved age. The column is the first raw_answer source
+  of the proposal: the school attendance question for ed_mod_age, the first
+  question of the labour module for minlaborage. A proposed value that
+  differs from the data minimum gives a flag with both numbers. With no
+  such column, or with no approved age, the line says so. An unresolved
+  card whose questionnaire states no minimum age has the LOGIC line "the
+  questionnaire states no minimum age". Owner, 2026-10-04: "it should still
+  show unresolved, BUT somewhere it should show the minimum age with
+  non-missing values".
 - A text result (for example wave, hhid, subnatid1 as a copy): with at most
   12 distinct values, each of at most 30 characters, NUMBERS gives one row
   for each value with its count and share, as a categorical variable has
@@ -243,6 +283,10 @@ pattern sends that variable to the SUR fill batch instead.
   included. One row is one line (source, year, published, ours, gap), then
   the pairing and the filters, a flag for a year that is not the survey
   year, and the flag of a gap of more than 10 points.
+- Built on the branch routes (hash: pending): the route card of every
+  category variable (rule 3), the classification lines and the chain from
+  the data (rule 3), and the data minimum of minlaborage and ed_mod_age
+  (rule 3).
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.

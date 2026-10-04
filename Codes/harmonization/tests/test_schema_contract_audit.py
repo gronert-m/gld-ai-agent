@@ -314,8 +314,15 @@ class ContractOutputAuditTests(unittest.TestCase):
         # restored variables: "can we remove t_hours_total and t_hours-others
         # here and njobs?" The test now reads every active variable outside
         # the route set, which holds more cases than the three of before.
+        # CHANGED (2026-10-04, routes for every category variable): the test
+        # read every active variable outside STRUCTURED_ROUTE_VARIABLES. A
+        # category variable has the question input now, so the test reads
+        # every active variable outside QUESTION_INPUT_VARIABLES (the
+        # structured route variables and the category variables). Owner,
+        # 2026-10-04: "ok so that should be possible with any GLD
+        # variable.., to build with several questions", then "yes do that".
         for variable in sorted(set(catalog.catalog_scopes()['active'])
-                               - catalog.STRUCTURED_ROUTE_VARIABLES):
+                               - catalog.QUESTION_INPUT_VARIABLES):
             schema = json.loads((catalog.ROOT / 'output schema' / f'output_{variable}.json').read_text())
             self.assertIn('questions', schema['properties'])
             self.assertIn('bindings', schema['properties'])

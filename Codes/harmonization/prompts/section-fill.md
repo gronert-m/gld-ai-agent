@@ -99,8 +99,17 @@ least one verified question in `questions`. This holds for a fixed value
 too, for example ed_mod_age: cite the question or the printed filter that
 gives the value.
 ed_mod_age is the minimum age at which the questionnaire asks the school
-attendance question. With no attendance question, use the educational
-attainment question. Cite that question and its printed filter.
+attendance question. Cite that question and its printed filter. Do not use
+the educational attainment question.
+minlaborage and ed_mod_age: look for the minimum age once. Use the find's
+shortlist and at most one search. When the questionnaire states no minimum
+age, send an unresolved proposal with the limitation issue "the
+questionnaire states no minimum age", and read no more. List the column of
+the question first in `sources`, with the kind `raw_answer`, and bind the
+question to it: the school attendance question for ed_mod_age, and the
+first question of the labour module for minlaborage. Code shows on the card
+the youngest age with an answer in that column. Never take the value from
+the data.
 icls_v is "ICLS-13" by default. Use "ICLS-19" only when the questionnaire
 has questions that exclude the people who produce only for their own
 consumption from employment. When the questionnaire only identifies own-use
@@ -143,6 +152,47 @@ Use only the strategies in `runtime.executable_strategies`, or an operation
 in `runtime.executable_operations`. The runtime cannot run another strategy
 for a section variable. When no listed strategy or operation fits the
 evidence, send an unresolved proposal with a limitation.
+
+A variable in `runtime.route_variables` may also use
+`multi_question_construction` (routes). Use routes only for a variable that
+the find marked "several questions" (`classification` of its shortlist
+entry in the evidence): its GLD value needs two or more questions, for
+example educat7 from "ever attended", "completed" and "level".
+A value that one question gives stays a recode. A variable marked "one
+question", or with no classification, keeps the copy, the recode or the
+fixed value. The runtime refuses routes for it. A recode of a "several
+questions" variable is allowed, but its card shows a flag.
+Write the routes in order. The first route that is true gives the value,
+and a person whom no route fits stays blank. Each route has:
+- `questionnaire_when`: the printed chain of questions and answers that
+  leads to the value, with question ids only;
+- `when`: the data logic, with the question ids of matched bindings or
+  the columns;
+- `label`: a short name of the result, for example "primary incomplete";
+- `assign`: one GLD code.
+Bind each question of a route to its column, and map its stored codes in
+the binding `code_map`. When a question's column is missing, use another
+column and name the step in the route's `substitutes`.
+
+Each route has a chain source. `chain_source` "questionnaire" (the default)
+is the printed chain. Use "data" when no document prints a filter of the
+chain. Then list in `data_steps` each step that no document prints: the
+`question`, the filter question before it (`given`), the stored codes of
+the given column after which the question is asked (`asked_if`), and a
+one-line `reason`. Bind both questions. Code counts each step, so never
+write a count. A few people outside the condition who answered are
+"answered anyway" when they are at most 2% of the people outside it. Above
+2% the runtime refuses the step; then mark it `no_skip` with a reason, or
+change `asked_if`. With a questionnaire, a step whose filter you do not
+cite from a page that you already read is a data step. Never read or
+search more only to classify a step. `runtime.route_chain`, when present,
+says where the chain comes from: the universe lines or the rule column of
+the codebook, the pages of a PDF codebook with skip words, or "data", when
+every route needs `chain_source` "data".
+<!-- tool: skip_pattern -->
+Use `skip_pattern` to see who answered a question by the answer of its
+filter question.
+<!-- end tool -->
 
 A variable may use an operation from `runtime.executable_operations`. Set
 `construction.strategy` and `construction.operation` as the output schema

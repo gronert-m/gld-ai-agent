@@ -33,6 +33,7 @@
             "verified_gld_variable_retained",
             "direct_copy",
             "recode_or_standardize",
+            "multi_question_construction",
             "calculation_or_derivation",
             "classification_crosswalk"
           ]
@@ -191,6 +192,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD industrycat10 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
       "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
       "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
       "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
     },

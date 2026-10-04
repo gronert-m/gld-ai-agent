@@ -33,6 +33,7 @@
             "verified_gld_variable_retained",
             "direct_copy",
             "recode_or_standardize",
+            "multi_question_construction",
             "fixed_value_or_metadata",
             "calculation_or_derivation"
           ]
@@ -189,6 +190,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD unitwage only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy a verified source time-unit code attached to the reported amount when it already matches canonical units.",
       "recode_or_standardize": "Map the amount-specific period to canonical daily/weekly/fortnightly/twice-monthly/monthly/quarterly/semiannual/annual/hourly/other codes.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
       "fixed_value_or_metadata": "Assign the fixed period explicitly stated in the wage-amount question, only for eligible records with a valid wage amount.",
       "calculation_or_derivation": "Derive the final unit from a documented conversion of the amount or aligned components, never from unrelated pay frequency."
     },

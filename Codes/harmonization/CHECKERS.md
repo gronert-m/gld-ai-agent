@@ -196,6 +196,30 @@ The check compares columns, not operators or values. It skips lstatus, a
 proposal with no construction and an `always` scope, and a printed scope
 adds no finding. The card shows the flag under the scope line.
 
+CHANGED (2026-10-04, routes for every category variable): the check
+`route_reach` of the routes of a category variable other than lstatus. For
+each route it reads the answers that the questionnaire chain
+(`questionnaire_when`) fixes, from an `all` of tests on question ids. A
+route cannot be reached when the chain needs two different answers to one
+question, or when the printed filter (`applies_if`) of a question in the
+chain is false under those answers. Such a route gives a review finding with
+the metric `unreachable` (the route, the question and the reason), and the
+card shows one flag for each route. Every reachable route gives a pass. The
+check decides only what the chain fixes, so an unknown filter gives no
+finding. Owner, 2026-10-04: "yes do that".
+
+CHANGED (2026-10-04, routes build, additions C and D): the route rules of
+the fill check (route_chain.route_problems), a repairable refusal of the
+transport (RouteRuleError). Routes for a variable that the find marked "one
+question" are refused, except in the [s] conversation, where the person's
+message is the basis. When the decision order found no skip rule, a route
+with a step and another chain source than "data" is refused, and so is a
+step with no data step. A data step whose people outside the condition who
+answered are more than 2% of them is refused unless it is marked no_skip.
+The catalog refuses a data step that names an unknown question, a question
+with no matched binding, two equal questions, or no asked_if and no
+no_skip, and a route with the chain source data and no data step.
+
 CHANGED (2026-10-01, B2 new constructions, stage 3): `type_domain` checks a
 numpy scalar as its Python value. Late addition L1 of the B1 free
 simulation: a direct copy of Year gave numpy int64 values, and the JSON

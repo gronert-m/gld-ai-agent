@@ -125,19 +125,29 @@
     },
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
-      "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the attendance question, or of the attainment question when the survey has no attendance question.",
-      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question; with no attendance question, of the educational attainment question. Use 0 when the question applies to all ages."
+      "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the school attendance question.",
+      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question. Use 0 when the question applies to all ages."
     },
     "semantic_requirements": [
       {
         "id": "attendance_age",
-        "statement": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. With no attendance question, it is the minimum age at which the questionnaire asks the educational attainment question. Do not use the youngest observed respondent, the school-entry age or the labor-module age.",
+        "statement": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. Do not use the educational attainment question, the youngest observed respondent, the school-entry age or the labor-module age.",
         "source_heading": "User decision"
       },
       {
         "id": "survey_constant",
         "statement": "Use one nonnegative integer constant for the survey.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "look_once",
+        "statement": "Look for the minimum age once: use the find's shortlist and at most one search. When the questionnaire states no minimum age, send an unresolved proposal with the limitation \"the questionnaire states no minimum age\". Do not read further.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "data_minimum",
+        "statement": "List the column of the school attendance question first in sources, with the kind raw_answer, and bind the question to it. Code shows the youngest approved age with an answer in that column, and the counts of the three youngest ages, on the card. The data minimum is a cross-check, never the value.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {

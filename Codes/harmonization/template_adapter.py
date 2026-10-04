@@ -1511,6 +1511,15 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
     """
     proposal = compiler.proposal
     construction = proposal.get("construction") or {}
+    # CHANGED (2026-10-04, routes for every category variable): the routes
+    # of another category variable get their own readable form
+    # (_category_route_lines). The lstatus form does not change.
+    if (compiler.variable in _CATEGORY_READABLE
+            and proposal.get("status") != "unresolved"
+            and construction.get("strategy") == "multi_question_construction"
+            and construction.get("operation") is None
+            and not compiler.target_exists):
+        return _category_route_lines(compiler)
     if (compiler.variable != "lstatus" or proposal.get("status") == "unresolved"
             or construction.get("strategy") != "multi_question_construction"
             or compiler.target_exists):
@@ -1540,6 +1549,89 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
             _check_limits(test[0])
             text = f"replace {compiler.variable} = {_literal(value)} if {test[0]}"
             lines += [f"* Route {number}: {_route_label(route)}", *_wrap(text)]
+        for entry in proposal["preserve_and_compare"]["preserved_names"]:
+            lines.append(f"clonevar {_name(entry['name'])} = "
+                         f"{_name(entry['source_id'])}")
+        return lines
+    except (_NotReadable, UnsupportedConstruction):
+        return None
+
+
+# CHANGED (2026-10-04, routes for every category variable): the category
+# variables whose routes get the readable form. relationharm keeps the
+# compiled form, because its block ends with the head rule
+# (_Compiler.household_head), which the readable form does not hold.
+_CATEGORY_READABLE = frozenset(schema_catalog.ROUTE_VARIABLES) - {"relationharm"}
+# A byte holds -127 to 100 in Stata. Every category code of the contracts
+# is between 0 and 99.
+_BYTE_LOW, _BYTE_HIGH = -127, 100
+
+
+def _category_label(route: Mapping[str, Any], variable: str) -> str:
+    """The comment words of one route: its label, else the contract label
+    of its code, else "code N". Only a text of _SAFE_LABEL goes into a
+    Stata comment."""
+    for text in (route.get("label"), _contract_label(variable, route["assign"].get("value"))):
+        if isinstance(text, str) and _SAFE_LABEL.fullmatch(text.strip()):
+            return text.strip()
+    return f"code {_literal(route['assign'].get('value'))}"
+
+
+def _contract_label(variable: str, value: Any) -> str | None:
+    contract = json.loads((schema_catalog.ROOT / "contract schema"
+                           / f"contract_{variable}.json").read_text())
+    for item in (contract.get("x-gld") or {}).get("value_labels") or []:
+        if isinstance(item, Mapping) and not isinstance(value, bool) \
+                and item.get("value") == value:
+            return item.get("label")
+    return None
+
+
+def _category_route_lines(compiler: "_Compiler") -> list[str] | None:
+    """The readable route lines of a category variable, or None.
+
+    Added (2026-10-04, routes for every category variable). The mockup that
+    the owner approved ("ok that looks good") shows one gen line, one
+    replace line for each route and one replace line that clears the people
+    outside the universe. Each route line keeps "<variable> == ." (or "")
+    so the first true route wins, as in the executor. The comment of each
+    route names its label. None keeps the compiled form: an undecidable
+    part, a value outside the contract codes, a numeric code outside a byte,
+    a condition beyond the Stata limits and a word too long for one line,
+    as for lstatus."""
+    proposal = compiler.proposal
+    construction = proposal["construction"]
+    variable = compiler.variable
+    string = compiler.kind == "string"
+    empty = '""' if string else "."
+    codes = json.loads((schema_catalog.ROOT / "contract schema"
+                        / f"contract_{variable}.json").read_text())["$defs"]["value"].get("enum")
+    try:
+        readable = _Readable(compiler)
+        scope = readable.truth(proposal["scope"]["applies_if"], True)
+        lines = [f"confirm new variable {variable}",
+                 f"gen {'strL' if string else 'byte'} {variable} = {empty}"]
+        for number, route in enumerate(construction["routes"], start=1):
+            value = route["assign"].get("value")
+            if isinstance(value, bool) or not isinstance(codes, list) \
+                    or not any(value == code and not isinstance(code, bool)
+                               for code in codes):
+                raise _NotReadable("route value")
+            if string != isinstance(value, str):
+                raise _NotReadable("route value kind")
+            if not string and not (isinstance(value, int)
+                                   and _BYTE_LOW <= value <= _BYTE_HIGH):
+                raise _NotReadable("byte")
+            condition = readable.truth(route["when"], True)
+            test = _join([(f"{variable} == {empty}", "atom", ()), condition], "&")
+            _check_limits(test[0])
+            text = f"replace {variable} = {_literal(value)} if {test[0]}"
+            lines += [f"* Route {number}: {_category_label(route, variable)}",
+                      *_wrap(text)]
+        if scope[1] != "true":
+            outside = _negate(scope)
+            _check_limits(outside[0])
+            lines += _wrap(f"replace {variable} = {empty} if {outside[0]}")
         for entry in proposal["preserve_and_compare"]["preserved_names"]:
             lines.append(f"clonevar {_name(entry['name'])} = "
                          f"{_name(entry['source_id'])}")

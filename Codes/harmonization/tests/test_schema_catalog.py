@@ -355,9 +355,19 @@ class SchemaCatalogTests(unittest.TestCase):
                          education|{'lstatus','wage_no_compen','unitwage'})
         self.assertIs(catalog.QUESTIONNAIRE_VARIABLES,
                       catalog.STRUCTURED_ROUTE_VARIABLES)
+        # CHANGED (2026-10-04, routes for every category variable): the
+        # question input belongs to the structured route variables and to
+        # every category variable (QUESTION_INPUT_VARIABLES). Before, the
+        # loop below asserted it for STRUCTURED_ROUTE_VARIABLES only. Owner,
+        # 2026-10-04: "ok so that should be possible with any GLD
+        # variable.., to build with several questions", then "yes do that".
+        # The structured set and the questionnaire set above do not change.
+        self.assertEqual(catalog.QUESTION_INPUT_VARIABLES,
+                         catalog.STRUCTURED_ROUTE_VARIABLES
+                         | set(catalog.CATEGORY_VARIABLES))
         for variable in policies:
             schema=json.loads((catalog.ROOT/'output schema'/('output_'+variable+'.json')).read_text())
-            structured=variable in catalog.STRUCTURED_ROUTE_VARIABLES
+            structured=variable in catalog.QUESTION_INPUT_VARIABLES
             with self.subTest(variable=variable):
                 self.assertIn('questions',schema['properties'])
                 self.assertIn('bindings',schema['properties'])

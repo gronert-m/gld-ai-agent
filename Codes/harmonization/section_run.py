@@ -119,6 +119,7 @@ import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import resume_scan  # noqa: E402
+import route_chain  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
 
@@ -886,8 +887,36 @@ def _execute_and_persist(
     if approved is not None:
         approved.hold(attempt, variable, result.after[variable],
                       result.result_revision)
+    display = executor.last_execution.display
+    if variable in proposal_executor.MINIMUM_AGE_VARIABLES:
+        # CHANGED (2026-10-04, the minimum ages): the youngest approved age
+        # with an answer in the column that the proposal names. Owner,
+        # 2026-10-04: "it should still show unresolved, BUT somewhere it
+        # should show the minimum age with non-missing values". It is a
+        # display only: the result and its pins do not change, and a
+        # skipped age gives no "waits for age" card.
+        display = {**display, proposal_executor.DATA_MINIMUM:
+                   proposal_executor.data_minimum(
+                       proposal, inputs["before"],
+                       approved.column("age") if approved is not None else None)}
+    if variable in schema_catalog.ROUTE_VARIABLES:
+        # CHANGED (2026-10-04, routes build, addition C): the classification
+        # of the saved find ("one question" or "several questions"), read
+        # again on each run. A card conversation attempt that changed it
+        # names the person. Owner, 2026-10-04: "it should first classify if
+        # this is a multi-varianle of multi-qeuestion resopnse".
+        try:
+            saved = questionnaire_extract.load_saved_find(survey, payload,
+                                                          section=section)
+        except (section_session.SectionSessionError, OSError, ValueError,
+                AttributeError, TypeError, KeyError):
+            saved = None
+        record = route_chain.classification_record(saved, variable, proposal,
+                                                   attempt.name)
+        if record is not None:
+            display = {**display, proposal_review.CLASSIFICATION: record}
     return proposal_review.persist_checked_attempt(
-        attempt, checked, execution_display=executor.last_execution.display,
+        attempt, checked, execution_display=display,
         approved_inputs=dict(chosen.pins))
 
 
@@ -934,6 +963,13 @@ def _cannot_run(
                 return str(strategy), sources, constructions.not_a_date(str(source))
         return None
     if strategy in section_session.EXECUTABLE_STRATEGIES:
+        return None
+    # CHANGED (2026-10-04, routes for every category variable): the routes
+    # of a category variable run (section_session.route_variables). The
+    # routes of another variable, for example wage_no_compen, still get this
+    # card. Owner, 2026-10-04: "yes do that".
+    if strategy == section_session.ROUTE_STRATEGY and \
+            section_session.route_variables([str(proposal.get("variable"))]):
         return None
     return str(strategy), sources, None
 

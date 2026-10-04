@@ -210,7 +210,21 @@ class QuestionnaireWhenTests(unittest.TestCase):
                 catalog.validate_proposal(p)
 
     def test_other_structured_route_variables_keep_their_route_shape(self):
-        schema = transport.load_output_schema('school')
+        # CHANGED (2026-10-04, routes for every category variable): this test
+        # read school and asserted that it has no questionnaire_when, no
+        # substitutes and no questionnaire_condition. school is a category
+        # variable now, so it has the route shape of lstatus; only lstatus
+        # keeps code_alignment. Owner, 2026-10-04: "ok so that should be
+        # possible with any GLD variable.., to build with several
+        # questions", then "yes do that". The old assertions now hold for
+        # wage_no_compen, a structured route variable that is not a category
+        # variable.
+        category = transport.load_output_schema('school')
+        self.assertIn('questionnaire_when', category['$defs']['route']['properties'])
+        self.assertIn('questionnaire_condition', category['$defs'])
+        self.assertNotIn('code_alignment',
+                         category['properties']['preserve_and_compare']['properties'])
+        schema = transport.load_output_schema('wage_no_compen')
         route_schema = schema['$defs']['route']
         self.assertNotIn('questionnaire_when', route_schema['properties'])
         self.assertNotIn('substitutes', route_schema['properties'])

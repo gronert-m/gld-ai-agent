@@ -341,6 +341,12 @@ class ProposalDraftSession:
         # rule (B3 F4): a proposal with no question is not refused for
         # that. The binding rule of a cited question does not change.
         self.person_basis = False
+        # CHANGED (2026-10-04, routes build, additions C and D): the route
+        # rules of a fill slot (route_chain.route_problems), or None. The
+        # fill session sets it for a variable that may use routes. It runs
+        # after the schema, reference and dependency checks, as a repairable
+        # refusal.
+        self.route_rule: Callable[[Mapping[str, Any], bool], list] | None = None
 
     @property
     def revision(self) -> int:
@@ -460,6 +466,7 @@ def _submit_draft(
         expected_dependency_revisions=session._expected_dependency_revisions,
         semantic_check=session._semantic_check,
         person_basis=bool(getattr(session, "person_basis", False)),
+        route_rule=getattr(session, "route_rule", None),
     )
     session._validation = validation
     return session.accepted()
@@ -496,6 +503,7 @@ def _repair_draft(
         expected_dependency_revisions=session._expected_dependency_revisions,
         semantic_check=session._semantic_check,
         person_basis=bool(getattr(session, "person_basis", False)),
+        route_rule=getattr(session, "route_rule", None),
     )
     session._validation = validation
     return session.accepted()
@@ -860,6 +868,7 @@ def _validate_candidate(
     expected_dependency_revisions: Mapping[str, str] | None = None,
     semantic_check: Callable[[Mapping[str, Any]], list] | None = None,
     person_basis: bool = False,
+    route_rule: Callable[[Mapping[str, Any], bool], list] | None = None,
 ) -> dict[str, Any]:
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
     # error with its location, so that one repair can fix them all.
@@ -950,6 +959,23 @@ def _validate_candidate(
                 "for that step and name it in substitutes "
                 f"(QuestionnaireBindingError at proposal:{','.join(locations)})",
                 locations=locations,
+            )
+    # CHANGED (2026-10-04, routes build, additions C and D): the route rules
+    # of the fill (route_chain.route_problems). Routes for a variable that
+    # the find marked "one question" are refused with one line, and so is a
+    # data step above the answered-anyway limit. Owner, 2026-10-04: "it
+    # should first classify if this is a multi-varianle of multi-qeuestion
+    # resopnse". The message holds names, ids and counts, never a value.
+    if route_rule is not None:
+        import route_chain  # noqa: PLC0415
+
+        found = route_rule(proposal, person_basis)
+        if found:
+            pointers = list(dict.fromkeys(pointer for _text, pointer in found))
+            raise _CandidateValidationError(
+                route_chain.problem_message(found),
+                locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
+                error_count=len(found),
             )
     # CHANGED (2026-10-01, B4b item 14): the recode label rule. A recode that
     # maps an observed stored code with no value label and no checked code

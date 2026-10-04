@@ -923,12 +923,14 @@
     "allowed_strategies": [
       "verified_gld_variable_retained",
       "direct_copy",
-      "recode_or_standardize"
+      "recode_or_standardize",
+      "multi_question_construction"
     ],
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain a verified source GLD urban flag with correct current-residence meaning.",
       "direct_copy": "Copy a source 0-rural/1-urban classification when already aligned.",
-      "recode_or_standardize": "Map documented settlement categories to rural 0 or urban 1."
+      "recode_or_standardize": "Map documented settlement categories to rural 0 or urban 1.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize."
     },
     "requirements": [
       {
@@ -1144,12 +1146,14 @@
     "allowed_strategies": [
       "verified_gld_variable_retained",
       "direct_copy",
-      "recode_or_standardize"
+      "recode_or_standardize",
+      "multi_question_construction"
     ],
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain an existing verified 1-male/0-female GLD variable.",
       "direct_copy": "Copy source sex only when its codes and universe already match.",
-      "recode_or_standardize": "Map documented male to 1 and female to 0; exclude unknown or unrepresented source categories."
+      "recode_or_standardize": "Map documented male to 1 and female to 0; exclude unknown or unrepresented source categories.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize."
     },
     "requirements": [
       {
@@ -1295,19 +1299,29 @@
       "fixed_value_or_metadata"
     ],
     "strategy_notes": {
-      "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the attendance question, or of the attainment question when the survey has no attendance question.",
-      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question; with no attendance question, of the educational attainment question. Use 0 when the question applies to all ages."
+      "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the school attendance question.",
+      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question. Use 0 when the question applies to all ages."
     },
     "requirements": [
       {
         "id": "attendance_age",
-        "statement": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. With no attendance question, it is the minimum age at which the questionnaire asks the educational attainment question. Do not use the youngest observed respondent, the school-entry age or the labor-module age.",
+        "statement": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. Do not use the educational attainment question, the youngest observed respondent, the school-entry age or the labor-module age.",
         "source_heading": "User decision"
       },
       {
         "id": "survey_constant",
         "statement": "Use one nonnegative integer constant for the survey.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "look_once",
+        "statement": "Look for the minimum age once: use the find's shortlist and at most one search. When the questionnaire states no minimum age, send an unresolved proposal with the limitation \"the questionnaire states no minimum age\". Do not read further.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "data_minimum",
+        "statement": "List the column of the school attendance question first in sources, with the kind raw_answer, and bind the question to it. Code shows the youngest approved age with an answer in that column, and the counts of the three youngest ages, on the card. The data minimum is a cross-check, never the value.",
+        "source_heading": "User decision"
       }
     ],
     "family": "education_universe",
@@ -1533,6 +1547,16 @@
         "id": "valid_threshold_range",
         "statement": "Use a nonnegative whole-number threshold no higher than 20.",
         "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "look_once",
+        "statement": "Look for the minimum age once: use the find's shortlist and at most one search. When the questionnaire states no minimum age, send an unresolved proposal with the limitation \"the questionnaire states no minimum age\". Do not read further.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "data_minimum",
+        "statement": "List the column of the first question of the labour module first in sources, with the kind raw_answer, and bind the question to it. Code shows the youngest approved age with an answer in that column, and the counts of the three youngest ages, on the card. The data minimum is a cross-check, never the value.",
+        "source_heading": "User decision"
       }
     ],
     "family": "labor_age",
@@ -2568,6 +2592,7 @@
       "verified_gld_variable_retained",
       "direct_copy",
       "recode_or_standardize",
+      "multi_question_construction",
       "calculation_or_derivation",
       "classification_crosswalk"
     ],
@@ -2575,6 +2600,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD industrycat10 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
       "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
       "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
       "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
     },
@@ -2651,6 +2677,7 @@
       "verified_gld_variable_retained",
       "direct_copy",
       "recode_or_standardize",
+      "multi_question_construction",
       "calculation_or_derivation",
       "classification_crosswalk"
     ],
@@ -2658,6 +2685,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD occup only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
       "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
       "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
       "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
     },
@@ -2827,6 +2855,7 @@
       "verified_gld_variable_retained",
       "direct_copy",
       "recode_or_standardize",
+      "multi_question_construction",
       "fixed_value_or_metadata",
       "calculation_or_derivation"
     ],
@@ -2834,6 +2863,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD unitwage only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy a verified source time-unit code attached to the reported amount when it already matches canonical units.",
       "recode_or_standardize": "Map the amount-specific period to canonical daily/weekly/fortnightly/twice-monthly/monthly/quarterly/semiannual/annual/hourly/other codes.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
       "fixed_value_or_metadata": "Assign the fixed period explicitly stated in the wage-amount question, only for eligible records with a valid wage amount.",
       "calculation_or_derivation": "Derive the final unit from a documented conversion of the amount or aligned components, never from unrelated pay frequency."
     },

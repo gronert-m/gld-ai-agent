@@ -1056,4 +1056,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         # CHANGED (2026-10-02, document access): the document list of the
         # fill, so the conversation reaches the files of Doc/Technical.
         documents=inputs.documents,
+        # CHANGED (2026-10-04, routes build, addition D): the decision order
+        # of the chain, as in the fill.
+        chain_check=section_session.chain_check_of(inputs.survey, find,
+                                                   [variable]),
     )
