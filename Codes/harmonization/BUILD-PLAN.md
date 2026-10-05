@@ -118,6 +118,16 @@ indeed doesnt make sense!"
   the fill step."
 - A code that no document explains stays missing: "lets just mention to
   leave that missing".
+- subnatid1 follows the rule "code - name" (2026-10-05). A run gave
+  "Western" where the earlier runs gave "1 - Western", and the owner
+  approved the rule: "ok add it in the next things to do". When the source
+  column has codes with names, the value is "<code> - <name>". The agent
+  chooses the source column and the construction, and code writes the text
+  from the stored code and its label. The documented code width and its
+  leading zeros stay. The value is code-only only when the source has no
+  names, and name-only only when the source has no codes. A code column
+  with no names and a separate name column cannot be joined yet: the agent
+  copies the code column and names the name column in a limitation.
 - When a column clearly matches the variable but its codes cannot be read,
   the card flags it. Owner, 2026-09-30: "Lets say there is a clear variable
   label match but the labels are unknown, then we just flag that in the
@@ -364,6 +374,7 @@ CARD-RULES.md sections 3 and 4:
 | D2a. nlfreason, potential_lf, underemployment and hsize | Landed (5240c3b; route table b156cdb; rule check 8ab8b95; VAR pages 4344be4 and b5def2c; check fixes 8d45ab0 and b68654f) | items 1 and 2 of section D: the three labor variables in JOB with routes (when the find marks them "several questions", as the routes build says) and the owner's rules as User decision statements (potential_lf: searched but not available, or available but did not search; underemployment: the wish alone; nlfreason: the availability reason first), the check blank_part, the rule line on each card; hsize counted by code from the approved hhid (household_count, every person record counts) with the households by size on its card; the waiting list is empty; DEM and JOB rebuild once (owner, 2026-10-04: "1 2 6 7... I think pretty much they are all important") |
 | X2. The find variables | Landed (5537c27; check fixes 12ff307, 26f0de3 and 80cf181) | the find of each agent covers only the variables that go to the model: the six folder constants that fit, hhid and pid with a clear prep key, hsize and isic_version and isco_version leave it, because code builds them and no code reads their find entry; the brief, the output schema and the check name only the find variables, and the saved find lists them; a saved find of before still loads with no request; a variable that goes to the model and that the saved find does not cover gets an entry with no question, and no new find runs; an agent with no find variable makes no find request; the find check drops an entry for a variable of the agent that is not in the brief, with one dim line, and accepts the rest (owner, 2026-10-04: "Ok make sure that the find also does not happen for the 8 of the 14 SUR variables... that indeed doesnt make sense!") |
 | O. Labor status on the normal path (option B) | Built on build/option-b (hash pending) | lstatus joins the LS find and fill (owner: "move lstatus onto the normal LS fill with the coming routes"); the find from the extract with a document, the model find from the column index with no document; the minlaborage card with the data minimum and "no document states a minimum age"; the lstatus routes take the data chain; the saved extract of the old LAB payload replays for free; the lstatus session, its prompt, its page and lstatus_pilot.py are gone, and its shared helpers moved to run_common.py; the LS rules of the prompts are LS section passages |
+| S. subnatid1 as "<code> - <name>" | Built on build/option-b (hash pending) | the code - name rule as a User decision of the subnatid1 contract (owner, 2026-10-05: "ok add it in the next things to do"); code writes the target of each row of a subnatid1 recode from the stored code and its label, with the documented width; a recode that groups codes and a row that maps a code to another code stay; a copy of a code column with a value label for every observed code is refused with a repair; GEO rebuilds once (paid); later: an operation that joins a code column and a separate name column |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search; landed in D2a); calculations (hsize per household; landed in D2a); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card (the version pairs and the crosswalk step landed in D2b) |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey

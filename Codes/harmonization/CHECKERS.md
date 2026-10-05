@@ -184,6 +184,17 @@ proposal therefore has a label for every observed mapped code. Owner,
 2026-10-01: "How did it know that 1 is no education?". A column whose profile
 is withheld (for example free text) is not gated.
 
+CHANGED (2026-10-05, the subnatid1 rule "code - name"): the code - name rule
+runs at acceptance in the fill session, after every other check
+(`code_name.py`, `proposal_transport._apply_code_rule`). In a subnatid1
+recode of a code column with names, code writes the target of each row as
+"<code> - <name>" from the stored code and its label, and every check runs
+again on the written proposal. A copy of a column with a value label for
+every observed code gets a repair message. The saved proposal, the checker,
+the card and the Stata block see
+the written proposal only. Owner, 2026-10-05, on the rule "code - name":
+"ok add it in the next things to do".
+
 CHANGED (2026-10-01, B4b item 19): the review check `scope_printed`. The
 scope holds only the universe that the questionnaire prints (owner, decision
 5, approved "yes aprpove"). The check collects the assembled columns that

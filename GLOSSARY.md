@@ -1407,6 +1407,20 @@ source or leaves the code out, and the code stays missing. A column whose
 profile is withheld is not gated. Build B4b, item 14 (owner, 2026-10-01:
 "How did it know that 1 is no education?").
 
+**Code - name rule.** The rule of subnatid1 since 2026-10-05. When the
+source column has codes with names (value labels, or the code labels of a
+document), the value is "<code> - <name>", for example "1 - Western". The
+agent chooses the source column and the construction, and code writes the
+text (`code_name.py`). In a recode of such a column, code writes the target
+of each row from the stored code and its label, after every other check of
+the fill. A code with more leading zeros from the agent or the label sets
+the width of every code, and code never removes a zero. A recode that
+groups two or more codes in one row, a row that maps a code to another code
+and a code with no name do not change. A copy of a column with a value
+label for every observed code drops the names, so the fill refuses it with a
+repair that names the rule. Owner, 2026-10-05, on the rule "code - name":
+"ok add it in the next things to do".
+
 **Last-request notice.** The one line that the runtime adds for the model to
 the last allowed request of a fill (or, before 2026-10-05, of the lstatus
 session), when a

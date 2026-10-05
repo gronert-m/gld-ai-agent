@@ -207,6 +207,12 @@ count. Before the approval, the card says that it is not weighted yet.
 - A categorical recode (for example marital, urban, male): a table of
   each stored code and label and the GLD code it maps to; NUMBERS gives
   the count of each GLD code.
+- subnatid1 with the code - name rule (2026-10-05): the recode table shows
+  each stored code and label and the text that code wrote, for example
+  `1 "Western" -> "1 - Western"`. The card has no other line for the rule.
+  A copy of a column of names, or of a column of codes with no names, keeps
+  its one copy line. Owner, 2026-10-05, on the rule "code - name": "ok add
+  it in the next things to do".
 - A number: LOGIC gives the rule (a copy or a derivation); NUMBERS gives
   counts in bands where section 4 has them, and the summary statistics
   mean, median, min, max and SD. Min and max are one person's value each.
@@ -433,6 +439,9 @@ pattern sends that variable to the SUR fill batch instead.
   card from the LS fill, with the chain from the data of rule 3 when no
   document prints the chain. The card of a printed chain is the card of
   7a906b8, line for line.
+- Built on the branch build/option-b (the subnatid1 rule "code - name",
+  hash pending): the subnatid1 recode table with the text "<code> - <name>"
+  that code writes from the labels.
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 

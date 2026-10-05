@@ -982,8 +982,8 @@
       },
       {
         "id": "format",
-        "statement": "Prefer documented code plus name, but code-only or name-only is valid; preserve documented code width and leading zeros.",
-        "source_heading": "Construction notes"
+        "statement": "Owner, 2026-10-05, on the rule \"code - name\": \"ok add it in the next things to do\". A source column has codes with names when it has value labels, or the code labels of a document. Then the value is \"<code> - <name>\", for example \"1 - Western\". Recode that column with one row for each code. Code writes each target from the stored code and its label, so the code always stays. Keep the documented code width and leading zeros: code keeps a code with more leading zeros that the target or the label writes. When every code of the column has a value label, a copy drops the names, so the fill refuses it. The value is code-only only when the source has no names, and name-only only when the source has no codes. A code column with no names may sit next to a separate name column. No construction joins the two yet, so copy the code column as text, and name the name column in a limitation.",
+        "source_heading": "User decision"
       },
       {
         "id": "representativeness",

@@ -17,6 +17,52 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: subnatid1 is "<code> - <name>", and code writes the text (hash: pending)
+
+What changed: the subnatid1 contract has the owner's rule "code - name" as
+a User decision, in place of the old preference (the **code - name
+rule**). When the source column has codes with names (value labels, or the
+code labels of a document), the value is "<code> - <name>", for example
+"1 - Western". The agent still chooses the source column and the
+construction. Code writes the text:
+- In a recode of such a column, code writes the target of each row from
+  the stored code and its label, after every other check of the fill. A
+  target that was right is saved as sent.
+- A code with more leading zeros from the agent or the label shows the
+  documented width ("01"), and every code gets that width. Code never
+  removes a zero, so a text code "01" stays "01".
+- These do not change: a recode that groups two or more codes in one row, a
+  row that maps a code to another code, a code with no name, a copy of a
+  column of names, and a copy of a column of codes with no names.
+- A copy of a code column with a value label for every observed code drops
+  the names, so the fill refuses it with a repair that names the rule. A
+  column with a code that has no value label may stay a copy, because a
+  recode would leave that code missing.
+- The rule is in `code_name.py`. Only subnatid1 has it: it is the only
+  geography variable with a contract, because subnatid2 and the lower
+  levels are not in the catalog and subnatidsurvey is deferred.
+
+Not built: a code column with no names next to a separate column of names.
+No construction joins two columns row by row yet, so the contract tells the
+agent to copy the code column as text and to name the name column in a
+limitation.
+
+Why: a run gave "Western" where the earlier runs gave "1 - Western". Owner,
+2026-10-05, on the rule "code - name": "ok add it in the next things to
+do". When the model writes the text, it can drop the code. When code writes
+the text, it cannot.
+
+What you will see: the subnatid1 card shows each stored code and label and
+the text that code wrote, for example `1 "Western" -> "1 - Western"`. The
+Stata block writes the same text, and the household fill works as before.
+The subnatid1 contract changed, so the next run on a survey with saved GEO
+work asks the rebuild question for GEO only, once. A yes runs the GEO find
+and fill again (paid). On an invented survey (not your data), the opening
+of the GEO fill grows from 14,298 to 14,487 tokens (tiktoken o200k_base),
+because the statement is longer. The GEO find opening does not change.
+
+---
+
 ## 2026-10-05: labor status runs on the normal path of every agent (hash: pending)
 
 What changed: `lstatus` is now a variable of the normal fill of the

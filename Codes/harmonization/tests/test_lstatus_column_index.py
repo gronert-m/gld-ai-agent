@@ -56,7 +56,21 @@ import test_section_session as session_tests  # noqa: E402
 # two files gave only this path. The find opening did not change. Owner,
 # 2026-10-05: "we should dadd that fo rall variables taht allow
 # multi_question_construction".
-GOLDEN =HERE / "golden" / "openings-fill-find.txt"
+# CHANGED (2026-10-05, the subnatid1 rule "code - name"): the golden file
+# holds the new "format" statement of the subnatid1 contract in the GEO fill
+# opening. The statement is now a User decision: the value is
+# "<code> - <name>" when the source has a code and a name, and code writes
+# the text. A script replaced the one old statement object with the new one
+# in the old file and got the new file exactly, so no other byte changed.
+# Owner, 2026-10-05, on the rule "code - name": "ok add it in the next
+# things to do".
+# The two notes of 2026-10-05 above change different paths of the fill
+# opening: runtime/executable_strategies (the hotfix), and the
+# source_heading and statement of the subnatid1 format requirement. A
+# script applied the subnatid1 change to the golden file of the hotfix
+# and checked that the result differs from the file before both changes
+# in exactly these three paths.
+GOLDEN = HERE / "golden" / "openings-fill-find.txt"
 PROMPTS = HERE.parent / "prompts"
 # The keys of a full column entry that the index never holds.
 FULL_KEYS = ("min", "max", "mean", "classification_reason")

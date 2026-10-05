@@ -108,6 +108,7 @@ for _folder in (HERE, READINESS):
         sys.path.insert(0, str(_folder))
 
 import benchmark_tools  # noqa: E402
+import code_name  # noqa: E402
 import data_checks  # noqa: E402
 import document_text  # noqa: E402
 import file_retry  # noqa: E402
@@ -3203,6 +3204,12 @@ class VariableAgentSession:
             # CHANGED (2026-10-01, B4b item 14): the recode label rule.
             semantic_check=self._label_problems,
         )
+        # CHANGED (2026-10-05, the subnatid1 rule "code - name"): code writes
+        # the "<code> - <name>" targets of a subnatid1 recode, and refuses a
+        # copy of a code column with names. Owner, 2026-10-05: "ok add it in
+        # the next things to do".
+        if variable in code_name.VARIABLES:
+            self.draft.code_rule = self._code_name_rule
 
         repair_schema = getattr(proposal_transport, "repair_tool_schema", None)
         if repair_schema is None:
@@ -3318,6 +3325,17 @@ class VariableAgentSession:
         return source_labels.problems(
             proposal, {column: self.profiles.observed_labels(column)},
             self._label_texts)
+
+    def _code_name_rule(self, proposal: Mapping[str, Any]) -> tuple[Any, Any]:
+        """The rule "code - name" of subnatid1 (code_name.apply), with the
+        observed labels of the source column. Added (2026-10-05)."""
+        construction = proposal.get("construction")
+        column = construction.get("source_id") \
+            if isinstance(construction, Mapping) else None
+        observed = (self.profiles.observed_labels(column)
+                    if isinstance(column, str) and column in self.profiles.names
+                    else None)
+        return code_name.apply(proposal, observed)
 
     def _label_texts(self, document_id: str, page: int) -> list[str]:
         """The page text of one cited page and the find or extract texts of

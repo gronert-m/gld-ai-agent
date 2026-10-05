@@ -347,6 +347,12 @@ class ProposalDraftSession:
         # after the schema, reference and dependency checks, as a repairable
         # refusal.
         self.route_rule: Callable[[Mapping[str, Any], bool], list] | None = None
+        # CHANGED (2026-10-05, the subnatid1 rule "code - name"): the code
+        # rule of a slot (code_name.apply), or None. The fill sets it for
+        # subnatid1. It runs after every other check: it gives the proposal
+        # with the targets that code writes, or a repairable refusal. Owner,
+        # 2026-10-05: "ok add it in the next things to do".
+        self.code_rule: Callable[[Mapping[str, Any]], tuple[Any, Any]] | None = None
 
     @property
     def revision(self) -> int:
@@ -468,6 +474,7 @@ def _submit_draft(
         person_basis=bool(getattr(session, "person_basis", False)),
         route_rule=getattr(session, "route_rule", None),
     )
+    validation = _apply_code_rule(session, validation)
     session._validation = validation
     return session.accepted()
 
@@ -505,8 +512,39 @@ def _repair_draft(
         person_basis=bool(getattr(session, "person_basis", False)),
         route_rule=getattr(session, "route_rule", None),
     )
+    validation = _apply_code_rule(session, validation)
     session._validation = validation
     return session.accepted()
+
+
+def _apply_code_rule(session: ProposalDraftSession,
+                     validation: dict[str, Any]) -> dict[str, Any]:
+    """Run the code rule of the session on its valid draft.
+
+    Added (2026-10-05, the subnatid1 rule "code - name"). Owner, 2026-10-05:
+    "ok add it in the next things to do". A refusal is repairable, and the
+    draft stays as the agent sent it. A proposal with the targets that code
+    writes becomes the draft, and every check runs on it again."""
+    rule = getattr(session, "code_rule", None)
+    if rule is None:
+        return validation
+    written, refusal = rule(session._draft)
+    if refusal is not None:
+        message, locations = refusal
+        raise _CandidateValidationError(message, locations=tuple(locations))
+    if written is None:
+        return validation
+    session._set_draft(written)
+    return _validate_candidate(
+        session._draft,
+        available_columns=session._available_columns,
+        proposal_schema=session._proposal_schema,
+        require_questionnaire_evidence=session._require_questionnaire_evidence,
+        expected_dependency_revisions=session._expected_dependency_revisions,
+        semantic_check=session._semantic_check,
+        person_basis=bool(getattr(session, "person_basis", False)),
+        route_rule=getattr(session, "route_rule", None),
+    )
 
 
 def _fill_task_identity(proposal: dict[str, Any],
