@@ -1981,8 +1981,10 @@ lstatus keeps its own executor and card.
 with the pointer `payloads/current.json`. The run no longer builds or loads
 it. Its old files stay, and `--fresh` still moves them. An lstatus decision
 under it is a decided card that the LS rebuild does not reuse, so the
-rebuild question counts it. With such a decision and no LS payload, the LS
-payload counts as stale, so the question comes too.
+rebuild question counts it. With no LS payload, any lstatus attempt under
+it (a decision, a proposal that waits for a decision, or a failed attempt)
+makes the LS payload count as stale, so the question comes too. Only a
+decision counts as a decided card.
 
 **Copied extract.** The saved lstatus questionnaire extract of the **LAB
 payload**, copied for free to the revision of the LS payload. Code copies it

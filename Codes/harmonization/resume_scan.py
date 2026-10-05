@@ -29,6 +29,12 @@ LAB payload of before holds counts as a decided card that the rebuild of LS
 does not reuse (_legacy_lstatus). The saved find of LS is its find file or
 the questionnaire extract of the LS payload.
 
+CHANGED (2026-10-05, check round 1): with no LS payload, any lstatus
+attempt under the LAB payload of before makes LS stale (_legacy_attempt),
+so the rebuild question comes before the LS fill replaces it. The brief:
+"A saved lstatus approval, attempt, extract or find from before this build
+must replay, or get the rebuild question".
+
 CHANGED (2026-10-03, retry question): ``failed_finds`` names each agent
 whose current find_failed cards wait for a decision and whose find has no
 saved file for the current payload revision (for LS: no saved find and no
@@ -475,15 +481,40 @@ def retry_lead(failed: Sequence[FailedFind]) -> str:
 LEGACY_VARIABLE = "lstatus"
 
 
+def _legacy_revision(survey: Path, agent: schema_catalog.Agent) -> str | None:
+    """The revision of the LAB payload of before for the agent of lstatus
+    (LS), or None (Added 2026-10-05, check round 1)."""
+    if not agent.extract_find or LEGACY_VARIABLE not in agent.variables:
+        return None
+    return _pointer_revision(survey, payload_builder.POINTER_SECTION)
+
+
 def _legacy_lstatus(survey: Path, agent: schema_catalog.Agent) -> bool:
     """True when lstatus holds a decision under the LAB payload of before
     (Added 2026-10-05, option B). Before option B, lstatus had its own LAB
     payload (payloads/current.json). The LS rebuild does not reuse that
     decision, so the rebuild question counts it."""
-    if not agent.extract_find or LEGACY_VARIABLE not in agent.variables:
-        return False
-    revision = _pointer_revision(survey, payload_builder.POINTER_SECTION)
+    revision = _legacy_revision(survey, agent)
     return bool(revision and decided(survey, LEGACY_VARIABLE, revision))
+
+
+def _legacy_attempt(survey: Path, agent: schema_catalog.Agent) -> bool:
+    """True when lstatus has a current attempt under the LAB payload of
+    before: an attempt with a decision, a proposal that waits for a
+    decision, or a failed attempt (Added 2026-10-05, check round 1).
+
+    The LS fill does not reuse that attempt. It buys a new lstatus
+    proposal, so the rebuild question must come first. Before this fix, only
+    a decided attempt counted, and a proposal that waited for a decision was
+    replaced with no question. The checks are those of ``_current_attempt``.
+    A read error counts as no attempt, as in ``decided``."""
+    revision = _legacy_revision(survey, agent)
+    if not revision:
+        return False
+    try:
+        return _current_attempt(survey, LEGACY_VARIABLE, revision) is not None
+    except Exception:  # noqa: BLE001 - a read error means no attempt
+        return False
 
 
 def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
@@ -498,7 +529,12 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
     # stale, so the rebuild question says that the decision is not reused.
     # A yes builds the LS payload. The revision stays None: the decision
     # counts once, below.
-    if own.state == "none" and _legacy_lstatus(survey, agent):
+    # CHANGED (2026-10-05, check round 1): any lstatus attempt under the LAB
+    # payload makes LS stale (_legacy_attempt): a decision, a proposal that
+    # waits for a decision, or a failed attempt. Only a decision counts as a
+    # decided card. Before, a proposal with no decision gave no question, and
+    # the LS fill replaced it with a new paid proposal.
+    if own.state == "none" and _legacy_attempt(survey, agent):
         own = PayloadState(agent.code, "stale", "code", VARIABLES_CHANGED)
     states = [own]
     held: list[str] = []

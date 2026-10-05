@@ -19,7 +19,9 @@ The tests:
   lstatus routes come from the data chain with counted steps.
 - Saved work of 7a906b8. The rebuild question names LS and counts the
   lstatus approval of the LAB payload, no answer keeps every file, and a
-  yes replays the saved extract (no read) and fills the three cards.
+  yes replays the saved extract (no read) and fills the three cards. A
+  proposal with no decision or a failed attempt of the LAB payload gets the
+  question too (check round 1).
 - Stata. Python and Stata give the same lstatus rows for both proposals.
 
 Every column, code, label and value is invented (ls_fixtures.py). A
@@ -343,10 +345,92 @@ class LabOnlyTests(lf.ParityCase):
         self.assertEqual([], run_start.rebuild_lines(
             resume_scan.scan(self.survey, codes=("LS",))))
 
-    def test_a_survey_with_no_saved_ls_work_gets_no_question(self):
-        # The other direction: with no lstatus decision under the LAB
-        # payload, an LS with no payload is a first run, with no question.
+    STALE_LINE = ("LS: a code update changed its GLD contracts or variables "
+                  "(the variable list of the agent changed)")
+
+    def test_a_proposal_with_no_decision_gets_the_question(self):
+        # Added (2026-10-05, check round 1). A saved lstatus proposal that
+        # waits for a decision is saved work too. The brief: "A saved
+        # lstatus approval, attempt, extract or find from before this build
+        # must replay, or get the rebuild question". It is not a decided
+        # card, so the line has no count.
         (self.old["lstatus"] / review.APPROVAL_RECORD).unlink()
+        scan = resume_scan.scan(self.survey, codes=("LS",))
+        agent = scan.agent("LS")
+        self.assertEqual("stale", agent.payloads[0].state)
+        self.assertEqual(0, agent.stale_decided)
+        self.assertEqual([self.STALE_LINE], run_start.rebuild_lines(scan))
+        # No yes: the run stops before any request and keeps every file.
+        before = lf.files_of(self.work)
+        lines: list[str] = []
+        screen = section_run.plan_page.Screen(say=lines.append,
+                                              ask=lambda _prompt: None)
+        self.assertFalse(run_start.confirm_rebuild(scan, screen))
+        self.assertIn(run_start.STOPPED_KEPT, "\n".join(lines))
+        self.assertEqual(before, lf.files_of(self.work))
+        # A yes builds the LS payload. The saved extract replays (no read),
+        # one fill gives the three cards, and the old attempt stays.
+        script = lf.parity_script()
+        ask, lines, held = self.answers("a", "a", "a")
+        code = section_run.run(
+            self.survey, section="LS", say=lines.append, ask=ask,
+            runner_factory=script.factory,
+            start=run_start.StartCheck(rebuild=frozenset({"LS"}), scan=scan))
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        self.assertEqual(["section_fill_task"], script.kinds())
+        self.assertTrue((self.old["lstatus"] / "proposal.json").is_file())
+        self.assertEqual([], run_start.rebuild_lines(
+            resume_scan.scan(self.survey, codes=("LS",))))
+
+    def test_a_failed_attempt_gets_the_question(self):
+        # Added (2026-10-05, check round 1). A failed lstatus attempt of the
+        # LAB payload (a task record and a failure record, no proposal) is
+        # saved work too, so the question comes, with no decided card.
+        attempt = self.old["lstatus"]
+        for path in attempt.iterdir():
+            if path.name != "task.json":
+                path.unlink()
+        (attempt / "failure.json").write_text(json.dumps({
+            "schema_version": "1.0", "status": "failed", "variable": "lstatus",
+            "attempt_id": attempt.name, "proposal_saved": False,
+            "reason": "The invented agent sent no valid proposal."}),
+            encoding="utf-8")
+        scan = resume_scan.scan(self.survey, codes=("LS",))
+        self.assertEqual("stale", scan.agent("LS").payloads[0].state)
+        self.assertEqual(0, scan.agent("LS").stale_decided)
+        self.assertEqual([self.STALE_LINE], run_start.rebuild_lines(scan))
+
+    def test_a_survey_with_no_saved_ls_work_gets_no_question(self):
+        # The other direction: with no lstatus attempt under the LAB
+        # payload, an LS with no payload is a first run, with no question.
+        # CHANGED (2026-10-05, check round 1): the test removes the lstatus
+        # pointer. It removed the approval only, but a proposal that waits
+        # for a decision now gets the question (the test above). The brief:
+        # "A saved lstatus approval, attempt, extract or find from before
+        # this build must replay, or get the rebuild question". The saved
+        # extract of the LAB payload stays: it replays for free, so it needs
+        # no question.
+        (self.work / "variables" / "lstatus" / "current.json").unlink()
+        scan = resume_scan.scan(self.survey, codes=("LS",))
+        self.assertEqual("none", scan.agent("LS").payloads[0].state)
+        self.assertEqual([], run_start.rebuild_lines(scan))
+        script = lf.parity_script()
+        ask, lines, held = self.answers("a", "a", "a")
+        code = section_run.run(
+            self.survey, section="LS", say=lines.append, ask=ask,
+            runner_factory=script.factory,
+            start=run_start.StartCheck(rebuild=frozenset(), scan=scan))
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        self.assertEqual(["section_fill_task"], script.kinds())
+
+    def test_a_pointer_of_another_revision_gets_no_question(self):
+        # Added (2026-10-05, check round 1). The other direction of the
+        # attempt check: a pointer that names another revision is not an
+        # attempt of the LAB payload, so it gives no question.
+        pointer = self.work / "variables" / "lstatus" / "current.json"
+        data = json.loads(pointer.read_text(encoding="utf-8"))
+        data["payload_revision"] = "0" * 64
+        pointer.write_text(json.dumps(data), encoding="utf-8")
         scan = resume_scan.scan(self.survey, codes=("LS",))
         self.assertEqual("none", scan.agent("LS").payloads[0].state)
         self.assertEqual([], run_start.rebuild_lines(scan))

@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: a saved lstatus proposal with no decision gets the rebuild question (hash: pending)
+
+What changed: the start check now counts every lstatus attempt of the
+**LAB payload**, and not only a decided one. This applies to a survey whose
+only saved LS work comes from the labor-status command of before. A
+proposal that waits for a decision, or a failed attempt, now makes the LS
+payload count as stale, so the rebuild question comes.
+
+Why: the check of this build found a gap. A saved lstatus proposal with no
+decision got no question. The LS fill then bought a new lstatus proposal,
+and the old proposal was not shown again. The rule of the build is: "A
+saved lstatus approval, attempt, extract or find from before this build
+must replay, or get the rebuild question".
+
+What you will see: on such a survey, the next LS run asks the rebuild
+question for LS. The line names the cause and no decided card, because the
+saved proposal has no decision. No answer stops the run and keeps every
+file. A yes copies the saved extract for free and runs one LS fill, as
+before. A survey with no lstatus attempt of the LAB payload gets no
+question.
+
+---
+
 ## 2026-10-05: subnatid1 is "<code> - <name>", and code writes the text (hash: pending)
 
 What changed: the subnatid1 contract has the owner's rule "code - name" as
