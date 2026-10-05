@@ -1628,7 +1628,15 @@ def run_agent(
         find does not cover: prep or the folder names changed after the
         find was saved, with the same payload revision, or a later build
         sends a variable to the model. No new find runs. The fill and the conversation still read every column and
-        page that they need with their tools."""
+        page that they need with their tools.
+
+        CHANGED (2026-10-04, find check round 1): a card with no model
+        attempt behind it gives the source columns of its own proposal. The
+        failure card of a code attempt (for example a hhid whose execution
+        failed) and the cannot_run card of a code attempt are such cards.
+        Before, model_attempt_of gave None for them, so the entry had no
+        column. A card from code with no source (keys_unclear) still gives
+        none."""
         shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
         shortlist = shortlist if isinstance(shortlist, Mapping) else {}
         missing = [name for name in names
@@ -1641,8 +1649,7 @@ def run_agent(
         result["shortlist"] = dict(shortlist)
         for name in missing:
             attempt = state_of(name)[0]
-            proposal = proposal_of(model_attempt_of(attempt)) \
-                if attempt is not None else None
+            proposal = proposal_of(model_attempt_of(attempt) or attempt)
             result["shortlist"][name] = card_conversation.card_find(
                 name, proposal, shared)["shortlist"][name]
             screen.dim(NOT_IN_FIND.format(agent=section, variable=name))

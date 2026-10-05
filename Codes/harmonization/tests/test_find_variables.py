@@ -29,6 +29,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import code_built  # noqa: E402
+import proposal_executor  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -186,10 +187,104 @@ class TheSurFindTests(FindCase):
         self.assertEqual(1, len(fills))
         fill = fills[0]["opening"]
         self.assertEqual(NOTE, fill["human_review_feedback"])
+        # The keys_unclear card has no source, so the entry has no column
+        # (find check, round 1: covering reads the proposal of the card).
         self.assertEqual({"hhid": {"columns": [], "question_ids": []}},
                          fill["evidence"]["shortlist"])
         # The saved find does not change.
         self.assertEqual(record, self.saved_record("SUR"))
+
+    def code_columns(self, name):
+        """The source columns of the one code attempt of ``name``."""
+        attempts = [path for path in sorted(
+            (self.work / "variables" / name / "attempts").iterdir())
+            if json.loads((path / "task.json").read_text()).get("origin")
+            == code_built.CODE_BUILT]
+        self.assertEqual(1, len(attempts))
+        proposal = json.loads((attempts[0] / "proposal.json").read_text())
+        return [item["id"] for item in proposal["sources"]]
+
+    def test_s_on_a_failed_code_attempt_fills_from_its_source_columns(self):
+        # Find check, round 1. The key is clear, so hhid is not in the find.
+        # The execution of the hhid code attempt fails once (an invented
+        # failure), and [s] with a note on its failure card sends hhid to a
+        # fill. The fill entry holds the source columns of the code
+        # proposal. Before, model_attempt_of gave None for the code attempt,
+        # so the entry had no column.
+        self.clear_keys()
+        real = section_run._runtime_inputs
+        failed: list[str] = []
+
+        def execute(survey, payload, proposal, shared, task, **options):
+            if options.get("variable") == "hhid" and not failed:
+                failed.append("hhid")
+                raise proposal_executor.ProposalExecutionError(
+                    "invented execution failure of the test")
+            return real(survey, payload, proposal, shared, task, **options)
+
+        with mock.patch.object(section_run, "_runtime_inputs", execute):
+            code, lines, script, tools = self.run_agent(
+                "SUR", answers={"hhid >": ["s"],
+                                "What should the agent change?": [NOTE]})
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["hhid"], failed)
+        # The other direction: the find still does not cover hhid, and no
+        # second find runs.
+        self.assert_covers(script, tools, "SUR", SUR_MODEL)
+        self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
+                      lines)
+        fills = self.fills(script)
+        self.assertEqual([["hhid"]], [[task["variable"] for task in
+                                       item["opening"]["tasks"]["variables"]]
+                                      for item in fills])
+        opening = fills[0]["opening"]
+        self.assertIn(NOTE, opening["human_review_feedback"])
+        columns = self.code_columns("hhid")
+        self.assertEqual(["hhid"], columns)
+        self.assertEqual({"hhid": {"columns": columns, "question_ids": []}},
+                         opening["evidence"]["shortlist"])
+
+    def test_s_on_a_code_attempt_that_cannot_run_talks_with_its_columns(self):
+        # Find check, round 1. The gate refuses the hhid code attempt (an
+        # invented refusal), so hhid gets a cannot_run card, and [s] opens
+        # a conversation. The conversation entry holds the source columns
+        # of the code proposal, which the card keeps. Before, the entry had
+        # no column.
+        self.clear_keys()
+        real = section_run._cannot_run
+        refused: set[str] = set()
+
+        def cannot_run(attempt, **options):
+            task = json.loads((attempt / "task.json").read_text())
+            if attempt.parent.parent.name == "hhid" \
+                    and task.get("origin") == code_built.CODE_BUILT:
+                refused.add(attempt.name)
+                proposal = json.loads((attempt / "proposal.json").read_text())
+                return ("invented_strategy", list(proposal["sources"]),
+                        "an invented reason")
+            return real(attempt, **options)
+
+        script = rf.RunScript()
+        script.talk_with = lambda opening, first: []
+        with mock.patch.object(section_run, "_cannot_run", cannot_run):
+            code, lines, script, tools = self.run_agent(
+                "SUR", script=script,
+                answers={"hhid >": ["s"], "Ask the agent": [NOTE, ""]})
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(1, len(refused))
+        # The other direction: the find still does not cover hhid, and no
+        # fill and no second find runs.
+        self.assert_covers(script, tools, "SUR", SUR_MODEL)
+        self.assertEqual(["section_find_task", "card_conversation_task"],
+                         script.kinds())
+        self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
+                      lines)
+        talk = script.sessions[1]["opening"]
+        self.assertEqual(NOTE, talk["person_message"])
+        columns = self.code_columns("hhid")
+        self.assertEqual(["hhid"], columns)
+        self.assertEqual({"hhid": {"columns": columns, "question_ids": []}},
+                         talk["evidence"]["shortlist"])
 
 
 class AConstantThatDoesNotFitTests(FindCase):

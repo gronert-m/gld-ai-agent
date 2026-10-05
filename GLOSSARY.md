@@ -1952,7 +1952,11 @@ covers every assigned variable, and it still loads with no request. When a
 variable goes to the model that the held or saved find does not cover (prep
 or the folder names changed after the find was saved, with the same
 payload), no new find runs: the fill or the conversation gets an entry for
-it with no question, and one dim line says so. An agent with no find
+it with no question, and one dim line says so. The entry holds the source
+columns of the model proposal behind its card. A card with no model
+proposal behind it gives the source columns of its own proposal, so a
+**code-built result** that fails or that the gate refuses gives the
+columns of its code proposal. An agent with no find
 variable makes no find request. Owner, 2026-10-04: "Ok make sure that the
 find also does not happen for the 8 of the 14 SUR variables... that indeed
 doesnt make sense!"
