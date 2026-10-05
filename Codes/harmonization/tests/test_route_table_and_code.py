@@ -23,12 +23,16 @@ from jsonschema import ValidationError
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+# Added (2026-10-05, option B): section_session needs the readiness folder.
+if str(HERE.parents[1] / "readiness") not in sys.path:
+    sys.path.insert(0, str(HERE.parents[1] / "readiness"))
 
 import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import proposal_transport as transport  # noqa: E402
 import schema_catalog as catalog  # noqa: E402
+import section_session  # noqa: E402
 import template_adapter as adapter  # noqa: E402
 import test_proposal_review as review_tests  # noqa: E402
 from test_data_logic import checked, eq, routes_proposal  # noqa: E402
@@ -100,9 +104,18 @@ class RouteLabelTests(unittest.TestCase):
         self.assertNotIn('label', wage['properties'])
 
     def test_the_prompt_asks_for_the_route_label(self):
-        text = ' '.join((PROMPTS / 'lstatus-specialist.md').read_text(encoding='utf-8').split())
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with
+        # the lstatus session. lstatus is in the LS fill, and the LS passage
+        # of the fill prompt asks for the label. The text was the lstatus
+        # specialist prompt. The fill of another section does not get the
+        # 40-character rule. The owner asked to "move lstatus onto the normal
+        # LS fill with the coming routes".
+        fill = (PROMPTS / 'section-fill.md').read_text(encoding='utf-8')
+        text = ' '.join(section_session.prompt_for_section(fill, 'LS').split())
         self.assertIn('Give each route a short `label`', text)
         self.assertIn('at most 40 characters on one line', text)
+        geo = ' '.join(section_session.prompt_for_section(fill, 'GEO').split())
+        self.assertNotIn('40 characters', geo)
         other = ' '.join((PROMPTS / 'variable-specialist.md').read_text(encoding='utf-8').split())
         self.assertNotIn('`label`', other)
         self.assertNotIn('40 characters', other)

@@ -31,7 +31,7 @@ import document_access  # noqa: E402
 import document_text  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 import label_fill_sources  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_page  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
@@ -396,7 +396,7 @@ class ListTests(DocCase):
         pdf_id = technical_id(self.documents(build), "codebook.pdf")
         proposal = {"evidence": [{"kind": "questionnaire", "reference": pdf_id,
                                   "page": 2, "quote": "invented module 2"}]}
-        texts = lstatus_pilot._questionnaire_text(self.root, shared, proposal)
+        texts = run_common._questionnaire_text(self.root, shared, proposal)
         page = texts[(pdf_id, 2)]
         self.assertIn(checker_layer._normal("invented module 2"),
                       checker_layer._normal(page))
@@ -1015,7 +1015,13 @@ class RehydrateTests(DocCase):
 
         file_tests.add_files(self)
         runners: list = []
-        built = section_session.LstatusSession(
+        # CHANGED (2026-10-05, option B): the variable session is the
+        # generic VariableAgentSession with the row-unit gate of lstatus. The
+        # class LstatusSession is gone with the pilot loop; the reads and
+        # their rehydrate are the code of VariableAgentSession, so the test
+        # checks the same code.
+        built = section_session.VariableAgentSession(
+            allowed_row_units=section_session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared, task_payload=self.task,
             questionnaire_paths=section_session.resolve_questionnaire_paths(
                 self.root, self.shared),
@@ -1040,49 +1046,16 @@ class RehydrateTests(DocCase):
         self.assertIn("text", part_again)
 
 
-class ReadFailedLineTests(DocCase):
-    def run_failed_read(self, documents):
-        attempt = self.root / "attempt"
-        lines = []
-
-        def session(_survey, _payload, **_options):
-            return mock.Mock(proposal_path=attempt / "proposal.json")
-
-        def read(*_args, **_kwargs):
-            raise section_session.SectionSessionError("no")
-
-        with mock.patch.object(section_session, "run_lstatus_pilot", session), \
-                mock.patch.object(lstatus_pilot, "_current_attempt",
-                                  side_effect=[None, attempt]), \
-                mock.patch.object(lstatus_pilot, "_payload_records",
-                                  return_value=(self.shared, {})), \
-                mock.patch.object(document_access, "document_set",
-                                  return_value=documents):
-            lstatus_pilot.run(
-                self.root, say=lines.append, build_payload=lambda _survey: object(),
-                run_session=session, read_questionnaire=read,
-                execute_and_persist=lambda *_args: None,
-                review_attempt=lambda _a, *, screen: mock.Mock(
-                    action="approve", path=attempt / "approval.json"))
-        return "\n".join(lines)
-
-    def test_the_read_failure_line_names_the_listed_pdfs(self):
-        # (W) Section 5.3: with a listed PDF.
-        listed = document_access.DocumentSet(
-            manifest={"documents": [{"id": "labor-form", "pages": 2}]},
-            facts=(), attached=frozenset(),
-            questionnaire_ids=frozenset({"labor-form"}))
-        text = self.run_failed_read(listed)
-        self.assertIn(lstatus_pilot.READ_FAILED_LISTED_MESSAGE, text)
-        self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
-        # (C) With the set attached, the line of before.
-        attached = document_access.DocumentSet(
-            manifest={"documents": [{"id": "labor-form", "pages": 2}]},
-            facts=(), attached=frozenset({"labor-form"}),
-            questionnaire_ids=frozenset({"labor-form"}))
-        text = self.run_failed_read(attached)
-        self.assertIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
-        self.assertNotIn(lstatus_pilot.READ_FAILED_LISTED_MESSAGE, text)
+# CHANGED (2026-10-05, option B): the class ReadFailedLineTests is gone. It
+# checked the two flag lines of the lstatus session after a failed read
+# (lstatus_pilot.READ_FAILED_MESSAGE and READ_FAILED_LISTED_MESSAGE): the
+# session then got the questionnaires in full or listed. The lstatus session
+# is gone with lstatus_pilot.py. A failed read of LS now gives the
+# find_failed cards with the reason of the read, as every failed find does
+# (test_survey_run.LaborStatusAgentTests, a failed read gives find_failed
+# cards and no fill). The lstatus review (2026-10-04), option B: "It removes
+# the own loop, the own live line, the own read and the automatic revision
+# of lstatus."
 
 
 # ---------------------------------------------------------------------------
@@ -1122,7 +1095,11 @@ class NoPdfTests(DocCase):
         self.assertIn("read_questionnaire_pages", runners[0].system)
 
     def test_the_lstatus_prompt_names_the_pdf_tools_only_when_offered(self):
-        prompt = section_session.PROMPT.read_text(encoding="utf-8")
+        # CHANGED (2026-10-05, option B): the prompt of lstatus is the fill
+        # prompt (section-fill.md), because the LS fill fills lstatus. It
+        # was lstatus-specialist.md, which is gone with the lstatus session.
+        # The assertions do not change.
+        prompt = section_session.FILL_PROMPT.read_text(encoding="utf-8")
         offered = section_session.prompt_for_tools(
             prompt, [{"name": PAGES_TOOL}, {"name": SEARCH_TOOL}])
         bare = section_session.prompt_for_tools(prompt, [])
@@ -1176,10 +1153,12 @@ class NoPdfTests(DocCase):
 
     def test_the_technical_sentences_show_for_every_tool_set(self):
         prompts = HERE.parent / "prompts"
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with
+        # the lstatus session, so its case is gone. The LS fill reads
+        # section-fill.md, which is the first case.
         cases = (("section-fill.md", self.TECHNICAL_ID),
                  ("section-find.md", self.TECHNICAL_READ),
-                 ("lstatus-questionnaire-reader.md", self.TECHNICAL_READ),
-                 ("lstatus-specialist.md", None))
+                 ("lstatus-questionnaire-reader.md", self.TECHNICAL_READ))
         sets = ([FILE_TOOL], [PAGES_TOOL, SEARCH_TOOL, FILE_TOOL],
                 [PAGES_TOOL, SEARCH_TOOL], [])
         for name, sentence in cases:

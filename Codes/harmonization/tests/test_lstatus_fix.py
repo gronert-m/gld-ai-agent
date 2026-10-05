@@ -28,6 +28,19 @@ The fixture is the invented survey of run_fixtures (run_fixtures.py) and
 the invented rows of the card tests. Every name, code, count and value in
 here is invented. One scripted runner answers every session, so no model
 call and no network call happen. Each rule is tested in both directions.
+
+CHANGED (2026-10-05, option B): lstatus is a variable of the LS fill, with
+the LS payload (section LS). The lstatus session, its automatic revision,
+its LAB payload and lstatus_pilot.py are gone. The rules of A1, A2 and A3
+stay, and the tests check them on the new path: [s] on every lstatus card
+opens the card conversation, [s] on the card that waits says why, no read
+runs after a card, the files of Doc/Technical count for the read, and the
+card rules do not change. The tests of the pilot loop itself (its outcome
+helpers, its revision context, its own read and its session lines) are gone,
+and each changed test has its own CHANGED note. The lstatus review
+(2026-10-04), option B: "It removes the own loop, the own live line, the own
+read and the automatic revision of lstatus." The owner, 2026-10-05: "yes, we
+have to make that fix, add that... but please push the whole thing".
 """
 from __future__ import annotations
 
@@ -50,9 +63,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import card_conversation  # noqa: E402
 import checker_layer  # noqa: E402
-import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
-import plan_page  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import proposal_runtime as runtime  # noqa: E402
@@ -85,6 +96,9 @@ def tearDownModule() -> None:
     socket.socket.connect = _HELD_CONNECT
 
 
+# CHANGED (2026-10-05, option B): the texts of the lstatus loop of before,
+# which is gone. The tests check that they never show.
+OLD_REVISION = "so the agent revises it once (billable)."
 QUESTION = "Why does route 1 give employed?"
 ANSWER = "Route 1 uses the invented question Q1 and the column q_work."
 CHANGE = "Use Q1 for the employed route and keep the rest."
@@ -97,8 +111,11 @@ CUT = "WAIT and explain route 1 in detail."
 
 
 def lab_task(case: rf.RunCase) -> dict:
-    """The lstatus task of the current LAB payload."""
-    payload = payload_builder.load_current_payload(case.survey)
+    """The lstatus task of the current LS payload.
+
+    CHANGED (2026-10-05, option B): the LS payload holds the lstatus task.
+    It was the task of the LAB payload."""
+    payload = payload_builder.load_current_payload(case.survey, section="LS")
     return json.loads(Path(payload.task_paths["lstatus"]).read_text())
 
 
@@ -108,6 +125,15 @@ def change_proposal(case: rf.RunCase, first: dict) -> dict:
     start after it if the run let it."""
     return front._proposal({"shared_payload": first["shared_payload"],
                             "variable_task": lab_task(case)})
+
+
+def lstatus_fills(script) -> int:
+    """The fills of a scripted run whose batch holds lstatus (Added
+    2026-10-05, option B: the LS fill fills lstatus)."""
+    return sum(1 for item in script.sessions
+               if item.get("kind") == "section_fill_task"
+               and "lstatus" in [task["variable"] for task in
+                                 item["opening"]["tasks"]["variables"]])
 
 
 class LsCase(rf.RunCase):
@@ -149,8 +175,10 @@ class LsCase(rf.RunCase):
         return self.work / pointer["attempt_ref"]
 
     def extract_file(self) -> Path:
-        return qx.extract_path(self.work,
-                               payload_builder.load_current_payload(self.survey).revision)
+        """CHANGED (2026-10-05, option B): the extract of the LS payload; it
+        was the extract of the LAB payload."""
+        return qx.extract_path(self.work, payload_builder.load_current_payload(
+            self.survey, section="LS").revision)
 
 
 class TheLstatusConversationTests(LsCase):
@@ -172,8 +200,10 @@ class TheLstatusConversationTests(LsCase):
         self.assertNotIn("Agent revision requested", text)
         # One lstatus session (the first), and one conversation; no new
         # proposal and no decision of the question.
+        # CHANGED (2026-10-05, option B): the kinds held the lstatus session
+        # after the fill. The LS fill gives the lstatus proposal now, so the
+        # kinds are the read, the fill and the conversation.
         self.assertEqual(["questionnaire_read_task", "section_fill_task",
-                          "harmonization_specialist_task",
                           "card_conversation_task"], script.kinds())
         with_proposal = [item for item in self.attempts()
                          if (item / "proposal.json").is_file()]
@@ -193,9 +223,13 @@ class TheLstatusConversationTests(LsCase):
         code, lines, prompts = self.run_ls(script, "a", "s", CHANGE, "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        # CHANGED (2026-10-05, option B): one LS fill with lstatus in place
+        # of one lstatus session, and the revision line of before
+        # (OLD_REVISION, lstatus_pilot.REVISION_MESSAGE) never shows.
+        self.assertEqual(1, lstatus_fills(script))
+        self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
         self.assertEqual(1, script.kinds().count("card_conversation_task"))
-        self.assertNotIn(lstatus_pilot.REVISION_MESSAGE, " ".join(text.split()))
+        self.assertNotIn(OLD_REVISION, " ".join(text.split()))
         self.assertIn("Revised lstatus proposal received", text)
         self.assertIn(review.SET_BY_YOU + CHANGE, text)
         self.assertEqual(2, rf.shown_cards(lines).count("lstatus"))
@@ -205,7 +239,9 @@ class TheLstatusConversationTests(LsCase):
                  and (item / "proposal.json").is_file()][0]
         self.assertEqual(review.CONVERSATION_AGENT, task["agent"])
         self.assertEqual(first.name, task["conversation_of"])
-        self.assertEqual("LAB", task["section"])
+        # CHANGED (2026-10-05, option B): the section of the LS payload. It
+        # was "LAB".
+        self.assertEqual("LS", task["section"])
         self.assertEqual(CHANGE, task["human_review_feedback"])
         proposal = json.loads((revised / "proposal.json").read_text())
         self.assertEqual("partial", proposal["status"])
@@ -213,19 +249,29 @@ class TheLstatusConversationTests(LsCase):
         # The earlier card keeps no decision: the change replaced it.
         self.assertFalse((first / review.RETRY_RECORD).exists())
 
-    def test_a_first_partial_proposal_still_gets_its_automatic_revision(self):
-        # The other direction of the revision rule: the partial trigger of
-        # the first session does not change (the owner set partial aside on
-        # 2026-09-29).
+    def test_a_first_partial_proposal_gets_no_automatic_revision(self):
+        # CHANGED (2026-10-05, option B): the test was
+        # test_a_first_partial_proposal_still_gets_its_automatic_revision. It
+        # asserted 2 lstatus sessions and the revision line after a partial
+        # first proposal. Option B removes the automatic revision of lstatus,
+        # as the task of the build says: "Remove lstatus's own loop, live
+        # line, read and automatic revision (the pilot loop)". The lstatus
+        # review, option B: "It removes the own loop, the own live line, the
+        # own read and the automatic revision of lstatus." A partial lstatus
+        # proposal of the LS fill now gets its card, as a partial proposal of
+        # any fill does, and no second request. The partial lines of the
+        # card do not change (the owner set partial aside on 2026-09-29).
         script = rf.RunScript()
-        script.lstatus = lambda opening: [(
-            "submit_variable_proposal",
-            {"variable": "lstatus", "proposal": front._proposal(opening)})]
+        script.proposals["lstatus"] = lambda opening: front._proposal(
+            rf.lstatus_opening(opening))
         code, lines, _prompts = self.run_ls(script, "a", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(2, script.kinds().count("harmonization_specialist_task"))
-        self.assertIn(lstatus_pilot.REVISION_MESSAGE, " ".join(text.split()))
+        self.assertEqual(["questionnaire_read_task", "section_fill_task"],
+                         script.kinds())
+        self.assertNotIn(OLD_REVISION, " ".join(text.split()))
+        self.assertEqual("partial", json.loads(
+            (self.current() / "proposal.json").read_text())["status"])
 
     def test_the_lstatus_talk_gets_the_card_the_extract_and_the_lstatus_rules(self):
         # F3 and the join of probe q4: the opening holds the card facts
@@ -250,7 +296,11 @@ class TheLstatusConversationTests(LsCase):
         self.assertEqual(2, len(talks))
         (small, small_system), (route, route_system) = talks
         self.assertEqual("LS", small["opening"]["section"])
-        self.assertEqual("LAB", route["opening"]["section"])
+        # CHANGED (2026-10-05, option B): the lstatus talk has the LS payload
+        # (section LS). It had the LAB payload. Its evidence also holds the
+        # column index, as the LS fill does.
+        self.assertEqual("LS", route["opening"]["section"])
+        self.assertIn("column_index", route["opening"]["evidence"])
         card = route["opening"]["card"]
         saved = json.loads((self.current() / "proposal.json").read_text())
         self.assertEqual("lstatus", card["variable"])
@@ -323,7 +373,9 @@ class TheLstatusConversationTests(LsCase):
                          if (item / "proposal.json").is_file()]
         self.assertEqual(1, len(with_proposal))
         self.assertTrue((with_proposal[0] / review.APPROVAL_RECORD).is_file())
-        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        # CHANGED (2026-10-05, option B): one LS fill with lstatus in place
+        # of one lstatus session.
+        self.assertEqual(1, lstatus_fills(script))
 
     def test_an_escape_and_enter_at_the_talk_question_ends_the_talk(self):
         # F5 (b) on the talk: before, "\x1b" went to the agent as a paid
@@ -365,15 +417,21 @@ class TheLstatusConversationTests(LsCase):
         self.assertFalse((waits / review.RETRY_RECORD).exists())
         # The other direction: [k] skips the card, and only one waits card
         # was written.
+        # CHANGED (2026-10-05, option B): before + 2, it was before + 1. The
+        # LS fill fills lstatus before the minlaborage card, so the run holds
+        # the attempt of that fill and one waits card. No note and no second
+        # card was written, as before.
         self.assertTrue((waits / review.SKIP_RECORD).is_file())
-        self.assertEqual(before + 1, len(self.attempts()))
+        self.assertEqual(before + 2, len(self.attempts()))
+        self.assertEqual(1, sum(1 for item in self.attempts()
+                                if "waits-for" in item.name))
 
     def test_the_fill_failed_card_talks_with_the_saved_extract(self):
         # F1: the fill_failed card of lstatus opens the conversation too.
+        # CHANGED (2026-10-05, option B): the failed proposal comes from the
+        # LS fill (proposals["lstatus"]); it came from the lstatus session.
         script = rf.RunScript()
-        script.lstatus = lambda opening: [(
-            "submit_variable_proposal",
-            {"variable": "lstatus", "proposal": {"variable": "lstatus"}})]
+        script.proposals["lstatus"] = lambda opening: {"variable": "lstatus"}
         script.talk_with = lambda opening, first: []
         code, lines, prompts = self.run_ls(script, "a", "s", QUESTION, "", "k", "k")
         text = "\n".join(lines)
@@ -391,9 +449,10 @@ class TheLstatusConversationTests(LsCase):
         # A1, item 6: the free copy of a saved result with the labor-age rule
         # pending (origin labor_age_rule). Before, it was not in _TALK_FROM,
         # so [s] asked for a note.
-        ask, lines, _held = self.answers("a")
-        lstatus_pilot.run(self.survey, say=lines.append, ask=ask,
-                          runner_factory=rf.RunScript().factory)
+        # CHANGED (2026-10-05, option B): the routing-only approval comes
+        # from run_fixtures.pending_lstatus on the LS payload. It came from
+        # lstatus_pilot.run on the LAB payload, which is gone.
+        rf.pending_lstatus(self, approve=True)
         script = rf.RunScript()
         script.talk_with = lambda opening, first: []
         code, lines, prompts = self.run_ls(script, "a", "s", QUESTION, "", "a", "a")
@@ -410,41 +469,13 @@ class TheLstatusConversationTests(LsCase):
         self.assertTrue((self.current() / review.APPROVAL_RECORD).is_file())
 
 
-class TheRunOutcomeTests(unittest.TestCase):
-    """A1: lstatus_pilot knows the decision "revised"."""
-
-    def test_revised_gives_no_feedback_and_no_code(self):
-        decision = review.ReviewDecision("revised", None)
-        self.assertEqual((None, None), lstatus_pilot._run_outcome(decision))
-        screen = plan_page.Screen(say=lambda _line: None)
-        self.assertEqual((None, None),
-                         lstatus_pilot._decision_outcome(screen, decision))
-        # The other direction: an unknown decision still stops the run.
-        with self.assertRaises(lstatus_pilot.LstatusPilotError):
-            lstatus_pilot._run_outcome(review.ReviewDecision("invented", None))
-
-    def test_a_change_of_the_person_gets_no_automatic_revision(self):
-        with tempfile.TemporaryDirectory() as folder:
-            attempt = Path(folder) / "attempt-1"
-            attempt.mkdir()
-            calls = []
-
-            def build(root):
-                calls.append(root)
-                return {"checker_status": "fail"}
-
-            for fields in ({"conversation_of": "attempt-0"},
-                           {"human_review_feedback": "Use Q1."}):
-                with self.subTest(fields=fields):
-                    (attempt / "task.json").write_text(json.dumps(
-                        {"schema_version": "1.0", **fields}))
-                    self.assertIsNone(lstatus_pilot._revision_context(attempt, build))
-            self.assertEqual([], calls)
-            # The other direction: an attempt of a first session gets the
-            # context of its revision.
-            (attempt / "task.json").write_text(json.dumps({"schema_version": "1.0"}))
-            self.assertEqual({"checker_status": "fail"},
-                             lstatus_pilot._revision_context(attempt, build))
+# CHANGED (2026-10-05, option B): the class TheRunOutcomeTests is gone. It
+# checked two parts of lstatus_pilot.py: that _run_outcome and
+# _decision_outcome knew the decision "revised", and that _revision_context
+# gave no automatic revision after a change of the person. lstatus_pilot.py
+# is gone with the pilot loop. The card loop of every variable knows
+# "revised" (section_run.the_card), and no automatic revision exists now
+# (test_a_first_partial_proposal_gets_no_automatic_revision).
 
 
 class TheEmptyNoteTests(unittest.TestCase):
@@ -513,7 +544,14 @@ class TheReadRuleTests(LsCase):
         script = rf.RunScript()
         code, lines, _prompts = self.run_ls(script, "a", None)
         self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
+        # CHANGED (2026-10-05, option B): the saved LS find goes too. The
+        # conversation of the lstatus card takes the find of the agent now,
+        # and the find file holds the questions of the extract, so with the
+        # find saved the conversation would hold them. With neither file, no
+        # read runs, as before.
         self.extract_file().unlink()
+        qx.find_path(self.work, "LS", payload_builder.load_current_payload(
+            self.survey, section="LS").revision).unlink()
         again = rf.RunScript()
         again.talk_with = lambda opening, first: []
         code, lines, _prompts = self.run_ls(again, "s", QUESTION, "", "a", "a")
@@ -532,6 +570,12 @@ class TheReadRuleTests(LsCase):
         # F2b: a read failed in an earlier run, and the person did not say
         # yes to the retry question. The lstatus session of the rerun gets
         # the questionnaire set with one line, and no read runs.
+        # CHANGED (2026-10-05, option B): the lstatus session is gone, so the
+        # lstatus card is a find_failed card of the failed read, as are the
+        # two other LS cards: it gets [k] in place of [a]. The test asserted
+        # one lstatus session with the questionnaire set and its line
+        # (NO_EXTRACT_MESSAGE). The rule of F2b stays: no read runs without
+        # the yes, and [s] talks with no read.
         first = rf.RunScript()
         first.read_fail = True
         code, lines, _prompts = self.run_ls(first, None)
@@ -539,14 +583,13 @@ class TheReadRuleTests(LsCase):
         self.assertFalse(self.extract_file().exists())
         again = rf.RunScript()
         code, lines, _prompts = self.run_ls(again, "s", "the minimum age is 15",
-                                            "a", "a", "k")
+                                            "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("questionnaire_read_task", again.kinds())
-        self.assertEqual(1, again.kinds().count("harmonization_specialist_task"))
-        self.assertIn(lstatus_pilot.NO_EXTRACT_MESSAGE, text)
-        self.assertTrue(again.sessions[again.kinds().index(
-            "harmonization_specialist_task")]["documents"])
+        self.assertEqual(["card_conversation_task"], again.kinds())
+        self.assertEqual("find_failed", json.loads(
+            (self.current() / "task.json").read_text())["origin"])
 
     def test_a_yes_to_the_retry_question_reads_in_the_pre_pass(self):
         # The other direction: after a yes, the read runs once in the
@@ -560,74 +603,64 @@ class TheReadRuleTests(LsCase):
         code, lines, _prompts = self.run_ls(again, "a", "a", "a", start=start)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(["questionnaire_read_task", "section_fill_task",
-                          "harmonization_specialist_task"], again.kinds())
+        # CHANGED (2026-10-05, option B): the read and the refill of the
+        # three cards, lstatus included; the lstatus session after them is
+        # gone.
+        self.assertEqual(["questionnaire_read_task", "section_fill_task"],
+                         again.kinds())
+        self.assertEqual(1, lstatus_fills(again))
 
-    def test_the_read_of_an_lstatus_session_runs_before_the_first_card(self):
-        # F10 and F14: the read that an lstatus session needs runs in the
-        # pre-pass. Before, it ran inside the lstatus step, after the card
-        # of minlaborage.
-        script = rf.RunScript()
-        code, lines, _prompts = self.run_ls(script, None)
-        self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
-        self.extract_file().unlink()
-        shown: list[int] = []
-        seen: list[str] = []
-
-        def read(survey, payload, **options):
-            shown.append(len(rf.shown_cards(seen)))
-            return qx.read_or_load(survey, payload, **options)
-
-        again = rf.RunScript()
-        held: list[str] = ["a", "a", "a"]
-
-        def ask(prompt):
-            answer = held.pop(0) if held else None
-            seen.append(prompt + ("" if answer is None else answer))
-            return answer
-
-        code = section_run.run(self.survey, section="LS", say=seen.append, ask=ask,
-                               runner_factory=again.factory,
-                               read_questionnaire=read)
-        self.assertEqual(0, code, "\n".join(seen))
-        self.assertEqual([0], shown)
-        self.assertEqual(["questionnaire_read_task",
-                          "harmonization_specialist_task"], again.kinds())
-        self.assertTrue(self.extract_file().is_file())
-
-    def test_a_saved_extract_needs_no_read(self):
-        # The other direction of the pre-pass read: a saved extract loads,
-        # so the session of a rerun starts with no read.
-        script = rf.RunScript()
-        code, _lines, _prompts = self.run_ls(script, None)
-        self.assertEqual(section_run.REVIEW_PENDING, code)
-        again = rf.RunScript()
-        code, lines, _prompts = self.run_ls(again, "a", "a", "a")
-        self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(["harmonization_specialist_task"], again.kinds())
+    def test_a_rerun_with_saved_proposals_needs_no_read(self):
+        # CHANGED (2026-10-05, option B): this test replaces
+        # test_the_read_of_an_lstatus_session_runs_before_the_first_card and
+        # test_a_saved_extract_needs_no_read. They checked that the read of
+        # the lstatus session ran in the pre-pass (with no saved extract) and
+        # that a saved extract let the session start with no read. The
+        # lstatus session is gone: the read runs only for the find of the
+        # agent, and a rerun whose three cards hold their proposals makes no
+        # find, so it reads nothing and makes no request, with the extract
+        # saved or not (F10).
+        for keep in (True, False):
+            with self.subTest(keep_extract=keep):
+                self.setUp()
+                script = rf.RunScript()
+                code, lines, _prompts = self.run_ls(script, None)
+                self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
+                if not keep:
+                    self.extract_file().unlink()
+                again = rf.RunScript()
+                code, lines, _prompts = self.run_ls(again, "a", "a", "a")
+                self.assertEqual(0, code, "\n".join(lines))
+                self.assertEqual([], again.kinds())
+                self.assertIn("0 requests", "\n".join(lines))
+                self.assertEqual(keep, self.extract_file().is_file())
 
     def test_a_failed_lstatus_session_names_its_requests_and_its_stop(self):
         # F13: before, a failed lstatus session gave no line with a reason.
+        # CHANGED (2026-10-05, option B): the failed lstatus proposal comes
+        # from the LS fill. The fill names it in its end line ("LS proposals
+        # received: 2 of 3"), and the fill_failed card names the reason of
+        # the check in NOTES, as for every fill. The test asserted the line
+        # of the lstatus session (SESSION_FAILED) and its reason with the
+        # requests and the stop rule; that session and its line are gone.
         script = rf.RunScript()
-        script.lstatus = lambda opening: [(
-            "submit_variable_proposal",
-            {"variable": "lstatus", "proposal": {"variable": "lstatus"}})]
+        script.proposals["lstatus"] = lambda opening: {"variable": "lstatus"}
         code, lines, _prompts = self.run_ls(script, "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn(section_run.SESSION_FAILED.format(variable="lstatus"), text)
-        self.assertIn("Reason: The lstatus agent ended without a valid proposal "
-                      "after 1 request (it ended its turn with no valid proposal)",
+        self.assertIn("LS proposals received: 2 of 3", text)
+        self.assertIn("limit: The submitted proposal failed its local schema check",
                       text)
-        failure = json.loads((self.attempts()[0] / "failure.json").read_text())
-        self.assertIn("after 1 request", failure["reason"])
-        # The other direction: a good session gives no such line.
+        failed = [item for item in self.attempts() if (item / "failure.json").is_file()]
+        self.assertEqual(1, len(failed))
+        failure = json.loads((failed[0] / "failure.json").read_text())
+        self.assertIn("local schema check", failure["reason"])
+        # The other direction: a good fill gives three proposals.
         self.setUp()
         good = rf.RunScript()
         code, lines, _prompts = self.run_ls(good, "a", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertNotIn(section_run.SESSION_FAILED.format(variable="lstatus"),
-                         "\n".join(lines))
+        self.assertIn("LS proposals received: 3 of 3", "\n".join(lines))
 
 
 class TheStopWordsTests(unittest.TestCase):
@@ -678,7 +711,17 @@ class TheDocumentTests(retry_tests.RetryCase):
                                                   "pages": [1]}),
                     ("submit_questionnaire_extract", rf.extract(document))]
 
+        def lstatus(opening):
+            # CHANGED (2026-10-05, option B): the LS fill fills lstatus. Its
+            # invented proposal cites the first question of the evidence,
+            # because this survey lists no file of Doc/Questionnaires.
+            document = opening["evidence"]["questions"][0]["document_id"]
+            shared = dict(opening["shared_payload"])
+            shared["questionnaires"] = {"documents": [{"id": document}]}
+            return rf.lstatus_proposal({"shared_payload": shared})
+
         script.find, script.read = find, read
+        script.proposals["lstatus"] = lstatus
         return script
 
     def test_a_survey_with_a_doc_technical_file_only_runs_the_read(self):
@@ -699,8 +742,11 @@ class TheDocumentTests(retry_tests.RetryCase):
                                ask=ask, runner_factory=script.factory)
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
+        # CHANGED (2026-10-05, option B): the fill holds lstatus too. The
+        # kinds do not change.
         self.assertEqual(["questionnaire_read_task", "section_fill_task"],
                          script.kinds())
+        self.assertEqual(1, lstatus_fills(script))
         opening = script.sessions[0]["opening"]
         self.assertEqual(["Technical"], sorted({fact["folder"] for fact in
                                                  opening["documents"]}))
@@ -710,10 +756,21 @@ class TheDocumentTests(retry_tests.RetryCase):
         self.assertEqual((), self.failed("LS"))
 
     def extract_file(self) -> Path:
-        return qx.extract_path(self.work,
-                               payload_builder.load_current_payload(self.survey).revision)
+        """CHANGED (2026-10-05, option B): the extract of the LS payload."""
+        return qx.extract_path(self.work, payload_builder.load_current_payload(
+            self.survey, section="LS").revision)
 
     def test_a_survey_with_no_document_gets_a_true_reason_and_no_question(self):
+        # CHANGED (2026-10-05, option B): with no document, the LS find is a
+        # model find from the column index, as every other agent's find is.
+        # The test asserted that LS got find_failed cards with the reason
+        # NO_DOCUMENT, and that the retry question listed LS once a
+        # Doc/Technical file came. The owner, 2026-10-04: "if no
+        # questionnaire, then it should imply the route based on the
+        # missing, or near missing responses". Now: one find and no read,
+        # no NO_DOCUMENT line, the find of the script gives each LS variable
+        # no_source, so each card is a no_source card, and the retry question
+        # lists nothing (no find failed).
         for pdf in (self.case.master / "Doc" / "Questionnaires").glob("*.pdf"):
             pdf.unlink()
         script = self.script()
@@ -733,18 +790,17 @@ class TheDocumentTests(retry_tests.RetryCase):
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
         self.assertNotIn("questionnaire_read_task", script.kinds())
-        self.assertIn(qx.NO_DOCUMENT, text)
-        self.assertEqual("find_failed", self.origin("minlaborage", "LS"))
-        # No read can run, so the retry question does not list LS.
+        self.assertEqual(["section_find_task"], script.kinds())
+        find = script.sessions[0]["opening"]
+        self.assertEqual("LS", find["section"])
+        self.assertIn("column_index", find)
+        self.assertEqual(["minlaborage", "lstatus", "icls_v"],
+                         [entry["variable"] for entry in find["section_brief"]])
+        self.assertNotIn(qx.NO_DOCUMENT, text)
+        for variable in ("minlaborage", "lstatus", "icls_v"):
+            self.assertEqual("no_source", self.origin(variable, "LS"), variable)
+        # No find failed, so the retry question does not list LS.
         self.assertEqual((), self.failed("LS"))
-        # The other direction: a file in Doc/Technical makes the read
-        # possible, so LS is listed again.
-        target = self.case.master / "Doc" / "Technical"
-        target.mkdir(parents=True, exist_ok=True)
-        (target / "codebook.pdf").write_bytes(self.blank_pdf())
-        listed = self.failed("LS")
-        self.assertEqual(["LS"], [item.code for item in listed])
-        self.assertEqual(qx.NO_DOCUMENT, listed[0].reason)
 
     @staticmethod
     def blank_pdf() -> bytes:
@@ -764,7 +820,9 @@ class TheManifestCheckTests(LsCase):
     """A2, F33: the read opens its payload through the manifest check."""
 
     def test_a_changed_payload_file_stops_the_read_before_a_request(self):
-        payload = lstatus_pilot._load_or_build_payload(self.survey)
+        # CHANGED (2026-10-05, option B): the read runs for the LS payload.
+        # It ran for the LAB payload of lstatus_pilot._load_or_build_payload.
+        payload = section_run._load_or_build_payload(self.survey, section="LS")
         shared = Path(payload.shared_path)
         held = shared.read_bytes()
         shared.write_bytes(held.replace(b'"section"', b' "section"', 1))

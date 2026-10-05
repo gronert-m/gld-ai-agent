@@ -227,11 +227,19 @@ class LsFindTests(run_fx.RunCase):
         document = shared["questionnaires"]["documents"][0]["id"]
         found = qx.find_from_extract(self.survey, build, run_fx.extract(document),
                                      section="LS", extract_revision="1" * 64)
+        # CHANGED (option B): lstatus is a route variable of the normal LS
+        # fill now, so the find from the extract gives it several questions
+        # with the route reason. The owner asked to "move lstatus onto the
+        # normal LS fill with the coming routes". The other LS variables keep
+        # one question.
         for variable, entry in found["shortlist"].items():
             with self.subTest(variable=variable):
-                self.assertEqual({"kind": "one question",
-                                  "reason": qx.EXTRACT_FIND_REASON},
-                                 entry["classification"])
+                expected = ({"kind": "several questions",
+                             "reason": qx.EXTRACT_ROUTE_REASON}
+                            if variable == "lstatus" else
+                            {"kind": "one question",
+                             "reason": qx.EXTRACT_FIND_REASON})
+                self.assertEqual(expected, entry["classification"])
         # The saved LS find loads again with the field, and it is valid.
         self.assertEqual(found, qx.load_saved_find(self.survey, build,
                                                    section="LS"))
@@ -530,10 +538,17 @@ class StepShapeTests(unittest.TestCase):
                                     "needs data_steps"):
             catalog.validate_proposal(no_steps, output_schema=schema)
 
-    def test_lstatus_keeps_its_route_shape(self):
+    def test_lstatus_gets_the_data_chain(self):
+        # CHANGED (option B): the lstatus routes take the data chain now. The
+        # owner said: "if no questionnaire, then it should imply the route
+        # based on the missing, or near missing responses ... in the
+        # variables". Before, this test asserted that lstatus had no
+        # chain_source and no data_step.
         route = output_schema("lstatus")["$defs"]["route"]["properties"]
-        self.assertNotIn("chain_source", route)
-        self.assertNotIn("data_step", output_schema("lstatus")["$defs"])
+        self.assertEqual(["questionnaire", "data"],
+                         route["chain_source"]["enum"])
+        self.assertIn("data_steps", route)
+        self.assertIn("data_step", output_schema("lstatus")["$defs"])
 
 
 class DataStepFillTests(FillCase):

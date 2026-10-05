@@ -50,7 +50,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
 import checker_layer  # noqa: E402
 import code_built  # noqa: E402
 import constructions  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
@@ -69,7 +69,7 @@ NEEDED = "An approved result of the parent variable."
 _LABEL_VAR = re.compile(r'\s*label\s+var(?:iable)?\s+\w+\s+"(?P<label>[^"]*)"')
 
 
-class CodeCardsError(lstatus_pilot.LstatusPilotError):
+class CodeCardsError(run_common.RunError):
     """An automatic card cannot be made or saved. The message is value-free."""
 
 
@@ -152,7 +152,7 @@ def waits_id(parent: ParentState) -> str:
 
 
 def _root(survey: Path) -> Path:
-    return lstatus_pilot._harmonization_root(Path(survey))
+    return run_common._harmonization_root(Path(survey))
 
 
 def _folder(survey: Path, variable: str, name: str) -> Path:

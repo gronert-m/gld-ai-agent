@@ -47,6 +47,13 @@ result stays the same counts as stale, and any other card becomes
 unresolved. ``SetAside.dependents`` names these cards, and the screen shows
 them before the question.
 
+CHANGED (2026-10-05, option B): lstatus is a task of the LS payload now,
+and the run builds no LAB payload. A saved run of before can still hold the
+LAB payload of lstatus, its extracts and the attempts of the lstatus
+session, so ``--section LS --fresh`` still moves them (the agent with the
+extract find, schema_catalog.Agent.extract_find), and the list still counts
+the old "lstatus attempts" (LSTATUS_AGENT, the agent name of those attempts).
+
 This module imports no model module and makes no model call and no network
 call. Only ``move`` changes files, and it only moves them.
 """
@@ -89,6 +96,8 @@ BENCHMARKS_FILE = "benchmarks.json"
 FRESH_FILES = (BENCHMARKS_FILE,)
 # The agent names in task.json. section_session imports a model module, so
 # this module cannot import its constants. A drift test compares them.
+# CHANGED (2026-10-05, option B): LSTATUS_AGENT is the agent name of the
+# attempts of the lstatus session of before. No session writes it now.
 FILL_AGENT = "section-fill"
 LSTATUS_AGENT = "lstatus-specialist"
 TALK_AGENT = proposal_review.CONVERSATION_AGENT
@@ -257,10 +266,14 @@ def agent_variables(code: str) -> tuple[str, ...]:
 
 def _payload_sections(code: str) -> tuple[str, ...]:
     """The payload sections of one agent: its own, and LAB for the agent
-    with a route (lstatus keeps its own payload)."""
+    with the extract find (LS).
+
+    CHANGED (2026-10-05, option B): the LAB payload is the payload of
+    lstatus of before; the run no longer builds it, but a saved run can hold
+    it. It was "the agent with a route (lstatus keeps its own payload)"."""
     agent = _agent(code)
     return (agent.code, payload_builder.POINTER_SECTION) \
-        if agent.route is not None else (agent.code,)
+        if agent.extract_find else (agent.code,)
 
 
 def work_folder(survey: Path | str) -> Path:
@@ -389,7 +402,7 @@ def agent_work(work: Path, code: str) -> AgentWork:
     talks = len(conversations)
     finds = _json_files(work / resume_scan.SECTIONS_FOLDER / agent.code
                         / resume_scan.FIND_FOLDER)
-    if agent.route is not None:
+    if agent.extract_find:
         finds += _json_files(work / VARIABLES_FOLDER / resume_scan.EXTRACT_VARIABLE
                              / resume_scan.EXTRACT_FOLDER)
     return AgentWork(agent.code, tuple(_agent_entries(work, agent.code)),

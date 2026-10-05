@@ -239,7 +239,11 @@ PARTIAL_SENTENCE = (
 
 class PromptTests(unittest.TestCase):
     def test_both_specialist_prompts_carry_the_partial_sentence(self):
-        for name in ('lstatus-specialist.md', 'variable-specialist.md'):
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with
+        # the lstatus session. lstatus is in the LS fill, so the fill prompt
+        # takes its place in the list. The owner asked to "move lstatus onto
+        # the normal LS fill with the coming routes".
+        for name in ('section-fill.md', 'variable-specialist.md'):
             with self.subTest(prompt=name):
                 text = (HERE.parent / 'prompts' / name).read_text(encoding='utf-8')
                 self.assertIn(PARTIAL_SENTENCE, ' '.join(text.split()))

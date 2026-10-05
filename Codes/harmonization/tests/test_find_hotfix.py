@@ -52,7 +52,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import card_conversation  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import plan_page  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
 import readiness_chat  # noqa: E402
@@ -590,9 +590,9 @@ class TheWaitLineTests(FindCase):
 
     def test_the_line_shows_the_request_and_updates_the_time(self):
         screen, _lines = self.screen()
-        live = lstatus_pilot._LiveLine(screen, label="GEO")
+        live = run_common._LiveLine(screen, label="GEO")
         clock = [1000.0]
-        with mock.patch.object(lstatus_pilot.time, "monotonic",
+        with mock.patch.object(run_common.time, "monotonic",
                                lambda: clock[0]):
             live.step("find", "checking the find result")
             live.tell(waiting=2)
@@ -615,7 +615,7 @@ class TheWaitLineTests(FindCase):
         stream = io.StringIO()
         screen = plan_page.Screen(stream=stream, plain=True,
                                   clock=lambda: "12:00:00")
-        live = lstatus_pilot._LiveLine(screen, label="GEO")
+        live = run_common._LiveLine(screen, label="GEO")
         live.step("find", "waiting for the model")
         live.tell(waiting=1)
         live.tell(tokens=10)
@@ -631,7 +631,7 @@ class TheWaitLineTests(FindCase):
 
     def test_a_find_request_in_flight_shows_the_wait_line(self):
         screen, _lines = self.screen()
-        live = lstatus_pilot._LiveLine(screen, label="GEO")
+        live = run_common._LiveLine(screen, label="GEO")
         live.step("find", "waiting for the model")
         bad = geo.good_find()
         bad["shortlist"]["urban"]["columns"] = [VALUE_SENTINEL]

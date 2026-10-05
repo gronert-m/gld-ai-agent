@@ -639,7 +639,13 @@ class TheRulesTests(unittest.TestCase):
 
     def test_the_agent_names_match_their_modules(self) -> None:
         self.assertEqual(section_session.FILL_AGENT_NAME, fresh_run.FILL_AGENT)
-        self.assertEqual(section_session.AGENT_NAME, fresh_run.LSTATUS_AGENT)
+        # CHANGED (2026-10-05, option B): the lstatus session is gone, so
+        # section_session has no AGENT_NAME. LSTATUS_AGENT stays the agent
+        # name of the old lstatus attempts, which a fresh start still moves.
+        # The assertion compared it with section_session.AGENT_NAME. The
+        # owner asked to "move lstatus onto the normal LS fill".
+        self.assertFalse(hasattr(section_session, "AGENT_NAME"))
+        self.assertEqual("lstatus-specialist", fresh_run.LSTATUS_AGENT)
         self.assertEqual(card_conversation.TALK_AGENT_NAME, fresh_run.TALK_AGENT)
 
     def test_the_hint_names_the_answer(self) -> None:

@@ -1,0 +1,82 @@
+Labour (LS) 2/3 - lstatus
+
+WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
+------------------------------------------------------------------
+SOURCE     source variable kind            question                            page
+           q_work          raw answer      Q1 "Did you work for pay or prof... 1
+           q_search        raw answer      Q2 "Did you look for work in the... 1
+           q_avail         raw answer      Q3 "Could you start work within ... 1
+           age             raw answer      -                                   -
+           nso_status      provided cla... (not asked: NSO-derived)            -
+------------------------------------------------------------------
+LOGIC         questionnaire                                conclusion
+           1  Q1 "Did you work for pay or profit last..."  employed (1)
+                = Yes
+           
+           2  Q1 = No  ->  Q2 "Did you look for work in    unemployed (2)
+                the last..." = Yes  ->  Q3 "Could you
+                start work within two weeks?" = Yes
+           
+           3  Q1 = No  ->  Q2 = No                         outside the labor force (3)
+           
+              otherwise                                    no labor status
+           
+              data                       interpretation                GLD map
+           1  q_work == 1                A yes to the work question    lstatus == 1
+                                           is employment.
+           
+           2  q_work == 2 & q_search ==  No work, a job search and     lstatus == 2
+                1 & q_avail == 1           availability is
+                                           unemployment.
+           
+           3  q_work == 2 & q_search ==  No work and no job search is  lstatus == 3
+                2                          outside the labor force.
+           
+              otherwise                  No route fits                 lstatus == .
+           
+           codes used
+           q_work (Worked for pay or profit last week)
+             1 = Yes
+             2 = No
+           
+           q_search (Looked for work in the last four weeks)
+             1 = Yes (questionnaire)
+             2 = No (questionnaire)
+           
+           q_avail (Could start work within two weeks)
+             1 = Yes (questionnaire)
+------------------------------------------------------------------
+MAP        Every stored label agrees with the questionnaire.
+------------------------------------------------------------------
+NUMBERS    universe       column age >= 10
+           people asked   3
+           labor-age rule missing when approved age < minlaborage or blank: 1 person
+           Employed                           1   33.3%
+           Unemployed                         1   33.3%
+           Outside the labor force            0    0.0%
+           No status                          1   33.3%
+           ---------------------------------------------
+           not asked (outside the universe)       1
+           flag of which answered anyway             1
+           
+           route  result                                      people
+           1      employed                                         1
+           2      unemployed, searched                             1
+           3      outside, no search                               0
+           -      outside the universe (age < 10 or blank)         1
+           -      labor-age rule: age < minlaborage or blank       1
+           -      no route fits                                    0
+           compared with  nso_status
+           agree          2
+           disagree       1
+             employed     0
+             unemployed   0
+             outside      0
+             missing      1
+------------------------------------------------------------------
+NOTES      Own-use production: The invented survey asks no own-use question.
+
+--------------------------------------------------------------------
+ok    Ready for your decision
+
+[a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code

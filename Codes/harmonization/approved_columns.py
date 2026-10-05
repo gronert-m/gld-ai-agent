@@ -29,7 +29,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
@@ -45,7 +45,7 @@ WAITS = "waits"
 PENDING = "pending"
 
 
-class ApprovedColumnsError(lstatus_pilot.LstatusPilotError):
+class ApprovedColumnsError(run_common.RunError):
     """An approved column cannot be stored. The message is value-free."""
 
 
@@ -234,7 +234,7 @@ def approval_identity(attempt: Path) -> dict[str, Any] | None:
     if state.decision != "approve" or state.next_action != "complete" \
             or state.decision_path is None:
         return None
-    record = lstatus_pilot._read_json(state.decision_path, "saved approval")
+    record = run_common._read_json(state.decision_path, "saved approval")
     identity = record.get("identity")
     if not isinstance(identity, Mapping) or set(identity) != _IDENTITY_KEYS:
         raise ApprovedColumnsError("The saved approval has no valid identity.")
@@ -254,13 +254,13 @@ def replay(
     columns of the store. It returns the result column and its revision. It
     is free: no model call, no Stata run and no write."""
     variable = Path(attempt).parent.parent.name
-    proposal = lstatus_pilot._read_json(Path(attempt) / "proposal.json",
-                                        f"{variable} proposal")
+    proposal = run_common._read_json(Path(attempt) / "proposal.json",
+                                     f"{variable} proposal")
     if proposal.get("variable") != variable:
         raise ApprovedColumnsError(f"The saved proposal is not a {variable} proposal.")
     chosen = store.inputs_for(variable, proposal)
     before = column_loader() if column_loader is not None \
-        else lstatus_pilot._load_columns(payload)
+        else run_common._load_columns(payload)
     # CHANGED (2026-10-01, B1 run loop, verifier round 1): the replay reads
     # the same columns as the first execution (columns_for_block). Verifier
     # round 2: the declared dependencies too.
@@ -281,10 +281,10 @@ def replay(
         execution = proposal_executor.execute_variable(
             proposal, before, dependency_columns=chosen.dependency_columns,
             dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
-            column_types=lstatus_pilot._column_types(shared),
+            column_types=run_common._column_types(shared),
             categorical_profiles=categorical,
             approved_columns=chosen.approved_columns,
-            column_formats=lstatus_pilot._column_formats(shared))
+            column_formats=run_common._column_formats(shared))
     return list(execution.result.after[variable]), execution.result.result_revision
 
 
@@ -311,8 +311,8 @@ def adopt(
     if identity is None \
             or identity.get("approval_scope") != proposal_runtime.COMPLETE_APPROVAL_SCOPE:
         return PENDING, []
-    proposal = lstatus_pilot._read_json(Path(attempt) / "proposal.json",
-                                        f"{variable} proposal")
+    proposal = run_common._read_json(Path(attempt) / "proposal.json",
+                                     f"{variable} proposal")
     missing = store.missing(variable, proposal)
     if missing:
         return WAITS, missing

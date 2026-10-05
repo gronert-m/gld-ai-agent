@@ -80,8 +80,9 @@ facts moved:
 - The universe fact of the lstatus card names the input of the scope, as
   the scope line of every card does: "column Age >= 15" tests the
   assembled column, and "approved age >= 15" would test the approved age.
-  The LAB payload has no approved dependency, so the lstatus scope tests
-  the assembled column.
+  The lstatus proposal declares no approved dependency (the LAB payload of
+  before option B had none, and the LS fill keeps the rule), so the
+  lstatus scope tests the assembled column.
 - The labor-age rule is the line after the people asked. It tests the
   approved age and minlaborage, and it gives the people that it set to
   missing. A pending rule keeps its flag "labor-age rule pending, so
@@ -105,6 +106,11 @@ count. Before the approval, the card says that it is not weighted yet.
 
 - Routes (lstatus): the questionnaire chain and the data logic of each
   route, the route table and the comparison with provided NSO variables.
+  Since 2026-10-05 (option B) the LS fill fills lstatus, and its chain can
+  come from the data: the questionnaire table then has the title and the
+  "steps of the chain" of a chain from the data (below). A printed chain
+  gives the card of before, line for line (the parity test,
+  test_ls_normal_path.py).
 - Routes of another category variable (for example educat7 from "ever
   attended", "completed" and "level"): the blocks of the mockup that the
   owner approved on 2026-10-04 ("ok that looks good"). UNIVERSE gives the
@@ -423,6 +429,10 @@ pattern sends that variable to the SUR fill batch instead.
   card with the households by size (rules 3 and 4), the route table
   after the template lines on every route card (rule 3), and the flags of
   the rule check of potential_lf and nlfreason (rule 3).
+- Built on the branch build/option-b (option B, hash pending): the lstatus
+  card from the LS fill, with the chain from the data of rule 3 when no
+  document prints the chain. The card of a printed chain is the card of
+  7a906b8, line for line.
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 
@@ -498,9 +508,11 @@ unless the rule names a card.
      lstatus card kept the note. Owner, 2026-10-04: "the spawn agent still
      ask what should the agent change, you need to do a deep review of
      lstatus somethings wrong there".
-   - The conversation of the lstatus card uses the LAB payload. Its
-     evidence holds every question of the saved questionnaire extract and
-     the printed labor universe, and its prompt adds the labor-status rules
+   - The conversation of the lstatus card uses the LS payload (it used
+     the LAB payload before 2026-10-05, option B). Its evidence is the LS
+     find: every question of the saved questionnaire extract, or with no
+     document the find from the column index, the column index and the
+     printed labor universe. Its prompt adds the labor-status rules
      (prompts/card-conversation-lstatus.md). It never reads the
      questionnaire: with no saved extract, one dim line says so, and the
      agent works from the card and the message. A revised lstatus proposal

@@ -378,7 +378,7 @@ class SessionTests(FileReadCase):
         script = [calls[:7], calls[7:14], calls[:7], calls[7:14], calls[:7]]
         self.assertEqual(35, sum(len(request) for request in script))
         runners: list = []
-        built = section_session.LstatusSession(
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared, task_payload=self.task,
             questionnaire_paths=section_session.resolve_questionnaire_paths(
                 self.root, self.shared),
@@ -445,7 +445,7 @@ class SessionTests(FileReadCase):
     def test_the_live_line_and_the_log_never_show_the_search_text(self):
         told: list = []
         runners: list = []
-        built = section_session.LstatusSession(
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared, task_payload=self.task,
             questionnaire_paths=section_session.resolve_questionnaire_paths(
                 self.root, self.shared),

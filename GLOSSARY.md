@@ -818,6 +818,13 @@ error prints one warning line and never blocks the review.
 > **Confirmed dataset** describe it now. The other terms of this section
 > name code that was removed on 2026-09-25 with the harmonization
 > pipeline. They stay as history.
+>
+> Since 2026-10-05 (option B), the labor-status flow that **Entry command**,
+> **Harmonization run consent** and **Labor-status review** describe is
+> history too. The lstatus session, its own page and its own payload (the
+> **LAB payload**) are gone. Yes on the plan page starts the **whole run**,
+> and lstatus is a variable of the normal LS fill. The approval scopes and
+> the labor-age rule of the labor-status review stay as they are.
 
 **Entry command.** The one front door of the harmonization block
 (`harmonize.py`). You type `harmonization "<survey folder>"`. The
@@ -933,8 +940,9 @@ each with its questionnaire logic, its data logic, its route label and one
 GLD code. The first route that is true gives the value. A person whom no
 route fits stays blank, and the card counts and flags these people. A value
 that one question gives stays a recode. lstatus keeps its own rules: the
-labor-age rule, the provided comparison, the labor universe and its own
-session. The route card shows the questionnaire table, the data table, the
+labor-age rule, the provided comparison and the labor universe. Since
+2026-10-05 (option B) it has no own session: the LS fill fills it, and its
+routes can take the data chain (**chain variables**). The route card shows the questionnaire table, the data table, the
 codes used, the route table and "routes: N from K questions". A route whose
 questionnaire chain cannot be reached (a printed filter excludes it, or the
 chain needs two answers to one question) gets a flag. Owner, 2026-10-04: "ok
@@ -947,7 +955,11 @@ runs for the variables of the request: the copy of a GLD column, the direct
 copy, the recode and the fixed value. From 2026-10-05 it also names the
 routes (`multi_question_construction`) when the request holds a **category
 variable** other than lstatus, and `runtime.route_variables` names those
-variables. The lstatus conversation has its own list with the routes.
+variables. With option B (2026-10-05), lstatus is one of the **chain
+variables** of the LS fill, so an LS request also names the routes, and
+`runtime.route_variables` names lstatus. The lstatus conversation has its
+own list with the routes: the strategies of the lstatus executor, which
+runs no fixed value.
 
 **Number routes.** Routes that give a number and not a code. The contracts
 of firmsize_l, firmsize_u and wage_no_compen allow them, but the runtime
@@ -1284,10 +1296,13 @@ is not the **fresh checks** of harmonization-readiness. Added on 2026-10-02
 **Agent.** One part of the **whole run** with its own payload, its own
 find and one fill. There are 9: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND
-(industry), OCC (occupation) and WAGE (wage). The labor-status agent has no
-model find. Code builds its find from the saved lstatus questionnaire
-extract (the **extract find**), and lstatus runs on its own route path
-between the cards of `minlaborage` and `icls_v`.
+(industry), OCC (occupation) and WAGE (wage). The labor-status agent (LS)
+runs on the normal path since 2026-10-05 (option B): one find and one fill
+of minlaborage, lstatus and icls_v. With a document, its find is the
+questionnaire read, and code builds the find from the extract (the
+**extract find**). With no document, its find is the model find from the
+**column index**, as for every other agent. Before option B, lstatus ran on
+its own route path between the cards of `minlaborage` and `icls_v`.
 
 **Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
 run order, each with its variables in card order. Four marks go with it:
@@ -1393,7 +1408,8 @@ profile is withheld is not gated. Build B4b, item 14 (owner, 2026-10-01:
 "How did it know that 1 is no education?").
 
 **Last-request notice.** The one line that the runtime adds for the model to
-the last allowed request of a fill, or of the lstatus session, when a
+the last allowed request of a fill (or, before 2026-10-05, of the lstatus
+session), when a
 variable still has no proposal: "This is the last request of this fill.
 Submit a proposal now for every variable that has none, unresolved with its
 reason if you must." The person does not see it. The **request log** line
@@ -1415,8 +1431,9 @@ progress; every request is paid and counted. The agent gets no
 `conversation_of`, and no retry.json is written. The local-failure card,
 the "waits for" cards, a card whose **parent** has no approval and the cards
 that code rules decide keep the note of `s`. Since 2026-10-04 (the lstatus
-fix) the lstatus card opens the talk too, with the LAB payload, the saved
-questionnaire extract and the labor-status rules, and a revised lstatus
+fix) the lstatus card opens the talk too, with the saved questionnaire
+extract and the labor-status rules (since 2026-10-05, option B: the LS
+payload, the LS find and the **column index**; before, the LAB payload), and a revised lstatus
 proposal gets no automatic revision. On the lstatus card that waits for a
 parent, `s` says why no agent runs. The
 code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
@@ -1511,8 +1528,8 @@ checker computes the result a second time and compares it row by row (the
 mapping replay, with the `route_states` counts of a labor-status result). A
 wrong value from it fails the mapping check. `proposal_runtime.run_submission`
 sets the checker context key `outside_executor` from its argument
-`defensive_copy_before`, which is True by default. The run (`section_run.py`
-and `lstatus_pilot.py`) passes False, so its cards get no mapping replay. The
+`defensive_copy_before`, which is True by default. The run (`section_run.py`,
+and `lstatus_pilot.py` before 2026-10-05) passes False, so its cards get no mapping replay. The
 runtime always sets the key itself, so a caller cannot turn the replay off
 through the context. Added on 2026-10-02 (the lighter checks).
 
@@ -1927,12 +1944,52 @@ cannot hold. Under the split codes and the codes not in the table, at most
 12 codes with their people. A value that is not a code is counted and never
 named.
 
-**Extract find.** The find of the labor-status agent. Code builds it from
-the saved lstatus questionnaire extract, with no second read of the PDFs.
-`minlaborage` and `icls_v` get every question of the extract and no column,
-and the printed labor universe of the extract goes into the evidence of the
-fill. Build B4a: the extract find also copies the **layout variables** of
-the extract, when it has some.
+**Extract find.** The find of the labor-status agent when the survey has
+a document. Code builds it from the saved lstatus questionnaire extract,
+with no second read of the PDFs. `minlaborage`, `lstatus` and `icls_v` get
+every question of the extract and no column, and the printed labor
+universe of the extract goes into the evidence of the fill. lstatus gets
+the classification "several questions"; the two others get "one question"
+(since 2026-10-05, option B). With no document, or an extract with no
+question, the LS find is the model find from the **column index**. Build
+B4a: the extract find also copies the **layout variables** of the extract,
+when it has some.
+
+**Chain variables.** The variables whose routes can take the data chain
+(**chain source** "data" and its **data steps**) in their output schema, and
+whose fill gets the route rules: the 17 **category variables**,
+`schema_catalog.CHAIN_VARIABLES`. lstatus is one of them since 2026-10-05
+(option B). `schema_catalog.ROUTE_VARIABLES` (16, with no lstatus) keeps the
+route card and the route executor of the other category variables, because
+lstatus keeps its own executor and card.
+
+**LAB payload.** The payload of lstatus alone before 2026-10-05 (option B),
+with the pointer `payloads/current.json`. The run no longer builds or loads
+it. Its old files stay, and `--fresh` still moves them. An lstatus decision
+under it is a decided card that the LS rebuild does not reuse, so the
+rebuild question counts it. With such a decision and no LS payload, the LS
+payload counts as stale, so the question comes too.
+
+**Copied extract.** The saved lstatus questionnaire extract of the **LAB
+payload**, copied for free to the revision of the LS payload. Code copies it
+only when the LAB payload had the same survey, the same input revision and
+the same questionnaires, and when the extract passes the check of now. The
+copy names the old revision in `copied_from`. So a survey with saved LS work
+of before option B pays one LS fill after the rebuild, and no second read.
+Added on 2026-10-05 (option B).
+
+**Section passage.** A part of the fill prompt or the find prompt between
+the lines `<!-- section: LS -->` and `<!-- end section -->`. Only a session
+of that section gets it (`section_session.prompt_for_section`), so the
+other agents do not pay its tokens. The marker lines never reach the model.
+The LS passages hold the rules of lstatus and of minlaborage with no
+document. Added on 2026-10-05 (option B).
+
+**Column question.** A question of an lstatus proposal of a survey with no
+document. The agent writes it from its column in the **column index**: the
+column label as its text, the value labels as its options, the document id
+"column_index" and the page 1. Its route chain then comes from the data.
+Added on 2026-10-05 (option B).
 
 **Find session.** The first model session of a **section run**. It gets
 the section brief (the label, the data type, the value labels and the

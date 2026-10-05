@@ -31,7 +31,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import geo_fixtures as geo  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import payload_builder  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
 import run_fixtures as rf  # noqa: E402
@@ -319,7 +319,7 @@ class QuoteTests(LayoutCase):
         cited = {"evidence": [
             {"kind": "questionnaire", "reference": "labor-form", "page": 2},
             {"kind": "questionnaire", "reference": "layout:Record1", "page": 1}]}
-        texts = lstatus_pilot._questionnaire_text(self.root, shared, cited, find)
+        texts = run_common._questionnaire_text(self.root, shared, cited, find)
         pdf = texts[("labor-form", 2)]
         self.assertIn("looked for work", pdf[0])
         self.assertEqual(qx.page_texts(find, "labor-form", 2), pdf[1:])
@@ -381,11 +381,11 @@ class PromptTests(unittest.TestCase):
                       self.flat("section-fill.md"))
         self.assertIn("the evidence also holds `layout_variables`",
                       self.flat("section-fill.md"))
-        self.assertIn("It can also hold `layout_variables`, the variables that "
-                      "a data layout or a codebook lists, with their codes and "
-                      "code labels. Open a questionnaire file only for "
-                      "something that the extract does not hold.",
-                      self.flat("lstatus-specialist.md"))
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with
+        # the lstatus session, so its assertion is gone. lstatus is in the LS
+        # fill, and the two assertions above hold for its prompt. The owner
+        # asked to "move lstatus onto the normal LS fill with the coming
+        # routes".
 
     def test_the_search_sentences_follow_the_offered_file_tool(self):
         tool = section_session.FILE_TOOL
@@ -397,9 +397,8 @@ class PromptTests(unittest.TestCase):
                                                "name or a topic word first.",
             "section-fill.md": "Search the file for the variable name or the "
                                "question id before you read a whole part.",
-            "lstatus-specialist.md": "Search the file for the variable name or "
-                                     "the question id before you read a whole "
-                                     "part.",
+            # CHANGED (2026-10-05, option B): the entry of
+            # lstatus-specialist.md is gone with that prompt (see above).
             "variable-specialist.md": "Search the file for the variable name "
                                       "or the question id before you read a "
                                       "whole part.",

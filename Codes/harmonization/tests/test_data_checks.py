@@ -973,7 +973,7 @@ class TheSessionTests(unittest.TestCase):
         def lstatus(loader):
             holder.clear()
             work = self.root / "Work" / "harmonization"
-            section_session.LstatusSession(
+            section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
                 shared_payload=self.shared, task_payload=self.task,
                 questionnaire_paths={"labor-form": self.pdf},
                 categorical_profiles=self.categories,
@@ -988,8 +988,19 @@ class TheSessionTests(unittest.TestCase):
         names = [tool["name"] for tool in held["tools"]]
         self.assertIn(COUNT, names)
         self.assertIn(HOUSEHOLD, names)
-        self.assertIn("Use `count_where`", held["system"])
-        self.assertIn("Use `household_check`", held["system"])
+        # CHANGED (2026-10-05, option B): the lstatus specialist prompt is
+        # gone, so this session has the prompt of a variable agent, which
+        # has no passage of these tools. lstatus is in the LS fill, and the
+        # fill prompt of an LS session with these tools holds the passages.
+        # The assertions were on the system prompt of the lstatus session.
+        # The owner asked to "move lstatus onto the normal LS fill with the
+        # coming routes".
+        fill = section_session.prompt_for_tools(
+            section_session.prompt_for_section(
+                section_session.FILL_PROMPT.read_text(encoding="utf-8"), "LS"),
+            held["tools"])
+        self.assertIn("Use `count_where`", fill)
+        self.assertIn("Use `household_check`", fill)
         answer = json.loads(held["dispatch"](COUNT, {
             "condition": {"all": [eq(src("worked"), 1), EMPLOYED]}}))
         # worked is 1 in the even rows; the bound lstatus is 1 in rows 0-15.
@@ -1092,9 +1103,15 @@ class ThePromptTests(unittest.TestCase):
 
     def test_each_prompt_names_each_tool_only_when_it_is_offered(self):
         prompts = HERE.parent / "prompts"
-        for name in ("section-fill.md", "lstatus-specialist.md",
-                     "card-conversation.md"):
-            text = (prompts / name).read_text(encoding="utf-8")
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with
+        # the lstatus session, so it left the list. The fill prompt holds LS
+        # section passages, so each text first goes through
+        # prompt_for_section for LS, as in an LS session (the passages of
+        # every section stay, and no marker line). The owner asked to "move
+        # lstatus onto the normal LS fill with the coming routes".
+        for name in ("section-fill.md", "card-conversation.md"):
+            text = section_session.prompt_for_section(
+                (prompts / name).read_text(encoding="utf-8"), "LS")
             for tool in (COUNT, HOUSEHOLD):
                 with self.subTest(prompt=name, tool=tool):
                     offered = section_session.prompt_for_tools(text, [{"name": tool}])
@@ -1117,8 +1134,12 @@ class ThePromptTests(unittest.TestCase):
                       "lstatus 1.", fill)
         self.assertIn("urban, subnatid1, a household weight, int_month or wave",
                       fill)
-        self.assertIn("the people younger than minlaborage who answered the "
-                      "work question", text("lstatus-specialist.md"))
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone, and
+        # its sentence "the people younger than minlaborage who answered the
+        # work question" with it. lstatus is in the LS fill, whose count
+        # passage names the same check.
+        self.assertIn("the people younger than minlaborage who have a labor "
+                      "status", fill)
         talk = text("card-conversation.md")
         self.assertIn('"how many employed have no industry?"', talk)
         self.assertIn("never a household id", talk)

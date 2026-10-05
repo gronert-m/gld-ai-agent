@@ -25,7 +25,8 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 import checker_layer as checks  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
+import section_run  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
@@ -340,7 +341,7 @@ class RepairStateTests(unittest.TestCase):
             gateway, system, tools, dispatch, observer=observer)
 
     def test_a_repair_before_any_submit_is_refused_by_the_session(self):
-        built = section_session.LstatusSession(
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={'labor-form': self.pdf},
@@ -625,24 +626,29 @@ class RenderNoteTests(unittest.TestCase):
             adapter.UnsupportedConstruction('\x1b[31m bad text: x')))
 
     def test_the_pilot_asks_for_the_note(self):
+        # CHANGED (2026-10-05, option B): the lstatus step is
+        # section_run._execute_lstatus (it was lstatus_pilot._execute_and_
+        # persist, which is gone with the pilot loop). The assertion does not
+        # change: the lstatus block need not write every route.
         attempt = Path(self.temporary.name) / 'attempt-pilot'
         attempt.mkdir()
         (attempt / section_session.ACCEPTANCE_RECEIPT).write_text('{}')
         shared = {'scope': {'row_count': 3}}
-        with mock.patch.object(lstatus_pilot, '_payload_records',
+        with mock.patch.object(run_common, '_payload_records',
                                return_value=(shared, {})), \
-                mock.patch.object(lstatus_pilot, '_read_json_snapshot',
+                mock.patch.object(run_common, '_read_json_snapshot',
                                   return_value=({'variable': 'lstatus'}, 'a' * 64)), \
-                mock.patch.object(lstatus_pilot, '_verify_acceptance'), \
-                mock.patch.object(lstatus_pilot, '_runtime_inputs',
+                mock.patch.object(run_common, '_verify_acceptance'), \
+                mock.patch.object(section_run, '_lstatus_runtime_inputs',
                                   return_value={'before': {}}), \
-                mock.patch.object(lstatus_pilot.proposal_executor,
+                mock.patch.object(run_common.proposal_executor,
                                   'LstatusRuntimeExecutor'), \
-                mock.patch.object(lstatus_pilot.proposal_runtime,
+                mock.patch.object(run_common.proposal_runtime,
                                   'run_submission') as run, \
-                mock.patch.object(lstatus_pilot.proposal_review,
+                mock.patch.object(run_common.proposal_review,
                                   'persist_checked_attempt'):
-            lstatus_pilot._execute_and_persist(Path('survey'), object(), attempt)
+            section_run._execute_lstatus(Path('survey'), object(), attempt,
+                                         section='LS')
         self.assertIs(False, run.call_args.kwargs['render_required'])
 
 

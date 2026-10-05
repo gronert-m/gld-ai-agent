@@ -39,10 +39,12 @@ import geo_fixtures as geo  # noqa: E402
 import harmonize  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_review  # noqa: E402
+import questionnaire_extract as qx  # noqa: E402
+import run_fixtures as run_fx  # noqa: E402
+import section_run  # noqa: E402
 import section_session  # noqa: E402
 import test_document_access as docs  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
-import test_section_session as session_tests  # noqa: E402
 import test_weight_card as weight_tests  # noqa: E402
 
 _HELD_SOCKET = None
@@ -886,42 +888,65 @@ class TheFrontDoorTests(unittest.TestCase):
         self.assertEqual([], self.opener.urls)
 
 
-class TheLstatusSessionTests(unittest.TestCase):
-    """The lstatus session of the SectionSessionCase fixture (borrowed, so
-    the tests of that case do not run twice)."""
+class TheLstatusSessionTests(run_fx.RunCase):
+    """The lstatus agent of the LS fill on the invented survey of the whole
+    run.
 
-    def setUp(self):
-        session_tests.SectionSessionCase.setUp(self)
+    CHANGED (2026-10-05, option B): the lstatus specialist session and its
+    prompt are gone. lstatus is in the normal LS fill, and the fill gets the
+    benchmark tools of a run. The tests built the lstatus session of the
+    SectionSessionCase fixture and read its prompt (PROMPT); they now run one
+    LS fill batch of lstatus and read the fill prompt. Its benchmark passage
+    names "the variable that the value checks"; the specialist passage said
+    "Name lstatus as the variable." Owner addition 3 (2026-10-02): "The fill,
+    the lstatus session and the [s] conversation get the tool." The owner
+    asked on 2026-10-05 to "move lstatus onto the normal LS fill with the
+    coming routes"."""
 
-    def make_session(self, *args, **kwargs):
-        return session_tests.SectionSessionCase.make_session(self, *args, **kwargs)
+    def fill(self, requests):
+        build = section_run._load_or_build_payload(self.survey, section="LS")
+        shared = json.loads(Path(build.shared_path).read_text(encoding="utf-8"))
+        document = shared["questionnaires"]["documents"][0]["id"]
+        found = qx.find_from_extract(self.survey, build,
+                                     run_fx.extract(document), section="LS",
+                                     extract_revision="1" * 64)
+        runners = []
+        section_session.run_section_fill(
+            self.survey, build, section="LS", variables=["lstatus"],
+            find=found, runner_factory=docs.factory(runners, requests),
+            column_index=True)
+        return runners[0]
+
+    def register(self, opener):
+        bt.register(bt.RunContext(
+            survey=self.survey, folder=self.work, country="TST", year=2024,
+            lookups=True, opener=opener, store=None))
+        self.addCleanup(bt.clear)
 
     def test_the_lstatus_session_gets_the_tool(self):
-        opener = Opener(ilostat={"UNE_DEAP_SEX_AGE_RT_A": [(2024, 6.5)]})
-        register(self, opener=opener)
-        built, holder, _draft = self.make_session(lambda _dispatch: None)
-        names = [tool["name"] for tool in holder["tools"]]
+        self.register(Opener(ilostat={"UNE_DEAP_SEX_AGE_RT_A": [(2024, 6.5)]}))
+        runner = self.fill([[(bt.LOOKUP_TOOL, {
+            "variable": "lstatus", "indicator": "ILOSTAT:unemployment_rate"})]])
+        names = [tool["name"] for tool in runner.tools]
         self.assertIn(bt.LOOKUP_TOOL, names)
         self.assertLess(names.index(bt.LOOKUP_TOOL),
                         names.index("submit_variable_proposal"))
-        reply = json.loads(built.dispatch(bt.LOOKUP_TOOL, {
-            "variable": "lstatus", "indicator": "ILOSTAT:unemployment_rate"}))
+        reply = runner.replies[0][0]
         self.assertEqual(("found", 6.5), (reply["status"], reply["value"]))
-        prompt = section_session.prompt_for_tools(
-            section_session.PROMPT.read_text(encoding="utf-8"), holder["tools"])
-        self.assertIn("Name lstatus as the variable.", " ".join(prompt.split()))
+        self.assertIn("Name the variable that the value checks.",
+                      " ".join(runner.system.split()))
 
     def test_no_tool_without_the_run(self):
-        _built, holder, _draft = self.make_session(lambda _dispatch: None)
-        self.assertNotIn(bt.LOOKUP_TOOL, [tool["name"] for tool in holder["tools"]])
-        bare = section_session.prompt_for_tools(
-            section_session.PROMPT.read_text(encoding="utf-8"), holder["tools"])
-        self.assertNotIn("lookup_benchmark", bare)
+        runner = self.fill([[(bt.LOOKUP_TOOL, {
+            "variable": "lstatus", "indicator": "ILOSTAT:unemployment_rate"})]])
+        self.assertNotIn(bt.LOOKUP_TOOL, docs.tools_of(runner))
+        self.assertNotIn("lookup_benchmark", runner.system)
+        self.assertEqual("refused", runner.replies[0][0]["status"])
 
     def test_the_prompts_without_the_tools_are_as_before(self):
         # The passages are marked, so a session with no benchmark tool sees
         # the prompt text of before: one blank line between the paragraphs.
-        for path in (section_session.FILL_PROMPT, section_session.PROMPT):
+        for path in (section_session.FILL_PROMPT, section_session.GENERIC_PROMPT):
             with self.subTest(prompt=path.name):
                 bare = section_session.prompt_for_tools(
                     path.read_text(encoding="utf-8"), [])

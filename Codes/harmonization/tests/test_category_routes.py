@@ -213,8 +213,14 @@ class CategoryVariablesTests(unittest.TestCase):
         # wage_no_compen allows routes in its policy, but it is not a
         # category variable, so its routes still get the cannot_run card.
         self.assertNotIn("wage_no_compen", catalog.ROUTE_VARIABLES)
-        self.assertEqual(["educat7", "urban"], section_session.route_variables(
-            ["wage_no_compen", "educat7", "lstatus", "urban", "age"]))
+        # CHANGED (2026-10-05, option B): lstatus is a route variable of the
+        # LS fill now, so the fill gives it the route rules. The list was
+        # ["educat7", "urban"]. The owner asked to "move lstatus onto the
+        # normal LS fill with the coming routes".
+        self.assertEqual(["educat7", "lstatus", "urban"],
+                         section_session.route_variables(
+                             ["wage_no_compen", "educat7", "lstatus", "urban",
+                              "age"]))
 
 
 class RouteExecutionTests(unittest.TestCase):

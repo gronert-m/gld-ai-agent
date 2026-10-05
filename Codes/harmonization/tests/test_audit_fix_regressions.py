@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import json
 import sys
@@ -23,6 +24,11 @@ for folder in (HERE, HARMONIZATION, READINESS):
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
+
+# CHANGED (2026-10-05, option B): run_lstatus_pilot is gone with the pilot
+# loop. Its body was run_variable_agent for lstatus, so the tests run that.
+run_lstatus = functools.partial(section_session.run_variable_agent,
+                                variable="lstatus")
 from test_schema_catalog import age_exact, lstatus_routing  # noqa: E402
 from test_section_session import _text_pdf  # noqa: E402
 
@@ -256,7 +262,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
         def runner_factory(_provider, _system, _tools, dispatch, *, observer=None):
             return _InertRunner(dispatch, observer)
 
-        return section_session.LstatusSession(
+        return section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -371,7 +377,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
         marker.write_text("unchanged", encoding="utf-8")
 
         with self.assertRaisesRegex(section_session.SectionSessionError, "already exists"):
-            section_session.run_lstatus_pilot(
+            run_lstatus(
                 self.survey,
                 build,
                 attempt_id="reused",
@@ -391,7 +397,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
 
         with self.assertRaisesRegex(section_session.SectionSessionError,
                                     "symlink or junction"):
-            section_session.run_lstatus_pilot(
+            run_lstatus(
                 self.survey,
                 build,
                 attempt_id="escaped-attempt",
@@ -430,7 +436,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
 
             return _InertRunner(dispatch, observer, submit)
 
-        result = section_session.run_lstatus_pilot(
+        result = run_lstatus(
             self.survey,
             build,
             attempt_id="changes-before-save",
@@ -485,7 +491,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
                     return FailingAfterAcceptance(dispatch, observer, submit)
 
                 with self.assertRaises(type(raised)) as caught:
-                    section_session.run_lstatus_pilot(
+                    run_lstatus(
                         self.survey,
                         build,
                         attempt_id=attempt_id,
@@ -548,7 +554,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
                 section_session.SectionSessionError,
                 "proposal was saved, but its acceptance receipt"
             ) as caught:
-                section_session.run_lstatus_pilot(
+                run_lstatus(
                     self.survey,
                     build,
                     attempt_id="receipt-failure",

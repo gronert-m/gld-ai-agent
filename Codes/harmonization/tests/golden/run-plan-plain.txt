@@ -9,7 +9,7 @@
 11:23:45      GEO 2, EDU 5, labor status 3, main job 11,
 11:23:45      industry 3 by model and 1 by code,
 11:23:45      occupation 3 by model and 1 by code, wage 2 variables
-11:23:45      each agent: one questionnaire read and one fill; at most 200
+11:23:45      each agent: one questionnaire read and one fill; at most 180
 11:23:45      requests in all
 11:23:45 4  calculate and check              free, local Python
 11:23:45 5  show one card per variable       free

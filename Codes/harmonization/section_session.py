@@ -15,8 +15,16 @@ variables of one section in one conversation. It opens with the trimmed
 evidence of the find (``trim_evidence``) and the packed output schemas
 (``pack_output_schemas``). Each variable keeps its own
 ``VariableAgentSession`` slot with its own hash checks, draft, repair budget
-and acceptance files. ``VariableAgentSession`` and ``LstatusSession`` do not
-change.
+and acceptance files. ``VariableAgentSession`` does not change.
+
+CHANGED (2026-10-05, option B): ``LstatusSession`` and ``run_lstatus_pilot``
+are gone, with the prompt lstatus-specialist.md. lstatus is a variable of
+the LS fill, so its slot is a ``VariableAgentSession`` like every other
+slot, with the row-unit gate of lstatus (person or person_period). The LS
+fill evidence holds the column index of the assembled dataset
+(``column_index``), as the opening of the lstatus session held it. The
+lstatus review (2026-10-04), option B: "move lstatus onto the normal LS fill
+with the coming routes".
 
 CHANGED (2026-10-01, B4a items 8 to 11): the reads are cheaper. Owner,
 2026-10-01: "shouldnt find agent, once seeing that, just do an extract of
@@ -113,10 +121,13 @@ from transport_control import ToolResult  # noqa: E402
 
 
 GENERIC_PROMPT = HERE / "prompts" / "variable-specialist.md"
-PROMPT = HERE / "prompts" / "lstatus-specialist.md"  # compatibility alias
 GENERIC_AGENT_NAME = "variable-specialist"
-AGENT_NAME = "lstatus-specialist"
+# CHANGED (2026-10-05, option B): PROMPT (lstatus-specialist.md) and
+# AGENT_NAME ("lstatus-specialist") are gone with the lstatus session. VARIABLE
+# names the variable with the row-unit gate of person or person_period
+# (LSTATUS_ROW_UNITS).
 VARIABLE = "lstatus"
+LSTATUS_ROW_UNITS = frozenset({"person", "person_period"})
 MAX_SEARCH_RESULTS = 30
 MAX_PAGES_PER_READ = 12
 MAX_QUERY_CHARS = 500
@@ -232,13 +243,17 @@ def chain_check_of(survey: Path | str, find: Any,
 
 def route_variables(variables: Sequence[str]) -> list[str]:
     """The variables of a batch that may use the routes (ROUTE_STRATEGY):
-    the category variables other than lstatus, in batch order.
+    the category variables (schema_catalog.CHAIN_VARIABLES), in batch order.
 
     Added (2026-10-04, routes for every category variable). Owner,
     2026-10-04: "ok so that should be possible with any GLD variable.., to
-    build with several questions", then "yes do that". lstatus has its own
-    specialist session, so it is never in a fill batch."""
-    return [name for name in variables if name in schema_catalog.ROUTE_VARIABLES]
+    build with several questions", then "yes do that".
+
+    CHANGED (2026-10-05, option B): lstatus too. It is filled in the LS fill,
+    so its routes follow the rules of the fill: the classification of the
+    find, the chain check and the counts of the data steps. Before, lstatus
+    had its own specialist session and was never in a fill batch."""
+    return [name for name in variables if name in schema_catalog.CHAIN_VARIABLES]
 
 
 def executable_strategies(variables: Sequence[str]) -> list[str]:
@@ -2676,6 +2691,24 @@ def prompt_for_tools(text: str, tools: Sequence[Mapping[str, Any]]) -> str:
         lambda found: found["body"] if found["tool"] in offered else "", str(text))
 
 
+# Added (2026-10-05, option B): the fill and the find prompts hold the rules
+# of the LS variables (minlaborage with no document, lstatus) between two
+# section marker lines. prompt_for_section() keeps such a passage only in a
+# session of that section, so the other agents do not pay its tokens. The
+# marker lines never reach the model.
+_SECTION_PASSAGE = re.compile(
+    r"^<!-- section: (?P<section>[A-Z]+) -->\n(?P<body>.*?)^<!-- end section -->\n",
+    re.M | re.S)
+
+
+def prompt_for_section(text: str, section: str | None) -> str:
+    """The prompt text for a session of ``section``: the passage of a marked
+    section stays only in a session of that section."""
+    return _SECTION_PASSAGE.sub(
+        lambda found: found["body"] if found["section"] == section else "",
+        str(text))
+
+
 class ValueFreeRequestLog:
     """Append only request metadata already sanitized by readiness_chat."""
 
@@ -4069,24 +4102,10 @@ class VariableAgentSession:
         )
 
 
-class LstatusSession(VariableAgentSession):
-    """Compatibility wrapper with the labor-status prompt and row-unit gate."""
-
-    # CHANGED (2026-10-02, benchmarks): the lstatus session gets the
-    # benchmark tools. Owner addition 3: "The fill, the lstatus session and
-    # the [s] conversation get the tool."
-    BENCHMARKS = True
-
-    def __init__(self, **kwargs: Any) -> None:
-        task = kwargs.get("task_payload")
-        if not isinstance(task, Mapping) or task.get("variable") != VARIABLE:
-            raise SectionSessionError("The lstatus specialist received another variable")
-        super().__init__(
-            **kwargs,
-            agent_name=AGENT_NAME,
-            system_prompt=PROMPT.read_text(encoding="utf-8"),
-            allowed_row_units={"person", "person_period"},
-        )
+# CHANGED (2026-10-05, option B): the class LstatusSession is gone. It was
+# the session of the labor-status pilot loop (its prompt
+# lstatus-specialist.md, the benchmark tools and the row-unit gate). lstatus
+# is a slot of the LS fill now, with the same gate (LSTATUS_ROW_UNITS).
 
 
 # ---------------------------------------------------------------------------
@@ -4101,6 +4120,7 @@ def trim_evidence(
     variables: Sequence[str],
     labor_universe: Mapping[str, Any] | None = None,
     weight_rule: Mapping[str, Any] | None = None,
+    column_index: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The evidence of the fill: the shortlisted columns and questions only.
 
@@ -4129,6 +4149,15 @@ def trim_evidence(
     Owner, 2026-10-01: "compare the sums with the population of the weight's
     universe; within 10% is close". With None the evidence has no such key,
     so the evidence of every other agent does not change.
+
+    CHANGED (2026-10-05, option B): ``column_index`` is the column index of
+    the assembled dataset (questionnaire_extract.column_index: name, label,
+    storage, distinct, value_labels; no data value). The LS fill gets it,
+    because its find from the questionnaire read shortlists no column for
+    lstatus, and lstatus needs the columns of the whole labor module. The
+    lstatus session of before had the same index (db938bc). With None the
+    evidence has no such key, so the evidence of every other agent does not
+    change.
     """
     columns = shared_payload.get("columns")
     if not isinstance(columns, list):
@@ -4183,6 +4212,8 @@ def trim_evidence(
         evidence["labor_universe"] = copy.deepcopy(dict(labor_universe))
     if weight_rule is not None:
         evidence["weight_rule"] = copy.deepcopy(dict(weight_rule))
+    if column_index is not None:
+        evidence["column_index"] = copy.deepcopy(dict(column_index))
     return evidence
 
 
@@ -4321,8 +4352,12 @@ class SectionFillSession(VariableAgentSession):
         """The system prompt text, read when the session is built.
 
         Added (2026-10-01, B4b item 13). A card conversation adds its own
-        rules after the fill rules."""
-        return FILL_PROMPT.read_text(encoding="utf-8")
+        rules after the fill rules.
+
+        CHANGED (2026-10-05, option B): the passages of another section are
+        left out (prompt_for_section)."""
+        return prompt_for_section(FILL_PROMPT.read_text(encoding="utf-8"),
+                                  self.section)
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """The gated tools of a session with a person at the keyboard.
@@ -4354,6 +4389,7 @@ class SectionFillSession(VariableAgentSession):
         weight_rule: Mapping[str, Any] | None = None,
         documents: Any = None,
         chain_check: Mapping[str, Any] | None = None,
+        column_index: bool = False,
     ) -> None:
         self.status = status
         self.documents = documents
@@ -4395,6 +4431,10 @@ class SectionFillSession(VariableAgentSession):
                 agent_name=self.AGENT_NAME,
                 status=self._tell,
                 documents=documents,
+                # CHANGED (2026-10-05, option B): the row-unit gate of
+                # lstatus, which the lstatus session had.
+                allowed_row_units=(LSTATUS_ROW_UNITS if variable == VARIABLE
+                                   else None),
             )
         # CHANGED (2026-10-01, B4b item 14): a quote of the recode label rule
         # also counts when the find text of its page holds it.
@@ -4434,8 +4474,11 @@ class SectionFillSession(VariableAgentSession):
                        if self.crosstab is not None else None)
         # The trim reads the objects that passed the slot hash checks.
         # CHANGED (2026-10-01, B4b item 16): and the weight rule facts.
+        # CHANGED (2026-10-05, option B): the column index for the LS fill
+        # (``column_index``). Each slot holds the index of its payload.
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
-                                      find, names, labor_universe, weight_rule)
+                                      find, names, labor_universe, weight_rule,
+                                      first.column_index if column_index else None)
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -5074,7 +5117,9 @@ def run_variable_agent(
             "no existing result was changed."
         ) from None
 
-    agent_name = AGENT_NAME if variable == VARIABLE else GENERIC_AGENT_NAME
+    # CHANGED (2026-10-05, option B): every variable gets the generic
+    # session. lstatus had the lstatus specialist (LstatusSession).
+    agent_name = GENERIC_AGENT_NAME
     started_at = datetime.now(timezone.utc).isoformat()
     task_record = {
         "schema_version": "1.0",
@@ -5118,8 +5163,7 @@ def run_variable_agent(
         root=harmonization_root,
     )
     try:
-        session_class = LstatusSession if variable == VARIABLE else VariableAgentSession
-        model_session = session_class(
+        model_session = VariableAgentSession(
             shared_payload=shared,
             task_payload=task,
             questionnaire_paths=questionnaire_paths,
@@ -5135,6 +5179,8 @@ def run_variable_agent(
             status=status,
             questionnaire_extract=questionnaire_extract,
             documents=documents,
+            allowed_row_units=(LSTATUS_ROW_UNITS if variable == VARIABLE
+                               else None),
         )
         return model_session.run()
     except BaseException as error:
@@ -5179,33 +5225,8 @@ def run_variable_agent(
         raise
 
 
-def run_lstatus_pilot(
-    survey_root: Path | str,
-    payload_build: Any,
-    *,
-    attempt_id: str | None = None,
-    runner_factory: Callable[..., Any] | None = None,
-    review_feedback: str | None = None,
-    column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
-    revision_of: str | None = None,
-    prior_attempt: Mapping[str, Any] | None = None,
-    status: Callable[..., None] | None = None,
-    questionnaire_extract: Mapping[str, Any] | None = None,
-) -> SessionResult:
-    """Run the lstatus specialist with its established public interface."""
-    return run_variable_agent(
-        survey_root,
-        payload_build,
-        variable=VARIABLE,
-        attempt_id=attempt_id,
-        runner_factory=runner_factory,
-        review_feedback=review_feedback,
-        column_loader=column_loader,
-        revision_of=revision_of,
-        prior_attempt=prior_attempt,
-        status=status,
-        questionnaire_extract=questionnaire_extract,
-    )
+# CHANGED (2026-10-05, option B): run_lstatus_pilot is gone. It ran the
+# lstatus specialist of the pilot loop (lstatus_pilot.run).
 
 
 _SAFE_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -5491,8 +5512,13 @@ def run_section_fill(
     review_feedback: str | None = None,
     status: Callable[..., None] | None = None,
     labor_universe: Mapping[str, Any] | None = None,
+    column_index: bool = False,
 ) -> SectionFillResult:
     """Run one fill batch of a section from a ``payload_builder.PayloadBuild``.
+
+    CHANGED (2026-10-05, option B): ``column_index`` puts the column index of
+    the assembled dataset into the evidence (the LS fill, which fills
+    lstatus).
 
     CHANGED (2026-10-01, B4b item 16): a batch with weight or weight_q and a
     column loader gets the weight rule facts of each numeric column of the
@@ -5598,6 +5624,7 @@ def run_section_fill(
                                           column_loader),
             documents=inputs.documents,
             chain_check=chain_check_of(survey, find, names),
+            column_index=column_index,
         )
         result = session.run()
     except BaseException as error:

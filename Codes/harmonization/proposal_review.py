@@ -1230,6 +1230,11 @@ MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
 # The reason of an unresolved minimum age that the fill prompt and the
 # contracts ask for. Owner, 2026-10-04: "it should still show unresolved".
 NO_MINIMUM_AGE = "the questionnaire states no minimum age"
+# CHANGED (2026-10-05, option B): the reason of an unresolved minimum age of a
+# survey with no document. The fill prompt asks for these exact words. Owner,
+# 2026-10-05: "if there is no questionnaire and no codebook, it will just go
+# tabulate the minimum age or get the summary from the non-missing response".
+NO_DOCUMENT_AGE = "no document states a minimum age"
 
 
 _FOUR_DIGIT_CODE = re.compile(r"[0-9]{4}")
@@ -1415,7 +1420,10 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     # CHANGED (2026-10-04, the route table after the template lines): a
     # route result can hold the people that the labor-age rule cleared
     # after a route.
-    optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY, _TEMPLATE_CLEARED}
+    # CHANGED (2026-10-05, option B): and the counts of the data steps of a
+    # chain from the data (_check_chain_steps below).
+    optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY, _TEMPLATE_CLEARED,
+                _CHAIN_STEPS}
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - optional - {_AFTER_RULE} != expected_diagnostics:
         raise ProposalReviewError(
@@ -1427,7 +1435,8 @@ def _read_result(root: Path) -> dict[str, Any] | None:
         )
     for name in (*_DIAGNOSTIC_COUNTS,
                  *(item for item in optional
-                   if item in diagnostics and item != _TEMPLATE_CLEARED)):
+                   if item in diagnostics
+                   and item not in (_TEMPLATE_CLEARED, _CHAIN_STEPS))):
         count = diagnostics.get(name)
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise ProposalReviewError(
@@ -1478,6 +1487,10 @@ def _read_result(root: Path) -> dict[str, Any] | None:
             != age_gate["rows_set_missing"]):
         raise ProposalReviewError(
             "result.json does not contain valid template line counts")
+    # CHANGED (2026-10-05, option B): the counts of the data steps.
+    if _CHAIN_STEPS in diagnostics:
+        _check_chain_steps(diagnostics,
+                           _read_json(_artifact_path(root, "proposal.json")))
     return result
 
 
@@ -1843,6 +1856,10 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     # people that the labor-age rule cleared after a route, when there are
     # some. The route counts above are then counted after the rule.
     cleared = display.get(_TEMPLATE_CLEARED)
+    # CHANGED (2026-10-05, option B): the counts of the data steps of a chain
+    # from the data, when the display holds them (routes with chain_source
+    # "data"). persist_checked_attempt checks them.
+    steps = display.get(_CHAIN_STEPS)
     return {
         "route_counts": routes,
         "labor_age_gate": {
@@ -1853,6 +1870,8 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         **after_rule,
         **({_TEMPLATE_CLEARED: copy.deepcopy(list(cleared))}
            if isinstance(cleared, list) and cleared else {}),
+        **({_CHAIN_STEPS: copy.deepcopy(list(steps))}
+           if isinstance(steps, list) else {}),
     }
 
 
@@ -1981,6 +2000,10 @@ def persist_checked_attempt(
     if variable == VARIABLE:
         summary = _result_summary(checked.execution.after[VARIABLE])
         diagnostics = _execution_diagnostics(execution_display)
+        # CHANGED (2026-10-05, option B): a new lstatus result with data
+        # steps needs their counts, as a route result of another variable.
+        _check_chain_steps(diagnostics, checked.prepared.proposal,
+                           required=True)
     else:
         # CHANGED (2026-09-30, GEO section run): the executor's display
         # gives the summary. It is checked with the reader's rules and bound
@@ -2799,13 +2822,21 @@ def _table_lines(cells: Sequence[str], widths: Sequence[int],
 
 
 def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
-                 proposal: Mapping[str, Any], root: Path | None = None) -> list[str]:
+                 proposal: Mapping[str, Any], root: Path | None = None,
+                 result: Mapping[str, Any] | None = None) -> list[str]:
     """Two tables of the same routes in the same order: the questionnaire
     chain with its conclusion, then the data condition with the agent's
     interpretation and the GLD map.
 
     CHANGED (2026-09-29, card keys): the data table writes the condition in
-    Stata-like syntax over the source variables and their stored codes."""
+    Stata-like syntax over the source variables and their stored codes.
+
+    CHANGED (2026-10-05, option B): a route of lstatus can take its chain
+    from the data. Then the questionnaire table gets the title of the chain
+    (chain_title), and under it the steps of the chain with the counts of
+    ``result`` and the flag to check the chain (chain_step_lines), as on
+    the route card of another category variable. With the printed chain
+    the lines do not change."""
     strategy = construction.get("strategy")
     if strategy is None:
         return ["no construction (the proposal is unresolved)"]
@@ -2815,8 +2846,15 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         return [f"copy {source} to lstatus ({conversion})"]
     codes, columns = _stata_codes(proposal)
     widths = _DATA_WIDTHS
-    lines = (_question_lines(screen, construction, proposal) + [""]
+    title = chain_title(proposal)
+    lines = (_question_lines(screen, construction, proposal, heading=title,
+                             widths=(_CHAIN_WIDTHS if title == "questionnaire"
+                                     else _DATA_CHAIN_WIDTHS)) + [""]
              if construction.get("routes") else [])
+    steps = chain_step_lines(screen, proposal, result) \
+        if construction.get("routes") else []
+    if steps:
+        lines += steps + [""]
     rows: list[tuple[str, Sequence[str]]] = []
     used: list[tuple[str, Any]] = []
 
@@ -6494,11 +6532,14 @@ def unresolved_logic(proposal: Mapping[str, Any],
         return _UNRESOLVED_LOGIC[origin], False
     # CHANGED (2026-10-04, the minimum ages): a minimum age that the
     # questionnaire does not state gives its reason as the LOGIC line.
-    if origin is None and proposal.get("variable") in MINIMUM_AGE_VARIABLES \
-            and any(isinstance(item, Mapping) and isinstance(item.get("issue"), str)
-                    and item["issue"].strip().casefold().startswith(NO_MINIMUM_AGE)
-                    for item in proposal.get("limitations") or []):
-        return NO_MINIMUM_AGE, False
+    # CHANGED (2026-10-05, option B): and a minimum age of a survey with no
+    # document (NO_DOCUMENT_AGE).
+    if origin is None and proposal.get("variable") in MINIMUM_AGE_VARIABLES:
+        for reason in (NO_MINIMUM_AGE, NO_DOCUMENT_AGE):
+            if any(isinstance(item, Mapping) and isinstance(item.get("issue"), str)
+                   and item["issue"].strip().casefold().startswith(reason)
+                   for item in proposal.get("limitations") or []):
+                return reason, False
     if origin is None:
         column = _codes_column(proposal)
         if column is not None:
@@ -6618,7 +6659,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     _block(screen, "WHAT", [_what_line(variable)] + proposal_lines(proposal))
     _block(screen, "SOURCE", _source_lines(proposal, root))
     _block(screen, "LOGIC", _recall_lines(proposal)
-           + _logic_lines(screen, construction, proposal, root))
+           + _logic_lines(screen, construction, proposal, root, result))
     mapped = _map_lines(screen, proposal, root)
     if mapped:
         _block(screen, "MAP", mapped)

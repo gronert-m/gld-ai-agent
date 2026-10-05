@@ -1065,6 +1065,15 @@ def execute_lstatus(
         template_cleared=template_cleared,
     )
     display["route_counts_after_rule"] = True
+    # CHANGED (2026-10-05, option B): the counts of each data step of a
+    # route with the chain source "data", as for the other category
+    # variables (execute_variable). Code counts each step from the bound
+    # columns. A route with the printed chain has no data step, so its
+    # display does not change. Owner, 2026-10-04: "it should imply the route
+    # based on the missing, or near missing responses".
+    if route_chain.data_routes(proposal_copy):
+        display["chain_steps"] = route_chain.step_counts(proposal_copy,
+                                                         base_columns)
     return LstatusExecution(result=result, display=display)
 
 

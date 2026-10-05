@@ -1,7 +1,17 @@
-"""Offline tests for the lstatus specialist session. No model calls."""
+"""Offline tests for the lstatus specialist session. No model calls.
+
+CHANGED (2026-10-05, option B): the lstatus specialist session
+(section_session.LstatusSession and run_lstatus_pilot) is gone with the pilot
+loop. Its machinery is VariableAgentSession and run_variable_agent, and the
+fill slot of lstatus is a VariableAgentSession with the row-unit gate of
+lstatus (LSTATUS_ROW_UNITS). The tests build that session in place of
+LstatusSession; their assertions do not change, except the one test of the
+wrapper (see its CHANGED note).
+"""
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import io
 import json
@@ -25,6 +35,10 @@ import readiness_chat  # noqa: E402
 import request_log_fakes as gateway_fakes  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session as session  # noqa: E402
+
+# CHANGED (2026-10-05, option B): run_lstatus_pilot is gone with the pilot
+# loop. Its body was run_variable_agent for lstatus, so the tests run that.
+run_lstatus = functools.partial(session.run_variable_agent, variable="lstatus")
 from transport_control import RequestControl, ToolResult  # noqa: E402
 
 
@@ -246,7 +260,7 @@ class SectionSessionCase(unittest.TestCase):
         stale_task["shared_payload"]["sha256"] = "d" * 64
         with self.assertRaisesRegex(
                 session.SectionSessionError, "identify this shared payload"):
-            session.LstatusSession(
+            session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
                 shared_payload=self.shared,
                 task_payload=stale_task,
                 questionnaire_paths={"labor-form": self.pdf},
@@ -292,7 +306,7 @@ class SectionSessionCase(unittest.TestCase):
         task_payload = self.task if task_payload is None else task_payload
         categorical_profiles = (self.categories if categorical_profiles is None
                                 else categorical_profiles)
-        built = session.LstatusSession(
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
             shared_payload=shared_payload,
             task_payload=task_payload,
             questionnaire_paths={"labor-form": self.pdf},
@@ -473,22 +487,36 @@ class SectionSessionCase(unittest.TestCase):
         self.assertEqual("age", opening["variable_task"]["variable"])
 
     def test_lstatus_wrapper_still_rejects_another_variable(self):
+        # CHANGED (2026-10-05, option B): the wrapper LstatusSession and its
+        # check "received another variable" are gone. The gate that stays for
+        # lstatus is its row unit (LSTATUS_ROW_UNITS): the lstatus slot
+        # refuses a task of the row unit household. The other direction: the
+        # row unit person passes.
+        shared = json.loads(json.dumps(self.shared))
+        shared["scope"]["row_unit"] = "household"
         task = json.loads(json.dumps(self.task))
-        task["variable"] = "age"
+        task["shared_payload"]["sha256"] = _shared_sha(shared)
+        options = dict(
+            questionnaire_paths={"labor-form": self.pdf},
+            categorical_profiles=self.categories,
+            proposal_path=(self.root / "Work" / "harmonization"
+                           / "proposal.json"),
+            request_log_path=(self.root / "Work" / "harmonization"
+                              / "requests.jsonl"),
+            attempt_id="wrong-unit",
+            output_root=self.root / "Work" / "harmonization",
+            runner_factory=lambda *_args, **_kwargs: ScriptedRunner(
+                lambda *_a: None, None, lambda _dispatch: None),
+        )
         with self.assertRaisesRegex(
-                session.SectionSessionError, "received another variable"):
-            session.LstatusSession(
-                shared_payload=self.shared,
-                task_payload=task,
-                questionnaire_paths={"labor-form": self.pdf},
-                categorical_profiles=self.categories,
-                proposal_path=(self.root / "Work" / "harmonization"
-                               / "proposal.json"),
-                request_log_path=(self.root / "Work" / "harmonization"
-                                  / "requests.jsonl"),
-                attempt_id="wrong-variable",
-                output_root=self.root / "Work" / "harmonization",
-            )
+                session.SectionSessionError, "supported row units"):
+            session.VariableAgentSession(
+                allowed_row_units=session.LSTATUS_ROW_UNITS,
+                shared_payload=shared, task_payload=task, **options)
+        built = session.VariableAgentSession(
+            allowed_row_units=session.LSTATUS_ROW_UNITS,
+            shared_payload=self.shared, task_payload=self.task, **options)
+        self.assertEqual("lstatus", built.variable)
 
     def test_no_questionnaire_omits_document_tools_and_attachments(self):
         shared = json.loads(json.dumps(self.shared))
@@ -504,7 +532,7 @@ class SectionSessionCase(unittest.TestCase):
             )
             return holder["runner"]
 
-        built = session.LstatusSession(
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
             shared_payload=shared,
             task_payload=task,
             questionnaire_paths={},
@@ -599,7 +627,7 @@ class SectionSessionCase(unittest.TestCase):
         def factory(_provider, _system, tools, dispatch, *, observer=None):
             return SubmitThenObserve(dispatch, observer, action)
 
-        built = session.LstatusSession(
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -811,7 +839,7 @@ class SectionSessionCase(unittest.TestCase):
                 gateway, system, tools, dispatch, observer=observer
             )
 
-        built = session.LstatusSession(
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -840,7 +868,7 @@ class SectionSessionCase(unittest.TestCase):
         def factory(_provider, _system, _tools, dispatch, *, observer=None):
             return LimitAwareRunner(dispatch, observer, lambda _dispatch: None)
 
-        built = session.LstatusSession(
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -869,7 +897,7 @@ class SectionSessionCase(unittest.TestCase):
         with self.assertRaisesRegex(
             session.SectionSessionError, "required request limit"
         ):
-            session.LstatusSession(
+            session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
                 shared_payload=self.shared,
                 task_payload=self.task,
                 questionnaire_paths={"labor-form": self.pdf},
@@ -894,7 +922,7 @@ class SectionSessionCase(unittest.TestCase):
         def factory(_provider, _system, _tools, dispatch, *, observer=None):
             return OverBudgetRunner(dispatch, observer, lambda _dispatch: None)
 
-        built = session.LstatusSession(
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -1001,7 +1029,7 @@ class SectionSessionCase(unittest.TestCase):
             return ScriptedRunner(dispatch, observer, lambda _dispatch: None)
 
         with self.assertRaisesRegex(session.SectionSessionError, "nothing was saved"):
-            session.run_lstatus_pilot(
+            run_lstatus(
                 self.root, build, attempt_id="failed-attempt",
                 runner_factory=factory,
             )
@@ -1031,7 +1059,7 @@ class SectionSessionCase(unittest.TestCase):
             return ScriptedRunner(dispatch, observer, lambda _dispatch: None)
 
         with self.assertRaisesRegex(session.SectionSessionError, "nothing was saved"):
-            session.run_lstatus_pilot(
+            run_lstatus(
                 self.root, build, attempt_id="replacement-failed",
                 runner_factory=factory,
                 review_feedback="Check the unemployment search route.",
@@ -1056,7 +1084,7 @@ class SectionSessionCase(unittest.TestCase):
     def test_pilot_rejects_attempt_id_path_escape(self):
         build = self.persisted_build()
         with self.assertRaisesRegex(session.SectionSessionError, "safe path segment"):
-            session.run_lstatus_pilot(
+            run_lstatus(
                 self.root, build, attempt_id="../../escaped",
                 runner_factory=lambda *_args, **_kwargs: None,
             )

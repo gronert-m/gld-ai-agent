@@ -22,10 +22,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
-import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
@@ -34,9 +31,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import geo_fixtures as geo  # noqa: E402
-import lstatus_pilot  # noqa: E402
 import progress  # noqa: E402
-import proposal_review  # noqa: E402
 import proposal_transport  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
@@ -118,9 +113,12 @@ class TheRetrySetupTests(rf.RunCase):
                               runner_factory=script.factory)
         self.assertEqual(0, code, "\n".join(lines))
         kinds = {record["kind"] for record in script.sessions}
+        # CHANGED (2026-10-05, option B): the set held
+        # "harmonization_specialist_task", the lstatus session. The LS fill
+        # fills lstatus now, so the run has no such session. The lstatus
+        # review, option B: "It removes the own loop ... of lstatus."
         self.assertEqual({"section_find_task", "section_fill_task",
-                          "questionnaire_read_task",
-                          "harmonization_specialist_task"}, kinds)
+                          "questionnaire_read_task"}, kinds)
         for record in script.sessions:
             with self.subTest(kind=record["kind"], section=record.get("section")):
                 self.assertEqual(session_limits.SERVER_RETRIES,
@@ -183,7 +181,11 @@ class TheFillReceiptTests(fill_tests.SectionFillCase):
 
 class TheLstatusReceiptTests(unittest.TestCase):
     """Test 3: run_variable_agent (the lstatus session), the same three
-    cases."""
+    cases.
+
+    CHANGED (2026-10-05, option B): the session is run_variable_agent for
+    lstatus. section_session.run_lstatus_pilot, which called it, is gone
+    with the pilot loop; the receipts are the code of run_variable_agent."""
 
     def setUp(self) -> None:
         self.case = audit.LstatusAuditRegressionTests(
@@ -209,9 +211,9 @@ class TheLstatusReceiptTests(unittest.TestCase):
             return FailingAfterAcceptance(dispatch, observer, submit)
 
         with self.assertRaises(type(raised)):
-            section_session.run_lstatus_pilot(
-                self.case.survey, self.build, attempt_id=attempt_id,
-                runner_factory=runner_factory)
+            section_session.run_variable_agent(
+                self.case.survey, self.build, variable="lstatus",
+                attempt_id=attempt_id, runner_factory=runner_factory)
         attempt = (self.case.survey / "Work" / "harmonization" / "variables"
                    / "lstatus" / "attempts" / attempt_id)
         self.assertTrue((attempt / "proposal.json").is_file())
@@ -331,53 +333,24 @@ class TheWholeRunTests(rf.RunCase):
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
         self.assertIn(stop_line("LS", "questionnaire read"), lines)
-        self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
+        # CHANGED (2026-10-05, option B): the line of a failed read of the
+        # lstatus session (lstatus_pilot.READ_FAILED_MESSAGE) is gone with
+        # that session, so the check names its old text.
+        self.assertNotIn(OLD_READ_FAILED, text)
         self.assertNotIn("gave no valid result", text)
 
 
-class TheSessionReadTests(unittest.TestCase):
-    """Decision D5 inside the lstatus step: a gateway error in the read
-    that the lstatus step starts stops the run, and the session does not
-    get the full PDFs in place of the extract."""
-
-    def run_step(self, outcome):
-        """Run the lstatus step with a read that raises ``outcome``. The
-        sessions and the lines stay on ``self``, also after an error."""
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        root = Path(folder.name)
-        attempt = root / "attempt"
-        self.seen: list[dict] = []
-        self.lines: list[str] = []
-
-        def session(_survey, _payload, **options):
-            self.seen.append(options)
-            return SimpleNamespace(proposal_path=attempt / "proposal.json")
-
-        def read(*_args, **_kwargs):
-            raise outcome
-
-        with mock.patch.object(section_session, "run_lstatus_pilot", session), \
-                mock.patch.object(lstatus_pilot, "_current_attempt",
-                                  side_effect=[None, attempt]):
-            return lstatus_pilot.run(
-                root, say=self.lines.append, build_payload=lambda _survey: object(),
-                run_session=session, read_questionnaire=read, in_run=True,
-                execute_and_persist=lambda *_args: None,
-                review_attempt=lambda _a, *, screen: proposal_review.ReviewDecision(
-                    "approve", attempt / "approval.json"))
-
-    def test_a_gateway_error_stops_before_the_session(self) -> None:
-        with self.assertRaises(GatewayError):
-            self.run_step(GatewayError(502))
-        self.assertEqual([], self.seen)
-        self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, "\n".join(self.lines))
-        # The other direction: another read error keeps the flag line, and
-        # the session gets the full PDFs.
-        self.assertEqual(0, self.run_step(section_session.SectionSessionError("no")))
-        self.assertEqual(1, len(self.seen))
-        self.assertIsNone(self.seen[0]["questionnaire_extract"])
-        self.assertIn(lstatus_pilot.READ_FAILED_MESSAGE, "\n".join(self.lines))
+# CHANGED (2026-10-05, option B): the class TheSessionReadTests is gone. It
+# checked decision D5 for the read that the lstatus step started inside
+# lstatus_pilot.run: a gateway error stopped the run before the session, and
+# another error gave the session the full PDFs and one flag line. The
+# lstatus step and its session are gone; the read of LS runs only in the
+# find of the agent, where a gateway error stops the run
+# (test_a_server_error_in_the_ls_read_stops_with_no_full_pdfs) and another
+# error gives the find_failed cards (test_survey_run).
+# The text of the old flag line, for the check that it never shows.
+OLD_READ_FAILED = ("The questionnaire extract failed, so the full questionnaire "
+                   "is attached.")
 
 
 class TheReceiptRuleTests(unittest.TestCase):

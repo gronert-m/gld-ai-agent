@@ -37,6 +37,23 @@ a column. `read_column_profiles` and `cross_tabulate_columns` accept every
 column name of the assembled dataset, so read another column when you need
 it. No questionnaire PDF is attached. An id that starts with `technical-` is
 a file of Doc/Technical.
+<!-- section: LS -->
+
+The labor-status agent (LS) fills minlaborage, lstatus and icls_v. When the
+survey has a document, a first read of the documents made the LS find:
+`evidence.questions` holds every question of that read, and the entries of
+the three variables name no column. When the survey has no document, the LS
+find is a find of the column index, as for every other agent. The LS
+evidence also holds `column_index`: one row for each column of the assembled
+dataset, with the name, the label, the storage type, the count of distinct
+values, and whether the column has value labels. Bind each question to its
+column from the index, and read the full profile and the codes of each
+column that you use with `read_column_profiles`. With no document, write
+each lstatus question from its column in the index: the column label as
+`text_en`, the value labels as `options`, the document id "column_index"
+and the page 1. The chain of each route then comes from the data
+(`chain_source` "data").
+<!-- end section -->
 <!-- tool: summarize_by -->
 Use `summarize_by` for a column with many values, such as an age, which
 `cross_tabulate_columns` refuses. It gives the mean, the median, the
@@ -110,6 +127,10 @@ question to it: the school attendance question for ed_mod_age, and the
 first question of the labour module for minlaborage. Code shows on the card
 the youngest age with an answer in that column. Never take the value from
 the data.
+<!-- section: LS -->
+When the survey has no document, send an unresolved minlaborage proposal
+with the limitation issue "no document states a minimum age".
+<!-- end section -->
 icls_v is "ICLS-13" by default. Use "ICLS-19" only when the questionnaire
 has questions that exclude the people who produce only for their own
 consumption from employment. When the questionnaire only identifies own-use
@@ -177,6 +198,38 @@ Bind each question of a route to its column, and map its stored codes in
 the binding `code_map`. When a question's column is missing, use another
 column and name the step in the route's `substitutes`.
 
+<!-- section: LS -->
+lstatus is the labor status. Its find marks it "several questions", so it
+uses routes. These rules hold for every lstatus proposal:
+- The scope is the universe that the questionnaire prints for the labor
+  module, for example an age filter. Write it as `scope.applies_if` over the
+  age column of the data. `evidence.labor_universe` holds that printed
+  universe when the read found one. People outside it were not asked the
+  labor questions. This is questionnaire routing. It is not the GLD
+  labor-age rule: code applies that rule after the routes, with the approved
+  age and minlaborage. Leave minlaborage out of `dependencies`.
+- Build the employment routes first, then the unemployment routes for the
+  people who are not employed. Count own-use production only as the GLD
+  contract directs. A person is outside the labor force only when every
+  employment and unemployment route that applies is false.
+- Give each route a short `label` that names its result, for example
+  "unemployed, searched". Use at most 40 characters on one line.
+- For each step of the chain, the data logic uses the column of the
+  question first. Use a proxy column only when that column is missing. Use a
+  provided variable (an NSO classification) only when neither exists. Name
+  each replaced step in `substitutes`, with the kind `proxy` or `provided`.
+- Keep each provided classification under a preserved name, for example
+  `lstatus_src_employed`. Give the code alignment of each provided
+  classification to 1, 2 and 3 in `preserve_and_compare.code_alignment`.
+  Code compares the result with it, row by row, inside the universe. When
+  the two disagree, the questionnaire variables decide lstatus. More than 10
+  disagreements in any lstatus group give a review flag with the counts per
+  group, and the person decides on the card.
+- A stored code outside the code map reads as blank. A route with `always`,
+  or with only negative tests, also takes the people with blank answers.
+  Guard it with an answered test when the questionnaire supports it.
+
+<!-- end section -->
 The routes of potential_lf and nlfreason name the bound questions of the
 owner's rule in `construction.question_roles`, as the output schema shows.
 potential_lf names the search question and the availability question, each

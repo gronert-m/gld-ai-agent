@@ -30,7 +30,6 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 import openpyxl  # noqa: E402
 
 import harmonize  # noqa: E402
-import lstatus_pilot  # noqa: E402
 import payload_builder as builder  # noqa: E402
 import plan_page  # noqa: E402
 import questionnaire_extract  # noqa: E402
@@ -510,8 +509,22 @@ class TheRebuildQuestionTests(PausedRunCase):
         self.assertEqual(["SUR"], script.sections("section_find_task"))
 
 
-class TheRouteTests(unittest.TestCase):
-    """5.2 test 6: the LAB payload of the LS route."""
+class TheOldLayoutTests(unittest.TestCase):
+    """The saved payloads of LS before option B: the LS payload with
+    minlaborage and icls_v, and the LAB payload of lstatus.
+
+    CHANGED (2026-10-05, option B): this class was TheRouteTests, "5.2 test 6:
+    the LAB payload of the LS route". Its tests checked that a stale LAB
+    payload stopped the run without a yes (lstatus_pilot._load_or_build_
+    payload) and that the section run stopped at the route payload. lstatus
+    is a task of the LS payload now, and the run no longer builds or loads
+    the LAB payload. The new tests check the same rule for the saved work of
+    before: the LS payload of before is stale ("the variable list of the
+    agent changed"), the run stops without a yes and rebuilds nothing, and
+    the LAB pointer stays as it was. The lstatus review (2026-10-04), option
+    B: "with no migration, each survey with saved LS work pays one LS
+    rebuild". The approved default of B4a: "no carry-over of approvals after
+    a code update"."""
 
     def setUp(self) -> None:
         self.case = payload_fixtures.PayloadBuilderTests(
@@ -520,23 +533,25 @@ class TheRouteTests(unittest.TestCase):
         self.addCleanup(self.case.doCleanups)
         plant_run_survey(self.case)
         self.survey = self.case.survey.resolve()
+        # The layout of 7a906b8: LAB holds lstatus, LS holds the two others.
         self.lab = self.case.build()
-        add_extra(self.survey)
-        # The LS payload is built after the new file, so only LAB is stale.
         self.ls = builder.build_and_persist_payload(
             self.survey, section="LS", assigned_variables=("minlaborage", "icls_v"))
 
-    def test_a_stale_lab_payload_stops_without_a_yes(self) -> None:
-        with self.assertRaises(lstatus_pilot.LstatusPilotError) as caught:
-            lstatus_pilot._load_or_build_payload(self.survey, rebuild=False)
-        self.assertEqual(resume_scan.REBUILD_MIDRUN.format(code="LS", cause=NEW_EXTRA),
-                         str(caught.exception))
-        # The other direction: with the yes (the default) LAB is rebuilt.
-        rebuilt = lstatus_pilot._load_or_build_payload(self.survey)
-        self.assertNotEqual(self.lab.revision, rebuilt.revision)
-        self.assertIn("lstatus", rebuilt.task_paths)
+    def test_the_ls_payload_of_before_is_stale_with_its_cause(self) -> None:
+        found = resume_scan.payload_status(
+            self.survey, "LS", variables=resume_scan.payload_variables("LS"))
+        self.assertEqual(("stale", "code", resume_scan.VARIABLES_CHANGED),
+                         (found.state, found.cause, found.detail))
+        # The other direction: an LS payload with the three variables is
+        # current.
+        builder.build_and_persist_payload(
+            self.survey, section="LS",
+            assigned_variables=("minlaborage", "lstatus", "icls_v"))
+        self.assertEqual("current", resume_scan.payload_status(
+            self.survey, "LS", variables=resume_scan.payload_variables("LS")).state)
 
-    def test_the_section_run_stops_at_the_route_payload(self) -> None:
+    def test_the_section_run_stops_at_the_ls_payload_of_before(self) -> None:
         lines: list[str] = []
         code = section_run.run(
             self.survey, section="LS", say=lines.append, ask=lambda _prompt: None,
@@ -544,12 +559,23 @@ class TheRouteTests(unittest.TestCase):
             start=run_start.StartCheck(rebuild=frozenset(), scan=None))
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
-        self.assertIn(resume_scan.REBUILD_MIDRUN.format(code="LS", cause=NEW_EXTRA),
-                      text)
-        # Nothing was rebuilt: the LAB pointer still names the old revision.
-        pointer = json.loads((self.ls.root.parent / "current.json")
-                             .read_text(encoding="utf-8"))
-        self.assertEqual(self.lab.revision, pointer["revision"])
+        self.assertIn(resume_scan.REBUILD_MIDRUN.format(
+            code="LS", cause=resume_scan.cause_text(
+                "code", resume_scan.VARIABLES_CHANGED)), text)
+        # Nothing was rebuilt: both pointers name their old revisions.
+        work = self.ls.root.parent
+        self.assertEqual(self.lab.revision, json.loads(
+            (work / "current.json").read_text(encoding="utf-8"))["revision"])
+        self.assertEqual(self.ls.revision, json.loads(
+            (work / "current-LS.json").read_text(encoding="utf-8"))["revision"])
+        # The other direction: with the yes the LS payload is rebuilt with
+        # the three variables, and the LAB pointer still does not change.
+        rebuilt = section_run._load_or_build_payload(
+            self.survey, section="LS", rebuild=frozenset({"LS"}))
+        self.assertEqual(("minlaborage", "lstatus", "icls_v"),
+                         tuple(rebuilt.task_paths))
+        self.assertEqual(self.lab.revision, json.loads(
+            (work / "current.json").read_text(encoding="utf-8"))["revision"])
 
 
 if __name__ == "__main__":

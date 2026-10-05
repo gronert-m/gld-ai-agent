@@ -1431,9 +1431,13 @@ class PayloadBuilderTests(unittest.TestCase):
 
         ledger = self.root / "fake-model-usage.json"
         with mock.patch.dict(os.environ, {"GLD_USAGE_LEDGER": str(ledger)}):
-            result = section_session.run_lstatus_pilot(
+            # CHANGED (2026-10-05, option B): run_lstatus_pilot, a wrapper
+            # of run_variable_agent for lstatus, is gone with the lstatus
+            # session, so the test calls run_variable_agent for lstatus.
+            result = section_session.run_variable_agent(
                 self.survey,
                 current,
+                variable="lstatus",
                 attempt_id="fake-model-e2e",
                 runner_factory=runner_factory,
             )

@@ -1,4 +1,28 @@
-"""Entry and orchestration tests for the connected lstatus review."""
+"""Entry and orchestration tests for the connected lstatus review.
+
+CHANGED (2026-10-05, option B): lstatus_pilot.py is gone. Its shared helpers
+are in run_common.py, and its execution step of lstatus is
+section_run._execute_lstatus (with _lstatus_runtime_inputs). The tests of the
+helpers and of that step stay, with the new module names. The tests of the
+pilot loop itself (lstatus_pilot.run, its end texts, its outcome helpers and
+its labor-status plan page) are gone with the loop; the section run tests
+check the same steps for every variable, lstatus included (resume, pause,
+skip, the note fill, the safe failure and the Ctrl-C). The removed tests are
+test_new_attempt_is_executed_printed_and_reviewed,
+test_unfinished_review_resumes_without_model_or_execution,
+test_accepted_proposal_resumes_at_local_execution,
+test_end_of_input_is_paused_and_nonzero,
+test_resumed_skip_is_reported_as_unapproved,
+test_resumed_routing_approval_keeps_the_age_caveat,
+test_saved_retry_note_is_sent_to_one_new_attempt,
+test_local_failure_skip_does_not_claim_a_result_exists,
+test_known_failure_is_nonzero_and_never_claims_completion and
+test_interrupt_is_exit_130. test_plan_yes_starts_review_flow_without_a_second_intro_prompt
+now asserts the page of the whole run. The lstatus review (2026-10-04),
+finding F36: "The pilot front door and the routing-only texts are dead in
+production, but the tests keep them." Finding F38: the shared helpers move
+to a module with a neutral name.
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,7 +41,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import harmonize  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
+import section_run  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_fixtures as fixtures  # noqa: E402
 import proposal_review  # noqa: E402
@@ -39,12 +64,12 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 self.skipTest(f"symlinks unavailable: {error}")
             plan = survey / "Work" / "harmonization" / "plan.json"
             with mock.patch.object(
-                lstatus_pilot.plan_choices, "plan_file", return_value=plan
+                run_common.plan_choices, "plan_file", return_value=plan
             ):
                 with self.assertRaisesRegex(
-                    lstatus_pilot.LstatusPilotError, "cannot contain a link"
+                    run_common.RunError, "cannot contain a link"
                 ):
-                    lstatus_pilot._harmonization_root(survey)
+                    run_common._harmonization_root(survey)
 
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -56,14 +81,14 @@ class LstatusPilotEntryTests(unittest.TestCase):
             (root / "variables").symlink_to(outside, target_is_directory=True)
             payload = SimpleNamespace(revision="e" * 64)
             with mock.patch.object(
-                lstatus_pilot.plan_choices,
+                run_common.plan_choices,
                 "plan_file",
                 return_value=root / "plan.json",
             ):
                 with self.assertRaisesRegex(
-                    lstatus_pilot.LstatusPilotError, "cannot contain a link"
+                    run_common.RunError, "cannot contain a link"
                 ):
-                    lstatus_pilot._current_attempt(survey, payload)
+                    run_common._current_attempt(survey, payload)
 
     def test_saved_proposal_reaches_aggregate_console_artifacts(self):
         import pandas as pd
@@ -188,7 +213,11 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 dataset_stat=plan_choices.dataset_stat_signature(dataset),
             )
 
-            state = lstatus_pilot._execute_and_persist(survey, payload, attempt)
+            # CHANGED (2026-10-05, option B): the lstatus step of the run
+            # (section_run._execute_lstatus); it was lstatus_pilot.
+            # _execute_and_persist. The assertions do not change.
+            state = section_run._execute_lstatus(survey, payload, attempt,
+                                                 section="LAB")
             self.assertEqual("review", state.next_action)
             result = json.loads((attempt / "result.json").read_text())
             self.assertEqual(4, result["summary"]["total_rows"])
@@ -227,12 +256,14 @@ class LstatusPilotEntryTests(unittest.TestCase):
             "output": {"schema": {}},
             "shared_payload": {"sha256": "c" * 64},
         }
+        # CHANGED (2026-10-05, option B): section_run._lstatus_runtime_inputs
+        # (it was lstatus_pilot._runtime_inputs) and the helpers of run_common.
         with mock.patch.object(
-            lstatus_pilot, "_load_columns", return_value=before
+            run_common, "_load_columns", return_value=before
         ), mock.patch.object(
-            lstatus_pilot, "_questionnaire_text", return_value={}
+            run_common, "_questionnaire_text", return_value={}
         ):
-            inputs = lstatus_pilot._runtime_inputs(
+            inputs = section_run._lstatus_runtime_inputs(
                 Path("survey"), payload, {"dependencies": []}, shared, task
             )
 
@@ -270,7 +301,7 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 pd.Series, "tolist",
                 side_effect=AssertionError("column list copy is forbidden"),
             ):
-                columns = lstatus_pilot._load_columns(payload)
+                columns = run_common._load_columns(payload)
 
             self.assertEqual([1.0, 2.0], list(columns["person_id"]))
             self.assertFalse(columns["person_id"].flags.writeable)
@@ -311,9 +342,9 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 python_profiles, "read_dta", side_effect=change_after_read
             ):
                 with self.assertRaisesRegex(
-                    lstatus_pilot.LstatusPilotError, "changed while"
+                    run_common.RunError, "changed while"
                 ):
-                    lstatus_pilot._load_columns(payload)
+                    run_common._load_columns(payload)
 
     def test_column_loader_accepts_metadata_touch_with_identical_bytes(self):
         import os
@@ -358,7 +389,7 @@ class LstatusPilotEntryTests(unittest.TestCase):
             with mock.patch.object(
                 python_profiles, "read_dta", side_effect=touch_after_read
             ):
-                columns = lstatus_pilot._load_columns(payload)
+                columns = run_common._load_columns(payload)
 
             self.assertEqual(2, reads)
             self.assertEqual([1.0, 2.0], list(columns["person_id"]))
@@ -391,7 +422,7 @@ class LstatusPilotEntryTests(unittest.TestCase):
                     "page": 1,
                 }],
             }
-            checked = lstatus_pilot._questionnaire_text(
+            checked = run_common._questionnaire_text(
                 survey, shared, proposal
             )
             self.assertIn(("labor-form:q1", 1), checked)
@@ -405,18 +436,18 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 },
             }
             with self.assertRaisesRegex(
-                lstatus_pilot.LstatusPilotError, "manifest page count"
+                run_common.RunError, "manifest page count"
             ):
-                lstatus_pilot._questionnaire_text(
+                run_common._questionnaire_text(
                     survey, wrong_pages, proposal
                 )
 
             document.write_bytes(original + b"changed-after-model")
             with self.assertRaisesRegex(
-                lstatus_pilot.LstatusPilotError,
+                run_common.RunError,
                 "manifest (digest|size)",
             ):
-                lstatus_pilot._questionnaire_text(survey, shared, proposal)
+                run_common._questionnaire_text(survey, shared, proposal)
 
     def test_only_model_fixable_local_errors_offer_an_agent_retry(self):
         attempt = Path("/survey/Work/harmonization/attempt")
@@ -428,11 +459,11 @@ class LstatusPilotEntryTests(unittest.TestCase):
         review_failure = mock.Mock(return_value=failure_decision)
 
         def unsupported(*_args):
-            raise lstatus_pilot.proposal_runtime.ProposalConstructionError(
+            raise run_common.proposal_runtime.ProposalConstructionError(
                 "unsupported route"
             )
 
-        decision = lstatus_pilot._execute_then_review(
+        decision = run_common._execute_then_review(
             Path("/survey"), object(), attempt,
             screen=screen,
             execute_and_persist=unsupported,
@@ -448,12 +479,12 @@ class LstatusPilotEntryTests(unittest.TestCase):
         review_failure.reset_mock()
 
         def trusted_failure(*_args):
-            raise lstatus_pilot.proposal_runtime.ProposalRuntimeError(
+            raise run_common.proposal_runtime.ProposalRuntimeError(
                 "trusted context mismatch"
             )
 
-        with self.assertRaises(lstatus_pilot.proposal_runtime.ProposalRuntimeError):
-            lstatus_pilot._execute_then_review(
+        with self.assertRaises(run_common.proposal_runtime.ProposalRuntimeError):
+            run_common._execute_then_review(
                 Path("/survey"), object(), attempt,
                 screen=screen,
                 execute_and_persist=trusted_failure,
@@ -499,35 +530,40 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 return failure_decision
 
             executor = SimpleNamespace(last_execution=None)
+            # CHANGED (2026-10-05, option B): the step is section_run.
+            # _execute_lstatus with the helpers of run_common; it was
+            # lstatus_pilot._execute_and_persist.
             with mock.patch.object(
-                lstatus_pilot, "_payload_records", return_value=({}, {})
+                run_common, "_payload_records", return_value=({}, {})
             ), mock.patch.object(
-                lstatus_pilot,
+                run_common,
                 "_validation_inputs",
                 return_value=validation_inputs,
             ), mock.patch.object(
-                lstatus_pilot, "_runtime_inputs", return_value=inputs
+                section_run, "_lstatus_runtime_inputs", return_value=inputs
             ), mock.patch.object(
-                lstatus_pilot.proposal_runtime,
+                run_common.proposal_runtime,
                 "validate_submission",
                 return_value=(proposal, {"schema_valid": True}),
             ) as validate, mock.patch.object(
-                lstatus_pilot.proposal_executor,
+                run_common.proposal_executor,
                 "LstatusRuntimeExecutor",
                 return_value=executor,
             ), mock.patch.object(
-                lstatus_pilot.proposal_runtime,
+                run_common.proposal_runtime,
                 "run_submission",
-                side_effect=lstatus_pilot.proposal_runtime.ProposalConstructionError(
+                side_effect=run_common.proposal_runtime.ProposalConstructionError(
                     "unsupported construction"
                 ),
             ):
-                decision = lstatus_pilot._execute_then_review(
+                decision = run_common._execute_then_review(
                     Path(temporary),
                     object(),
                     attempt,
                     screen=harmonize.plan_page.Screen(say=lambda _line: None),
-                    execute_and_persist=lstatus_pilot._execute_and_persist,
+                    execute_and_persist=lambda survey, payload, root: (
+                        section_run._execute_lstatus(survey, payload, root,
+                                                     section="LS")),
                     review_attempt=mock.Mock(),
                     persist_failed_attempt=proposal_review.persist_failed_attempt,
                     review_failed_attempt=review_failure,
@@ -565,26 +601,28 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 "approved_dependencies": {},
                 "questionnaire_documents": {"form": 1},
             }
+            # CHANGED (2026-10-05, option B): section_run._execute_lstatus and
+            # the helpers of run_common, as above.
             with mock.patch.object(
-                lstatus_pilot, "_payload_records", return_value=({}, {})
+                run_common, "_payload_records", return_value=({}, {})
             ), mock.patch.object(
-                lstatus_pilot,
+                run_common,
                 "_validation_inputs",
                 return_value=validation_inputs,
             ), mock.patch.object(
-                lstatus_pilot.proposal_runtime,
+                run_common.proposal_runtime,
                 "validate_submission",
                 return_value=(proposal, {"schema_valid": True}),
             ), mock.patch.object(
-                lstatus_pilot,
-                "_runtime_inputs",
-                side_effect=lstatus_pilot.LstatusPilotError("dataset read failed"),
+                section_run,
+                "_lstatus_runtime_inputs",
+                side_effect=run_common.RunError("dataset read failed"),
             ):
                 with self.assertRaisesRegex(
-                    lstatus_pilot.LstatusPilotError, "dataset read failed"
+                    run_common.RunError, "dataset read failed"
                 ):
-                    lstatus_pilot._execute_and_persist(
-                        Path(temporary), object(), attempt
+                    section_run._execute_lstatus(
+                        Path(temporary), object(), attempt, section="LS"
                     )
 
             acceptance = json.loads(
@@ -622,274 +660,33 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 )
                 return proposal, {"schema_valid": True}
 
+            # CHANGED (2026-10-05, option B): section_run._execute_lstatus and
+            # the helpers of run_common, as above.
             with mock.patch.object(
-                lstatus_pilot, "_payload_records", return_value=({}, {})
+                run_common, "_payload_records", return_value=({}, {})
             ), mock.patch.object(
-                lstatus_pilot,
+                run_common,
                 "_validation_inputs",
                 return_value=validation_inputs,
             ), mock.patch.object(
-                lstatus_pilot.proposal_runtime,
+                run_common.proposal_runtime,
                 "validate_submission",
                 side_effect=validate_then_replace,
             ), mock.patch.object(
-                lstatus_pilot, "_runtime_inputs"
+                section_run, "_lstatus_runtime_inputs"
             ) as runtime_inputs:
                 with self.assertRaisesRegex(
-                    lstatus_pilot.LstatusPilotError, "changed while acceptance"
+                    run_common.RunError, "changed while acceptance"
                 ):
-                    lstatus_pilot._execute_and_persist(
-                        Path(temporary), object(), attempt
+                    section_run._execute_lstatus(
+                        Path(temporary), object(), attempt, section="LS"
                     )
 
             runtime_inputs.assert_not_called()
             self.assertFalse((attempt / "acceptance.json").exists())
 
-    def test_new_attempt_is_executed_printed_and_reviewed(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            survey = Path(temporary) / "survey"
-            survey.mkdir()
-            attempt = Path(temporary) / "attempt-1"
-            result = SimpleNamespace(proposal_path=attempt / "proposal.json")
-            payload = object()
-            calls = []
-
-            def execute(received_survey, received_payload, received_attempt):
-                calls.append((received_survey, received_payload, received_attempt))
-
-            def review(received_attempt, *, screen):
-                self.assertIsInstance(screen, harmonize.plan_page.Screen)
-                self.assertEqual(attempt, received_attempt)
-                return proposal_review.ReviewDecision("approve", attempt / "approval.json")
-
-            lines = []
-            with mock.patch.object(
-                lstatus_pilot, "_current_attempt", side_effect=[None, attempt]
-            ):
-                code = lstatus_pilot.run(
-                    survey,
-                    say=lines.append,
-                    build_payload=lambda _survey: payload,
-                    run_session=lambda _survey, _payload: result,
-                    execute_and_persist=execute,
-                    review_attempt=review,
-                )
-            self.assertEqual(0, code)
-            self.assertEqual([(survey.resolve(), payload, attempt)], calls)
-            text = "\n".join(lines)
-            # CHANGED (2026-10-04, lstatus fix A3, F26): the assertion was
-            # 'Labor-status proposal received'. The lstatus lines name the variable as the
-            # lines of the other cards do. Owner, 2026-10-04: "yes" to "card
-            # fixes now".
-            self.assertIn("lstatus proposal received", text)
-            self.assertIn(lstatus_pilot.FINISHED_MESSAGE, text)
-
-    def test_unfinished_review_resumes_without_model_or_execution(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            survey = Path(temporary) / "survey"
-            survey.mkdir()
-            attempt = Path(temporary) / "attempt-1"
-            attempt.mkdir()
-            payload = object()
-            state = proposal_review.ResumeState(attempt, "review")
-            session = mock.Mock(side_effect=AssertionError("model should not run"))
-            execute = mock.Mock(side_effect=AssertionError("executor should not run"))
-            review = mock.Mock(return_value=proposal_review.ReviewDecision(
-                "approve", attempt / "approval.json"
-            ))
-            with mock.patch.object(lstatus_pilot, "_current_attempt",
-                                   return_value=attempt):
-                code = lstatus_pilot.run(
-                    survey,
-                    say=lambda _line: None,
-                    build_payload=lambda _survey: payload,
-                    run_session=session,
-                    execute_and_persist=execute,
-                    inspect_attempt=lambda _attempt: state,
-                    review_attempt=review,
-                )
-            self.assertEqual(0, code)
-            session.assert_not_called()
-            execute.assert_not_called()
-            review.assert_called_once()
-
-    def test_accepted_proposal_resumes_at_local_execution(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            survey = Path(temporary) / "survey"
-            survey.mkdir()
-            attempt = Path(temporary) / "attempt-1"
-            attempt.mkdir()
-            payload = object()
-            execute = mock.Mock()
-            session = mock.Mock(side_effect=AssertionError("model should not run"))
-            with mock.patch.object(lstatus_pilot, "_current_attempt",
-                                   return_value=attempt):
-                code = lstatus_pilot.run(
-                    survey,
-                    say=lambda _line: None,
-                    build_payload=lambda _survey: payload,
-                    run_session=session,
-                    execute_and_persist=execute,
-                    inspect_attempt=lambda _attempt: proposal_review.ResumeState(
-                        attempt, "execution"
-                    ),
-                    review_attempt=lambda *_args, **_kwargs:
-                        proposal_review.ReviewDecision("skip", attempt / "skip.json"),
-                )
-            self.assertEqual(0, code)
-            execute.assert_called_once_with(survey.resolve(), payload, attempt)
-            session.assert_not_called()
-
-    def test_end_of_input_is_paused_and_nonzero(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            survey = Path(temporary) / "survey"
-            survey.mkdir()
-            attempt = Path(temporary) / "attempt-1"
-            attempt.mkdir()
-            payload = object()
-            lines: list[str] = []
-            with mock.patch.object(lstatus_pilot, "_current_attempt",
-                                   return_value=attempt):
-                code = lstatus_pilot.run(
-                    survey,
-                    say=lines.append,
-                    build_payload=lambda _survey: payload,
-                    run_session=mock.Mock(
-                        side_effect=AssertionError("model should not run")
-                    ),
-                    inspect_attempt=lambda _attempt: proposal_review.ResumeState(
-                        attempt, "review"
-                    ),
-                    review_attempt=lambda *_args, **_kwargs:
-                        proposal_review.ReviewDecision("none", None),
-                )
-
-            self.assertEqual(lstatus_pilot.REVIEW_PENDING, code)
-            self.assertIn(lstatus_pilot.PAUSED_MESSAGE, lines)
-            self.assertNotIn(lstatus_pilot.FINISHED_MESSAGE, lines)
-
-    def test_resumed_skip_is_reported_as_unapproved(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            survey = Path(temporary) / "survey"
-            survey.mkdir()
-            attempt = Path(temporary) / "attempt-1"
-            attempt.mkdir()
-            payload = object()
-            lines: list[str] = []
-            state = proposal_review.ResumeState(
-                attempt, "complete", decision="skip",
-                decision_path=attempt / "skip.json",
-            )
-            with mock.patch.object(lstatus_pilot, "_current_attempt",
-                                   return_value=attempt), mock.patch.object(
-                proposal_review, "render_review"
-            ):
-                code = lstatus_pilot.run(
-                    survey,
-                    say=lines.append,
-                    build_payload=lambda _survey: payload,
-                    run_session=mock.Mock(
-                        side_effect=AssertionError("model should not run")
-                    ),
-                    inspect_attempt=lambda _attempt: state,
-                )
-
-            self.assertEqual(0, code)
-            self.assertIn(lstatus_pilot.SKIPPED_MESSAGE, lines)
-            self.assertNotIn(lstatus_pilot.FINISHED_MESSAGE, lines)
-
-    def test_resumed_routing_approval_keeps_the_age_caveat(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            attempt = Path(temporary) / "attempt-1"
-            attempt.mkdir()
-            approval = attempt / "approval.json"
-            approval.write_text(json.dumps({
-                "approval_scope": proposal_review.LSTATUS_ROUTING_PENDING_AGE,
-            }), encoding="utf-8")
-            state = proposal_review.ResumeState(
-                attempt, "complete", decision="approve",
-                decision_path=approval,
-            )
-            lines: list[str] = []
-            screen = harmonize.plan_page.Screen(say=lines.append)
-            with mock.patch.object(proposal_review, "render_review"):
-                code = lstatus_pilot._show_completed(screen, attempt, state)
-            self.assertEqual(0, code)
-            self.assertTrue(any(
-                "labor-age rule remains pending" in line for line in lines
-            ))
-            self.assertIn(lstatus_pilot.ROUTING_FINISHED_MESSAGE, lines)
-            self.assertNotIn(lstatus_pilot.FINISHED_MESSAGE, lines)
-
-    def test_saved_retry_note_is_sent_to_one_new_attempt(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            survey = Path(temporary) / "survey"
-            survey.mkdir()
-            old_attempt = Path(temporary) / "old-attempt"
-            new_attempt = Path(temporary) / "new-attempt"
-            old_attempt.mkdir()
-            payload = object()
-            sessions = []
-
-            def session(_survey, _payload, **options):
-                sessions.append(options)
-                return SimpleNamespace(proposal_path=new_attempt / "proposal.json")
-
-            reviews = iter([
-                proposal_review.ReviewDecision(
-                    "retry", old_attempt / "retry.json", "check the search route"
-                ),
-                proposal_review.ReviewDecision(
-                    "approve", new_attempt / "approval.json"
-                ),
-            ])
-            with mock.patch.object(lstatus_pilot, "_current_attempt",
-                                   side_effect=[old_attempt, new_attempt]):
-                code = lstatus_pilot.run(
-                    survey,
-                    say=lambda _line: None,
-                    build_payload=lambda _survey: payload,
-                    run_session=session,
-                    execute_and_persist=lambda *_args: None,
-                    inspect_attempt=lambda _attempt: proposal_review.ResumeState(
-                        old_attempt, "complete", decision="retry",
-                        decision_path=old_attempt / "retry.json",
-                    ),
-                    review_attempt=lambda *_args, **_kwargs: next(reviews),
-                )
-            self.assertEqual(0, code)
-            self.assertEqual(
-                [{"review_feedback": "check the search route"}], sessions
-            )
-
-    def test_local_failure_skip_does_not_claim_a_result_exists(self):
-        lines: list[str] = []
-        screen = harmonize.plan_page.Screen(say=lines.append)
-        feedback, code = lstatus_pilot._decision_outcome(
-            screen,
-            proposal_review.ReviewDecision(
-                "skip", Path("skip.json"), failed_attempt=True
-            ),
-        )
-        self.assertIsNone(feedback)
-        self.assertEqual(0, code)
-        self.assertIn(lstatus_pilot.FAILED_SKIPPED_MESSAGE, lines)
-        self.assertNotIn(lstatus_pilot.SKIPPED_MESSAGE, lines)
-
-    def test_known_failure_is_nonzero_and_never_claims_completion(self):
-        def fail(_survey):
-            raise payload_builder.PayloadBuildError(
-                "The confirmed assembly is stale."
-            )
-
-        lines: list[str] = []
-        code = lstatus_pilot.run(
-            "/survey", say=lines.append, build_payload=fail,
-        )
-        self.assertEqual(1, code)
-        self.assertIn("stale", lines[0])
-        self.assertEqual(lstatus_pilot.FAILED_MESSAGE, lines[-1])
-        self.assertNotIn("finished", " ".join(lines).casefold())
+    # CHANGED (2026-10-05, option B): the tests of lstatus_pilot.run are
+    # gone with the pilot loop (see the module note).
 
     def test_a_held_file_is_tried_again_then_named_in_the_error(self):
         """Added (2026-09-29): OneDrive or an antivirus can hold a file on
@@ -910,7 +707,7 @@ class LstatusPilotEntryTests(unittest.TestCase):
 
             with mock.patch.object(file_retry, "sleep"), mock.patch.object(
                     file_retry.os, "replace", side_effect=held_twice):
-                lstatus_pilot.section_session._atomic_json(
+                run_common.section_session._atomic_json(
                     target, {"attempt": 1}, root=root)
             self.assertEqual(3, len(calls))
             self.assertEqual({"attempt": 1}, json.loads(target.read_text()))
@@ -918,9 +715,9 @@ class LstatusPilotEntryTests(unittest.TestCase):
                     file_retry.os, "replace",
                     side_effect=PermissionError(13, "held")):
                 with self.assertRaises(file_retry.FileHeldError) as caught:
-                    lstatus_pilot.section_session._atomic_json(
+                    run_common.section_session._atomic_json(
                         target, {"attempt": 2}, root=root)
-            message = lstatus_pilot._safe_error(caught.exception)
+            message = run_common._safe_error(caught.exception)
             self.assertIn("would not let the run replace current.json.", message)
             self.assertIn("Run the same command again.", message)
             self.assertEqual(["current.json"], [p.name for p in root.iterdir()])
@@ -930,9 +727,9 @@ class LstatusPilotEntryTests(unittest.TestCase):
         import io  # noqa: PLC0415
 
         stream = io.StringIO()
-        screen = lstatus_pilot.plan_page.Screen(
+        screen = run_common.plan_page.Screen(
             stream=stream, plain=True, clock=lambda: "12:00:00")
-        live = lstatus_pilot._LiveLine(screen)
+        live = run_common._LiveLine(screen)
         live.step("model", "waiting for the model")
         live.tell(tokens=120)
         live.tell(action="searching the questionnaire")
@@ -947,19 +744,6 @@ class LstatusPilotEntryTests(unittest.TestCase):
             "12:00:00 ok    labor status, proposal checked, 1 request, 0:00, "
             "120 tokens",
         ], stream.getvalue().splitlines())
-
-    def test_interrupt_is_exit_130(self):
-        def interrupt(_survey):
-            raise KeyboardInterrupt
-
-        lines: list[str] = []
-        self.assertEqual(
-            130,
-            lstatus_pilot.run(
-                "/survey", say=lines.append, build_payload=interrupt,
-            ),
-        )
-        self.assertIn(lstatus_pilot.STOPPED_MESSAGE, lines[-1])
 
     def test_plan_yes_starts_review_flow_without_a_second_intro_prompt(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -988,26 +772,25 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 started[0][1], plan_choices.DatasetConfirmation
             )
             self.assertEqual(1, len(asked))
-            self.assertIn("one billable lstatus session when needed", asked[0])
+            # CHANGED (2026-10-05, option B): a page with no section that
+            # starts a run is the page of the whole run, because the
+            # labor-status page (the pilot loop) is gone. The test asserted
+            # the prompt "one billable lstatus session when needed" and the
+            # rows of that page ("calculate/check routing", "show routing for
+            # review", the request line of the lstatus session, the
+            # questionnaire read and its revision, "labor-age rule waits" and
+            # "Approval, skip, or a paused review ends it"). The rule of the
+            # test stays: the one yes starts the next stage, with no second
+            # intro prompt.
+            import schema_catalog  # noqa: PLC0415
+
+            self.assertIn(f"Type yes to run the {len(schema_catalog.AGENTS)} agents "
+                          "in order", asked[0])
             page = "\n".join(shown)
-            self.assertIn("calculate/check routing", page)
-            self.assertIn("show routing for review", page)
-            # CHANGED (2026-09-29, lstatus MVP): the request limits are one
-            # line, and the payload policy lines left the page.
-            # CHANGED (2026-10-01, B4b item 26): the number comes from
-            # MAX_MODEL_REQUESTS_PER_ATTEMPT (it was the literal 8), because
-            # one constant of 10 is the limit of every session. Owner,
-            # 2026-10-01: "I think request calls limits are problematic, we
-            # should limit it all to 10."
-            self.assertIn(
-                f"at most {session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT} requests, "
-                "up to two schema repairs", page)
-            # Added (2026-09-29, data logic): the line names the
-            # questionnaire read and when the revision runs.
-            self.assertIn("questionnaire read", page)
-            self.assertIn("the checker fails or the proposal is partial", page)
-            self.assertIn("labor-age rule waits", page)
-            self.assertIn("Approval, skip, or a paused review ends it", page)
+            self.assertIn(f"run {len(schema_catalog.AGENTS)} agents in order", page)
+            self.assertNotIn("propose lstatus", page)
+            self.assertNotIn("show routing for review", page)
+            self.assertIn(str(session_limits.max_requests()), page)
 
     # CHANGED (2026-09-30, B1 run loop): the test was
     # test_no_flag_main_connects_labor_status_by_default, and it asserted

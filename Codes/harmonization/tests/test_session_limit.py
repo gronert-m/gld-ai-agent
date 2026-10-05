@@ -59,9 +59,13 @@ class TheConstantTests(unittest.TestCase):
         self.assertEqual(3, section_session.MAX_CONSECUTIVE_NO_PROGRESS)
 
     def test_the_maximum_of_the_run(self):
-        self.assertEqual(200, session_limits.max_requests())
-        routes = sum(1 for agent in schema_catalog.AGENTS if agent.route is not None)
-        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT + routes * 2 * LIMIT,
+        # CHANGED (2026-10-05, option B): the lstatus session is gone, so the
+        # maximum is 9 x (10 + 10) = 180. It was 200, with 2 x 10 for the
+        # route agent (LS), and the field route of an agent is gone. The
+        # owner asked to "move lstatus onto the normal LS fill with the
+        # coming routes".
+        self.assertEqual(180, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT,
                          session_limits.max_requests())
 
     def test_no_code_file_or_prompt_names_an_old_limit(self):
@@ -109,13 +113,21 @@ class TheTextTests(unittest.TestCase):
         self.assertIn("One session, at most 6 requests. [s] on a card", text)
 
     def test_the_labor_status_page(self):
+        # CHANGED (2026-10-05, option B): the LS page has the find row of
+        # every agent, with the questionnaire read of at most
+        # MAX_READ_REQUESTS requests, and the fill row. The row of the
+        # lstatus session ("One questionnaire read, then one model session:
+        # at most 10 requests, up to two schema repairs") is gone with that
+        # session, so the page reads MAX_READ_REQUESTS in place of
+        # MAX_MODEL_REQUESTS_PER_ATTEMPT. The owner asked to "move lstatus
+        # onto the normal LS fill with the coming routes".
         text = self.page("LS")
-        self.assertIn(f"One questionnaire read, then one model session: at most {LIMIT} "
-                      "requests, up to two schema repairs", text)
+        self.assertIn(f"one questionnaire read of at most {LIMIT} requests", text)
         self.assertIn(f"One session, at most {LIMIT} requests.", text)
-        with mock.patch.object(session_limits, "MAX_MODEL_REQUESTS_PER_ATTEMPT", 5):
+        self.assertNotIn("one model session", text)
+        with mock.patch.object(session_limits, "MAX_READ_REQUESTS", 5):
             text = self.page("LS")
-        self.assertIn("then one model session: at most 5 requests", text)
+        self.assertIn("one questionnaire read of at most 5 requests", text)
 
     def test_the_stop_texts(self):
         self.assertEqual(f"The questionnaire read exceeded its {LIMIT}-request limit.",
@@ -144,9 +156,11 @@ class TheRunnerTests(tac.JobRunCase):
                                   runner_factory=factory)
         self.assertEqual(0, code, "\n".join(lines))
         kinds = {runner.record.get("kind") for runner in runners}
+        # CHANGED (2026-10-05, option B): the lstatus session
+        # (harmonization_specialist_task) is gone, because the LS fill fills
+        # lstatus. The set held it.
         self.assertEqual({"section_find_task", "section_fill_task",
-                          "questionnaire_read_task", "harmonization_specialist_task"},
-                         kinds)
+                          "questionnaire_read_task"}, kinds)
         for runner in runners:
             with self.subTest(kind=runner.record.get("kind")):
                 self.assertEqual(LIMIT, runner.max_requests)

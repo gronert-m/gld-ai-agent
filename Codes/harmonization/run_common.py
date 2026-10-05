@@ -1,0 +1,741 @@
+"""The helpers that every agent of the harmonization run shares.
+
+Added (2026-10-05, option B, finding F38 of the lstatus review). The helpers
+lived in lstatus_pilot.py, the module of the labor-status pilot loop of
+2026-09-29. section_run, survey_run, approved_columns, code_built, code_cards
+and data_checks used them for every agent. Option B moved lstatus onto the
+normal LS fill, so the loop is gone, and its shared helpers live here with
+no change to their code. The lstatus review (2026-10-04), section 3: "First
+move the shared helpers of lstatus_pilot.py to a module with a neutral name
+(F38)." The owner, 2026-10-05: "yes, we have to make that fix, add that...
+but please push the whole thing".
+
+The helpers read and check the saved files of one attempt (the current
+pointer, the task, the acceptance receipt), load the trusted payload records
+and the assembled columns, check a quote against its cited page, run the
+free local stages before a card, and show the one live line of the run. No
+helper makes a model request or a network call.
+
+All durable files live below ``Work/harmonization``. The approved assembly
+is read in memory and is never changed.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import time
+from typing import Any, Callable, Mapping
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import document_access  # noqa: E402
+import file_retry  # noqa: E402
+import payload_builder  # noqa: E402
+import plan_choices  # noqa: E402
+import plan_page  # noqa: E402
+import proposal_executor  # noqa: E402
+import proposal_review  # noqa: E402
+import proposal_runtime  # noqa: E402
+import progress  # noqa: E402
+import questionnaire_extract  # noqa: E402
+import section_session  # noqa: E402
+
+
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class RunError(RuntimeError):
+    """The current payload, proposal, or local execution cannot be resumed.
+
+    CHANGED (2026-10-05, option B): the class was
+    lstatus_pilot.LstatusPilotError. It is the base class of SectionRunError,
+    CodeBuiltError, CodeCardsError, ApprovedColumnsError and the error of
+    data_checks, so it names no variable."""
+
+
+def _durable(text: object) -> str:
+    readiness = HERE.parent / "readiness"
+    if str(readiness) not in sys.path:
+        sys.path.insert(0, str(readiness))
+    try:
+        import short_paths  # noqa: PLC0415
+    except ImportError:
+        return str(text)
+    return short_paths.durable_text(str(text))
+
+
+def _label(variable: str) -> str:
+    """The name of one variable in a message: labor-status for lstatus.
+
+    CHANGED (2026-09-30, GEO section run): the helpers below take the
+    variable as a keyword with the lstatus default, so the section run can
+    use them. The lstatus texts do not change."""
+    return "labor-status" if variable == "lstatus" else variable
+
+
+def _safe_error(error: BaseException, *, run: str = "labor-status") -> str:
+    """Return a bounded failure line without model text or data values."""
+    known = (
+        RunError,
+        payload_builder.PayloadBuildError,
+        section_session.SectionSessionError,
+        proposal_executor.ProposalExecutionError,
+        proposal_review.ProposalReviewError,
+        proposal_runtime.ProposalRuntimeError,
+        file_retry.FileHeldError,
+    )
+    if isinstance(error, known):
+        message = " ".join(str(error).split())
+        if message and len(message) <= 500:
+            return _durable(message)
+    name = type(error).__name__
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):
+        name = "RunFailure"
+    return f"The {run} run failed safely ({name})."
+
+
+def _read_json(path: Path, label: str) -> dict[str, Any]:
+    return _read_json_snapshot(path, label)[0]
+
+
+def _read_json_snapshot(path: Path, label: str) -> tuple[dict[str, Any], str]:
+    """Read one exact JSON snapshot and return its byte fingerprint."""
+    try:
+        content = path.read_bytes()
+        value = json.loads(content.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise RunError(f"The {label} is not readable JSON.") from error
+    if not isinstance(value, dict):
+        raise RunError(f"The {label} must contain one JSON object.")
+    return value, hashlib.sha256(content).hexdigest()
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _harmonization_root(survey: Path) -> Path:
+    root = Path(plan_choices.plan_file(survey)).parent.absolute()
+    try:
+        relative = root.relative_to(survey.absolute())
+        component = survey.absolute()
+        for part in relative.parts:
+            component = component / part
+            if component.exists() and _link_like(component):
+                raise RunError(
+                    "The survey's Work/harmonization path cannot contain a link."
+                )
+        root.resolve(strict=False).relative_to(survey.resolve(strict=True))
+    except (OSError, ValueError):
+        raise RunError(
+            "The survey's Work/harmonization folder is outside the survey."
+        ) from None
+    return root
+
+
+def _link_like(path: Path) -> bool:
+    junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or bool(junction and junction())
+
+
+def _reject_link_components(path: Path, root: Path) -> None:
+    """Reject any existing symlink or junction below a trusted root."""
+    try:
+        relative = path.absolute().relative_to(root.absolute())
+    except ValueError:
+        raise RunError(
+            "A labor-status path is outside Work/harmonization."
+        ) from None
+    component = root.absolute()
+    for part in relative.parts:
+        component = component / part
+        if component.exists() and _link_like(component):
+            raise RunError(
+                "A labor-status path cannot contain a link."
+            )
+
+
+def _current_attempt(survey: Path, payload: payload_builder.PayloadBuild, *,
+                     variable: str = "lstatus") -> Path | None:
+    """Return the current same-payload attempt after checking its pointer."""
+    label = _label(variable)
+    root = _harmonization_root(survey)
+    pointer_path = root / "variables" / variable / "current.json"
+    _reject_link_components(pointer_path, root)
+    if not pointer_path.exists():
+        return None
+    if _link_like(pointer_path):
+        raise RunError(f"The {label} current pointer cannot be a link.")
+    pointer = _read_json(pointer_path, f"{label} current pointer")
+    if pointer.get("variable") != variable:
+        raise RunError(f"The {label} current pointer names another variable.")
+    if pointer.get("payload_revision") != payload.revision:
+        return None
+    attempt_id = pointer.get("attempt_id")
+    attempt_ref = pointer.get("attempt_ref")
+    expected_ref = f"variables/{variable}/attempts/{attempt_id}"
+    if (not isinstance(attempt_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id)
+            or ".." in attempt_id or attempt_ref != expected_ref):
+        raise RunError(f"The {label} current pointer is malformed.")
+    attempt = (root / expected_ref).absolute()
+    expected_parent = (root / "variables" / variable / "attempts").absolute()
+    _reject_link_components(attempt, root)
+    if attempt.parent != expected_parent or not attempt.is_dir() or _link_like(attempt):
+        raise RunError(f"The {label} current attempt is missing or unsafe.")
+    task_pointer = pointer.get("task")
+    task_path = attempt / "task.json"
+    _reject_link_components(task_path, root)
+    expected_task_ref = f"{expected_ref}/task.json"
+    if (not isinstance(task_pointer, Mapping)
+            or task_pointer.get("ref") != expected_task_ref
+            or not isinstance(task_pointer.get("sha256"), str)
+            or not _SHA256.fullmatch(task_pointer["sha256"])
+            or not task_path.is_file()
+            or _sha256(task_path) != task_pointer["sha256"]):
+        raise RunError(f"The {label} attempt task changed after it started.")
+    return attempt
+
+
+def _payload_records(
+    payload: payload_builder.PayloadBuild,
+    *,
+    variable: str = "lstatus",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load post-model inputs only after rechecking their manifest hashes."""
+    try:
+        shared, tasks = payload_builder.load_verified_payload_records(
+            payload, (variable,)
+        )
+    except payload_builder.PayloadBuildError as error:
+        raise RunError(str(error)) from None
+    return shared, tasks[variable]
+
+
+def _document_pages(shared: Mapping[str, Any]) -> dict[str, int]:
+    holder = shared.get("questionnaires")
+    records = holder.get("documents") if isinstance(holder, Mapping) else []
+    result: dict[str, int] = {}
+    for record in records or []:
+        if not isinstance(record, Mapping):
+            raise RunError("The questionnaire manifest is malformed.")
+        document_id = record.get("id")
+        pages = record.get("pages")
+        if (not isinstance(document_id, str) or not document_id
+                or isinstance(pages, bool) or not isinstance(pages, int)
+                or pages < 1 or document_id in result):
+            raise RunError("The questionnaire manifest is malformed.")
+        result[document_id] = pages
+    # A listed file that is not a PDF counts as one page (its citation page).
+    files = holder.get("files") if isinstance(holder, Mapping) else None
+    for record in files or []:
+        document_id = record.get("id") if isinstance(record, Mapping) else None
+        if not isinstance(document_id, str) or not document_id \
+                or document_id in result:
+            raise RunError("The questionnaire manifest is malformed.")
+        result[document_id] = 1
+    return result
+
+
+def _column_types(shared: Mapping[str, Any]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    columns = shared.get("columns")
+    if not isinstance(columns, list):
+        raise RunError("The shared payload has no column inventory.")
+    for record in columns:
+        if not isinstance(record, Mapping):
+            raise RunError("The shared column inventory is malformed.")
+        name = record.get("variable")
+        storage = record.get("storage_type")
+        if not isinstance(name, str) or not name or not isinstance(storage, str):
+            raise RunError("The shared column inventory is malformed.")
+        result[name] = "string" if storage.casefold().startswith("str") else "numeric"
+    return result
+
+
+def _column_formats(shared: Mapping[str, Any]) -> dict[str, str]:
+    """The trusted display format of each column of the shared payload.
+
+    Added (2026-10-01, B2 new constructions). The date operations read the
+    format, so a Stata daily date (%td) and a datetime (%tc) are known from
+    the data and not from the model. A column with no format gives ""."""
+    result: dict[str, str] = {}
+    columns = shared.get("columns")
+    if not isinstance(columns, list):
+        raise RunError("The shared payload has no column inventory.")
+    for record in columns:
+        if not isinstance(record, Mapping):
+            raise RunError("The shared column inventory is malformed.")
+        name = record.get("variable")
+        if not isinstance(name, str) or not name:
+            raise RunError("The shared column inventory is malformed.")
+        found = record.get("display_format")
+        result[name] = found if isinstance(found, str) else ""
+    return result
+
+
+def _load_columns(payload: payload_builder.PayloadBuild) -> dict[str, Any]:
+    """Read the confirmed assembly once and expose non-copying column views."""
+    dataset = payload.dataset_path
+    expected_stat = payload.dataset_stat
+    if dataset is None or expected_stat is None:
+        raise RunError(
+            "The payload did not retain its confirmed dataset identity."
+        )
+    dataset_record = payload.input_revision.get("assembled_dataset")
+    if not isinstance(dataset_record, Mapping):
+        raise RunError(
+            "The payload did not retain its confirmed dataset fingerprint."
+        )
+    expected_bytes = dataset_record.get("size")
+    expected_sha256 = dataset_record.get("sha256")
+    if (isinstance(expected_bytes, bool)
+            or not isinstance(expected_bytes, int)
+            or expected_bytes < 0
+            or not isinstance(expected_sha256, str)
+            or not _SHA256.fullmatch(expected_sha256)):
+        raise RunError(
+            "The payload did not retain its confirmed dataset fingerprint."
+        )
+
+    def verified(
+        signature: plan_choices.FileStatSignature,
+        changed_message: str,
+    ) -> plan_choices.FileStatSignature:
+        try:
+            return plan_choices.verified_dataset_signature(
+                dataset,
+                expected_bytes=expected_bytes,
+                expected_sha256=expected_sha256,
+                expected_signature=signature,
+            )
+        except (plan_choices.DatasetChangedDuringRead,
+                plan_choices.DatasetContentChanged):
+            raise RunError(changed_message) from None
+        except OSError as error:
+            raise RunError(
+                "The confirmed assembly could not be read "
+                f"({type(error).__name__})."
+            ) from None
+
+    varprofile = HERE.parent / "varprofile"
+    if str(varprofile) not in sys.path:
+        sys.path.insert(0, str(varprofile))
+    try:
+        import python_profiles  # noqa: PLC0415
+
+        before = verified(
+            expected_stat,
+            "The confirmed assembly changed immediately before it was read.",
+        )
+        for attempt in range(2):
+            frame, _ = python_profiles.read_dta(Path(dataset))
+            current = plan_choices.dataset_stat_signature(dataset)
+            if current == before:
+                break
+            after = verified(
+                before,
+                "The confirmed assembly changed while it was read.",
+            )
+            if attempt:
+                raise RunError(
+                    "The confirmed assembly metadata kept changing while it "
+                    "was read."
+                )
+            # Identical bytes with changed metadata are safe, but repeat the
+            # parse from the refreshed snapshot rather than trusting a frame
+            # that was produced while the file's metadata moved.
+            before = after
+        else:  # pragma: no cover - the bounded loop always breaks or raises
+            raise AssertionError("unreachable assembled-data retry")
+    except Exception as error:
+        if isinstance(error, RunError):
+            raise
+        raise RunError(
+            f"The confirmed assembly could not be read ({type(error).__name__})."
+        ) from None
+    columns: dict[str, Any] = {}
+    for name in frame.columns:
+        view = frame[name].to_numpy(copy=False)
+        # The trusted executor is read-only over assembly inputs.  A read-only
+        # view keeps that contract without duplicating every large column.
+        try:
+            view.setflags(write=False)
+        except (AttributeError, ValueError):
+            pass
+        columns[str(name)] = view
+    if tuple(columns) != tuple(payload.available_columns):
+        raise RunError(
+            "The confirmed assembly columns differ from the verified payload."
+        )
+    return columns
+
+
+def _questionnaire_text(
+    survey: Path,
+    shared: Mapping[str, Any],
+    proposal: Mapping[str, Any],
+    extract: Mapping[str, Any] | None = None,
+) -> dict[Any, Any]:
+    """Extract cited pages from manifest-verified, cached PDF bytes.
+
+    CHANGED (2026-09-29, questionnaire read): with a saved extract, a cited
+    page gives a list: its page text first, then the extract texts of that
+    page. The checker counts a quote that matches only the extract.
+
+    CHANGED (2026-10-02, document access): the pages, the paths and the
+    provider come from the document list (document_access.holder), so a
+    quote on a cited page of a Doc/Technical file counts.
+    """
+    try:
+        holder = document_access.holder(survey, shared)
+    except section_session.SectionSessionError as error:
+        raise RunError(str(error)) from None
+    pages = _document_pages(holder)
+    requested: dict[str, set[int]] = {}
+    references: list[tuple[str, str, int]] = []
+    for evidence in proposal.get("evidence") or []:
+        if not isinstance(evidence, Mapping) or evidence.get("kind") != "questionnaire":
+            continue
+        reference = evidence.get("reference")
+        page = evidence.get("page")
+        if not isinstance(reference, str) or not isinstance(page, int):
+            continue
+        document_id = next(
+            (item for item in pages
+             if reference == item or reference.startswith(item + ":")),
+            None,
+        )
+        if document_id is not None and 1 <= page <= pages[document_id]:
+            requested.setdefault(document_id, set()).add(page)
+            references.append((reference, document_id, page))
+    if not requested:
+        return {}
+    try:
+        paths = section_session.resolve_questionnaire_paths(survey, holder)
+        held = holder.get("questionnaires")
+        manifest = held.get("documents") if isinstance(held, Mapping) else None
+        if not isinstance(manifest, list):
+            raise section_session.SectionSessionError(
+                "The questionnaire manifest is malformed"
+            )
+        provider = section_session.QuestionnaireToolProvider(holder, paths)
+        extracted: dict[tuple[str, int], str] = {}
+        for document_id, selected in requested.items():
+            for page in selected:
+                extracted[(document_id, page)] = \
+                    provider.page_text(document_id, page) or ""
+    except section_session.SectionSessionError as error:
+        raise RunError(str(error)) from None
+    except Exception as error:
+        raise RunError(
+            f"A cited questionnaire page could not be checked ({type(error).__name__})."
+        ) from None
+    result: dict[Any, Any] = {}
+    for reference, document_id, page in references:
+        text = extracted[(document_id, page)]
+        more = questionnaire_extract.page_texts(extract, document_id, page)
+        value = [text, *more] if more else text
+        result[(reference, page)] = value
+        result.setdefault(reference, value)
+    return result
+
+
+def _validation_inputs(
+    payload: payload_builder.PayloadBuild,
+    proposal: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    task: Mapping[str, Any],
+    *,
+    variable: str = "lstatus",
+) -> dict[str, Any]:
+    """Build the trusted, value-free inputs for proposal acceptance.
+
+    The lstatus task needs the row unit person or person_period. Another
+    variable takes the four row units of the variable session."""
+    units = ({"person", "person_period"} if variable == "lstatus"
+             else {"person", "person_period", "household", "survey"})
+    output = task.get("output")
+    schema = output.get("schema") if isinstance(output, Mapping) else None
+    shared_pointer = task.get("shared_payload")
+    shared_sha = (shared_pointer.get("sha256")
+                  if isinstance(shared_pointer, Mapping) else None)
+    scope = shared.get("scope")
+    dependencies = shared.get("approved_dependencies")
+    survey_record = shared.get("survey")
+    survey_id = survey_record.get("id") if isinstance(survey_record, Mapping) else None
+    row_count = scope.get("row_count") if isinstance(scope, Mapping) else None
+    if (not isinstance(schema, Mapping)
+            or not isinstance(shared_sha, str) or not _SHA256.fullmatch(shared_sha)
+            or not isinstance(scope, Mapping)
+            or scope.get("row_unit") not in units
+            or not isinstance(scope.get("row_key"), list)
+            or isinstance(row_count, bool) or not isinstance(row_count, int)
+            or row_count < 1
+            or not isinstance(dependencies, Mapping)
+            or not isinstance(survey_id, str) or not survey_id):
+        raise RunError(
+            f"The trusted {_label(variable)} runtime inputs are incomplete.")
+    return {
+        "expected_variable": variable,
+        "available_columns": payload.available_columns,
+        "expected_survey_id": survey_id,
+        "expected_row_unit": str(scope["row_unit"]),
+        "expected_input_revision": payload.input_revision,
+        "expected_shared_payload_sha256": shared_sha,
+        "proposal_schema": schema,
+        "approved_dependencies": dict(dependencies),
+        "questionnaire_documents": _document_pages(shared),
+    }
+
+
+def _recover_acceptance(
+    attempt: Path,
+    validation: Mapping[str, Any],
+    *,
+    proposal_sha256: str,
+    variable: str = "lstatus",
+) -> None:
+    """Recreate a missing machine receipt after full local revalidation."""
+    proposal_path = attempt / "proposal.json"
+    if not _SHA256.fullmatch(proposal_sha256) \
+            or _sha256(proposal_path) != proposal_sha256:
+        raise RunError(
+            f"The saved {_label(variable)} proposal changed while acceptance "
+            "was recovered."
+        )
+    acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
+    proposal_review._write_json_immutable(
+        acceptance_path,
+        {
+            "schema_version": "1.0",
+            "status": "accepted",
+            "variable": variable,
+            "proposal": {"ref": "proposal.json", "sha256": proposal_sha256},
+            "validation": dict(validation),
+            "accepted_at_utc": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    if _sha256(proposal_path) != proposal_sha256:
+        raise RunError(
+            f"The saved {_label(variable)} proposal changed while acceptance "
+            "was recovered."
+        )
+
+
+def _verify_acceptance(attempt: Path, proposal_sha256: str, *,
+                       variable: str = "lstatus") -> None:
+    """Bind an existing acceptance receipt to the exact proposal snapshot."""
+    receipt = _read_json(
+        attempt / section_session.ACCEPTANCE_RECEIPT,
+        f"{_label(variable)} acceptance receipt",
+    )
+    if (receipt.get("status") != "accepted"
+            or receipt.get("variable") != variable
+            or receipt.get("proposal") != {
+                "ref": "proposal.json", "sha256": proposal_sha256,
+            }):
+        raise RunError(
+            f"The {_label(variable)} acceptance receipt does not match the "
+            "saved proposal."
+        )
+
+
+def _execute_then_review(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    screen: plan_page.Screen,
+    execute_and_persist: Callable,
+    review_attempt: Callable,
+    persist_failed_attempt: Callable,
+    review_failed_attempt: Callable,
+    revise: Callable[[Path], Path | None] | None = None,
+) -> proposal_review.ReviewDecision:
+    """Run the free local stages and open the matching human review.
+
+    ``revise`` may start the one automatic revision after the check. It
+    returns the revised attempt, or None when no revision ran.
+
+    A proposal/runtime incompatibility needs a different proposal, so it gets a
+    durable, value-free failure screen.  Infrastructure and persistence errors
+    still propagate to the command's nonzero failure path; another model call
+    would not repair those errors.
+    """
+    try:
+        execute_and_persist(survey, payload, attempt)
+    except (proposal_executor.ProposalExecutionError,
+            proposal_runtime.ProposalConstructionError) as error:
+        persist_failed_attempt(
+            attempt, stage="execution", error=error
+        )
+        return review_failed_attempt(attempt, screen=screen)
+    if revise is not None:
+        # One revision per attempt: the revised attempt gets no revise step.
+        revised = revise(attempt)
+        if revised is not None:
+            return _execute_then_review(
+                survey, payload, revised,
+                screen=screen,
+                execute_and_persist=execute_and_persist,
+                review_attempt=review_attempt,
+                persist_failed_attempt=persist_failed_attempt,
+                review_failed_attempt=review_failed_attempt,
+            )
+    return review_attempt(attempt, screen=screen)
+
+
+# CHANGED (2026-10-03, hotfix): the words of the live line while a model
+# request is in flight.
+WAITING_GATEWAY = "waiting for the gateway"
+
+
+class _LiveLine:
+    """The one live line of the run: step, action, elapsed time, tokens.
+
+    A VT terminal redraws it in place, and the timer thread of
+    progress.LiveBlock ticks the time each second. The plain form with a
+    clock (a pipe, GLD_PLAIN or --plain) prints one line per change and
+    never redraws. A screen with an injected ``say`` shows no live line.
+    The line holds names and counts only, never a data value.
+    """
+
+    def __init__(self, screen: plan_page.Screen, *,
+                 label: str = "labor status") -> None:
+        self.screen = screen
+        # CHANGED (2026-09-30, GEO section run): the first part of the line
+        # and the words of the done line. The section run sets its own.
+        self.label = label
+        self.checked_words = "proposal checked"
+        self.started = time.monotonic()
+        self.step_name = ""
+        self.action = ""
+        self.tokens = 0
+        self.cached = 0
+        self.requests = 0
+        self.checked = False
+        self.block: progress.LiveBlock | None = None
+        self.printed: tuple[str, str] | None = None
+        self.log = not screen.styled and screen.stamp
+        self.active = False
+        # CHANGED (2026-10-03, hotfix): the request in flight and the time
+        # it started, or None. Owner, 2026-10-03: "its been checking the
+        # find result for 10 minutes now.. whsts goin gon".
+        self.waiting: tuple[int, float] | None = None
+
+    def step(self, name: str, action: str) -> None:
+        if not self.active:
+            # A new stretch of work after a review counts from zero.
+            self.started = time.monotonic()
+            self.tokens = self.cached = self.requests = 0
+            self.waiting = None
+            self.active = True
+        self.step_name = name
+        self.checked = self.checked or name == "checking"
+        self.tell(action=action)
+
+    def tell(self, *, action: str | None = None, tokens: int | None = None,
+             cached: int | None = None, waiting: int | None = None) -> None:
+        """The current action, or the tokens of one model reply.
+
+        CHANGED (2026-09-29, prompt cache): ``cached`` is the cached input
+        tokens of the reply. The line shows them when the sum is above zero.
+
+        CHANGED (2026-10-03, hotfix): ``waiting`` is the number of the
+        request that went to the gateway, or 0 when its answer or its error
+        came back. While a request is in flight, the action part says
+        "waiting for the gateway, request N, m:ss", and the timer of the
+        styled line updates the time each second. The plain line prints it
+        once, with no time.
+        """
+        if tokens is not None:
+            self.requests += 1
+            self.tokens += max(int(tokens), 0)
+        if cached is not None:
+            self.cached += max(int(cached), 0)
+        if action:
+            self.action = proposal_review._terminal_text(action).strip()
+        if waiting is not None:
+            self.waiting = ((int(waiting), time.monotonic())
+                            if int(waiting) > 0 else None)
+        if self.screen.styled:
+            if self.block is None:
+                block = progress.LiveBlock(1).start(
+                    self.screen.stream, tick=lambda: [self.text()])
+                if not block.vt:
+                    return
+                self.block = self.screen.block = block
+            self.block.update(0, self.text())
+        elif self.log and (self.step_name, self._action_text(False)) != self.printed:
+            self.printed = (self.step_name, self._action_text(False))
+            self.screen.line(", ".join(self.parts(clock=False)))
+
+    def _action_text(self, clock: bool = True) -> str:
+        """The action, or the wait line of a request in flight."""
+        if self.waiting is None:
+            return self.action
+        number, since = self.waiting
+        words = f"{WAITING_GATEWAY}, request {number}"
+        if not clock:
+            return words
+        return f"{words}, {progress.task_clock(time.monotonic() - since)}"
+
+    def parts(self, clock: bool = True) -> list[str]:
+        total = progress.task_clock(time.monotonic() - self.started)
+        return [self.label, self.step_name, self._action_text(clock), total,
+                *([progress.tokens_text(self.tokens)] if self.tokens else []),
+                *([f"{self.cached:,} cached"] if self.cached > 0 else [])]
+
+    def text(self) -> str:
+        """The styled line, cut to the window: the action gets shorter first."""
+        parts = self.parts()
+        over = len(" · ".join(parts)) - (progress.live_columns() - 4)
+        if over > 0:
+            parts[2] = parts[2][:max(len(parts[2]) - over - 3, 0)] + "..."
+        glyph = "▸" if self.screen.glyph_set == "unicode" \
+            else self.screen.marks["live"]
+        return "  " + self.screen.c("c", glyph) + " " + self.screen.sep.join(parts)
+
+    def close(self) -> None:
+        """End the line and stop its timer. After a Ctrl-C the line stays."""
+        if self.block is not None:
+            self.block.finish(None)
+        self.block = self.screen.block = None
+        self.active = False
+        self.printed = None
+        self.waiting = None
+
+    def done(self) -> None:
+        """At the review card: replace the line once with the done line."""
+        self.close()
+        if self.checked and (self.screen.styled or self.log):
+            clock = progress.task_clock(time.monotonic() - self.started)
+            self.screen.mark("done", self.screen.sep.join([
+                self.label, self.checked_words,
+                progress.count(self.requests, "request"), clock,
+                *([progress.tokens_text(self.tokens)] if self.tokens else [])]))
+        self.checked = False
+
+
+def _column_loader(payload: payload_builder.PayloadBuild) -> Callable[[], dict[str, Any]]:
+    """Read the confirmed assembly once, when the first cross-tab asks."""
+    held: dict[str, dict[str, Any]] = {}
+
+    def load() -> dict[str, Any]:
+        if "columns" not in held:
+            held["columns"] = _load_columns(payload)
+        return held["columns"]
+
+    return load

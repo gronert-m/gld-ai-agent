@@ -222,9 +222,11 @@ class TheReplayTests(rf.RunCase):
                 "industrycat10", "IndSection", [("A", 1), ("P", 10)]),
             "occup_isco": b2.occupation_codes,
         })
-        self.script.lstatus = lambda opening: [(
-            "submit_variable_proposal",
-            {"variable": "lstatus", "proposal": lstatus_two_routes(opening)})]
+        # CHANGED (2026-10-05, option B): the LS fill submits the lstatus
+        # proposal, so the script gives it with the other proposals. It was
+        # the reply of the lstatus specialist session, which is gone. The
+        # owner asked to "move lstatus onto the normal LS fill".
+        self.script.proposals["lstatus"] = lstatus_two_routes
         self.script.talk_with = self.talk
         self.script.talk_reply = EDU_REPLY
         self.opener = compare_tests.Opener(ilostat=OPENER_ROWS)

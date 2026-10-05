@@ -50,6 +50,15 @@ names "main job 11"; and the waiting list is empty, so the line "waiting
 for build D: 4 variables" is gone. The new goldens were made with
 write_golden_files() and checked by diff: only lines 8 and 9 (plain) and 10
 and 11 (styled) change, with the new fold, and the waiting line goes.
+
+CHANGED (2026-10-05, option B): the two goldens changed once more. The LS
+agent has no lstatus session now: lstatus is in the normal LS fill, and
+the LS find comes from the questionnaire read. Owner: "move lstatus onto
+the normal LS fill with the coming routes". The maximum of the run is
+9 x (10 + 10) = 180. The new goldens were made with write_golden_files()
+and checked by diff: only "at most 200" becomes "at most 180" (line 12 of
+the plain file and line 14 of the styled file), and the fold does not
+change.
 """
 from __future__ import annotations
 
@@ -68,6 +77,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
 import harmonize  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
+import plan_page  # noqa: E402
 import schema_catalog  # noqa: E402
 import session_limits  # noqa: E402
 from test_plan_page import _theme_env, rooted  # noqa: E402
@@ -258,7 +268,18 @@ class RunPlanPageTests(unittest.TestCase):
 
     def test_section_ls_shows_the_fill_row_and_the_labor_age_line(self):
         text = self.text(section="LS", whole_run=False)
-        self.assertIn("fill minlaborage and icls_v billable", text)
+        # CHANGED (2026-10-05, option B): the LS page has the rows of every
+        # agent: the find row with the questionnaire read, and the fill row
+        # of the three LS variables. The assertion was "fill minlaborage and
+        # icls_v billable". The owner asked to "move lstatus onto the normal
+        # LS fill with the coming routes".
+        lines = [line.split(" ", 1)[1] if line[:2].isdigit() else line
+                 for line in text.splitlines()]
+        self.assertIn("3  find the LS sources         billable", lines)
+        self.assertIn("4  fill the LS variables       billable", lines)
+        self.assertIn(plan_page.LS_FIND.format(
+            limit=session_limits.MAX_READ_REQUESTS), " ".join(lines))
+        self.assertIn("LS variables: minlaborage, lstatus, icls_v.", text)
         # CHANGED (2026-10-01, B4b item 26): the number comes from
         # MAX_FILL_REQUESTS (it was the literal 4). Owner, 2026-10-01: "I
         # think request calls limits are problematic, we should limit it all
@@ -268,13 +289,23 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("The labor-age rule runs after age and minlaborage are "
                       "approved.", text)
         self.assertNotIn("The labor-age rule waits", text)
-        self.assertIn("Type yes to build the labor-status payloads, start the "
-                      "billable questionnaire read, fill and lstatus session", text)
-        # The other direction: the labor-status page of before has no fill row.
-        old = self.text(whole_run=False)
-        self.assertNotIn("fill minlaborage", old)
-        self.assertIn("The labor-age rule waits for reviewed age and minimum "
-                      "labor age.", old)
+        # CHANGED (2026-10-05, option B): the prompt names one LS payload,
+        # the read or the find, and the fill. It named "the labor-status
+        # payloads" and the lstatus session, which is gone.
+        self.assertIn("Type yes to build the LS payload, start the billable "
+                      "questionnaire read or find and the fill when needed, and "
+                      "show the labor-status cards for GEO_2024_LFS", text)
+        self.assertNotIn("lstatus session", text)
+        # CHANGED (2026-10-05, option B): the other direction. The page of
+        # another agent has no LS find row and no labor-age line. The
+        # labor-status page of before (no section, not the whole run) is
+        # gone: that request shows the run page. The assertions were that
+        # the page of before had no fill row and had the line "The labor-age
+        # rule waits for reviewed age and minimum labor age."
+        geo = self.text(section="GEO", whole_run=False)
+        self.assertNotIn(plan_page.LS_AGE_RULE, geo)
+        self.assertNotIn("questionnaire read of at most", geo)
+        self.assertEqual(self.text(), self.text(whole_run=False))
 
     def test_section_geo_keeps_its_page(self):
         text = self.text(section="GEO", whole_run=False)

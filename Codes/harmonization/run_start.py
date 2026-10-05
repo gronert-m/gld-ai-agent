@@ -82,7 +82,6 @@ import plan_page
 import progress
 import questionnaire_set
 import resume_scan
-import schema_catalog
 import session_limits
 
 QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
@@ -211,11 +210,14 @@ def confirm_rebuild(scan: resume_scan.ResumeScan,
 
 def retry_cost(failed: Iterable[resume_scan.FailedFind]) -> str:
     """The billable line of the retry question: the finds (for LS, the
-    questionnaire read), their request ceiling, and the fill after them."""
+    questionnaire read), their request ceiling, and the fill after them.
+
+    CHANGED (2026-10-05, option B): LS counts as a questionnaire read only
+    when it has a document (FailedFind.read). With no document, its find is
+    a model find."""
+    failed = list(failed)
     codes = [item.code for item in failed]
-    routes = {agent.code for agent in schema_catalog.AGENTS
-              if agent.route is not None}
-    reads = sum(code in routes for code in codes)
+    reads = sum(bool(getattr(item, "read", False)) for item in failed)
     finds = len(codes) - reads
     parts = []
     if finds:

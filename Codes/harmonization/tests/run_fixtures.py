@@ -49,6 +49,14 @@ succedding ones, it should jsut be Survey (SUR -- whatever SUR (say 1/10)
 whatever space dot space WAVE is in the do file template". shown_cards()
 replaces the BOX prefix of the run tests. It checks each title in full, so
 a wrong agent, template name or k/n fails.
+
+CHANGED (2026-10-05, option B): lstatus is a variable of the LS fill, so the
+LS fill gives its proposal (``proposals["lstatus"]``, lstatus_proposal). The
+lstatus session and its message type "harmonization_specialist_task" are
+gone, so the scripted runner no longer answers that type, and RunScript has
+no ``lstatus`` method; a test that changes the lstatus proposal sets
+``proposals["lstatus"]``. The lstatus review (2026-10-04), option B: "move
+lstatus onto the normal LS fill with the coming routes".
 """
 from __future__ import annotations
 
@@ -192,10 +200,25 @@ def age_copy(missing_code=99) -> dict:
 
 def lstatus_proposal(opening: dict) -> dict:
     """The lstatus proposal of the front-door test, not partial, so no
-    automatic revision runs."""
-    proposal = front._proposal(opening)
+    automatic revision runs.
+
+    CHANGED (2026-10-05, option B): ``opening`` can be the opening of the LS
+    fill or of a card conversation, which has no variable_task. The runtime
+    fills the task identity of a fill proposal (proposal_transport), so the
+    proposal then names any shared payload hash."""
+    proposal = front._proposal(lstatus_opening(opening))
     proposal["status"] = "proposed"
     return proposal
+
+
+def lstatus_opening(opening: dict) -> dict:
+    """An opening with the variable_task that front._proposal reads: the
+    opening itself, or one with an invented hash for an opening of the fill
+    or of a card conversation (Added 2026-10-05, option B)."""
+    if "variable_task" in opening:
+        return opening
+    return {"shared_payload": opening["shared_payload"],
+            "variable_task": {"shared_payload": {"sha256": "0" * 64}}}
 
 
 def extract(document_id: str, *, universe: bool = True) -> dict:
@@ -238,6 +261,8 @@ class RunScript:
             "subnatid1": lambda opening: geo.subnatid1_recode(),
             "urban": lambda opening: geo.urban_recode(),
             "minlaborage": lambda opening: fixed_value("minlaborage", 15),
+            # CHANGED (2026-10-05, option B): the LS fill fills lstatus.
+            "lstatus": lambda opening: lstatus_proposal(opening),
             "icls_v": lambda opening: fixed_value("icls_v", "ICLS-13"),
         }
         # CHANGED (2026-10-01, B4b item 13): the turns of a card
@@ -285,10 +310,6 @@ class RunScript:
             return [("submit_questionnaire_extract", {"questions": "invalid"})]
         return [("submit_questionnaire_extract",
                  extract(document, universe=self.universe))]
-
-    def lstatus(self, opening):
-        return [("submit_variable_proposal",
-                 {"variable": "lstatus", "proposal": lstatus_proposal(opening)})]
 
     def talk(self, opening, first):
         """One turn of a card conversation (B4b item 13). ``first`` is its
@@ -345,10 +366,11 @@ class ScriptedRunner:
         if kind in {"card_conversation_task", "person_message"}:
             calls = self.script.talk(opening, first)
         else:
+            # CHANGED (2026-10-05, option B): no lstatus session
+            # ("harmonization_specialist_task").
             answer = {"section_find_task": self.script.find,
                       "section_fill_task": self.script.fill,
-                      "questionnaire_read_task": self.script.read,
-                      "harmonization_specialist_task": self.script.lstatus}[kind]
+                      "questionnaire_read_task": self.script.read}[kind]
             calls = answer(opening)
         self.record["requests"] += 1
         outcomes = []
@@ -492,3 +514,44 @@ def approve_age(case: RunCase) -> RunScript:
     if code != 0 or held:
         raise AssertionError("\n".join(lines))
     return script
+
+
+def pending_lstatus(case: RunCase, *, approve: bool) -> Path:
+    """A saved lstatus result of the LS payload with the labor-age rule
+    pending, approved for routing only when ``approve``. It returns the
+    attempt.
+
+    Added (2026-10-05, option B). Before option B, lstatus_pilot.run with no
+    approved columns made this state on the LAB payload. The run makes it no
+    more: decision D3 lets the lstatus card run only after age and
+    minlaborage are approved. A saved run of the pilot can hold it, and the
+    run keeps the free copy of decision D1 for it (section_run._copied_attempt).
+    The helper makes the same state on the LS payload with the steps of the
+    run: the scripted questionnaire read, the find from the extract, one fill
+    of lstatus, and the free local stages with no approved column. No model
+    call and no network call happen."""
+    import proposal_review  # noqa: PLC0415
+    import questionnaire_extract  # noqa: PLC0415
+    import run_common  # noqa: PLC0415
+    import section_run  # noqa: PLC0415
+    import section_session  # noqa: PLC0415
+
+    script = RunScript()
+    payload = section_run._load_or_build_payload(case.survey, section="LS")
+    extract = questionnaire_extract.read_or_load(
+        case.survey, payload, runner_factory=script.factory, say=lambda _line: None)
+    find = questionnaire_extract.find_from_extract(
+        case.survey, payload, extract, section="LS",
+        extract_revision=payload.revision)
+    result = section_session.run_section_fill(
+        case.survey, payload, section="LS", variables=["lstatus"], find=find,
+        runner_factory=script.factory,
+        column_loader=run_common._column_loader(payload))
+    attempt = result.attempts["lstatus"]
+    section_run._execute_and_persist(case.survey, payload, attempt, section="LS")
+    if approve:
+        checker = json.loads((attempt / proposal_review.CHECKER_RECORD)
+                             .read_text(encoding="utf-8"))
+        proposal_review.save_approval(
+            attempt, review_acknowledged=checker["status"] == "review")
+    return attempt

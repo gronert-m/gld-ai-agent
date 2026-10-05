@@ -20,14 +20,19 @@ load error (payload_builder.PayloadBuildError.cause), and CAUSES gives
 its text.
 
 The scan decides as the run decides (section_run.py). The decision of
-lstatus uses the revision of the LAB payload, and the decision of every
-other variable uses the revision of its agent's own payload. The task
-check compares the task names in order, and the LAB check needs lstatus.
+every variable uses the revision of its agent's own payload. The task check
+compares the task names in order.
+
+CHANGED (2026-10-05, option B): lstatus is a task of the LS payload, so the
+LAB payload of lstatus is no longer scanned. A decision of lstatus that the
+LAB payload of before holds counts as a decided card that the rebuild of LS
+does not reuse (_legacy_lstatus). The saved find of LS is its find file or
+the questionnaire extract of the LS payload.
 
 CHANGED (2026-10-03, retry question): ``failed_finds`` names each agent
 whose current find_failed cards wait for a decision and whose find has no
-saved file for the current payload revision (for LS: no saved extract of
-the current LAB payload). The start check (run_start.confirm_retry) asks
+saved file for the current payload revision (for LS: no saved find and no
+saved extract of the current LS payload). The start check (run_start.confirm_retry) asks
 whether to run those finds again, and --plan-only lists them. Owner,
 2026-10-03, to the question "should a run ask 'The DEM find failed. Run it
 again? (billable)' at the start?": "yes".
@@ -104,10 +109,11 @@ def _agent(code: str) -> schema_catalog.Agent:
 
 def payload_variables(code: str) -> tuple[str, ...]:
     """The variables of the payload of one agent: its variables in card
-    order, without its route variable (the rule of
-    section_run.payload_variables)."""
-    agent = _agent(str(code).upper())
-    return tuple(name for name in agent.variables if name != agent.route)
+    order (the rule of section_run.payload_variables).
+
+    CHANGED (2026-10-05, option B): every variable of the agent. The route
+    variable (lstatus) had its own payload."""
+    return tuple(_agent(str(code).upper()).variables)
 
 
 def _work(survey: Path) -> Path:
@@ -192,11 +198,13 @@ def payload_status(survey: Path | str, section: str, *,
 
 @dataclass(frozen=True)
 class AgentResume:
-    """What one agent reuses for free. ``payloads`` holds its own payload
-    and, for the agent with a route (LS), the LAB payload. ``decided``
-    names the variables decided under a current payload. ``stale_decided``
-    counts the decided variables of a stale payload, which the rebuild
-    does not reuse (decision D10)."""
+    """What one agent reuses for free. ``payloads`` holds its own payload.
+    ``decided`` names the variables decided under a current payload.
+    ``stale_decided`` counts the decided variables of a stale payload, which
+    the rebuild does not reuse (decision D10).
+
+    CHANGED (2026-10-05, option B): ``payloads`` held the LAB payload too,
+    for the agent with a route (LS)."""
 
     code: str
     payloads: tuple[PayloadState, ...]
@@ -253,7 +261,7 @@ def _current_attempt(survey: Path | str, variable: str,
                      revision: str) -> Path | None:
     """The attempt folder that the pointer of the variable names under
     ``revision``, or None. The checks are those of
-    lstatus_pilot._current_attempt: the pointer names the variable and the
+    run_common._current_attempt: the pointer names the variable and the
     revision, the attempt id is one safe segment, and the task is
     unchanged. A read error goes up to the caller.
 
@@ -285,7 +293,7 @@ def decided(survey: Path | str, variable: str, revision: str | None) -> str | No
     """"approve" or "skip" when the current attempt of the variable holds
     that decision under ``revision``, else None.
 
-    The checks are those of lstatus_pilot._current_attempt (_current_attempt)
+    The checks are those of run_common._current_attempt (_current_attempt)
     and of the decision rule of section_run: the attempt is approved with
     nothing left to do, or skipped. Any read error means not decided."""
     if not revision:
@@ -310,7 +318,8 @@ def find_path(work: Path, section: str, revision: str) -> Path:
 
 
 def extract_path(work: Path, revision: str) -> Path:
-    """The saved lstatus extract of one LAB payload revision."""
+    """The saved lstatus extract of one payload revision (the LS payload;
+    before option B, the LAB payload)."""
     return (work / "variables" / EXTRACT_VARIABLE / EXTRACT_FOLDER
             / f"{revision}.json")
 
@@ -319,11 +328,16 @@ def extract_path(work: Path, revision: str) -> Path:
 class FailedFind:
     """One agent of the retry question (Added 2026-10-03, retry question):
     its code, the reason that its first find_failed card holds, and the
-    variables whose current card is find_failed with no decision."""
+    variables whose current card is find_failed with no decision.
+
+    CHANGED (2026-10-05, option B): ``read`` is True when the find of the
+    agent is a questionnaire read (LS with a document). LS with no document
+    makes a model find, as every other agent does."""
 
     code: str
     reason: str
     variables: tuple[str, ...]
+    read: bool = False
 
     @property
     def line(self) -> str:
@@ -376,9 +390,11 @@ def _failed_card(survey: Path, variable: str, revision: str,
 
 
 def _route_documents(survey: Path, payload: Any) -> bool:
-    """True when the document list of the LAB payload holds a document: a
+    """True when the document list of the LS payload holds a document: a
     file of Doc/Questionnaires, a file of Doc/Technical or a DDI codebook
-    (Added 2026-10-04, lstatus fix A2, F12). It is the rule of
+    (Added 2026-10-04, lstatus fix A2, F12; CHANGED 2026-10-05, option B:
+    the LS payload, which holds lstatus; it was the LAB payload). It is the
+    rule of
     questionnaire_extract.has_documents, which this module cannot import.
     document_access makes no model call, so the plan page can still use
     this module. A payload that does not load raises."""
@@ -397,12 +413,16 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
     An agent is listed when its own payload is current, at least one of
     its variables has a current find_failed card with no decision, and its
     find has no saved file for the current payload revision. For the agent
-    with a route (LS), the find comes from the lstatus extract, so the
-    saved file is the extract of the current LAB payload; a LAB payload
-    that is stale or missing has none. A saved find or extract is left to
+    of the extract find (LS), the saved file is its find file or the
+    extract of the current LS payload. A saved find or extract is left to
     the refill of the pre-pass, which needs no question. A stale own payload
     is left to the rebuild question. The list reads files only. Any error
-    of the saved-file check leaves the agent out, so no question comes."""
+    of the saved-file check leaves the agent out, so no question comes.
+
+    CHANGED (2026-10-05, option B): LS with no document is listed too, with
+    ``read`` False: its find is a model find from the column index, which
+    can run. Before, LS with no document was never listed, because its read
+    could not run."""
     survey = Path(survey).resolve()
     try:
         work = _work(survey)
@@ -415,13 +435,9 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
             continue
         agent = _agent(resumed.code)
         try:
-            if agent.route is None:
-                saved = find_path(work, agent.code, own.revision).is_file()
-            else:
-                route = resumed.payloads[1] if len(resumed.payloads) > 1 else None
-                saved = bool(route is not None and route.state == "current"
-                             and route.revision
-                             and extract_path(work, route.revision).is_file())
+            saved = find_path(work, agent.code, own.revision).is_file()
+            if agent.extract_find:
+                saved = saved or extract_path(work, own.revision).is_file()
         except Exception:  # noqa: BLE001 - an unknown state asks nothing
             continue
         if saved:
@@ -429,27 +445,22 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
         names: list[str] = []
         reasons: list[str] = []
         for variable in agent.variables:
-            if variable == agent.route:
-                continue
             reason = _failed_card(survey, variable, own.revision, agent.code)
             if reason is not None:
                 names.append(variable)
                 reasons.append(reason)
         if not names:
             continue
-        if agent.route is not None:
-            # CHANGED (2026-10-04, lstatus fix A2, F12): with no document at
-            # all, a new read cannot run (read_or_load gives None), so the
-            # question does not list LS. Before, each run asked it, and a
-            # yes sent no request. An error of the check asks nothing.
-            route = resumed.payloads[1] if len(resumed.payloads) > 1 else None
+        read = False
+        if agent.extract_find:
+            # CHANGED (2026-10-05, option B): with a document, the find of LS
+            # is the questionnaire read; with none, a model find. An error of
+            # the check asks nothing.
             try:
-                if route is None or route.state != "current" \
-                        or not _route_documents(survey, route.payload):
-                    continue
+                read = _route_documents(survey, own.payload)
             except Exception:  # noqa: BLE001 - an unknown state asks nothing
                 continue
-        listed.append(FailedFind(agent.code, reasons[0], tuple(names)))
+        listed.append(FailedFind(agent.code, reasons[0], tuple(names), read))
     return tuple(listed)
 
 
@@ -460,37 +471,57 @@ def retry_lead(failed: Sequence[FailedFind]) -> str:
     return RETRY_LEAD_MANY.format(count=len(failed))
 
 
+# CHANGED (2026-10-05, option B): the variable of the LAB payload of before.
+LEGACY_VARIABLE = "lstatus"
+
+
+def _legacy_lstatus(survey: Path, agent: schema_catalog.Agent) -> bool:
+    """True when lstatus holds a decision under the LAB payload of before
+    (Added 2026-10-05, option B). Before option B, lstatus had its own LAB
+    payload (payloads/current.json). The LS rebuild does not reuse that
+    decision, so the rebuild question counts it."""
+    if not agent.extract_find or LEGACY_VARIABLE not in agent.variables:
+        return False
+    revision = _pointer_revision(survey, payload_builder.POINTER_SECTION)
+    return bool(revision and decided(survey, LEGACY_VARIABLE, revision))
+
+
 def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
                   confirmation: Any, confirmation_error: bool) -> AgentResume:
     own = payload_status(survey, agent.code, confirmation=confirmation,
                          variables=payload_variables(agent.code),
                          confirmation_error=confirmation_error)
+    # CHANGED (2026-10-05, option B): one payload for every agent. The agent
+    # with a route (LS) had the LAB payload of lstatus too.
+    # An LS with no payload of its own and an lstatus decision under the LAB
+    # payload of before (the labor-status command of before) counts as
+    # stale, so the rebuild question says that the decision is not reused.
+    # A yes builds the LS payload. The revision stays None: the decision
+    # counts once, below.
+    if own.state == "none" and _legacy_lstatus(survey, agent):
+        own = PayloadState(agent.code, "stale", "code", VARIABLES_CHANGED)
     states = [own]
-    route: PayloadState | None = None
-    if agent.route is not None:
-        route = payload_status(survey, payload_builder.POINTER_SECTION,
-                               confirmation=confirmation, needs=agent.route,
-                               confirmation_error=confirmation_error)
-        states.append(route)
     held: list[str] = []
     stale_count = 0
     stale_names: list[str] = []
     for variable in agent.variables:
-        holder = route if variable == agent.route and route is not None else own
-        if holder.state == "current":
-            if decided(survey, variable, holder.revision):
+        if own.state == "current":
+            if decided(survey, variable, own.revision):
                 held.append(variable)
-        elif holder.state == "stale":
+        elif own.state == "stale":
             stale_names.append(variable)
-            if decided(survey, variable, holder.revision):
+            if decided(survey, variable, own.revision):
                 stale_count += 1
+    if own.state == "stale" and _legacy_lstatus(survey, agent):
+        stale_count += 1
     saved_find = False
     try:
         work = _work(survey)
         if own.state == "current" and own.revision:
             saved_find = find_path(work, agent.code, own.revision).is_file()
-        if route is not None and route.state == "current" and route.revision:
-            saved_find = saved_find or extract_path(work, route.revision).is_file()
+            if agent.extract_find:
+                saved_find = saved_find or extract_path(
+                    work, own.revision).is_file()
     except Exception:  # noqa: BLE001 - no Work folder means no saved find
         saved_find = False
     return AgentResume(agent.code, tuple(states), tuple(held), saved_find,

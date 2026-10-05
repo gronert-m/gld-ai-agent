@@ -29,8 +29,8 @@ Work in this order:
 3. A page read also sends the page image when the text is missing or
    incomplete. When the text of a page is blank or broken, or when searches
    keep finding nothing, read the page with `image` true.
-4. When a document cannot be read, say so in the reason of each variable
-   that needs it, and name the file.
+4. When a document cannot be read, leave its questions out. The extract
+   has no field for a reason.
 
 Before you write a universe or a routing, read the page where the module
 starts and the pages that route to it. Write null when you did not read

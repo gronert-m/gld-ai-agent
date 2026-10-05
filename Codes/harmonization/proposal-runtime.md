@@ -137,6 +137,14 @@ routing proposal; it is not evidence that the final age-gated output has been
 calculated. The final workflow must rerun and check the rule after those two
 upstream variables are approved.
 
+CHANGED (2026-10-05, option B): the LS fill gives the lstatus proposal, and
+the labor-age rule runs in the local stage of the LS run
+(`section_run._execute_lstatus`, which was `lstatus_pilot`). The card of
+lstatus waits for age and minlaborage while one of them is decided and not
+approved. A saved result with the rule pending gets a free copy with the
+rule when both are approved. The rule and the approval scopes above do not
+change.
+
 The labor-status controller now owns the terminal review screen and approval
 persistence. It saves only an aggregate labor-status distribution and checker
 report; respondent-level result rows remain in memory. A current-attempt pointer

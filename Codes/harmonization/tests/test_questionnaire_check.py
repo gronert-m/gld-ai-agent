@@ -388,10 +388,18 @@ class PageTests(unittest.TestCase):
         self.assertIn(plan_page.QUESTIONNAIRE_RULE, text)
         self.assertIn("LFS-Refusal-Sheet.pdf       6 pages", text)
 
-    def test_the_lstatus_page_has_no_block(self) -> None:
-        text = self.text(whole_run=False)
-        self.assertNotIn(plan_page.QUESTIONNAIRE_RULE, text)
-        self.assertNotIn("go to every find", text)
+    def test_the_ls_page_has_the_block(self) -> None:
+        # CHANGED (2026-10-05, option B): the labor-status page of before is
+        # gone. It had no block, and this test was
+        # test_the_lstatus_page_has_no_block. The LS page is the page of an
+        # agent now, so it has the block: its questionnaire read attaches the
+        # files. The request of the old page (no section, not the whole run)
+        # shows the run page, which has the block too. The owner asked to
+        # "move lstatus onto the normal LS fill with the coming routes".
+        text = self.text(section="LS", whole_run=False)
+        self.assertIn(plan_page.QUESTIONNAIRE_RULE, text)
+        self.assertIn("LFS-Refusal-Sheet.pdf       6 pages", text)
+        self.assertIn(plan_page.QUESTIONNAIRE_RULE, self.text(whole_run=False))
 
     def test_a_long_name_folds_and_another_file_is_read_on_request(self) -> None:
         long = "Q" * 95 + ".pdf"

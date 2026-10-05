@@ -133,9 +133,16 @@ class SectionFillTests(SectionFillCase):
         # request offers it". This batch offers neither
         # read_questionnaire_file nor analyze_gld_classification, so their
         # passages are gone. It was the text of the prompt file itself.
+        # CHANGED (2026-10-05, option B): the fill prompt holds LS section
+        # passages, which a GEO fill does not get (prompt_for_section), so
+        # the expected text goes through prompt_for_section for GEO first.
+        # It was the prompt for the tools only. The owner asked to "move
+        # lstatus onto the normal LS fill with the coming routes".
         self.assertEqual(section_session.prompt_for_tools(
-            section_session.FILL_PROMPT.read_text(encoding="utf-8"), runner.tools),
-            runner.system)
+            section_session.prompt_for_section(
+                section_session.FILL_PROMPT.read_text(encoding="utf-8"), "GEO"),
+            runner.tools), runner.system)
+        self.assertNotIn("The labor-status agent (LS) fills", runner.system)
         self.assertNotIn("read_questionnaire_file", runner.system)
         self.assertNotIn("<!--", runner.system)
         # CHANGED (2026-10-02, document access): the sentence moved into a

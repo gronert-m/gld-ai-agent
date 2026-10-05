@@ -145,14 +145,22 @@ class ThePromptToolTests(unittest.TestCase):
     """L4: the prompts named read_questionnaire_file, but no request offered
     it."""
 
-    NAMES = ("section-fill.md", "lstatus-specialist.md", "variable-specialist.md",
+    # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with the
+    # lstatus session, so it left the list. The fill and the find prompts
+    # hold LS section passages now, so each text first goes through
+    # prompt_for_section, for LS and for GEO, as in a session. The owner
+    # asked to "move lstatus onto the normal LS fill with the coming
+    # routes".
+    NAMES = ("section-fill.md", "variable-specialist.md",
              "section-find.md", "lstatus-questionnaire-reader.md")
 
     def test_the_prompt_text_follows_the_offered_tools(self):
         offered = [{"name": FILE_TOOL}, {"name": "read_column_profiles"}]
-        for name in self.NAMES:
-            with self.subTest(prompt=name):
-                text = (PROMPTS / name).read_text(encoding="utf-8")
+        for name, section in ((name, section) for name in self.NAMES
+                              for section in ("LS", "GEO")):
+            with self.subTest(prompt=name, section=section):
+                text = section_session.prompt_for_section(
+                    (PROMPTS / name).read_text(encoding="utf-8"), section)
                 self.assertIn("<!-- tool: read_questionnaire_file -->", text)
                 kept = section_session.prompt_for_tools(text, offered)
                 gone = section_session.prompt_for_tools(text, offered[1:])

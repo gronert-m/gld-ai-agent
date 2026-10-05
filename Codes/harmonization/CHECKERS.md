@@ -142,7 +142,7 @@ coding proposal." The checks fall into four groups.
      never writes an input column (`test_light_checks.py`).
    - `mapping` no longer computes the whole result a second time for the
      trusted in-process executor of the run (`defensive_copy_before=False`
-     in `section_run.py` and `lstatus_pilot.py`). It keeps
+     in `section_run.py`, and in `lstatus_pilot.py` before 2026-10-05). It keeps
      the comparison with trusted `expected_values` (the automatic
      variables), the 'blocked' line of a construction that the executor does
      not run (for example an unresolved proposal), and the count of the

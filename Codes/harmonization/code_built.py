@@ -58,7 +58,7 @@ if str(HERE.parent / "assembly") not in sys.path:
 
 import checker_layer  # noqa: E402
 import constructions  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import payload_builder  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
@@ -96,7 +96,7 @@ PERSON_ROLE = "person line"
 SEPARATOR = "-"
 
 
-class CodeBuiltError(lstatus_pilot.LstatusPilotError):
+class CodeBuiltError(run_common.RunError):
     """A code-built proposal cannot be written. The message is value-free."""
 
 
@@ -222,11 +222,11 @@ def write_code_attempt(
     if reserved:
         raise CodeBuiltError("The task fields of a code-built attempt are reserved.")
     task = tasks[variable]
-    inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task,
-                                              variable=variable)
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": dict(proposal)}, **inputs)
-    root = lstatus_pilot._harmonization_root(Path(survey))
+    root = run_common._harmonization_root(Path(survey))
     attempts = root / "variables" / variable / "attempts"
     attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
                   + f"{variable}-code-built-" + uuid.uuid4().hex[:8])
@@ -1185,7 +1185,7 @@ def weight_facts(survey: Path, shared: Mapping[str, Any],
     benchmarks.json (weight_populations)."""
     if not isinstance(source, str) or source not in before:
         return None
-    types = lstatus_pilot._column_types(shared)
+    types = run_common._column_types(shared)
     if types.get(source) != "numeric":
         return None
     plan = key_plan(findings_masters(survey), before, types)

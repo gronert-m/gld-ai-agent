@@ -11,6 +11,20 @@ proposed result with restricted local Python, runs deterministic checks, and
 shows the proposal and result for a human decision. Then the run goes on to
 the next card. No final harmonization do-file is built.
 
+CHANGED (2026-10-05, option B): lstatus is a variable of the normal LS fill.
+Owner: "move lstatus onto the normal LS fill with the coming routes". The
+LS payload holds the tasks of minlaborage, lstatus and icls_v. With a
+document, the questionnaire read of the LS payload gives the extract, and
+code builds the LS find from it. With no document, the LS find is the model
+find from the column index. One fill gives the three proposals. The lstatus
+session, its prompt (lstatus-specialist.md), its automatic revision, its
+page and its own payload (the LAB payload, `payloads/current.json`) are
+gone; lstatus_pilot.py is gone, and its shared helpers are in
+run_common.py. The local stages of lstatus (the labor-age rule, the
+provided comparison, the checker, the routing-only approval and its free
+copy) do not change. The paragraphs below that name the lstatus session
+are history.
+
 Run it through the existing plan page:
 
 ```console
@@ -43,7 +57,7 @@ other answer stops the command, and nothing moves.
 
 - `--section <code> --fresh` sets aside the saved work of that agent only:
   its payload pointer and revisions (LS also takes the LAB payload of
-  lstatus), its finds, and the folders of its variables. The list names the
+  lstatus that a run before 2026-10-05 saved), its finds, and the folders of its variables. The list names the
   approved cards of other agents that use its results. When the agent gets
   new approvals with other results, the next run checks these cards again
   (decision D4): a card whose result stays the same counts as stale, and any
@@ -267,15 +281,17 @@ tools and attachments. The specialist must use a supported provided-source
 fallback or return a partial or unresolved proposal that records the evidence
 gap.
 
-After the local check, the labor-status run starts one revision when the
-checker failed or the proposal is partial. A result that only needs review gets no revision. The revision is a new attempt
+Before 2026-10-05 (option B), after the local check, the labor-status run
+started one revision when the checker failed or the proposal was partial.
+The LS fill has no automatic revision. A result that only needs review gets no revision. The revision is a new attempt
 whose `task.json` names the earlier attempt in `revision_of`. Its first message
 holds the earlier proposal, the aggregate result, the route counts and the
 checker findings, and no respondent value. A revision gets no second revision.
 When it gives no valid proposal, the earlier attempt goes to review.
 
-Both specialist prompts say that a limitation does not by itself justify an
-unresolved proposal. The specialist first constructs every independently
+The variable prompt and the fill prompt say that a limitation does not by
+itself justify an unresolved proposal (since 2026-10-05; it was both
+specialist prompts). The specialist first constructs every independently
 supported route and quantifies the unresolved remainder. A `partial` proposal
 compiles to its supported routes. Only the rows that no supported route
 classifies stay missing. The all-missing placeholder remains only for an
@@ -341,8 +357,8 @@ contain only the agent, section, variable, attempt, request status, tool names,
 token counts, timing, and error class.
 
 CHANGED (2026-10-01, B4b items 27 and 28): a request log line of a session
-that submits proposals (a fill, an [s] fill, a card conversation and the
-lstatus session) also has `variables`: the names of the variables that the
+that submits proposals (a fill, an [s] fill, a card conversation and,
+before 2026-10-05, the lstatus session) also has `variables`: the names of the variables that the
 request submitted or repaired, in call order, each once, from the submit
 and repair calls that reached a variable of the session. A request with no
 such call has `[]`.

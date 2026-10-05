@@ -424,8 +424,7 @@ class TheLimitTests(unittest.TestCase):
     def test_each_agent_counts_what_it_still_needs(self):
         read = session_limits.MAX_READ_REQUESTS
         fill = session_limits.MAX_FILL_REQUESTS
-        route = 2 * session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT
-        ls = next(agent for agent in catalog.AGENTS if agent.route is not None)
+        ls = next(agent for agent in catalog.AGENTS if agent.code == "LS")
         geo = next(agent for agent in catalog.AGENTS if agent.code == "GEO")
         everything = {ls.code: ls.variables, geo.code: geo.variables}
         self.assertEqual(0, session_limits.requests_left([ls, geo], everything, ()))
@@ -433,13 +432,22 @@ class TheLimitTests(unittest.TestCase):
         # its find and its fill.
         self.assertEqual(fill, session_limits.requests_left([geo], {}, {"GEO"}))
         self.assertEqual(read + fill, session_limits.requests_left([geo], {}, ()))
-        # LS with only its route open: the read and the session, no fill.
-        others = {ls.code: tuple(name for name in ls.variables if name != ls.route)}
-        self.assertEqual(read + route,
-                         session_limits.requests_left([ls], others, {ls.code}))
-        # LS with its route decided and a saved find: the fill only.
-        route_done = {ls.code: (ls.route,)}
-        self.assertEqual(fill, session_limits.requests_left([ls], route_done, {ls.code}))
+        # CHANGED (2026-10-05, option B): LS counts as every agent counts.
+        # The lstatus session (2 x MAX_MODEL_REQUESTS_PER_ATTEMPT) is gone,
+        # because the LS fill fills lstatus. The assertions were: LS with
+        # only lstatus open makes the read and the session with no fill
+        # (read + route), and LS with lstatus decided and a saved find makes
+        # the fill only. The owner asked to "move lstatus onto the normal LS
+        # fill with the coming routes".
+        only_lstatus = {ls.code: tuple(name for name in ls.variables
+                                       if name != "lstatus")}
+        self.assertEqual(fill, session_limits.requests_left(
+            [ls], only_lstatus, {ls.code}))
+        self.assertEqual(read + fill, session_limits.requests_left(
+            [ls], only_lstatus, ()))
+        lstatus_done = {ls.code: ("lstatus",)}
+        self.assertEqual(fill, session_limits.requests_left([ls], lstatus_done,
+                                                            {ls.code}))
 
 
 class ThePageTests(rebuild.PausedRunCase):
@@ -459,8 +467,13 @@ class ThePageTests(rebuild.PausedRunCase):
         code, lines, _held = self.front_door()
         self.assertEqual(0, code, "\n".join(lines))
         # SUR and DEM are decided, GEO has its find, and six agents never
-        # ran: 10 + 5 * 20 + 40 = 150.
-        self.assertIn("at most 150 requests in this run", self.stripped(lines))
+        # ran: 10 + 6 * 20 = 130.
+        # CHANGED (2026-10-05, option B): LS counts 20 as every agent counts
+        # (its read and its fill). It counted 40 with the lstatus session
+        # and its revision, and the sum was 10 + 5 * 20 + 40 = 150. The owner
+        # asked to "move lstatus onto the normal LS fill with the coming
+        # routes".
+        self.assertIn("at most 130 requests in this run", self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
 
     def test_every_variable_decided_makes_no_request(self):
@@ -478,7 +491,9 @@ class ThePageTests(rebuild.PausedRunCase):
             code, lines, _held = self.front_door()
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn(plan_page.SAVED_RUN_LINE, "\n".join(lines))
-        self.assertIn("at most 200 requests in this run", self.stripped(lines))
+        # CHANGED (2026-10-05, option B): the first maximum is 9 x 20 = 180.
+        # It was 200 with the lstatus session (2 x 10).
+        self.assertIn("at most 180 requests in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

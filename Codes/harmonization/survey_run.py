@@ -55,7 +55,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
 import progress  # noqa: E402
@@ -218,10 +218,10 @@ def run(
             screen.mark("flag", stop, whole=True)
             summary_line(screen, survey, state)
             return 1
-        screen.mark("fail", lstatus_pilot._safe_error(error, run="harmonization"),
+        screen.mark("fail", run_common._safe_error(error, run="harmonization"),
                     whole=True)
         if state.attempt is not None:
-            screen.dim(f"Saved work: {lstatus_pilot._durable(state.attempt)}")
+            screen.dim(f"Saved work: {run_common._durable(state.attempt)}")
         screen.dim(FAILED_MESSAGE)
         summary_line(screen, survey, state)
         return 1

@@ -272,7 +272,7 @@ class TheLstatusNoticeTests(unittest.TestCase):
         requests = searches(LSTATUS_LIMIT - 1) + [[(
             "submit_variable_proposal",
             {"variable": "lstatus", "proposal": {"status": "partial"}})]]
-        built = section_session.LstatusSession(
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
             shared_payload=self.case.shared, task_payload=self.case.task,
             questionnaire_paths={"labor-form": self.case.pdf},
             categorical_profiles=self.case.categories,
@@ -307,8 +307,14 @@ class TheScreenTests(rf.RunCase):
                 return super().run_turn(text, retry_text=retry_text)
 
         def build(provider, system, tools, dispatch, *, observer=None):
+            # CHANGED (2026-10-05, option B): the GEO fill prompt leaves out
+            # the LS section passages (prompt_for_section), so the fixture
+            # finds the fill runner by that text. This is a fixture change;
+            # no assertion changed.
             if system == section_session.prompt_for_tools(
-                    section_session.FILL_PROMPT.read_text(encoding="utf-8"), tools):
+                    section_session.prompt_for_section(
+                        section_session.FILL_PROMPT.read_text(encoding="utf-8"),
+                        "GEO"), tools):
                 runner = FillRunner(system, tools, dispatch, observer, [])
                 runners.append(runner)
                 return runner

@@ -113,6 +113,14 @@ goes into the evidence. The prompt adds the labor-status rules
 attempt as for any card, and no automatic revision follows it
 (lstatus_pilot._revision_context).
 
+CHANGED (2026-10-05, option B): the payload of the lstatus card is the LS
+payload (section LS), as for minlaborage and icls_v, and its find is the
+find of the agent (section_run.run_agent, saved_find_of), with the source
+columns of the card for an entry with no column. The conversation of an LS
+card gets the column index of the assembled dataset in its evidence
+(``column_index``), as the LS fill does. No automatic revision exists now:
+lstatus_pilot.py is gone. extract_find stays for a direct call.
+
 CHANGED (2026-10-04, code compare). Owner, 2026-10-04: "but sometimes we
 will ask for variables outside the series, we need to ask that first, say,
 the information requested ins not part of the stored series, do you want to
@@ -491,7 +499,15 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-05, hotfix of the strategy list): the fill list
         (section_session.executable_strategies) now holds the routes when
         the variable is a route variable. lstatus is not a route variable,
-        so its conversation still gets LSTATUS_STRATEGIES here."""
+        so its conversation still gets LSTATUS_STRATEGIES here.
+
+        CHANGED (2026-10-05, option B on the hotfix): lstatus is a route
+        variable of the fill now (section_session.route_variables reads
+        schema_catalog.CHAIN_VARIABLES). The LS fill list holds the routes,
+        and runtime.route_variables of the lstatus conversation names
+        lstatus. The conversation still gets LSTATUS_STRATEGIES here,
+        because the lstatus executor runs no fixed value
+        (proposal_executor._SUPPORTED_STRATEGIES)."""
         parts = []
         for key, value in super()._opening_parts():
             if key == "message_type":
@@ -943,6 +959,7 @@ def talk(
     before_turn: Callable[[], None] | None = None,
     after_turn: Callable[[], None] | None = None,
     readme: Callable[[Mapping[str, Any]], str] | None = None,
+    column_index: bool = False,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -962,7 +979,10 @@ def talk(
 
     CHANGED (2026-10-03, hotfix): ``find`` None means that no find is held
     or saved. The conversation then opens with the card facts and the
-    columns of the card only (card_find)."""
+    columns of the card only (card_find).
+
+    CHANGED (2026-10-05, option B): ``column_index`` puts the column index
+    of the assembled dataset into the evidence (a card of LS)."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -998,7 +1018,8 @@ def talk(
                              section=section, find=find, message=text,
                              column_loader=column_loader,
                              runner_factory=stored_compare.dry_factory(),
-                             status=None, labor_universe=labor_universe, held={})
+                             status=None, labor_universe=labor_universe, held={},
+                             column_index=column_index)
                 return stored_compare.dry_tokens(dry)
 
             try:
@@ -1022,7 +1043,7 @@ def talk(
                                  runner_factory=runner_factory,
                                  status=status,
                                  labor_universe=labor_universe, held=held,
-                                 readme=readme)
+                                 readme=readme, column_index=column_index)
             if before_turn is not None:
                 before_turn()
             reply = session.ask(message, keys=KEYS())
@@ -1126,7 +1147,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            status: Callable[..., None] | None,
            labor_universe: Mapping[str, Any] | None,
            held: dict[str, Any],
-           readme: Callable[[Mapping[str, Any]], str] | None = None
+           readme: Callable[[Mapping[str, Any]], str] | None = None,
+           column_index: bool = False,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1190,4 +1212,6 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         # of the chain, as in the fill.
         chain_check=section_session.chain_check_of(inputs.survey, find,
                                                    [variable]),
+        # CHANGED (2026-10-05, option B): the column index of an LS card.
+        column_index=column_index,
     )

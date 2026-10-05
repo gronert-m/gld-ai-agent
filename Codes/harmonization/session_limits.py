@@ -87,9 +87,12 @@ def attach_max_pages() -> int:
 def max_requests(agents: Iterable | None = None) -> int:
     """The most requests that one first run of the agents can make.
 
-    An agent with no route makes one find and one fill. The agent with a
-    route (labor status) makes one questionnaire read, one fill, and the
-    lstatus session with its one automatic revision. The maximum does not
+    Each agent makes one find and one fill. The find of the labor-status
+    agent is its questionnaire read, or a model find with no document, with
+    the same ceiling. CHANGED (2026-10-05, option B): the agent with a route
+    (labor status) also made the lstatus session with its one automatic
+    revision (2 x MAX_MODEL_REQUESTS_PER_ATTEMPT). That session is gone,
+    because the LS fill fills lstatus. The maximum does not
     count [s]. Each message of a card conversation adds up to
     MAX_TALK_REQUESTS requests.
 
@@ -106,10 +109,8 @@ def max_requests(agents: Iterable | None = None) -> int:
 
         agents = schema_catalog.AGENTS
     total = 0
-    for agent in agents:
+    for _agent in agents:
         total += MAX_READ_REQUESTS + MAX_FILL_REQUESTS
-        if agent.route is not None:
-            total += 2 * MAX_MODEL_REQUESTS_PER_ATTEMPT
     return total
 
 
@@ -122,24 +123,19 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
     variables that the run reuses, and ``saved_finds`` holds the codes of
     the agents with a saved find. An agent whose variables are all decided
     makes no request. Any other agent makes its find (none when its find is
-    saved), one fill when a variable other than its route is open, and,
-    when its route variable is open, the questionnaire read and the lstatus
-    session with its one automatic revision. When the route variable is
-    open, the read counts even with a saved find: the saved find of the
-    agent can be its section find alone, and the lstatus session needs the
-    extract of the current LAB payload. So the count stays a maximum. Like
-    max_requests, the count does not include [s]."""
+    saved) and one fill. Like max_requests, the count does not include [s].
+
+    CHANGED (2026-10-05, option B): the agent with a route (LS) also counted
+    the questionnaire read and the lstatus session with its one automatic
+    revision while lstatus was open. lstatus is a variable of the LS fill
+    now, so LS counts as every agent counts; its find is the read."""
     finds = set(saved_finds)
     total = 0
     for agent in agents:
         done = set(decided.get(agent.code, ()))
         if all(name in done for name in agent.variables):
             continue
-        route_open = agent.route is not None and agent.route not in done
-        if route_open or agent.code not in finds:
+        if agent.code not in finds:
             total += MAX_READ_REQUESTS
-        if any(name not in done for name in agent.variables if name != agent.route):
-            total += MAX_FILL_REQUESTS
-        if route_open:
-            total += 2 * MAX_MODEL_REQUESTS_PER_ATTEMPT
+        total += MAX_FILL_REQUESTS
     return total

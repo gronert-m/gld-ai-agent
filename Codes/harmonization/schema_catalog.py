@@ -144,10 +144,20 @@ CATEGORY_VARIABLES = (
     'educat7', 'lstatus', 'potential_lf', 'underemployment', 'nlfreason',
     'empstat', 'ocusec', 'contract', 'industrycat10', 'occup', 'unitwage',
 )
-# The category variables with the routes of this build. lstatus keeps its
-# own route path (its specialist session, the labor-age rule, the provided
-# comparison and its card).
+# The category variables with the route card and the variable executor.
+# lstatus keeps its own card and its own executor (the labor-age rule and the
+# provided comparison by code).
+# CHANGED (2026-10-05, option B): the words "its specialist session" are
+# gone, because lstatus is filled in the LS fill now (CHAIN_VARIABLES).
 ROUTE_VARIABLES = tuple(name for name in CATEGORY_VARIABLES if name != 'lstatus')
+# CHANGED (2026-10-05, option B): the variables whose routes take a chain
+# source and data steps, and whose find classifies first: every category
+# variable, lstatus included. The lstatus review (2026-10-04), option B:
+# "move lstatus onto the normal LS fill with the coming routes". The owner,
+# 2026-10-05: "yes, we have to make that fix, add that... but please push
+# the whole thing". A fill may give each of them routes
+# (section_session.route_variables).
+CHAIN_VARIABLES = CATEGORY_VARIABLES
 STRUCTURED_ROUTE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
@@ -240,14 +250,19 @@ def section_variables(section):
 class Agent(NamedTuple):
     """One agent of the harmonization run.
 
-    ``variables`` holds the variables in card order. ``route`` is None, or
-    the one variable that runs on its own route path (lstatus for LS).
+    ``variables`` holds the variables in card order.
+
+    CHANGED (2026-10-05, option B): ``extract_find`` is True for the agent
+    whose find code builds from the questionnaire read (LS), when the survey
+    has a document. It was ``route``, the one variable on its own route path
+    (lstatus for LS). lstatus is filled in the LS fill now, as every
+    variable is filled in the fill of its agent.
     """
     code: str
     name: str
     page_name: str
     variables: tuple
-    route: str | None = None
+    extract_find: bool = False
 
 
 # CHANGED (2026-10-01, B2 new constructions): SUR holds the eight variables
@@ -270,8 +285,11 @@ AGENTS = (
     Agent('GEO', 'Geography', 'GEO', ('subnatid1', 'urban')),
     Agent('EDU', 'Education', 'EDU',
           ('ed_mod_age', 'educat7', 'educat_orig', 'literacy', 'school')),
+    # CHANGED (2026-10-05, option B): lstatus is a payload variable of LS,
+    # filled in the LS fill with minlaborage and icls_v. Before, it ran on
+    # its own route path with its own payload (LAB) and its own session.
     Agent('LS', 'Labor status', 'labor status',
-          ('minlaborage', 'lstatus', 'icls_v'), route='lstatus'),
+          ('minlaborage', 'lstatus', 'icls_v'), extract_find=True),
     # CHANGED (2026-10-04, build D2a): nlfreason, potential_lf and
     # underemployment join JOB, at the end, as in the table of BUILD-PLAN.md
     # section 3 ("LAB main job | ... unempldur_u, nlfreason, potential_lf,
@@ -575,9 +593,6 @@ def check_agent_table():
     for agent in AGENTS:
         for variable in agent.variables:
             places.setdefault(variable, []).append(agent.code)
-        if agent.route is not None and agent.route not in agent.variables:
-            raise ValueError(f'The route variable of {agent.code} is not in the agent: '
-                             f'{agent.route}')
     for build, variables in WAITING.items():
         for variable in variables:
             places.setdefault(variable, []).append('waiting ' + build)
@@ -852,14 +867,19 @@ def definitions(variable, value):
                                       f'for example {example}.')},
             'assign': assignment, 'evidence_refs': refs(1), 'explanation': TEXT,
         }, required=['when', 'questionnaire_when', 'assign', 'evidence_refs', 'explanation'])
-    if variable in ROUTE_VARIABLES:
+    if variable in CHAIN_VARIABLES:
+        # CHANGED (2026-10-05, option B): lstatus too (CHAIN_VARIABLES). Its
+        # find classifies it, and a route of a survey with no questionnaire
+        # takes its chain from the data, as for the 16 other category
+        # variables.
         # CHANGED (2026-10-04, routes build, addition D): the chain source of
         # each route and the data steps of a chain from the data. Owner,
         # 2026-10-04: "if no questionnaire, then it should imply the route
         # based on the missing, or near missing responses ... in the
         # variables". A data step has no count: code counts it
         # (route_chain.step_counts), so a typed count fails this shape.
-        # lstatus keeps its schema; its fix waits for the lstatus review.
+        # (2026-10-04: "lstatus keeps its schema; its fix waits for the
+        # lstatus review." Option B is that fix.)
         result['data_step'] = obj({
             'question': {**TEXT, 'description': (
                 'The question id that the step explains. It needs a matched '

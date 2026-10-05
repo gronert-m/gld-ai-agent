@@ -143,7 +143,7 @@ class TheOpeningTests(IndexCase):
                          json.loads(revision_text)["shared_payload"])
 
     def test_the_automatic_revision_with_a_prior_attempt_gets_the_index(self):
-        built = section_session.LstatusSession(
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
             shared_payload=self.shared, task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
             categorical_profiles=self.categories,
@@ -234,8 +234,20 @@ class TheProfileToolTests(IndexCase):
 
 class ThePromptTests(unittest.TestCase):
     def test_both_prompts_name_the_index_and_the_profile_tool(self):
-        for name, step in (("lstatus-specialist.md", "routes"),
-                           ("variable-specialist.md", "proposal")):
+        # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with
+        # the lstatus session, so the loop holds variable-specialist.md
+        # only. The LS fill prompt names the index in its LS passage, which
+        # the GEO fill does not get. The owner asked to "move lstatus onto
+        # the normal LS fill with the coming routes".
+        fill = section_session.FILL_PROMPT.read_text(encoding="utf-8")
+        ls = " ".join(section_session.prompt_for_section(fill, "LS").split())
+        geo = " ".join(section_session.prompt_for_section(fill, "GEO").split())
+        passage = "The LS evidence also holds `column_index`"
+        self.assertIn(passage, ls)
+        self.assertIn("read the full profile and the codes of each column that "
+                      "you use with `read_column_profiles`.", ls)
+        self.assertNotIn(passage, geo)
+        for name, step in (("variable-specialist.md", "proposal"),):
             with self.subTest(prompt=name):
                 text = " ".join((PROMPTS / name).read_text(
                     encoding="utf-8").split())

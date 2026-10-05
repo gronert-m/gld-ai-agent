@@ -75,6 +75,20 @@ record lists them in ``variables``. A saved find with no ``variables`` (a
 find of before) covers every assigned variable and still loads. Owner,
 2026-10-04: "Ok make sure that the find also does not happen for the 8 of
 the 14 SUR variables... that indeed doesnt make sense!"
+
+CHANGED (2026-10-05, option B): the read runs for the LS payload, which holds
+the tasks of minlaborage, lstatus and icls_v. lstatus has no payload of its
+own (the LAB payload) and no session of its own now, so the extract is the
+LS find (find_from_extract), and the LS fill builds lstatus. The lstatus
+entry of that find has no column, every question id of the extract and the
+classification "several questions"; the check of an extract find allows an
+entry with no column for every variable (find_schema, ``extract``). With no
+saved extract for the LS payload, the saved extract of the LAB payload of
+before is used for free when it was made from the same assembly and the same
+questionnaire files and still passes its check (saved_extract,
+_legacy_extract). The lstatus review (2026-10-04), option B: "B must keep the
+extract as the LS find, the labor_universe key in the evidence, the prompt
+rule, and the skip at checker_layer._scope_printed".
 """
 from __future__ import annotations
 
@@ -124,6 +138,11 @@ EXTRACT_FIND_SECTION = "LS"
 # classification of the LS find, which code builds from the extract.
 EXTRACT_FIND_REASON = ("Code built this find from the lstatus extract; the "
                        "variable takes one fixed value.")
+# CHANGED (2026-10-05, option B): the reason of the classification of a route
+# variable of the LS find (lstatus): its value needs the questions of the
+# labor module.
+EXTRACT_ROUTE_REASON = ("Code built this find from the lstatus extract; the "
+                        "value needs the questions of the labor module.")
 MAX_FIND_COLUMNS = 5
 MAX_REASON_CHARS = 300
 # CHANGED (2026-10-05, find check): the one dim line of the find entries
@@ -563,9 +582,14 @@ class QuestionnaireReadSession:
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
         # names read_questionnaire_file only when the request offers it.
+        # CHANGED (2026-10-05, option B): a find of another section leaves
+        # out the passages of the LS section (prompt_for_section). The read
+        # has no section and its prompt has no such passage.
         self.runner = build(
             "company", section_session.prompt_for_tools(
-                self.PROMPT_PATH.read_text(encoding="utf-8"), self.tools),
+                section_session.prompt_for_section(
+                    self.PROMPT_PATH.read_text(encoding="utf-8"),
+                    getattr(self, "section", None)), self.tools),
             self.tools, self.dispatch, observer=self._observe_request,
         )
         section_session.set_prompt_cache_key(
@@ -1087,7 +1111,7 @@ class SavedFindError(SectionSessionError):
 
 
 def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
-                variables: Sequence[str]) -> dict[str, Any]:
+                variables: Sequence[str], *, extract: bool = False) -> dict[str, Any]:
     """The object-root schema of one find submission.
 
     ``questions`` uses the question shape of the lstatus extract.
@@ -1105,6 +1129,12 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
     Then minlaborage, ed_mod_age, icls_v and the version constants do not get
     a false "no source" card. The other variables keep the schema of before,
     so a saved GEO find stays valid.
+
+    CHANGED (2026-10-05, option B): with ``extract`` (the LS find that code
+    builds from the questionnaire extract), every variable also accepts the
+    entry with no column and at least one question id. lstatus then gets
+    every question of the extract and no column; the LS fill reads the
+    columns from the column index. A model find keeps the schema of before.
     """
     names = list(dict.fromkeys(str(item) for item in variables))
     if not names:
@@ -1190,7 +1220,9 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
 
     def branches(name: str) -> list[dict[str, Any]]:
         found = [copy.deepcopy(columns), copy.deepcopy(no_source)]
-        if allows_fixed_value(output_schemas[name]):
+        # One branch for the entry with no column: two equal branches would
+        # fail oneOf.
+        if allows_fixed_value(output_schemas[name]) or extract:
             found.append(copy.deepcopy(fixed))
         return found
 
@@ -1744,12 +1776,17 @@ def saved_extract(
 
     A saved file that does not validate raises SavedExtractError, so a run
     never spends a second read without the person knowing.
+
+    CHANGED (2026-10-05, option B): with no file for this revision, the
+    saved extract of the LAB payload of before replays for free when it is
+    valid for this payload (_legacy_extract). Code then saves it for this
+    revision, so the next run loads it directly.
     """
     root = _harmonization_root(Path(survey).resolve())
     path = extract_path(root, payload.revision)
     section_session._assert_confined_output(path, root)
     if not path.exists():
-        return None
+        return _legacy_extract(Path(survey).resolve(), payload, shared, task, root)
     relative = path.relative_to(root).as_posix()
     problem = SavedExtractError(
         f"The saved questionnaire extract is not valid: Work/harmonization/"
@@ -1773,6 +1810,89 @@ def saved_extract(
     if validate_extract(extract, extract_schema(output_schema), page_counts):
         raise SavedExtractError(str(problem) + document_access.gone_sentence(
             _cited_ids(extract, page_counts)))
+    return dict(extract)
+
+
+# CHANGED (2026-10-05, option B): the key of a saved extract that code
+# copied from the extract of the LAB payload of before (_legacy_extract).
+COPIED_FROM = "copied_from"
+
+
+def _legacy_extract(survey: Path, payload: Any, shared: Mapping[str, Any],
+                    task: Mapping[str, Any], root: Path) -> dict[str, Any] | None:
+    """The saved extract of the LAB payload of before, for this payload, or
+    None (Added 2026-10-05, option B).
+
+    Before option B, the read ran for the LAB payload, which held lstatus
+    only, and its extract was saved under the LAB revision. The LS payload
+    now holds lstatus, so the LS revision names the extract. The extract of
+    the LAB payload that payloads/current.json names is used when all these
+    hold:
+
+    1. The LAB payload passes its manifest check (payload_builder.
+       saved_shared_payload). It may be stale for its tasks; only its
+       shared part counts.
+    2. It names the same survey, the same assembly (input_revision) and the
+       same files of Doc/Questionnaires as this payload. The extract cites
+       these files only, so their pages are the same.
+    3. Its saved record names lstatus and the LAB revision, and its extract
+       passes the check of this payload: the shape of the lstatus output
+       schema and the pages of the current document list.
+
+    Code then writes the extract for this revision, with ``copied_from``
+    (the LAB revision), and returns it. Nothing else is read or sent: no
+    model request. Any other case, and any error, gives None, so the run
+    reads the questionnaire as before (a paid read). A saved extract of
+    the LAB payload never stops the run."""
+    import payload_builder  # noqa: PLC0415
+
+    try:
+        if not isinstance(payload, payload_builder.PayloadBuild):
+            return None
+        held = payload_builder.saved_shared_payload(
+            survey, payload_builder.POINTER_SECTION)
+        if held is None:
+            return None
+        revision, old = held
+        if revision == payload.revision:
+            return None
+        old_path = extract_path(root, revision)
+        section_session._assert_confined_output(old_path, root)
+        if not old_path.is_file():
+            return None
+        if old.get("survey") != shared.get("survey") \
+                or old.get("input_revision") != shared.get("input_revision") \
+                or old.get("questionnaires") != shared.get("questionnaires"):
+            return None
+        record = json.loads(old_path.read_text(encoding="utf-8"))
+        output = task.get("output")
+        output_schema = output.get("schema") if isinstance(output, Mapping) else None
+        if (not isinstance(record, Mapping)
+                or record.get("variable") != VARIABLE
+                or record.get("payload_revision") != revision
+                or not isinstance(output_schema, Mapping)):
+            return None
+        extract = record.get("extract")
+        page_counts = section_session.questionnaire_page_counts(
+            document_access.holder(survey, shared))
+        if not isinstance(extract, Mapping) or validate_extract(
+                extract, extract_schema(output_schema), page_counts):
+            return None
+        path = extract_path(root, payload.revision)
+        section_session._assert_confined_output(path, root)
+        reads = record.get("reads")
+        section_session._atomic_json(path, {
+            "schema_version": "1.0",
+            "variable": VARIABLE,
+            "agent": AGENT_NAME,
+            "payload_revision": payload.revision,
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            COPIED_FROM: revision,
+            "extract": dict(extract),
+            **({"reads": dict(reads)} if isinstance(reads, Mapping) else {}),
+        }, root=root)
+    except Exception:  # noqa: BLE001 - the run reads the questionnaire as before
+        return None
     return dict(extract)
 
 
@@ -1922,7 +2042,8 @@ def _verified_find_inputs(
 
 
 def _find_schema_of(tasks: Mapping[str, Mapping[str, Any]],
-                    variables: Sequence[str]) -> dict[str, Any]:
+                    variables: Sequence[str], *,
+                    extract: bool = False) -> dict[str, Any]:
     schemas = {}
     for name in variables:
         output = tasks[name].get("output")
@@ -1930,7 +2051,9 @@ def _find_schema_of(tasks: Mapping[str, Mapping[str, Any]],
         if not isinstance(schema, Mapping):
             raise SectionSessionError("The variable task has no exact output schema")
         schemas[name] = schema
-    return find_schema(schemas, variables)
+    # CHANGED (2026-10-05, option B): ``extract`` for a find that code built
+    # from the questionnaire extract (find_schema).
+    return find_schema(schemas, variables, extract=extract)
 
 
 def _covered_variables(record: Mapping[str, Any],
@@ -2006,7 +2129,10 @@ def saved_find(
         raise problem
     find = record.get("find")
     try:
-        schema = _find_schema_of(tasks, covered)
+        # CHANGED (2026-10-05, option B): an extract find gets the schema of
+        # an extract find, so its lstatus entry with no column is valid.
+        schema = _find_schema_of(
+            tasks, covered, extract=record.get("agent") == EXTRACT_FIND_AGENT)
     except SectionSessionError:
         raise problem from None
     if validate_find(find, schema, page_counts, _column_names(shared),
@@ -2030,11 +2156,16 @@ def find_from_extract(
     small fill. Its find is built by code from the saved lstatus extract,
     with no second read of the PDFs."
 
-    ``payload`` is the payload of the agent LS (minlaborage and icls_v).
-    ``extract`` is the questionnaire extract of the lstatus payload, and
-    ``extract_revision`` is the revision of that lstatus payload. The find
-    holds every question of the extract, and each assigned variable gets an
-    entry with no column and every question id (the fixed-value entry).
+    ``payload`` is the payload of the agent LS. ``extract`` is its
+    questionnaire extract, and ``extract_revision`` is the payload revision
+    of that extract. The find holds every question of the extract, and each
+    assigned variable gets an entry with no column and every question id
+    (the fixed-value entry).
+
+    CHANGED (2026-10-05, option B): the LS payload holds minlaborage,
+    lstatus and icls_v, and the extract is the extract of the LS payload
+    (``extract_revision`` is its revision). Before, the extract belonged to
+    the LAB payload of lstatus. The entry of lstatus is "several questions".
 
     The find is saved at the place of a section find, with the revision of
     the LS payload, so the next run loads it with no request. The record also
@@ -2086,12 +2217,19 @@ def find_from_extract(
             "find cannot be built")
     # CHANGED (2026-10-04, routes build, addition C): the LS find carries
     # the classification too. Each of its variables takes one fixed value.
+    # CHANGED (2026-10-05, option B): lstatus is a variable of the LS
+    # payload, and its value needs several questions, so its entry is
+    # "several questions" (EXTRACT_ROUTE_REASON). minlaborage and icls_v keep
+    # "one question".
+    routed = set(section_session.route_variables(assigned))
     find = {
         "questions": questions,
         "shortlist": {name: {"columns": [], "question_ids": list(ids),
                              "classification": {
-                                 "kind": route_chain.ONE,
-                                 "reason": EXTRACT_FIND_REASON}}
+                                 "kind": (route_chain.SEVERAL if name in routed
+                                          else route_chain.ONE),
+                                 "reason": (EXTRACT_ROUTE_REASON if name in routed
+                                            else EXTRACT_FIND_REASON)}}
                       for name in assigned},
     }
     # CHANGED (2026-10-01, B4a item 8): the LS find copies a nonempty layout
@@ -2101,7 +2239,7 @@ def find_from_extract(
     if isinstance(layout, list) and layout:
         find["layout_variables"] = copy.deepcopy(layout)
     errors = validate_find(
-        find, _find_schema_of(tasks, assigned),
+        find, _find_schema_of(tasks, assigned, extract=True),
         section_session.questionnaire_page_counts(
             document_access.holder(survey, shared)),
         _column_names(shared), assigned)

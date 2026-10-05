@@ -1720,7 +1720,12 @@ def build_and_persist_lstatus_payload(
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
 ) -> PayloadBuild:
-    """The first specialist pilot: one LAB task, ``lstatus``."""
+    """The first specialist pilot: one LAB task, ``lstatus``.
+
+    CHANGED (2026-10-05, option B): the run no longer builds this payload.
+    lstatus is a task of the LS payload. The function stays for the tests
+    that make the saved work of before, and for the payload checks that
+    need one small payload."""
     return build_and_persist_payload(
         survey_dir,
         section="LAB",
@@ -1858,6 +1863,52 @@ def load_verified_payload_records(
             )
         tasks[variable] = task
     return shared, tasks
+
+
+def saved_shared_payload(survey_dir: Path | str,
+                         section: str) -> tuple[str, dict[str, Any]] | None:
+    """The revision and the shared payload that the saved pointer of one
+    section names, after the manifest check, or None.
+
+    Added (2026-10-05, option B). questionnaire_extract reads the LAB payload
+    of before with it, to use its saved extract for the LS payload. The
+    function checks the pointer, the manifest identity and the bytes of the
+    shared artifact, as load_current_payload does. It does not check the
+    assembly, the labels, the questionnaires or the tasks, so a payload that
+    is stale for its tasks still gives its shared part. No pointer, and any
+    error, gives None. It writes nothing."""
+    try:
+        survey = Path(survey_dir).resolve()
+        output_root = _harmonization_output_root(survey)
+        payload_root = output_root / PAYLOAD_FOLDER
+        pointer_path = payload_root / current_name(section)
+        _assert_output_path(payload_root, output_root)
+        _assert_output_path(pointer_path, output_root)
+        if not pointer_path.is_file():
+            return None
+        current, _ = _load_json_bytes(pointer_path)
+        revision = current.get("revision")
+        if not isinstance(revision, str) or not _SHA256.fullmatch(revision) \
+                or current.get("manifest_ref") != f"{revision}/{MANIFEST_NAME}":
+            return None
+        root = (payload_root / revision).resolve()
+        root.relative_to(payload_root.resolve())
+        manifest, manifest_bytes = _load_json_bytes(root / MANIFEST_NAME)
+        artifacts = manifest.get("artifacts")
+        if current.get("manifest_sha256") != _sha256(manifest_bytes) \
+                or manifest.get("revision") != revision \
+                or not isinstance(artifacts, Mapping) \
+                or _sha256(_canonical_bytes(artifacts)) != revision \
+                or not isinstance(artifacts.get(SHARED_NAME), Mapping):
+            return None
+        shared = _decode_artifact(
+            _read_artifact(_confined_artifact(root, SHARED_NAME),
+                           artifacts[SHARED_NAME]), "shared payload")
+        if shared.get("section") != str(section).upper():
+            return None
+    except (PayloadBuildError, OSError, ValueError, TypeError, KeyError):
+        return None
+    return revision, shared
 
 
 def load_current_payload(
@@ -2079,5 +2130,6 @@ __all__ = [
     "current_name",
     "load_verified_payload_records",
     "load_current_payload",
+    "saved_shared_payload",
     "questionnaire_change",
 ]

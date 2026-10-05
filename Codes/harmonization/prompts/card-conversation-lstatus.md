@@ -2,9 +2,11 @@ The rules below apply to the card of `lstatus`, the labor status. They come
 after the rules above, and they hold for every lstatus proposal that you
 send.
 
-The evidence of this card comes from the first read of the questionnaire,
-not from a find. `evidence.questions` holds the questions of the labor
-module with their pages, texts, options, skip rules and recall periods.
+The evidence of this card is the find of the labor-status agent. With a
+document, a first read of the questionnaire made it: `evidence.questions`
+holds the questions of the labor module with their pages, texts, options,
+skip rules and recall periods. With no document, it is a find of the column
+index. `evidence.column_index` lists every column of the assembled dataset.
 `evidence.labor_universe` holds the printed universe of the labor module
 when the read found one. `card.proposal` is the proposal of the card. A
 revised proposal starts from it: keep each route, binding and question that

@@ -1,0 +1,445 @@
+"""The labor-status agent on the normal path (option B, 2026-10-05).
+
+Added (2026-10-05, option B). The owner asked to "move lstatus onto the
+normal LS fill with the coming routes", with the go-ahead of 2026-10-05:
+"yes, we have to make that fix, add that". The owner's rules for a survey
+with no document: "if no questionnaire, then it should imply the route
+based on the missing, or near missing responses (bec some people might be
+responding by mistake that can be judged by reason) in the variables", and
+for the minimum age: "it should still show unresolved, BUT somewhere it
+should show the minimum age with non-missing values".
+
+The tests:
+- Parity. A run with a questionnaire gives the lstatus card, the rendered
+  Stata block and the counts that the code of 7a906b8 gave for the same
+  survey and proposal (the golden files lstatus-parity-*). The labor-age
+  rule and the provided comparison work as before.
+- No document. The LS find is a model find from the column index, the
+  minlaborage card is unresolved and shows the data minimum, and the
+  lstatus routes come from the data chain with counted steps.
+- Saved work of 7a906b8. The rebuild question names LS and counts the
+  lstatus approval of the LAB payload, no answer keeps every file, and a
+  yes replays the saved extract (no read) and fills the three cards.
+- Stata. Python and Stata give the same lstatus rows for both proposals.
+
+Every column, code, label and value is invented (ls_fixtures.py). A
+scripted runner answers every session. No model call and no network call
+happen. Each rule is tested in both directions.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import ls_fixtures as lf  # noqa: E402
+import payload_builder  # noqa: E402
+import proposal_executor as executor  # noqa: E402
+import proposal_review as review  # noqa: E402
+import questionnaire_extract as qx  # noqa: E402
+import resume_scan  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import run_start  # noqa: E402
+import section_run  # noqa: E402
+
+GOLDEN = HERE / "golden"
+LS = ["minlaborage", "lstatus", "icls_v"]
+
+
+def golden_counts() -> dict:
+    return json.loads((GOLDEN / "lstatus-parity-counts.json").read_text(
+        encoding="utf-8"))
+
+
+class ParityTests(lf.ParityCase):
+    """A run with a questionnaire gives the lstatus of 7a906b8."""
+
+    def run_ls(self, script, *answers):
+        ask, lines, held = self.answers(*answers)
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        return code, lines, held
+
+    def test_the_card_the_block_and_the_counts_are_those_of_7a906b8(self):
+        rf.approve_age(self)
+        script = lf.parity_script()
+        code, lines, held = self.run_ls(script, "a", "a", "a")
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        # One read and one fill of the three LS variables. The lstatus
+        # session of 7a906b8 is gone.
+        self.assertEqual(["questionnaire_read_task", "section_fill_task"],
+                         script.kinds())
+        fill = script.sessions[1]["opening"]
+        self.assertEqual(LS, [task["variable"] for task in fill["tasks"]["variables"]])
+        self.assertIn("column_index", fill["evidence"])
+        attempt = lf.current_attempt(self, "lstatus")
+        self.assertEqual(
+            (GOLDEN / "lstatus-parity-card.txt").read_text(encoding="utf-8")
+            .splitlines(), lf.card_of(lines))
+        self.assertEqual(
+            (GOLDEN / "lstatus-parity-block.do").read_text(encoding="utf-8"),
+            (attempt / review.RENDERED_BLOCK).read_text(encoding="utf-8"))
+        counts = lf.counts_of(attempt)
+        self.assertEqual(golden_counts(), counts)
+        # The labor-age rule and the provided comparison as before.
+        self.assertEqual({"rows_set_missing": 1, "status": "applied"},
+                         counts["diagnostics"]["labor_age_gate"])
+        self.assertIn(["provided_comparison", "pass"], counts["findings"])
+        self.assertIn("compared with  nso_status", "\n".join(lines))
+        self.assertEqual("approved", review.outcome(attempt))
+
+    def test_another_proposal_gives_another_card_and_block(self):
+        # The other direction: the golden comparison sees a change of one
+        # route. Route 3 gives 2 here.
+        rf.approve_age(self)
+        script = lf.parity_script()
+
+        def changed(opening):
+            proposal = lf.lstatus_proposal(lf.document_of(opening))
+            proposal["construction"]["routes"][2]["assign"]["value"] = 2
+            return proposal
+
+        script.proposals["lstatus"] = changed
+        code, lines, _held = self.run_ls(script, "a", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        attempt = lf.current_attempt(self, "lstatus")
+        self.assertNotEqual(
+            (GOLDEN / "lstatus-parity-card.txt").read_text(encoding="utf-8")
+            .splitlines(), lf.card_of(lines))
+        self.assertNotEqual(
+            (GOLDEN / "lstatus-parity-block.do").read_text(encoding="utf-8"),
+            (attempt / review.RENDERED_BLOCK).read_text(encoding="utf-8"))
+        self.assertNotEqual(golden_counts()["diagnostics"]["route_counts"],
+                            lf.counts_of(attempt)["diagnostics"]["route_counts"])
+
+
+class NoDocumentTests(lf.ParityCase):
+    """A survey with no document: the find, the data minimum and the data
+    chain."""
+
+    def setUp(self):
+        super().setUp()
+        for pdf in (self.case.master / "Doc" / "Questionnaires").glob("*.pdf"):
+            pdf.unlink()
+        script = rf.RunScript()
+        script.find = lf.no_document_find
+        ask, lines, held = self.answers("a", "k", "k", "k", "k", "k")
+        code = section_run.run(self.survey, section="DEM", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+
+    def run_ls(self, *answers):
+        script = lf.no_document_script()
+        ask, lines, held = self.answers(*answers)
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        return script, code, lines, held
+
+    def test_the_find_comes_from_the_column_index(self):
+        script, code, lines, _held = self.run_ls()
+        self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
+        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
+        find = script.sessions[0]["opening"]
+        self.assertEqual("LS", find["section"])
+        self.assertIn("column_index", find)
+        self.assertEqual(LS, [entry["variable"] for entry in find["section_brief"]])
+        fill = script.sessions[1]["opening"]
+        self.assertEqual("data", fill["runtime"]["route_chain"]["source"])
+        self.assertIn("column_index", fill["evidence"])
+
+    def test_the_minlaborage_card_is_unresolved_with_the_data_minimum(self):
+        _script, code, lines, _held = self.run_ls()
+        text = "\n".join(lines)
+        self.assertEqual(section_run.REVIEW_PENDING, code, text)
+        card = text[text.index("Labour (LS) 1/3 - minlaborage"):
+                    text.index("minlaborage >")]
+        self.assertIn("proposal: unresolved", card)
+        self.assertIn("Unresolved: approval is unavailable", card)
+        self.assertIn("LOGIC      no document states a minimum age", card)
+        self.assertIn("youngest age with an answer to q_work: 8", card)
+        self.assertIn("three youngest ages: 8 (1 person), 12 (1 person), "
+                      "35 (1 person)", card)
+        # Never the value: the unresolved proposal has no construction.
+        attempt = lf.current_attempt(self, "minlaborage")
+        proposal = json.loads((attempt / "proposal.json").read_text(encoding="utf-8"))
+        self.assertEqual(("unresolved", None),
+                         (proposal["status"], proposal["construction"]))
+
+    def test_the_lstatus_routes_come_from_the_data_chain(self):
+        # [s] on the minlaborage card: the person states 15, then approves
+        # it. The lstatus card then runs with the labor-age rule.
+        _script, code, lines, held = self.run_ls(
+            "s", "Use 15: the survey design says 15.", "", "a", "a", "k")
+        text = "\n".join(lines)
+        self.assertEqual((0, []), (code, held), text)
+        card = "\n".join(lf.card_of(lines))
+        self.assertIn("chain inferred from the data (no questionnaire)", card)
+        self.assertIn("Q2 is asked if q_work = 2 (from the data; routes 2, 3)", card)
+        self.assertIn("q_work = 1: 0 of 2 answered (0.0%); q_work = 2: 2 of 2 "
+                      "answered (100.0%)", card)
+        self.assertIn("Q3 is asked if q_search = 1 (from the data; route 2)", card)
+        self.assertIn("Check the chain before you approve: 2 steps come from the "
+                      "data, not from a", card)
+        self.assertIn("labor-age rule: age < minlaborage or blank       2", card)
+        attempt = lf.current_attempt(self, "lstatus")
+        result = json.loads((attempt / review.RESULT_RECORD).read_text(
+            encoding="utf-8"))
+        steps = result["diagnostics"]["chain_steps"]
+        self.assertEqual([(2, 1, "Q2", "skip"), (2, 2, "Q3", "skip"),
+                          (3, 1, "Q2", "skip")],
+                         [(item["route"], item["step"], item["question"],
+                           item["status"]) for item in steps])
+        self.assertEqual("approved", review.outcome(attempt))
+
+    def test_a_printed_chain_has_no_data_steps(self):
+        # The other direction: the parity proposal (a printed chain) on the
+        # survey with a questionnaire gives no chain_steps and no chain
+        # lines.
+        counts = golden_counts()
+        self.assertNotIn("chain_steps", counts["diagnostics"])
+        card = (GOLDEN / "lstatus-parity-card.txt").read_text(encoding="utf-8")
+        self.assertNotIn("steps of the chain", card)
+        self.assertNotIn("from the data", card)
+
+
+class SavedWorkTests(lf.ParityCase):
+    """The saved LS work of 7a906b8 (the LAB payload of lstatus)."""
+
+    def setUp(self):
+        super().setUp()
+        rf.approve_age(self)
+        self.old = lf.old_layout(self)
+
+    def scan(self):
+        return resume_scan.scan(self.survey, codes=("LS",))
+
+    def run_ls(self, script, rebuild, *answers):
+        ask, lines, held = self.answers(*answers)
+        code = section_run.run(
+            self.survey, section="LS", say=lines.append, ask=ask,
+            runner_factory=script.factory if script is not None else rf.refuse,
+            start=run_start.StartCheck(rebuild=frozenset(rebuild), scan=self.scan()))
+        return code, lines, held
+
+    def test_the_rebuild_question_names_ls_and_its_three_decided_cards(self):
+        scan = self.scan()
+        agent = scan.agent("LS")
+        self.assertEqual([("stale", "code", resume_scan.VARIABLES_CHANGED)],
+                         [(item.state, item.cause, item.detail)
+                          for item in agent.payloads])
+        # minlaborage and icls_v of the old LS payload, and lstatus of the
+        # LAB payload.
+        self.assertEqual(3, agent.stale_decided)
+        self.assertEqual(["LS: a code update changed its GLD contracts or variables "
+                          "(the variable list of the agent changed); 3 decided "
+                          "cards are not reused"], run_start.rebuild_lines(scan))
+
+    def test_no_yes_keeps_every_file_and_sends_no_request(self):
+        before = lf.files_of(self.work)
+        code, lines, _held = self.run_ls(None, ())
+        self.assertEqual(1, code, "\n".join(lines))
+        self.assertEqual(before, lf.files_of(self.work))
+
+    def test_a_yes_replays_the_saved_extract_and_fills_the_three_cards(self):
+        lab_files = {name: data for name, data in lf.files_of(self.work).items()
+                     if name.startswith("variables/lstatus/")}
+        script = lf.parity_script()
+        code, lines, held = self.run_ls(script, ("LS",), "a", "a", "a")
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        # No read: the saved extract of the LAB payload replays for free.
+        self.assertEqual(["section_fill_task"], script.kinds())
+        fill = script.sessions[0]["opening"]
+        self.assertEqual(LS, [task["variable"] for task in fill["tasks"]["variables"]])
+        payload = payload_builder.load_current_payload(self.survey, section="LS")
+        copied = json.loads(qx.extract_path(self.work, payload.revision)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(self.old["lab"].revision, copied[qx.COPIED_FROM])
+        saved = json.loads(self.old["extract"].read_text(encoding="utf-8"))
+        self.assertEqual(saved["extract"], copied["extract"])
+        for variable in LS:
+            with self.subTest(variable=variable):
+                self.assertEqual("approved", review.outcome(
+                    lf.current_attempt(self, variable)))
+        # The files of the LAB payload stay as they were.
+        after = lf.files_of(self.work)
+        for name, data in lab_files.items():
+            if "/current.json" in name or "/questionnaire-extracts/" in name \
+                    and not name.endswith(f"{payload.revision}.json"):
+                continue
+            with self.subTest(file=name):
+                self.assertEqual(data, after[name])
+        self.assertTrue((self.old["lstatus"] / review.APPROVAL_RECORD).is_file())
+        # After the rebuild the LS payload is current, so the question does
+        # not come again, and the lstatus approval of the LAB payload no
+        # longer counts.
+        self.assertEqual([], run_start.rebuild_lines(self.scan()))
+        self.assertEqual(lab_files[self.old["extract"].relative_to(self.work)
+                                   .as_posix()], self.old["extract"].read_bytes())
+
+    def test_changed_questionnaires_run_the_read_again(self):
+        # The other direction: the questionnaires of the LAB extract differ,
+        # so the extract does not replay and the read runs.
+        path = (self.case.master / "Doc" / "Questionnaires" / "Extra.pdf")
+        rf.payload_fixtures._write_pdf(path, title="Extra")
+        # The new file makes the DEM payload stale too, so age is approved
+        # again on the rebuilt DEM payload.
+        ask, lines, held = self.answers("a", "k", "k", "k", "k", "k")
+        code = section_run.run(
+            self.survey, section="DEM", say=lines.append, ask=ask,
+            runner_factory=rf.RunScript().factory,
+            start=run_start.StartCheck(rebuild=frozenset({"DEM"}), scan=None))
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        script = lf.parity_script()
+        code, lines, _held = self.run_ls(script, ("LS",), "a", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["questionnaire_read_task", "section_fill_task"],
+                         script.kinds())
+        payload = payload_builder.load_current_payload(self.survey, section="LS")
+        fresh = json.loads(qx.extract_path(self.work, payload.revision)
+                           .read_text(encoding="utf-8"))
+        self.assertNotIn(qx.COPIED_FROM, fresh)
+
+
+class LabOnlyTests(lf.ParityCase):
+    """The saved work of the labor-status command of before: the LAB
+    payload with its extract and an approved lstatus, and no LS payload."""
+
+    def setUp(self):
+        super().setUp()
+        rf.approve_age(self)
+        self.old = lf.old_layout(self, ls=False)
+
+    def test_the_rebuild_question_names_the_lstatus_approval(self):
+        scan = resume_scan.scan(self.survey, codes=("LS",))
+        self.assertEqual(["LS: a code update changed its GLD contracts or variables "
+                          "(the variable list of the agent changed); 1 decided "
+                          "card is not reused"], run_start.rebuild_lines(scan))
+        # No yes: the run stops before any request and keeps every file.
+        before = lf.files_of(self.work)
+        lines: list[str] = []
+        screen = section_run.plan_page.Screen(say=lines.append,
+                                              ask=lambda _prompt: None)
+        self.assertFalse(run_start.confirm_rebuild(scan, screen))
+        self.assertIn(run_start.STOPPED_KEPT, "\n".join(lines))
+        self.assertEqual(before, lf.files_of(self.work))
+        # A yes builds the LS payload; the saved extract replays (no read),
+        # and the fill gives the three cards.
+        script = lf.parity_script()
+        ask, lines, held = self.answers("a", "a", "a")
+        code = section_run.run(
+            self.survey, section="LS", say=lines.append, ask=ask,
+            runner_factory=script.factory,
+            start=run_start.StartCheck(rebuild=frozenset({"LS"}), scan=scan))
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        self.assertEqual(["section_fill_task"], script.kinds())
+        self.assertEqual([], run_start.rebuild_lines(
+            resume_scan.scan(self.survey, codes=("LS",))))
+
+    def test_a_survey_with_no_saved_ls_work_gets_no_question(self):
+        # The other direction: with no lstatus decision under the LAB
+        # payload, an LS with no payload is a first run, with no question.
+        (self.old["lstatus"] / review.APPROVAL_RECORD).unlink()
+        scan = resume_scan.scan(self.survey, codes=("LS",))
+        self.assertEqual("none", scan.agent("LS").payloads[0].state)
+        self.assertEqual([], run_start.rebuild_lines(scan))
+
+
+# ---------------------------------------------------------------------------
+# Python equals Stata for the lstatus routes
+# ---------------------------------------------------------------------------
+
+NAN = float("nan")
+COLUMNS = {
+    "q_work": [1.0, 2.0, 1.0, 2.0, 2.0, 1.0, NAN, 2.0],
+    "q_search": [NAN, 1.0, NAN, 1.0, 2.0, NAN, NAN, 1.0],
+    "q_avail": [NAN, 1.0, NAN, 1.0, NAN, NAN, NAN, 2.0],
+    "nso_status": [1.0, 2.0, 1.0, 3.0, 3.0, 1.0, NAN, 2.0],
+    "age": [12.0, 35.0, 48.0, 8.0, 40.0, 70.0, 30.0, 25.0],
+}
+APPROVED = {"age": list(COLUMNS["age"]), "minlaborage": [15.0] * 8}
+
+
+def stata_text(*, wrong: bool = False) -> tuple[list[str], dict, dict]:
+    """The do-file of the two lstatus proposals (a printed chain and a data
+    chain), the Python rows of each, and the Python rows of each without
+    the labor-age rule. ``wrong`` asserts the rows without the rule, so
+    Stata must refuse them."""
+    from test_geo_stata_parity import assertion_lines, setup_lines  # noqa: PLC0415
+    from test_template_adapter import render  # noqa: PLC0415
+
+    types = {name: "numeric" for name in COLUMNS}
+    text = ["clear all", "set more off"]
+    rows, without = {}, {}
+    for name, proposal in (("printed chain", lf.lstatus_proposal("labor-form")),
+                           ("data chain", lf.data_chain_proposal())):
+        values = executor.execute_lstatus(
+            proposal, executor.columns_for_block(COLUMNS, APPROVED),
+            approved_columns=APPROVED).result.after["lstatus"]
+        pending = executor.execute_lstatus(
+            proposal, dict(COLUMNS)).result.after["lstatus"]
+        rows[name], without[name] = values, pending
+        block = render(proposal, column_types=types,
+                       available_columns=set(COLUMNS), labor_age_rule=True)
+        text += [f"* case: {name}",
+                 *setup_lines({**COLUMNS, "minlaborage": APPROVED["minlaborage"]},
+                              {**types, "minlaborage": "numeric"}),
+                 block.rstrip("\n"),
+                 *assertion_lines("lstatus", pending if wrong else values)]
+    return text, rows, without
+
+
+@unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
+class StataTests(unittest.TestCase):
+    def test_python_and_stata_give_the_same_lstatus_rows(self):
+        from test_run_stata_parity import PASSED, run_stata  # noqa: PLC0415
+
+        text, rows, _without = stata_text()
+        # Each proposal gives each code, and the labor-age rule clears the
+        # person aged 12 and the person aged 8.
+        for name, values in rows.items():
+            with self.subTest(case=name):
+                self.assertEqual({1, 2, 3}, {value for value in values
+                                             if value is not None})
+                self.assertEqual([None, None], [values[0], values[3]])
+        text.append(f'display "{PASSED}"')
+        output = run_stata("\n".join(text) + "\n")
+        self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
+
+    def test_python_rows_without_the_labor_age_rule_fail_in_stata(self):
+        from test_run_stata_parity import PASSED, run_stata  # noqa: PLC0415
+
+        text, _rows, _without = stata_text(wrong=True)
+        text.append(f'display "{PASSED}"')
+        output = run_stata("\n".join(text) + "\n")
+        self.assertNotIn(f"\n{PASSED}\n", output)
+        self.assertIn("assertion is false", output)
+
+
+class StataTextTests(unittest.TestCase):
+    """The do-file of the Stata test, with no Stata: both proposals render,
+    and the labor-age rule changes the Python rows."""
+
+    def test_the_rows_differ_without_the_labor_age_rule(self):
+        _text, rows, without = stata_text()
+        # With the rule both proposals give the same rows: the rule clears
+        # the person aged 12 and the person aged 8.
+        expected = [None, 2, 1, None, 3, 1, None, None]
+        self.assertEqual(expected, rows["printed chain"])
+        self.assertEqual(expected, rows["data chain"])
+        # Without the rule the person aged 12 keeps 1. The printed scope
+        # (age 10 and over) leaves the person aged 8 out, but the data chain
+        # has no printed universe, so that person keeps 2.
+        self.assertEqual([1, 2, 1, None, 3, 1, None, None], without["printed chain"])
+        self.assertEqual([1, 2, 1, 2, 3, 1, None, None], without["data chain"])
+
+
+if __name__ == "__main__":
+    unittest.main()

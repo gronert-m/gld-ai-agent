@@ -708,11 +708,11 @@ class DataChecks:
             raise CheckRefused(KEY_UNKNOWN.format(
                 reason="this session knows no prep key"))
         import code_built  # noqa: PLC0415 - it imports section_session
-        import lstatus_pilot  # noqa: PLC0415
+        import run_common  # noqa: PLC0415
 
         try:
-            types = lstatus_pilot._column_types(self.shared)
-        except lstatus_pilot.LstatusPilotError:
+            types = run_common._column_types(self.shared)
+        except run_common.RunError:
             types = {}
         plan = code_built.key_plan(code_built.findings_masters(found.survey),
                                    data(), types)

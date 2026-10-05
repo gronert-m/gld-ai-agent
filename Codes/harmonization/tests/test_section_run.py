@@ -46,7 +46,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import benchmark_tools  # noqa: E402
 import harmonize  # noqa: E402
-import lstatus_pilot  # noqa: E402
+import run_common  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
@@ -292,8 +292,8 @@ class SectionRunTests(unittest.TestCase):
         return payload_builder.load_current_payload(self.survey, section="GEO")
 
     def current(self, variable):
-        return lstatus_pilot._current_attempt(self.survey, self.payload(),
-                                              variable=variable)
+        return run_common._current_attempt(self.survey, self.payload(),
+                                           variable=variable)
 
     def payload_attempts(self, variable):
         """The attempt folders of one variable, oldest first."""
@@ -806,12 +806,19 @@ class SectionRunTests(unittest.TestCase):
         self.assertIn("fill the GEO variables", text)
         self.assertIn("GEO variables: subnatid1, urban.", text)
         self.assertIn("Type yes to build the GEO payload", page.prompt())
+        # CHANGED (2026-10-05, option B): the labor-status page of before is
+        # gone. A page with no section is the run page now: it names the
+        # agents and the read, and it has no GEO find row. The assertions
+        # were "propose lstatus" on that page and no "GEO" at all. The owner
+        # asked to "move lstatus onto the normal LS fill with the coming
+        # routes".
         plain: list[str] = []
-        lstatus_page = plan_page.PlanPage(plan_page.Screen(say=plain.append), tasks,
-                                          "TST_2024_LFS", proposal_only=True)
-        lstatus_page.show()
-        self.assertIn("propose lstatus", "\n".join(plain))
-        self.assertNotIn("GEO", "\n".join(plain))
+        run_page = plan_page.PlanPage(plan_page.Screen(say=plain.append), tasks,
+                                      "TST_2024_LFS", proposal_only=True)
+        run_page.show()
+        self.assertIn("run 9 agents in order", "\n".join(plain))
+        self.assertNotIn("propose lstatus", "\n".join(plain))
+        self.assertNotIn("find the GEO sources", "\n".join(plain))
 
     def test_a_household_fill_runs_to_the_card_and_approval(self):
         # Added (2026-09-30, household fill): household 1 has a member with

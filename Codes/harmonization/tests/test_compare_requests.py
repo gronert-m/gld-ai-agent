@@ -345,11 +345,14 @@ class TheToolOfferTests(CardCase):
         self.assertIn("Look in the official report first", reply["reason"])
 
     def test_the_prompt_passages_show_only_with_their_tools(self):
+        # CHANGED (2026-10-05, option B): the lstatus specialist prompt is
+        # gone, so the loop checks the fill prompt only. lstatus is in the
+        # normal LS fill. The owner asked to "move lstatus onto the normal LS
+        # fill with the coming routes".
         fill = section_session.FILL_PROMPT.read_text(encoding="utf-8")
-        lstatus = section_session.PROMPT.read_text(encoding="utf-8")
         talk = card_conversation.TALK_PROMPT.read_text(encoding="utf-8")
         search = [{"name": bt.SEARCH_ILOSTAT_TOOL}, {"name": bt.SEARCH_WDI_TOOL}]
-        for text in (fill, lstatus):
+        for text in (fill,):
             with self.subTest(prompt=text[:40]):
                 self.assertIn("Use `search_ilostat` or `search_wdi`",
                               section_session.prompt_for_tools(text, search))
@@ -1010,7 +1013,7 @@ class TheCardValuesTests(unittest.TestCase):
         code, lines = self.case.front_door(run_tests.Script(), "yes", "a", "k")
         self.assertEqual(0, code, "\n".join(lines))
         import approved_columns  # noqa: PLC0415
-        import lstatus_pilot  # noqa: PLC0415
+        import run_common  # noqa: PLC0415
 
         attempt = self.case.current("urban")
         payload = self.case.payload()
@@ -1018,7 +1021,7 @@ class TheCardValuesTests(unittest.TestCase):
                                   country="TST", year=2024, lookups=True,
                                   store=approved_columns.ApprovedColumns()))
         values = bt.card_values(self.case.survey, payload, attempt, section="GEO",
-                                column_loader=lstatus_pilot._column_loader(payload))
+                                column_loader=run_common._column_loader(payload))
         # (W) Urban_Rural 1, 2, 1, 1 gives urban 1, 0, 1, 1.
         self.assertEqual([1, 0, 1, 1], [int(value) for value in values()])
         # (C) A result of another revision is refused.
@@ -1026,7 +1029,7 @@ class TheCardValuesTests(unittest.TestCase):
         result["result_revision"] = "0" * 64
         (attempt / "result.json").write_text(json.dumps(result), encoding="utf-8")
         values = bt.card_values(self.case.survey, payload, attempt, section="GEO",
-                                column_loader=lstatus_pilot._column_loader(payload))
+                                column_loader=run_common._column_loader(payload))
         with self.assertRaises(bt.CardValuesError):
             values()
 

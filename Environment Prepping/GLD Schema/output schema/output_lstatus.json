@@ -1572,6 +1572,54 @@
       ],
       "additionalProperties": false
     },
+    "data_step": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The question id that the step explains. It needs a matched binding."
+        },
+        "given": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The question id of the filter before it. It needs a matched binding."
+        },
+        "asked_if": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "The stored codes of the given column after which the question is asked. Use skip_pattern to see who answered."
+        },
+        "no_skip": {
+          "const": true,
+          "description": "The question is asked whatever the given answer. Say why in the reason."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\r\\n]"
+          },
+          "description": "One line: why the data show this step."
+        }
+      },
+      "required": [
+        "question",
+        "given",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "route": {
       "type": "object",
       "properties": {
@@ -1627,6 +1675,21 @@
         "explanation": {
           "type": "string",
           "minLength": 1
+        },
+        "chain_source": {
+          "enum": [
+            "questionnaire",
+            "data"
+          ],
+          "description": "Where the chain of the route comes from: \"questionnaire\" (the printed chain, the default) or \"data\" (inferred from who answered, when no document prints the filter)."
+        },
+        "data_steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/data_step"
+          },
+          "minItems": 1,
+          "description": "With chain_source \"data\": each step of the chain that no document prints. Code counts each step."
         }
       },
       "required": [

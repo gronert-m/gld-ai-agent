@@ -15,6 +15,15 @@ the routes when the batch or the card holds a route variable
 the variables that may use them. The lstatus conversation keeps its own list
 (card_conversation.LSTATUS_STRATEGIES).
 
+CHANGED (2026-10-05, option B on this hotfix): lstatus is a route variable
+of the fill now. section_session.route_variables reads
+schema_catalog.CHAIN_VARIABLES, the 16 route variables and lstatus, so an LS
+batch lists the routes and runtime.route_variables names lstatus. The lstatus
+conversation still gets LSTATUS_STRATEGIES, and its runtime.route_variables
+names lstatus too. The guard reads CHAIN_VARIABLES in place of
+ROUTE_VARIABLES and "lstatus", which is the same set of names. The owner
+asked to "move lstatus onto the normal LS fill with the coming routes".
+
 The runs go through the real run loop, the real fill session and the real
 card conversation, with scripted runners: no model call and no network call.
 Every survey, column, code, question and reply is invented. Each rule is
@@ -97,8 +106,12 @@ def policy_route_names() -> list[str]:
 
 def undecided(names) -> list[str]:
     """The names that allow the routes but have no decision: not a route
-    variable, not lstatus (its own list) and not a number route."""
-    decided = set(catalog.ROUTE_VARIABLES) | {"lstatus"} | set(NUMBER_ROUTES)
+    variable of the fill and not a number route.
+
+    CHANGED (2026-10-05, option B): the route variables of the fill are
+    schema_catalog.CHAIN_VARIABLES, lstatus included. It was ROUTE_VARIABLES
+    and "lstatus" (its own list), which is the same set of names."""
+    decided = set(catalog.CHAIN_VARIABLES) | set(NUMBER_ROUTES)
     return sorted(set(names) - decided)
 
 
@@ -130,13 +143,18 @@ class TheGuardTests(unittest.TestCase):
         # A name of the decision lists that lost the routes in its contract
         # is a stale decision.
         contracts = set(contract_route_names())
-        for name in (*catalog.ROUTE_VARIABLES, "lstatus", *NUMBER_ROUTES):
+        # CHANGED (2026-10-05, option B): CHAIN_VARIABLES holds the 16
+        # route variables and lstatus, so the loop reads the same names.
+        self.assertEqual(set(catalog.CHAIN_VARIABLES),
+                         set(catalog.ROUTE_VARIABLES) | {"lstatus"})
+        for name in (*catalog.CHAIN_VARIABLES, *NUMBER_ROUTES):
             with self.subTest(variable=name):
                 self.assertIn(name, contracts)
         for name in NUMBER_ROUTES:
             with self.subTest(number_route=name):
                 self.assertNotIn(name, catalog.ROUTE_VARIABLES)
                 self.assertNotIn(name, catalog.CATEGORY_VARIABLES)
+                self.assertNotIn(name, catalog.CHAIN_VARIABLES)
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +164,10 @@ class TheGuardTests(unittest.TestCase):
 
 class TheListTests(unittest.TestCase):
     def test_a_batch_with_a_route_variable_lists_the_routes(self):
-        for name in catalog.ROUTE_VARIABLES:
+        # CHANGED (2026-10-05, option B): the loop reads CHAIN_VARIABLES, so
+        # lstatus is in it, and the LS batch lists the routes. Before,
+        # lstatus had its own session and was never in a fill batch.
+        for name in catalog.CHAIN_VARIABLES:
             with self.subTest(variable=name):
                 self.assertEqual(
                     [*section_session.EXECUTABLE_STRATEGIES, ROUTES],
@@ -154,10 +175,20 @@ class TheListTests(unittest.TestCase):
         self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
                          section_session.executable_strategies(
                              ["ed_mod_age", "educat7", "educat_orig"]))
+        self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
+                         section_session.executable_strategies(
+                             ["minlaborage", "lstatus", "icls_v"]))
+        self.assertEqual(["lstatus"], section_session.route_variables(
+            ["minlaborage", "lstatus", "icls_v"]))
 
     def test_a_batch_with_no_route_variable_does_not_list_them(self):
+        # CHANGED (2026-10-05, option B): ["lstatus"] left this list, because
+        # lstatus is a route variable of the fill now (the test above). The
+        # other two LS variables take its place: they are not route
+        # variables. The owner asked to "move lstatus onto the normal LS
+        # fill with the coming routes".
         for names in (["subnatid1", "survey"], ["age"], ["educat_orig"],
-                      ["lstatus"], list(NUMBER_ROUTES)):
+                      ["minlaborage", "icls_v"], list(NUMBER_ROUTES)):
             with self.subTest(variables=names):
                 self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                                  section_session.executable_strategies(names))
@@ -231,6 +262,12 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
 
 class TheLstatusTalkTests(lstatus_tests.LsCase):
     def test_the_lstatus_talk_keeps_its_list_and_the_small_talk_has_no_routes(self):
+        # CHANGED (2026-10-05, option B): lstatus is a route variable of the
+        # fill now, so runtime.route_variables of the lstatus talk is
+        # ["lstatus"]. Before, the test asserted that the talk had no
+        # route_variables. The test also checks the LS fill opening now: it
+        # lists the routes for lstatus. The owner asked to "move lstatus onto
+        # the normal LS fill with the coming routes".
         script = rf.RunScript()
         script.talk_with = lambda opening, first: []
         code, lines, _prompts = self.run_ls(
@@ -244,9 +281,14 @@ class TheLstatusTalkTests(lstatus_tests.LsCase):
         self.assertEqual("lstatus", route["card"]["variable"])
         self.assertEqual(list(card_conversation.LSTATUS_STRATEGIES),
                          runtime_of(route)["executable_strategies"])
-        # lstatus is not a route variable, so the rule of route_variables
-        # and the classification do not apply to it.
-        self.assertNotIn("route_variables", runtime_of(route))
+        self.assertEqual(["lstatus"], runtime_of(route)["route_variables"])
+        (fill,) = [item["opening"] for item in script.sessions
+                   if item.get("kind") == "section_fill_task"]
+        self.assertEqual(["minlaborage", "lstatus", "icls_v"],
+                         [task["variable"] for task in fill["tasks"]["variables"]])
+        self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
+                         runtime_of(fill)["executable_strategies"])
+        self.assertEqual(["lstatus"], runtime_of(fill)["route_variables"])
         # The other direction: the minlaborage talk has no route.
         self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                          runtime_of(small)["executable_strategies"])

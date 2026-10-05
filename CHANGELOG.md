@@ -17,6 +17,65 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: labor status runs on the normal path of every agent (hash: pending)
+
+What changed: `lstatus` is now a variable of the normal fill of the
+labor-status agent (LS), with `minlaborage` and `icls_v`. The separate
+lstatus session, its prompt, its own plan page, its own payload (the **LAB
+payload**) and its automatic revision are gone. The LS agent follows the
+order of the owner:
+- With a document, the questionnaire read of the LS payload gives the
+  extract, and code builds the LS find from it (the **extract find**).
+  lstatus gets the classification "several questions".
+- With no document, the LS find is the model find from the **column
+  index**, as for every other agent. The minlaborage card is unresolved
+  with the reason "no document states a minimum age" and shows the
+  **data minimum age**. The lstatus routes take the chain from the data
+  (**chain variables**), and the agent writes each question from its
+  column (a **column question**).
+- Code keeps these rules of lstatus as they were: the labor-age rule and
+  its wait for age and minlaborage, the routing-only approval and its free
+  copy with the rule, the provided comparison and its code alignment, the
+  labor universe, the row-unit gate, and the route table.
+- The rules of LS in the fill and find prompts are **section passages**,
+  so the other agents do not get them. Their prompts did not change.
+- The helpers that `lstatus_pilot.py` shared with the run moved to
+  `run_common.py`, and `lstatus_pilot.py` is gone.
+- lstatus is a chain variable of the fill now, so the **strategy list**
+  of the LS fill names the routes, and `runtime.route_variables` names
+  lstatus. The [s] conversation of the lstatus card keeps its own list
+  (the strategies of the lstatus executor, the routes included), and it
+  names lstatus in `runtime.route_variables` too.
+
+Why: the owner chose option B: "move lstatus onto the normal LS fill with
+the coming routes", and for a survey with no questionnaire: "it should
+imply the route based on the missing, or near missing responses ... in the
+variables". The separate path cost a second session with its own payload,
+and it gave no find with no document.
+
+What you will see: the LS run makes one read (or one find) and one fill.
+On an invented survey (not your data), the first requests of the LS
+sessions cost 27,507 tokens in place of 34,139 (tiktoken o200k_base,
+measured with the strategy list of 2026-10-05): the fill grows from
+15,908 to 23,283 tokens, and the lstatus session of 14,007 tokens is
+gone. A second run of the measure gave up to 14 tokens more, because
+the names of the temporary folders differ. With a printed chain, the lstatus card, the Stata block and
+the counts are the same as before, line for line (a test checks this on an
+invented survey). With no document, the card shows the chain from the data
+with the counted steps. The page of `--section LS` has the find row and
+the fill row of every agent, and the page of the whole run says "at most
+180 requests" in place of 200. The output schema of lstatus changed, and
+the variable list of LS changed, so the next run on a survey with saved LS
+work asks the rebuild question for LS only. The question counts the
+lstatus card of the LAB payload as a decided card that is not reused. A
+survey whose only saved LS work is an lstatus card of the LAB payload (the
+labor-status command of before) gets the same question, with "1 decided
+card is not reused". A yes copies the saved extract of the LAB payload for free when the
+questionnaires did not change (the **copied extract**), so the rebuild
+pays one LS fill and no second read. The old files stay where they are.
+
+---
+
 ## 2026-10-05: the strategy list names the routes of a category variable (hash: pending)
 
 What changed: the **strategy list** of a fill now names the routes

@@ -13,6 +13,14 @@ layout in the B1 spec (R8, "sure"). The labor-status page stays for the
 lstatus tests and for ``--section LS``; the section page stays for the
 other agents.
 
+CHANGED (2026-10-05, option B): the labor-status page is gone. lstatus is a
+variable of the LS fill, so ``--section LS`` shows the section page of
+every agent, with the questionnaire read in its find row (LS_FIND) and the
+line of the labor-age rule. A page with no section and no whole run shows
+the page of the whole run: since 2026-09-30 the command with no flag runs
+the whole survey. Finding F32 of the lstatus review: "The --section LS plan
+page is the old pilot page."
+
 This module builds the page. It keeps the words, the layout, the colors
 and the plain form of c104cea (pilot.py: plan and plan_fresh). The
 facts come from the disk in the same way:
@@ -139,6 +147,11 @@ QUESTIONNAIRE_TECHNICAL_ONLY = ("No questionnaire file. The agents can read "
 TECHNICAL_ROW = "Doc/Technical"
 TECHNICAL_DETAIL = "{files}, read when an agent asks"
 FIND_ATTACHED = "One session, at most {limit} requests, the PDFs attached once."
+# CHANGED (2026-10-05, option B): the find row of the labor-status agent.
+LS_FIND = ("With a questionnaire or a codebook, one questionnaire read of at "
+           "most {limit} requests, and code builds the find from it. With no "
+           "document, one find from the column index.")
+LS_AGE_RULE = "The labor-age rule runs after age and minlaborage are approved."
 FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
                "pages that it needs.")
 # CHANGED (2026-10-01, B4a item 1): the saved run on the page of the whole
@@ -690,35 +703,45 @@ class PlanPage:
     def show(self) -> None:
         s = self.screen
         s.box(f"GLD HARMONIZATION · {self.survey_name} · plan")
-        if self.whole_run:
+        # CHANGED (2026-10-05, option B): LS gets the section page, and a
+        # page with no section that starts a run is the page of the whole
+        # run (the_run). The labor-status page (pilot) is gone.
+        if self.the_run():
             self.run_pilot()
-        elif self.section == "LS":
-            self.pilot(agent=True)
         elif self.section:
             self.section_pilot()
         else:
-            self.pilot() if self.proposal_only else self.fresh()
+            self.fresh()
         # CHANGED (2026-10-01, B4a item 6): the page of a run and the page
         # of an agent list the questionnaires that each find attaches. The
         # labor-status page with no section and the fresh page do not
-        # change.
-        if self.whole_run or self.section:
+        # change. (CHANGED 2026-10-05, option B: the labor-status page is
+        # gone; the_run covers the page with no section that starts a run.)
+        if self.the_run() or self.section:
             self.questionnaires()
         self.assembled()
 
+    def the_run(self) -> bool:
+        """True for the page of the whole run: ``whole_run``, or a page with
+        no section that starts a run (``proposal_only``). Added (2026-10-05,
+        option B); the second case showed the labor-status page."""
+        return self.whole_run or (self.proposal_only and not self.section)
+
     def resuming(self) -> bool:
-        """Whether a saved labor-status attempt exists for this survey.
+        """Whether a saved attempt exists for this survey.
 
         For a section run: whether a saved attempt of one of its variables
         exists. For the whole run: whether a saved attempt of one of the
-        variables of the 9 agents exists."""
+        variables of the 9 agents exists. CHANGED (2026-10-05, option B):
+        the page of the whole run includes a page with no section that
+        starts a run (the_run); it asked for a saved lstatus attempt."""
         try:
             import plan_choices  # noqa: PLC0415
 
             folder = Path(plan_choices.plan_file(self.tasks.survey)).parent
         except Exception:  # noqa: BLE001 - no Work folder means a first run
             return False
-        if self.whole_run:
+        if self.the_run():
             import schema_catalog  # noqa: PLC0415
 
             return any((folder / "variables" / name / "current.json").is_file()
@@ -727,7 +750,7 @@ class PlanPage:
         if self.section:
             return any((folder / "variables" / name / "current.json").is_file()
                        for name in self.section_variables)
-        return (folder / "variables" / "lstatus" / "current.json").is_file()
+        return False
 
     def run_pilot(self) -> None:
         """The scope and consent screen of the whole harmonization run.
@@ -933,71 +956,28 @@ class PlanPage:
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, f"find the {name} sources", s.c("y", "billable"))
-        s.dim((FIND_LISTED if self.documents_listed() else FIND_ATTACHED)
-              .format(limit=session_limits.MAX_READ_REQUESTS), 4)
+        # CHANGED (2026-10-05, option B): the find of LS is its
+        # questionnaire read, or a model find with no document.
+        if name == "LS":
+            s.dim(LS_FIND.format(limit=session_limits.MAX_READ_REQUESTS), 4)
+        else:
+            s.dim((FIND_LISTED if self.documents_listed() else FIND_ATTACHED)
+                  .format(limit=session_limits.MAX_READ_REQUESTS), 4)
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
         s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} requests. "
               "[s] on a card opens a conversation with the agent.", 4)
         self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
         self.row(6, "show one card per variable", s.c("dim", "free"))
         s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")
+        if name == "LS":
+            s.dim(LS_AGE_RULE)
         s.dim(f"The run stays within {name}. Approve or skip moves to the next "
               "variable.")
 
-    def pilot(self, *, agent: bool = False) -> None:
-        """Truthful scope and consent screen for the first lstatus run.
-
-        CHANGED (2026-09-29, lstatus MVP): the request limits and the payload
-        policy are one line. A resumed run prints one line instead of the
-        step list.
-
-        CHANGED (2026-09-30, B1 run loop): ``agent`` gives the page of the
-        labor-status agent (``--section LS``): one more row for the fill of
-        minlaborage and icls_v, the rule that the labor-age rule runs after
-        the approvals, and the cards of the three variables. Without
-        ``agent`` the page does not change.
-        """
-        s = self.screen
-        if not self.confirmation_only and self.resuming():
-            s.rule("labor status")
-            s.line("A saved labor-status attempt exists. yes resumes it. A "
-                   "model request starts only when the attempt needs one.")
-            return
-        s.rule("planned labor-status run" if self.confirmation_only
-               else "what this run does")
-        if self.confirmation_only:
-            s.dim("Plan-only mode: yes confirms the assembled dataset and stops. "
-                  "No payload or model session starts.")
-        self.row(1, "use approved assembly", s.c("dim", "free"))
-        self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
-        # CHANGED (2026-10-01, B4b item 26): the limit reads its constant.
-        # Owner, 2026-10-01: "I think request calls limits are problematic, we
-        # should limit it all to 10."
-        import session_limits  # noqa: PLC0415
-
-        self.row(3, "propose lstatus", s.c("y", "billable"))
-        s.dim("One questionnaire read, then one model session: at most "
-              f"{session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT} requests, up to "
-              "two schema repairs, and one revision when the checker fails or "
-              "the proposal is partial.", 4)
-        if agent:
-            self.row(4, "fill minlaborage and icls_v", s.c("y", "billable"))
-            # CHANGED (2026-10-04, lstatus fix A1, F9): the page of LS says
-            # what [s] does, as the page of another agent says it. [s] on the
-            # lstatus card opens the conversation now too.
-            s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} "
-                  "requests. [s] on a card opens a conversation with the agent.",
-                  4)
-            self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
-            self.row(6, "show one card per variable", s.c("dim", "free"))
-            s.dim("The labor-age rule runs after age and minlaborage are approved.")
-            s.dim("The run stays within the labor-status agent. Approve or skip "
-                  "moves to the next variable.")
-            return
-        self.row(4, "calculate/check routing", s.c("dim", "free, local Python"))
-        self.row(5, "show routing for review", s.c("dim", "free"))
-        s.dim("The labor-age rule waits for reviewed age and minimum labor age.")
-        s.dim("The run stays within lstatus. Approval, skip, or a paused review ends it.")
+    # CHANGED (2026-10-05, option B): pilot(), the labor-status page, is
+    # gone. It named the lstatus session of the pilot loop ("propose
+    # lstatus": one questionnaire read, then one model session and one
+    # revision). --section LS shows the section page (section_pilot).
 
     # -- the pieces of a row -------------------------------------------
 
@@ -1254,7 +1234,7 @@ class PlanPage:
 
         CHANGED (2026-09-30, B1 run loop): the prompts of the whole run and
         of the labor-status agent."""
-        if self.whole_run:
+        if self.the_run():
             import schema_catalog  # noqa: PLC0415
 
             # CHANGED (2026-10-01, B4a item 1): with a saved run, the prompt
@@ -1274,23 +1254,20 @@ class PlanPage:
                     "in order, start their billable sessions when needed, and "
                     f"show one card per variable for {self.survey_name}; any "
                     "other response spawns an agent. ")
+        # CHANGED (2026-10-05, option B): one LS payload, and the find of LS
+        # is its questionnaire read. It said "the labor-status payloads" and
+        # "fill and lstatus session".
         if self.section == "LS" and not self.confirmation_only:
-            return ("Type yes to build the labor-status payloads, start the "
-                    "billable questionnaire read, fill and lstatus session when "
-                    f"needed, and show the labor-status cards for "
-                    f"{self.survey_name}; any other response spawns an agent. ")
+            return ("Type yes to build the LS payload, start the billable "
+                    "questionnaire read or find and the fill when needed, and "
+                    f"show the labor-status cards for {self.survey_name}; any "
+                    "other response spawns an agent. ")
         if self.section and not self.confirmation_only:
             return (f"Type yes to build the {self.section} payload, start the "
                     "billable find and fill sessions when needed, and show the "
                     f"{self.section} cards for {self.survey_name}; any other "
                     "response spawns an agent. ")
-        if self.proposal_only:
-            if self.confirmation_only:
-                return ("Type yes to confirm the assembled dataset and stop before "
-                        f"labor status starts for {self.survey_name}; any other "
-                        "response spawns an agent. ")
-            return ("Type yes to build the payload, start one billable lstatus "
-                    "session when needed for the current attempt, and show its "
-                    f"routing result for {self.survey_name}; "
-                    "any other response spawns an agent. ")
+        # CHANGED (2026-10-05, option B): the two prompts of the labor-status
+        # page are gone; a page with no section that starts a run is the
+        # page of the whole run (the_run).
         return PROMPT.format(name=self.survey_name)

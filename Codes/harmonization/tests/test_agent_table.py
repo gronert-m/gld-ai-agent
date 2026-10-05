@@ -81,9 +81,15 @@ class AgentTableTests(unittest.TestCase):
         self.assertEqual(('SUR', 'DEM', 'GEO', 'EDU', 'labor status', 'main job',
                           'industry', 'occupation', 'wage'),
                          tuple(agent.page_name for agent in catalog.AGENTS))
-        self.assertEqual({'LS': 'lstatus'},
-                         {agent.code: agent.route for agent in catalog.AGENTS
-                          if agent.route is not None})
+        # CHANGED (2026-10-05, option B): the field route of an agent is
+        # gone. LS has no route session now: its find comes from the
+        # questionnaire extract (extract_find), and lstatus is in the normal
+        # LS fill. The assertion was {'LS': 'lstatus'} on agent.route. The
+        # owner asked to "move lstatus onto the normal LS fill with the
+        # coming routes".
+        self.assertEqual({'LS'}, {agent.code for agent in catalog.AGENTS
+                                  if agent.extract_find})
+        self.assertNotIn("route", catalog.Agent._fields)
 
     def test_the_check_passes_on_the_real_catalog(self):
         # CHANGED (2026-10-01, B2 new constructions): the dict was

@@ -30,7 +30,6 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import approved_columns  # noqa: E402
 import checker_layer  # noqa: E402
-import lstatus_pilot  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_transport  # noqa: E402
 import run_fixtures as rf  # noqa: E402
@@ -541,9 +540,13 @@ class TheSameNameTests(JobRunCase):
         # The age card reads the raw column, and the code 99 is missing.
         self.assertEqual(1, self.record("age", proposal_review.RESULT_RECORD)[
             "summary"]["missing_rows"])
-        # One lstatus session. Its card is a checked card, not a local
+        # One lstatus proposal. Its card is a checked card, not a local
         # failure, and its approval is complete.
-        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        # CHANGED (2026-10-05, option B): the assertion was one lstatus
+        # session ("harmonization_specialist_task"). The LS fill fills
+        # lstatus now, so the one LS fill holds the lstatus task. The
+        # lstatus review, option B: "move lstatus onto the normal LS fill".
+        self.assertEqual(1, lstatus_fills(script))
         self.assertIsNone(proposal_review.inspect_attempt(
             self.attempt("lstatus")).failure_stage)
         self.assertEqual(proposal_review.COMPLETE_LSTATUS_RESULT, self.record(
@@ -596,7 +599,19 @@ class TheSameNameTests(JobRunCase):
         self.assertEqual([], held)
         task = self.record("lstatus", "task.json")
         self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
-        self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
+        # CHANGED (2026-10-05, option B): the assertion was no lstatus
+        # session. lstatus has no session now, so the check is that no fill
+        # holds the lstatus task (no lstatus proposal is bought).
+        self.assertEqual(0, lstatus_fills(script))
+
+
+def lstatus_fills(script: rf.RunScript) -> int:
+    """The fills of a scripted run whose batch holds lstatus (Added
+    2026-10-05, option B: the LS fill fills lstatus)."""
+    return sum(1 for item in script.sessions
+               if item.get("kind") == "section_fill_task"
+               and "lstatus" in [task["variable"] for task in
+                                 item["opening"]["tasks"]["variables"]])
 
 
 def age_scope(variable: str, column: str) -> dict:
@@ -702,7 +717,11 @@ def preserved_lstatus(opening):
     """The lstatus proposal of the run fixture. It keeps the invented raw
     column lstatus under the preserved name lstatus_orig.
 
-    Added (2026-10-01, B1 run loop, verifier round 2)."""
+    Added (2026-10-01, B1 run loop, verifier round 2).
+
+    CHANGED (2026-10-05, option B): it gives the proposal of the LS fill
+    (RunScript.proposals); it gave the tool call of the lstatus session.
+    The proposal does not change."""
     proposal = rf.lstatus_proposal(opening)
     proposal["sources"].append({"id": "lstatus", "kind": "provided_classification",
                                 "missing_codes": []})
@@ -711,7 +730,7 @@ def preserved_lstatus(opening):
         "preserved_names": [{"source_id": "lstatus", "name": "lstatus_orig"}],
         "comparison": "not_needed",
         "reason": "Keep the supplied lstatus under its own name."}
-    return [("submit_variable_proposal", {"variable": "lstatus", "proposal": proposal})]
+    return proposal
 
 
 class TheDeclaredLstatusTests(JobRunCase):
@@ -728,7 +747,7 @@ class TheDeclaredLstatusTests(JobRunCase):
 
     def test_whours_declares_the_approved_lstatus_and_is_approved(self):
         script = self.script()
-        script.lstatus = preserved_lstatus
+        script.proposals["lstatus"] = preserved_lstatus
         code, lines, held = self.run_all(script, *run_answers())
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
@@ -748,29 +767,40 @@ class TheDeclaredLstatusTests(JobRunCase):
 
 
 def failed_lstatus(_opening):
-    """An invented lstatus answer that fails the local schema check."""
-    return [("submit_variable_proposal",
-             {"variable": "lstatus", "proposal": {"variable": "lstatus"}})]
+    """An invented lstatus proposal that fails the local schema check.
+
+    CHANGED (2026-10-05, option B): the proposal of the LS fill; it was the
+    tool call of the lstatus session."""
+    return {"variable": "lstatus"}
 
 
 class TheFailedSessionTests(JobRunCase):
-    """An lstatus session that ends with no valid proposal.
+    """An LS fill that gives no valid lstatus proposal.
 
     Added (2026-10-01, B1 run loop, verifier round 1). Spec R6 names "the
     fill failed" as a reason of the unresolved card, and R3 asks for one
     pass. Before this fix the run stopped with exit 1 and no card, and each
-    rerun started a new paid lstatus session."""
+    rerun started a new paid lstatus session.
+
+    CHANGED (2026-10-05, option B): the LS fill fills lstatus, so the failed
+    proposal comes from the fill and not from an lstatus session."""
 
     def test_a_failed_lstatus_session_gives_a_card_and_the_run_goes_on(self):
         script = self.script()
-        script.lstatus = failed_lstatus
+        script.proposals["lstatus"] = failed_lstatus
         answers = run_answers(lstatus=["k"], icls_v=["k"], firmsize_l=["k"],
                               firmsize_u=["k"], whours=["k"])
         code, lines, held = self.run_all(script, *answers)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        # CHANGED (2026-10-05, option B): the assertion was one lstatus
+        # session ("harmonization_specialist_task"). The LS fill fills
+        # lstatus now, so one LS fill holds the lstatus task, and no lstatus
+        # session runs. The lstatus review, option B: "move lstatus onto the
+        # normal LS fill".
+        self.assertNotIn("harmonization_specialist_task", script.kinds())
+        self.assertEqual(1, lstatus_fills(script))
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
         self.assertIn("lstatus", boxes(lines))
         task = self.record("lstatus", "task.json")
@@ -812,13 +842,17 @@ class ThePendingGateTests(JobRunCase):
     """Decision D1 for a saved lstatus result with the rule pending."""
 
     def lstatus_alone(self, *answers):
-        """The old lstatus path with no approved columns: the result keeps
-        the labor-age rule pending."""
-        script = rf.RunScript()
-        ask, lines, _held = self.answers(*answers)
-        lstatus_pilot.run(self.survey, say=lines.append, ask=ask,
-                          runner_factory=script.factory)
-        return lines
+        """A saved lstatus result with no approved columns: the result keeps
+        the labor-age rule pending. The answer "a" approves it for routing
+        only; no answer leaves it with no decision.
+
+        CHANGED (2026-10-05, option B): the state comes from
+        run_fixtures.pending_lstatus on the LS payload. It came from
+        lstatus_pilot.run on the LAB payload, which is gone. The saved state
+        is the same: a model attempt whose result has the gate
+        pending_dependencies, with a routing-only approval or none."""
+        rf.pending_lstatus(self, approve=answers[:1] == ("a",))
+        return []
 
     def test_a_pending_result_gets_a_free_copy_with_the_rule(self):
         rf.approve_age(self)

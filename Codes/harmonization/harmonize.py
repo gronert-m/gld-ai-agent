@@ -22,10 +22,10 @@ survey. The lstatus-only default goes." The plan page shows the run page
   payload, runs its find (billable, within its request limit) and one fill
   (billable, within its request limit), and shows one card per variable. The
   labor-status agent reads the questionnaire once, builds its find from the
-  extract, and runs lstatus on its route path: one model session with up to
-  two schema repairs and one revision when the checker does not pass or the
-  proposal is partial. Three consecutive no-progress responses stop any
-  session. [a] and [k] move to the next card, end-of-input pauses the review,
+  extract, and fills minlaborage, lstatus and icls_v in one fill (CHANGED
+  2026-10-05, option B: with no document, its find is a model find from the
+  column index; lstatus had its own model session and one automatic
+  revision). Three consecutive no-progress responses stop any session. [a] and [k] move to the next card, end-of-input pauses the review,
   and [s] on a model card opens a conversation with its agent (B4b item 13).
   One summary line ends the run.
   ``--plan-only`` previews this scope, confirms the dataset on yes, and
@@ -99,7 +99,9 @@ catalog order (section_run.py). ``--section`` cannot be combined with
 
 CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
 the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
-and reruns. ``--section LS`` shows the labor-status page.
+and reruns. ``--section LS`` shows the labor-status page. (CHANGED
+2026-10-05, option B: the page of every agent, with the questionnaire read
+of LS in its find row.)
 
 --plain, GLD_PLAIN=1 and output to a pipe give the plain form. It has
 the same words with no color and no box glyph, and the clock time
@@ -108,9 +110,10 @@ before each line.
 This path stays Codes/harmonization/harmonize.py, because the launcher
 on the laptop calls this file with the full Python path.
 
-The default command may open billable model sessions after yes: the find,
-the fill and the lstatus sessions of the agents, each within its request
-limit. A session stops after three consecutive no-progress responses. A saved
+The default command may open billable model sessions after yes: the find
+and the fill of each agent (for LS, the questionnaire read and the fill),
+each within its request limit. (CHANGED 2026-10-05, option B: the lstatus
+session is gone.) A session stops after three consecutive no-progress responses. A saved
 proposal is executed only by the restricted local Python interpreter;
 model-authored code is never run. The result and checker findings are printed
 before the person approves, asks the agent to start another attempt, or
@@ -564,20 +567,11 @@ def continue_with_run(
                           start=start)
 
 
-def continue_with_lstatus(
-    survey: Path,
-    screen: plan_page.Screen,
-    confirmation: plan_choices.DatasetConfirmation,
-) -> int:
-    """The labor-status run after one ``yes``.
-
-    CHANGED (2026-09-30, B1 run loop): main() no longer uses it. The lstatus
-    tests and the lstatus golden files use it."""
-    import lstatus_pilot  # noqa: PLC0415
-
-    return lstatus_pilot.run(
-        survey, screen=screen, confirmation=confirmation
-    )
+# CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the
+# labor-status pilot loop (lstatus_pilot.run) after one yes; main() had not
+# used it since 2026-09-30, and only the tests of the pilot front door called
+# it. lstatus is a variable of the LS agent (continue_with_section and
+# continue_with_run).
 
 
 def continue_with_section(
@@ -750,6 +744,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     # Keep the old switch as a harmless compatibility alias. It no longer
     # changes behavior: with no flag, the command runs the whole survey.
+    # CHANGED (2026-10-05, option B): the pilot loop that it named is gone.
     parser.add_argument("--lstatus-pilot", action="store_true",
                         help=argparse.SUPPRESS)
     # CHANGED (2026-10-02, the fresh run): start from scratch. Owner,

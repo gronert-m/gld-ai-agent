@@ -18,9 +18,11 @@ After the plan page and its yes, one agent does these steps:
    request limit). Its result is saved and reused on a rerun. CHANGED
    (2026-10-04, find variables): it covers only the find variables of the
    agent, the variables that go to the model (run_agent, step 12). The
-   labor-status agent (LS) makes no model find: code builds its find from
-   the saved lstatus questionnaire extract
-   (questionnaire_extract.find_from_extract).
+   labor-status agent (LS) makes no model find when the survey has a
+   document: code builds its find from the questionnaire extract
+   (questionnaire_extract.find_from_extract). CHANGED (2026-10-05, option
+   B): with no document, or with an extract that holds no question, the LS
+   find is a model find from the column index, as for every other agent.
 4. The fill session runs once for the variables that need a proposal
    (billable, within its request limit). The evidence is trimmed to the shortlist
    of the find. A variable that the find marks ``no_source``, and a variable
@@ -32,8 +34,10 @@ After the plan page and its yes, one agent does these steps:
    the next variable. [s] on a model card opens a conversation with the
    variable's agent (card_conversation.talk, B4b item 13). On the cards
    that code rules decide, the "waits for" cards and the local-failure
-   card, [s] asks for a note as before. lstatus runs on its route path
-   (lstatus_pilot.run), between the cards of minlaborage and icls_v.
+   card, [s] asks for a note as before. CHANGED (2026-10-05, option B):
+   lstatus is a variable of the LS fill and gets its card between the
+   cards of minlaborage and icls_v. It ran on its own route path
+   (lstatus_pilot.run).
 
 A rerun skips every saved step and starts at the first variable with no
 decision. A skip counts as a decision, for every variable, lstatus
@@ -118,6 +122,23 @@ the pilot loop of 2026-09-29.
    read that failed earlier, with its find_failed cards, waits for the retry
    question. A failed lstatus session shows its reason and its requests.
 
+CHANGED (2026-10-05, option B). The lstatus review (2026-10-04), option B:
+"move lstatus onto the normal LS fill with the coming routes". The owner,
+2026-10-05: "yes, we have to make that fix, add that... but please push the
+whole thing". lstatus is a payload variable of LS (schema_catalog.AGENTS), so
+the LS fill fills minlaborage, lstatus and icls_v. The LAB payload, the
+route step, the lstatus session, its live line and its automatic revision
+are gone (lstatus_pilot.py is gone; its shared helpers are in
+run_common.py). These parts stay as code: the labor-age rule and its wait
+(_execute_lstatus, NEEDS), the free copy of a routing-only approval
+(_copied_attempt), the provided comparison, the labor universe in the LS
+fill evidence, the route executor of lstatus and its row-unit gate. The LS
+find: with a document, the questionnaire read and the find that code builds
+from the extract; with no document, the model find from the column index.
+The LS fill evidence holds the column index. [s] on every lstatus card opens
+the card conversation, and [s] on the lstatus card that waits for a parent
+says why no agent runs.
+
 CHANGED (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
 version pairs on one card"). Owner, 2026-10-04: "1 2 6 7 ... I think pretty
 much they are all important". At the card of industrycat_isic or
@@ -153,7 +174,6 @@ import code_cards  # noqa: E402
 import constructions  # noqa: E402
 import data_checks  # noqa: E402
 import document_access  # noqa: E402
-import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
@@ -164,6 +184,7 @@ import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import resume_scan  # noqa: E402
 import route_chain  # noqa: E402
+import run_common  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
 import stored_compare  # noqa: E402
@@ -237,10 +258,9 @@ _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
 # card again.
 WAITS_NO_AGENT = ("{variable} waits for {names}. No agent runs until "
                   "{them} an approved result.")
-# CHANGED (2026-10-04, lstatus fix A2, F13): the flag line of a failed lstatus
-# session. A dim line under it gives the reason.
-SESSION_FAILED = ("The {variable} session gave no valid proposal. Its card is "
-                  "unresolved.")
+# CHANGED (2026-10-05, option B): SESSION_FAILED, the flag line of a failed
+# lstatus session (lstatus fix A2, F13), is gone with that session. A failed
+# lstatus proposal is a failed fill, as for every variable.
 _FAILED_FILL = "The fill gave no valid proposal for this variable."
 # CHANGED (2026-10-01, B4a item 2): the stop line of a gateway error. Owner
 # (the investigation fixes 1 and 2, approved with "yes approve"): "The stop
@@ -271,7 +291,7 @@ _LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
 REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
 
 
-class SectionRunError(lstatus_pilot.LstatusPilotError):
+class SectionRunError(run_common.RunError):
     """The section run cannot continue safely. The message is value-free."""
 
 
@@ -350,10 +370,11 @@ def _agent(section: str) -> schema_catalog.Agent:
 
 def payload_variables(section: str) -> tuple[str, ...]:
     """The variables of the payload of one agent: its variables in card
-    order, without the variable of its route path (lstatus keeps its own
-    payload)."""
-    agent = _agent(str(section).upper())
-    return tuple(name for name in agent.variables if name != agent.route)
+    order.
+
+    CHANGED (2026-10-05, option B): every variable of the agent. Before, the
+    variable of the route path (lstatus) had its own payload (LAB)."""
+    return tuple(_agent(str(section).upper()).variables)
 
 
 def _load_or_build_payload(
@@ -376,7 +397,9 @@ def _load_or_build_payload(
     needs no yes.
 
     CHANGED (2026-09-30, B1 run loop): the variables come from the agent
-    table, without the route variable. A new build holds the identities of
+    table, without the route variable (CHANGED 2026-10-05, option B: with
+    every variable of the agent, lstatus included). A new build holds the
+    identities of
     the complete approvals of the earlier agents (``approved_dependencies``),
     so a fill can declare a dependency on them (spec R5). A current payload
     whose tasks match is reused as it is, whatever approvals it holds, so its
@@ -480,11 +503,11 @@ def _unresolved_attempt(
         "limitations": [{"affected_refs": [], "issue": issue,
                          "needed_evidence": _NEEDED[origin]}],
     }
-    inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task,
-                                              variable=variable)
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": proposal}, **inputs)
-    root = lstatus_pilot._harmonization_root(survey)
+    root = run_common._harmonization_root(survey)
     attempts = root / "variables" / variable / "attempts"
     attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
                   + f"{variable}-{origin.replace('_', '-')}-"
@@ -533,6 +556,8 @@ def _copied_attempt(
     survey: Path,
     payload: payload_builder.PayloadBuild,
     attempt: Path,
+    *,
+    section: str,
 ) -> Path:
     """Copy a saved lstatus proposal into a new attempt from code, so that it
     runs again with the labor-age rule (free).
@@ -543,17 +568,22 @@ def _copied_attempt(
     with the rule pending cannot change, so the copy holds the same proposal
     in a new attempt. task.json has the origin ``labor_age_rule``,
     ``copied_from`` and ``revision_of``, so no automatic revision runs. The
-    copy is valid for the same lstatus payload only."""
+    copy is valid for the same lstatus payload only.
+
+    CHANGED (2026-10-05, option B): the payload is the LS payload of
+    ``section``, and task.json names that section. It was the LAB payload.
+    The rule and the copy do not change."""
     variable = "lstatus"
-    shared, task = lstatus_pilot._payload_records(payload)
-    proposal = lstatus_pilot._read_json(attempt / "proposal.json",
-                                        "labor-status proposal")
+    shared, tasks, _categorical, _assigned = _verified_records(payload, section)
+    task = tasks[variable]
+    proposal = run_common._read_json(attempt / "proposal.json",
+                                     "labor-status proposal")
     if proposal.get("variable") != variable:
         raise SectionRunError("The saved proposal is not a lstatus proposal.")
-    inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task)
+    inputs = run_common._validation_inputs(payload, proposal, shared, task)
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": proposal}, **inputs)
-    root = lstatus_pilot._harmonization_root(survey)
+    root = run_common._harmonization_root(survey)
     attempts = root / "variables" / variable / "attempts"
     attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
                   + f"{variable}-labor-age-rule-" + uuid.uuid4().hex[:8])
@@ -572,7 +602,7 @@ def _copied_attempt(
         "variable_task": section_session._artifact_pointer(
             Path(payload.task_paths[variable]), root),
         "started_at_utc": started,
-        "section": payload_builder.POINTER_SECTION,
+        "section": section,
         "origin": "labor_age_rule",
         "copied_from": attempt.name,
         "revision_of": attempt.name,
@@ -609,8 +639,8 @@ def _origin(attempt: Path | None) -> str | None:
     if attempt is None:
         return None
     try:
-        task = lstatus_pilot._read_json(attempt / "task.json", "attempt task")
-    except lstatus_pilot.LstatusPilotError:
+        task = run_common._read_json(attempt / "task.json", "attempt task")
+    except run_common.RunError:
         return None
     origin = task.get("origin")
     return origin if isinstance(origin, str) else None
@@ -688,7 +718,7 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
         found["metadata_expected"] = code_built.expected_constants(survey)
     if variable in _KEY_PLAN_VARIABLES:
         plan = code_built.key_plan(code_built.findings_masters(survey), before,
-                                   lstatus_pilot._column_types(shared))
+                                   run_common._column_types(shared))
         if isinstance(plan, code_built.KeyPlan):
             found["period_keys"] = plan.period_keys
             if variable in code_built.KEYS:
@@ -724,8 +754,8 @@ def _documented_version(survey: Path, payload: payload_builder.PayloadBuild,
             AttributeError, TypeError, KeyError):
         saved = None
     try:
-        documents = lstatus_pilot._questionnaire_text(survey, shared, detail, saved)
-    except lstatus_pilot.LstatusPilotError:
+        documents = run_common._questionnaire_text(survey, shared, detail, saved)
+    except run_common.RunError:
         documents = {}
     labels: dict[str, list[str]] = {}
     for column in shared.get("columns") or []:
@@ -786,7 +816,7 @@ def _classification_context(variable: str, proposal: Mapping[str, Any],
         model = task.get("model_attempt")
         if isinstance(model, str) and model and "/" not in model and model != ".." \
                 and (attempt.parent / model / "proposal.json").is_file():
-            model_proposal = lstatus_pilot._read_json(
+            model_proposal = run_common._read_json(
                 attempt.parent / model / "proposal.json", "model proposal")
             maps = {}
             for source in provided:
@@ -830,10 +860,10 @@ def _runtime_inputs(
     CHANGED (2026-10-01, B2 new constructions, stage 3): the keys of the
     industry and occupation cards (_classification_context). ``attempt`` is
     the attempt of the proposal, so a derived card finds the model's map."""
-    inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task,
-                                              variable=variable)
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
     before = column_loader() if column_loader is not None \
-        else lstatus_pilot._load_columns(payload)
+        else run_common._load_columns(payload)
     try:
         saved = questionnaire_extract.load_saved_find(survey, payload,
                                                       section=section)
@@ -851,15 +881,15 @@ def _runtime_inputs(
                 "row_keys": list(scope["row_key"]),
                 "row_count": scope["row_count"],
             },
-            "evidence_documents": lstatus_pilot._questionnaire_text(
+            "evidence_documents": run_common._questionnaire_text(
                 survey, shared, proposal, saved),
             "approved_columns": sorted(str(name) for name in approved_names),
-            "column_formats": lstatus_pilot._column_formats(shared),
+            "column_formats": run_common._column_formats(shared),
             **_key_context(survey, payload),
             **_b2_context(survey, variable, before, shared, proposal=proposal),
             **_classification_context(variable, proposal, saved, attempt),
         },
-        "column_types": lstatus_pilot._column_types(shared),
+        "column_types": run_common._column_types(shared),
     })
     return inputs
 
@@ -897,30 +927,38 @@ def _execute_and_persist(
     approved columns of the run. The executor takes the declared dependencies
     and the parents of the variable (schema_catalog.NEEDS) from it, and the
     store keeps the result column for [a]. result.json records the
-    revisions of those columns (``approved_inputs``)."""
+    revisions of those columns (``approved_inputs``).
+
+    CHANGED (2026-10-05, option B): an lstatus attempt runs _execute_lstatus,
+    the step of lstatus_pilot._execute_and_persist: the lstatus executor, the
+    labor-age rule and the block that may not write every route."""
     variable = attempt.parent.parent.name
+    if variable == LSTATUS:
+        return _execute_lstatus(survey, payload, attempt, section=section,
+                                status=status, column_loader=column_loader,
+                                approved=approved)
     shared, tasks, categorical, _assigned = _verified_records(payload, section)
     if variable not in tasks:
         raise SectionRunError(f"The {section} payload has no {variable} task.")
     task = tasks[variable]
-    proposal, proposal_sha256 = lstatus_pilot._read_json_snapshot(
+    proposal, proposal_sha256 = run_common._read_json_snapshot(
         attempt / "proposal.json", f"{variable} proposal")
     if proposal.get("variable") != variable:
         raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
     if not (attempt / section_session.ACCEPTANCE_RECEIPT).exists():
-        inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task,
-                                                  variable=variable)
+        inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                               variable=variable)
         validated, validation = proposal_runtime.validate_submission(
             {"variable": variable, "proposal": proposal}, **inputs)
         if validated != proposal:
             raise SectionRunError(
                 f"Local validation returned a different {variable} proposal.")
-        lstatus_pilot._recover_acceptance(
+        run_common._recover_acceptance(
             attempt, validation, proposal_sha256=proposal_sha256,
             variable=variable)
     else:
-        lstatus_pilot._verify_acceptance(attempt, proposal_sha256,
-                                         variable=variable)
+        run_common._verify_acceptance(attempt, proposal_sha256,
+                                      variable=variable)
     chosen = (approved.inputs_for(variable, proposal) if approved is not None
               else approved_columns.NO_INPUTS)
     inputs = _runtime_inputs(survey, payload, proposal, shared, task,
@@ -999,6 +1037,177 @@ def _execute_and_persist(
         approved_inputs={**dict(pins or {}), **dict(chosen.pins)})
 
 
+# CHANGED (2026-10-05, option B): the variable with the labor-age rule, the
+# provided comparison and the free copy (decision D1).
+LSTATUS = "lstatus"
+
+
+def _lstatus_runtime_inputs(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    proposal: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    task: Mapping[str, Any],
+    *,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved_names: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The trusted runtime inputs of an lstatus proposal: the validation
+    inputs with the row units person and person_period, the assembled
+    columns, and the checker context.
+
+    Moved (2026-10-05, option B) from lstatus_pilot._runtime_inputs, with no
+    change to the rule. A quote matches the page text or the saved
+    questionnaire extract (questionnaire_extract.saved_extract), as before.
+    The columns come from the column loader of the run when it is given.
+
+    CHANGED (2026-09-30, B1 run loop): the refusal of a dependency is gone.
+    Spec R5: "Remove the two refusals (section_run.py:216,
+    lstatus_pilot.py:527) and pass the dependency columns and revisions to
+    both executors." ``approved_names`` are the approved columns that the
+    executor takes outside the declared dependencies (decision D1: age and
+    minlaborage). The checker reads only these names as trusted columns
+    (the context key ``approved_columns``)."""
+    inputs = run_common._validation_inputs(payload, proposal, shared, task)
+    scope = shared["scope"]
+    row_count = scope["row_count"]
+    before = column_loader() if column_loader is not None \
+        else run_common._load_columns(payload)
+    try:
+        extract = questionnaire_extract.saved_extract(
+            survey, payload, shared, task)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        # A quote then matches the page text only, as before.
+        extract = None
+    inputs.update({
+        "before": before,
+        "checker_context": {
+            "actual_revision": payload.input_revision,
+            "row_keys": list(scope["row_key"]),
+            "row_key_receipt": {
+                "input_revision": payload.input_revision,
+                "row_keys": list(scope["row_key"]),
+                "row_count": row_count,
+            },
+            "evidence_documents": run_common._questionnaire_text(
+                survey, shared, proposal, extract),
+            "approved_columns": sorted(str(name) for name in approved_names),
+        },
+        "column_types": run_common._column_types(shared),
+    })
+    return inputs
+
+
+def _execute_lstatus(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    status: Callable[..., None] | None = None,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved: approved_columns.ApprovedColumns | None = None,
+) -> proposal_review.ResumeState:
+    """Validate, execute and check one saved lstatus proposal, then persist
+    aggregates.
+
+    Moved (2026-10-05, option B) from lstatus_pilot._execute_and_persist,
+    with no change to the rule. The lstatus review (2026-10-04), option B:
+    "B must keep these parts as code: The labor-age rule and its wait (D1
+    and D3). Only lstatus_pilot._execute_and_persist sets labor_age_rule."
+    The payload is the LS payload; it was the LAB payload. The payload
+    records come through the manifest check of the lstatus task
+    (run_common._payload_records), as before. ``section`` names the agent of
+    the attempt. The columns come from the column loader of the run when it
+    is given.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved`` is the store of the
+    approved columns of the run (approved_columns.ApprovedColumns). The
+    executor takes the approved age and minlaborage, and the run applies the
+    labor-age rule in Python and in the Stata block. Decision D1: "after age
+    (DEM) and minlaborage are approved, the run applies the GLD labor-age
+    rule to lstatus". The store keeps the result column for [a]."""
+    shared, task = run_common._payload_records(payload)
+    proposal, proposal_sha256 = run_common._read_json_snapshot(
+        attempt / "proposal.json", "labor-status proposal"
+    )
+    acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
+    if not acceptance_path.exists():
+        validation_inputs = run_common._validation_inputs(payload, proposal,
+                                                          shared, task)
+        validated, validation = proposal_runtime.validate_submission(
+            {"variable": LSTATUS, "proposal": proposal},
+            **validation_inputs,
+        )
+        if validated != proposal:
+            raise SectionRunError(
+                "Local validation returned a different labor-status proposal."
+            )
+        run_common._recover_acceptance(
+            attempt, validation, proposal_sha256=proposal_sha256
+        )
+    else:
+        run_common._verify_acceptance(attempt, proposal_sha256)
+    chosen = (approved.inputs_for(LSTATUS, proposal) if approved is not None
+              else None)
+    dependency_columns = dict(chosen.dependency_columns) if chosen else {}
+    approved_names = dict(chosen.approved_columns) if chosen else {}
+    inputs = _lstatus_runtime_inputs(survey, payload, proposal, shared, task,
+                                     column_loader=column_loader,
+                                     approved_names=tuple(approved_names))
+    # CHANGED (2026-10-01, B1 run loop, verifier round 1): the approved age
+    # takes the place of a raw column age, as in the do-file after the age
+    # block (`clonevar age_orig = age`, `drop age`, `rename ... age`). The
+    # executor and the checker read the same columns.
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    # dependency takes that place too.
+    inputs["before"] = proposal_executor.columns_for_block(
+        inputs["before"], approved_names,
+        dependency_columns=dependency_columns)
+    executor = proposal_executor.LstatusRuntimeExecutor(
+        proposal, inputs["before"], copy_inputs=False,
+        dependency_columns=dependency_columns,
+        dependency_revisions=dict(chosen.dependency_revisions) if chosen else {},
+        approved_columns=approved_names,
+    )
+    labor_age_rule = {"age", "minlaborage"} <= {*dependency_columns,
+                                                 *approved_names}
+    tell = status or (lambda **_: None)
+
+    def run_routes(block: str) -> Any:
+        tell(action=f"applying routes to {shared['scope']['row_count']:,} rows")
+        execution = executor(block)
+        tell(action="running checks")
+        return execution
+
+    # CHANGED (2026-09-29, check cleanup): the Stata template may not write
+    # every route. The labor-status executor ignores the block, so the run
+    # continues and the card shows the reason as one note.
+    checked = proposal_runtime.run_submission(
+        {"variable": LSTATUS, "proposal": proposal},
+        executor=run_routes,
+        defensive_copy_before=False,
+        render_required=False,
+        labor_age_rule=labor_age_rule,
+        **inputs,
+    )
+    if executor.last_execution is None:
+        raise SectionRunError(
+            "The restricted labor-status executor returned no result."
+        )
+    result = executor.last_execution.result
+    if approved is not None:
+        approved.hold(attempt, LSTATUS, result.after[LSTATUS],
+                      result.result_revision)
+    return proposal_review.persist_checked_attempt(
+        attempt,
+        checked,
+        execution_display=executor.last_execution.display,
+        approved_inputs=dict(chosen.pins) if chosen else None,
+    )
+
+
 def _cannot_run(
     attempt: Path,
     *,
@@ -1020,8 +1229,8 @@ def _cannot_run(
     column (``column_formats``, the trusted display formats). The third
     value is the reason of an operation for task.json ``logic``, or None
     for a strategy outside the four."""
-    proposal = lstatus_pilot._read_json(attempt / "proposal.json",
-                                        "attempt proposal")
+    proposal = run_common._read_json(attempt / "proposal.json",
+                                     "attempt proposal")
     construction = proposal.get("construction")
     if not isinstance(construction, Mapping):
         return None
@@ -1058,7 +1267,7 @@ def _failure_record(attempt: Path) -> dict[str, Any] | None:
     path = attempt / "failure.json"
     if not path.is_file():
         return None
-    return lstatus_pilot._read_json(path, "attempt failure receipt")
+    return run_common._read_json(path, "attempt failure receipt")
 
 
 def parent_state(survey: Path, state: RunState,
@@ -1074,12 +1283,12 @@ def parent_state(survey: Path, state: RunState,
     payload = state.payloads.get(parent)
     if payload is None:
         return None
-    attempt = lstatus_pilot._current_attempt(survey, payload, variable=parent)
+    attempt = run_common._current_attempt(survey, payload, variable=parent)
     if attempt is None:
         return None
     if parent in state.approved:
-        proposal = lstatus_pilot._read_json(attempt / "proposal.json",
-                                            "attempt proposal")
+        proposal = run_common._read_json(attempt / "proposal.json",
+                                         "attempt proposal")
         result = proposal_review._read_result(attempt) or {}
         diagnostics = result.get("diagnostics")
         return code_cards.ParentState(
@@ -1123,7 +1332,7 @@ def count_outcomes(survey: Path, state: RunState,
                 found = parent_state(survey, state, parent)
                 if found is not None:
                     kind = code_cards.automatic_outcome(survey, variable, found)
-            except (lstatus_pilot.LstatusPilotError,
+            except (run_common.RunError,
                     proposal_review.ProposalReviewError, OSError, ValueError):
                 kind = "open"
             counts[kind] += 1
@@ -1132,11 +1341,11 @@ def count_outcomes(survey: Path, state: RunState,
         kind = "open"
         if payload is not None:
             try:
-                found = lstatus_pilot._current_attempt(survey, payload,
-                                                       variable=variable)
+                found = run_common._current_attempt(survey, payload,
+                                                    variable=variable)
                 if found is not None:
                     kind = proposal_review.outcome(found)
-            except (lstatus_pilot.LstatusPilotError,
+            except (run_common.RunError,
                     proposal_review.ProposalReviewError, OSError, ValueError):
                 kind = "open"
         counts[kind] += 1
@@ -1199,8 +1408,6 @@ def run_agent(
     load_review_feedback: Callable = section_session.load_review_feedback,
     read_questionnaire: Callable = questionnaire_extract.read_or_load,
     extract_find: Callable = questionnaire_extract.find_from_extract,
-    build_route_payload: Callable = lstatus_pilot._load_or_build_payload,
-    route_step: Callable = lstatus_pilot.run,
     talk: Callable = card_conversation.talk,
 ) -> str:
     """Run or resume one agent of the harmonization run.
@@ -1210,11 +1417,13 @@ def run_agent(
     decision. A Ctrl-C and an error go up to the caller, which prints the
     end texts. ``state`` holds the one request counter of the run.
 
-    The agent with a route (LS) has two payloads: its own payload for
-    minlaborage and icls_v, and the lstatus payload of lstatus_pilot, so the
-    saved lstatus attempts stay valid. The questionnaire read of lstatus
+    CHANGED (2026-10-05, option B): the agent LS has one payload with
+    minlaborage, lstatus and icls_v. With a document, its questionnaire read
     runs at most once in the agent, and its extract gives the find of the
-    agent. A failed read is not read again. CHANGED (2026-10-03, hotfix):
+    agent (extract_find); a failed read is not read again. With no document,
+    or an extract with no question, the LS find is the model find. Before,
+    lstatus had its own LAB payload and its own route step (lstatus_pilot.run)
+    with its own session. CHANGED (2026-10-03, hotfix):
     [s] on a card whose find failed no longer reads again; it uses a saved
     find or extract, or talks with no find. A find_failed card with no
     decision gets its fill in the pre-pass when the find of the agent is
@@ -1236,9 +1445,8 @@ def run_agent(
        and not approved gets an unresolved card from code ("waits for
        lstatus") and leaves the fill batch, with no model call. The check
        runs before every fill and before every card, [s] included. lstatus
-       waits for age and minlaborage, and then no session runs.
-    4. After [a], the store keeps the executed column. The approved lstatus
-       of the route step goes into the store in the same pass.
+       waits for age and minlaborage.
+    4. After [a], the store keeps the executed column.
     5. Decision D1: a saved lstatus result with the labor-age rule pending
        gets a free copy (_copied_attempt) when age and minlaborage are
        approved, so its approval can be complete.
@@ -1307,9 +1515,12 @@ def run_agent(
         raise SectionRunError(session_limits.ATTACH_ERROR) from None
     agent = _agent(section)
     variables = agent.variables
-    route = agent.route
+    # CHANGED (2026-10-05, option B): the agent whose find code builds from
+    # the questionnaire read (LS). It replaces the route variable of the
+    # agent (lstatus).
+    extract_agent = agent.extract_find
     own = payload_variables(section)
-    live = lstatus_pilot._LiveLine(screen, label=section)
+    live = run_common._LiveLine(screen, label=section)
     live.checked_words = "result checked"
     default_checks = execute_and_persist is _execute_and_persist
     usage = state.usage
@@ -1372,10 +1583,8 @@ def run_agent(
         variable = root.parent.parent.name
         live.label = f"{section} {variable}"
         live.step("checking", "reading the assembled dataset")
-        if variable == route:
-            # Only a card from code of the route variable runs here (D3).
-            return lstatus_pilot._execute_and_persist(
-                survey, payload, root, status=tell, approved=store)
+        # CHANGED (2026-10-05, option B): lstatus runs here too, with the
+        # labor-age rule (_execute_and_persist gives it _execute_lstatus).
         if default_checks:
             # CHANGED (2026-10-04, build D2b): the pins of a version of the
             # pair card (pair_step).
@@ -1385,27 +1594,29 @@ def run_agent(
                                        **({"pins": pins} if pins else {}))
         return execute_and_persist(survey, payload, root)
 
-    def payload_of(variable: str) -> Any:
-        return held["route_payload"] if variable == route else payload
+    # CHANGED (2026-10-05, option B): one payload, one section and one
+    # column loader for every variable of the agent. lstatus had the LAB
+    # payload, the section LAB and the columns of that payload.
+    def payload_of(_variable: str) -> Any:
+        return payload
 
-    def section_of(variable: str) -> str:
-        return payload_builder.POINTER_SECTION if variable == route else section
+    def section_of(_variable: str) -> str:
+        return section
 
-    def loader_of(variable: str) -> Callable[[], Mapping[str, Any]]:
-        return held["route_columns"] if variable == route else held["columns"]
+    def loader_of(_variable: str) -> Callable[[], Mapping[str, Any]]:
+        return held["columns"]
 
-    def formats_of(variable: str) -> dict[str, str]:
+    def formats_of(_variable: str) -> dict[str, str]:
         """The trusted display formats of the payload columns (B2)."""
-        key = "route_formats" if variable == route else "formats"
-        if key not in held:
+        if "formats" not in held:
             shared, _tasks, _categorical, _assigned = _verified_records(
-                payload_of(variable), section_of(variable))
-            held[key] = lstatus_pilot._column_formats(shared)
-        return held[key]
+                payload, section)
+            held["formats"] = run_common._column_formats(shared)
+        return held["formats"]
 
     def state_of(variable: str):
-        found = lstatus_pilot._current_attempt(survey, payload_of(variable),
-                                               variable=variable)
+        found = run_common._current_attempt(survey, payload_of(variable),
+                                            variable=variable)
         return found, (inspect_attempt(found) if found is not None else None)
 
     def decided(state_record: Any) -> str | None:
@@ -1421,15 +1632,17 @@ def run_agent(
     def proposal_of(attempt: Path | None) -> Mapping[str, Any] | None:
         if attempt is None or not (attempt / "proposal.json").is_file():
             return None
-        return lstatus_pilot._read_json(attempt / "proposal.json",
-                                        "attempt proposal")
+        return run_common._read_json(attempt / "proposal.json",
+                                     "attempt proposal")
 
     def route_read(*, status: Callable | None = None,
                    before_read: Callable | None = None) -> Any:
-        """The questionnaire read of the route variable, at most once.
+        """The questionnaire read of the LS payload, at most once. None when
+        the survey has no document.
 
         A failed read keeps its error, so a second call raises it again with
-        no new request."""
+        no new request. CHANGED (2026-10-05, option B): the read runs for
+        the payload of the agent (LS). It ran for the LAB payload."""
         if "read_error" in held:
             raise held["read_error"]
         if "extract" not in held:
@@ -1439,7 +1652,7 @@ def run_agent(
             state.paid_step = (section, "questionnaire read")
             try:
                 held["extract"] = read_questionnaire(
-                    survey, held["route_payload"], runner_factory=runner_factory,
+                    survey, payload, runner_factory=runner_factory,
                     status=status, before_read=before_read,
                     **say_option(read_questionnaire,
                                  questionnaire_extract.read_or_load))
@@ -1487,6 +1700,19 @@ def run_agent(
         document_access.confirm_exports(survey, shared, screen,
                                         before_ask=live.close)
 
+    def model_find() -> Mapping[str, Any]:
+        """The find session of the agent, or its saved find (find_or_load).
+
+        CHANGED (2026-10-04, find variables): the find covers the find
+        variables only."""
+        return find(
+            survey, payload, section=section,
+            variables=find_variables(),
+            runner_factory=runner_factory, status=tell,
+            before_find=lambda: live.step("find", child_screen.WAITING),
+            **say_option(find, questionnaire_extract.find_or_load),
+            **dim_option(find, questionnaire_extract.find_or_load))
+
     def the_find() -> Mapping[str, Any]:
         if "find" not in held:
             live.label = section
@@ -1494,22 +1720,30 @@ def run_agent(
             # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
             # stop, cleared after a normal return.
             state.paid_step = (section, "find")
-            if route is None:
-                # CHANGED (2026-10-04, find variables): the find covers the
-                # find variables only.
-                held["find"] = find(
-                    survey, payload, section=section,
-                    variables=find_variables(),
-                    runner_factory=runner_factory, status=tell,
-                    before_find=lambda: live.step("find", child_screen.WAITING),
-                    **say_option(find, questionnaire_extract.find_or_load),
-                    **dim_option(find, questionnaire_extract.find_or_load))
+            if not extract_agent:
+                held["find"] = model_find()
             else:
+                # CHANGED (2026-10-05, option B): the LS find follows the
+                # owner's order. The read takes the file names of
+                # Doc/Questionnaires and the files of Doc/Technical
+                # (read_or_load gives None with no document). With a
+                # document, code builds the find from the extract. With no
+                # document, or an extract with no question, the find is the
+                # model find from the column index, as for every other
+                # agent. Owner, 2026-10-04: "if no questionnaire, then it
+                # should imply the route based on the missing, or near
+                # missing responses". Before, LS got find_failed cards with
+                # the reason "no document" (F12), and an extract with no
+                # question left its cards with no exit (F29).
                 extract = route_read(status=tell, before_read=lambda: live.step(
                     "reading the questionnaire", child_screen.WAITING))
-                held["find"] = extract_find(
-                    survey, payload, extract, section=section,
-                    extract_revision=held["route_payload"].revision)
+                if has_questions(extract):
+                    held["find"] = extract_find(
+                        survey, payload, extract, section=section,
+                        extract_revision=payload.revision)
+                else:
+                    state.paid_step = (section, "find")
+                    held["find"] = model_find()
             state.paid_step = None
         return held["find"]
 
@@ -1519,27 +1753,24 @@ def run_agent(
         (for LS) the find that code builds from the saved extract. None
         when none loads. A saved find or extract that does not validate
         stops the run, as in found_or_failed. Another error of these free
-        steps gives None, and the conversation says its own line."""
+        steps gives None, and the conversation says its own line.
+
+        CHANGED (2026-10-05, option B): LS reads its saved find first (the
+        find from the extract, or its model find), then its saved extract.
+        The extract belongs to the LS payload; it belonged to the LAB
+        payload."""
         if "find" in held:
             return held["find"]
         try:
-            if route is None:
-                found = questionnaire_extract.load_saved_find(
-                    survey, payload, section=section)
-            else:
-                extract = held.get("extract")
-                if extract is None:
-                    shared, task = questionnaire_extract._payload_records(
-                        held["route_payload"])
-                    extract = questionnaire_extract.saved_extract(
-                        survey, held["route_payload"], shared, task)
-                if extract is None:
+            found = questionnaire_extract.load_saved_find(
+                survey, payload, section=section)
+            if found is None and extract_agent:
+                extract = saved_extract_of()
+                if not has_questions(extract):
                     return None
                 found = extract_find(
                     survey, payload, extract, section=section,
-                    extract_revision=held["route_payload"].revision)
-                held["extract"] = extract
-                held.pop("read_error", None)
+                    extract_revision=payload.revision)
         except (questionnaire_extract.SavedFindError,
                 questionnaire_extract.SavedExtractError):
             raise
@@ -1548,6 +1779,34 @@ def run_agent(
         if found is not None:
             held["find"] = found
         return found
+
+    def has_questions(extract: Any) -> bool:
+        """True when an extract holds a question with an id (Added
+        2026-10-05, option B). Code builds the LS find only from such an
+        extract (find_from_extract)."""
+        return isinstance(extract, Mapping) and any(
+            isinstance(item, Mapping) and item.get("id")
+            for item in extract.get("questions") or [])
+
+    def labor_universe() -> Mapping[str, Any] | None:
+        """The printed labor universe of the LS extract, from the held or
+        the saved extract (free), or None (Added 2026-10-05, option B). The
+        LS fill and the conversation of an LS card get it in the evidence.
+        A saved extract that does not validate stops the run, as in
+        saved_find_of."""
+        if not extract_agent:
+            return None
+        extract = held.get("extract")
+        if extract is None:
+            try:
+                extract = saved_extract_of()
+            except questionnaire_extract.SavedExtractError:
+                raise
+            except section_session.SectionSessionError:
+                return None
+        universe = extract.get("labor_universe") if isinstance(extract, Mapping) \
+            else None
+        return universe if isinstance(universe, Mapping) else None
 
     def constants_by_code() -> dict[str, tuple[dict[str, Any], str]]:
         """The proposal and the basis of each survey constant of the agent
@@ -1592,7 +1851,7 @@ def run_agent(
                 shared = _verified_records(payload, section)[0]
                 plan = code_built.key_plan(code_built.findings_masters(survey),
                                            held["columns"](),
-                                           lstatus_pilot._column_types(shared))
+                                           run_common._column_types(shared))
                 proposals = (code_built.key_proposals(
                     plan, payload, section=section,
                     columns=set(payload.available_columns))
@@ -1708,7 +1967,7 @@ def run_agent(
         if attempt is not None and origin in {None, "labor_age_rule"}:
             model = attempt.name
         elif attempt is not None and origin == "waits_for":
-            task = lstatus_pilot._read_json(attempt / "task.json", "attempt task")
+            task = run_common._read_json(attempt / "task.json", "attempt task")
             model = task.get("model_attempt") if isinstance(
                 task.get("model_attempt"), str) else None
         unresolved(variable, "waits_for",
@@ -1821,10 +2080,15 @@ def run_agent(
         live.step("fill", child_screen.WAITING)
         before = {name: state_of(name)[0] for name in names}
         options: dict[str, Any] = {}
-        if route is not None:
-            universe = (held.get("extract") or {}).get("labor_universe")
+        if extract_agent:
+            universe = labor_universe()
             if universe is not None:
                 options["labor_universe"] = universe
+            # CHANGED (2026-10-05, option B): the LS fill fills lstatus,
+            # whose columns the find from the extract does not shortlist,
+            # so its evidence holds the column index, as the opening of the
+            # lstatus session held it.
+            options["column_index"] = True
         # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
         state.paid_step = (section, "fill")
         try:
@@ -1885,112 +2149,58 @@ def run_agent(
             screen.mark("done", f"Revised {names[0]} proposal received", whole=True)
 
     def saved_extract_of() -> Mapping[str, Any] | None:
-        """The questionnaire extract of the route payload with no model
-        request (Added 2026-10-04, lstatus fix A2): the held extract, else
-        the saved extract, else None. A saved extract that does not validate
-        stops the run (SavedExtractError), as in saved_find_of. A held None
-        means that the survey has no document (read_or_load)."""
+        """The questionnaire extract of the LS payload with no model request
+        (Added 2026-10-04, lstatus fix A2): the held extract, else the saved
+        extract, else None. A saved extract that does not validate stops the
+        run (SavedExtractError), as in saved_find_of. A held None means that
+        the survey has no document (read_or_load).
+
+        CHANGED (2026-10-05, option B): the extract of the payload of the
+        agent (LS). It was the extract of the LAB payload."""
         if "extract" in held:
             return held["extract"]
-        shared, task = questionnaire_extract._payload_records(
-            held["route_payload"])
-        extract = questionnaire_extract.saved_extract(
-            survey, held["route_payload"], shared, task)
+        shared, task = questionnaire_extract._payload_records(payload)
+        extract = questionnaire_extract.saved_extract(survey, payload, shared, task)
         if extract is not None:
             held["extract"] = extract
             held.pop("read_error", None)
         return extract
 
-    def extract_for_route(_survey: Path, _payload: Any, **_options: Any) -> Any:
-        """The extract of the lstatus session (CHANGED 2026-10-04, lstatus
-        fix A2). It never reads the questionnaire: the read runs only in the
-        pre-pass of the agent, or after a yes to the retry question (the
-        hotfix rule of [s], owner, 2026-10-03: "when i spawned an agent, it
-        just started readin g the questionnaire files and started doing the
-        find again? Thats wrong"). A read that failed in this process raises
-        its error again, so the session gets the questionnaire set and the
-        line of a failed read. With no saved extract it raises
-        NoSavedExtract, or gives None when the survey has no document.
-        Before, the session read the questionnaire whenever no extract was
-        held, also after [s] and after Enter at the retry question (F10)."""
-        extract = saved_extract_of()
-        if extract is not None or "extract" in held:
-            return extract
-        if "read_error" in held:
-            raise held["read_error"]
-        shared, _task = questionnaire_extract._payload_records(
-            held["route_payload"])
-        if not questionnaire_extract.has_documents(survey, shared):
-            return None
-        raise questionnaire_extract.NoSavedExtract(
-            "No questionnaire extract is saved for the lstatus payload.")
+    # CHANGED (2026-10-05, option B): extract_for_route, route_needs_session,
+    # read_failed_before, route_pre_read and route_find are gone. They gave
+    # the lstatus session its extract and its read in the pre-pass, and the
+    # lstatus card its conversation find. lstatus is filled in the LS fill
+    # now, so the read runs in the find of the agent (the_find) before the
+    # fill, and the conversation of every LS card takes the find of the
+    # agent (saved_find_of).
 
-    def route_needs_session(attempt: Path | None, state_record: Any) -> bool:
-        """True when the route step of this pass starts a model session for
-        lstatus (Added 2026-10-04, lstatus fix A2): no current attempt, an
-        interrupted session, or a retry decision of an earlier build. A
-        failed session gives its card from code, and a decided or shown
-        card starts none."""
-        if attempt is None or state_record is None:
-            return True
-        if decided(state_record) is not None:
-            return False
-        if state_record.next_action == "proposal":
-            return not _failed_receipt(_failure_record(attempt))
-        return (state_record.next_action == "complete"
-                and state_record.decision == "retry")
+    def with_card_columns(found: Mapping[str, Any], variable: str,
+                          card: Path) -> Mapping[str, Any]:
+        """``found`` where the entry of an LS variable with no column holds
+        the source columns of the proposal of its card (card_conversation.
+        card_find).
 
-    def read_failed_before() -> bool:
-        """True when a card of the agent says that its find (for LS, the
-        read) failed (Added 2026-10-04, lstatus fix A2). That read runs
-        again only after a yes to the retry question."""
-        return any(_origin(state_of(name)[0]) == "find_failed" for name in own)
-
-    def route_pre_read() -> None:
-        """The questionnaire read of the route variable in the pre-pass,
-        when its session runs in this pass and no extract is held or saved
-        (Added 2026-10-04, lstatus fix A2). It is the read that the session
-        started before, at the same cost, but before the first card. It does
-        not run when a card of the agent says that the read failed, unless
-        the person said yes to the retry question. A failed read gives one
-        flag line with its reason, and the session then gets the
-        questionnaire set."""
-        if "extract" in held or saved_extract_of() is not None \
-                or "read_error" in held:
-            return
-        if read_failed_before() and section not in state.retry:
-            return
-        live.label = section
-        ask_exports()
-        try:
-            route_read(status=tell, before_read=lambda: live.step(
-                "reading the questionnaire", child_screen.WAITING))
-        except questionnaire_extract.SavedExtractError:
-            raise
-        except Exception as error:  # noqa: BLE001 - the session goes on
-            if section_session.gateway_fault(error) is not None:
-                raise
-            state.paid_step = None
-            live.close()
-            screen.mark("flag", f"The {section} questionnaire read gave no "
-                        "valid result.", whole=True)
-            screen.dim("Reason: "
-                       f"{questionnaire_extract.failure_reason(error)}.", 4)
-
-    def route_find(card: Path) -> tuple[Mapping[str, Any] | None,
-                                        Mapping[str, Any] | None]:
-        """The find and the labor universe of the conversation of the route
-        card, from the saved extract only (Added 2026-10-04, lstatus fix
-        A1). With no extract: (None, None) and the dim line NO_SAVED_FIND."""
-        extract = saved_extract_of()
-        if extract is None:
-            screen.dim(NO_SAVED_FIND.format(agent=section))
-            return None, None
-        shared, _task = questionnaire_extract._payload_records(
-            held["route_payload"])
-        found = card_conversation.extract_find(
-            route, proposal_of(model_attempt_of(card)), shared, extract)
-        return found, extract.get("labor_universe")
+        Added (2026-10-05, option B). The LS find from the extract
+        shortlists no column. The conversation of the lstatus card then
+        still shows the profiles of the columns that its routes read, as
+        the conversation of the lstatus fix did (card_conversation.
+        extract_find). Another agent, an entry with columns and an entry
+        with no_source do not change."""
+        shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
+        entry = shortlist.get(variable) if isinstance(shortlist, Mapping) else None
+        if not extract_agent or not isinstance(entry, Mapping) \
+                or entry.get("no_source") or entry.get("columns"):
+            return found
+        shared = _verified_records(payload, section)[0]
+        columns = card_conversation.card_find(
+            variable, proposal_of(model_attempt_of(card)), shared
+        )["shortlist"][variable]["columns"]
+        if not columns:
+            return found
+        result = dict(found)
+        result["shortlist"] = dict(shortlist)
+        result["shortlist"][variable] = {**dict(entry), "columns": list(columns)}
+        return result
 
     def conversation_for(variable: str, attempt: Path
                          ) -> Callable[[Path], bool] | None:
@@ -2011,10 +2221,12 @@ def run_agent(
         change?", and each note bought a new paid session that saw neither
         the card nor the earlier proposal. Owner, 2026-10-04: "the spawn
         agent still ask what should the agent change, you need to do a deep
-        review of lstatus somethings wrong there". The conversation gets the
-        LAB payload, its section and its column loader (payload_of,
-        section_of, loader_of), and the find of the saved extract
-        (route_find). It never reads."""
+        review of lstatus somethings wrong there".
+
+        CHANGED (2026-10-05, option B): the conversation of an lstatus card
+        gets the LS payload, the find of the agent (with the source columns
+        of the card, with_card_columns), the printed labor universe and the
+        column index, as every LS card does. It never reads."""
         # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
         if variable in schema_catalog.CODE_DERIVED \
                 or variable in schema_catalog.CODE_COUNTED:
@@ -2040,22 +2252,21 @@ def run_agent(
             # over the question).
             live.close()
             options: dict[str, Any] = {}
-            if variable == route:
-                # CHANGED (2026-10-04, lstatus fix A1): the lstatus card
-                # takes its find from the saved extract (route_find).
-                found, universe = route_find(card)
+            found = saved_find_of()
+            if found is None:
+                screen.dim(NO_SAVED_FIND.format(agent=section))
             else:
-                found = saved_find_of()
-                if found is None:
-                    screen.dim(NO_SAVED_FIND.format(agent=section))
-                else:
-                    # CHANGED (2026-10-04, find variables): a find that does
-                    # not cover the variable gives it the entry of its card.
-                    found = covering(found, [variable])
-                universe = ((held.get("extract") or {}).get("labor_universe")
-                            if route is not None else None)
+                # CHANGED (2026-10-04, find variables): a find that does
+                # not cover the variable gives it the entry of its card.
+                found = with_card_columns(covering(found, [variable]),
+                                          variable, card)
+            universe = labor_universe()
             if universe is not None:
                 options["labor_universe"] = universe
+            if extract_agent:
+                # CHANGED (2026-10-05, option B): the column index, as in
+                # the LS fill.
+                options["column_index"] = True
 
             def before_turn() -> None:
                 live.label = f"{section} {variable}"
@@ -2069,9 +2280,6 @@ def run_agent(
                 survey, screen, pause=live.close, resume=before_turn)
             if readme is not None:
                 options["readme"] = readme
-            # CHANGED (2026-10-04, lstatus fix A1): the paid step of the
-            # route step stays after the talk, so a gateway stop of a later
-            # lstatus session still names it.
             earlier = state.paid_step
             try:
                 return talk(survey, payload_of(variable), variable=variable,
@@ -2103,7 +2311,7 @@ def run_agent(
             review = with_pair(variable, review)
         action = state_record.next_action
         if action in {"acceptance", "execution", "result", "checker"}:
-            return lstatus_pilot._execute_then_review(
+            return run_common._execute_then_review(
                 survey, payload_of(variable), attempt, screen=screen,
                 execute_and_persist=check,
                 review_attempt=review,
@@ -2119,14 +2327,35 @@ def run_agent(
 
     def the_card(variable: str) -> str:
         """The card loop of one variable: "done" after a decision, or
-        "paused"."""
+        "paused".
+
+        CHANGED (2026-10-05, option B): lstatus has its card here, as every
+        variable has. Two steps of the route step of before stay for
+        lstatus. Decision D1: a saved lstatus result with the labor-age rule
+        pending (a routing-only approval, or a result with no decision) gets
+        a free copy (_copied_attempt) when age and minlaborage are approved,
+        so that its approval can be complete. And [s] on its card that waits
+        for a parent says why no agent runs (waits_converse, F8)."""
+        copied: set[str] = set()
         while True:
             attempt, state_record = state_of(variable)
             state.attempt = attempt
             kind = decided(state_record)
             if kind == "approve":
-                if variable not in store and adopt(variable, attempt) in {
-                        approved_columns.CHANGED, approved_columns.WAITS}:
+                if variable in store:
+                    return "done"
+                outcome = adopt(variable, attempt)
+                if outcome in {approved_columns.CHANGED, approved_columns.WAITS}:
+                    continue
+                if variable == LSTATUS \
+                        and outcome == approved_columns.PENDING \
+                        and not store.missing(variable) \
+                        and _origin(attempt) != "labor_age_rule" \
+                        and attempt.name not in copied \
+                        and _labor_age_pending(attempt):
+                    # A routing-only approval: the copy runs with the rule.
+                    copied.add(attempt.name)
+                    _copied_attempt(survey, payload, attempt, section=section)
                     continue
                 return "done"
             if kind == "skip":
@@ -2202,11 +2431,30 @@ def run_agent(
                                strategy=strategy, model_attempt=attempt.name,
                                sources=sources, logic=logic)
                     continue
+            # CHANGED (2026-10-05, option B): decision D1 for a result with
+            # no decision, as in the route step of before: the copy runs
+            # with the labor-age rule.
+            if variable == LSTATUS \
+                    and state_record.next_action == "review" \
+                    and state_record.decision is None \
+                    and _origin(attempt) != "labor_age_rule" \
+                    and attempt.name not in copied \
+                    and _labor_age_pending(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload, attempt, section=section)
+                continue
             # CHANGED (2026-10-01, B4b item 13): [s] on a model card opens the
             # card conversation. A revised proposal ("revised") is the new
             # current attempt, so the loop shows its card.
-            decision = show_card(variable, attempt, state_record,
-                                 conversation_for(variable, attempt))
+            converse = conversation_for(variable, attempt)
+            # CHANGED (2026-10-05, option B): [s] on the lstatus card that
+            # waits for a parent says why no agent runs (F8), as in the route
+            # step of before.
+            if variable == LSTATUS and _origin(attempt) == "waits_for":
+                missing = store.missing(variable)
+                if missing:
+                    converse = waits_converse(missing)
+            decision = show_card(variable, attempt, state_record, converse)
             if decision.decision in {"approve", "skip", "revised"}:
                 continue
             if decision.decision == "none":
@@ -2303,7 +2551,7 @@ def run_agent(
                 survey, payload, variable, proposal, section=section,
                 basis=f"set by code from the codes of the approved {partner}",
                 fields=fields or None)
-        except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+        except (ValueError, run_common.RunError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})")
 
@@ -2352,7 +2600,7 @@ def run_agent(
                 column_loader=held["columns"])
         except (proposal_executor.ProposalExecutionError,
                 proposal_runtime.ProposalConstructionError,
-                lstatus_pilot.LstatusPilotError, ValueError, KeyError):
+                run_common.RunError, ValueError, KeyError):
             return None
         return values
 
@@ -2399,7 +2647,7 @@ def run_agent(
                     basis=f"set by code from the codes of {partner}, on the "
                           f"{partner} card",
                     fields=version_fields(choice, paired_with=root.name))
-            except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+            except (ValueError, run_common.RunError) as error:
                 return proposal_review.VersionPair(
                     variable, None, reason=f"code could not build a valid {variable} "
                                            f"proposal ({type(error).__name__})")
@@ -2462,7 +2710,7 @@ def run_agent(
             code_built.write_code_attempt(survey, payload, variable, proposal,
                                           section=section,
                                           basis=code_built.COUNT_BASIS)
-        except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+        except (ValueError, run_common.RunError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})", attempt)
 
@@ -2477,7 +2725,7 @@ def run_agent(
                 return None
             if _origin(attempt) is None:
                 return attempt
-            task = lstatus_pilot._read_json(attempt / "task.json", "attempt task")
+            task = run_common._read_json(attempt / "task.json", "attempt task")
             name = task.get("model_attempt")
             if not isinstance(name, str) or not name or "/" in name or name == "..":
                 return None
@@ -2493,7 +2741,7 @@ def run_agent(
         if origin in _DERIVE_FROM:
             return True
         if origin == "cannot_run":
-            task = lstatus_pilot._read_json(attempt / "task.json", "attempt task")
+            task = run_common._read_json(attempt / "task.json", "attempt task")
             return isinstance(task.get("strategy"), str) and bool(task["strategy"])
         return False
 
@@ -2543,7 +2791,7 @@ def run_agent(
                 basis=code_built.derived_basis(variable, version),
                 fields={"model_attempt": model_root.name} if model_root is not None
                 else None)
-        except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+        except (ValueError, run_common.RunError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})", attempt)
         return True
@@ -2638,28 +2886,9 @@ def run_agent(
         return code_cards.automatic_step(survey, child, found,
                                          inputs=automatic_inputs(), screen=screen)
 
-    # CHANGED (2026-10-04, lstatus fix A1): compare_route is gone. [s] on the
-    # lstatus card opens the card conversation, which offers the comparison
-    # tools on the words of every card (card_conversation.asks_compare). The
-    # note of the lstatus card and its one-message comparison session
-    # (benchmark_compare.compare_card) knew only "compare" and "benchmark"
-    # (F6).
-
-    def route_review(root: Path, *, screen: plan_page.Screen, **options: Any):
-        """The review of an lstatus card in the route step, with the card
-        conversation as its [s] (Added 2026-10-04, lstatus fix A1). The
-        guards of conversation_for decide, as on every card.
-
-        CHANGED (2026-10-04, code compare): the lstatus card gets its stored
-        comparison before it shows (refresh_stored). The code compare build
-        did this in its own route_review, next to compare_route; the
-        lstatus fix removed compare_route, so the join keeps the refresh
-        here."""
-        converse = conversation_for(route, Path(root))
-        if converse is not None:
-            options["converse"] = converse
-        refresh_stored(Path(root))
-        return review_attempt(root, screen=screen, **options)
+    # CHANGED (2026-10-05, option B): route_review is gone. Every lstatus
+    # card shows through show_card, with the stored comparison
+    # (review_card) and the card conversation (conversation_for).
 
     def waits_converse(names: Sequence[str]) -> Callable[[Path], bool]:
         """[s] on the lstatus card that waits for a parent: one flag line,
@@ -2670,129 +2899,15 @@ def run_agent(
         def converse(_card: Path) -> bool:
             live.close()
             screen.mark("flag", WAITS_NO_AGENT.format(
-                variable=route, names=text,
+                variable=LSTATUS, names=text,
                 them="it has" if len(names) == 1 else "they have"), whole=True)
             return False
 
         return converse
 
-    def the_route_step() -> str:
-        """lstatus on its route path: its reader, its session and its card.
-
-        D3: while age or minlaborage has no approval, lstatus gets an
-        unresolved card from code and no session runs. D1: with both
-        approvals the session and its executor apply the labor-age rule, and
-        a saved result with the rule pending gets a free copy."""
-        copied: set[str] = set()
-        while True:
-            found, state_record = state_of(route)
-            state.attempt = found
-            kind = decided(state_record)
-            if kind == "approve":
-                if route in store:
-                    return "done"
-                outcome = adopt(route, found)
-                if outcome in {approved_columns.CHANGED, approved_columns.WAITS}:
-                    continue
-                if outcome == approved_columns.PENDING \
-                        and not store.missing(route) \
-                        and _origin(found) != "labor_age_rule" \
-                        and found.name not in copied \
-                        and _labor_age_pending(found):
-                    # A routing-only approval: the copy runs with the rule.
-                    copied.add(found.name)
-                    _copied_attempt(survey, held["route_payload"], found)
-                    continue
-                return "done"
-            if kind == "skip":
-                return "done"
-            missing = store.missing(route)
-            if missing:
-                if found is None or state_record is None \
-                        or _origin(found) != "waits_for":
-                    waits(route, missing, found)
-                    continue
-                live.close()
-                decision = show_card(route, found, state_record,
-                                     waits_converse(missing))
-                if decision.decision in {"approve", "skip"}:
-                    continue
-                if decision.decision == "none":
-                    return "paused"
-                if decision.decision != "retry":
-                    raise SectionRunError(
-                        f"The {route} review returned an unknown decision.")
-                waits(route, missing, found)
-                continue
-            # CHANGED (2026-10-01, B1 run loop, verifier round 1): spec R6
-            # names "the fill failed" as a reason of the unresolved card. A
-            # failed lstatus session leaves its model attempt with a
-            # failure.json, as a failed fill does. The card from code then
-            # becomes the current attempt, so a rerun starts no new paid
-            # session. [s] on the card opens the card conversation (CHANGED
-            # 2026-10-04, lstatus fix A1; it ran one session with the note).
-            if found is not None and state_record is not None \
-                    and state_record.next_action == "proposal":
-                failure = _failure_record(found)
-                # CHANGED (2026-10-01, B4a item 2): decision D4, as in the_card.
-                if _failed_receipt(failure):
-                    unresolved(route, "fill_failed", failure.get("reason"))
-                    continue
-            if found is not None and state_record is not None \
-                    and state_record.next_action == "review" \
-                    and state_record.decision is None \
-                    and _origin(found) != "labor_age_rule" \
-                    and found.name not in copied \
-                    and _labor_age_pending(found):
-                copied.add(found.name)
-                _copied_attempt(survey, held["route_payload"], found)
-                continue
-            live.close()
-            # CHANGED (2026-10-04, lstatus fix A1): every lstatus card of the
-            # route step has the card conversation as its [s] (route_review).
-            # Before, the lstatus card kept the note, and a run that asked
-            # the benchmark questions added the one-message comparison.
-            # CHANGED (2026-10-04, lstatus fix A2): the lstatus session gets
-            # the held or saved extract (extract_for_route) and never reads.
-            # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
-            state.paid_step = (section, "lstatus session")
-            try:
-                code = route_step(
-                    survey, screen=screen,
-                    build_payload=lambda _survey, **_options: held["route_payload"],
-                    runner_factory=runner_factory, confirmation=confirmation,
-                    in_run=True, usage=usage, read_questionnaire=extract_for_route,
-                    approved=store, review_attempt=route_review)
-                state.paid_step = None
-            except section_session.SectionSessionError:
-                state.paid_step = None
-                # The check above writes the card of a failed session that
-                # saved its attempt. A session that stopped before its
-                # attempt existed would stop in the same way again, so the
-                # run stops safely, as for a fill.
-                failed = state_of(route)[0]
-                if failed is None or (found is not None
-                                      and failed.resolve() == found.resolve()) \
-                        or (_failure_record(failed) or {}).get("status") != "failed":
-                    raise
-                # CHANGED (2026-10-04, lstatus fix A2, F13): one flag line and
-                # the reason of the failed session (its requests and its stop
-                # rule, section_session.VariableAgentSession.stop_words), as
-                # a failed find shows its reason. Before, no line said why.
-                live.close()
-                screen.mark("flag", SESSION_FAILED.format(variable=route),
-                            whole=True)
-                reason = (_failure_record(failed) or {}).get("reason")
-                if isinstance(reason, str) and reason.strip():
-                    screen.dim(f"Reason: {' '.join(reason.split())}", 4)
-                continue
-            state.attempt = None
-            if code == REVIEW_PENDING:
-                return "paused"
-            if code != 0:
-                raise SectionRunError(f"The {route} step returned an unknown result.")
-            if decided(state_of(route)[1]) is None:
-                raise SectionRunError(f"The {route} step ended with no decision.")
+    # CHANGED (2026-10-05, option B): the_route_step is gone. It ran the
+    # lstatus session of the pilot loop (lstatus_pilot.run) between the
+    # cards of minlaborage and icls_v. lstatus has its card in the_card.
 
     try:
         # CHANGED (2026-10-01, B4a item 1): a rerun whose saved payload is
@@ -2814,22 +2929,10 @@ def run_agent(
         payload = build_payload(survey, section=section, **options)
         for name in own:
             state.payloads[name] = payload
-        held["columns"] = lstatus_pilot._column_loader(payload)
-        if route is not None:
-            # The lstatus payload (section LAB, current.json) never gets an
-            # approved dependency, so the saved lstatus attempts stay valid.
-            route_options: dict[str, Any] = {}
-            if confirmation is not None:
-                route_options["confirmation"] = confirmation
-            if build_route_payload is lstatus_pilot._load_or_build_payload \
-                    and state.rebuild is not None:
-                route_options["rebuild"] = section in state.rebuild
-            held["route_payload"] = build_route_payload(survey, **route_options)
-            state.payloads[route] = held["route_payload"]
-            held["route_columns"] = (
-                held["columns"]
-                if held["route_payload"].input_revision == payload.input_revision
-                else lstatus_pilot._column_loader(held["route_payload"]))
+        held["columns"] = run_common._column_loader(payload)
+        # CHANGED (2026-10-05, option B): no second payload. The LAB payload
+        # of lstatus (section LAB, current.json) is no longer built or read;
+        # lstatus is a task of the payload of the agent.
 
         # The approvals of an earlier pass, in card order (free).
         # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
@@ -2854,27 +2957,21 @@ def run_agent(
         # parent is not open for its own dependents, so D3 goes down the
         # chain (lstatus, then industrycat_isic, then isic_version).
         open_names = {name for name in variables if not decided(state_of(name)[1])}
-        if route is not None and route not in store:
-            found, state_record = state_of(route)
+        if LSTATUS in variables and LSTATUS not in store:
+            found, state_record = state_of(LSTATUS)
             if decided(state_record) == "approve" and _labor_age_pending(found):
                 # A routing-only lstatus approval can still get its free
                 # copy with the labor-age rule in this pass (D1).
-                open_names.add(route)
+                open_names.add(LSTATUS)
         batch: list[str] = []
         small: list[tuple[str, str]] = []
-        route_session = False
+        # CHANGED (2026-10-05, option B): lstatus takes the steps of every
+        # variable here, so it joins the fill batch of LS. It had its own
+        # route session and its own read in the pre-pass.
         for variable in variables:
             if variable not in open_names:
                 continue
             attempt, state_record = state_of(variable)
-            if variable == route:
-                if store.missing(route, open_names=open_names):
-                    open_names.discard(route)
-                elif route_needs_session(attempt, state_record):
-                    # CHANGED (2026-10-04, lstatus fix A2): the read of the
-                    # route session runs below, in the pre-pass.
-                    route_session = True
-                continue
             if state_record is not None and state_record.next_action != "proposal":
                 # CHANGED (2026-10-03, hotfix): a find_failed card with no
                 # decision goes back into the fill batch when the find of the
@@ -2939,8 +3036,7 @@ def run_agent(
             # CHANGED (2026-10-04, find variables): the find variables are
             # read before the find, so an error of prep's key file stops
             # the run as in code_attempts, and gives no find_failed card.
-            if route is None:
-                find_variables()
+            find_variables()
             found = found_or_failed(needed)
             if found is not None:
                 # CHANGED (2026-10-04, find variables): a variable that the
@@ -2957,19 +3053,8 @@ def run_agent(
                     fill_and_mark(batch, None, found)
                 for variable, note in small:
                     fill_and_mark([variable], note, found)
-        # CHANGED (2026-10-04, lstatus fix A2): the questionnaire read of an
-        # lstatus session of this pass runs here, before the first card, when
-        # the find of the batch did not run it (route_pre_read). The session
-        # itself never reads (extract_for_route).
-        if route_session:
-            route_pre_read()
-
         shown: set[tuple[str, ...]] = set()
         for variable in variables:
-            if variable == route:
-                if the_route_step() == "paused":
-                    return "paused"
-                continue
             # Step 7 (B2): a group card at its first member.
             for members in (code_built.CONSTANTS, code_built.KEYS):
                 if variable in members and members not in shown:
@@ -3008,39 +3093,33 @@ def replay_earlier(
 
     def loaded(code: str, variables: tuple[str, ...]):
         try:
-            if code == payload_builder.POINTER_SECTION:
-                found = payload_builder.load_current_payload(
-                    survey, confirmation=confirmation)
-            else:
-                found = payload_builder.load_current_payload(
-                    survey, confirmation=confirmation, section=code)
+            found = payload_builder.load_current_payload(
+                survey, confirmation=confirmation, section=code)
         except payload_builder.PayloadBuildError:
             return None
         return found if tuple(found.task_paths) == variables else None
 
+    # CHANGED (2026-10-05, option B): every variable of an agent replays
+    # from the payload of its agent; lstatus replayed from the LAB payload.
     for agent in schema_catalog.AGENTS:
         if agent.code == section:
             return
         own = loaded(agent.code, payload_variables(agent.code))
-        route = loaded(payload_builder.POINTER_SECTION, (agent.route,)) \
-            if agent.route is not None else None
         for variable in agent.variables:
-            payload = route if variable == agent.route else own
+            payload = own
             if payload is None or variable in store:
                 continue
             key = json.dumps(payload.input_revision, sort_keys=True)
-            loader = loaders.setdefault(key, lstatus_pilot._column_loader(payload))
+            loader = loaders.setdefault(key, run_common._column_loader(payload))
             try:
-                attempt = lstatus_pilot._current_attempt(survey, payload,
-                                                         variable=variable)
+                attempt = run_common._current_attempt(survey, payload,
+                                                      variable=variable)
                 if attempt is None:
                     continue
                 approved_columns.adopt(
                     survey, payload, attempt, store=store,
-                    section=(payload_builder.POINTER_SECTION
-                             if variable == agent.route else agent.code),
-                    column_loader=loader)
-            except (lstatus_pilot.LstatusPilotError,
+                    section=agent.code, column_loader=loader)
+            except (run_common.RunError,
                     proposal_review.ProposalReviewError,
                     section_session.SectionSessionError, OSError, ValueError):
                 continue
@@ -3112,9 +3191,9 @@ def run(
             screen.asking = False
             screen.mark("flag", stop, whole=True)
             return 1
-        screen.mark("fail", lstatus_pilot._safe_error(error, run=section),
+        screen.mark("fail", run_common._safe_error(error, run=section),
                     whole=True)
         if state.attempt is not None:
-            screen.dim(f"Saved work: {lstatus_pilot._durable(state.attempt)}")
+            screen.dim(f"Saved work: {run_common._durable(state.attempt)}")
         screen.dim(f"The {section} run stopped safely before review was completed.")
         return 1

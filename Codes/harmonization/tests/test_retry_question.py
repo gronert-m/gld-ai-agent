@@ -48,7 +48,12 @@ import survey_run  # noqa: E402
 import test_payload_rebuild as rebuild  # noqa: E402
 
 GEO = ("subnatid1", "urban")
-LS = ("minlaborage", "icls_v")
+# CHANGED (2026-10-05, option B): lstatus is in the normal LS fill, so a
+# failed LS read gives find_failed cards to the three LS variables. LS was
+# ("minlaborage", "icls_v"), because the lstatus session ran after the fill.
+# The owner asked to "move lstatus onto the normal LS fill with the coming
+# routes".
+LS = ("minlaborage", "lstatus", "icls_v")
 # The reason of the failed find of RunScript.find_fail: an empty find is
 # refused once for its missing shortlist.
 REASON = "1 submission in 1 request, the last with 1 error (required)"
@@ -103,7 +108,7 @@ class RetryCase(rf.RunCase):
 
     def card(self, variable: str, section: str = "GEO") -> Path:
         payload = payload_builder.load_current_payload(self.survey, section=section)
-        attempt = section_run.lstatus_pilot._current_attempt(
+        attempt = section_run.run_common._current_attempt(
             self.survey, payload, variable=variable)
         self.assertIsNotNone(attempt, variable)
         return attempt
@@ -167,11 +172,15 @@ class TheListTests(RetryCase):
         self.first_run("LS")
         found = self.failed("LS")
         self.assertEqual(("LS", LS), (found[0].code, found[0].variables))
-        # The other direction: a saved extract of the current LAB payload
-        # refills the cards, so LS is not listed. A saved find file of the LS
-        # payload alone does not count (the find comes from the extract).
+        # The other direction: a saved extract of the current LS payload
+        # refills the cards, so LS is not listed.
+        # CHANGED (2026-10-05, option B): the extract belongs to the LS
+        # payload. It belonged to the LAB payload, which the run no longer
+        # builds.
         good = rf.RunScript()
-        qx.read_or_load(self.survey, payload_builder.load_current_payload(self.survey),
+        qx.read_or_load(self.survey,
+                        payload_builder.load_current_payload(self.survey,
+                                                             section="LS"),
                         runner_factory=good.factory, say=lambda text: None)
         self.assertEqual(["questionnaire_read_task"], good.kinds())
         self.assertEqual((), self.failed("LS"))
@@ -363,13 +372,16 @@ class TheQuestionTests(RetryCase):
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
         self.assertIn("Billable: 1 questionnaire read of at most 10 requests, then "
                       "the fill of its cards.", lines)
-        # One read (no section find for LS), then one fill of both cards.
+        # One read (no section find for LS), then one fill of the three
+        # cards. CHANGED (2026-10-05, option B): the fill has lstatus too (see
+        # LS above), so three origins are None. The list had two.
         self.assertEqual(["questionnaire_read_task", "section_fill_task"],
                          script.kinds())
         fill = script.sessions[1]["opening"]
         self.assertEqual(sorted(LS), sorted(
             task["variable"] for task in fill["tasks"]["variables"]))
-        self.assertEqual([None, None], [self.origin(name, "LS") for name in LS])
+        self.assertEqual([None] * len(LS),
+                         [self.origin(name, "LS") for name in LS])
 
     def test_a_start_check_with_no_yes_retries_nothing(self):
         # A direct call of the run (no start check) and a StartCheck with no

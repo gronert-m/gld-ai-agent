@@ -18,8 +18,6 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import lstatus_pilot  # noqa: E402
-import proposal_review  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
 import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
@@ -164,8 +162,13 @@ class QuestionnaireExtractTests(unittest.TestCase):
                 dispatch, observer, lambda _d: None))
             return runners[-1]
 
+        # CHANGED (2026-10-05, option B): the session is the generic
+        # VariableAgentSession with the row-unit gate of lstatus. The class
+        # LstatusSession is gone with the pilot loop; the extract in the
+        # opening and the PDFs are the code of VariableAgentSession.
         def build(extract):
-            return section_session.LstatusSession(
+            return section_session.VariableAgentSession(
+                allowed_row_units=section_session.LSTATUS_ROW_UNITS,
                 shared_payload=self.shared, task_payload=self.task,
                 questionnaire_paths={"labor-form": self.pdf},
                 categorical_profiles=self.categories,
@@ -217,42 +220,12 @@ class QuestionnaireExtractTests(unittest.TestCase):
                 self.assertNotIn("evidence_extract",
                                  {item["check"] for item in r["findings"]})
 
-    def test_a_failed_read_shows_one_flag_and_the_session_gets_the_full_pdfs(self):
-        for outcome, expected in ((section_session.SectionSessionError("no"), None),
-                                  (good_extract(), good_extract())):
-            with self.subTest(expected=expected), \
-                    self.subTest(outcome=type(outcome).__name__):
-                attempt = self.root / f"attempt-{expected is None}"
-                seen = []
-
-                def session(_survey, _payload, **options):
-                    seen.append(options)
-                    return SimpleNamespace(proposal_path=attempt / "proposal.json")
-
-                def read(*_args, **_kwargs):
-                    if isinstance(outcome, Exception):
-                        raise outcome
-                    return outcome
-
-                lines = []
-                with mock.patch.object(section_session, "run_lstatus_pilot",
-                                       session), \
-                        mock.patch.object(lstatus_pilot, "_current_attempt",
-                                          side_effect=[None, attempt]):
-                    code = lstatus_pilot.run(
-                        self.root, say=lines.append,
-                        build_payload=lambda _survey: object(),
-                        run_session=session, read_questionnaire=read,
-                        execute_and_persist=lambda *_args: None,
-                        review_attempt=lambda _a, *, screen: (
-                            proposal_review.ReviewDecision(
-                                "approve", attempt / "approval.json")),
-                    )
-                self.assertEqual(0, code)
-                self.assertEqual(expected, seen[0]["questionnaire_extract"])
-                flagged = [line for line in lines
-                           if lstatus_pilot.READ_FAILED_MESSAGE in line]
-                self.assertEqual(1 if expected is None else 0, len(flagged))
+    # CHANGED (2026-10-05, option B): the test
+    # test_a_failed_read_shows_one_flag_and_the_session_gets_the_full_pdfs is
+    # gone. It checked the read inside lstatus_pilot.run: a failed read gave
+    # one flag line, and the lstatus session got the full PDFs. The loop and
+    # its session are gone; a failed read of LS now gives the find_failed
+    # cards with the reason of the read (test_survey_run).
 
 
 class PromptCacheTests(unittest.TestCase):
