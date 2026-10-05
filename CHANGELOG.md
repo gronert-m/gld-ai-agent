@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: hhid keeps its code columns on the later cards too (hash: pending)
+
+What changed: when a variable that code builds goes to the model, and the
+saved find does not cover it, its fill or **card conversation** can get an
+entry with no column from its card. The entry now holds the source columns
+of the code proposal that code makes now from the folder names or prep's
+key.
+
+Why: the second check of the **find variables** change found three more
+cards whose entry had no column. The first is the card of a changed
+result. The second is the card of a failed or stopped fill after `s`. The
+third is the rerun of an `s` fill that a Ctrl-C stopped. The model then
+got hhid with no column. Before the find variables change, the find gave
+hhid its columns on these cards. The find still does not cover hhid, so
+the cost of the find does not change.
+
+What you will see: on an invented survey (not your data), these three
+cards give the conversation or the fill the key column hhid. The dim line
+"The SUR find does not cover hhid, so the agent gets no question of the
+find for it." still shows. A key that is not clear has no code proposal,
+so its card still gives no column.
+
+---
+
 ## 2026-10-04: a code-built hhid that goes to the model keeps its columns (hash: pending)
 
 What changed: when a variable goes to the model and the saved find does

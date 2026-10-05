@@ -1636,7 +1636,16 @@ def run_agent(
         failed) and the cannot_run card of a code attempt are such cards.
         Before, model_attempt_of gave None for them, so the entry had no
         column. A card from code with no source (keys_unclear) still gives
-        none."""
+        none.
+
+        CHANGED (2026-10-05, find check round 2): when the card gives no
+        column and code builds the variable (schema_catalog.CODE_BUILT), the
+        entry holds the source columns of the code proposal of the plan
+        (code_plan_of). Three cards gave no column before: a result_changed
+        card (its chain stops at the code attempt), a fill_failed or
+        fill_stopped card after an [s] fill, and the interrupted model
+        attempt of an [s] fill that the rerun repeats (no proposal yet). A
+        key that is not clear has no code proposal, so it still gives none."""
         shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
         shortlist = shortlist if isinstance(shortlist, Mapping) else {}
         missing = [name for name in names
@@ -1650,10 +1659,23 @@ def run_agent(
         for name in missing:
             attempt = state_of(name)[0]
             proposal = proposal_of(model_attempt_of(attempt) or attempt)
-            result["shortlist"][name] = card_conversation.card_find(
+            entry = card_conversation.card_find(
                 name, proposal, shared)["shortlist"][name]
+            if not entry["columns"] and name in schema_catalog.CODE_BUILT:
+                entry = card_conversation.card_find(
+                    name, code_plan_of(name), shared)["shortlist"][name]
+            result["shortlist"][name] = entry
             screen.dim(NOT_IN_FIND.format(agent=section, variable=name))
         return result
+
+    def code_plan_of(name: str) -> Mapping[str, Any] | None:
+        """The code proposal of a code-built variable from the plan that
+        find_variables reads (constants_by_code, keys_by_code), or None when
+        code does not build it. Added (2026-10-05, find check round 2)."""
+        if name in code_built.KEYS:
+            return keys_by_code()[1].get(name)
+        built = constants_by_code().get(name)
+        return built[0] if built is not None else None
 
     def unresolved(variable: str, origin: str, reason: str | None,
                    **fields: Any) -> None:
