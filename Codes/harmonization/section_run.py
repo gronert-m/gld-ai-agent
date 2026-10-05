@@ -15,9 +15,12 @@ After the plan page and its yes, one agent does these steps:
    current pointer, so one payload does not replace another.
 2. It reads the saved state of each variable of the agent.
 3. The find session runs once per payload revision (billable, within its
-   request limit). Its result is saved and reused on a rerun. The labor-status
-   agent (LS) makes no model find: code builds its find from the saved
-   lstatus questionnaire extract (questionnaire_extract.find_from_extract).
+   request limit). Its result is saved and reused on a rerun. CHANGED
+   (2026-10-04, find variables): it covers only the find variables of the
+   agent, the variables that go to the model (run_agent, step 12). The
+   labor-status agent (LS) makes no model find: code builds its find from
+   the saved lstatus questionnaire extract
+   (questionnaire_extract.find_from_extract).
 4. The fill session runs once for the variables that need a proposal
    (billable, within its request limit). The evidence is trimmed to the shortlist
    of the find. A variable that the find marks ``no_source``, and a variable
@@ -249,6 +252,14 @@ GATEWAY_STOP = ("The {agent} {step} stopped: the gateway gave {fault}. Run the "
 # saved. [s] then runs no find and no read.
 NO_SAVED_FIND = ("No saved find for {agent}: the agent works from the card "
                  "and your message.")
+# CHANGED (2026-10-04, find variables): the dim line of a variable that goes
+# to the model when the find of its agent does not cover it. That happens
+# when prep or the folder names change after the find was saved, with the
+# same payload, or when a later build sends a variable to the model. The run
+# starts no new find; the variable gets an entry with no question
+# (covering).
+NOT_IN_FIND = ("The {agent} find does not cover {variable}, so the agent gets "
+               "no question of the find for it.")
 GATEWAY_STOP_NO_STEP = ("The run stopped: the gateway gave {fault}. Run the "
                         "command again to retry it.")
 # Decision D4: the error types of a receipt written before B4a that a
@@ -1265,6 +1276,20 @@ def run_agent(
     household (count_step); a hhid that is not approved gives "waits for
     hhid".
 
+    CHANGED (2026-10-04, find variables): 12. The find covers only the
+    find variables of the agent (find_variables): its payload variables less
+    the versions (CODE_DERIVED), hsize (CODE_COUNTED) and each code-built
+    variable that code builds (constants_by_code, keys_by_code). A survey
+    constant whose folder name does not fit, and hhid and pid with an
+    unclear key, stay in the find, because the model fills them (the
+    constant in the fill batch, the keys after [s] with a note). No code
+    reads the find entry of a variable that leaves. A held or saved find
+    that does not cover a variable that goes to the model starts no new
+    find: the fill or the conversation gets an entry for it with no question
+    (covering) and one dim line. Owner, 2026-10-04: "Ok make sure that the
+    find also does not happen for the 8 of the 14 SUR variables... that
+    indeed doesnt make sense!"
+
     CHANGED (2026-10-01, B4b item 13): ``talk`` runs the card conversation.
     [s] on a model card opens it (decision B4b-D8, the guards of
     conversation_for). A revised proposal that the runtime accepts becomes
@@ -1457,8 +1482,11 @@ def run_agent(
             # stop, cleared after a normal return.
             state.paid_step = (section, "find")
             if route is None:
+                # CHANGED (2026-10-04, find variables): the find covers the
+                # find variables only.
                 held["find"] = find(
                     survey, payload, section=section,
+                    variables=find_variables(),
                     runner_factory=runner_factory, status=tell,
                     before_find=lambda: live.step("find", child_screen.WAITING),
                     **say_option(find, questionnaire_extract.find_or_load))
@@ -1506,6 +1534,119 @@ def run_agent(
         if found is not None:
             held["find"] = found
         return found
+
+    def constants_by_code() -> dict[str, tuple[dict[str, Any], str]]:
+        """The proposal and the basis of each survey constant of the agent
+        that code builds from the folder names (spec S1), read once. A
+        constant whose folder name does not fit, or whose <name>_src is also
+        a column, has none, so it joins the fill batch.
+
+        Added (2026-10-04, find variables) from code_attempts, so that
+        code_attempts and find_variables read one plan."""
+        if "constants_by_code" not in held:
+            found: dict[str, tuple[dict[str, Any], str]] = {}
+            names = [name for name in variables if name in code_built.CONSTANTS]
+            if names:
+                columns = set(payload.available_columns)
+                values = code_built.survey_constants(survey)
+                for name in names:
+                    value, basis = values[name]
+                    if value is None:
+                        continue
+                    proposal = code_built.constant_proposal(
+                        payload, name, value, basis, section=section,
+                        columns=columns)
+                    if proposal is not None:
+                        found[name] = (proposal, basis)
+            held["constants_by_code"] = found
+        return held["constants_by_code"]
+
+    def keys_by_code() -> tuple[Any, dict[str, dict[str, Any]], dict[str, str]]:
+        """hhid and pid from the confirmed key of prep (spec S2), read once:
+        the key plan (code_built.KeyPlan, or the reason that the key is not
+        clear), the proposal of each key that code builds, and the problem of
+        each key that code cannot build.
+
+        Added (2026-10-04, find variables) from code_attempts, so that
+        code_attempts and find_variables read one plan."""
+        if "keys_by_code" not in held:
+            names = [name for name in variables if name in code_built.KEYS]
+            plan: Any = None
+            built: dict[str, dict[str, Any]] = {}
+            problems: dict[str, str] = {}
+            if names:
+                shared = _verified_records(payload, section)[0]
+                plan = code_built.key_plan(code_built.findings_masters(survey),
+                                           held["columns"](),
+                                           lstatus_pilot._column_types(shared))
+                proposals = (code_built.key_proposals(
+                    plan, payload, section=section,
+                    columns=set(payload.available_columns))
+                    if isinstance(plan, code_built.KeyPlan) else {})
+                for name in names:
+                    proposal = proposals.get(name)
+                    if proposal is not None:
+                        built[name] = proposal
+                    else:
+                        problems[name] = plan if isinstance(plan, str) \
+                            else f"the assembled data holds {name} and {name}_src"
+            held["keys_by_code"] = (plan, built, problems)
+        return held["keys_by_code"]
+
+    def find_variables() -> list[str]:
+        """The find variables of the agent, in card order: its payload
+        variables less the versions (CODE_DERIVED) and hsize (CODE_COUNTED),
+        which code sets at their cards, and less each code-built variable
+        that code builds (constants_by_code, keys_by_code).
+
+        Added (2026-10-04, find variables). No code reads the find entry of
+        a variable that leaves: the constants card and the keys card read
+        the folder names and prep's key, version_step reads the approved
+        partner and its proposal, and count_step reads the approved hhid. A
+        constant whose folder name does not fit and a key that code cannot
+        build stay, because the model fills them."""
+        if "find_variables" not in held:
+            built = set(constants_by_code())
+            if any(name in code_built.KEYS for name in own):
+                built |= set(keys_by_code()[1])
+            held["find_variables"] = [
+                name for name in own
+                if name not in schema_catalog.CODE_DERIVED
+                and name not in schema_catalog.CODE_COUNTED
+                and name not in built]
+        return held["find_variables"]
+
+    def covering(found: Mapping[str, Any],
+                 names: Sequence[str]) -> Mapping[str, Any]:
+        """``found`` with an entry for each of ``names``.
+
+        Added (2026-10-04, find variables). A name that the find does not
+        cover gets the entry of card_conversation.card_find: the assembled
+        source columns of the proposal of its card (none when it has no
+        proposal) and no question, with one dim line (NOT_IN_FIND). That
+        happens when a variable goes to the model that the held or saved
+        find does not cover: prep or the folder names changed after the
+        find was saved, with the same payload revision, or a later build
+        sends a variable to the model. No new find runs. The fill and the conversation still read every column and
+        page that they need with their tools."""
+        shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
+        shortlist = shortlist if isinstance(shortlist, Mapping) else {}
+        missing = [name for name in names
+                   if not isinstance(shortlist.get(name), Mapping)]
+        if not missing:
+            return found
+        live.close()
+        shared = _verified_records(payload, section)[0]
+        result = dict(found)
+        result["shortlist"] = dict(shortlist)
+        for name in missing:
+            attempt = state_of(name)[0]
+            proposal = proposal_of(model_attempt_of(attempt)) \
+                if attempt is not None else None
+            result["shortlist"][name] = card_conversation.card_find(
+                name, proposal, shared)["shortlist"][name]
+            screen.dim(NOT_IN_FIND.format(agent=section, variable=name))
+        return result
 
     def unresolved(variable: str, origin: str, reason: str | None,
                    **fields: Any) -> None:
@@ -1627,7 +1768,11 @@ def run_agent(
 
         CHANGED (2026-10-03, hotfix): ``given`` is the find of an [s] fill
         with a note (saved_find_of, or the card find). With None, the fill
-        uses the_find as before."""
+        uses the_find as before.
+
+        CHANGED (2026-10-04, find variables): fill_and_mark passes
+        ``given`` for every fill, after covering, so each variable of the
+        batch has an entry."""
         found = the_find() if given is None else given
         live.label = section
         live.step("fill", child_screen.WAITING)
@@ -1663,8 +1808,14 @@ def run_agent(
 
     def fill_and_mark(names: list[str], note: str | None = None,
                       given: Mapping[str, Any] | None = None) -> None:
-        if given is None and found_or_failed(names) is None:
-            return
+        if given is None:
+            found = found_or_failed(names)
+            if found is None:
+                return
+            # CHANGED (2026-10-04, find variables): every fill gets an entry
+            # for each of its variables (covering), also a fill that the
+            # card loop starts. Before, every variable was in the find.
+            given = covering(found, names)
         failed, stop, stopped = the_fill(names, note, given)
         for name, reason in failed.items():
             # CHANGED (2026-10-01, B4a item 5): a variable that the stop left
@@ -1854,6 +2005,10 @@ def run_agent(
                 found = saved_find_of()
                 if found is None:
                     screen.dim(NO_SAVED_FIND.format(agent=section))
+                else:
+                    # CHANGED (2026-10-04, find variables): a find that does
+                    # not cover the variable gives it the entry of its card.
+                    found = covering(found, [variable])
                 universe = ((held.get("extract") or {}).get("labor_universe")
                             if route is not None else None)
             if universe is not None:
@@ -2055,6 +2210,12 @@ def run_agent(
                     payload, section)
                 given = card_conversation.card_find(
                     variable, proposal_of(model_attempt_of(attempt)), shared)
+            else:
+                # CHANGED (2026-10-04, find variables): a find that does not
+                # cover the variable (for example hhid with no code attempt
+                # and a key that is not clear) gives it the entry of its
+                # card. Before, every variable was in the find.
+                given = covering(given, [variable])
             fill_and_mark([variable], decision.instructions, given)
 
     def code_unresolved(variable: str, problem: str,
@@ -2351,29 +2512,21 @@ def run_agent(
                  and state_of(name)[0] is None]
         if not names:
             return
-        columns = set(payload.available_columns)
+        # CHANGED (2026-10-04, find variables): the proposals come from
+        # constants_by_code and keys_by_code, which find_variables reads too.
+        # The attempts do not change.
         constants = [name for name in names if name in code_built.CONSTANTS]
         if constants:
-            values = code_built.survey_constants(survey)
+            built = constants_by_code()
             for name in constants:
-                value, basis = values[name]
-                if value is None:
-                    continue
-                proposal = code_built.constant_proposal(
-                    payload, name, value, basis, section=section, columns=columns)
-                if proposal is not None:
+                if name in built:
+                    proposal, basis = built[name]
                     code_built.write_code_attempt(survey, payload, name, proposal,
                                                   section=section, basis=basis)
         keys = [name for name in names if name in code_built.KEYS]
         if not keys:
             return
-        shared = _verified_records(payload, section)[0]
-        plan = code_built.key_plan(code_built.findings_masters(survey),
-                                   held["columns"](),
-                                   lstatus_pilot._column_types(shared))
-        proposals = (code_built.key_proposals(plan, payload, section=section,
-                                              columns=columns)
-                     if isinstance(plan, code_built.KeyPlan) else {})
+        plan, proposals, problems = keys_by_code()
         for name in keys:
             proposal = proposals.get(name)
             if proposal is not None:
@@ -2382,8 +2535,7 @@ def run_agent(
                     basis=code_built.key_basis(plan, name),
                     fields=code_built.key_fields(plan))
                 continue
-            problem = plan if isinstance(plan, str) \
-                else f"the assembled data holds {name} and {name}_src"
+            problem = problems[name]
             unresolved(name, "keys_unclear", f"{problem[:1].upper()}{problem[1:]}.",
                        logic=problem)
 
@@ -2740,17 +2892,28 @@ def run_agent(
             else:
                 batch.append(variable)
         if batch or small:
-            found = found_or_failed([*batch, *(name for name, _note in small)])
+            needed = [*batch, *(name for name, _note in small)]
+            # CHANGED (2026-10-04, find variables): the find variables are
+            # read before the find, so an error of prep's key file stops
+            # the run as in code_attempts, and gives no find_failed card.
+            if route is None:
+                find_variables()
+            found = found_or_failed(needed)
             if found is not None:
+                # CHANGED (2026-10-04, find variables): a variable that the
+                # held or saved find does not cover gets an entry with no
+                # question (covering), and no new find runs. Before, every
+                # variable was in the find.
+                found = covering(found, needed)
                 for variable in list(batch):
                     entry = found["shortlist"][variable]
                     if entry.get("no_source"):
                         batch.remove(variable)
                         unresolved(variable, "no_source", entry.get("reason"))
                 if batch:
-                    fill_and_mark(batch)
+                    fill_and_mark(batch, None, found)
                 for variable, note in small:
-                    fill_and_mark([variable], note)
+                    fill_and_mark([variable], note, found)
         # CHANGED (2026-10-04, lstatus fix A2): the questionnaire read of an
         # lstatus session of this pass runs here, before the first card, when
         # the find of the batch did not run it (route_pre_read). The session

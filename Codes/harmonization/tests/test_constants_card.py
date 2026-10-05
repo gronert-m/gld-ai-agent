@@ -162,8 +162,11 @@ class TheConstantsCardTests(ConstantsCase):
                 checker = json.loads((self.attempt(name)
                                       / review.CHECKER_RECORD).read_text())
                 self.assertEqual("pass", checker["status"])
-        # No constant joins the fill: the find covers the payload tasks, and
-        # no fill runs, because the scripted find finds no other column.
+        # No constant joins the fill, and no fill runs, because the scripted
+        # find finds no other column. CHANGED (2026-10-04, find variables):
+        # the comment said "the find covers the payload tasks". The find now
+        # covers the find variables only (here hhid, pid and the six model
+        # variables). The assertion does not change.
         self.assertEqual([], script.sections("section_fill_task"))
         self.assertIn("SUR: 6 approved, 0 skipped, 8 unresolved, 0 open", text)
 

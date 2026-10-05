@@ -1922,12 +1922,12 @@ the extract, when it has some.
 
 **Find session.** The first model session of a **section run**. It gets
 the section brief (the label, the data type, the value labels and the
-allowed strategies of each variable), the **column index** and the
+allowed strategies of each **find variable**), the **column index** and the
 **document list**. The **attach rule** decides whether the questionnaire
 PDFs are attached once in full; otherwise the session reads the pages that
 it needs. It submits the questions of the section
-and a **shortlist** for each variable. It does not classify and does not
-code. Code checks each column name, question id, document and page. The
+and a **shortlist** for each find variable. It does not classify and does
+not code. Code checks each column name, question id, document and page. The
 session has at most 10 requests (build B4b; it was 3) and stops after 3
 requests with no progress. Its result is saved once per section and payload revision in
 `sections/<SECTION>/find/<revision>.json`, and a rerun reuses it. A
@@ -1937,6 +1937,25 @@ questionnaire read of the labor-status agent follows the same rule. Build
 B4a: when a listed file or an attached PDF is a data layout or a codebook,
 the find also records the **layout variables** that the section needs, and
 code checks their documents, pages and sheets.
+
+**Find variables.** The variables of an agent that go to the model, and so
+the only variables of its **find session** (from 2026-10-04). They are the
+payload variables of the agent less the variables that code builds with no
+model call: `isic_version` and `isco_version` (`CODE_DERIVED`), `hsize`
+(`CODE_COUNTED`), each of the six survey constants whose folder name fits,
+and `hhid` and `pid` when the confirmed key of harmonization-prep is clear.
+No code reads the find entry of these variables. A constant whose folder
+name does not fit, and `hhid` and `pid` with an unclear key, stay find
+variables, because the model fills them. The saved find lists its find
+variables in `variables`. A saved find of before has no such list: it
+covers every assigned variable, and it still loads with no request. When a
+variable goes to the model that the held or saved find does not cover (prep
+or the folder names changed after the find was saved, with the same
+payload), no new find runs: the fill or the conversation gets an entry for
+it with no question, and one dim line says so. An agent with no find
+variable makes no find request. Owner, 2026-10-04: "Ok make sure that the
+find also does not happen for the 8 of the 14 SUR variables... that indeed
+doesnt make sense!"
 
 **Attach rule.** The rule that decides whether the questionnaire PDFs go
 to a find in full. When the PDFs of Doc/Questionnaires total 25 pages or

@@ -65,6 +65,16 @@ request with the last-request notice (_queue_stall_notice). The check of the
 cited rows and the questionnaire log fold each text once, and a long loop
 shows "checking the find result: item N of M" (or "writing the
 questionnaire log: item N of M") on the live line.
+
+CHANGED (2026-10-04, find variables): the find of a section covers only its
+find variables, the variables that go to the model. The run leaves out
+the variables that code builds with no model call and whose find entry no
+code reads (section_run.run_agent, find_variables). The brief, the output
+schema and the check of the find name only these variables, and the saved
+record lists them in ``variables``. A saved find with no ``variables`` (a
+find of before) covers every assigned variable and still loads. Owner,
+2026-10-04: "Ok make sure that the find also does not happen for the 8 of
+the 14 SUR variables... that indeed doesnt make sense!"
 """
 from __future__ import annotations
 
@@ -1074,8 +1084,10 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
     """The object-root schema of one find submission.
 
     ``questions`` uses the question shape of the lstatus extract.
-    ``shortlist`` has one entry for each assigned variable: up to five
+    ``shortlist`` has one entry for each name of ``variables``: up to five
     column names with the related question ids, or no_source with a reason.
+    CHANGED (2026-10-04, find variables): ``variables`` holds the find
+    variables of the agent, and no longer every assigned variable.
     The section is refused when its output schemas differ in their question
     shape, because the find has one question list.
 
@@ -1458,9 +1470,11 @@ class SectionFindSession(QuestionnaireReadSession):
     def _tool(self) -> dict[str, Any]:
         return {
             "name": FIND_TOOL,
+            # CHANGED (2026-10-04, find variables): "each variable of the
+            # brief", because the brief lists only the find variables.
             "description": (
                 "Submit the section find: the section questions and, for each "
-                "assigned variable, up to five columns with the related "
+                "variable of the brief, up to five columns with the related "
                 "question ids, or no_source with a reason, and, when a "
                 "document lists variables, the layout_variables. The runtime "
                 "checks the column names, question ids, document ids, pages "
@@ -1865,6 +1879,25 @@ def _find_schema_of(tasks: Mapping[str, Mapping[str, Any]],
     return find_schema(schemas, variables)
 
 
+def _covered_variables(record: Mapping[str, Any],
+                       assigned: Sequence[str]) -> list[str] | None:
+    """The variables that a saved find record covers, or None when its list
+    is not valid.
+
+    Added (2026-10-04, find variables). A record with no ``variables`` key
+    covers every assigned variable (a find of before). A list must hold one
+    or more distinct names, and each name must be assigned."""
+    if "variables" not in record:
+        return list(assigned)
+    listed = record.get("variables")
+    if (not isinstance(listed, list) or not listed
+            or not all(isinstance(name, str) for name in listed)
+            or len(set(listed)) != len(listed)
+            or any(name not in assigned for name in listed)):
+        return None
+    return list(listed)
+
+
 def saved_find(
     survey: Path | str,
     payload: Any,
@@ -1877,6 +1910,14 @@ def saved_find(
 
     A saved file that does not validate raises SavedFindError, so a run
     never spends a second find without the person knowing.
+
+    CHANGED (2026-10-04, find variables): ``variables`` holds the assigned
+    variables of the payload. The find covers the variables that its record
+    lists in ``variables``, and the check uses the schema of these variables
+    only. Each one must be assigned. A record with no ``variables`` is a find
+    of before (or the extract find of LS): it covers every assigned
+    variable, and the check is the check of before. Its entries for
+    variables that code builds stay in the result, and no code reads them.
     """
     root = _harmonization_root(Path(survey).resolve())
     path = find_path(root, section, payload.revision)
@@ -1906,13 +1947,16 @@ def saved_find(
             or record.get("agent") not in agents
             or record.get("payload_revision") != payload.revision):
         raise problem
+    covered = _covered_variables(record, variables)
+    if covered is None:
+        raise problem
     find = record.get("find")
     try:
-        schema = _find_schema_of(tasks, variables)
+        schema = _find_schema_of(tasks, covered)
     except SectionSessionError:
         raise problem from None
     if validate_find(find, schema, page_counts, _column_names(shared),
-                     variables):
+                     covered):
         raise SavedFindError(str(problem) + document_access.gone_sentence(
             _cited_ids(find, page_counts)))
     return copy.deepcopy(dict(find))
@@ -2052,12 +2096,27 @@ def find_or_load(
     items go into the questionnaire log with the source "find:<S>". ``say``
     prints the one line of a log write that fails (stdout by default).
 
-    The find always covers every assigned variable of the payload, also when
-    ``variables`` names fewer. Each name in ``variables`` must be assigned.
-    A saved find is reused without a model request. The find also runs when
-    the payload lists no questionnaire: then no file is attached and the
-    question list may be empty. ``before_find`` runs just before a model
-    request.
+    CHANGED (2026-10-04, find variables): the find covers ``variables``,
+    the find variables of the agent, in the order of the payload. Each
+    name must be assigned. With None it covers every assigned variable, as
+    before. Before, the find always covered every assigned variable, also
+    when ``variables`` named fewer. So the SUR find shortlisted columns and
+    questions for the eight variables that code builds, and the DEM find for
+    hsize. The brief, the output schema and the check name only the find
+    variables, and the saved record lists them in ``variables``. An empty
+    list makes no request and saves no file; it returns a find with no
+    question and no entry. Owner, 2026-10-04: "Ok make sure that the find
+    also does not happen for the 8 of the 14 SUR variables... that indeed
+    doesnt make sense!"
+
+    A saved find is reused without a model request, also when it covers
+    other variables than ``variables``. A saved find of before covers every
+    assigned variable; no code reads its extra entries. A saved find that
+    does not cover a variable that now goes to the model gets no new find:
+    the run gives that variable an entry with no question
+    (section_run.run_agent, covering). The find also runs when the payload
+    lists no questionnaire: then no file is attached and the question list
+    may be empty. ``before_find`` runs just before a model request.
     """
     survey = Path(survey).resolve()
     section = str(section).upper()
@@ -2067,9 +2126,13 @@ def find_or_load(
                                      for item in variables):
         raise SectionSessionError(
             "The find was asked for a variable that the payload does not assign")
+    asked = None if variables is None else {str(item) for item in variables}
+    names = [name for name in assigned if asked is None or name in asked]
     saved = saved_find(survey, payload, section, assigned, shared, tasks)
     if saved is not None:
         return saved
+    if not names:
+        return {"questions": [], "shortlist": {}}
     root = _harmonization_root(survey)
     path = find_path(root, section, payload.revision)
     log_path = root / "request-log" / (
@@ -2082,6 +2145,8 @@ def find_or_load(
     # acceptance, and a later failure keeps it (_kept_run). Owner,
     # 2026-10-03: "so its weird because find worked? and it still didnt
     # save".
+    # CHANGED (2026-10-04, find variables): the record lists the find
+    # variables, so saved_find checks the find with their schema.
     def save(found: Mapping[str, Any]) -> None:
         section_session._atomic_json(path, {
             "schema_version": "1.0",
@@ -2089,6 +2154,7 @@ def find_or_load(
             "agent": FIND_AGENT,
             "payload_revision": payload.revision,
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "variables": list(names),
             "find": found,
             "reads": session.reads(),
         }, root=root)
@@ -2102,7 +2168,7 @@ def find_or_load(
         request_log_path=log_path,
         output_root=root,
         attempt_id=f"section-find-{section}-{payload.revision[:12]}",
-        variables=assigned,
+        variables=names,
         runner_factory=runner_factory,
         status=status,
         documents=documents,

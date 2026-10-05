@@ -1,0 +1,345 @@
+"""The find covers only the find variables (2026-10-04, find variables).
+
+Owner, 2026-10-04: "Ok make sure that the find also does not happen for the
+8 of the 14 SUR variables... that indeed doesnt make sense!" The find of an
+agent covers only the variables that go to the model. The six survey
+constants leave it when their folder names fit, hhid and pid leave it when
+prep's key is clear, and hsize and the versions always leave it. No code
+reads the find entry of these variables.
+
+The surveys are the invented surveys of the run tests: ARM_2024_LFS, whose
+country code fits (test_constants_card), and TST_2024_LFS, whose country
+code does not fit. An invented unique-id-findings.json gives the clear key
+hhid, pid. Every column, key, code and value is invented. One scripted
+runner answers every session, so no model call and no network call happen.
+Each rule is tested in both directions.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import code_built  # noqa: E402
+import questionnaire_extract as qx  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_run  # noqa: E402
+from test_constants_card import ConstantsCase  # noqa: E402
+from test_keys import master  # noqa: E402
+
+SUR_MODEL = ["wave", "int_year", "int_month", "weight", "weight_q", "survey"]
+DEM_MODEL = ["age", "male", "marital", "relationcs", "relationharm"]
+NOTE = "Build hhid from the invented household column."
+
+
+class FindCase(ConstantsCase):
+    """The run of one agent with a runner that keeps the tools of each
+    session."""
+
+    def clear_keys(self):
+        """An invented prep key file with the clear key hhid, pid."""
+        (self.case.prep / "unique-id-findings.json").write_text(json.dumps({
+            "survey": "TST", "datasets": [master(
+                ["hhid", "pid"], {"hhid": "household", "pid": "person line"})]}),
+            encoding="utf-8")
+
+    def run_agent(self, section, *, script=None, answers=None):
+        """Run one agent. ``answers`` maps a prompt start to its answers in
+        order; every other prompt gets [k]. End of input after 300 asks."""
+        script = script or rf.RunScript()
+        tools: list = []
+        held = {key: list(value) for key, value in (answers or {}).items()}
+        lines: list[str] = []
+
+        def factory(provider, system, offered, dispatch, *, observer=None):
+            tools.append(offered)
+            return script.factory(provider, system, offered, dispatch,
+                                  observer=observer)
+
+        def ask(prompt):
+            if len(lines) > 300:
+                return None
+            reply = next((queue.pop(0) for start, queue in held.items()
+                          if prompt.startswith(start) and queue), "k")
+            lines.append(prompt + (reply or ""))
+            return reply
+
+        code = section_run.run(self.survey, section=section, say=lines.append,
+                               ask=ask, runner_factory=factory)
+        return code, lines, script, tools
+
+    @staticmethod
+    def finds(script):
+        return [item for item in script.sessions
+                if item.get("kind") == "section_find_task"]
+
+    @staticmethod
+    def fills(script):
+        return [item for item in script.sessions
+                if item.get("kind") == "section_fill_task"]
+
+    @staticmethod
+    def find_tool(tools):
+        found = [tool for offered in tools for tool in offered
+                 if tool["name"] == qx.FIND_TOOL]
+        if len(found) != 1:
+            raise AssertionError(f"{len(found)} find tools were offered")
+        return found[0]
+
+    def revision(self, section):
+        return json.loads((self.work / "payloads" / f"current-{section}.json")
+                          .read_text())["revision"]
+
+    def find_record_path(self, section):
+        return qx.find_path(self.work, section, self.revision(section))
+
+    def saved_record(self, section):
+        return json.loads(self.find_record_path(section).read_text())
+
+    def payload(self, section):
+        import payload_builder  # noqa: PLC0415
+
+        return payload_builder.load_current_payload(self.survey, section=section)
+
+    def assert_covers(self, script, tools, section, names):
+        """The brief, the output schema and the saved record of the one
+        find of the run name exactly ``names``."""
+        finds = self.finds(script)
+        self.assertEqual(1, len(finds))
+        self.assertEqual(names, [entry["variable"] for entry in
+                                 finds[0]["opening"]["section_brief"]])
+        shortlist = self.find_tool(tools)["input_schema"]["properties"]["shortlist"]
+        self.assertEqual(names, shortlist["required"])
+        self.assertEqual(names, list(shortlist["properties"]))
+        record = self.saved_record(section)
+        self.assertEqual(names, record["variables"])
+        # The saved file sorts its keys, so the entries compare as a set.
+        self.assertEqual(sorted(names), sorted(record["find"]["shortlist"]))
+
+
+class TheSurFindTests(FindCase):
+    """ARM_2024_LFS: the six constants fit."""
+
+    def test_the_sur_find_covers_only_the_six_model_variables(self):
+        self.clear_keys()
+        code, lines, script, tools = self.run_agent("SUR")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assert_covers(script, tools, "SUR", SUR_MODEL)
+        # Code built the eight: the constants card and the keys card.
+        for name in schema_catalog.CODE_BUILT:
+            with self.subTest(variable=name):
+                pointer = json.loads((self.work / "variables" / name
+                                      / "current.json").read_text())
+                task = json.loads((self.work / pointer["attempt_ref"]
+                                   / "task.json").read_text())
+                self.assertEqual("code_built", task["origin"])
+        # The find tool and the prompt name the variables of the brief.
+        self.assertIn("for each variable of the brief",
+                      self.find_tool(tools)["description"])
+        self.assertNotIn("assigned variable", qx.FIND_PROMPT.read_text())
+
+    def test_unclear_keys_keep_hhid_and_pid_in_the_find(self):
+        # The other direction for the keys: no prep key file, so the key is
+        # not clear, and the model fills hhid and pid after [s].
+        code, lines, script, tools = self.run_agent("SUR")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assert_covers(script, tools, "SUR", ["hhid", "pid", *SUR_MODEL])
+        for name in code_built.KEYS:
+            pointer = json.loads((self.work / "variables" / name
+                                  / "current.json").read_text())
+            task = json.loads((self.work / pointer["attempt_ref"]
+                               / "task.json").read_text())
+            self.assertEqual("keys_unclear", task["origin"])
+
+    def test_a_saved_find_that_lacks_hhid_starts_no_find_for_s(self):
+        # The record of the first run is cut to the six model variables, so
+        # it stands for a saved find that does not cover hhid and pid (for
+        # example a find of a time when the key was clear). [s] with a note
+        # on the keys_unclear card of hhid then fills hhid from an entry
+        # with no question, and no find runs again.
+        code, lines, _script, _tools = self.run_agent(
+            "SUR", answers={"survey constants": [None]})
+        self.assertEqual(2, code, "\n".join(lines))
+        record = self.saved_record("SUR")
+        self.assertEqual(["hhid", "pid", *SUR_MODEL], record["variables"])
+        record["variables"] = list(SUR_MODEL)
+        for name in code_built.KEYS:
+            del record["find"]["shortlist"][name]
+        self.find_record_path("SUR").write_text(json.dumps(record))
+        code, lines, script, _tools = self.run_agent(
+            "SUR", answers={"hhid >": ["s"], "What should the agent change?": [NOTE]})
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], self.finds(script))
+        self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
+                      lines)
+        fills = self.fills(script)
+        self.assertEqual(1, len(fills))
+        fill = fills[0]["opening"]
+        self.assertEqual(NOTE, fill["human_review_feedback"])
+        self.assertEqual({"hhid": {"columns": [], "question_ids": []}},
+                         fill["evidence"]["shortlist"])
+        # The saved find does not change.
+        self.assertEqual(record, self.saved_record("SUR"))
+
+
+class AConstantThatDoesNotFitTests(FindCase):
+    """XYZ_2024_LFS: XYZ is not in the countrycode enum, so the model fills
+    countrycode, and the find covers it."""
+
+    survey_name = "XYZ_2024_LFS"
+
+    def test_countrycode_stays_in_the_find(self):
+        self.clear_keys()
+        code, lines, script, tools = self.run_agent("SUR")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assert_covers(script, tools, "SUR", ["countrycode", *SUR_MODEL])
+
+
+class TheDemFindTests(FindCase):
+    def test_the_dem_find_does_not_cover_hsize(self):
+        code, lines, script, tools = self.run_agent("DEM")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assert_covers(script, tools, "DEM", DEM_MODEL)
+        self.assertIn("hsize", self.payload("DEM").task_paths)
+
+    def test_the_dem_find_check_refuses_an_hsize_entry(self):
+        # The other direction: a find that adds an hsize entry does not pass
+        # the check of the five find variables, and a find of the five does.
+        self.run_agent("DEM")
+        payload = self.payload("DEM")
+        shared, tasks, _categorical, _assigned = qx._verified_find_inputs(
+            payload, "DEM")
+        schema = qx._find_schema_of(tasks, DEM_MODEL)
+        good = self.saved_record("DEM")["find"]
+        self.assertEqual([], qx.validate_find(good, schema, {},
+                                              qx._column_names(shared), DEM_MODEL))
+        extra = json.loads(json.dumps(good))
+        extra["shortlist"]["hsize"] = {"columns": ["hhid"], "question_ids": []}
+        self.assertEqual(["/shortlist (additionalProperties)"],
+                         qx.validate_find(extra, schema, {},
+                                          qx._column_names(shared), DEM_MODEL))
+
+
+class TheSavedFindTests(FindCase):
+    """A saved find of before covers every assigned variable, hsize too."""
+
+    def old_record(self, revision):
+        """A DEM find record of before this change: no ``variables``, and an
+        entry for each of the six assigned variables, hsize included."""
+        return {
+            "schema_version": "1.0", "section": "DEM", "agent": qx.FIND_AGENT,
+            "payload_revision": revision,
+            "created_at_utc": "2026-10-03T00:00:00+00:00",
+            "find": {"questions": [], "shortlist": {
+                "age": {"columns": ["age"], "question_ids": []},
+                "hsize": {"columns": ["hhid"], "question_ids": []},
+                **{name: {"no_source": True, "reason": rf.NO_SOURCE}
+                   for name in DEM_MODEL[1:]}}}}
+
+    def test_an_old_saved_find_loads_with_no_request(self):
+        # The first run has a find that fails, so no find is saved and the
+        # five cards are find_failed; the end of input leaves them open.
+        script = rf.RunScript()
+        script.find_fail = {"DEM"}
+        code, lines, _script, _tools = self.run_agent(
+            "DEM", script=script, answers={"age >": [None]})
+        self.assertEqual(2, code, "\n".join(lines))
+        self.assertFalse(self.find_record_path("DEM").exists())
+        record = self.old_record(self.revision("DEM"))
+        self.find_record_path("DEM").parent.mkdir(parents=True, exist_ok=True)
+        self.find_record_path("DEM").write_text(json.dumps(record))
+        payload = self.payload("DEM")
+        # The loaders take the old record as it is, with the hsize entry.
+        self.assertEqual(record["find"], qx.load_saved_find(
+            self.survey, payload, section="DEM"))
+        self.assertEqual(record["find"], qx.find_or_load(
+            self.survey, payload, section="DEM", variables=DEM_MODEL,
+            runner_factory=rf.refuse))
+        # The rerun fills the find_failed cards from the old find, with no
+        # find request. The fill evidence holds no hsize entry.
+        code, lines, script, _tools = self.run_agent("DEM")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(["section_fill_task"], script.kinds())
+        evidence = self.fills(script)[0]["opening"]["evidence"]
+        self.assertEqual({"age": {"columns": ["age"], "question_ids": []}},
+                         evidence["shortlist"])
+        self.assertNotIn(section_run.NOT_IN_FIND.format(agent="DEM", variable="age"),
+                         lines)
+        self.assertEqual(record, self.saved_record("DEM"))
+
+    def test_a_record_that_lists_its_variables_is_checked_with_them(self):
+        # The other direction: a new record with ``variables`` is checked
+        # with the schema of these variables, so an extra entry, an entry
+        # that is missing and a variable that the payload does not assign
+        # each stop the run before a request.
+        self.run_agent("DEM")
+        payload = self.payload("DEM")
+        good = self.saved_record("DEM")
+        self.assertEqual(good["find"], qx.load_saved_find(
+            self.survey, payload, section="DEM"))
+        changes = {
+            "an extra entry": lambda record: record["find"]["shortlist"].update(
+                hsize={"columns": ["hhid"], "question_ids": []}),
+            "a missing entry": lambda record: record["find"]["shortlist"].pop(
+                "age"),
+            "an unassigned variable": lambda record: record.update(
+                variables=[*DEM_MODEL, "wave"]),
+            "an empty list": lambda record: record.update(variables=[]),
+            "a repeated name": lambda record: record.update(
+                variables=[*DEM_MODEL, "age"]),
+        }
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                record = json.loads(json.dumps(good))
+                change(record)
+                self.find_record_path("DEM").write_text(json.dumps(record))
+                with self.assertRaises(qx.SavedFindError):
+                    qx.find_or_load(self.survey, payload, section="DEM",
+                                    variables=DEM_MODEL,
+                                    runner_factory=rf.refuse)
+
+
+class NoFindVariableTests(FindCase):
+    """An agent with only code-built variables makes no find request."""
+
+    def test_find_or_load_with_no_variable_makes_no_request(self):
+        self.run_agent("DEM", answers={"age >": [None]})
+        payload = self.payload("DEM")
+        self.find_record_path("DEM").unlink()
+        self.assertEqual({"questions": [], "shortlist": {}}, qx.find_or_load(
+            self.survey, payload, section="DEM", variables=[],
+            runner_factory=rf.refuse))
+        self.assertFalse(self.find_record_path("DEM").exists())
+        # The other direction: with one variable, the find runs.
+        with self.assertRaises(AssertionError):
+            qx.find_or_load(self.survey, payload, section="DEM",
+                            variables=["age"], runner_factory=rf.refuse)
+
+    def test_an_agent_of_code_built_variables_makes_no_request(self):
+        self.clear_keys()
+        agents = tuple(
+            schema_catalog.Agent("SUR", "Survey", "SUR",
+                                 tuple(schema_catalog.CODE_BUILT))
+            if agent.code == "SUR" else agent for agent in schema_catalog.AGENTS)
+        with mock.patch.object(schema_catalog, "AGENTS", agents):
+            code, lines, script, _tools = self.run_agent("SUR")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual([], script.sessions)
+        self.assertFalse(self.find_record_path("SUR").exists())
+        self.assertEqual(list(schema_catalog.CODE_BUILT),
+                         list(self.payload("SUR").task_paths))
+
+
+if __name__ == "__main__":
+    unittest.main()

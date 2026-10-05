@@ -64,6 +64,13 @@ Each agent runs a find session, then a fill session, then one card per
 variable. The run makes one pass through all cards, and the owner decides
 each card as it comes (confirmed 2026-09-30: "yes").
 
+The find covers only the variables that go to the model (the find
+variables, from 2026-10-04). The variables that code builds with no model
+call leave it: the six folder constants that fit, hhid and pid with a clear
+prep key, hsize and the two versions. Owner, 2026-10-04: "Ok make sure that
+the find also does not happen for the 8 of the 14 SUR variables... that
+indeed doesnt make sense!"
+
 ## 4. The rulings by topic
 
 **Code-built variables**
@@ -345,6 +352,7 @@ CARD-RULES.md sections 3 and 4:
 | W2. The ILOSTAT population | Landed (1fb3956) | when WDI gives no population within 5 years of the survey year, the fetch takes it from ILOSTAT (UN estimates): POP_2WAP_SEX_AGE_NB_A for the population aged 15 and over, and that value plus CLD_2POP_SEX_AGE_NB_A (age 0 to 14) for the total population; WDI stays first and a WDI value is never replaced; benchmarks.json names the source and the year of each population; the weight card names the source; one dim line under the fetch line (owner, 2026-10-03: "Yes. take it from ILOSTAT") |
 | D2b. The version pairs on one card, and the crosswalk step | Landed (hash pending) | isic_version on the card of industrycat_isic and isco_version on the card of occup_isco, with one decision for both; a version that code cannot set keeps its own unresolved card; the do-file keeps both blocks; the operation crosswalk with three bundled tables (NACE Rev. 2 and ISIC Rev. 3.1 to ISIC Rev. 4 from UNSD, ISCO-88 to ISCO-08 from the GLD copy of the ILO table), the split rule "unresolved", a recode list in Stata, the crosswalk counts on the card, and the version of the table; a national classification gives an unresolved card with its reason; the policies of industrycat_isic and occup_isco list the operation, so IND and OCC rebuild once (paid) (owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important") |
 | D2a. nlfreason, potential_lf, underemployment and hsize | Landed (hash: pending) | items 1 and 2 of section D: the three labor variables in JOB with routes (when the find marks them "several questions", as the routes build says) and the owner's rules as User decision statements (potential_lf: searched but not available, or available but did not search; underemployment: the wish alone; nlfreason: the availability reason first), the check blank_part, the rule line on each card; hsize counted by code from the approved hhid (household_count, every person record counts) with the households by size on its card; the waiting list is empty; DEM and JOB rebuild once (owner, 2026-10-04: "1 2 6 7... I think pretty much they are all important") |
+| X2. The find variables | Landed (hash: pending) | the find of each agent covers only the variables that go to the model: the six folder constants that fit, hhid and pid with a clear prep key, hsize and isic_version and isco_version leave it, because code builds them and no code reads their find entry; the brief, the output schema and the check name only the find variables, and the saved find lists them; a saved find of before still loads with no request; a variable that goes to the model and that the saved find does not cover gets an entry with no question, and no new find runs; an agent with no find variable makes no find request (owner, 2026-10-04: "Ok make sure that the find also does not happen for the 8 of the 14 SUR variables... that indeed doesnt make sense!") |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search; landed in D2a); calculations (hsize per household; landed in D2a); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card (the version pairs and the crosswalk step landed in D2b) |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey

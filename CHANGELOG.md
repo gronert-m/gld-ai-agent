@@ -17,6 +17,58 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the find looks only for the variables that go to the model (hash: pending)
+
+What changed: the **find session** of each agent now looks only for its
+**find variables**, the variables that the model fills. The variables that
+code builds with no model call leave the find:
+
+1. In SUR, the six survey constants (harmonization, countrycode, year,
+   survname, vermast and veralt) when their folder names fit, and hhid and
+   pid when the confirmed key of harmonization-prep is clear.
+2. In DEM, hsize, which code counts from the approved hhid.
+3. In IND and OCC, isic_version and isco_version, which code sets from the
+   approved industry or occupation codes.
+
+No code reads the find entry of these variables, so nothing else changes
+for them. A constant whose folder name does not fit, and hhid and pid with
+an unclear key, stay in the find, because the model fills them. The brief,
+the output schema and the check of the find name only the find variables,
+and the saved find lists them in `variables`. The find prompt now says that
+code builds the other variables of the section.
+
+Why: you said "Ok make sure that the find also does not happen for the 8 of
+the 14 SUR variables... that indeed doesnt make sense!" Before, the find
+always covered every variable of the agent. Your SUR find used 104,343
+input tokens over 4 requests and read 5 questionnaire files, and its brief
+and its answer held the eight variables that code builds anyway. A free
+replay of the routes build also showed that the DEM find failed on this
+branch, because its answer had no entry for hsize. That replay now runs:
+the DEM find, the DEM fill and the EDU find are accepted. In the EDU fill,
+the replay's educat7 routes are refused, because its EDU find gives educat7
+no classification. The same happens before this change.
+
+What you will see: on an invented survey (not your data; the six
+constants fit and the key is clear), the text of the first
+SUR find request went from 9,111 to 5,160 tokens (the brief from 1,373 to
+695, the find tool from 6,328 to 3,030). The first DEM find request went
+from 4,543 to 4,184 tokens. The tokenizer is o200k_base. The attached
+questionnaires and the column index do not change. The find sends this
+text again with each of its requests. A saved find of before still loads
+with no request, and its extra entries are not used, so no agent runs its
+find again because of this change. When a variable goes to the model and
+the saved find does not cover it (prep or the folder names changed after
+the find was saved, with the same payload), no new find runs: the fill or
+the conversation gets an entry for it with no question, and one dim line
+says, for example, "The SUR find does not cover hhid, so the agent gets no
+question of the find for it." This is rare. When prep's key becomes
+unclear, a key with a period part changes the SUR payload, so the rebuild
+runs a new find that covers hhid and pid. With no period part, hhid and pid
+keep the results that code built before. An agent with no find variable
+makes no find request.
+
+---
+
 ## 2026-10-04: the recode note of the nlfreason contract keeps your rule (hash: pending)
 
 What changed: the contract of nlfreason has one note for each strategy.

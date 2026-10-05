@@ -154,9 +154,15 @@ class SectionFindTests(unittest.TestCase):
         # "make a decision efficiently how it will send or pick up the
         # information it needs". The attached labor form has 2 pages, and
         # this find read no page.
+        # CHANGED (2026-10-04, find variables): a new find record also lists
+        # the variables that it covers (``variables``), so saved_find checks
+        # it with the schema of these variables. The find of the call covers
+        # both GEO variables, because no variable of GEO is built by code.
+        # The test adds the key and checks its value; no key leaves.
         self.assertEqual({"schema_version", "section", "agent",
-                          "payload_revision", "created_at_utc", "find",
-                          "reads"}, set(record))
+                          "payload_revision", "created_at_utc", "variables",
+                          "find", "reads"}, set(record))
+        self.assertEqual(list(geo.GEO), record["variables"])
         self.assertEqual({"attached_pages": 2, "pages_read": 0,
                           "pages_read_as_image": 0, "empty_searches": 0},
                          record["reads"])
