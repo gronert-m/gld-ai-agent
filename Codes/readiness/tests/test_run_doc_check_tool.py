@@ -180,15 +180,16 @@ class TestTheFreePath(RunDocCheckBase):
         command = FakePopen.calls[0]
         self.assertEqual("0", self.flag_value(command, "--max-model-calls"))
         self.assertIn("--no-ask", command)
-        # SurveyTools stores resolved paths, so the command carries the
-        # resolved form of each folder.
+        # SurveyTools resolves the Doc folder. It keeps the caller's
+        # spelling of the report folders, because a resolve would drop
+        # prep's temporary Windows drive. The command carries each form.
         self.assertEqual(str(self.doc.resolve()),
                          self.flag_value(command, "--doc-dir"))
-        self.assertEqual(str(self.docs.resolve()),
+        self.assertEqual(str(self.docs.absolute()),
                          self.flag_value(command, "--out"))
-        self.assertEqual(str(self.meta.resolve()),
+        self.assertEqual(str(self.meta.absolute()),
                          self.flag_value(command, "--metadata-dir"))
-        self.assertEqual(str(self.live_config.resolve()),
+        self.assertEqual(str(self.live_config.absolute()),
                          self.flag_value(command, "--model-config"))
         self.assertTrue(self.flag_value(command, "--run-id"))
         self.assertIn("free", out)
