@@ -151,7 +151,7 @@ class WholeRunD2aTests(unittest.TestCase):
         self.assertIn("JOB", self.script.sections("section_fill_task"))
         self.assertNotIn("waiting for build", text)
         self.assertLess(asked.index("lstatus"), asked.index("nlfreason"))
-        # Classify first (added when D2a moved onto 764ee47): the find marks
+        # Classify first (added when D2a moved onto acc6d2e): the find marks
         # the three "several questions", so the routes are accepted, and the
         # card names the questions in WHAT.
         for variable in LABOR:
@@ -167,7 +167,7 @@ class WholeRunD2aTests(unittest.TestCase):
                          [reply["status"] for reply in self.job_fill_replies()])
 
     def test_one_question_refuses_the_routes_of_the_three(self):
-        # Added when D2a moved onto 764ee47. The find marks the three "one
+        # Added when D2a moved onto acc6d2e. The find marks the three "one
         # question", and the fill sends routes: each is refused with one
         # line, and its card has no proposal to approve.
         self.script = d2a.D2aScript(kinds={name: d2a.ONE for name in LABOR})
@@ -191,7 +191,7 @@ class WholeRunD2aTests(unittest.TestCase):
         self.assertNotIn("accepted", [reply["status"] for reply in replies])
 
     def test_a_one_question_variable_gets_a_recode(self):
-        # Added when D2a moved onto 764ee47. underemployment is "one
+        # Added when D2a moved onto acc6d2e. underemployment is "one
         # question" (U1 alone) and the fill sends a recode: it is accepted.
         # potential_lf and nlfreason stay "several questions" with routes.
         self.script = d2a.D2aScript(
@@ -234,7 +234,7 @@ class WholeRunD2aTests(unittest.TestCase):
         return code, text
 
     def test_with_no_questionnaire_a_printed_chain_is_refused(self):
-        # Added when D2a moved onto 764ee47. The other direction: the routes
+        # Added when D2a moved onto acc6d2e. The other direction: the routes
         # of potential_lf and nlfreason have steps and a printed chain, but
         # no document prints a skip rule, so the fill refuses them.
         # underemployment reads U1 alone, so its routes have no step and pass.
@@ -251,7 +251,7 @@ class WholeRunD2aTests(unittest.TestCase):
         self.assertIn("underemployment approved", text)
 
     def test_with_no_questionnaire_the_chain_comes_from_the_data(self):
-        # Added when D2a moved onto 764ee47. The decision order finds no
+        # Added when D2a moved onto acc6d2e. The decision order finds no
         # questionnaire and no skip rule, so every step of a route comes from
         # the data. potential_lf reads P2 after P1 (asked if P1 is 1 or 2);
         # nlfreason reads R2 after R1 (no_skip). underemployment reads U1

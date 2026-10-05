@@ -132,6 +132,10 @@ class ContractOutputAuditTests(unittest.TestCase):
         # if those people who are available to work are not looking for
         # work, then we go and see what their reason was". The stamp commit
         # at landing pins the two pages again after the rebase.
+        # CHANGED (2026-10-05, the stamp of this push): comment only; the
+        # set still holds fourteen names. The stamp pins the two pages to
+        # 4344be4 and VAR-ed_mod_age.md to acc6d2e, on harmonization-2,
+        # because the rebase gave the page commits new hashes.
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
                      'weight', 'weight_q', 'unitwage', 'age', 'relationharm',

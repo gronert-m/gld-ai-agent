@@ -211,7 +211,7 @@ def nlfreason_routes(*, scope=None, search_first=False, roles=True, status=False
 
 # ---------------------------------------------------------------------------
 # A chain from the data (routes build, addition D), for a survey with no
-# questionnaire. Added when D2a moved onto the routes commit 764ee47.
+# questionnaire. Added when D2a moved onto the routes commit acc6d2e.
 # ---------------------------------------------------------------------------
 
 def with_data_chain(proposal, steps):

@@ -104,10 +104,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "fe94d373990b84f057a99cc9f7f33f65f3b36a93",
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-underemployment.md",
       "sha256": "b82a165d5e4be9ecb2d542320a3371fa9d67fe7f3c82576b73d2543b03be01b8",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/fe94d373990b84f057a99cc9f7f33f65f3b36a93/Environment%20Prepping/GLD%20Schema/LAB/VAR-underemployment.md"
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8/Environment%20Prepping/GLD%20Schema/LAB/VAR-underemployment.md"
     },
     "canonical_label": "Underemployment (7-day ref period)",
     "module": "MOD-LAB",

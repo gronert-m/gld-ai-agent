@@ -394,11 +394,11 @@ pattern sends that variable to the SUR fill batch instead.
   included. One row is one line (source, year, published, ours, gap), then
   the pairing and the filters, a flag for a year that is not the survey
   year, and the flag of a gap of more than 10 points.
-- Built on the branch routes (hash: pending): the route card of every
+- Built on the branch routes (hash acc6d2e): the route card of every
   category variable (rule 3), the classification lines and the chain from
   the data (rule 3), and the data minimum of minlaborage and ed_mod_age
   (rule 3).
-- Built on the branch lsfix (lstatus fix A, hash pending): the lstatus card
+- Built on the branch lsfix (lstatus fix A, hash 9627133): the lstatus card
   follows the rules of every card. WHAT comes from the contract, and the
   decision lines say "lstatus approved" and "lstatus skipped for now". The
   UNIVERSE block is gone (section 1). NUMBERS flags a low eligible
@@ -407,18 +407,18 @@ pattern sends that variable to the SUR fill batch instead.
   with the provided variables counts only the people inside the universe,
   and a comparison with no code alignment gives a flag. NOTES names the
   message of a conversation that revised the proposal.
-- Built on harmonization-2 (build code compare, hash pending): the COMPARE
+- Built on harmonization-2 (build code compare, hash e8d3f13): the COMPARE
   block of the cards of lstatus, educat7, industrycat10, occup, empstat,
   urban and male starts with the stored series, computed by code with no
   model request (stored_compare.py): one table for each source and year
   (the measure, ours, the published value, the gap), the source line, a
   flag for a year that is not the survey year, and one line for each series
   with no value. Owner, 2026-10-04: "its just code you can run".
-- Built in build D2b (branch d2b, hash pending): the version pair of
+- Built in build D2b (branch d2b, hash 64d7397): the version pair of
   rule 3 (isic_version on the card of industrycat_isic, isco_version on the
   card of occup_isco, one decision for both), and the crosswalk counts of
   rule 3.
-- Built on the branch d2a (hash: pending): the rule line and the template
+- Built on the branch d2a (hash 5240c3b; route table b156cdb; rule check 8ab8b95): the rule line and the template
   lines of potential_lf, underemployment and nlfreason (rule 3), the hsize
   card with the households by size (rules 3 and 4), the route table
   after the template lines on every route card (rule 3), and the flags of

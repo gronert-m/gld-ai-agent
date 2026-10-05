@@ -350,9 +350,9 @@ CARD-RULES.md sections 3 and 4:
 | Q. The retry question | Landed (e0a0665) | the start check asks, after the benchmark questions and before the first paid step, whether to run a failed find again: each agent whose current find_failed cards have no decision and whose find has no saved result for the current payload, with the reason of its card, one billable line and "Type yes to run these finds again (Enter skips):"; a yes runs the find one time and the fill gives the cards; Enter runs nothing and keeps the cards; --section limits the list to its agent; --plan-only shows the list and asks nothing (owner, 2026-10-03: "yes" to "should a run ask 'The DEM find failed. Run it again? (billable)' at the start, so a failed find can be retried without --fresh?") |
 | D1 list. The head rule before and after, and the household list | Landed (c13e968) | the NUMBERS table of the relationharm card has the counts before and after the head rule; household-heads.csv in the attempt folder has one row (hhid, pid, before, after, reason) for each person that the rule changed or flagged; result.json keeps the counts and the SHA-256 of the file, never a row; the card names the file and its row count, never an id; household_guard.py refuses the file by its name and by its header line in each tool that the model can call (owner, 2026-10-03: "the household id should he stored somewhere but not in the output bec its too long but if i pull it up i should be able to see the hhid.") |
 | W2. The ILOSTAT population | Landed (1fb3956) | when WDI gives no population within 5 years of the survey year, the fetch takes it from ILOSTAT (UN estimates): POP_2WAP_SEX_AGE_NB_A for the population aged 15 and over, and that value plus CLD_2POP_SEX_AGE_NB_A (age 0 to 14) for the total population; WDI stays first and a WDI value is never replaced; benchmarks.json names the source and the year of each population; the weight card names the source; one dim line under the fetch line (owner, 2026-10-03: "Yes. take it from ILOSTAT") |
-| D2b. The version pairs on one card, and the crosswalk step | Landed (hash pending) | isic_version on the card of industrycat_isic and isco_version on the card of occup_isco, with one decision for both; a version that code cannot set keeps its own unresolved card; the do-file keeps both blocks; the operation crosswalk with three bundled tables (NACE Rev. 2 and ISIC Rev. 3.1 to ISIC Rev. 4 from UNSD, ISCO-88 to ISCO-08 from the GLD copy of the ILO table), the split rule "unresolved", a recode list in Stata, the crosswalk counts on the card, and the version of the table; a national classification gives an unresolved card with its reason; the policies of industrycat_isic and occup_isco list the operation, so IND and OCC rebuild once (paid) (owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important") |
-| D2a. nlfreason, potential_lf, underemployment and hsize | Landed (hash: pending) | items 1 and 2 of section D: the three labor variables in JOB with routes (when the find marks them "several questions", as the routes build says) and the owner's rules as User decision statements (potential_lf: searched but not available, or available but did not search; underemployment: the wish alone; nlfreason: the availability reason first), the check blank_part, the rule line on each card; hsize counted by code from the approved hhid (household_count, every person record counts) with the households by size on its card; the waiting list is empty; DEM and JOB rebuild once (owner, 2026-10-04: "1 2 6 7... I think pretty much they are all important") |
-| X2. The find variables | Landed (hash: pending) | the find of each agent covers only the variables that go to the model: the six folder constants that fit, hhid and pid with a clear prep key, hsize and isic_version and isco_version leave it, because code builds them and no code reads their find entry; the brief, the output schema and the check name only the find variables, and the saved find lists them; a saved find of before still loads with no request; a variable that goes to the model and that the saved find does not cover gets an entry with no question, and no new find runs; an agent with no find variable makes no find request; the find check drops an entry for a variable of the agent that is not in the brief, with one dim line, and accepts the rest (owner, 2026-10-04: "Ok make sure that the find also does not happen for the 8 of the 14 SUR variables... that indeed doesnt make sense!") |
+| D2b. The version pairs on one card, and the crosswalk step | Landed (64d7397) | isic_version on the card of industrycat_isic and isco_version on the card of occup_isco, with one decision for both; a version that code cannot set keeps its own unresolved card; the do-file keeps both blocks; the operation crosswalk with three bundled tables (NACE Rev. 2 and ISIC Rev. 3.1 to ISIC Rev. 4 from UNSD, ISCO-88 to ISCO-08 from the GLD copy of the ILO table), the split rule "unresolved", a recode list in Stata, the crosswalk counts on the card, and the version of the table; a national classification gives an unresolved card with its reason; the policies of industrycat_isic and occup_isco list the operation, so IND and OCC rebuild once (paid) (owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important") |
+| D2a. nlfreason, potential_lf, underemployment and hsize | Landed (5240c3b; route table b156cdb; rule check 8ab8b95; VAR pages 4344be4 and b5def2c; check fixes 8d45ab0 and b68654f) | items 1 and 2 of section D: the three labor variables in JOB with routes (when the find marks them "several questions", as the routes build says) and the owner's rules as User decision statements (potential_lf: searched but not available, or available but did not search; underemployment: the wish alone; nlfreason: the availability reason first), the check blank_part, the rule line on each card; hsize counted by code from the approved hhid (household_count, every person record counts) with the households by size on its card; the waiting list is empty; DEM and JOB rebuild once (owner, 2026-10-04: "1 2 6 7... I think pretty much they are all important") |
+| X2. The find variables | Landed (5537c27; check fixes 12ff307, 26f0de3 and 80cf181) | the find of each agent covers only the variables that go to the model: the six folder constants that fit, hhid and pid with a clear prep key, hsize and isic_version and isco_version leave it, because code builds them and no code reads their find entry; the brief, the output schema and the check name only the find variables, and the saved find lists them; a saved find of before still loads with no request; a variable that goes to the model and that the saved find does not cover gets an entry with no question, and no new find runs; an agent with no find variable makes no find request; the find check drops an entry for a variable of the agent that is not in the brief, with one dim line, and accepts the rest (owner, 2026-10-04: "Ok make sure that the find also does not happen for the 8 of the 14 SUR variables... that indeed doesnt make sense!") |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search; landed in D2a); calculations (hsize per household; landed in D2a); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card (the version pairs and the crosswalk step landed in D2b) |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
@@ -567,7 +567,7 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
 
 1. Routes for nlfreason (the reason for no availability first, then the
    reason for no job search), potential_lf and underemployment. Landed in
-   build D2a (hash: pending). Owner, 2026-10-04: "1 2 6 7. Potential_lf
+   build D2a (5240c3b). Owner, 2026-10-04: "1 2 6 7. Potential_lf
    shoud just be seeking but not available or those not seeking but
    available. Underemployment should basically be a question among the
    employed, who still want to work more work. Nlfreason i think we talked
@@ -581,14 +581,15 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
    takes the reason for no availability first, then the reason for no job
    search for a person who could start work and did not look for work. The
    check blank_part fails a potential_lf or underemployment code that needs
-   a blank answer. The rule check (labor_rule, hash: pending) reads the
+   a blank answer. The rule check (labor_rule, 8ab8b95) reads the
    question roles of the routes of potential_lf and nlfreason and flags,
    with counts and never a fail, the people whose code differs from the
    owner's rule or comes from the wrong question. The VAR pages of
    underemployment and nlfreason state the owner's rules too, and
-   schema-sources.json pins the two contracts to them (hash: pending). The
-   stamp commit at landing pins the two pages again after the rebase.
-2. hsize: a count per household. Landed in build D2a (hash: pending). Code
+   schema-sources.json pins the two contracts to them (b5def2c). The
+   stamp commit of this push pins the two pages to 4344be4, the commit of
+   the pages on this branch.
+2. hsize: a count per household. Landed in build D2a (5240c3b). Code
    counts the person records of each approved hhid (the operation
    household_count), with no model call. Every person record counts:
    VAR-hsize.md counts person records, and relationharm 6 holds unrelated
@@ -598,9 +599,9 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
 4. The household-head rule for a household with two values.
 5. empstat from several questions (in the simulation, 27.1% of the employed
    were blank).
-6. The version pairs on one card. Landed in D2b (hash pending).
-7. The crosswalk step (four-digit NACE to ISIC). Landed in D2b (hash
-   pending), with the tables NACE Rev. 2 and ISIC Rev. 3.1 to ISIC Rev. 4
+6. The version pairs on one card. Landed in D2b (64d7397).
+7. The crosswalk step (four-digit NACE to ISIC). Landed in D2b
+   (64d7397), with the tables NACE Rev. 2 and ISIC Rev. 3.1 to ISIC Rev. 4
    and ISCO-88 to ISCO-08. A national classification has no bundled table
    yet.
 8. The weighted column: weighted shares with the GLD weight.

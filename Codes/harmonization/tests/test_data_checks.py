@@ -350,7 +350,7 @@ class TheInputsTests(_Case):
         # CHANGED (2026-10-05, join): the label was "below 15". This test
         # came from the first make_variable build, where the first label
         # showed the minimum only for a band of 10 people or more. The
-        # make_variable build that the join keeps (d406188) starts the
+        # make_variable build that the join keeps (ec528fe) starts the
         # first label at the observed minimum when it is 0 or more, whatever
         # the size of the band (owner: "yes remove that binding").
         self.assertEqual(

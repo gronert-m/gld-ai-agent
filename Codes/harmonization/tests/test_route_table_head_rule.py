@@ -5,7 +5,7 @@ D2a move found that the route table of a relationharm route card counted
 the codes before the head rule, while NUMBERS counts them after it. On the
 verifier's invented rows (two heads in household A, two spouses and no head
 in household B), NUMBERS showed "2 spouse 1" and "5 other relatives 1", but
-the route table showed "spouse 2" and no row for code 5. Commit b20b5c5
+the route table showed "spouse 2" and no row for code 5. Commit b156cdb
 says that "The route rows of each code now add up to the NUMBERS row of
 that code" on every route card. Now each route counts its people after the
 head rule. The new heads and the heads that got 5 each get a row, and a new

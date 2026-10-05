@@ -17,7 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-05: the find check drops an entry of a variable that left the brief (hash: pending)
+## 2026-10-05: the contracts of ed_mod_age, underemployment and nlfreason read their pages on this branch (hash: pending)
+
+What changed: `schema-sources.json` pins `EDU/VAR-ed_mod_age.md` to
+acc6d2e and `LAB/VAR-underemployment.md` and `LAB/VAR-nlfreason.md` to
+4344be4, on the branch harmonization-2. These are the commits that change
+the three pages on this branch. The catalog was built again. The guidance
+of the ed_mod_age contract no longer says to use the educational
+attainment question when the survey has no attendance question. The
+underemployment and nlfreason contracts name the new commit, and their
+text does not change. The other entries of this push carry their hashes.
+
+Why: the rebase of the stack gave the commit of the two labor pages a new
+hash, so the old pin named a commit outside the history. The routes change
+also asked this stamp to pin the ed_mod_age page.
+
+What you will see: the rules do not change, because the User decision
+statements already said the same. The contracts of EDU and JOB change, so
+the next run on a survey with saved EDU or JOB work asks the rebuild
+question for EDU and JOB. A yes runs the find and the fill of each again
+(billable). The audit gives 51 of 51 for each probe.
+
+---
+
+## 2026-10-05: the find check drops an entry of a variable that left the brief (hash: 80cf181)
 
 What changed: the **find session** of an agent covers only its **find
 variables**. When its answer also gives an entry for another variable of
@@ -42,7 +65,7 @@ wave entry.
 
 ---
 
-## 2026-10-05: hhid keeps its code columns on the later cards too (hash: pending)
+## 2026-10-05: hhid keeps its code columns on the later cards too (hash: 26f0de3)
 
 What changed: when a variable that code builds goes to the model, and the
 saved find does not cover it, its fill or **card conversation** can get an
@@ -66,7 +89,7 @@ so its card still gives no column.
 
 ---
 
-## 2026-10-04: a code-built hhid that goes to the model keeps its columns (hash: pending)
+## 2026-10-04: a code-built hhid that goes to the model keeps its columns (hash: 12ff307)
 
 What changed: when a variable goes to the model and the saved find does
 not cover it, the fill or the conversation gets the source columns of the
@@ -92,7 +115,7 @@ the card of an unclear key, still gives no column.
 
 ---
 
-## 2026-10-04: the find looks only for the variables that go to the model (hash: pending)
+## 2026-10-04: the find looks only for the variables that go to the model (hash: 5537c27)
 
 What changed: the **find session** of each agent now looks only for its
 **find variables**, the variables that the model fills. The variables that
@@ -144,7 +167,7 @@ makes no find request.
 
 ---
 
-## 2026-10-04: the recode note of the nlfreason contract keeps your rule (hash: pending)
+## 2026-10-04: the recode note of the nlfreason contract keeps your rule (hash: b68654f)
 
 What changed: the contract of nlfreason has one note for each strategy.
 The note of the recode (`recode_or_standardize`) said: "Map a documented
@@ -189,7 +212,7 @@ changes below, one rebuild of JOB covers all of them.
 
 ---
 
-## 2026-10-04: the relationharm route table counts after the head rule, and the nlfreason rule line states your rule (hash: pending)
+## 2026-10-04: the relationharm route table counts after the head rule, and the nlfreason rule line states your rule (hash: 8d45ab0)
 
 What changed: two parts of the cards now agree with the rest of the card.
 
@@ -240,11 +263,11 @@ changes, so no agent rebuilds and nothing is billable.
 
 ---
 
-## 2026-10-04: the VAR pages of underemployment and nlfreason state your rules (hash: pending)
+## 2026-10-04: the VAR pages of underemployment and nlfreason state your rules (hash: b5def2c; pages: 4344be4)
 
 What changed: the contracts of underemployment and nlfreason no longer
 contradict your rules. The contract text comes from the VAR page, so the
-two pages changed (commit fe94d37), and `schema-sources.json` pins the
+two pages changed (commit 4344be4), and `schema-sources.json` pins the
 contracts to them. This is the method of the earlier rulings for
 relationharm, age and ed_mod_age.
 
@@ -285,7 +308,7 @@ again (billable). When this change lands with the D2a changes below, one
 rebuild of JOB covers all of them.
 
 **At landing:** the stack rebases onto harmonization-2, so the commit
-fe94d37 of the two pages gets a new hash. The stamp commit must then pin
+of the two pages gets a new hash, 4344be4. The stamp commit must then pin
 `LAB/VAR-underemployment.md` and `LAB/VAR-nlfreason.md` again to the new
 hash in `schema-sources.json` and build the catalog again. The same holds
 for `EDU/VAR-ed_mod_age.md`. Until then, the test
@@ -294,7 +317,7 @@ Run a survey after that stamp, not before it.
 
 ---
 
-## 2026-10-04: code checks the rules of potential_lf and nlfreason (hash: pending)
+## 2026-10-04: code checks the rules of potential_lf and nlfreason (hash: 8ab8b95)
 
 What changed: the route cards of potential_lf and nlfreason get the
 **rule check**. Code computes your rule again from the answers and flags
@@ -368,7 +391,7 @@ Stata block or contract changes.
 
 ---
 
-## 2026-10-04: the route table counts after the template lines (hash: pending)
+## 2026-10-04: the route table counts after the template lines (hash: b156cdb)
 
 What changed: each route row of the route table now counts its people
 after the **fixed template lines**. This holds on every route card, the
@@ -405,7 +428,7 @@ billable.
 
 ---
 
-## 2026-10-04: nlfreason, potential_lf, underemployment and hsize get cards (hash: pending)
+## 2026-10-04: nlfreason, potential_lf, underemployment and hsize get cards (hash: 5240c3b)
 
 What changed: the four variables of the waiting list now run. hsize is in
 the Demography agent (DEM), and code counts it. nlfreason, potential_lf and
@@ -496,12 +519,12 @@ the VAR pages of the four; the User decision statements override the older
 guidance (the policy precedence of each contract). A later change ("the VAR
 pages of underemployment and nlfreason state your rules", above) changes
 two of the pages. This change sits on the routes change
-below (commit 764ee47). When both changes land before the next run, one
+below (commit acc6d2e). When both changes land before the next run, one
 rebuild of DEM and JOB covers both.
 
 ---
 
-## 2026-10-04: the version on the card of its detailed code, and the crosswalk step (build D2b; hash: pending)
+## 2026-10-04: the version on the card of its detailed code, and the crosswalk step (build D2b; hash: 64d7397)
 
 What changed: two items of build D, the version pairs on one card (item 6)
 and the crosswalk step (item 7).
@@ -583,7 +606,7 @@ fill again (billable).
 
 ---
 
-## 2026-10-04: code compares each card with the stored series, and [s] asks before it uses tokens (hash: pending)
+## 2026-10-04: code compares each card with the stored series, and [s] asks before it uses tokens (hash: e8d3f13)
 
 What changed: the cards of seven variables show a comparison with
 published figures that code computes, with no model request. A comparison
@@ -680,7 +703,7 @@ tokens, and any other comparison request tells you the cost first.
 
 ---
 
-## 2026-10-04: the lstatus card talks with its agent, and its read obeys the rules (hash: pending)
+## 2026-10-04: the lstatus card talks with its agent, and its read obeys the rules (hash: 9627133)
 
 What changed: the lstatus card works like every other card now. The review
 of lstatus found that its card still ran the pilot loop of 2026-09-29.
@@ -736,7 +759,7 @@ since 2026-09-29.
 
 ---
 
-## 2026-10-04: routes for every category variable, and the minimum ages (hash: pending)
+## 2026-10-04: routes for every category variable, and the minimum ages (hash: acc6d2e)
 
 What changed: any **category variable** can now be built from two or more
 questions with routes, as lstatus is. The find first gives each variable a
@@ -870,7 +893,7 @@ so run a survey after that stamp, not before it.
 
 ---
 
-## 2026-10-04: the agent can count rows and check the households (hash: pending)
+## 2026-10-04: the agent can count rows and check the households (hash: 394788f)
 
 What changed: the fill, the `lstatus` session and the [s] conversation get
 two new tools, `count_where` (the **count tool**) and `household_check`
@@ -930,7 +953,7 @@ for these questions.
 
 ---
 
-## 2026-10-04: the agent can make age groups and other temporary variables (hash: pending)
+## 2026-10-04: the agent can make age groups and other temporary variables (hash: ec528fe)
 
 What changed: the fill, the `lstatus` session and the [s] conversation get
 a new tool, `make_variable`. It makes a **temporary variable** from one
@@ -998,7 +1021,7 @@ the minimum and the maximum.
 
 ---
 
-## 2026-10-04: the agent can summarize a column with many values for each group (hash: pending)
+## 2026-10-04: the agent can summarize a column with many values for each group (hash: c445111)
 
 What changed: the fill, the `lstatus` session and the [s] conversation get
 a new tool, `summarize_by` (the **summary tool**). It summarizes one column

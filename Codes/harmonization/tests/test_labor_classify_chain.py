@@ -1,6 +1,6 @@
 """Classify first and the chain from the data for the three labor variables.
 
-Added (2026-10-04) when build D2a moved onto the routes commit 764ee47.
+Added (2026-10-04) when build D2a moved onto the routes commit acc6d2e.
 nlfreason, potential_lf and underemployment are route variables, so the two
 rules of the routes build apply to them as to every route variable.
 

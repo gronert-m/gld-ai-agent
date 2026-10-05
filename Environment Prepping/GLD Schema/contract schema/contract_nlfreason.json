@@ -107,10 +107,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "fe94d373990b84f057a99cc9f7f33f65f3b36a93",
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-nlfreason.md",
       "sha256": "acd933ddd2953783e6890bf32c66ce61bef29165a9281b7fdb4a807cf0402de9",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/fe94d373990b84f057a99cc9f7f33f65f3b36a93/Environment%20Prepping/GLD%20Schema/LAB/VAR-nlfreason.md"
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8/Environment%20Prepping/GLD%20Schema/LAB/VAR-nlfreason.md"
     },
     "canonical_label": "Reason not in the labor force (7-day ref period)",
     "module": "MOD-LAB",

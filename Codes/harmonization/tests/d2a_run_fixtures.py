@@ -128,7 +128,7 @@ def find_questions(proposal: dict, document: str) -> list[dict]:
 BUILDS = {"potential_lf": lf.potential_lf_routes,
           "underemployment": lf.underemployment_routes,
           "nlfreason": lf.nlfreason_routes}
-# CHANGED (2026-10-04, D2a on the routes commit 764ee47): the JOB find
+# CHANGED (2026-10-04, D2a on the routes commit acc6d2e): the JOB find
 # classifies the three labor variables first (routes build, addition C).
 # Owner, 2026-10-04: "it should first classify if this is a multi-varianle
 # of multi-qeuestion resopnse". The fill may send routes only for a variable
