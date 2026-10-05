@@ -1961,7 +1961,9 @@ builds the variable, the entry holds the source columns of the code
 proposal that code makes now from the folder names or prep's key. This
 happens, for example, after a changed result, a failed or stopped fill, or
 an interrupted fill of hhid. An agent with no find
-variable makes no find request. Owner, 2026-10-04: "Ok make sure that the
+variable makes no find request. When the answer of a find also gives an
+entry for another variable of the agent, the check drops that entry with
+one dim line and accepts the rest (from 2026-10-05). Owner, 2026-10-04: "Ok make sure that the
 find also does not happen for the 8 of the 14 SUR variables... that indeed
 doesnt make sense!"
 

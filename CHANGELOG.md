@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: the find check drops an entry of a variable that left the brief (hash: pending)
+
+What changed: the **find session** of an agent covers only its **find
+variables**. When its answer also gives an entry for another variable of
+the agent, for example hhid, the check now drops that entry and accepts the
+rest of the find. One dim line names the variable. The entries of the
+variables of the brief keep every check that they had. An entry for a name
+that is not a variable of the agent is still refused, because a line must
+not print a name that only the model gave.
+
+Why: the third check of the find variables change found this cost. If a
+real model adds an entry for a variable that left the brief (for example
+hhid, because an hhid column exists), the check refused the whole answer.
+The repair then cost one more request of the find, with the attached
+questionnaires again.
+
+What you will see: on an invented survey (not your data), a SUR find that
+also gives an hhid entry is accepted in its first request, and the screen
+shows "The SUR find gave an entry for hhid, which the find does not cover,
+so the check drops it." The saved find holds no hhid entry. A wrong column
+for wave in the same answer still asks for a repair that names only the
+wave entry.
+
+---
+
 ## 2026-10-05: hhid keeps its code columns on the later cards too (hash: pending)
 
 What changed: when a variable that code builds goes to the model, and the

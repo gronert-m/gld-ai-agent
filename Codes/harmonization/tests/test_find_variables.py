@@ -30,6 +30,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import approved_columns  # noqa: E402
 import code_built  # noqa: E402
+import geo_fixtures as geo  # noqa: E402
 import proposal_executor  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
 import run_fixtures as rf  # noqa: E402
@@ -470,6 +471,9 @@ class TheDemFindTests(FindCase):
     def test_the_dem_find_check_refuses_an_hsize_entry(self):
         # The other direction: a find that adds an hsize entry does not pass
         # the check of the five find variables, and a find of the five does.
+        # CHANGED (2026-10-05, find check): comment only. The find session
+        # drops such an entry before this check (TheDroppedEntryTests), but
+        # validate_find and a saved find still refuse it.
         self.run_agent("DEM")
         payload = self.payload("DEM")
         shared, tasks, _categorical, _assigned = qx._verified_find_inputs(
@@ -594,6 +598,164 @@ class NoFindVariableTests(FindCase):
         self.assertFalse(self.find_record_path("SUR").exists())
         self.assertEqual(list(schema_catalog.CODE_BUILT),
                          list(self.payload("SUR").task_paths))
+
+
+class TheDroppedEntryTests(FindCase):
+    """The find check drops the entry of a variable that left the brief
+    (2026-10-05, find check).
+
+    The item of the third find check: "If a real model adds an entry for a
+    variable that left the brief (for example hhid, because a hhid column
+    exists), the find check refuses the entry. The repair then costs one
+    more request." The check now drops that entry with one dim line, and
+    the entries of the brief variables keep every check. The key hhid, pid,
+    the wrong column and the invented name are invented."""
+
+    WRONG = {"columns": ["invented_missing_column"], "question_ids": []}
+    HHID = {"columns": ["hhid"], "question_ids": []}
+
+    def sur_script(self, change):
+        """A RunScript whose SUR find submission gets ``change`` (the
+        submission, changed in place) and keeps each sent submission."""
+        script = rf.RunScript()
+        real = script.find
+        sent: list = []
+
+        def find(opening):
+            calls = real(opening)
+            if opening["section"] == "SUR":
+                for _name, arguments in calls:
+                    change(arguments)
+                    sent.append(json.loads(json.dumps(arguments)))
+            return calls
+
+        script.find = find
+        return script, sent
+
+    def test_an_extra_hhid_entry_makes_no_repair(self):
+        self.clear_keys()
+        script, sent = self.sur_script(
+            lambda found: found["shortlist"].update(hhid=dict(self.HHID)))
+        code, lines, script, tools = self.run_agent("SUR", script=script)
+        self.assertEqual(0, code, "\n".join(lines))
+        # The model sent the hhid entry, and the check accepted the find in
+        # its first request, with no repair.
+        self.assertEqual(1, len(sent))
+        self.assertIn("hhid", sent[0]["shortlist"])
+        finds = self.finds(script)
+        self.assertEqual(1, finds[0]["requests"])
+        self.assertEqual([{"status": "accepted"}], finds[0]["replies"])
+        self.assertIn("The SUR find gave an entry for hhid, which the find "
+                      "does not cover, so the check drops it.", lines)
+        # The saved find holds only the six brief entries, and code built
+        # hhid as before.
+        self.assert_covers(script, tools, "SUR", SUR_MODEL)
+        self.assertEqual("code_built", self.origins_of("hhid")[-1])
+
+    def test_a_wrong_entry_for_a_brief_variable_still_gets_its_repair(self):
+        # The other direction: the find also gives wave an unknown column.
+        # The check asks for a repair that names the wave entry only, and
+        # not the hhid entry. The scripted model sends no repair, so the
+        # find gives no valid result and saves nothing.
+        self.clear_keys()
+
+        def change(found):
+            found["shortlist"].update(hhid=dict(self.HHID),
+                                      wave=dict(self.WRONG))
+
+        script, _sent = self.sur_script(change)
+        _code, lines, script, _tools = self.run_agent("SUR", script=script)
+        finds = self.finds(script)
+        self.assertEqual(1, len(finds))
+        reply = finds[0]["replies"][0]
+        self.assertEqual("repair_required", reply["status"])
+        self.assertEqual(["/shortlist/wave/columns/0 (unknown column)"],
+                         reply["locations"])
+        self.assertFalse(self.find_record_path("SUR").exists())
+        self.assertFalse(any("so the check drops" in line for line in lines))
+        self.assertEqual("find_failed", self.origins_of("wave")[-1])
+
+    def origins_of(self, name):
+        """The origins of the attempts of ``name``, oldest first."""
+        return [json.loads((path / "task.json").read_text()).get("origin")
+                for path in sorted((self.work / "variables" / name
+                                    / "attempts").iterdir())]
+
+    def sur_payload_with_no_find(self):
+        """The SUR payload after a run whose find failed, so no find is
+        saved."""
+        self.clear_keys()
+        script = rf.RunScript()
+        script.find_fail = {"SUR"}
+        self.run_agent("SUR", script=script)
+        self.assertFalse(self.find_record_path("SUR").exists())
+        return self.payload("SUR")
+
+    @staticmethod
+    def good_find():
+        return {"questions": [], "shortlist": {
+            name: {"no_source": True, "reason": rf.NO_SOURCE}
+            for name in SUR_MODEL}}
+
+    def test_the_repair_of_a_brief_entry_passes_with_the_extra_entry(self):
+        # Both directions in one find of two requests. Request 1 gives the
+        # hhid entry and a wrong wave entry: the repair names wave only.
+        # Request 2 gives the hhid entry and a good wave entry: the check
+        # accepts it, and one dim line names hhid.
+        payload = self.sur_payload_with_no_find()
+        bad = self.good_find()
+        bad["shortlist"].update(hhid=dict(self.HHID), wave=dict(self.WRONG))
+        good = self.good_find()
+        good["shortlist"]["hhid"] = dict(self.HHID)
+        runners: list = []
+        dims: list[str] = []
+        found = qx.find_or_load(
+            self.survey, payload, section="SUR", variables=SUR_MODEL,
+            runner_factory=geo.factory(runners, [[(qx.FIND_TOOL, bad)],
+                                                 [(qx.FIND_TOOL, good)]]),
+            dim=dims.append, say=lambda text: None)
+        self.assertEqual(2, runners[0].requests)
+        first, second = runners[0].replies
+        self.assertEqual("repair_required", first[0]["status"])
+        self.assertEqual(["/shortlist/wave/columns/0 (unknown column)"],
+                         first[0]["locations"])
+        self.assertEqual([{"status": "accepted"}], second)
+        self.assertEqual(sorted(SUR_MODEL), sorted(found["shortlist"]))
+        self.assertEqual(["The SUR find gave an entry for hhid, which the "
+                          "find does not cover, so the check drops it."], dims)
+        self.assertEqual(sorted(SUR_MODEL),
+                         sorted(self.saved_record("SUR")["find"]["shortlist"]))
+
+    def test_an_entry_for_a_name_outside_the_payload_keeps_the_refusal(self):
+        # The check drops only the entries of payload variables that left
+        # the brief. An invented name that is not a payload variable keeps
+        # the refusal, and no line prints it. The repair then drops the
+        # entries of year, hhid and pid with one dim line.
+        payload = self.sur_payload_with_no_find()
+        self.assertLess(list(payload.task_paths).index("year"),
+                        list(payload.task_paths).index("hhid"))
+        bad = self.good_find()
+        bad["shortlist"]["invented_name"] = dict(self.HHID)
+        good = self.good_find()
+        for name in ("pid", "hhid", "year"):
+            good["shortlist"][name] = dict(self.HHID)
+        runners: list = []
+        dims: list[str] = []
+        found = qx.find_or_load(
+            self.survey, payload, section="SUR", variables=SUR_MODEL,
+            runner_factory=geo.factory(runners, [[(qx.FIND_TOOL, bad)],
+                                                 [(qx.FIND_TOOL, good)]]),
+            dim=dims.append, say=lambda text: None)
+        first, second = runners[0].replies
+        self.assertEqual("repair_required", first[0]["status"])
+        self.assertEqual(["/shortlist (additionalProperties)"],
+                         first[0]["locations"])
+        self.assertEqual([{"status": "accepted"}], second)
+        self.assertEqual(sorted(SUR_MODEL), sorted(found["shortlist"]))
+        self.assertEqual(["The SUR find gave entries for year, hhid and pid, "
+                          "which the find does not cover, so the check drops "
+                          "them."], dims)
+        self.assertFalse(any("invented_name" in line for line in dims))
 
 
 if __name__ == "__main__":

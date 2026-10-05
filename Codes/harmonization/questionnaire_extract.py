@@ -126,6 +126,13 @@ EXTRACT_FIND_REASON = ("Code built this find from the lstatus extract; the "
                        "variable takes one fixed value.")
 MAX_FIND_COLUMNS = 5
 MAX_REASON_CHARS = 300
+# CHANGED (2026-10-05, find check): the one dim line of the find entries
+# that the check drops, because their variables left the brief
+# (SectionFindSession._submit).
+DROPPED_ENTRY = ("The {section} find gave an entry for {names}, which the "
+                 "find does not cover, so the check drops it.")
+DROPPED_ENTRIES = ("The {section} find gave entries for {names}, which the "
+                   "find does not cover, so the check drops them.")
 # CHANGED (2026-10-03, hotfix): the live line of a long loop over the cited
 # items of a find or an extract (the check of the cited rows, and the
 # questionnaire log). It shows first after ITEM_LINE_SECONDS, and then at
@@ -1435,6 +1442,12 @@ class SectionFindSession(QuestionnaireReadSession):
         if not self.variables or any(item not in task_payloads
                                      for item in self.variables):
             raise SectionSessionError("The section find has no task for a variable")
+        # CHANGED (2026-10-05, find check): the payload variables that left
+        # the brief, and the names of their entries that the check dropped
+        # from the accepted find (_submit).
+        self.left_brief = [str(name) for name in task_payloads
+                           if str(name) not in self.variables]
+        self.dropped: list[str] = []
         self.task_payloads = {name: dict(task_payloads[name])
                               for name in self.variables}
         self.categorical_profiles = categorical_profiles
@@ -1482,6 +1495,36 @@ class SectionFindSession(QuestionnaireReadSession):
             ),
             "input_schema": dict(self.schema),
         }
+
+    def _submit(self, arguments: Mapping[str, Any]) -> str:
+        """The check of one find submission, after the entries of the
+        variables that left the brief are dropped.
+
+        Added (2026-10-05, find check). A real model can add an entry for a
+        variable of the payload that is not in the brief, for example hhid
+        because an hhid column exists. Before, the schema refused the entry
+        (additionalProperties), and the repair cost one more request. Now
+        the entry leaves the submission before the check, and the rest of
+        the find takes every check of before. The accepted find holds no
+        such entry, and ``dropped`` names them for one dim line
+        (find_or_load). An entry for a name that is not a payload variable
+        keeps the refusal, because a line must not print a name that only
+        the model gave."""
+        dropped: list[str] = []
+        shortlist = arguments.get("shortlist") \
+            if isinstance(arguments, Mapping) else None
+        if isinstance(shortlist, Mapping):
+            dropped = [name for name in self.left_brief if name in shortlist]
+        if dropped:
+            arguments = dict(arguments)
+            arguments["shortlist"] = {name: entry
+                                      for name, entry in shortlist.items()
+                                      if name not in dropped}
+        accepted = self.extract is not None
+        reply = super()._submit(arguments)
+        if not accepted and self.extract is not None:
+            self.dropped = dropped
+        return reply
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
         found = validate_find(arguments, self.schema, self.page_counts,
@@ -1598,6 +1641,17 @@ def failure_reason(error: BaseException) -> str:
     if isinstance(error, SectionSessionError):
         return str(error).rstrip(".")
     return f"the find stopped with {section_session._safe_error_type(error)}"
+
+
+def dropped_line(section: str, names: Sequence[str]) -> str:
+    """The one dim line of the find entries that the check dropped (Added
+    2026-10-05, find check), for example "The SUR find gave an entry for
+    hhid, which the find does not cover, so the check drops it." """
+    names = list(names)
+    if len(names) == 1:
+        return DROPPED_ENTRY.format(section=section, names=names[0])
+    listed = ", ".join(names[:-1]) + " and " + names[-1]
+    return DROPPED_ENTRIES.format(section=section, names=listed)
 
 
 def _say_line(say: Callable[[str], None] | None, text: str) -> None:
@@ -2088,8 +2142,14 @@ def find_or_load(
     status: Callable[..., None] | None = None,
     before_find: Callable[[], None] | None = None,
     say: Callable[[str], None] | None = None,
+    dim: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Return the find of this section and payload revision, running it once.
+
+    CHANGED (2026-10-05, find check): ``dim`` prints the one dim line of
+    the entries that the check dropped from the accepted find, because
+    their variables are not in the brief (dropped_line; stdout by
+    default).
 
     CHANGED (2026-10-02, document access): the find gets the document list
     and the log entries. The saved record holds ``reads``, and the accepted
@@ -2178,6 +2238,8 @@ def find_or_load(
     if before_find is not None:
         before_find()
     find = _kept_run(session, what=f"{section} find", say=say)
+    if session.dropped:
+        _say_line(dim, dropped_line(section, session.dropped))
     if not session.saved:
         save(find)
     _log_result(root, find, documents, session,

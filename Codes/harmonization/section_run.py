@@ -1458,6 +1458,19 @@ def run_agent(
             return {}
         return {"say": lambda text: screen.mark("flag", text, whole=True)}
 
+    def dim_option(given: Callable, default: Callable) -> dict[str, Any]:
+        """The ``dim`` of the default find (Added 2026-10-05, find check):
+        the line of the entries that the find check dropped is one dim
+        line, after the live line closes."""
+        if given is not default:
+            return {}
+
+        def dim(text: str) -> None:
+            live.close()
+            screen.dim(text)
+
+        return {"dim": dim}
+
     def ask_exports() -> None:
         """CHANGED (2026-10-02, document access): before the first find or
         read of the process, the one question about the Doc/Technical tables
@@ -1489,7 +1502,8 @@ def run_agent(
                     variables=find_variables(),
                     runner_factory=runner_factory, status=tell,
                     before_find=lambda: live.step("find", child_screen.WAITING),
-                    **say_option(find, questionnaire_extract.find_or_load))
+                    **say_option(find, questionnaire_extract.find_or_load),
+                    **dim_option(find, questionnaire_extract.find_or_load))
             else:
                 extract = route_read(status=tell, before_read=lambda: live.step(
                     "reading the questionnaire", child_screen.WAITING))
