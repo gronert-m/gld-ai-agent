@@ -241,6 +241,25 @@ def route_variables(variables: Sequence[str]) -> list[str]:
     return [name for name in variables if name in schema_catalog.ROUTE_VARIABLES]
 
 
+def executable_strategies(variables: Sequence[str]) -> list[str]:
+    """The strategy list of the runtime part of a batch: EXECUTABLE_STRATEGIES,
+    then ROUTE_STRATEGY when the batch holds a route variable
+    (route_variables). runtime.route_variables then names the variables
+    that may use the routes.
+
+    Added (2026-10-05, hotfix of the strategy list). Owner, 2026-10-05: "The
+    executable strategies for educat7 does not include
+    multi_question_construction...", then "we should dadd that fo rall
+    variables taht allow multi_question_construction". Before, the list never
+    held the routes, and the prompt said to use only the strategies of the
+    list before it named the routes. EXECUTABLE_STRATEGIES stays the four
+    strategies that run for every variable (section_run._cannot_run)."""
+    names = list(EXECUTABLE_STRATEGIES)
+    if route_variables(variables):
+        names.append(ROUTE_STRATEGY)
+    return names
+
+
 def executable_operations(variables: Sequence[str]) -> dict[str, list[str]]:
     """The operations that the model may pick, for each variable of a batch
     that has one. Added (2026-10-01, B2 new constructions)."""
@@ -4563,7 +4582,9 @@ class SectionFillSession(VariableAgentSession):
                 "variables": tasks,
             }),
             ("runtime", {
-                "executable_strategies": list(EXECUTABLE_STRATEGIES),
+                # CHANGED (2026-10-05, hotfix of the strategy list): the list
+                # holds the routes when the batch holds a route variable.
+                "executable_strategies": executable_strategies(self.variables),
                 "executable_operations": executable_operations(self.variables),
                 # CHANGED (2026-10-04, routes for every category variable):
                 # the variables of the batch that may use the routes.

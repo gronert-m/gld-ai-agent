@@ -148,16 +148,19 @@ example the scope `{"input": {"gld_variable": "lstatus"}, "operator": "eq",
 fills `dependency_revisions`. Use `gld_variable` for a GLD result, not a
 `derived_source`.
 
-Use only the strategies in `runtime.executable_strategies`, or an operation
-in `runtime.executable_operations`. The runtime cannot run another strategy
-for a section variable. When no listed strategy or operation fits the
-evidence, send an unresolved proposal with a limitation.
+Use a strategy from `runtime.executable_strategies`, or an operation from
+`runtime.executable_operations`. The strategy list holds
+`multi_question_construction` (routes) only when a variable of the task
+may use routes. When `runtime.route_variables` is present, only the
+variables in it may use routes. The runtime runs no other strategy for a
+section variable, and it cannot run the routes of another variable. When
+no listed strategy or operation fits the evidence, send an unresolved
+proposal with a limitation.
 
-A variable in `runtime.route_variables` may also use
-`multi_question_construction` (routes). Use routes only for a variable that
-the find marked "several questions" (`classification` of its shortlist
-entry in the evidence): its GLD value needs two or more questions, for
-example educat7 from "ever attended", "completed" and "level".
+Classify first. A variable in `runtime.route_variables` uses routes only
+when the find marked it "several questions" (`classification` of its
+shortlist entry in the evidence): its GLD value needs two or more questions,
+for example educat7 from "ever attended", "completed" and "level".
 A value that one question gives stays a recode. A variable marked "one
 question", or with no classification, keeps the copy, the recode or the
 fixed value. The runtime refuses routes for it. A recode of a "several

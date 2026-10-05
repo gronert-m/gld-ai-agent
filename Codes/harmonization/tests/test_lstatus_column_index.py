@@ -50,7 +50,13 @@ import test_section_session as session_tests  # noqa: E402
 # fixture has a questionnaire, so the runtime has no route_chain. Owner,
 # 2026-10-04: "if no questionnaire, then it should imply the route based on
 # the missing, or near missing responses".
-GOLDEN = HERE / "golden" / "openings-fill-find.txt"
+# CHANGED (2026-10-05, hotfix of the strategy list): the GEO batch holds
+# urban, a route variable, so "runtime/executable_strategies" of the fill
+# opening ends with "multi_question_construction". A structural diff of the
+# two files gave only this path. The find opening did not change. Owner,
+# 2026-10-05: "we should dadd that fo rall variables taht allow
+# multi_question_construction".
+GOLDEN =HERE / "golden" / "openings-fill-find.txt"
 PROMPTS = HERE.parent / "prompts"
 # The keys of a full column entry that the index never holds.
 FULL_KEYS = ("min", "max", "mean", "classification_reason")

@@ -941,6 +941,20 @@ chain needs two answers to one question) gets a flag. Owner, 2026-10-04: "ok
 so that should be possible with any GLD variable.., to build with several
 questions".
 
+**Strategy list.** The list `runtime.executable_strategies` in the opening
+of a fill or an [s] conversation. It names the strategies that the runtime
+runs for the variables of the request: the copy of a GLD column, the direct
+copy, the recode and the fixed value. From 2026-10-05 it also names the
+routes (`multi_question_construction`) when the request holds a **category
+variable** other than lstatus, and `runtime.route_variables` names those
+variables. The lstatus conversation has its own list with the routes.
+
+**Number routes.** Routes that give a number and not a code. The contracts
+of firmsize_l, firmsize_u and wage_no_compen allow them, but the runtime
+cannot run them yet, so their routes get the **unresolved card** of a
+construction that a later build runs. A later build adds them (owner,
+2026-10-05: "Two steps").
+
 **Classification (one question or several questions).** The find gives each
 shortlisted variable one of two kinds, with a one-line reason that names the
 questions. "one question": one question gives the value, so the fill uses a

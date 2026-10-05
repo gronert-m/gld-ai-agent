@@ -17,6 +17,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: the strategy list names the routes of a category variable (hash: pending)
+
+What changed: the **strategy list** of a fill now names the routes
+(`multi_question_construction`) when the batch holds a **category
+variable** other than lstatus, for example educat7. The [s] conversation of
+such a card gets the same list. A batch with no such variable gets the four
+strategies as before. The rule of the fill prompt changed with it: it names
+the routes together with the list, then it says that only the variables in
+`runtime.route_variables` may use them. The rule "classify first" does not
+change: routes only for a variable that the find marked "several
+questions". The lstatus conversation keeps its own list. The **number
+routes** of firmsize_l, firmsize_u and wage_no_compen still get their
+unresolved card. A new test fails when a new contract allows the routes and
+nobody has decided about it.
+
+Why: the owner found "The executable strategies for educat7 does not
+include multi_question_construction...". The list never named the routes,
+and the prompt said "use only the strategies" of the list before it named
+them, so a model could refuse the routes of educat7.
+
+What you will see: on an invented survey (not your data), the EDU fill and
+the [s] conversation of educat7 list the routes. The saved payloads do not
+change, because the list and the prompts are not in them. So this change
+asks no rebuild question.
+
+---
+
 ## 2026-10-05: the contracts of ed_mod_age, underemployment and nlfreason read their pages on this branch (hash: pending)
 
 What changed: `schema-sources.json` pins `EDU/VAR-ed_mod_age.md` to

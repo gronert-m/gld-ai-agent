@@ -160,8 +160,17 @@ class SectionFillTests(SectionFillCase):
                                          for task in tasks["variables"]])
         self.assertEqual("Binary - Individual in urban area",
                          tasks["variables"][2]["contract"]["canonical_label"])
-        self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
+        # CHANGED (2026-10-05, hotfix of the strategy list): the batch holds
+        # urban, a route variable, so the list is the four strategies, then
+        # multi_question_construction. Before, it was the four strategies
+        # only, and the prompt then refused the routes of urban. Owner,
+        # 2026-10-05: "we should dadd that fo rall variables taht allow
+        # multi_question_construction". The assertion is stricter: it also
+        # names the route variable.
+        self.assertEqual([*section_session.EXECUTABLE_STRATEGIES,
+                          "multi_question_construction"],
                          opening["runtime"]["executable_strategies"])
+        self.assertEqual(["urban"], opening["runtime"]["route_variables"])
         self.assertLess(len(runner.texts[0]), sum(
             len(json.dumps(proposal_transport.load_output_schema(name)))
             for name in geo.BATCH) + 60000)

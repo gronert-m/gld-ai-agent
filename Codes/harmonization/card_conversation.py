@@ -486,7 +486,12 @@ class CardConversation(section_session.SectionFillSession):
         lstatus conversation lists the strategies that the lstatus executor
         runs (LSTATUS_STRATEGIES), the routes included. The fill list has no
         route strategy, so the prompt rule "use only the strategies in
-        runtime.executable_strategies" would refuse every route."""
+        runtime.executable_strategies" would refuse every route.
+
+        CHANGED (2026-10-05, hotfix of the strategy list): the fill list
+        (section_session.executable_strategies) now holds the routes when
+        the variable is a route variable. lstatus is not a route variable,
+        so its conversation still gets LSTATUS_STRATEGIES here."""
         parts = []
         for key, value in super()._opening_parts():
             if key == "message_type":

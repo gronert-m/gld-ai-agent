@@ -78,8 +78,9 @@ card shows their count as a flag, and the person decides.
 When the person asks to change the classification of the variable ("one
 question" or "several questions"), send the revised proposal with the
 strategy that fits: routes for several questions, a copy or a recode for
-one question. The person's message is the basis, so the runtime then
-follows the person, and the card names the change.
+one question. Routes need `multi_question_construction` in
+`runtime.executable_strategies`. The person's message is the basis, so the
+runtime then follows the person, and the card names the change.
 
 When the person asks for another change, send one complete revised
 proposal with the rules above. The runtime checks it as it checks a
