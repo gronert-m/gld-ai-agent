@@ -17,7 +17,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-05: the routes of firmsize_l, firmsize_u and wage_no_compen run, and they give a number (hash: pending)
+## 2026-10-06: the entries of this push carry their hashes (hash: pending)
+
+What changed: the entries of option B, the subnatid1 rule, the check
+round 1, the minimum ages and the number routes carry the hashes of their
+commits. The entries of the strategy list hotfix and of the stamp before
+it carry their hashes too. `BUILD-PLAN.md` says Landed with the hashes,
+and `CARD-RULES.md` names the hashes in its list of built rules.
+
+Why: a commit cannot know its own hash, so the next push stamps it.
+
+What you will see: the tools do not change. No VAR page changed in this
+push, so no contract gets a new pin, and no run asks a rebuild question
+because of this stamp.
+
+---
+
+## 2026-10-05: the routes of firmsize_l, firmsize_u and wage_no_compen run, and they give a number (hash: ab23fc5)
 
 What changed: the **number routes** run now. firmsize_l, firmsize_u and
 wage_no_compen are route variables, as the category variables are. A route
@@ -94,7 +110,7 @@ route now, so its people show under "no route fits", with a flag.
 
 ---
 
-## 2026-10-05: the minimum ages come from the data when no document states them (hash: pending)
+## 2026-10-05: the minimum ages come from the data when no document states them (hash: 024e274)
 
 What changed: when the agent finds no minimum age in the documents after
 one look, code now sets the value from the data (the **value from the
@@ -170,7 +186,7 @@ minimum ages is in the common part of the prompt.
 
 ---
 
-## 2026-10-05: a saved lstatus proposal with no decision gets the rebuild question (hash: pending)
+## 2026-10-05: a saved lstatus proposal with no decision gets the rebuild question (hash: 6c0a6c2)
 
 What changed: the start check now counts every lstatus attempt of the
 **LAB payload**, and not only a decided one. This applies to a survey whose
@@ -193,7 +209,7 @@ question.
 
 ---
 
-## 2026-10-05: subnatid1 is "<code> - <name>", and code writes the text (hash: pending)
+## 2026-10-05: subnatid1 is "<code> - <name>", and code writes the text (hash: 5699d55)
 
 What changed: the subnatid1 contract has the owner's rule "code - name" as
 a User decision, in place of the old preference (the **code - name
@@ -239,7 +255,7 @@ because the statement is longer. The GEO find opening does not change.
 
 ---
 
-## 2026-10-05: labor status runs on the normal path of every agent (hash: pending)
+## 2026-10-05: labor status runs on the normal path of every agent (hash: 899e49d)
 
 What changed: `lstatus` is now a variable of the normal fill of the
 labor-status agent (LS), with `minlaborage` and `icls_v`. The separate
@@ -298,7 +314,7 @@ pays one LS fill and no second read. The old files stay where they are.
 
 ---
 
-## 2026-10-05: the strategy list names the routes of a category variable (hash: pending)
+## 2026-10-05: the strategy list names the routes of a category variable (hash: bb2b593)
 
 What changed: the **strategy list** of a fill now names the routes
 (`multi_question_construction`) when the batch holds a **category
@@ -325,7 +341,7 @@ asks no rebuild question.
 
 ---
 
-## 2026-10-05: the contracts of ed_mod_age, underemployment and nlfreason read their pages on this branch (hash: pending)
+## 2026-10-05: the contracts of ed_mod_age, underemployment and nlfreason read their pages on this branch (hash: 7a906b8)
 
 What changed: `schema-sources.json` pins `EDU/VAR-ed_mod_age.md` to
 acc6d2e and `LAB/VAR-underemployment.md` and `LAB/VAR-nlfreason.md` to

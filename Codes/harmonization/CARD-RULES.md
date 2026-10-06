@@ -470,19 +470,19 @@ pattern sends that variable to the SUR fill batch instead.
   card with the households by size (rules 3 and 4), the route table
   after the template lines on every route card (rule 3), and the flags of
   the rule check of potential_lf and nlfreason (rule 3).
-- Built on the branch build/option-b (option B, hash pending): the lstatus
-  card from the LS fill, with the chain from the data of rule 3 when no
-  document prints the chain. The card of a printed chain is the card of
-  7a906b8, line for line.
-- Built on the branch build/option-b (the subnatid1 rule "code - name",
-  hash pending): the subnatid1 recode table with the text "<code> - <name>"
+- Built on harmonization-2 (option B, hash 899e49d): the lstatus card from
+  the LS fill, with the chain from the data of rule 3 when no document
+  prints the chain. The card of a printed chain is the card of 7a906b8,
+  line for line.
+- Built on harmonization-2 (the subnatid1 rule "code - name", hash
+  5699d55): the subnatid1 recode table with the text "<code> - <name>"
   that code writes from the labels.
-- Built on the branch build/option-b (the minimum ages from the data, hash
-  pending): the card of the value from the data of minlaborage and
-  ed_mod_age (rule 3).
-- Built on the branch build/option-b (the number routes, hash pending): the
-  route card of firmsize_l, firmsize_u and wage_no_compen (rule 3), with
-  the numbers of section 4.
+- Built on harmonization-2 (the minimum ages from the data, hash 024e274):
+  the card of the value from the data of minlaborage and ed_mod_age
+  (rule 3).
+- Built on harmonization-2 (the number routes, hash ab23fc5): the route
+  card of firmsize_l, firmsize_u and wage_no_compen (rule 3), with the
+  numbers of section 4.
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 
