@@ -253,7 +253,12 @@ def route_variables(variables: Sequence[str]) -> list[str]:
     CHANGED (2026-10-05, option B): lstatus too. It is filled in the LS fill,
     so its routes follow the rules of the fill: the classification of the
     find, the chain check and the counts of the data steps. Before, lstatus
-    had its own specialist session and was never in a fill batch."""
+    had its own specialist session and was never in a fill batch.
+
+    CHANGED (2026-10-05, the number routes): firmsize_l, firmsize_u and
+    wage_no_compen too (schema_catalog.NUMBER_ROUTE_VARIABLES), whose routes
+    give a number. Owner, 2026-10-05: "we should dadd that fo rall variables
+    taht allow multi_question_construction", and the choice "Two steps"."""
     return [name for name in variables if name in schema_catalog.CHAIN_VARIABLES]
 
 

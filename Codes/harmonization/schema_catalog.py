@@ -155,12 +155,26 @@ CATEGORY_VARIABLES = (
     'educat7', 'lstatus', 'potential_lf', 'underemployment', 'nlfreason',
     'empstat', 'ocusec', 'contract', 'industrycat10', 'occup', 'unitwage',
 )
-# The category variables with the route card and the variable executor.
+# CHANGED (2026-10-05, the number routes): the variables whose routes give a
+# number. A route gives a fixed number in its value (for example a bound of
+# a firm-size band) or the value of a named column in its source_id (for
+# example the wage amount of the question that applies). Their policies
+# allow multi_question_construction, and their GLD value is a number with no
+# codes. Owner, 2026-10-05: "we should dadd that fo rall variables taht
+# allow multi_question_construction", and the choice "Two steps": the
+# category variables in the hotfix (bb2b593), then these three.
+# check_number_route_variables() compares the list with the policies and
+# the contracts.
+NUMBER_ROUTE_VARIABLES = ('firmsize_l', 'firmsize_u', 'wage_no_compen')
+# The route variables with the route card and the variable executor.
 # lstatus keeps its own card and its own executor (the labor-age rule and the
 # provided comparison by code).
 # CHANGED (2026-10-05, option B): the words "its specialist session" are
 # gone, because lstatus is filled in the LS fill now (CHAIN_VARIABLES).
-ROUTE_VARIABLES = tuple(name for name in CATEGORY_VARIABLES if name != 'lstatus')
+# CHANGED (2026-10-05, the number routes): the number route variables too.
+# They share the route walk, the route card and the variable executor.
+ROUTE_VARIABLES = tuple(name for name in CATEGORY_VARIABLES
+                        if name != 'lstatus') + NUMBER_ROUTE_VARIABLES
 # CHANGED (2026-10-05, option B): the variables whose routes take a chain
 # source and data steps, and whose find classifies first: every category
 # variable, lstatus included. The lstatus review (2026-10-04), option B:
@@ -168,7 +182,10 @@ ROUTE_VARIABLES = tuple(name for name in CATEGORY_VARIABLES if name != 'lstatus'
 # 2026-10-05: "yes, we have to make that fix, add that... but please push
 # the whole thing". A fill may give each of them routes
 # (section_session.route_variables).
-CHAIN_VARIABLES = CATEGORY_VARIABLES
+# CHANGED (2026-10-05, the number routes): the number route variables too, so
+# the fill lists the routes for them, the classify-first rule and the chain
+# from the data apply to them, and their routes run.
+CHAIN_VARIABLES = CATEGORY_VARIABLES + NUMBER_ROUTE_VARIABLES
 STRUCTURED_ROUTE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
@@ -178,7 +195,9 @@ STRUCTURED_ROUTE_VARIABLES = frozenset({
 # structured route variables and every category variable. The questionnaire
 # requirement of a task still follows STRUCTURED_ROUTE_VARIABLES, so a
 # recode of urban needs no questionnaire evidence, as before.
-QUESTION_INPUT_VARIABLES = STRUCTURED_ROUTE_VARIABLES | frozenset(CATEGORY_VARIABLES)
+# CHANGED (2026-10-05, the number routes): every variable of CHAIN_VARIABLES,
+# so the routes of firmsize_l and firmsize_u may read a question too.
+QUESTION_INPUT_VARIABLES = STRUCTURED_ROUTE_VARIABLES | frozenset(CHAIN_VARIABLES)
 # Compatibility for callers built before questionnaire evidence became part of
 # every proposal.  This set now identifies the variables whose construction may
 # execute conditions over questionnaire questions, rather than all variables
@@ -701,6 +720,34 @@ def check_category_variables():
     return tuple(found)
 
 
+def check_number_route_variables():
+    """Check NUMBER_ROUTE_VARIABLES against the policies and the contracts.
+
+    Added (2026-10-05, the number routes). A number route variable is a
+    variable whose policy allows multi_question_construction, that is not a
+    category variable, and whose contract value is a number with no value
+    labels. The function raises ValueError for a drift and returns the
+    names in policy order."""
+    policies = json.loads((ROOT / 'schema-policies.json').read_text())
+    found = []
+    for variable, policy in policies.items():
+        if variable in CATEGORY_VARIABLES or 'multi_question_construction' \
+                not in policy.get('allowed_strategies', []):
+            continue
+        path = ROOT / 'contract schema' / f'contract_{variable}.json'
+        contract = json.loads(path.read_text()) if path.is_file() else {}
+        value = (contract.get('$defs') or {}).get('value', {})
+        if value.get('type') not in ('number', 'integer') or 'enum' in value \
+                or (contract.get('x-gld') or {}).get('value_labels'):
+            raise ValueError(f'{variable} allows routes but is neither a category '
+                             'nor a number')
+        found.append(variable)
+    if tuple(found) != NUMBER_ROUTE_VARIABLES:
+        raise ValueError('The number route variables differ from the policies: '
+                         f'{found}')
+    return tuple(found)
+
+
 def obj(properties, required=None, **extra):
     return {'type': 'object', 'properties': properties,
             'required': list(properties) if required is None else required,
@@ -787,6 +834,31 @@ def condition_forms(input_schema, child):
     return forms
 
 
+def number_assignment(variable):
+    """The assign of a route that gives a number: a fixed number in value,
+    or the value of a named column in source_id.
+
+    Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should dadd
+    that fo rall variables taht allow multi_question_construction", and the
+    choice "Two steps". The first route that is true gives the value. A
+    route with a column whose value is blank or a declared missing code
+    gives a blank, and no later route runs for that person, as in the Stata
+    block."""
+    head = {'variable': {'const': variable}}
+    fixed = ('the midpoint of an earnings band' if variable == 'wage_no_compen'
+             else 'a bound of a firm-size band')
+    return {'oneOf': [
+        obj({**head, 'value': {**ref('value'), 'description': (
+            f'A fixed number, for example {fixed}.')}}),
+        obj({**head, 'source_id': {**TEXT, 'description': (
+            'The exact number column whose value the route gives, for example '
+            'the exact count or the wage amount of the question that applies. '
+            'List it in sources with the kind raw_answer. A blank value or a '
+            'declared missing code gives a blank, and no later route runs for '
+            'that person.')}}),
+    ]}
+
+
 def definitions(variable, value):
     has_structured_routes = variable in QUESTION_INPUT_VARIABLES
     input_kinds = ['source_id', 'gld_variable']
@@ -842,7 +914,10 @@ def definitions(variable, value):
     result = {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
               'evidence':evidence, 'source':source, 'question':question,
               'binding':binding}
-    if variable in CATEGORY_VARIABLES:
+    # CHANGED (2026-10-05, the number routes): CHAIN_VARIABLES, the category
+    # variables and the number route variables, get the route shape of
+    # lstatus. The two branches below read CATEGORY_VARIABLES before.
+    if variable in CHAIN_VARIABLES:
         # CHANGED (2026-09-29, data logic): each labor-status route keeps two
         # logics. questionnaire_when is the printed chain of questions and
         # answers. when is the data logic that runs. substitutes names each
@@ -863,9 +938,18 @@ def definitions(variable, value):
         result['code_alignment'] = obj({'source_id': TEXT,
                                         'source_codes': arr(SCALAR, 1, uniqueItems=True),
                                         'target': ref('value')})
-    if variable in CATEGORY_VARIABLES:
+    if variable in CHAIN_VARIABLES:
         example = ('"unemployed, searched"' if variable == 'lstatus'
                    else '"primary incomplete"')
+        if variable in NUMBER_ROUTE_VARIABLES:
+            # CHANGED (2026-10-05, the number routes): a route gives a fixed
+            # number or the value of a named column. The assign form with an
+            # expression is gone for these three, because the runtime runs no
+            # expression in a route. Owner, 2026-10-05: "we should dadd that
+            # fo rall variables taht allow multi_question_construction".
+            example = ('"monthly amount"' if variable == 'wage_no_compen'
+                       else '"10 to 19 workers"')
+            assignment = number_assignment(variable)
         route = obj({
             'when': ref('condition'),
             'questionnaire_when': {**ref('questionnaire_condition'), 'description': (
@@ -888,6 +972,8 @@ def definitions(variable, value):
         # find classifies it, and a route of a survey with no questionnaire
         # takes its chain from the data, as for the 16 other category
         # variables.
+        # CHANGED (2026-10-05, the number routes): the three number route
+        # variables too (CHAIN_VARIABLES).
         # CHANGED (2026-10-04, routes build, addition D): the chain source of
         # each route and the data steps of a chain from the data. Owner,
         # 2026-10-04: "if no questionnaire, then it should imply the route
@@ -2026,6 +2112,15 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     [source_list[index]['id'] for index in wrong])
     routes=construction.get('routes') if isinstance(construction,dict) else None
     for route_index,route in enumerate(routes or []):
+        # CHANGED (2026-10-05, the number routes): the column whose value a
+        # route gives is an assembled column of kind raw_answer. The walk
+        # above already refuses a column outside sources.
+        column=(route.get('assign') or {}).get('source_id')
+        if isinstance(column,str) and column in sources \
+                and sources[column]['kind']!='raw_answer':
+            _refuse('A route column must be a raw_answer source',
+                    [('construction','routes',route_index,'assign','source_id'),
+                     ('sources',)],[column])
         for substitute_index,substitute in enumerate(route.get('substitutes',[])):
             at=('construction','routes',route_index,'substitutes',substitute_index)
             unknown=[qid for qid in substitute['questions'] if qid not in questions]

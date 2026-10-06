@@ -362,9 +362,16 @@ class SchemaCatalogTests(unittest.TestCase):
         # 2026-10-04: "ok so that should be possible with any GLD
         # variable.., to build with several questions", then "yes do that".
         # The structured set and the questionnaire set above do not change.
+        # CHANGED (2026-10-05, the number routes): and to the number route
+        # variables (CHAIN_VARIABLES), so the routes of firmsize_l and
+        # firmsize_u may read a question. It was STRUCTURED_ROUTE_VARIABLES
+        # and CATEGORY_VARIABLES. Owner, 2026-10-05: "we should dadd that fo
+        # rall variables taht allow multi_question_construction", and the
+        # choice "Two steps".
         self.assertEqual(catalog.QUESTION_INPUT_VARIABLES,
                          catalog.STRUCTURED_ROUTE_VARIABLES
-                         | set(catalog.CATEGORY_VARIABLES))
+                         | set(catalog.CATEGORY_VARIABLES)
+                         | set(catalog.NUMBER_ROUTE_VARIABLES))
         for variable in policies:
             schema=json.loads((catalog.ROOT/'output schema'/('output_'+variable+'.json')).read_text())
             structured=variable in catalog.QUESTION_INPUT_VARIABLES

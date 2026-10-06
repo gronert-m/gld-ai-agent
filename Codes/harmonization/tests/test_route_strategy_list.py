@@ -24,6 +24,15 @@ names lstatus too. The guard reads CHAIN_VARIABLES in place of
 ROUTE_VARIABLES and "lstatus", which is the same set of names. The owner
 asked to "move lstatus onto the normal LS fill with the coming routes".
 
+CHANGED (2026-10-05, the number routes): the second step of "Two steps".
+firmsize_l, firmsize_u and wage_no_compen are route variables now
+(schema_catalog.NUMBER_ROUTE_VARIABLES, in ROUTE_VARIABLES and
+CHAIN_VARIABLES). A batch with one of them lists the routes, and their
+routes run. Before, the guard held them as a later build: outside
+CHAIN_VARIABLES, with no routes in the list and the cannot_run card. The
+owner: "we should dadd that fo rall variables taht allow
+multi_question_construction", and the choice "Two steps".
+
 The runs go through the real run loop, the real fill session and the real
 card conversation, with scripted runners: no model call and no network call.
 Every survey, column, code, question and reply is invented. Each rule is
@@ -60,9 +69,11 @@ import test_route_classify_chain as classify_tests  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
 
 ROUTES = section_session.ROUTE_STRATEGY
-# The variables whose contract allows the routes, but whose routes give a
-# number. The runtime cannot run them yet, so they keep the cannot_run card.
-# Number routes, a later build (owner, 2026-10-05: "Two steps").
+# The variables whose contract allows the routes, and whose routes give a
+# number (owner, 2026-10-05: "Two steps").
+# CHANGED (2026-10-05, the number routes): the runtime runs their routes
+# now. The comment said that the runtime cannot run them yet and that they
+# keep the cannot_run card.
 NUMBER_ROUTES = ("firmsize_l", "firmsize_u", "wage_no_compen")
 QUESTION = "Which invented column gives the level of education?"
 REPLY = "The invented column educ gives the level."
@@ -110,8 +121,12 @@ def undecided(names) -> list[str]:
 
     CHANGED (2026-10-05, option B): the route variables of the fill are
     schema_catalog.CHAIN_VARIABLES, lstatus included. It was ROUTE_VARIABLES
-    and "lstatus" (its own list), which is the same set of names."""
-    decided = set(catalog.CHAIN_VARIABLES) | set(NUMBER_ROUTES)
+    and "lstatus" (its own list), which is the same set of names.
+
+    CHANGED (2026-10-05, the number routes): CHAIN_VARIABLES holds the
+    number routes now, so it is the one list of decisions. It was
+    CHAIN_VARIABLES and NUMBER_ROUTES, which is the same set of names."""
+    decided = set(catalog.CHAIN_VARIABLES)
     return sorted(set(names) - decided)
 
 
@@ -150,11 +165,18 @@ class TheGuardTests(unittest.TestCase):
         for name in (*catalog.CHAIN_VARIABLES, *NUMBER_ROUTES):
             with self.subTest(variable=name):
                 self.assertIn(name, contracts)
+        # CHANGED (2026-10-05, the number routes): the three are route
+        # variables now. The loop asserted that they were outside
+        # ROUTE_VARIABLES and CHAIN_VARIABLES. They are still not category
+        # variables. Owner, 2026-10-05: "we should dadd that fo rall
+        # variables taht allow multi_question_construction", and the choice
+        # "Two steps".
+        self.assertEqual(NUMBER_ROUTES, catalog.NUMBER_ROUTE_VARIABLES)
         for name in NUMBER_ROUTES:
             with self.subTest(number_route=name):
-                self.assertNotIn(name, catalog.ROUTE_VARIABLES)
+                self.assertIn(name, catalog.ROUTE_VARIABLES)
                 self.assertNotIn(name, catalog.CATEGORY_VARIABLES)
-                self.assertNotIn(name, catalog.CHAIN_VARIABLES)
+                self.assertIn(name, catalog.CHAIN_VARIABLES)
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +202,12 @@ class TheListTests(unittest.TestCase):
                              ["minlaborage", "lstatus", "icls_v"]))
         self.assertEqual(["lstatus"], section_session.route_variables(
             ["minlaborage", "lstatus", "icls_v"]))
+        # CHANGED (2026-10-05, the number routes): the batches of JOB and
+        # WAGE list the routes for the number route variables too.
+        self.assertEqual(["firmsize_l", "firmsize_u"], section_session.route_variables(
+            ["firmsize_l", "firmsize_u", "whours"]))
+        self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
+                         section_session.executable_strategies(["wage_no_compen"]))
 
     def test_a_batch_with_no_route_variable_does_not_list_them(self):
         # CHANGED (2026-10-05, option B): ["lstatus"] left this list, because
@@ -187,8 +215,13 @@ class TheListTests(unittest.TestCase):
         # other two LS variables take its place: they are not route
         # variables. The owner asked to "move lstatus onto the normal LS
         # fill with the coming routes".
+        # CHANGED (2026-10-05, the number routes): list(NUMBER_ROUTES) left
+        # this list, because the three are route variables now (the test
+        # above). Two numbers whose policy allows no routes take their place.
+        # Owner, 2026-10-05: "we should dadd that fo rall variables taht
+        # allow multi_question_construction".
         for names in (["subnatid1", "survey"], ["age"], ["educat_orig"],
-                      ["minlaborage", "icls_v"], list(NUMBER_ROUTES)):
+                      ["minlaborage", "icls_v"], ["whours", "unempldur_l"]):
             with self.subTest(variables=names):
                 self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                                  section_session.executable_strategies(names))
@@ -336,17 +369,30 @@ class TheOtherVariableTests(unittest.TestCase):
         self.assertEqual("accepted", urban["status"])
         self.assertIn("urban", result.accepted)
 
-    def test_the_routes_of_a_number_route_still_get_the_cannot_run_card(self):
-        # A WAGE batch with unitwage lists the routes for unitwage only.
+    def test_the_routes_of_a_number_route_run_now(self):
+        # CHANGED (2026-10-05, the number routes): this test was
+        # test_the_routes_of_a_number_route_still_get_the_cannot_run_card. It
+        # asserted that a WAGE batch lists the routes for unitwage only, and
+        # that the routes of wage_no_compen get the cannot_run card. The
+        # routes of wage_no_compen run now, so the batch names both, and the
+        # cannot_run card stays for a number whose policy allows no routes
+        # (whours). Owner, 2026-10-05: "we should dadd that fo rall variables
+        # taht allow multi_question_construction", and the choice "Two
+        # steps".
         self.assertIn(ROUTES, section_session.executable_strategies(
             ["wage_no_compen", "unitwage"]))
-        self.assertEqual(["unitwage"], section_session.route_variables(
-            ["wage_no_compen", "unitwage"]))
+        self.assertEqual(["wage_no_compen", "unitwage"],
+                         section_session.route_variables(
+                             ["wage_no_compen", "unitwage"]))
         folder = Path(tempfile.mkdtemp(dir=self.root))
         proposal = copy.deepcopy(routes_tests.mockup_proposal())
         proposal["variable"] = "wage_no_compen"
         (folder / "proposal.json").write_text(json.dumps(proposal))
-        strategy, _sources, logic = section_run._cannot_run(folder)
+        self.assertIsNone(section_run._cannot_run(folder))
+        hours = Path(tempfile.mkdtemp(dir=self.root))
+        proposal["variable"] = "whours"
+        (hours / "proposal.json").write_text(json.dumps(proposal))
+        strategy, _sources, logic = section_run._cannot_run(hours)
         self.assertEqual(ROUTES, strategy)
         self.assertIsNone(logic)
         # The other direction: the same routes of educat7 run.

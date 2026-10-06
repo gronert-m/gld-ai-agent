@@ -1254,8 +1254,11 @@ def _cannot_run(
         return None
     # CHANGED (2026-10-04, routes for every category variable): the routes
     # of a category variable run (section_session.route_variables). The
-    # routes of another variable, for example wage_no_compen, still get this
-    # card. Owner, 2026-10-04: "yes do that".
+    # routes of another variable still get this card. Owner, 2026-10-04: "yes
+    # do that".
+    # CHANGED (2026-10-05, the number routes): the routes of firmsize_l,
+    # firmsize_u and wage_no_compen run too. The comment named
+    # wage_no_compen as a variable whose routes get this card.
     if strategy == section_session.ROUTE_STRATEGY and \
             section_session.route_variables([str(proposal.get("variable"))]):
         return None

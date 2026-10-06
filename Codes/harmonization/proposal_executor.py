@@ -1148,6 +1148,10 @@ ROUTE_MISS_PATTERNS = 3
 # The answer mark of a column, or of a question without a code map: the
 # person has a value. No value is kept.
 ANSWERED = "answered"
+# CHANGED (2026-10-05, the number routes): the display key of the people of
+# each route that takes a column whose value is blank
+# (route_chain.route_value_columns).
+ROUTE_BLANK = "route_blank_rows"
 
 
 class RouteMisses:
@@ -1863,6 +1867,8 @@ def execute_variable(
     # of a category variable run with the route walk of lstatus. Owner,
     # 2026-10-04: "ok but isnt this just borrowing from the code of lstatus
     # rather than starting from scratch", then "yes do that".
+    # CHANGED (2026-10-05, the number routes): ROUTE_VARIABLES holds the
+    # number route variables too, so their routes take the same walk.
     routed = (strategy == ROUTE_STRATEGY and operation is None
               and variable in schema_catalog.ROUTE_VARIABLES)
     if strategy is not None and strategy not in _VARIABLE_STRATEGIES \
@@ -1974,6 +1980,20 @@ def execute_variable(
                 f"A household key column of {variable} is unavailable: "
                 + ", ".join(absent))
 
+    # CHANGED (2026-10-05, the number routes): the column of each route that
+    # gives the value of a column is an assembled number column. The Stata
+    # block copies it into a double, so a text column cannot run.
+    route_columns = (route_chain.route_value_columns(construction)
+                     if routed else {})
+    for column in sorted(set(route_columns.values())):
+        if column not in base_columns:
+            raise ProposalExecutionError(
+                f"The {variable} route column {column} is unavailable")
+        if (column_types or {}).get(column) != "numeric":
+            raise ProposalExecutionError(
+                f"A {variable} route takes the column {column}, which is not a "
+                "number column")
+
     interpreter = _Interpreter(proposal_copy, base_columns, dependency_values)
     scope = proposal_copy.get("scope", {}).get("applies_if", {"always": True})
     values: list[Any] = [None] * row_count
@@ -1996,6 +2016,10 @@ def execute_variable(
     missed: list[Optional[str]] = [None] * row_count
     unresolved_route_rows = no_true_route_rows = 0
     misses = RouteMisses(proposal_copy) if routed else None
+    # CHANGED (2026-10-05, the number routes): the people of each route that
+    # takes a column whose value is blank or a declared missing code. They
+    # stay blank, and no later route runs for them, as in the Stata block.
+    route_blank = [0] * len(routes)
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
@@ -2010,7 +2034,15 @@ def execute_variable(
             continue
         if route_walk is not None:
             index, outcome = route_walk.walk(interpreter, row)
-            if outcome == "assigned":
+            if outcome == "assigned" and index in route_columns:
+                value = interpreter.source_value(route_columns[index], row)
+                if value is _UNKNOWN or _missing(value):
+                    route_blank[index] += 1
+                else:
+                    values[row] = copy.deepcopy(value)
+                    route_counts[index] += 1
+                    chosen[row] = index
+            elif outcome == "assigned":
                 values[row] = copy.deepcopy(
                     route_walk.routes[index]["assign"]["value"])
                 route_counts[index] += 1
@@ -2155,6 +2187,11 @@ def execute_variable(
                                                        route_counts))]
         display["unresolved_route_rows"] = unresolved_route_rows
         display["no_true_route_rows"] = no_true_route_rows
+        # CHANGED (2026-10-05, the number routes): one count for each route
+        # that takes a column, in route order: its people with a blank value.
+        if variable in schema_catalog.NUMBER_ROUTE_VARIABLES:
+            display[ROUTE_BLANK] = [{"route": index + 1, "rows": route_blank[index]}
+                                    for index in sorted(route_columns)]
         if template_cleared:
             display["template_cleared"] = template_cleared
         if head_rows is not None:

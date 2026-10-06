@@ -196,7 +196,9 @@ and a person whom no route fits stays blank. Each route has:
 - `when`: the data logic, with the question ids of matched bindings or
   the columns;
 - `label`: a short name of the result, for example "primary incomplete";
-- `assign`: one GLD code.
+- `assign`: one GLD code. A number (firmsize_l, firmsize_u,
+  wage_no_compen) takes a fixed `value` or the `source_id` of the number
+  column that gives the value.
 Bind each question of a route to its column, and map its stored codes in
 the binding `code_map`. When a question's column is missing, use another
 column and name the step in the route's `substitutes`.

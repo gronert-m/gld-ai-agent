@@ -273,6 +273,23 @@ def _missing_codes(proposal: Mapping[str, Any], column: str) -> list[Any]:
     return []
 
 
+def route_value_columns(construction: Any) -> dict[int, str]:
+    """The column of each route that gives the value of a column (its
+    assign holds source_id), by route index from 0.
+
+    Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should dadd
+    that fo rall variables taht allow multi_question_construction". A route
+    of firmsize_l, firmsize_u or wage_no_compen gives a fixed number or the
+    value of a named column. A route with a fixed value has no entry."""
+    routes = construction.get("routes") if isinstance(construction, Mapping) else None
+    found: dict[int, str] = {}
+    for index, route in enumerate(routes or []):
+        assign = route.get("assign") if isinstance(route, Mapping) else None
+        if isinstance(assign, Mapping) and isinstance(assign.get("source_id"), str):
+            found[index] = assign["source_id"]
+    return found
+
+
 def data_routes(proposal: Mapping[str, Any]) -> list[tuple[int, Mapping[str, Any]]]:
     """The routes with the chain source "data", as (number, route)."""
     construction = proposal.get("construction")
@@ -665,6 +682,7 @@ __all__ = [
     "QUESTIONNAIRE", "SEVERAL", "SKIP_TOOL", "built_from", "chain_check",
     "chain_problems", "classification_of", "classification_problem",
     "classification_record", "codebook_name", "route_problems",
+    "route_value_columns",
     "runtime_facts", "search_pdfs", "skip_pattern", "step_counts",
     "step_problems", "tool_schema", "uses_flag",
 ]

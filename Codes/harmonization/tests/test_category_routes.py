@@ -186,7 +186,13 @@ class CategoryVariablesTests(unittest.TestCase):
         self.assertEqual(CATEGORY, catalog.CATEGORY_VARIABLES)
         self.assertEqual(CATEGORY, catalog.check_category_variables())
         self.assertNotIn("lstatus", catalog.ROUTE_VARIABLES)
-        self.assertEqual(16, len(catalog.ROUTE_VARIABLES))
+        # CHANGED (2026-10-05, the number routes): ROUTE_VARIABLES holds the
+        # three number route variables after the 16 category variables. It
+        # had 16 names. Owner, 2026-10-05: "we should dadd that fo rall
+        # variables taht allow multi_question_construction", and the choice
+        # "Two steps".
+        self.assertEqual(19, len(catalog.ROUTE_VARIABLES))
+        self.assertEqual(catalog.NUMBER_ROUTE_VARIABLES, catalog.ROUTE_VARIABLES[16:])
 
     def test_each_output_schema_has_the_route_shape_of_lstatus(self):
         lstatus = output_schema("lstatus")["$defs"]["route"]
@@ -210,17 +216,24 @@ class CategoryVariablesTests(unittest.TestCase):
                 self.assertIn("multi_question_construction", strategies)
 
     def test_a_numeric_variable_keeps_its_routes_out_of_the_run(self):
-        # wage_no_compen allows routes in its policy, but it is not a
-        # category variable, so its routes still get the cannot_run card.
-        self.assertNotIn("wage_no_compen", catalog.ROUTE_VARIABLES)
+        # CHANGED (2026-10-05, the number routes): wage_no_compen is a route
+        # variable now (NUMBER_ROUTE_VARIABLES), so its routes run, and the
+        # list below names it. The test asserted that wage_no_compen is not
+        # in ROUTE_VARIABLES and that the list was ["educat7", "lstatus",
+        # "urban"]. The numeric variable whose routes stay out of the run is
+        # whours, whose policy allows no routes. Owner, 2026-10-05: "we
+        # should dadd that fo rall variables taht allow
+        # multi_question_construction", and the choice "Two steps".
+        self.assertIn("wage_no_compen", catalog.ROUTE_VARIABLES)
+        self.assertNotIn("whours", catalog.ROUTE_VARIABLES)
         # CHANGED (2026-10-05, option B): lstatus is a route variable of the
         # LS fill now, so the fill gives it the route rules. The list was
         # ["educat7", "urban"]. The owner asked to "move lstatus onto the
         # normal LS fill with the coming routes".
-        self.assertEqual(["educat7", "lstatus", "urban"],
+        self.assertEqual(["wage_no_compen", "educat7", "lstatus", "urban"],
                          section_session.route_variables(
                              ["wage_no_compen", "educat7", "lstatus", "urban",
-                              "age"]))
+                              "age", "whours"]))
 
 
 class RouteExecutionTests(unittest.TestCase):
@@ -438,8 +451,12 @@ class RunnableRouteTests(unittest.TestCase):
         self.assertIsNone(section_run._cannot_run(self.attempt(rf.marital_text_routes())))
 
     def test_the_routes_of_another_variable_still_cannot_run(self):
+        # CHANGED (2026-10-05, the number routes): the variable is whours. It
+        # was wage_no_compen, whose routes run now. whours allows no routes.
+        # Owner, 2026-10-05: "we should dadd that fo rall variables taht allow
+        # multi_question_construction", and the choice "Two steps".
         proposal = copy.deepcopy(mockup_proposal())
-        proposal["variable"] = "wage_no_compen"
+        proposal["variable"] = "whours"
         strategy, _sources, logic = section_run._cannot_run(self.attempt(proposal))
         self.assertEqual("multi_question_construction", strategy)
         self.assertIsNone(logic)

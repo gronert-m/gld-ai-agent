@@ -261,6 +261,11 @@ _HOUSEHOLD_LIST_POINTER = "household_heads"
 _ROUTE_COUNTS = "route_counts"
 _ROUTE_ROWS = ("unresolved_route_rows", "no_true_route_rows")
 _ROUTE_MISSES = "route_misses"
+# CHANGED (2026-10-05, the number routes): the people of each route of a
+# number route variable that takes a column whose value is blank
+# (proposal_executor.ROUTE_BLANK), one count for each such route. A route
+# result of a number route variable holds it, and no other result does.
+_ROUTE_BLANK = "route_blank_rows"
 # CHANGED (2026-10-04, the route table after the template lines): the
 # people that each fixed template line cleared after a route, on a route
 # result (proposal_executor._template_cleared). A result has the key only
@@ -968,7 +973,10 @@ def route_card(proposal: Mapping[str, Any]) -> bool:
     """True for the route card: a proposal with routes of a category
     variable other than lstatus (schema_catalog.ROUTE_VARIABLES).
 
-    Added (2026-10-04, routes for every category variable)."""
+    Added (2026-10-04, routes for every category variable).
+
+    CHANGED (2026-10-05, the number routes): of a number route variable too
+    (firmsize_l, firmsize_u and wage_no_compen are in ROUTE_VARIABLES)."""
     construction = proposal.get("construction")
     return (proposal.get("variable") in schema_catalog.ROUTE_VARIABLES
             and isinstance(construction, Mapping)
@@ -1027,11 +1035,20 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
 
     CHANGED (2026-10-04, the route table after the head rule): a
     relationharm route result can also hold the head rule rows
-    (_check_head_rule_rows). No other result holds them."""
-    keys = {_ROUTE_COUNTS, *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS, _ROUTE_MISSES}
+    (_check_head_rule_rows). No other result holds them.
+
+    CHANGED (2026-10-05, the number routes): a route result of a number
+    route variable also holds the blank rows of each route that takes a
+    column (_ROUTE_BLANK), one item for each such route in route order. No
+    other result holds them."""
+    number = proposal.get("variable") in schema_catalog.NUMBER_ROUTE_VARIABLES
+    keys = {_ROUTE_COUNTS, *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS, _ROUTE_MISSES,
+            *([_ROUTE_BLANK] if number else [])}
     held = keys & set(diagnostics)
     problem = ProposalReviewError("result.json does not contain valid route counts")
     extra = {_TEMPLATE_CLEARED, _HEAD_RULE_ROWS} & set(diagnostics)
+    if not number and _ROUTE_BLANK in diagnostics:
+        raise problem
     if not route_card(proposal):
         if held or extra:
             raise problem
@@ -1042,6 +1059,16 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
         return
     if held != keys:
         raise problem
+    if number:
+        columns = route_chain.route_value_columns(proposal["construction"])
+        blank = diagnostics[_ROUTE_BLANK]
+        if not isinstance(blank, list) or len(blank) != len(columns):
+            raise problem
+        for item, index in zip(blank, sorted(columns)):
+            if not isinstance(item, Mapping) or set(item) != {"route", "rows"} \
+                    or item.get("route") != index + 1 \
+                    or not _summary_count(item.get("rows")):
+                raise problem
     if _TEMPLATE_CLEARED in diagnostics:
         _template_cleared_rows(diagnostics[_TEMPLATE_CLEARED])
     routes = proposal["construction"].get("routes") or []
@@ -1358,7 +1385,7 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS,
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
                                    _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
-                                   _HEAD_RULE_ROWS} \
+                                   _HEAD_RULE_ROWS, _ROUTE_BLANK} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1944,6 +1971,10 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         # CHANGED (2026-10-04, the route table after the head rule).
         if isinstance(display.get(_HEAD_RULE_ROWS), Mapping):
             counts[_HEAD_RULE_ROWS] = copy.deepcopy(dict(display[_HEAD_RULE_ROWS]))
+        # CHANGED (2026-10-05, the number routes): the blank rows of each
+        # route that takes a column.
+        if isinstance(display.get(_ROUTE_BLANK), list):
+            counts[_ROUTE_BLANK] = copy.deepcopy(list(display[_ROUTE_BLANK]))
     # CHANGED (2026-10-04, the minimum ages): the youngest approved age with
     # an answer in the named column (minlaborage, ed_mod_age).
     if isinstance(display.get(_DATA_MINIMUM), Mapping):
@@ -3888,6 +3919,19 @@ def _route_table(proposal: Mapping[str, Any],
                else 0)
     if cleared:
         rows.append(("-", LABOR_AGE_ROW, cleared))
+    # CHANGED (2026-10-05, the number routes): the people of a route that
+    # takes a column whose value is blank. They have no value, so the route
+    # row does not count them.
+    for item in diagnostics.get(_ROUTE_BLANK) or []:
+        number = item.get("route") if isinstance(item, Mapping) else None
+        if not isinstance(number, int) or isinstance(number, bool) \
+                or not 0 < number <= len(routes) or not _count(item.get("rows")):
+            continue
+        assign = routes[number - 1].get("assign") \
+            if isinstance(routes[number - 1], Mapping) else None
+        column = assign.get("source_id") if isinstance(assign, Mapping) else None
+        rows.append(("-", f"route {number}: no value in "
+                          f"{_terminal_text(column).strip()}", _count(item["rows"])))
     rows.append(("-", "no route fits", _count(
         _count(diagnostics.get("no_true_route_rows")) - head["new_heads_no_route"])))
     undecided = _count(_count(diagnostics.get("unresolved_route_rows"))
@@ -5248,6 +5292,10 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
 # The most pairs that the pair table shows (decision B2-D25, the E2 limit).
 PAIR_LIMIT = 12
+# The checks whose count a band flag line of NUMBERS shows, so their own
+# flag line does not show. Moved (2026-10-05, the number routes) into one
+# name, with no change, for the card of a number route variable.
+_BAND_CHECKS = ("weekly_hours", "wage_nonnegative", "household_size_positive")
 
 
 def _pair_lines(screen: plan_page.Screen, variable: str,
@@ -5392,8 +5440,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         # hsize shows the count of household_size_positive.
         lines += check_flag_lines(
             screen, proposal, checker,
-            shown=("weekly_hours", "wage_nonnegative", "household_size_positive")
-            if summary.get("flags") else ())
+            shown=_BAND_CHECKS if summary.get("flags") else ())
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
@@ -5656,6 +5703,11 @@ ROUTE_NOUNS = {
     "industrycat10": ("industry group", "group"),
     "occup": ("occupation group", "group"),
     "unitwage": ("wage unit", "unit"),
+    # CHANGED (2026-10-05, the number routes): the three number route
+    # variables.
+    "firmsize_l": ("firm size", "size"),
+    "firmsize_u": ("firm size", "size"),
+    "wage_no_compen": ("wage amount", "amount"),
 }
 # The two columns of the data table: the data condition, then the GLD map.
 _ROUTE_DATA_WIDTHS = (29, 20)
@@ -5686,6 +5738,27 @@ def _route_result_words(variable: str, route: Any, value: Any) -> str:
     if value is None:
         return "no " + ROUTE_NOUNS.get(variable, ("value", "value"))[0]
     return _contract_label(variable, value) or f"code {_scalar_text(value)}"
+
+
+def number_route_words(route: Any, *, detail: bool = True) -> str:
+    """The words of one route of a number route variable: its label, then
+    the number or the column that it gives, for example "10 to 19 workers
+    (10)" or "exact count (value of f2)". With no label, only the number or
+    "value of f2". ``detail`` False gives the label alone when there is one
+    (the route table).
+
+    Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should dadd
+    that fo rall variables taht allow multi_question_construction"."""
+    assign = route.get("assign") if isinstance(route, Mapping) else None
+    assign = assign if isinstance(assign, Mapping) else {}
+    column = assign.get("source_id")
+    tail = (f"value of {_terminal_text(column).strip()}" if isinstance(column, str)
+            else _scalar_text(assign.get("value")))
+    label = route.get("label") if isinstance(route, Mapping) else None
+    text = _terminal_text(label).strip() if isinstance(label, str) else ""
+    if not text:
+        return tail
+    return f"{text} ({tail})" if detail else text
 
 
 def _route_questions(proposal: Mapping[str, Any]) -> list[str]:
@@ -5972,8 +6045,14 @@ def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     variable = str(proposal.get("variable"))
     construction = proposal.get("construction") or {}
     noun = ROUTE_NOUNS.get(variable, ("value", "value"))[0]
+    # CHANGED (2026-10-05, the number routes): a route of a number route
+    # variable concludes with its number or its column (number_route_words),
+    # and the GLD map names the column that gives the value.
+    gives_number = variable in schema_catalog.NUMBER_ROUTE_VARIABLES
 
     def conclude(route: Any, value: Any) -> str:
+        if gives_number:
+            return number_route_words(route)
         words = _route_result_words(variable, route, value)
         return words if value is None else f"{words} ({_scalar_text(value)})"
 
@@ -5999,9 +6078,11 @@ def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             continue
         assignment = route.get("assign")
         assignment = assignment if isinstance(assignment, Mapping) else {}
+        target = gld(assignment.get("value"))
+        if isinstance(assignment.get("source_id"), str):
+            target = f"{variable} == {_terminal_text(assignment['source_id']).strip()}"
         rows.append((str(number), (_stata_text(route.get("when"), codes, columns,
-                                               used)[0],
-                                   gld(assignment.get("value")))))
+                                               used)[0], target)))
     rows.append(("", ("otherwise", gld(None))))
     lines += _table(("data", "GLD map"), rows, _ROUTE_DATA_WIDTHS, spaced=False)
     legend = _compact_codes_lines(proposal, used, root)
@@ -6162,13 +6243,74 @@ def rule_check_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+def _miss_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                diagnostics: Mapping[str, Any]) -> list[str]:
+    """One flag for each of the largest groups of people whom no route fits,
+    then one line for the others.
+
+    Moved (2026-10-05, the number routes) out of route_number_lines, with no
+    change, so the card of a number route variable uses it too."""
+    lines: list[str] = []
+    misses = diagnostics.get(_ROUTE_MISSES)
+    misses = misses if isinstance(misses, Mapping) else {}
+    for pattern in misses.get("patterns") or []:
+        if not isinstance(pattern, Mapping) or not _count(pattern.get("rows")):
+            continue
+        rows = _count(pattern["rows"])
+        text = f"{_people(rows, proposal)} {_miss_words(proposal, pattern, rows)}"
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    if _count(misses.get("other_rows")):
+        lines.append(f"  {_people(_count(misses['other_rows']), proposal)} more fit "
+                     "no route in other ways")
+    return lines
+
+
+def number_route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                       result: Mapping[str, Any],
+                       checker: Mapping[str, Any] | None = None) -> list[str]:
+    """NUMBERS of the route card of a number route variable: the numbers
+    block of a number (the values, or the bands of CARD-RULES.md section 4
+    with the statistics), the route table, the flags of the route card, and
+    the pair table on the card of firmsize_u.
+
+    Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should dadd
+    that fo rall variables taht allow multi_question_construction". A value
+    outside the domain (for example a wage below 0) is a flag with its
+    count, never a fail."""
+    variable = str(proposal.get("variable"))
+    summary = result["summary"]
+    diagnostics = result.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+    lines = _numbers_number_lines(screen, proposal, summary, diagnostics, checker)
+    lines += _route_table(proposal, diagnostics, describe=lambda route, _value:
+                          number_route_words(route, detail=False))
+    lines += _miss_lines(screen, proposal, diagnostics)
+    lines += _reach_lines(screen, proposal, checker)
+    lines += domain_flag_lines(screen, proposal, checker)
+    lines += check_flag_lines(
+        screen, proposal, checker,
+        shown=_BAND_CHECKS if summary.get("flags") else ())
+    for name, label in _DIAGNOSTIC_FLAGS:
+        count = _count(diagnostics.get(name))
+        if count:
+            lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
+    return lines + _pair_lines(screen, variable, checker)
+
+
 def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                        result: Mapping[str, Any],
                        checker: Mapping[str, Any] | None = None) -> list[str]:
     """NUMBERS of the route card: the universe block with the category rows
-    and the people whom no route fits, the route table, then the flags."""
+    and the people whom no route fits, the route table, then the flags.
+
+    CHANGED (2026-10-05, the number routes): a number result (the numbers
+    form) gets number_route_lines."""
     variable = str(proposal.get("variable"))
     summary = result["summary"]
+    if summary.get("form") == "numbers":
+        return number_route_lines(screen, proposal, result, checker)
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
     categories = [(f"{_scalar_text(item['code'])} "
@@ -6196,19 +6338,7 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         missing=missing, blank_label=blank_label, universe=words)
     lines += _route_table(proposal, diagnostics, describe=lambda route, value:
                           _route_result_words(variable, route, value))
-    misses = diagnostics.get(_ROUTE_MISSES)
-    misses = misses if isinstance(misses, Mapping) else {}
-    for pattern in misses.get("patterns") or []:
-        if not isinstance(pattern, Mapping) or not _count(pattern.get("rows")):
-            continue
-        rows = _count(pattern["rows"])
-        text = f"{_people(rows, proposal)} {_miss_words(proposal, pattern, rows)}"
-        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
-        lines.append(_flagged(screen, "flag", pieces[0]))
-        lines += ["  " + piece for piece in pieces[1:]]
-    if _count(misses.get("other_rows")):
-        lines.append(f"  {_people(_count(misses['other_rows']), proposal)} more fit "
-                     "no route in other ways")
+    lines += _miss_lines(screen, proposal, diagnostics)
     if summary["unexpected_rows"]:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "

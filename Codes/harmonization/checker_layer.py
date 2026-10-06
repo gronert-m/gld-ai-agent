@@ -492,7 +492,10 @@ def unreachable_routes(proposal):
 
 def _route_reach(run, p):
     """The review finding route_reach of the routes of a category variable
-    other than lstatus. A pass when every route can be reached."""
+    other than lstatus. A pass when every route can be reached.
+
+    CHANGED (2026-10-05, the number routes): of a number route variable too
+    (schema_catalog.ROUTE_VARIABLES holds them)."""
     construction = p.get('construction')
     if run.variable not in schema_catalog.ROUTE_VARIABLES \
             or not isinstance(construction, Mapping) \
@@ -1970,7 +1973,14 @@ def _replayed_mapping(run, states):
             # tests a skipped question does not stop the walk.
             index, outcome = outcomes[row]
             chosen = routes[index]['assign'] if outcome == 'assigned' else None
-            if chosen is None or 'value' not in chosen:
+            if isinstance(chosen, Mapping) and isinstance(chosen.get('source_id'), str):
+                # CHANGED (2026-10-05, the number routes): a route that gives
+                # the value of a column. A blank value or a declared missing
+                # code gives missing, as in the executor and the Stata block.
+                value = run.source_value(chosen['source_id'], row)
+                if missing(value):
+                    value = None
+            elif chosen is None or 'value' not in chosen:
                 # The proposal's explicit fallback is unresolved_missing.  A
                 # route walk that stops on unknown, or reaches no true route,
                 # therefore has a deterministic expected value of missing.

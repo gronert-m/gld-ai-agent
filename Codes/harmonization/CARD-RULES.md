@@ -125,6 +125,24 @@ count. Before the approval, the card says that it is not weighted yet.
   cannot reach. NOTES starts with "routes: 8 from 3 questions (E1, E2,
   E3)". [c] shows one `replace` line for each route and one line that
   clears the people outside the universe.
+- Routes of a number (2026-10-05, the number routes): firmsize_l,
+  firmsize_u and wage_no_compen. A route gives a fixed number or the value
+  of a route column (the GLOSSARY). The card has the blocks of the route
+  card of a category variable. LOGIC concludes each route with its number
+  or its column, for example "5 to 9 workers (5)" and "exact count (value of
+  f2)", and the GLD map names the column ("firmsize_l == f2"). NUMBERS
+  gives the numbers of a number (one row for each of 12 values or fewer,
+  else the bands of section 4 with the statistics), then the route table.
+  The route table has one row for each route column with blank values, for
+  example "route 1: no value in f2", before "no route fits", so the rows
+  inside the universe add up to the people asked. A value outside the
+  domain (a count or a wage below 0) is a flag with its count, never a
+  fail. The card of firmsize_u ends with the pair table of section 4. [c]
+  shows one gen line and one replace line for each route. A route after a
+  route column also tests that the condition of that route is false, so
+  the first true route wins when the column is blank. Owner, 2026-10-05:
+  "we should dadd that fo rall variables taht allow
+  multi_question_construction", and the choice "Two steps".
 - The route table after the template lines (2026-10-04, the D2a check).
   Each route row of every route card counts its people after the fixed
   template lines. The lstatus card is included. Each line that cleared
@@ -462,6 +480,9 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on the branch build/option-b (the minimum ages from the data, hash
   pending): the card of the value from the data of minlaborage and
   ed_mod_age (rule 3).
+- Built on the branch build/option-b (the number routes, hash pending): the
+  route card of firmsize_l, firmsize_u and wage_no_compen (rule 3), with
+  the numbers of section 4.
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 

@@ -100,8 +100,15 @@ class RouteLabelTests(unittest.TestCase):
         school = transport.load_output_schema('school')['$defs']['route']
         self.assertIn('label', school['properties'])
         self.assertNotIn('label', school['required'])
+        # CHANGED (2026-10-05, the number routes): the last assertion reads
+        # ed_mod_age. It read wage_no_compen, whose route has the label now
+        # (NUMBER_ROUTE_VARIABLES). Owner, 2026-10-05: "we should dadd that
+        # fo rall variables taht allow multi_question_construction", and the
+        # choice "Two steps".
         wage = transport.load_output_schema('wage_no_compen')['$defs']['route']
-        self.assertNotIn('label', wage['properties'])
+        self.assertIn('label', wage['properties'])
+        other = transport.load_output_schema('ed_mod_age')['$defs']['route']
+        self.assertNotIn('label', other['properties'])
 
     def test_the_prompt_asks_for_the_route_label(self):
         # CHANGED (2026-10-05, option B): lstatus-specialist.md is gone with

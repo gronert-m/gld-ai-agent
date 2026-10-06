@@ -224,7 +224,13 @@ class QuestionnaireWhenTests(unittest.TestCase):
         self.assertIn('questionnaire_condition', category['$defs'])
         self.assertNotIn('code_alignment',
                          category['properties']['preserve_and_compare']['properties'])
-        schema = transport.load_output_schema('wage_no_compen')
+        # CHANGED (2026-10-05, the number routes): the assertions below read
+        # ed_mod_age. They read wage_no_compen, whose routes have the route
+        # shape of lstatus now (NUMBER_ROUTE_VARIABLES). ed_mod_age is a
+        # structured route variable whose policy allows no routes. Owner,
+        # 2026-10-05: "we should dadd that fo rall variables taht allow
+        # multi_question_construction", and the choice "Two steps".
+        schema = transport.load_output_schema('ed_mod_age')
         route_schema = schema['$defs']['route']
         self.assertNotIn('questionnaire_when', route_schema['properties'])
         self.assertNotIn('substitutes', route_schema['properties'])

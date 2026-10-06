@@ -927,6 +927,9 @@ after the row of the people outside the universe. The route rows of each
 code then add up to the NUMBERS row of that code. On the `relationharm`
 route card, each route also counts its people after the **head rule**, and
 the **head rule rows** follow the row of the people outside the universe.
+From 2026-10-05 the route table of a **number route** also has one row for
+each **route column** whose value is blank, for example "route 1: no value
+in f2", before the row of the people that no route fits.
 
 **Category variable.** A GLD variable with a closed list of codes and
 labels in its contract that a fill can recode. There are 17: urban, male,
@@ -959,13 +962,32 @@ variables. With option B (2026-10-05), lstatus is one of the **chain
 variables** of the LS fill, so an LS request also names the routes, and
 `runtime.route_variables` names lstatus. The lstatus conversation has its
 own list with the routes: the strategies of the lstatus executor, which
-runs no fixed value.
+runs no fixed value. From 2026-10-05 a request with a variable of the
+**number routes** (firmsize_l, firmsize_u or wage_no_compen) names the
+routes too.
 
 **Number routes.** Routes that give a number and not a code. The contracts
-of firmsize_l, firmsize_u and wage_no_compen allow them, but the runtime
-cannot run them yet, so their routes get the **unresolved card** of a
-construction that a later build runs. A later build adds them (owner,
-2026-10-05: "Two steps").
+of firmsize_l, firmsize_u and wage_no_compen allow them
+(`schema_catalog.NUMBER_ROUTE_VARIABLES`). From 2026-10-05 the runtime runs
+them. A route gives a fixed number in its `value` (for example a bound of a
+firm-size band, or the midpoint of an earnings band) or the value of a
+**route column**. The three share the route walk, the classification of the
+find, the **chain source** "data" and the **strategy list** of the
+**category variables**. The route card shows the numbers of the variable
+(the values, or the bands of CARD-RULES.md section 4 with the statistics),
+then the **route table**. A value outside the domain, for example a wage
+below 0, is a flag with its count, never a fail. Before 2026-10-05 their
+routes got the **unresolved card** of a construction that a later build
+runs. Owner, 2026-10-05: "we should dadd that fo rall variables taht allow
+multi_question_construction", and the choice "Two steps".
+
+**Route column.** The number column whose value a **number route** gives,
+in the route's `assign.source_id`, for example the exact count of workers
+or the wage amount of the question that applies. It is a source of kind
+raw_answer, and it must hold numbers. A blank value or a declared missing
+code gives a blank, and no later route runs for that person: the first
+true route wins, as for every route. The route table counts these people
+in their own row.
 
 **Classification (one question or several questions).** The find gives each
 shortlisted variable one of two kinds, with a one-line reason that names the
@@ -1993,7 +2015,9 @@ whose fill gets the route rules: the 17 **category variables**,
 `schema_catalog.CHAIN_VARIABLES`. lstatus is one of them since 2026-10-05
 (option B). `schema_catalog.ROUTE_VARIABLES` (16, with no lstatus) keeps the
 route card and the route executor of the other category variables, because
-lstatus keeps its own executor and card.
+lstatus keeps its own executor and card. From 2026-10-05 the three
+variables of the **number routes** are chain variables too (20 in all), and
+ROUTE_VARIABLES holds them after the 16 category variables (19 in all).
 
 **LAB payload.** The payload of lstatus alone before 2026-10-05 (option B),
 with the pointer `payloads/current.json`. The run no longer builds or loads

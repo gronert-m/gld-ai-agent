@@ -1055,6 +1055,17 @@ class _Compiler:
                 condition = self.temp("route", "byte", self.condition(route["when"]))
                 if "value" in route["assign"]:
                     value, known = _literal(route["assign"]["value"]), "1"
+                elif "source_id" in route["assign"]:
+                    # CHANGED (2026-10-05, the number routes): the value of a
+                    # named number column. A blank value or a declared
+                    # missing code leaves the result blank, and the reached
+                    # test below still stops the later routes.
+                    value = _name(route["assign"]["source_id"])
+                    if self.source_kind(value) != "numeric" or self.kind != "numeric":
+                        raise UnsupportedConstruction(
+                            f"Route column {value} must be a number column for "
+                            f"the number {self.variable}")
+                    known = self.known(value)
                 else:
                     value, known, result_kind = self.expression(route["assign"]["expression"])
                     if result_kind != self.kind:
@@ -1520,6 +1531,14 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
             and construction.get("operation") is None
             and not compiler.target_exists):
         return _category_route_lines(compiler)
+    # CHANGED (2026-10-05, the number routes): the routes of a number route
+    # variable get their own readable form (_number_route_lines).
+    if (compiler.variable in _NUMBER_READABLE
+            and proposal.get("status") != "unresolved"
+            and construction.get("strategy") == "multi_question_construction"
+            and construction.get("operation") is None
+            and not compiler.target_exists):
+        return _number_route_lines(compiler)
     if (compiler.variable != "lstatus" or proposal.get("status") == "unresolved"
             or construction.get("strategy") != "multi_question_construction"
             or compiler.target_exists):
@@ -1561,7 +1580,11 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
 # variables whose routes get the readable form. relationharm keeps the
 # compiled form, because its block ends with the head rule
 # (_Compiler.household_head), which the readable form does not hold.
-_CATEGORY_READABLE = frozenset(schema_catalog.ROUTE_VARIABLES) - {"relationharm"}
+# CHANGED (2026-10-05, the number routes): ROUTE_VARIABLES holds the number
+# route variables too. They have no codes, so they get _number_route_lines.
+_NUMBER_READABLE = frozenset(schema_catalog.NUMBER_ROUTE_VARIABLES)
+_CATEGORY_READABLE = (frozenset(schema_catalog.ROUTE_VARIABLES) - {"relationharm"}
+                      - _NUMBER_READABLE)
 # A byte holds -127 to 100 in Stata. Every category code of the contracts
 # is between 0 and 99.
 _BYTE_LOW, _BYTE_HIGH = -127, 100
@@ -1632,6 +1655,67 @@ def _category_route_lines(compiler: "_Compiler") -> list[str] | None:
             outside = _negate(scope)
             _check_limits(outside[0])
             lines += _wrap(f"replace {variable} = {empty} if {outside[0]}")
+        for entry in proposal["preserve_and_compare"]["preserved_names"]:
+            lines.append(f"clonevar {_name(entry['name'])} = "
+                         f"{_name(entry['source_id'])}")
+        return lines
+    except (_NotReadable, UnsupportedConstruction):
+        return None
+
+
+def _number_route_lines(compiler: "_Compiler") -> list[str] | None:
+    """The readable route lines of a number route variable, or None.
+
+    Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should
+    dadd that fo rall variables taht allow multi_question_construction". The
+    form of _category_route_lines: one gen line, one replace line for each
+    route and one replace line that clears the people outside the universe.
+    A route gives a fixed number or the value of a named number column. A
+    route with a column leaves the result blank when the column is blank or
+    holds a declared missing code, so "<variable> == ." alone cannot stop the
+    later routes. Each later route therefore also tests that no earlier
+    route with a column is true, so the first true route wins, as in the
+    executor. None keeps the compiled form: an undecidable part, a text
+    column, a condition beyond the Stata limits and a word too long for one
+    line."""
+    proposal = compiler.proposal
+    construction = proposal["construction"]
+    variable = compiler.variable
+    try:
+        readable = _Readable(compiler)
+        scope = readable.truth(proposal["scope"]["applies_if"], True)
+        lines = [f"confirm new variable {variable}", f"gen double {variable} = ."]
+        stops: list[tuple] = []
+        for number, route in enumerate(construction["routes"], start=1):
+            assign = route["assign"]
+            condition = readable.truth(route["when"], True)
+            parts = [(f"{variable} == .", "atom", ()),
+                     *(_negate(item) for item in stops), condition]
+            column = assign.get("source_id")
+            if column is not None:
+                column = _name(column)
+                if compiler.source_kind(column) != "numeric":
+                    raise _NotReadable("route column kind")
+                parts.append(readable.blank({"source_id": column}, False))
+                value, words = column, f"the value of {column}"
+                stops.append(condition)
+            else:
+                fixed = assign["value"]
+                if isinstance(fixed, bool) or not isinstance(fixed, (int, float)):
+                    raise _NotReadable("route value")
+                value = _literal(fixed)
+                words = f"value {value}"
+            test = _join(parts, "&")
+            _check_limits(test[0])
+            label = route.get("label")
+            if not (isinstance(label, str) and _SAFE_LABEL.fullmatch(label.strip())):
+                label = words
+            lines += [f"* Route {number}: {label.strip()}",
+                      *_wrap(f"replace {variable} = {value} if {test[0]}")]
+        if scope[1] != "true":
+            outside = _negate(scope)
+            _check_limits(outside[0])
+            lines += _wrap(f"replace {variable} = . if {outside[0]}")
         for entry in proposal["preserve_and_compare"]["preserved_names"]:
             lines.append(f"clonevar {_name(entry['name'])} = "
                          f"{_name(entry['source_id'])}")

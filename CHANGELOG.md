@@ -17,6 +17,83 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: the routes of firmsize_l, firmsize_u and wage_no_compen run, and they give a number (hash: pending)
+
+What changed: the **number routes** run now. firmsize_l, firmsize_u and
+wage_no_compen are route variables, as the category variables are. A route
+gives a fixed number (for example a bound of a firm-size band, or the
+midpoint of an earnings band) or the value of a **route column** (for
+example the exact count of workers, or the wage amount of the question that
+applies).
+- The three share the route walk, the classification of the find (routes
+  only for a variable that the find marked "several questions"), the chain
+  from the data and the **strategy list** of the category variables. A JOB
+  or WAGE fill with one of them lists the routes.
+- A route column is a raw_answer column that holds numbers. A blank value
+  or a declared missing code gives a blank, and no later route runs for
+  that person: the first true route wins. A text column is refused.
+- The output schemas of the three have the route shape of the category
+  variables, with two forms of `assign`: `value` (a fixed number) or
+  `source_id` (a route column). The form with an expression is gone,
+  because no route ran it. The routes of firmsize_l and firmsize_u may read
+  a question now. The catalog was built again, and the audit gives 51 of 51
+  for each probe. The contracts did not change.
+- The executor, the Stata block (the readable form and the compiled form)
+  and the replay of the checker run the routes. Python and Stata give the
+  same rows on invented data.
+- The card is the route card with the numbers of a number: the values (or
+  the bands of CARD-RULES.md section 4 with the statistics), then the route
+  table. Each route counts its people after the template lines. The people
+  of a route column with a blank value get their own row, for example
+  "route 1: no value in f2". A count or a wage below 0 is a flag with its
+  count, never a fail. The card of firmsize_u ends with the pair table.
+- The fill prompt says how a number gives its value.
+
+Why: the owner, 2026-10-05: "we should dadd that fo rall variables taht
+allow multi_question_construction", and the choice "Two steps": the
+category variables first (the strategy list, bb2b593), then the routes that
+give a number, in the same push as option B. Before, the routes of the
+three got the unresolved card "The proposal needs several questions, which
+build D runs."
+
+What you will see: on an invented survey (not your data) with 40 invented
+people, the firmsize_l card shows (some lines left out):
+
+    LOGIC         questionnaire                                 conclusion
+               1  F1 = Yes                                      exact count (value of f2)
+               3  F1 = No -> F3 = 5 to 9                        5 to 9 workers (5)
+                  data                         GLD map
+               1  f1 == 1                      firmsize_l == f2
+               3  f1 == 2 & f3 == 2            firmsize_l == 5
+    NUMBERS    people asked   40
+               -2                                 2    5.0%
+               5                                  3    7.5%
+               Blank                             24   60.0%
+               route  result                           people
+               1      exact count                           9
+               3      5 to 9 workers                        3
+               -      template line: lstatus is not 1       9
+               -      route 1: no value in f2               5
+               -      no route fits                        10
+               flag below 0: 2 people
+    ok    Ready for your decision
+
+The output schemas of the three changed, so the next run on a survey with
+saved JOB or WAGE work asks the rebuild question for JOB and WAGE, once. A
+yes runs the find and the fill of each again (paid). The other agents get
+no question. On the same invented survey, the first request of the JOB
+fill of firmsize_l and firmsize_u grows from 17,615 to 19,476 tokens: the
+two output schemas have the route shape now, and the batch gets the tool
+skip_pattern of a batch with a route variable. The first request of the
+WAGE fill grows from 22,078 to 22,519 tokens. The fill prompt of every
+agent grows by 41 tokens, because the rule of the number assign is in the
+common part of the prompt (tiktoken o200k_base).
+
+Later: a route that gives a blank. The open top band of firmsize_u has no
+route now, so its people show under "no route fits", with a flag.
+
+---
+
 ## 2026-10-05: the minimum ages come from the data when no document states them (hash: pending)
 
 What changed: when the agent finds no minimum age in the documents after
