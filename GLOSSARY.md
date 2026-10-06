@@ -1006,12 +1006,27 @@ data. No model request is made for the check.
 **Data minimum age.** The youngest approved age with an answer in the column
 that a minlaborage or ed_mod_age proposal names first (the school attendance
 question for ed_mod_age, the first question of the labour module for
-minlaborage), with the people at the three youngest ages. Code computes it,
-and the card shows it as a cross-check, on a resolved and on an unresolved
-card. It is never the value: the value comes from the questionnaire, and a
-questionnaire that states no minimum age gives an unresolved proposal with
-the reason "the questionnaire states no minimum age". The agent looks once
-for the age: the find's shortlist and at most one search.
+minlaborage), with the people at the three youngest ages. An answer is a
+value that is not blank and not a declared missing code. Code computes it.
+The agent looks once for the age: the find's shortlist and at most one
+search. When no document states the minimum age, the agent sends an
+unresolved proposal with the reason "the questionnaire states no minimum
+age" (or "no document states a minimum age") and names the column. Code then
+writes a code attempt with the operation `data_minimum`: every row gets the
+data minimum age, and the card says "from the data" (the **value from the
+data**). The person approves it with [a], or gives a documented age with [s].
+A documented age wins: the data minimum is then a cross-check on the card,
+with a flag when the two differ. With no column named, no approved age, a
+column that is not in the data, or nobody with an answer, the card stays
+unresolved and says why. Until 2026-10-05 the data minimum was never the
+value. Owner, 2026-10-05: "we just look at the minimum value where the
+education or labor questona are non missing".
+
+**Value from the data.** The value of minlaborage or ed_mod_age that code
+takes from the data when no document states the minimum age: the **data
+minimum age**, on every row. The operation `data_minimum` computes it in
+Python and in Stata from the approved `age`, so a skipped `age` gives the
+card "waits for age", and a new `age` approval makes the approval stale.
 
 **Household count.** The operation `household_count` of the closed set. Code
 builds `hsize` with it, with no model call: the number of person records
@@ -1627,7 +1642,10 @@ the card "waits for empstat". The proposal may list `empstat` in
 so both forms give the same saved proposal (B4b simulation fix F1,
 2026-10-01). A calculation with an expression is no operation, and build D
 runs it. Build D2b adds `crosswalk` for `industrycat_isic` and `occup_isco`
-(the **crosswalk step**), and the model may pick it too.
+(the **crosswalk step**), and the model may pick it too. The minimum ages
+build (2026-10-05) adds `data_minimum` for `minlaborage` and `ed_mod_age`
+(the **value from the data**). It is built by code only, and it reads the
+approved `age`.
 
 **Weight rule.** The rule of build B4b for `weight` and `weight_q` (owner,
 2026-10-01: "compare the sums with the population of the weight's

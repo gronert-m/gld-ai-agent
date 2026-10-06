@@ -1363,8 +1363,26 @@ def _listed_targets(
 # unresolved, BUT somewhere it should show the minimum age with non-missing
 # values". No other contract defines a module minimum age.
 MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
+# CHANGED (2026-10-05, the minimum ages from the data): the same name is the
+# operation that code writes when no document states the minimum age
+# (schema_catalog.OPERATIONS). Owner, 2026-10-05: "Use the data minimum".
 DATA_MINIMUM = "data_minimum"
 YOUNGEST_AGES = 3
+
+
+def data_minimum_source(proposal: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The source that names the column of the data minimum: the first
+    source of kind raw_answer, or None.
+
+    Added (2026-10-05, the minimum ages from the data), from data_minimum.
+    A column with the name of the variable holds the age limit itself, so
+    it names no question."""
+    for item in proposal.get("sources") or []:
+        if isinstance(item, Mapping) and item.get("kind") == "raw_answer" \
+                and isinstance(item.get("id"), str) \
+                and item["id"] != proposal.get("variable"):
+            return item
+    return None
 
 
 def data_minimum(proposal: Mapping[str, Any],
@@ -1380,16 +1398,15 @@ def data_minimum(proposal: Mapping[str, Any],
     names no column), "no_age" (no approved age), "absent" (the column is
     not in the data) or "no_answer" (nobody has an answer). An answer is a
     value that is not blank and not a declared missing code. Ages and counts
-    only: no other value of the column is kept."""
-    # A column with the name of the variable holds the age limit itself, so
-    # it names no question.
-    sources = [item for item in proposal.get("sources") or []
-               if isinstance(item, Mapping) and item.get("kind") == "raw_answer"
-               and isinstance(item.get("id"), str)
-               and item["id"] != proposal.get("variable")]
-    if not sources:
+    only: no other value of the column is kept.
+
+    CHANGED (2026-10-05, the minimum ages from the data): the count uses
+    constructions.answer_ages, the rule of the operation data_minimum, so
+    the card and the value agree. Before, a declared missing code also
+    matched a value of the other type (a text code and a number)."""
+    source = data_minimum_source(proposal)
+    if source is None:
         return {"status": "no_column", "column": None, "question": None}
-    source = sources[0]
     name = source["id"]
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
@@ -1406,12 +1423,7 @@ def data_minimum(proposal: Mapping[str, Any],
     column = before.get(name)
     if column is None:
         return {"status": "absent", **record}
-    codes = source.get("missing_codes") or []
-    counts: dict[float, int] = {}
-    for value, years in zip(column, age):
-        if _missing(value) or _has(value, codes) or not checker_layer.numeric(years):
-            continue
-        counts[float(years)] = counts.get(float(years), 0) + 1
+    counts = constructions.answer_ages(column, age, source.get("missing_codes") or [])
     if not counts:
         return {"status": "no_answer", **record}
     youngest = sorted(counts)[:YOUNGEST_AGES]
@@ -1940,7 +1952,11 @@ def execute_variable(
                     # reads it as missing, so the two would differ.
                     raise ProposalExecutionError(
                         f"A {variable} recode row cannot map a blank text code")
-    if strategy == "fixed_value_or_metadata" and "value" not in construction:
+    # CHANGED (2026-10-05, the minimum ages from the data): the operation
+    # data_minimum has the strategy fixed_value_or_metadata and no value,
+    # because code computes the value (constructions.row_function).
+    if strategy == "fixed_value_or_metadata" and operation is None \
+            and "value" not in construction:
         raise ProposalExecutionError(f"The {variable} fixed value is missing")
 
     # CHANGED (2026-09-30, household fill): the fill runs after the copy or

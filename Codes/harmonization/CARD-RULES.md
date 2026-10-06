@@ -265,6 +265,23 @@ count. Before the approval, the card says that it is not weighted yet.
   questionnaire states no minimum age". Owner, 2026-10-04: "it should still
   show unresolved, BUT somewhere it should show the minimum age with
   non-missing values".
+- CHANGED (2026-10-05, the minimum ages from the data): when no document
+  states the minimum age and the data minimum has a count, the card is the
+  card of the value from the data. WHAT says "computed by code". LOGIC
+  starts with "from the data: every row gets the youngest approved age with
+  an answer to <column>", then the data minimum lines, with no flag. NOTES
+  gives the basis ("the questionnaire states no minimum age, so code took
+  the youngest approved age with an answer to <column>") and the reason.
+  The keys are [a], [s], [k] and [c]: [s] opens the conversation, so the
+  person can give a documented age, which wins. The card stays unresolved
+  when code cannot take the value, and the data minimum line says why:
+  "data minimum: age is not approved, so code cannot take the youngest age
+  with an answer to <column>", or "no column of <the question> is named, so
+  code cannot take the youngest age with an answer". A resolved card keeps
+  "cannot show". Owner, 2026-10-05: "how about the PART WITH THE minimum
+  age values? like if its not in the quesitonnaire in one go, we just look
+  at the minimum value where the education or labor questona are non
+  missing", and the choice "Use the data minimum".
 - A text result (for example wave, hhid, subnatid1 as a copy): with at most
   12 distinct values, each of at most 30 characters, NUMBERS gives one row
   for each value with its count and share, as a categorical variable has
@@ -442,6 +459,9 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on the branch build/option-b (the subnatid1 rule "code - name",
   hash pending): the subnatid1 recode table with the text "<code> - <name>"
   that code writes from the labels.
+- Built on the branch build/option-b (the minimum ages from the data, hash
+  pending): the card of the value from the data of minlaborage and
+  ed_mod_age (rule 3).
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 

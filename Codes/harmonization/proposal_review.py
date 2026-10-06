@@ -1237,6 +1237,24 @@ NO_MINIMUM_AGE = "the questionnaire states no minimum age"
 NO_DOCUMENT_AGE = "no document states a minimum age"
 
 
+def minimum_age_reason(proposal: Mapping[str, Any]) -> str | None:
+    """NO_MINIMUM_AGE or NO_DOCUMENT_AGE when a limitation issue of a
+    minlaborage or ed_mod_age proposal starts with it, else None.
+
+    Added (2026-10-05, the minimum ages from the data), from
+    unresolved_logic. The run then takes the value from the data
+    (section_run, code_built.data_minimum_proposal). Owner, 2026-10-05: "Use
+    the data minimum"."""
+    if proposal.get("variable") not in MINIMUM_AGE_VARIABLES:
+        return None
+    for reason in (NO_MINIMUM_AGE, NO_DOCUMENT_AGE):
+        if any(isinstance(item, Mapping) and isinstance(item.get("issue"), str)
+               and item["issue"].strip().casefold().startswith(reason)
+               for item in proposal.get("limitations") or []):
+            return reason
+    return None
+
+
 _FOUR_DIGIT_CODE = re.compile(r"[0-9]{4}")
 
 
@@ -4201,6 +4219,11 @@ def _operation_line(construction: Mapping[str, Any], variable: str) -> str | Non
         key = _terminal_text(construction.get("key_variable") or "unknown")
         return (f"household_count: {variable} = the people with the same "
                 f"approved {key}")
+    if operation == "data_minimum":
+        # CHANGED (2026-10-05, the minimum ages from the data). Owner,
+        # 2026-10-05: "Use the data minimum". The card says "from the data".
+        return (f"from the data: every row gets the youngest approved age with "
+                f"an answer to {source}")
     detail = _terminal_text(construction.get("detail_variable") or "unknown")
     version = _terminal_text(construction.get("version") or "unknown")
     if operation == "isic_broad_group":
@@ -6232,7 +6255,8 @@ def route_note_line(proposal: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
-                       result: Mapping[str, Any] | None) -> list[str]:
+                       result: Mapping[str, Any] | None, *,
+                       unresolved: bool = False) -> list[str]:
     """The data minimum of minlaborage or ed_mod_age, for a resolved and an
     unresolved card: "youngest age with an answer to <column> (<question>):
     N", the rows of the three youngest ages, and a flag when the proposed
@@ -6240,7 +6264,15 @@ def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
     Added (2026-10-04, the minimum ages). Owner, 2026-10-04: "it should
     still show unresolved, BUT somewhere it should show the minimum age with
-    non-missing values"."""
+    non-missing values".
+
+    CHANGED (2026-10-05, the minimum ages from the data): when no document
+    states the minimum age, the run takes the value from the data. So on an
+    unresolved card (``unresolved``), the line of a missing column or of an
+    age that is not approved says that code cannot take the value: "so code
+    cannot take the youngest age with an answer". A card of the operation
+    data_minimum has no flag, because its value is the data minimum. Owner,
+    2026-10-05: "Use the data minimum"."""
     diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
     held = diagnostics.get(_DATA_MINIMUM) if isinstance(diagnostics, Mapping) else None
     if not isinstance(held, Mapping):
@@ -6251,13 +6283,14 @@ def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     named = f"{column} ({question})" if question else column
     status = held.get("status")
     room = LINE_LIMIT - CARD_LABEL - 4
+    verb = "take" if unresolved else "show"
     if status == "no_column":
         what = ("the school attendance question" if variable == "ed_mod_age"
                 else "the first question of the labour module")
         return _fold(f"data minimum: no column of {what} is named, so code "
-                     "cannot show the youngest age with an answer", room)
+                     f"cannot {verb} the youngest age with an answer", room)
     if status == "no_age":
-        return _fold(f"data minimum: age is not approved, so code cannot show "
+        return _fold(f"data minimum: age is not approved, so code cannot {verb} "
                      f"the youngest age with an answer to {named}", room)
     if status == "absent":
         return _fold(f"data minimum: {column} is not in the data", room)
@@ -6272,6 +6305,9 @@ def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         for item in ages), room)
     construction = proposal.get("construction")
     value = construction.get("value") if isinstance(construction, Mapping) else None
+    if isinstance(construction, Mapping) \
+            and construction.get("operation") == _DATA_MINIMUM:
+        return lines
     if checker_layer.numeric(value) and not checker_layer.equal(value, youngest):
         text = (f"The proposed {variable} {_scalar_text(value)} differs from the "
                 f"data minimum {_scalar_text(youngest)}")
@@ -6486,6 +6522,16 @@ def _unresolved_proposal(root: Path) -> bool:
     return isinstance(proposal, Mapping) and proposal.get("status") == "unresolved"
 
 
+def _from_data(root: Path) -> bool:
+    """True when the accepted proposal of the attempt has the operation
+    data_minimum (the value from the data). Added (2026-10-05, the minimum
+    ages from the data)."""
+    proposal = _accepted_proposal(root)
+    construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
+    return isinstance(construction, Mapping) \
+        and construction.get("operation") == _DATA_MINIMUM
+
+
 def _codes_column(proposal: Mapping[str, Any],
                   words: str = CODES_UNREADABLE) -> str | None:
     """The column of the R7 case, or None when the case does not apply.
@@ -6534,12 +6580,11 @@ def unresolved_logic(proposal: Mapping[str, Any],
     # questionnaire does not state gives its reason as the LOGIC line.
     # CHANGED (2026-10-05, option B): and a minimum age of a survey with no
     # document (NO_DOCUMENT_AGE).
-    if origin is None and proposal.get("variable") in MINIMUM_AGE_VARIABLES:
-        for reason in (NO_MINIMUM_AGE, NO_DOCUMENT_AGE):
-            if any(isinstance(item, Mapping) and isinstance(item.get("issue"), str)
-                   and item["issue"].strip().casefold().startswith(reason)
-                   for item in proposal.get("limitations") or []):
-                return reason, False
+    # CHANGED (2026-10-05, the minimum ages from the data): the rule is
+    # minimum_age_reason, which the run reads too.
+    reason = minimum_age_reason(proposal) if origin is None else None
+    if reason is not None:
+        return reason, False
     if origin is None:
         column = _codes_column(proposal)
         if column is not None:
@@ -6581,7 +6626,8 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
         result = _read_result(root) if variable in MINIMUM_AGE_VARIABLES else None
     except (ProposalReviewError, OSError, ValueError):
         result = None
-    _block(screen, "LOGIC", [logic] + data_minimum_lines(screen, proposal, result))
+    _block(screen, "LOGIC", [logic] + data_minimum_lines(screen, proposal, result,
+                                                         unresolved=True))
     notes: list[str] = []
     for item in proposal.get("limitations") or []:
         if not isinstance(item, Mapping):
@@ -7260,15 +7306,22 @@ def review_attempt(
     # (task.json origin code_built) has the keys [a] [k] [c] and no [s],
     # because no model is involved (decision B2-D14). "s" asks again.
     by_code = _task_record(root).get("origin") == CODE_BUILT
+    # CHANGED (2026-10-05, the minimum ages from the data): the card of a
+    # minimum age from the data (the operation data_minimum) keeps [s] when
+    # the run gives it a conversation, so the person can give a documented
+    # age. A documented age wins. Every other card from code keeps no [s],
+    # also when a callback is given (decision B2-D14).
+    talks = converse is not None and (not by_code or _from_data(root))
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
-                    and not unresolved, code=not unresolved, spawn=not by_code)
+                    and not unresolved, code=not unresolved,
+                    spawn=not by_code or talks)
     while True:
         screen.blank()
         screen.line(keys)
         answer = screen.ask(_key_prompt(screen, variable))
-        if by_code and answer is not None and answer.strip().casefold() in {
-                "s", "spawn"}:
+        if by_code and not talks and answer is not None \
+                and answer.strip().casefold() in {"s", "spawn"}:
             screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)
             continue
         # CHANGED (2026-10-01, B4b item 13): the card conversation.

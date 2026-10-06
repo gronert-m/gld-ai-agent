@@ -13,6 +13,9 @@ letter, every ISIC section of each version and the ISCO major groups. The
 derived blocks read the GLD column of the detailed variable. One case runs
 the industrycat_isic block and then the industrycat10 block in one do-file,
 in template order (B2 plan, R1). Every value is invented.
+
+CHANGED (2026-10-05, the minimum ages from the data): the cases of the
+operation data_minimum (MINIMUM_CASES) read the approved age.
 """
 from __future__ import annotations
 
@@ -36,6 +39,7 @@ from test_geo_stata_parity import assertion_lines  # noqa: E402
 from test_band_midpoint import band_proposal  # noqa: E402
 from test_crosswalk import crosswalk_proposal  # noqa: E402
 from test_hsize_count import count_proposal  # noqa: E402
+from test_minimum_ages import from_data  # noqa: E402
 from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
 from test_template_adapter import render  # noqa: E402
@@ -81,6 +85,25 @@ def isic_rows(version: str) -> list[str]:
     rows += ["0400", "R" if version != "isic_4" else "V", "011", "a"]
     return rows
 
+
+# CHANGED (2026-10-05, the minimum ages from the data): two cases of the
+# code-only operation data_minimum. A number has a declared missing code and
+# a blank. A text has a declared text code, a text of spaces and a blank. The
+# approved age has a blank. Owner, 2026-10-05: "Use the data minimum". The
+# cases are added to CASES; no assertion changes. test_minimum_ages runs
+# them alone too.
+MINIMUM_CASES = [
+    ("minlaborage from the data of a number",
+     lambda: from_data("minlaborage", "q1", missing=[9]),
+     {"q1": [9.0, NAN, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0]},
+     {"q1": "numeric"}, {},
+     {"age": [2.0, 3.0, 6.0, 6.0, 7.0, 9.0, 40.0, NAN]}),
+    ("ed_mod_age from the data of a text",
+     lambda: from_data("ed_mod_age", "t1", missing=["X"]),
+     {"t1": ["X", "  ", "", "yes", "no", "yes"]},
+     {"t1": "string"}, {},
+     {"age": [3.0, 4.0, 5.0, 7.0, 8.0, NAN]}),
+]
 
 # (name, proposal, columns, column types, display formats, approved columns)
 CASES = [
@@ -197,7 +220,7 @@ CASES = [
      {"industrycat_isic": "string"}, {},
      {"lstatus": [1] * (len(isic_rows(version)) - 1) + [2]})
     for version in ("isic_2", "isic_3", "isic_3.1", "isic_4")
-]
+] + MINIMUM_CASES
 
 
 def python_values(proposal, columns, types, formats, approved):

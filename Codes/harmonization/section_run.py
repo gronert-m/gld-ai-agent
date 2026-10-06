@@ -2231,7 +2231,10 @@ def run_agent(
         if variable in schema_catalog.CODE_DERIVED \
                 or variable in schema_catalog.CODE_COUNTED:
             return None
-        if _origin(attempt) not in _TALK_FROM:
+        # CHANGED (2026-10-05, the minimum ages from the data): the card of a
+        # minimum age that code took from the data opens the conversation,
+        # so the person can give a documented age. A documented age wins.
+        if _origin(attempt) not in _TALK_FROM and not from_data(attempt):
             return None
         if store.missing(variable, proposal_of(model_attempt_of(attempt))):
             return None
@@ -2391,6 +2394,11 @@ def run_agent(
                 continue
             if attempt is None or state_record is None:
                 raise SectionRunError(f"The {variable} attempt is missing.")
+            # CHANGED (2026-10-05, the minimum ages from the data): a
+            # minlaborage or ed_mod_age proposal whose documents state no
+            # minimum age gets its value from the data (minimum_step).
+            if minimum_step(variable, attempt, state_record):
+                continue
             # S7 (B2): industrycat10 and occup by code when the detailed
             # variable and its version are approved. Else the model's broad
             # map is the card (the broad fallback).
@@ -2733,6 +2741,74 @@ def run_agent(
             if not attempt.is_dir():
                 return None
         return None
+
+    def from_data(attempt: Path | None) -> bool:
+        """True for a code attempt of a minimum age from the data (the
+        operation data_minimum). Added (2026-10-05, the minimum ages from
+        the data)."""
+        if attempt is None or _origin(attempt) != code_built.CODE_BUILT:
+            return False
+        proposal = proposal_of(attempt)
+        construction = proposal.get("construction") \
+            if isinstance(proposal, Mapping) else None
+        return isinstance(construction, Mapping) \
+            and construction.get("operation") == proposal_executor.DATA_MINIMUM
+
+    def minimum_step(variable: str, attempt: Path, state_record: Any) -> bool:
+        """The minimum age from the data: a code attempt with the operation
+        data_minimum, or the card that says why code cannot take it. It
+        returns True when it wrote an attempt.
+
+        Added (2026-10-05, the minimum ages from the data). Owner,
+        2026-10-05: "if its not in the quesitonnaire in one go, we just look
+        at the minimum value where the education or labor questona are non
+        missing", and the choice "Use the data minimum". The step reads a
+        model proposal of minlaborage or ed_mod_age with no decision that is
+        unresolved with the reason "the questionnaire states no minimum age"
+        or "no document states a minimum age". When age is approved and the
+        column that the proposal names has an answer, code writes the
+        attempt, and its card says "from the data". Else the model card
+        stays, and its data minimum line says why (no column named, age not
+        approved, the column not in the data, or nobody with an answer). A
+        proposal with a documented age is not read: a documented age wins.
+        No model call."""
+        if variable not in proposal_executor.MINIMUM_AGE_VARIABLES \
+                or _origin(attempt) is not None \
+                or state_record.failure_stage is not None:
+            return False
+        proposal = proposal_of(attempt)
+        if not isinstance(proposal, Mapping) or proposal.get("status") != "unresolved" \
+                or proposal_review.minimum_age_reason(proposal) is None:
+            return False
+        age = store.column(schema_catalog.DATA_MINIMUM_AGE)
+        if age is None:
+            return False
+        found = proposal_executor.data_minimum(proposal, loader_of(variable)(), age)
+        if found.get("status") != "counted":
+            return False
+        try:
+            built = code_built.data_minimum_proposal(
+                payload, variable, proposal, section=section,
+                columns=set(payload.available_columns))
+        except run_common.RunError as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+            return True
+        if built is None:
+            code_unresolved(variable, f"the assembled data holds {variable} and "
+                            f"{variable}_src", attempt)
+            return True
+        try:
+            code_built.write_code_attempt(
+                survey, payload, variable, built, section=section,
+                basis=code_built.data_minimum_basis(
+                    str(found["column"]), found.get("question"),
+                    proposal_review.minimum_age_reason(proposal)),
+                fields={"model_attempt": attempt.name})
+        except (ValueError, run_common.RunError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+        return True
 
     def derive_source(attempt: Path) -> bool:
         """True when the current attempt of a broad variable is one after

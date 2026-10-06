@@ -36,6 +36,12 @@ weight = source and no weight_q; a period weight gives weight_q = source and
 weight = source / k; any other result shows the ratios, and the agent
 reasons." Code computes the verdict from the sums and the WDI populations,
 the fill and the checker read it, and the facts hold sums and ratios only.
+
+CHANGED (2026-10-05, the minimum ages from the data): data_minimum_proposal
+gives minlaborage or ed_mod_age from the data when the agent says that no
+document states the minimum age. Owner, 2026-10-05: "Use the data minimum".
+The agent names the column of the question, and the operation data_minimum
+gives every row the youngest approved age with an answer in that column.
 """
 from __future__ import annotations
 
@@ -60,6 +66,7 @@ import checker_layer  # noqa: E402
 import constructions  # noqa: E402
 import run_common  # noqa: E402
 import payload_builder  # noqa: E402
+import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
@@ -1049,6 +1056,75 @@ def count_proposal(payload: Any, variable: str, *, section: str,
         "key_variable": key, "evidence_refs": ["e1"],
         "explanation": ("Code counts the person records with the same approved "
                         f"{key}. Every person record counts."),
+    }
+    return keep_assembled(proposal, columns)
+
+
+# ---------------------------------------------------------------------------
+# the minimum ages from the data (2026-10-05)
+# ---------------------------------------------------------------------------
+
+# The id of the evidence item of the data, which the construction cites.
+DATA_MINIMUM_EVIDENCE = "e-data-minimum"
+
+
+def data_minimum_basis(column: str, question: str | None, reason: str) -> str:
+    """The one-line basis of a minimum age from the data, for example "no
+    document states a minimum age, so code took the youngest approved age
+    with an answer to q_work". Names only, never a value."""
+    named = f"{column} ({question})" if question else column
+    return (f"{reason}, so code took the youngest approved age with an answer "
+            f"to {named}")
+
+
+def data_minimum_proposal(payload: Any, variable: str, model: Mapping[str, Any],
+                          *, section: str, columns: Sequence[str] | set[str]
+                          ) -> dict[str, Any] | None:
+    """The code-built proposal of minlaborage or ed_mod_age from the data:
+    the operation data_minimum on the column that the model proposal names.
+
+    Added (2026-10-05, the minimum ages from the data). Owner, 2026-10-05:
+    "if its not in the quesitonnaire in one go, we just look at the minimum
+    value where the education or labor questona are non missing", and the
+    choice "Use the data minimum". ``model`` is the unresolved proposal of
+    the agent whose documents state no minimum age. The agent names the
+    column (the first source of kind raw_answer); code computes the value.
+    The proposal keeps the dependencies, the sources, the questions, the
+    bindings, the evidence and the limitations of the model proposal, so the
+    card names the question and the reason, and a question filter that
+    names a GLD variable stays valid. Its scope is everyone, because the
+    minimum age is the same on every row. It reads the approved age as an
+    approved column (schema_catalog.OPERATION_INPUTS), so it needs no
+    dependency on age. None when code must build nothing (decision B2-D24:
+    <name>_src is also an assembled column)."""
+    operation = schema_catalog.OPERATIONS["data_minimum"]
+    if variable not in operation.variables or model.get("variable") != variable:
+        raise CodeBuiltError(f"Code takes no {variable} from the data.")
+    source = proposal_executor.data_minimum_source(model)
+    if source is None:
+        raise CodeBuiltError(f"The {variable} proposal names no column of the question.")
+    column = str(source["id"])
+    proposal = proposal_frame(payload, variable, section=section)
+    for name in ("dependencies", "sources", "questions", "bindings", "evidence",
+                 "limitations"):
+        held = model.get(name)
+        proposal[name] = copy.deepcopy(list(held)) if isinstance(held, list) else []
+    held = model.get("dependency_revisions")
+    proposal["dependency_revisions"] = copy.deepcopy(dict(held)) \
+        if isinstance(held, Mapping) else {}
+    taken = {item.get("id") for item in proposal["evidence"] if isinstance(item, Mapping)}
+    if DATA_MINIMUM_EVIDENCE in taken:
+        raise CodeBuiltError(f"The {variable} proposal already has the evidence id "
+                             f"{DATA_MINIMUM_EVIDENCE}.")
+    proposal["evidence"].append({"id": DATA_MINIMUM_EVIDENCE, "kind": "profile",
+                                 "reference": column, "page": None, "quote": None})
+    proposal["construction"] = {
+        "strategy": operation.strategy, "operation": operation.name,
+        "source_id": column, "age_variable": schema_catalog.DATA_MINIMUM_AGE,
+        "evidence_refs": [DATA_MINIMUM_EVIDENCE],
+        "explanation": ("Code gives every row the youngest approved age with an "
+                        f"answer to {column}, because no document states the "
+                        "minimum age."),
     }
     return keep_assembled(proposal, columns)
 

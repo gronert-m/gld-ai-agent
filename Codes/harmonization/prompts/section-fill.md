@@ -123,10 +123,13 @@ shortlist and at most one search. When the questionnaire states no minimum
 age, send an unresolved proposal with the limitation issue "the
 questionnaire states no minimum age", and read no more. List the column of
 the question first in `sources`, with the kind `raw_answer`, and bind the
-question to it: the school attendance question for ed_mod_age, and the
-first question of the labour module for minlaborage. Code shows on the card
-the youngest age with an answer in that column. Never take the value from
-the data.
+question to it: the school attendance question for ed_mod_age (never the
+educational attainment question), and the first question of the labour
+module for minlaborage. Code then sets the value to the youngest approved
+age with an answer in that column, and the card says "from the data". Do
+not write that value yourself. When a document states the minimum age, send
+that age. A documented age wins, and the card shows the data minimum as a
+cross-check.
 <!-- section: LS -->
 When the survey has no document, send an unresolved minlaborage proposal
 with the limitation issue "no document states a minimum age".

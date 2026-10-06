@@ -15,14 +15,21 @@ The tests:
   survey and proposal (the golden files lstatus-parity-*). The labor-age
   rule and the provided comparison work as before.
 - No document. The LS find is a model find from the column index, the
-  minlaborage card is unresolved and shows the data minimum, and the
-  lstatus routes come from the data chain with counted steps.
+  minlaborage card takes its value from the data, and the lstatus routes
+  come from the data chain with counted steps.
 - Saved work of 7a906b8. The rebuild question names LS and counts the
   lstatus approval of the LAB payload, no answer keeps every file, and a
   yes replays the saved extract (no read) and fills the three cards. A
   proposal with no decision or a failed attempt of the LAB payload gets the
   question too (check round 1).
 - Stata. Python and Stata give the same lstatus rows for both proposals.
+
+CHANGED (2026-10-05, the minimum ages from the data): with no document, the
+minlaborage card is a card from code with the value from the data, and [a]
+approves it. It was an unresolved card. Owner, 2026-10-05: "how about the
+PART WITH THE minimum age values? like if its not in the quesitonnaire in
+one go, we just look at the minimum value where the education or labor
+questona are non missing", and the choice "Use the data minimum".
 
 Every column, code, label and value is invented (ls_fixtures.py). A
 scripted runner answers every session. No model call and no network call
@@ -157,27 +164,62 @@ class NoDocumentTests(lf.ParityCase):
         self.assertEqual("data", fill["runtime"]["route_chain"]["source"])
         self.assertIn("column_index", fill["evidence"])
 
-    def test_the_minlaborage_card_is_unresolved_with_the_data_minimum(self):
+    def test_the_minlaborage_card_takes_the_data_minimum(self):
+        # CHANGED (2026-10-05, the minimum ages from the data): this test was
+        # test_the_minlaborage_card_is_unresolved_with_the_data_minimum. It
+        # asserted "proposal: unresolved", "Unresolved: approval is
+        # unavailable", the LOGIC line "no document states a minimum age" and
+        # a current proposal with no construction ("Never the value"). Owner,
+        # 2026-10-05: "Use the data minimum". Now code writes an attempt with
+        # the operation data_minimum from the unresolved proposal of the
+        # model, and the card says "from the data". The data minimum lines
+        # do not change.
         _script, code, lines, _held = self.run_ls()
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
         card = text[text.index("Labour (LS) 1/3 - minlaborage"):
                     text.index("minlaborage >")]
-        self.assertIn("proposal: unresolved", card)
-        self.assertIn("Unresolved: approval is unavailable", card)
-        self.assertIn("LOGIC      no document states a minimum age", card)
+        self.assertNotIn("proposal: unresolved", card)
+        self.assertNotIn("Unresolved: approval is unavailable", card)
+        self.assertIn("from the data: every row gets the youngest approved age with "
+                      "an answer to q_work", " ".join(card.split()))
+        self.assertIn("limit: no document states a minimum age", card)
         self.assertIn("youngest age with an answer to q_work: 8", card)
         self.assertIn("three youngest ages: 8 (1 person), 12 (1 person), "
                       "35 (1 person)", card)
-        # Never the value: the unresolved proposal has no construction.
+        self.assertIn("Ready for your decision", card)
+        # The value comes from code: the model proposal stays unresolved,
+        # and the code attempt names it.
         attempt = lf.current_attempt(self, "minlaborage")
         proposal = json.loads((attempt / "proposal.json").read_text(encoding="utf-8"))
-        self.assertEqual(("unresolved", None),
-                         (proposal["status"], proposal["construction"]))
+        self.assertEqual(("proposed", "data_minimum"),
+                         (proposal["status"], proposal["construction"]["operation"]))
+        task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+        model = json.loads((attempt.parent / task["model_attempt"] / "proposal.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(("unresolved", None), (model["status"], model["construction"]))
+
+    def test_the_approved_data_minimum_goes_to_the_labor_age_rule(self):
+        # Added (2026-10-05, the minimum ages from the data): [a] approves
+        # the data minimum 8, and the labor-age rule reads it. Nobody is
+        # younger than 8 here. With the stated 15 of the conversation, 2
+        # people are (test_the_lstatus_routes_come_from_the_data_chain).
+        _script, code, lines, held = self.run_ls("a", "a", "k")
+        text = "\n".join(lines)
+        self.assertEqual((0, []), (code, held), text)
+        self.assertIn("minlaborage approved", text)
+        card = "\n".join(lf.card_of(lines))
+        self.assertIn("labor-age rule missing when approved age < minlaborage or "
+                      "blank: 0 people", card)
+        self.assertEqual("approved", review.outcome(lf.current_attempt(self,
+                                                                       "minlaborage")))
 
     def test_the_lstatus_routes_come_from_the_data_chain(self):
         # [s] on the minlaborage card: the person states 15, then approves
         # it. The lstatus card then runs with the labor-age rule.
+        # CHANGED (2026-10-05, the minimum ages from the data): the [s] is
+        # now on the card from the data. A stated age wins, as before. The
+        # answers and the assertions do not change.
         _script, code, lines, held = self.run_ls(
             "s", "Use 15: the survey design says 15.", "", "a", "a", "k")
         text = "\n".join(lines)

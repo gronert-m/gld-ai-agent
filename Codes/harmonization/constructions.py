@@ -39,6 +39,12 @@ CHANGED (2026-10-04, build D2a): the code-only operation household_count
 gives hsize, the number of person records with the same approved hhid
 (owner, 2026-10-04: "1 2 6 7"; build D, item 2: "hsize: a count per
 household").
+
+CHANGED (2026-10-05, the minimum ages from the data): the code-only
+operation data_minimum gives minlaborage or ed_mod_age, the youngest
+approved age with an answer to the question (owner, 2026-10-05: "we just
+look at the minimum value where the education or labor questona are non
+missing", and the choice "Use the data minimum").
 """
 from __future__ import annotations
 
@@ -603,6 +609,49 @@ def household_sizes(keys: Sequence[Any]) -> list[Any]:
 
 
 # ---------------------------------------------------------------------------
+# data_minimum (2026-10-05, the minimum ages from the data)
+# ---------------------------------------------------------------------------
+
+def answered(value: Any, missing_codes: Sequence[Any] = ()) -> bool:
+    """True for an answer: a value that is not blank and not a declared
+    missing code. A text of spaces is blank (checker_layer.missing), and a
+    text compares exactly with a text code, as in Stata.
+
+    Added (2026-10-05, the minimum ages from the data). The card of the
+    data minimum (proposal_executor.data_minimum) and the operation
+    data_minimum use this one rule, so the card and the value agree."""
+    return not checker_layer.missing(value) and not _declared_missing(value, missing_codes)
+
+
+def answer_ages(values: Sequence[Any], ages: Sequence[Any],
+                missing_codes: Sequence[Any] = ()) -> dict[float, int]:
+    """The people with an answer in ``values`` at each approved age, as
+    {age: people}. A row with no numeric age does not count. Ages and counts
+    only (Added 2026-10-05, the minimum ages from the data)."""
+    counts: dict[float, int] = {}
+    for value, years in zip(values, ages):
+        if not answered(value, missing_codes) or not checker_layer.numeric(years):
+            continue
+        counts[float(years)] = counts.get(float(years), 0) + 1
+    return counts
+
+
+def youngest_answer_age(values: Sequence[Any], ages: Sequence[Any],
+                        missing_codes: Sequence[Any] = ()) -> int | float | None:
+    """The youngest approved age with an answer in ``values``, or None when
+    nobody has an answer. A whole age is an int.
+
+    Added (2026-10-05, the minimum ages from the data). Owner, 2026-10-05:
+    "we just look at the minimum value where the education or labor
+    questona are non missing"."""
+    counts = answer_ages(values, ages, missing_codes)
+    if not counts:
+        return None
+    youngest = min(counts)
+    return int(youngest) if youngest.is_integer() else youngest
+
+
+# ---------------------------------------------------------------------------
 # one operation over the rows
 # ---------------------------------------------------------------------------
 
@@ -732,6 +781,21 @@ def row_function(
             raise OperationError(f"The approved {key} column is unavailable")
         sizes = household_sizes(approved[key])
         return lambda row: (sizes[row], False)
+    if name == "data_minimum":
+        # CHANGED (2026-10-05, the minimum ages from the data): every row
+        # gets the youngest approved age with an answer in the column of the
+        # question. Owner, 2026-10-05: "Use the data minimum".
+        source = construction["source_id"]
+        age = construction.get("age_variable")
+        if age != schema_catalog.DATA_MINIMUM_AGE:
+            raise OperationError(f"The age of {variable} is not known")
+        approved = approved_columns or {}
+        if age not in approved:
+            raise OperationError(f"The approved {age} column is unavailable")
+        youngest = youngest_answer_age(column(source), approved[age], codes(source))
+        if youngest is None:
+            raise OperationError(f"Nobody has an answer to {source}")
+        return lambda row: (youngest, False)
     detail = construction["detail_variable"]
     if detail != schema_catalog.CODE_INPUTS.get(variable):
         raise OperationError(f"The detailed variable of {variable} is not known")
@@ -1040,6 +1104,37 @@ def _count_lines(compiler: Any, key: str, target: str, guard: str) -> list[str]:
     ]
 
 
+def _minimum_lines(compiler: Any, source: str, age: str, target: str,
+                   guard: str) -> list[str]:
+    """The Stata lines of data_minimum.
+
+    Added (2026-10-05, the minimum ages from the data). An answer is a
+    known value (not missing and not a declared missing code), and a text
+    answer needs a character that is not a space, as in Python (answered).
+    The youngest approved age of the people with an answer goes to every row
+    in scope. Nobody with an answer stops the do-file with exit 459, as
+    Python raises OperationError. The GLD column age exists, because the age
+    block comes before the blocks of minlaborage and ed_mod_age."""
+    known = compiler.known(source)
+    answer = _local(compiler, "answer")
+    return [
+        f"tempvar {answer}",
+        f"capture confirm string variable {source}",
+        "if _rc == 0 {",
+        f'    generate byte `{answer}\' = {known} & strtrim({source}) != ""',
+        "}",
+        "else {",
+        f"    generate byte `{answer}' = {known}",
+        "}",
+        f"quietly summarize {age} if `{answer}' == 1 & !missing({age})",
+        "if r(N) == 0 {",
+        f'    display as error "Nobody has an answer to {source}"',
+        "    exit 459",
+        "}",
+        f"replace {target} = r(min) if ({guard})",
+    ]
+
+
 def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
                 guard: str) -> list[str]:
     """The Stata lines of one operation, for template_adapter._Compiler.
@@ -1086,6 +1181,14 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
         if key not in schema_catalog.CODE_COUNTED.values():
             raise OperationError("The key of the count is not known")
         return _count_lines(compiler, key, target, guard)
+    if name == "data_minimum":
+        # CHANGED (2026-10-05, the minimum ages from the data).
+        source = construction["source_id"]
+        compiler.source_kind(source)
+        age = construction.get("age_variable")
+        if age != schema_catalog.DATA_MINIMUM_AGE:
+            raise OperationError("The age of the minimum is not known")
+        return _minimum_lines(compiler, source, age, target, guard)
     if name == "isic_broad_group":
         version = construction["version"]
         if version not in schema_catalog.ISIC_VERSIONS:

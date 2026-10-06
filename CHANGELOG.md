@@ -17,6 +17,82 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-05: the minimum ages come from the data when no document states them (hash: pending)
+
+What changed: when the agent finds no minimum age in the documents after
+one look, code now sets the value from the data (the **value from the
+data**). minlaborage gets the youngest approved age with an answer to the
+first question of the labour module. ed_mod_age gets the youngest approved
+age with an answer to the school attendance question, never the
+educational attainment question.
+- The agent works as before. It sends an unresolved proposal with the
+  reason "the questionnaire states no minimum age" (or "no document states
+  a minimum age"), and it names the column of the question first. It never
+  writes the value.
+- Code then writes a code attempt with the new code-only operation
+  `data_minimum`. The operation computes the **data minimum age** from the
+  approved age, in Python and in Stata, so the do-file gives the same
+  value. An answer is a value that is not blank and not a declared missing
+  code.
+- The card says "from the data" and shows the three youngest ages with
+  their people. [a] approves it. [s] opens the conversation, so you can
+  give a documented age.
+- A documented age wins. The data minimum then stays a cross-check on the
+  card, with its flag when the two differ.
+- When code cannot take the value, the card stays unresolved and says why:
+  no column is named, age is not approved, the column is not in the data,
+  or nobody has an answer.
+- The labor-age rule of lstatus reads the approved value. The education
+  universe of the do-file (the "Correction min age" lines of the template)
+  reads the approved ed_mod_age.
+- A saved unresolved proposal with no decision gets its value from the
+  data in the next run, after age is approved. No model request is made.
+- The look_once and data_minimum statements of the minlaborage and
+  ed_mod_age contracts follow the decision. The attendance_age statement of
+  ed_mod_age no longer forbids the youngest respondent that code takes. The
+  policies list the operation, the fill prompt says the same, and the
+  catalog was built again. The audit gives 51 of 51 for each probe.
+
+Why: the owner, 2026-10-05: "how about the PART WITH THE minimum age values?
+like if its not in the quesitonnaire in one go, we just look at the minimum
+value where the education or labor questona are non missing", and the
+choice "Use the data minimum". Before, the data minimum was a cross-check
+only, and the card stayed unresolved.
+
+What you will see: on an invented survey (not your data) whose
+questionnaire states no minimum age, the minlaborage card was:
+
+    LOGIC      the questionnaire states no minimum age
+               youngest age with an answer to q_work: 15
+               three youngest ages: 15 (1 person), 48 (1 person)
+    flag  Unresolved: approval is unavailable
+    [s] spawn agent (billable)   [k] skip
+
+Now it is:
+
+    WHAT       Labor module application age (GLD: numeric integer)
+               computed by code
+    LOGIC      from the data: every row gets the youngest approved age with
+               an answer to q_work
+               youngest age with an answer to q_work: 15
+               three youngest ages: 15 (1 person), 48 (1 person)
+    NUMBERS    15                                 4  100.0%
+    NOTES      basis: the questionnaire states no minimum age, so code took
+               the youngest approved age with an answer to q_work
+    ok    Ready for your decision
+    [a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
+
+The contracts of minlaborage and ed_mod_age changed, so the next run on a
+survey with saved LS or EDU work asks the rebuild question for LS and EDU,
+once. A yes runs the find (or the read) and the fill of each again (paid).
+The other agents get no question. On the same invented survey, the first
+request of the LS fill grows from 23,306 to 23,442 tokens and the first
+request of the EDU fill from 13,737 to 13,874 (tiktoken o200k_base). The
+fill prompt of every agent grows by 49 tokens, because the rule of the
+minimum ages is in the common part of the prompt.
+
+---
+
 ## 2026-10-05: a saved lstatus proposal with no decision gets the rebuild question (hash: pending)
 
 What changed: the start check now counts every lstatus attempt of the

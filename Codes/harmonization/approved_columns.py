@@ -92,11 +92,19 @@ def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
     top band, just use the minimum". Then a skipped empstat gives "waits for
     empstat" (decision D3), and result.json pins its revision (decision D4).
     The read comes before the return for a variable with no CODE_INPUTS
-    entry."""
+    entry.
+
+    CHANGED (2026-10-05, the minimum ages from the data): a code-only
+    operation with an OPERATION_INPUTS entry gives its inputs too. The
+    operation data_minimum of minlaborage and ed_mod_age reads the approved
+    age. Before, only a model operation gave its inputs."""
     construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
     operation = construction.get("operation") if isinstance(construction, Mapping) else None
     detail = schema_catalog.CODE_INPUTS.get(variable)
     known = schema_catalog.OPERATIONS.get(operation) if isinstance(operation, str) else None
+    if known is not None and variable in known.variables \
+            and operation in schema_catalog.OPERATION_INPUTS:
+        return list(schema_catalog.OPERATION_INPUTS[operation])
     if known is not None and not known.code_only and variable in known.variables:
         return list(schema_catalog.OPERATION_INPUTS.get(operation, ()))
     if detail is None or known is None or not known.code_only \

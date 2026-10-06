@@ -163,7 +163,13 @@ class TheSchemaTests(unittest.TestCase):
         operation = catalog.OPERATIONS["band_midpoint"]
         self.assertEqual(("imputation", ("wage_no_compen",), False),
                          (operation.strategy, operation.variables, operation.code_only))
-        self.assertEqual({"band_midpoint": ("empstat",)}, catalog.OPERATION_INPUTS)
+        # CHANGED (2026-10-05, the minimum ages from the data): the registry
+        # also holds the code-only operation data_minimum, which reads the
+        # approved age. Owner, 2026-10-05: "Use the data minimum". The
+        # assertion held {"band_midpoint": ("empstat",)}. The entry of
+        # band_midpoint does not change.
+        self.assertEqual({"band_midpoint": ("empstat",), "data_minimum": ("age",)},
+                         catalog.OPERATION_INPUTS)
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
         self.assertEqual(["band_midpoint"], policies["wage_no_compen"]["operations"])
         rule = next(item for item in policies["wage_no_compen"]["requirements"]

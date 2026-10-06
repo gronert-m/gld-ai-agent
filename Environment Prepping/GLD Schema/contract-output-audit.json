@@ -1489,7 +1489,7 @@
       "runtime_conditionally_supported_strategies": "",
       "runtime_review_required_strategy_cases": "",
       "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
-      "runtime_closed_operations": "",
+      "runtime_closed_operations": "data_minimum",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {
@@ -1753,7 +1753,7 @@
       "runtime_conditionally_supported_strategies": "",
       "runtime_review_required_strategy_cases": "",
       "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
-      "runtime_closed_operations": "",
+      "runtime_closed_operations": "data_minimum",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {

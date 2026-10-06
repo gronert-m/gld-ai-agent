@@ -329,6 +329,49 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "fixed_value_or_metadata"
+            },
+            "operation": {
+              "const": "data_minimum"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The column of the question: the first question of the labour module for minlaborage, the school attendance question for ed_mod_age."
+            },
+            "age_variable": {
+              "const": "age"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "age_variable",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code gives every row the youngest approved age with an answer in source_id. An answer is a value that is not blank and not a declared missing code. Code writes this shape when no document states the minimum age.",
+          "x-code-only": true
         }
       ]
     },

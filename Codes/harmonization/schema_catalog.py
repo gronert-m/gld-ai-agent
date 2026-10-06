@@ -88,7 +88,18 @@ OPERATIONS = {
     # household").
     'household_count': Operation('household_count', 'calculation_or_derivation',
                                  ('hsize',), True),
+    # CHANGED (2026-10-05, the minimum ages from the data): the module
+    # minimum age from the data. Owner, 2026-10-05: "if its not in the
+    # quesitonnaire in one go, we just look at the minimum value where the
+    # education or labor questona are non missing", and the choice "Use the
+    # data minimum". The agent sends an unresolved proposal that names the
+    # column of the question. Code then writes this shape, and every row
+    # gets the youngest approved age with an answer in that column.
+    'data_minimum': Operation('data_minimum', 'fixed_value_or_metadata',
+                              ('minlaborage', 'ed_mod_age'), True),
 }
+# The approved GLD column that the operation data_minimum reads.
+DATA_MINIMUM_AGE = 'age'
 
 
 class CrosswalkTable(NamedTuple):
@@ -468,8 +479,13 @@ CODE_INPUTS = {
 # approved empstat. The run takes them as approved columns (decision B4b-D7):
 # a skipped empstat gives "waits for empstat", and a new empstat approval
 # makes the wage approval stale.
+# CHANGED (2026-10-05, the minimum ages from the data): the code-only
+# operation data_minimum reads the approved age. A skipped age then gives
+# "waits for age", and a new age approval makes the approval of the minimum
+# age stale (decisions D3 and D4).
 OPERATION_INPUTS = {
     'band_midpoint': ('empstat',),
+    'data_minimum': (DATA_MINIMUM_AGE,),
 }
 
 
@@ -1196,6 +1212,20 @@ def operation_shape(name):
                     description=('Code counts the person records with the same '
                                  'approved hhid. Every person record counts. A '
                                  'record with a blank hhid gets no hsize.'))
+    elif name == 'data_minimum':
+        # Added (2026-10-05, the minimum ages from the data): minlaborage and
+        # ed_mod_age. Code writes this shape; the fill never sees it
+        # (code-only).
+        shape = obj({**head, 'source_id': {**TEXT, 'description': (
+                         'The column of the question: the first question of the '
+                         'labour module for minlaborage, the school attendance '
+                         'question for ed_mod_age.')},
+                     'age_variable': {'const': DATA_MINIMUM_AGE}, **common},
+                    description=('Code gives every row the youngest approved age '
+                                 'with an answer in source_id. An answer is a value '
+                                 'that is not blank and not a declared missing '
+                                 'code. Code writes this shape when no document '
+                                 'states the minimum age.'))
     elif name == 'isic_broad_group':
         shape = obj({**head,
                      'detail_variable': {'const': CODE_INPUTS['industrycat10']},
