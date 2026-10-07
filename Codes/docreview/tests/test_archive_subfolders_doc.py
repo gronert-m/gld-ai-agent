@@ -53,6 +53,7 @@ import _support  # noqa: E402
 import contracts as contracts_mod  # noqa: E402
 import doc_check  # noqa: E402
 import intake  # noqa: E402
+import run_full  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
 from test_doc_promotion import PromotionCase, hash_tree  # noqa: E402
@@ -398,6 +399,192 @@ class TestASessionNeverSendsAnArchivedFile(SessionCase):
         self.assertNotIn("Not looked in", text)
         self.assertIn("Doc/Technical/Archive holds 1 archived file(s)", text)
         self.assertIn("Doc/Archive holds 1 archived file(s)", text)
+
+
+class TestTwoCopiesInADocSubfolder(DocCase):
+    """Two copies that the intake sweep took from one Doc subfolder.
+
+    Added 2026-10-06 (archive rule, check round 2). This is the owner's own
+    case of 2026-10-04: "a file in Doc/Technical has a duplicate". The step
+    named only the bare file, and the act-time checks looked for it at the
+    top of Doc, so the move into Doc/Technical/Archive was never done.
+    """
+
+    ONE = "annual report.pdf"
+    TWO = "annual report (1).pdf"
+
+    def twins(self, folder: str, keep_folder: str | None = None) -> list:
+        keep_folder = keep_folder or folder
+        self.put(f"{keep_folder}/{self.TWO}")
+        self.put(f"{folder}/{self.ONE}")
+        extra = {"proposed_filename": "GEO_2024_LFS_AR-Older.pdf",
+                 "blocking_conditions": ["duplicate_proposed_filename"],
+                 "destination": "Doc/Technical"}
+        return [self.row(f"{keep_folder}/{self.TWO}", **extra,
+                         location=f"Doc/{keep_folder}"),
+                self.row(f"{folder}/{self.ONE}", **extra,
+                         location=f"Doc/{folder}")]
+
+    def plan_for(self, rows: list) -> dict:
+        for row in rows:
+            row["original_filename"] = Path(row["original_filename"]).name
+        plan = doc_check.action_plan(rows, {}, self.doc, self.contracts)
+        steps = [s for s in plan if s["kind"] == "archive_duplicate"]
+        self.assertEqual(1, len(steps), plan)
+        return steps[0]
+
+    def test_the_spare_moves_into_the_archive_of_its_folder(self) -> None:
+        for folder in ("Technical", "Questionnaires"):
+            with self.subTest(folder=folder):
+                step = self.plan_for(self.twins(folder))
+                self.assertEqual(self.ONE, step["file"])
+                self.assertEqual(f"Doc/{folder}", step["location"])
+                self.assertEqual(f"{folder}/{self.TWO}", step["duplicate_of"])
+                self.assertEqual(folder, step["archive_folder"])
+                self.assertEqual(
+                    f"Doc/{folder}/{self.ONE} holds the same bytes as "
+                    f"Doc/{folder}/{self.TWO}. {self.ONE} moves to "
+                    f"Doc/{folder}/Archive.", step["sentence"])
+                self.assertEqual("", doc_check.step_stale(step, self.doc))
+
+                outcome = doc_check.execute_plan([step], self.doc, self.log)
+                self.assertEqual([], outcome["failed"])
+                self.assertEqual([self.ONE], outcome["archived"])
+                self.assertTrue((self.doc / folder / "Archive"
+                                 / self.ONE).is_file())
+                self.assertFalse((self.doc / folder / self.ONE).exists())
+                self.assertTrue((self.doc / folder / self.TWO).is_file(),
+                                "the keep stays")
+                self.assertFalse((self.doc / "Archive").exists())
+                self.assertEqual(f"{self.ONE} is already in the archive",
+                                 doc_check.step_stale(step, self.doc))
+
+    def test_a_spare_in_another_folder_than_the_keep(self) -> None:
+        """The spare goes to the Archive of its own folder."""
+        step = self.plan_for(self.twins("Questionnaires", "Technical"))
+        self.assertEqual("Questionnaires", step["archive_folder"])
+        self.assertEqual(f"Technical/{self.TWO}", step["duplicate_of"])
+        outcome = doc_check.execute_plan([step], self.doc, self.log)
+        self.assertEqual([], outcome["failed"])
+        self.assertTrue((self.doc / "Questionnaires" / "Archive"
+                         / self.ONE).is_file())
+        self.assertTrue((self.doc / "Technical" / self.TWO).is_file())
+
+    def test_a_tampered_location_is_refused_and_nothing_moves(self) -> None:
+        step = self.plan_for(self.twins("Technical"))
+        before = tree(self.tmp / MASTER)
+        for location in ("../../Data", "Doc/Other", "Doc", "Technical"):
+            with self.subTest(location=location):
+                bad = dict(step, location=location)
+                self.assertEqual("the step does not name a Doc subfolder; "
+                                 "run doc-check again for a fresh list",
+                                 doc_check.step_stale(bad, self.doc))
+                outcome = doc_check.execute_plan([bad], self.doc, self.log)
+                self.assertEqual([(self.ONE, "the step does not name a Doc "
+                                   "subfolder; run doc-check again for a "
+                                   "fresh list")], outcome["failed"])
+        self.assertEqual(before, tree(self.tmp / MASTER))
+
+    def test_a_spare_that_left_its_folder_is_named_in_that_folder(self) -> None:
+        step = self.plan_for(self.twins("Technical"))
+        (self.doc / "Technical" / self.ONE).unlink()
+        self.assertEqual(f"{self.ONE} is not in Doc/Technical any more",
+                         doc_check.step_stale(step, self.doc))
+
+    def test_two_copies_at_the_top_of_doc_keep_their_step(self) -> None:
+        """The other direction: top-of-Doc twins carry no location, and
+        the sentence and the keep stay as before."""
+        self.put(self.ONE)
+        self.put(self.TWO)
+        extra = {"proposed_filename": "GEO_2024_LFS_AR-Older.pdf",
+                 "blocking_conditions": ["duplicate_proposed_filename"],
+                 "destination": "Doc/Technical"}
+        step = self.plan_for([self.row(self.ONE, **extra),
+                              self.row(self.TWO, **extra)])
+        self.assertNotIn("location", step)
+        self.assertEqual(self.TWO, step["duplicate_of"])
+        self.assertEqual(f"{self.ONE} holds the same bytes as {self.TWO}. "
+                         f"{self.ONE} moves to Doc/Technical/Archive.",
+                         step["sentence"])
+        outcome = doc_check.execute_plan([step], self.doc, self.log)
+        self.assertEqual([], outcome["failed"])
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / self.ONE).is_file())
+
+
+class TestASessionArchivesACopyInTechnical(SessionCase):
+    """A whole run_full session on two identical PDFs in Doc/Technical.
+
+    Added 2026-10-06 (archive rule, check round 2). The session said
+    "annual report.pdf is not at the top of Doc any more; not asked", and
+    the survey stayed BLOCKED. The answer "back" puts the file back in
+    Doc/Technical."""
+
+    ONE = "annual report.pdf"
+    TWO = "annual report (1).pdf"
+
+    def survey_with_twins(self) -> tuple[Path, dict]:
+        import make_fixtures  # noqa: PLC0415 - fixture authoring: real PDFs
+
+        doc = self.survey()
+        data = make_fixtures._text_pdf([["Annual Report 2023",
+                                         "An invented older edition."]])
+        (doc / "Technical" / self.ONE).write_bytes(data)
+        (doc / "Technical" / self.TWO).write_bytes(data)
+        answers = json.loads(_support.CLEAN_RESPONSES.read_text())
+        for name in (self.ONE, self.TWO):
+            answers[name] = dict(answers[AR], current_file_name=name,
+                                 descriptor="Older")
+        return doc, answers
+
+    def test_the_copy_moves_and_the_batch_is_no_longer_blocked(self) -> None:
+        doc, answers = self.survey_with_twins()
+        provider, _, config = self.live_stack(answers)
+        bundle, text, _ = self.run_session(
+            doc, provider, config,
+            ("no",                  # the agent offer
+             "yes",                 # archive the copy in Doc/Technical
+             "yes", "yes", "yes"))  # the three renames
+        self.assertNotIn("not at the top of Doc any more", text)
+        self.assertTrue((doc / "Technical" / "Archive" / self.ONE).is_file())
+        self.assertFalse((doc / "Technical" / self.ONE).exists())
+        self.assertFalse((doc / "Archive").exists())
+        self.assertNotEqual("BLOCKED", bundle["state"], text)
+        archived = [e for e in self.log_entries()
+                    if e.get("kind") == "archived"]
+        self.assertEqual([(self.ONE, "Doc/Technical/Archive")],
+                         [(e["file"], e["to"]) for e in archived])
+
+    def test_back_puts_the_copy_back_in_technical(self) -> None:
+        doc, answers = self.survey_with_twins()
+        provider, _, config = self.live_stack(answers)
+        doc_check._BLOCKS.clear()
+        self.addCleanup(doc_check._BLOCKS.clear)
+        script = ["no", "yes", "back"]
+        seen: list[str] = []
+
+        def typed(shown: str = "") -> str:
+            seen.append(shown)
+            return script.pop(0) if script else "no"
+
+        out = io.StringIO()
+        with redirect_stdout(out), \
+             mock.patch.dict("os.environ", {doc_check.ENV_SCREEN: "blocks"}), \
+             mock.patch("builtins.input", side_effect=typed):
+            run_full.run_full(
+                doc, None, self.contracts, "SEQ", "1970-01-01T00:00:00Z",
+                live=False, config=config, provider=provider,
+                decide_live=lambda result: run_full.screen_and_ask(
+                    result, self.contracts, doc, ask=True, default=False,
+                    out_dir=self.out, metadata_dir=self.metadata),
+                out_dir=self.out, confirm_fn=typed,
+                metadata_dir=self.metadata)
+        text = out.getvalue()
+        self.assertEqual([], script, seen)
+        self.assertIn(f"undone: {self.ONE} is back in Doc/Technical", text)
+        self.assertTrue((doc / "Technical" / self.ONE).is_file())
+        self.assertFalse((doc / self.ONE).exists())
+        self.assertFalse((doc / "Technical" / "Archive" / self.ONE).exists())
 
 
 class TestThePromotionLeavesTheArchivesBehind(PromotionCase):

@@ -746,10 +746,12 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
     The owner, 2026-10-04: "It should not create the Archive in Data or Doc
     top folders". The path is read from left to right, and the first
     folder named archive in any capitals decides. When its parent is named
-    Data or Doc in any capitals and it does not exist yet, the answer is
-    that archive folder: the place itself, or a place below it, would make
-    a new top archive. An old Data/Archive or Doc/Archive that exists is a
-    valid archive, so a place in it or below it answers None. Any other
+    Data or Doc in any capitals, sits directly in a master or harmonized
+    folder (_is_survey_top) and the archive does not exist yet, the answer
+    is that archive folder: the place itself, or a place below it, would
+    make a new top archive. Work/data/Archive answers None. An old
+    Data/Archive or Doc/Archive that exists is a valid archive, so a
+    place in it or below it answers None. Any other
     first archive answers None too; _find_misplaced_archive judges the
     archives in Data/Original and Data/Stata. ``folder`` is the place that
     receives a file, or the folder to create. A place outside ``root``
@@ -764,11 +766,35 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
     for i in range(1, len(names)):
         if names[i].casefold() != "archive":
             continue
-        if names[i - 1].casefold() not in ("data", "doc"):
-            return None
         archive = root.joinpath(*names[1:i + 1])
+        # CHANGED (2026-10-06, archive rule, check round 2): only the Data
+        # or Doc folder of the survey counts (_is_survey_top). A folder
+        # named data or doc at any depth, such as Work/data, matched, so
+        # convert_document refused Work/data/y.rtf. The owner limited the
+        # refusal to the top folders: "It should not create the Archive in
+        # Data or Doc top folders".
+        if (names[i - 1].casefold() not in ("data", "doc")
+                or not _is_survey_top(root, archive.parent)):
+            return None
         return None if archive.is_dir() else archive
     return None
+
+
+def _is_survey_top(root: Path, folder: Path) -> bool:
+    """True when ``folder`` sits directly in a master or harmonized folder.
+
+    That is where the Data and Doc folders of a survey sit. The parent is
+    matched by its name (_MASTER_OR_HARMONIZED), because the chat can be
+    rooted at a master folder, at the survey folder, or at a folder of
+    many surveys. A folder directly in ``root`` counts too, because a chat
+    rooted at a master folder with another name still has its Data and Doc
+    there. A folder named Data or Doc at any other place, such as Work/Doc
+    or Data/Additional Data/Doc, is not a top folder of the survey. Added
+    2026-10-06 (archive rule, check round 2).
+    """
+    parent = Path(folder).parent
+    return (bool(_MASTER_OR_HARMONIZED.fullmatch(parent.name))
+            or parent == Path(root))
 
 
 def _in_data_archive(under: str) -> bool:
@@ -2556,9 +2582,13 @@ class SurveyTools:
         into Doc/Technical/Archive or Doc/Questionnaires/Archive. Any other
         document in Doc goes into Doc/Technical/Archive, because its folder
         is not known yet (the owner chose "Doc/Technical/Archive",
-        2026-10-04). Nothing is deleted and nothing is overwritten: a target
-        that already exists is refused, and so is an archive name already
-        taken.
+        2026-10-04). The Doc folder is the one directly in a master or
+        harmonized folder. A document outside it, such as one in Work/doc,
+        keeps its original in an Archive folder beside it. A data file
+        directly in the survey's Data folder is refused, because no tool
+        creates a new Data/Archive. Nothing is deleted and nothing is
+        overwritten: a target that already exists is refused, and so is an
+        archive name already taken.
 
         Both actions are described in one box and bought with one yes,
         because a conversion whose original stays at the top of Doc would
@@ -2586,14 +2616,20 @@ class SurveyTools:
         # source whose Doc subfolder is not known (the top of Doc, or
         # another subfolder) goes to Doc/Technical/Archive. The promotion
         # into _A_GLD leaves these archives behind.
-        # The Doc folder is the outermost folder named doc, in any capitals.
-        # That is the Doc folder of the master or harmonized folder. A
+        # The Doc folder is the folder named doc, in any capitals, that sits
+        # directly in a master or harmonized folder (_is_survey_top). A
         # subfolder named doc below Doc/Technical, such as
         # Doc/Technical/doc/manual.doc, is not the Doc folder. The nearest
         # match put that original into Doc/Technical/doc/Technical/Archive.
+        # CHANGED (2026-10-06, archive rule, check round 2): the outermost
+        # folder named doc was taken, so Work/doc/w.rtf went into the new
+        # folder Work/doc/Technical/Archive. A folder named doc outside the
+        # survey's Doc, such as Work/doc or Data/Additional Data/Doc, is
+        # not the Doc folder, and its file keeps the original beside it.
         doc_dir = None
         for ancestor in source.parents:
-            if ancestor.name.casefold() == "doc":
+            if (ancestor.name.casefold() == "doc"
+                    and _is_survey_top(self.root, ancestor)):
                 doc_dir = ancestor
             if ancestor == self.root:
                 break

@@ -38,10 +38,23 @@ folder of the files it holds. The four archives are
   `Doc/Technical/Archive`, because its folder is not known yet. Each
   archive step names its folder in `proposed_actions.json`
   (`archive_folder`), and a step that names any other folder is refused.
+- Two copies in one Doc subfolder, such as two copies of a report in
+  `Doc/Technical`, now move. The spare goes to the Archive of its own
+  folder, in the doc check and through the chat, and `back` puts it back
+  in that folder. Before, the step looked for the spare at the top of
+  `Doc`, said "not at the top of Doc any more", and the survey stayed
+  BLOCKED. The step now names the folder of the spare in `location`, and
+  the keep in `duplicate_of` as `Technical/<name>`.
 - `convert_document` in the chat keeps the original in the Archive of its
   Doc subfolder, and refuses a file directly in `Data`. The Doc folder is
-  the outermost folder named Doc. A document in a deeper folder named doc,
-  such as `Doc/Technical/doc/manual.doc`, goes to `Doc/Technical/Archive`.
+  the folder named Doc directly in the master or harmonized folder. A
+  document in a deeper folder named doc, such as
+  `Doc/Technical/doc/manual.doc`, goes to `Doc/Technical/Archive`. A file
+  in a folder named doc or data at another place, such as `Work/doc`,
+  `Work/data` or `Data/Additional Data/Doc`, keeps its original in an
+  Archive folder beside it, as before. The refusal of a new top archive
+  is only for the `Data` and `Doc` folders directly in the master or
+  harmonized folder.
 - The folder check counts each Doc archive on a line of its own. The
   promotion into `_A_GLD` leaves the archives of the two Doc subfolders
   behind and no longer reports them as held.

@@ -1085,22 +1085,44 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             if len(twins) < 2:
                 continue
             keep = twins[0]["original_filename"]
+            # CHANGED (2026-10-06, archive rule, check round 2): the intake
+            # sweep takes a twin from Doc/Technical or Doc/Questionnaires
+            # too. The step named only the bare file, and the act-time
+            # checks looked for it at the top of Doc, so the owner's own
+            # case, two copies in Doc/Technical, could never move. The
+            # keep now names its subfolder in duplicate_of, and the spare
+            # carries its "location", as a rename step does.
+            keep_at = str(twins[0].get("location") or "Doc")
+            keep_rel = (f"{Path(keep_at).name}/{keep}"
+                        if keep_at in (QUESTIONNAIRES, TECHNICAL) else keep)
+            keep_shown = keep if keep_rel == keep else f"Doc/{keep_rel}"
             # The spare goes to the Archive of the folder the kept copy
             # is filed into. A keep with no destination of the two gives
             # the default.
-            home = Path(str(twins[0].get("destination") or "")).name
-            if home not in ARCHIVE_HOMES:
-                home = DEFAULT_ARCHIVE_HOME
+            dest_home = Path(str(twins[0].get("destination") or "")).name
+            if dest_home not in ARCHIVE_HOMES:
+                dest_home = DEFAULT_ARCHIVE_HOME
             for row in twins[1:]:
                 name = row["original_filename"]
                 archived.add(name)
-                plan.append({
+                location = str(row.get("location") or "Doc")
+                # A spare already in Doc/Technical or Doc/Questionnaires
+                # goes into the Archive of that folder.
+                home = (Path(location).name
+                        if location in (QUESTIONNAIRES, TECHNICAL)
+                        else dest_home)
+                shown = name if location == "Doc" else f"{location}/{name}"
+                step = {
                     "kind": "archive_duplicate", "file": name,
-                    "duplicate_of": keep,
+                    "duplicate_of": keep_rel,
                     "archive_folder": home,
-                    "sentence": (f"{name} holds the same bytes as {keep}. "
-                                 f"{name} moves to {archive_shown(home)}."),
-                })
+                    "sentence": (f"{shown} holds the same bytes as "
+                                 f"{keep_shown}. {name} moves to "
+                                 f"{archive_shown(home)}."),
+                }
+                if location != "Doc":
+                    step["location"] = location
+                plan.append(step)
 
     # 4) the provenance ReadMe, when it sits outside Doc/Technical. Its
     #    move is NOT a rename: the name is fixed, the destination is the
@@ -1304,10 +1326,13 @@ def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
         home, problem = step_archive_home(step)
         if problem:
             return problem
-        if not (doc_dir / name).is_file():
+        folder, gone = step_folder(step, doc_dir)
+        if folder is None:
+            return gone
+        if not (folder / name).is_file():
             if (doc_archive(doc_dir, home) / name).is_file():
                 return f"{name} is already in the archive"
-            return f"{name} is not at the top of Doc any more"
+            return gone
         if kind == "archive_duplicate" \
                 and not (doc_dir / Path(keep_rel)).is_file():
             return f"the keep {keep_rel} is not there any more"
@@ -1490,19 +1515,23 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             # The archive the step names is checked first, by the same
             # rule as the names: it must be Questionnaires or Technical.
             home, problem = step_archive_home(step)
+            folder, gone = step_folder(step, doc_dir)
             if not problem and _bad_archive_names(name, keep_rel):
                 problem = ("the step does not name a plain file; run "
                            "doc-check again for a fresh list")
+            elif not problem and folder is None:
+                problem = gone
             elif not problem:
-                dup = doc_dir / name
+                # The spare sits where its "location" says: the top of
+                # Doc, or the Doc subfolder the intake sweep took it from.
+                dup = folder / name
                 keep = doc_dir / Path(keep_rel)
                 if not keep.is_file():
                     problem = (f"{keep_rel} is not there any more; run "
                                "doc-check again for a fresh list")
                 elif not dup.is_file():
-                    problem = (f"{name} is not at the top of Doc any "
-                               "more; run doc-check again for a fresh "
-                               "list")
+                    problem = (f"{gone}; run doc-check again for a "
+                               "fresh list")
                 elif step.get("already_converted"):
                     # The stranded-original offer: the keep is not a
                     # byte-twin but the file's own readable conversion
@@ -1533,12 +1562,14 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             # nothing overwritten, logged the moment it lands.
             name = str(step.get("file") or "")
             home, problem = step_archive_home(step)
+            folder, gone = step_folder(step, doc_dir)
             if not problem and _bad_archive_names(name, None):
                 problem = ("the step does not name a plain file; run "
                            "doc-check again for a fresh list")
-            elif not problem and not (doc_dir / name).is_file():
-                problem = (f"{name} is not at the top of Doc any more; "
-                           "run doc-check again for a fresh list")
+            elif not problem and folder is None:
+                problem = gone
+            elif not problem and not (folder / name).is_file():
+                problem = f"{gone}; run doc-check again for a fresh list"
             if problem:
                 # The same rule as archive_duplicate applies. A pre-check
                 # failure never reaches to_archive, so this branch must
@@ -1549,7 +1580,7 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                                to=archive_shown(home or DEFAULT_ARCHIVE_HOME),
                                why=problem)
             else:
-                problem = to_archive(doc_dir / name,
+                problem = to_archive(folder / name,
                                      str(step.get("why") or
                                          "a person chose to archive it"),
                                      home)
@@ -1767,7 +1798,10 @@ def _terminal_report_long(manifest: IntakeManifest,
         _say(ui, "Nothing is deleted and nothing is overwritten. Every "
                  "action done is written to the document log.")
         planned = {step.get("file") for step in plan}
-        planned |= {step.get("duplicate_of") for step in plan
+        # A keep in a Doc subfolder is named "Technical/<name>", and the
+        # rows are named by the file name alone.
+        planned |= {Path(str(step.get("duplicate_of") or "")).name
+                    for step in plan
                     if step.get("kind") == "archive_duplicate"}
         held = sum(1 for name, action in actions.items()
                    if action not in ("AF", "WA") and name not in planned)
@@ -2464,6 +2498,30 @@ def step_archive_home(step: dict[str, Any]) -> tuple[str, str]:
         return "", ("the step does not name Questionnaires or Technical "
                     "for its archive; run doc-check again for a fresh list")
     return str(value), ""
+
+
+def step_folder(step: dict[str, Any],
+                doc_dir: Path | str) -> tuple[Path | None, str]:
+    """(the folder that holds the file of an archive step, the words).
+
+    A step with no "location" names a file at the top of Doc. A step whose
+    "location" is Doc/Questionnaires or Doc/Technical names a file that the
+    intake sweep took from that subfolder. The words are the sentence that
+    says the file is not there any more. The step can arrive from a JSON
+    file a person edited, so any other location gives None and a refusal,
+    and nothing is joined under Doc. Added 2026-10-06 (archive rule, check
+    round 2): two copies in Doc/Technical could not move into
+    Doc/Technical/Archive.
+    """
+    name = str(step.get("file") or "")
+    location = str(step.get("location") or "")
+    if not location:
+        return Path(doc_dir), f"{name} is not at the top of Doc any more"
+    if location not in (QUESTIONNAIRES, TECHNICAL):
+        return None, ("the step does not name a Doc subfolder; run "
+                      "doc-check again for a fresh list")
+    return (Path(doc_dir) / Path(location).name,
+            f"{name} is not in {location} any more")
 
 
 def archive_dir(doc_dir: Path | str) -> Path:

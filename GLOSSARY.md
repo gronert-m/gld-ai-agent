@@ -82,7 +82,11 @@ any of them, and the pipeline deletes nothing in them.
 A folder with the same name in other capitals, such as `archive`, is the
 same folder. The check adds a note that asks for a rename, and the note
 never puts the survey in REVIEW. No tool creates a new `Data/Archive` or
-`Doc/Archive` (see Legacy archive folder).
+`Doc/Archive` (see Legacy archive folder). That rule is about the `Data`
+and `Doc` folders directly inside the master or harmonized folder. A
+folder named data or doc at another place, such as `Work/doc`, is not one
+of them, and a converted file there keeps its original in an archive
+folder beside it.
 
 **Legacy archive folder.** An archive at the top of `Data` or `Doc`,
 `Data/Archive` or `Doc/Archive`, that a survey already has. Before

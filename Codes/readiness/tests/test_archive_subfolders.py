@@ -359,6 +359,92 @@ class TestConvertDocumentKeepsTheOriginalInItsFolder(SurveyCase):
         self.assertEqual([], archive_like(self.data))
 
 
+class TestAFolderNamedDocOrDataOutsideTheSurvey(SurveyCase):
+    """A folder named doc or data that is not a top folder of the survey.
+
+    Added 2026-10-06 (archive rule, check round 2). convert_document took
+    the outermost folder named doc as the Doc folder, so Work/doc/w.rtf went
+    into the new folders Work/doc/Technical/Archive. The refusal of a new
+    top archive matched a folder named data or doc at any depth, so
+    Work/data/y.rtf was refused. The owner, 2026-10-04: "It should not
+    create the Archive in Data or Doc top folders". The tool description
+    says: "A file outside Doc keeps its original in an Archive folder
+    beside it".
+    """
+
+    def convert(self, rel: str, tools: SurveyTools | None = None,
+                shown: str | None = None) -> str:
+        source = self.master / rel
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(r"{\rtf1\ansi An invented note.}")
+        with stubbed_converter():
+            return (tools or self.tools).convert_document(
+                shown or f"{MASTER}/{rel}", confirm=self.yes)
+
+    def subfolders(self, folder: Path) -> list[str]:
+        return sorted(child for child in os.listdir(folder)
+                      if (folder / child).is_dir())
+
+    def test_a_folder_named_doc_keeps_the_original_beside_it(self) -> None:
+        for rel in ("Work/doc/w.rtf", "Work/Doc/w2.rtf", "Programs/doc/p.doc",
+                    "Data/Additional Data/Doc/a.rtf"):
+            with self.subTest(rel=rel):
+                folder, name = Path(rel).parent.as_posix(), Path(rel).name
+                out = self.convert(rel)
+                self.assertIn(f"The original moved to {MASTER}/{folder}/"
+                              f"Archive/{name}.", out)
+                self.assertTrue((self.master / folder / "Archive"
+                                 / name).is_file())
+                self.assertEqual(["Archive"],
+                                 self.subfolders(self.master / folder))
+
+    def test_a_folder_named_data_is_not_refused(self) -> None:
+        for rel in ("Work/data/y.rtf", "Programs/data/x.rtf",
+                    "Work/Data/x.xls"):
+            with self.subTest(rel=rel):
+                folder, name = Path(rel).parent.as_posix(), Path(rel).name
+                out = self.convert(rel)
+                self.assertTrue(out.startswith("converted:"), out)
+                self.assertTrue((self.master / folder / "Archive"
+                                 / name).is_file())
+        self.assertEqual([], archive_like(self.data))
+
+    def test_the_top_folders_still_decide_from_a_master_root(self) -> None:
+        """The other direction, in a chat rooted at the master folder."""
+        tools = SurveyTools(self.master, metadata_dir=self.meta,
+                            docs_dir=self.docs)
+        (self.data / "survey.xls").write_bytes(b"an invented broken workbook")
+        before = tree(self.container)
+        with stubbed_converter():
+            out = tools.convert_document("Data/survey.xls", confirm=self.yes)
+        self.assertEqual(
+            "refusing: the original Data/survey.xls would land in the new "
+            f"folder Data/Archive. {RULE} No tool creates a new Data/Archive "
+            "or Doc/Archive. Nothing changed.", out)
+        self.assertEqual(before, tree(self.container))
+        out = self.convert("Doc/report.rtf", tools, shown="Doc/report.rtf")
+        self.assertIn("Doc/Technical/Archive/report.rtf", out)
+        self.assertEqual([], archive_like(self.doc))
+
+    def test_only_a_top_folder_gives_a_new_top_archive(self) -> None:
+        find = survey_tools._find_new_top_archive
+        for root in (self.container, self.master):
+            for rel in ("Data/Archive", "Doc/Archive", "doc/archive/2022"):
+                with self.subTest(root=root.name, rel=rel):
+                    top = rel.split("/")[0]
+                    self.assertEqual(
+                        self.master / top / rel.split("/")[1],
+                        find(root, self.master / rel))
+            for rel in ("Work/data/Archive", "Work/Doc/Archive",
+                        "Programs/doc/archive",
+                        "Data/Additional Data/Doc/Archive"):
+                with self.subTest(root=root.name, rel=rel):
+                    self.assertIsNone(find(root, self.master / rel))
+        self.assertEqual(self.harmonized / "Doc" / "Archive",
+                         find(self.container,
+                              self.harmonized / "Doc" / "Archive"))
+
+
 class TestApplyProposedActionUsesTheStepArchive(SurveyCase):
 
     def plan(self, step: dict) -> None:
@@ -396,6 +482,56 @@ class TestApplyProposedActionUsesTheStepArchive(SurveyCase):
         out = tools.apply_proposed_action(1, confirm=self.yes)
         self.assertIn("could not be done", out)
         self.assertIn("does not name Questionnaires or Technical", out)
+        self.assertEqual(before, tree(self.container))
+
+
+    def twins_step(self) -> dict:
+        """The step that the doc check writes for two copies in
+        Doc/Technical, made by doc_check.action_plan itself."""
+        dc = survey_tools._load_doc_check()
+        data = b"%PDF-1.4 an invented older report"
+        rows = []
+        for name in ("annual report (1).pdf", "annual report.pdf"):
+            path = self.doc / "Technical" / name
+            path.write_bytes(data)
+            rows.append({"original_filename": name,
+                         "original_path": str(path),
+                         "file_hash": "an invented hash",
+                         "proposed_filename": "GEO_2024_LFS_AR-Older.pdf",
+                         "blocking_conditions": [
+                             "duplicate_proposed_filename"],
+                         "destination": "Doc/Technical",
+                         "location": "Doc/Technical"})
+        steps = [step for step in dc.action_plan(rows, {}, self.doc)
+                 if step["kind"] == "archive_duplicate"]
+        self.assertEqual(1, len(steps))
+        return steps[0]
+
+    def test_two_copies_in_technical_move_through_the_chat(self) -> None:
+        """Added 2026-10-06 (archive rule, check round 2). The chat answered
+        "action 1 could not be done: annual report (1).pdf is not there any
+        more", and the next run proposed the same step again."""
+        self.plan(self.twins_step())
+        tools = SurveyTools(self.master, metadata_dir=self.meta,
+                            docs_dir=self.docs)
+        out = tools.apply_proposed_action(1, confirm=self.yes)
+        self.assertEqual("done: annual report.pdf. Run doc-check again to "
+                         "refresh the screen and the list.", out)
+        technical = self.doc / "Technical"
+        self.assertTrue((technical / "Archive" / "annual report.pdf").is_file())
+        self.assertFalse((technical / "annual report.pdf").exists())
+        self.assertTrue((technical / "annual report (1).pdf").is_file())
+        self.assertEqual([], archive_like(self.doc))
+
+    def test_a_step_with_a_crafted_location_is_refused(self) -> None:
+        self.plan(dict(self.twins_step(), location="../../Data"))
+        tools = SurveyTools(self.master, metadata_dir=self.meta,
+                            docs_dir=self.docs)
+        before = tree(self.container)
+        out = tools.apply_proposed_action(1, confirm=self.yes)
+        self.assertEqual("action 1 could not be done: the step does not name "
+                         "a Doc subfolder; run doc-check again for a fresh "
+                         "list", out)
         self.assertEqual(before, tree(self.container))
 
 

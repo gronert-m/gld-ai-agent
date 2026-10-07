@@ -534,7 +534,12 @@ def run_full(
                 home = (doc_check.step_archive_home(step)[0]
                         or doc_check.DEFAULT_ARCHIVE_HOME)
                 source = doc_check.doc_archive(doc, home) / name
-                target = doc / name
+                # The file goes back to the folder it came from: the top
+                # of Doc, or the Doc subfolder its "location" names.
+                folder = doc_check.step_folder(step, doc)[0]
+                if folder is None:
+                    return None
+                target = folder / name
                 where = f"{doc_check.archive_shown(home)}/{name}"
             elif kind == "move_readme":
                 source = doc / Path(doc_check.TECHNICAL).name / name
@@ -1778,7 +1783,9 @@ def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
         # which STAYS at the top of Doc after the archive, so it can
         # never cover a collision of its own. Only true duplicate
         # keeps join the covered set.
-        covered |= {step["duplicate_of"] for step in plan
+        # A keep in a Doc subfolder is named "Technical/<name>", and the
+        # rows are named by the file name alone.
+        covered |= {Path(str(step["duplicate_of"])).name for step in plan
                     if step["kind"] == "archive_duplicate"
                     and not step.get("already_converted")}
         colliding = {row["original_filename"] for row in result.rows
