@@ -4467,6 +4467,9 @@ class SectionFillSession(VariableAgentSession):
         # request count when a tool reply first told the model of its stop
         # (_stop_refusal).
         self._stop_told: dict[str, int] = {}
+        # CHANGED (2026-10-06, check round 2): the variables whose stop
+        # waits for the lock of the slots (stop_variable).
+        self._stop_pending: set[str] = set()
         self._halted = False
         self._turn_running = False
         self.status = status
@@ -4795,14 +4798,24 @@ class SectionFillSession(VariableAgentSession):
         runs ends first (the lock). Nothing here starts a request.
 
         Added (2026-10-06, Escape stops one variable). Owner, 2026-10-06:
-        "Yes, create a key to stop one variable"."""
-        with self._slots_held():
-            slot = self.slots.get(variable)
-            if slot is None or not self._slot_open(slot) or self._halted:
-                return False
-            slot.stopped_by_person = True
-            self._stop_notices.append(variable)
-            return True
+        "Yes, create a key to stop one variable".
+
+        CHANGED (2026-10-06, check round 2): the variable is marked before
+        the wait for the lock, and _slot_call refuses a call of a marked
+        variable. The lock is not fair, so the worker thread often took it
+        again before the stop got it. A call that came after the answer
+        then saved the proposal, and nothing was stopped."""
+        self._stop_pending.add(variable)
+        try:
+            with self._slots_held():
+                slot = self.slots.get(variable)
+                if slot is None or not self._slot_open(slot) or self._halted:
+                    return False
+                slot.stopped_by_person = True
+                self._stop_notices.append(variable)
+                return True
+        finally:
+            self._stop_pending.discard(variable)
 
     def _with_stop_notices(self, reply: Any) -> Any:
         """The reply with the notices of the variables that the person
@@ -4903,7 +4916,8 @@ class SectionFillSession(VariableAgentSession):
     def _slot_call(self, name: str, arguments: Mapping[str, Any]) -> str | ToolResult:
         """One submit or repair call, sent to the slot of its variable.
         CHANGED (2026-10-06, Escape stops one variable): moved here from
-        dispatch with no change, except the refusal of a stopped slot."""
+        dispatch with no change, except the refusal of a stopped slot and
+        of an open slot whose stop waits for the lock (check round 2)."""
         if self._halted:
             return self._stopped_reply()
         variable = arguments.get("variable") \
@@ -4918,6 +4932,10 @@ class SectionFillSession(VariableAgentSession):
         if slot.no_valid_path_remaining:
             return self._refused(
                 "This variable has no submission or repair left.")
+        # CHANGED (2026-10-06, check round 2): the person answered a stop
+        # of this open variable, and the stop waits for the lock.
+        if variable in self._stop_pending:
+            return self._stop_refusal(variable)
         # CHANGED (2026-10-01, B4b item 27): the call reached the slot, so
         # the request log names its variable. A call that the batch
         # refused above adds no name (decision B4b-D18).

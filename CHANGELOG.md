@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-06: a variable stop counts from the answer (hash: pending)
+
+What changed: a **variable stop** now counts from the moment you answer the
+question. A submission or repair of that variable that starts after your
+answer is refused, also when a call of the same reply still ran at your
+answer. A call that ran at your answer ends as before.
+
+Why: the check of the variable stop, round 2, found that the stop often
+waited for the call that ran, and then a later call of the same reply saved
+the proposal first. The stop then stopped nothing. The owner's design says
+that the slot refuses any later submission or repair.
+
+What you will see: after "Stop which variable?" and a number, the variable
+stops, also when the model sent a repair of it in the same reply. Before,
+the screen could say "urban is not open now. Nothing was stopped."
+
+---
+
 ## 2026-10-06: two fixes to the variable stop (hash: pending)
 
 What changed: this entry fixes two faults of the **variable stop**.

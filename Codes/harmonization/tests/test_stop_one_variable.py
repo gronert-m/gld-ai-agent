@@ -287,6 +287,67 @@ class TheFillStopTests(FillCase):
         self.assertNotIn("urban", result.accepted)
         self.assertFalse((self.attempt("urban") / "proposal.json").exists())
 
+    # Added (2026-10-06, check round 2). The person answers while a
+    # submission of urban runs. When that call ends, the worker thread can
+    # take the lock of the slots again before the stop gets it. The test
+    # makes that order sure: the stop takes the lock only after the repair
+    # of urban reached the slots. The repair came after the answer, so it
+    # is refused.
+    def test_a_call_after_the_answer_is_refused_while_the_stop_waits(self):
+        keys = StopKeys()
+        waiting, repair_came = threading.Event(), threading.Event()
+        calls = {"urban": 0}
+        dispatch = section_session.VariableAgentSession.dispatch
+        slot_call = section_session.SectionFillSession._slot_call
+        held = section_session.SectionFillSession._slots_held
+
+        def slow_dispatch(slot, name, arguments):
+            if getattr(slot, "variable", None) == "urban" and name == SUBMIT \
+                    and not isinstance(slot, section_session.SectionFillSession):
+                calls["urban"] += 1
+                if calls["urban"] == 1:
+                    keys._pressed.set()
+                    # The submission runs until the stop waits for the lock.
+                    self.assertTrue(waiting.wait(20))
+            return dispatch(slot, name, arguments)
+
+        def marked_slot_call(session, name, arguments):
+            if name == REPAIR and arguments.get("variable") == "urban":
+                repair_came.set()
+            return slot_call(session, name, arguments)
+
+        def marked_held(session):
+            waiting.set()
+            repair_came.wait(20)
+            return held(session)
+
+        repair = (REPAIR, {"variable": "urban", "base_revision": 1,
+                           "patch": [{"op": "replace",
+                                      "path": "/construction/mapping/0/target",
+                                      "value": 1}]})
+        question, seen = answering("urban")
+        with mock.patch.object(section_session.VariableAgentSession,
+                               "dispatch", slow_dispatch), \
+                mock.patch.object(section_session.SectionFillSession,
+                                  "_slot_call", marked_slot_call), \
+                mock.patch.object(section_session.SectionFillSession,
+                                  "_slots_held", marked_held):
+            result, runner, _keys = self.run_fill(
+                [[geo.call("urban", geo.urban_recode(urban_target=2)), repair,
+                  geo.call("subnatid1", geo.subnatid1_recode())]],
+                question, variables=("subnatid1", "urban"), keys=keys)
+        self.assertEqual([("urban", True)], seen["stopped"])
+        replies = runner.replies[0]
+        self.assertNotEqual("accepted", replies[0]["status"])
+        self.assertEqual(REFUSAL, {key: value for key, value in replies[1].items()
+                                   if key != "notice"})
+        self.assertEqual(("urban",), result.by_person)
+        self.assertFalse((self.attempt("urban") / "proposal.json").exists())
+        # The other direction: the call of the open variable after the
+        # answer is accepted.
+        self.assertEqual("accepted", replies[2]["status"])
+        self.assertEqual(["subnatid1"], sorted(result.accepted))
+
     # Added (2026-10-06, check round 1, item 2). Requests 2 and 3 repeat a
     # read, so they have no progress. The model sent the calls of request
     # 4 before it knew of the stop.
