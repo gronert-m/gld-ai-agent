@@ -150,13 +150,17 @@ def _launchers() -> dict[str, list[str]]:
             [sys.executable, str(codes / "remote" / "verify_folder_alias.py")],
         "profile-identity-check":
             [sys.executable, str(codes / "remote" / "profile_identity_check.py")],
+        # --no-report: the console that rides back is the whole result.
+        "fastapi-check":
+            [sys.executable, str(codes / "remote" / "fastapi_check.py"),
+             "--no-report"],
     }
 
 
 # Maintenance commands act on this machine's own setup, not on a
 # survey: no --no-chat, and no survey reports to carry back.
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
-                                  "setup-harmonization-2"})
+                                  "setup-harmonization-2", "fastapi-check"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -215,6 +219,9 @@ ALLOWED_REQUEST_FLAGS = {
     "setup-harmonization-2": frozenset(),
     "verify-folder-alias": frozenset(),
     "profile-identity-check": frozenset({"--dataset", "--variable"}),
+    # --install puts the packages into a temporary environment that the
+    # check deletes at the end, so the user's own packages do not change.
+    "fastapi-check": frozenset({"--install", "--server"}),
 }
 
 

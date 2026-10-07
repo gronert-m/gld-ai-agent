@@ -17,6 +17,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a mailbox check for FastAPI on the laptop (hash pending)
+
+What changed: the mailbox has a new command, `fastapi-check`. It shows the
+proxy, the package index and the HTTPS certificate issuer, and it checks that
+pip can download fastapi. With `--install`, it makes a temporary Python
+environment, installs fastapi, uvicorn and websockets there, runs a small
+server on 127.0.0.1 and calls it. Then it deletes the environment.
+
+Why: we want to know if a FastAPI server can be used on a WB laptop before
+we design one.
+
+What you will see: one result folder with the console of the check. Each line
+starts with PASS, FAIL, SKIP or INFO. The check reads no survey file, and the
+Python packages of the user do not change.
+
 ## 2026-09-29: readiness holds possible alternate representations of one dataset (hash: c98bdc1)
 
 What changed: readiness now finds files that may be one dataset stored in

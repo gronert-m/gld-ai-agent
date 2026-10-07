@@ -29,6 +29,12 @@ setup-harmonization-2 is free. It makes or updates the harmonization-2
 checkout beside the laptop repository and points the harmonization
 launcher at it. The survey slot is optional; a folder there gets its
 plan page shown with the input closed.
+
+fastapi-check is free and changes nothing on the laptop. It checks the
+proxy, the package index and outbound HTTPS. With --arg=--install it also
+runs a small FastAPI server on 127.0.0.1 from a temporary Python
+environment, which it deletes at the end. The survey slot must be a
+folder that exists, but the check does not read it.
 """
 from __future__ import annotations
 
@@ -50,7 +56,8 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "survey-board",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "setup-harmonization-2",
-            "verify-folder-alias", "profile-identity-check")
+            "verify-folder-alias", "profile-identity-check",
+            "fastapi-check")
 
 
 def main(argv: list[str] | None = None) -> int:
