@@ -389,8 +389,9 @@ pass `--no-docs` (or `--docs-live`) so it never has to ask.
    then **data-check re-runs** to verify each fresh .dta against its source.
 4. **doc-review** classifies the documents through the bank gateway
    (billable calls, one or more per document) and writes the review table.
-   It asks first, in a box titled `classify the documents`. `--docs-live`
-   answers that question. If you skip the question, no call is made.
+   It asks first, in a box titled `billable step: classify the documents`.
+   `--docs-live` answers that question. If you skip the question, no call
+   is made.
    It takes the new files at the top of `Doc`, and the files in
    `Doc\Questionnaires` and `Doc\Technical` whose names break the naming
    rule, where they are. It proposes a name and a folder for each file,

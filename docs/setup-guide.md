@@ -20,14 +20,19 @@ You run three commands, in this order, on one survey folder:
 | `harmonization` | It runs nine agents on the assembled dataset, one agent for each group of variables. The command shows one card per variable with the proposed harmonization code. | `Work\harmonization` |
 
 The `Work` folder is in the harmonized folder of the survey. Part 2 shows the
-folder layout. Each command asks before each billable step. A billable step
-uses model tokens, and the gateway bills them to your team. A file in the
-`Data` or `Doc` folders moves or changes only after you type `yes`.
+folder layout. Each command asks before it starts billable work. In
+`harmonization`, one `yes` at the plan page starts the billable sessions of
+all nine agents. A billable step uses model tokens, and the gateway bills them
+to your team. A file in the `Data` or `Doc` folders moves or changes only after
+you type `yes`.
 
 The commands also offer helper agents, for example the data agent and the
-prep agent. A helper agent is a chat with the model, and it is billable. The
-screen asks before it opens a helper agent. In this guide, "the code" is the
-code in the repository, and "harmonization code" is the Stata code of a card.
+prep agent. A helper agent is a chat with the model, and it is billable. Most
+helper agents open only after a question. Two open with no question first:
+the readiness chat opens after the verdict, and the planning agent opens when
+you type an answer other than `yes` at the `harmonization` plan page. In this
+guide, "the code" is the code in the repository, and "harmonization code" is
+the Stata code of a card.
 
 ## Part 1. Set up the laptop
 
@@ -97,8 +102,8 @@ different value for it:
 | `WB_AUTH_ENV` | `DEV_DESKTOP` | It is the name of the environment that the Desktop sign-in uses. App does not use it. |
 
 Each App token scope belongs to one gateway environment: DEV, QA or PROD. Use
-the scope of the gateway that `MAIFACTORY_BASE_URL` points to. The default
-address is the DEV gateway, so it needs the DEV scope.
+the token scope of the gateway that `MAIFACTORY_BASE_URL` points to. The
+default address is the DEV gateway, so it needs the DEV token scope.
 
 If a value is missing from your access details, ask IT for it.
 
@@ -144,16 +149,22 @@ Set-Location "$env:USERPROFILE\GitHub\gld-ai-agent"
 git status --short --branch
 ```
 
+The first clone can open a GitHub sign-in window. Sign in with the GitHub
+account that has access to the repository.
+
 The last command must show `## harmonization-2...origin/harmonization-2`. The
 current code is on the branch `harmonization-2`. The other branches hold older
 versions.
 
 With GitHub Desktop, clone `https://github.com/gronert-m/gld-ai-agent.git`
-into `C:\Users\<you>\GitHub\gld-ai-agent`. Then change the current branch to
-`harmonization-2`.
+into `C:\Users\<you>\GitHub\gld-ai-agent`. The default **Local path** of the
+clone window is in `Documents`, so change it to that folder. Then change the
+current branch to `harmonization-2`.
 
-Type every command in the rest of this guide in the repository folder. In a
-new PowerShell window, this command goes to that folder:
+Type the commands of Part 1 and Part 3 in the repository folder. The short
+commands of Part 2 work in any folder, because you give them the full path of
+the survey folder. In a new PowerShell window, this command goes to the
+repository folder:
 
 ```powershell
 Set-Location "$env:USERPROFILE\GitHub\gld-ai-agent"
@@ -214,16 +225,19 @@ Questions 2, 4 and 7 need more explanation:
 
 - **Question 2.** The setup command looks for Stata under `C:\Program Files`
   and `C:\Program Files (x86)`. If the laptop has two Stata versions, it shows
-  the last one in name order. This command shows the full path of each Stata
-  under `C:\Program Files`:
+  the last one in name order. A Stata under `C:\Program Files (x86)` comes
+  after every Stata under `C:\Program Files`, so the setup command shows it.
+  Check that the path is the Stata that you use. This command shows the full
+  path of each Stata under `C:\Program Files`:
 
   ```powershell
   (Get-ChildItem "C:\Program Files\Stata*\Stata*.exe").FullName
   ```
 
-  The file name depends on the license, for example `StataMP-64.exe` or
-  `StataSE-64.exe`. The tools do not remove quotes from the Stata path, so a
-  path in quotes does not work. Type the path without quotes.
+  If your Stata is in another folder, ask IT for its path. The file name
+  depends on the license, for example `StataMP-64.exe` or `StataSE-64.exe`.
+  The tools do not remove quotes from the Stata path, so a path in quotes
+  does not work. Type the path without quotes.
 - **Question 4.** Your answer becomes the default answer of the sign-in
   question at each run. It is also the sign-in of a run with no person at the
   keyboard. If you have both kinds of access, also give the token scope at
@@ -293,8 +307,8 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.gld-readiness"
 notepad "$env:USERPROFILE\.gld-readiness\credentials.env"
 ```
 
-Notepad asks whether to create a new file. Select **Yes**. Type these three
-lines:
+If Notepad asks whether to create a new file, select **Yes**. Type these
+three lines:
 
 ```text
 AZURE_TENANT_ID=<your tenant ID>
@@ -311,13 +325,14 @@ Save the file and close Notepad. The tools read the file with these rules:
 - A line that starts with `#` is a comment.
 - The tools remove quotes around a value.
 - The tools read only the three `AZURE_` names. A `WB_AUTH_SCOPE` line in this
-  file has no effect, because the scope goes in `config.json` through setup
-  question 6.
+  file has no effect, because the token scope goes in `config.json` through
+  setup question 6.
 - A value in the environment wins over the value in the file.
 
 Windows can add a hidden `.txt` to the file name. Then the tools cannot find
-the file. In File Explorer, select **View** > **Show** > **File name
-extensions** to see the full name.
+the file. To see the full name in File Explorer on Windows 11, select
+**View** > **Show** > **File name extensions**. On Windows 10, select **View**
+and then **File name extensions**.
 
 If the file is in a OneDrive folder or a git folder, the sign-in question
 shows a warning at each run. The warning comes before your answer, so a
@@ -397,6 +412,9 @@ If `where.exe` finds nothing, the folder is not on your PATH. Add it by hand:
 Until the short commands work, type the launchers with their folder, in the
 repository folder: `Codes\readiness\harmonization-readiness.bat`,
 `Codes\readiness\harmonization-prep.bat` and `bin\harmonization.bat`.
+`bin\harmonization.bat` starts `py -3` first, and that can be a different
+Python from the Python of step 5. If it shows `ModuleNotFoundError`, finish
+step 8 and type the short command.
 
 The two other commands are not part of the first run. `survey-board` shows
 where each survey stands, from the records that the tools wrote. `wba` is a
@@ -426,7 +444,10 @@ repository folder, because check 2 and the App check of step 7 use the path
 
    The result shows your team name, `desktop` or `app`, and your Stata path.
    An empty team name means that `config.json` is missing or is not valid
-   JSON. Then do step 6 again.
+   JSON. Then do step 6 again. An empty Stata path means that the setup
+   command found no Stata and question 2 got no path. The setup command
+   shows no `NOTE:` line for it. Do step 6 again and type the full path at
+   question 2.
 
 3. Do the sign-in check of step 7 again, for each sign-in that you use.
 
@@ -480,7 +501,9 @@ short time, the tools try again.
 
 Put the path in quotes, because many paths contain spaces. Copy the path from
 the address bar of File Explorer. This guide writes it as
-`"C:\path\to\ABC_2024_LFS"`.
+`"C:\path\to\ABC_2024_LFS"`. Do not end the path with a backslash. In Windows
+PowerShell, a quoted path with spaces that ends with `\"` reaches the command
+with a quote at its end, and the command shows `not a folder:`.
 
 If you give the master folder or the harmonized folder,
 `harmonization-readiness` and `harmonization-prep` use its parent and say so.
@@ -491,14 +514,17 @@ If you give the master folder or the harmonized folder,
 - Type `yes` in full to say yes. Most readiness and prep questions also
   accept `y`. The `harmonization` plan page accepts only `yes`. The doc-review
   question `Classify the <n> new file(s)?` also accepts only `yes`. It reads
-  `y` as no, and the files wait for the next run.
+  `y` as no, and the files wait for the next run. In `harmonization`, the
+  questionnaire question and the rebuild question also accept only `yes`.
+  Any other answer stops the run before the first billable step.
 - Press Enter to skip a step. At the `harmonization` plan page, Enter shows
   the question again.
 - Type `back` to return to the question before, on the readiness and prep
   screens. Back cannot undo a conversion or a billable step.
 - Read the screen before each yes. A billable step shows in a yellow box, or
   its question says that it is billable. The question of a helper agent shows
-  only the agent name and `Type yes to open it (Enter skips):`. Every helper
+  the agent name and `Type yes to open it (Enter skips):`. When data files
+  are still open, the line says `data agent about <files>`. Every helper
   agent is billable.
 
 ### Run harmonization-readiness
@@ -512,7 +538,9 @@ harmonization-readiness "C:\path\to\ABC_2024_LFS" --no-docs --no-chat
 This run installs any missing package. It checks the data files and offers to
 convert the files that are not in Stata format. A conversion is free and runs
 on this laptop. If this run works, Python, the packages of readiness and the
-folder layout are ready.
+folder layout are ready. The run ends with `NOT READY for harmonization-prep`
+and the open item `Classify the documents. Run again without --no-docs.`
+This is the expected result of the free run.
 
 The free run tests the Stata path only if a data file needs Stata for its
 conversion. If the survey has only `.dta` files, the first Stata run is
@@ -528,8 +556,9 @@ harmonization-readiness "C:\path\to\ABC_2024_LFS"
 The screen goes through these steps:
 
 1. **The sign-in question.** It comes only when a model step is possible. Type
-   `a` for App or `d` for Desktop. Enter keeps your answer to setup question
-   4.
+   `a` for App or `d` for Desktop, and press Enter. Enter alone keeps your
+   answer to setup question 4. The last word of the prompt is that answer, so
+   after `app` at question 4 the prompt ends with `Enter keeps App:`.
 
    ```text
    App works only on the World Bank network. It does not work outside the World Bank network, even on the VPN.
@@ -544,9 +573,9 @@ The screen goes through these steps:
    The screen offers it only when the data check finds a problem. The data
    agent is billable.
 4. **DOCUMENTS.** This is doc-review, the classification of the documents. A
-   box titled `classify the documents` shows how many documents go to the
-   model and the maximum number of model calls. The model proposes a name for
-   each document. Doc-review is billable.
+   box titled `billable step: classify the documents` shows how many
+   documents go to the model and the maximum number of model calls. The
+   model proposes a name for each document. Doc-review is billable.
 5. **Filing.** The screen asks about each proposed action, one at a time, for
    example `File 1? (y/n):`. Filing is free. The screen can also offer the
    `doc agent`, which is billable. Then the screen asks
@@ -579,24 +608,34 @@ and close its open items.
 The screen goes through these steps:
 
 1. **READINESS.** The screen shows the result of readiness for the data and
-   the documents. This step is free.
+   the documents. This step is free when the last data check and doc check
+   of readiness are clean. If one is not clean, READINESS runs both checks
+   again. A doc check that needs model calls first asks
+   `Run the doc check again? It is billable, and back cannot undo it.`, and
+   the sign-in question comes after a yes.
 2. **The sign-in question.** It comes after READINESS, and it works as in
    readiness.
 3. **PROFILE.** The screen asks `Build the variable profile workbook?`. This
    step is free. It reads the `.dta` files on this laptop.
-4. **LABELS.** The screen asks `Add the labels from the documents?`. This
-   step is billable. Before it writes the chosen labels, it asks again.
-5. **DATASETS.** A box titled `describe the <n> datasets` asks about this
-   step. The step is billable.
-6. **KEYS.** A box titled `find the unique IDs and the joins` asks about this
-   step. The step sends column names, labels and counts, and no data value.
+4. **LABELS.** If a variable has no label, the screen asks
+   `Add the labels from the documents?`. This step is billable. Before it
+   writes the chosen labels, it asks again. If every variable has a label,
+   LABELS asks nothing.
+5. **DATASETS.** A box titled `billable step: describe the <n> datasets`
+   asks about this step. With one dataset, the title ends with
+   `describe the dataset`. The step is billable.
+6. **KEYS.** A box titled `billable step: find the unique IDs and the joins`
+   asks about this step. With one dataset, the title ends with
+   `find the unique ID of the dataset`. The step sends column names, labels
+   and counts, and no data value.
    If datasets have duplicate IDs, a second box asks to resolve them. Both
    boxes are billable.
-7. **ASSEMBLY.** Stata runs on this laptop, and this step is free. A first
-   Stata run counts the rows of each merge. For each merge, the screen shows
-   the counts and a suggestion. Then you type what to keep: `3`, `1 3`, `2 3`
-   or `1 2 3`. The screen explains each number, and each number is a value of
-   `_merge`.
+7. **ASSEMBLY.** Stata runs on this laptop, and this step is free. Before
+   each of the two Stata runs, the screen asks
+   `Type yes to run Stata (Enter skips):`. A first Stata run counts the rows
+   of each merge. For each merge, the screen shows the counts and a
+   suggestion. Then you type what to keep: `3`, `1 3`, `2 3` or `1 2 3`. The
+   screen explains each number, and each number is a value of `_merge`.
 
    A second Stata run saves the assembled dataset. Each Stata run has a limit
    of 20 minutes. If the Stata path is wrong, Stata does not run, and prep
@@ -606,6 +645,8 @@ The screen goes through these steps:
 
 If you say no to a step, the verdict lists it as an open item, with the text
 `did not run: you said no. Run harmonization-prep again and answer yes.`
+After Enter, the text says `did not run: you skipped it.` in place of
+`you said no`.
 
 The results are in `Work\harmonization-prep`. The assembled dataset is
 `Work\harmonization-prep\assembly\assembled.dta`.
@@ -626,9 +667,9 @@ The screen goes through these steps:
    shows the maximum number of model calls for the run: 180 in all. The page
    calls a model call a "request".
 
-   At the plan page, any answer other than `yes` opens the planning agent, and
-   the planning agent is billable. Type `yes` in full to start the run. The
-   prompt is:
+   At the plan page, any typed answer other than `yes` opens the planning
+   agent, and the planning agent is billable. Type `yes` in full to start the
+   run. The prompt is:
 
    ```text
    Type yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for ABC_2024_LFS; any other response spawns an agent.
@@ -637,7 +678,8 @@ The screen goes through these steps:
 3. **The questions before the first billable step.** These come after `yes`,
    and only when they apply:
    - If `Doc\Questionnaires` holds two or more files, the screen asks you to
-     confirm that they all belong to the survey.
+     confirm that they all belong to the survey. Any answer other than `yes`
+     stops the run.
    - After a code update, the screen can ask the rebuild question. Part 3
      explains it.
    - The screen asks
@@ -651,7 +693,7 @@ The screen goes through these steps:
    The find reads the questionnaire. The fill proposes the result for each
    variable of the agent.
 5. **The cards.** The screen shows one card per variable. The prompt is the
-   name of the variable and an arrow mark. Type one key:
+   name of the variable and an arrow mark. Type one key and press Enter:
 
    | Key | What it does | Cost |
    |---|---|---|
@@ -661,6 +703,8 @@ The screen goes through these steps:
    | `c` | It shows the harmonization code of the card. | Free |
 
    The run computes some cards without a model. Such a card has no `s` key.
+   A card of a minimum age that comes from the data keeps the `s` key, so
+   that you can give a documented age.
 
 The run writes everything into `Work\harmonization`. It writes nothing into
 `Programs` or `Data\Harmonized`. The harmonization code of each card is in a
@@ -670,12 +714,12 @@ file named `rendered-block.do`.
 
 | Command | Free | Billable |
 |---|---|---|
-| `harmonization-readiness` | DATA (the data check and the conversion), the move to the archive, the filing | The data agent, DOCUMENTS (doc-review), the `doc agent`, the chat |
-| `harmonization-prep` | READINESS (the check of the readiness result), PROFILE, the second LABELS question (it writes the chosen labels), ASSEMBLY | The first LABELS question, DATASETS, KEYS, the prep agent |
+| `harmonization-readiness` | DATA (the data check and the conversion), the move to the archive, the filing | The data agent, DOCUMENTS (doc-review), the `doc agent`, the chat, a new doc check after the data agent or the chat changes the survey (it asks first) |
+| `harmonization-prep` | READINESS (the check of the readiness result), PROFILE, the second LABELS question (it writes the chosen labels), ASSEMBLY | A new doc check at READINESS (it asks first), the first LABELS question, DATASETS, KEYS, the prep agent |
 | `harmonization` | The plan page, the input that the run builds for each agent, the checks, the keys `a`, `k` and `c`, the benchmark fetch | The find and the fill of each agent, the planning agent, the key `s` |
 
 Each message in an `s` conversation can make up to 10 model calls. An agent
-session stops after 3 responses in a row with no progress.
+session stops after 3 requests in a row with no progress.
 
 ### Stop and resume a run
 
@@ -760,10 +804,11 @@ repository folder or install a new Python.
 
 ### Change a setting
 
-To change a setting, type the setup command again. Press Enter to keep each
-value that is correct.
+To change a setting, type the setup command again in the repository folder.
+Press Enter to keep each value that is correct. Type `no` at question 7 again.
 
 ```powershell
+Set-Location "$env:USERPROFILE\GitHub\gld-ai-agent"
 python Codes\readiness\run_readiness.py --configure
 ```
 
@@ -800,11 +845,12 @@ status mark. The mark depends on the window, so the tables leave it out.
 | You see | Cause | Fix |
 |---|---|---|
 | `'python' is not recognized ...`, or `Python was not found; run without arguments to install from the Microsoft Store ...` | Python is not installed, or Windows has only the Store alias of Python. | Install Python from the software center, or use `py -3` (step 3). |
-| `The term 'harmonization' is not recognized as the name of a cmdlet, function, script file, or operable program.` | The window was open before step 8, or step 8 did not run. | Open a new window. If the message stays, do step 8 again in the repository folder. |
+| `The term 'harmonization' is not recognized as the name of a cmdlet, function, script file, or operable program.` In PowerShell 7: `... is not recognized as a name of a cmdlet, function, script file, or executable program.` | The window was open before step 8, or step 8 did not run. | Open a new window. If the message stays, do step 8 again in the repository folder. |
 | `can't open file '<path>': [Errno 2] No such file or directory`, after a short command | The repository folder moved after step 8. The launcher still holds the old path. | Do step 8 again in the new repository folder. |
+| `can't open file '<path>': [Errno 2] No such file or directory`, after a `python Codes\...` command | The window is not in the repository folder. | Go to the repository folder (step 4). Then type the command again. |
 | `pip could not install <names> (exit <n>). Install them by hand and run again.` | pip cannot reach the package index. | Type the commands of step 5. If pip still fails, ask IT how to reach the World Bank package index. |
 | `packages installed but still not importable: <names>. Open a fresh terminal and run again.` | The running Python did not see the new packages. | Open a new window and type the command again. |
-| `ModuleNotFoundError: No module named '<name>'` | A package is missing from the Python of the launchers. `harmonization` does not install packages. If the name is `wb_auth` or `gld_settings`, you typed a check of step 7 or step 9 outside the repository folder. | Do step 5 with the Python of the launchers. `Get-Content "$env:LOCALAPPDATA\Microsoft\WindowsApps\harmonization.bat"` shows its path. For `wb_auth` or `gld_settings`, go to the repository folder (step 4). Then type the check again. |
+| `ModuleNotFoundError: No module named '<name>'` | A package is missing from the Python of the launchers. `harmonization` does not install packages. If the name is `wb_auth` or `gld_settings`, you typed a check of step 7 or step 9 outside the repository folder. | Do step 5 with the Python of the launchers. `Get-Content "$env:LOCALAPPDATA\Microsoft\WindowsApps\harmonization.bat"` shows its path. In PowerShell, type that path with `&` in front, for example `& "<path>\python.exe" -m pip install -r Codes\readiness\requirements.txt pywin32`. For `wb_auth` or `gld_settings`, go to the repository folder (step 4). Then type the check again. |
 | `... is installed in '...' which is not on PATH` | pip installed a program into a folder that is not on the PATH. | No fix is necessary. The tools do not run those programs. |
 
 #### Settings and sign-in
@@ -815,11 +861,11 @@ status mark. The mark depends on the window, so the tables leave it out.
 | `The App sign-in cannot start: <problems>. No model call was made. ...` | You chose App, and something is missing. The next four rows explain each problem. The run stops before its first billable step. | Correct each problem, or answer `d` for Desktop. |
 | `the credentials file <path> cannot be read (FileNotFoundError)` | No file has that name. The name can have a hidden `.txt` at the end. | Show the file name extensions in File Explorer, and rename the file to `credentials.env`. |
 | `AZURE_CLIENT_SECRET is missing` (or `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`) | The line is not in the file, or the name has a spelling mistake. | Add the line `NAME=value` to `credentials.env`. |
-| `WB_AUTH_SCOPE is not set` | Setup question 6 got no answer. A scope in `credentials.env` has no effect. | Type the setup command, and type the scope at question 6. |
+| `WB_AUTH_SCOPE is not set` | Setup question 6 got no answer. A token scope in `credentials.env` has no effect. | Type the setup command, and type the token scope at question 6. |
 | `the azure-identity package is not installed (pip install azure-identity)` | The package is missing. | Type `python -m pip install azure-identity`. |
 | `The credentials file is inside a OneDrive folder. It can be committed or synced. Move it to <path>.` | The file is in a OneDrive folder or in a git folder. The warning shows at each sign-in question, also before a Desktop answer. The run goes on. | Move the file to the path in the message. Then type the setup command, and type that path at question 5. |
-| `the App sign-in failed (<class>), so no model call was made. ...` | The laptop is outside the World Bank network or on the VPN. Or a value in `credentials.env` or the scope is wrong. | Connect the laptop to the World Bank network in the office. Compare the values with your access details. Or answer `d` for Desktop. |
-| A line that contains `the itsai package is not installed`. In doc-review, the line starts with `ERROR: the classifier failed; nothing was filed:`, and `doc-review exited with code 3.` comes after it. In the data agent and in the chat, the line starts with `company access failed:`. | You chose Desktop, and `itsai` is not in this Python. A run finds this at the first step that signs in to the gateway. | Ask IT to install `itsai` into the Python of the launchers, or use App. |
+| `the App sign-in failed (<class>), so no model call was made. ...` | The laptop is outside the World Bank network or on the VPN. Or a value in `credentials.env` or the token scope is wrong. | Connect the laptop to the World Bank network in the office. Compare the values with your access details. Or answer `d` for Desktop. |
+| The screen shows a line with `the itsai package is not installed`. In doc-review, the line starts with `ERROR: the classifier failed; nothing was filed:`, and `doc-review exited with code 3.` comes after it. In the data agent and in the chat, the line starts with `company access failed:`. | You chose Desktop, and `itsai` is not in this Python. A run finds this at the first step that signs in to the gateway. | Ask IT to install `itsai` into the Python of the launchers, or use App. |
 | `the bank sign-in failed (<class>: <text>). Check that you are on the bank network and that WB_AUTH_ENV ('DEV_DESKTOP') is an environment DesktopToken accepts.` | The Desktop sign-in failed. | Make sure that the laptop is on the World Bank network. If you set `WB_AUTH_ENV`, check its value with IT. |
 | `The sign-in question got no a or d, so no model call was made.` | Three answers were not `a` or `d`. The answer `y` does not count. | Type the command again. Then type `a` or `d`, or press Enter. |
 | `WB_AUTH_METHOD must be app or desktop, so no model call was made; ...` | The setting holds a different word. | Type the setup command, and type `app` or `desktop` at question 4. |
@@ -830,12 +876,13 @@ status mark. The mark depends on the window, so the tables leave it out.
 
 | You see | Cause | Fix |
 |---|---|---|
-| `not a folder: <path>` | The path is wrong. | Copy the path from the address bar of File Explorer, and put it in quotes. |
-| `run_readiness.py: error: unrecognized arguments: <part of the path>` | The path has spaces and no quotes. | Put the path in quotes. |
+| `not a folder: <path>` | The path is wrong, or it ends with a backslash. | Copy the path from the address bar of File Explorer, and put it in quotes. Remove a backslash at the end of the path. |
+| `<script>.py: error: unrecognized arguments: <part of the path>`. The script is `run_readiness`, `run_harmonization_prep` or `harmonize`. | The path has spaces and no quotes. | Put the path in quotes. |
 | `The survey folder <path> does not exist.` and `Check the path and the quotes. Nothing ran.` | `harmonization` got a wrong path. | Copy the path from the address bar of File Explorer, and put it in quotes. |
-| `No raw *_M folder found in <path>` or `No harmonized *_A_GLD folder found in <path>` | The path is not the survey folder, or a folder is missing, or a folder name does not follow the pattern. | Give the survey folder. Make the harmonized folder. Correct the names. The run can leave an empty `Work` folder in the folder that you gave. You can delete it. |
+| `No raw *_M folder found in <path>` or `No harmonized *_A_GLD folder found in <path>` | The path is not the survey folder, or a folder is missing, or a folder name does not follow the pattern. | Give the survey folder. Make the harmonized folder. Correct the names. The run can leave a `Work` folder with empty subfolders in the folder that you gave. You can delete it. |
 | `conversion: Stata was not found. Point STATA_EXE at your Stata executable, for example:` | `STATA_EXE` is not set. A run does not look for Stata. Only the setup command looks for it. | Type the setup command, and give the Stata path at question 2. |
 | `conversion: STATA_EXE points at <path>, which does not exist` | The Stata path is wrong, or it has quotes. | Type `(Get-ChildItem "C:\Program Files\Stata*\Stata*.exe").FullName` to find your Stata. Then give that path, without quotes, at setup question 2. |
+| `Stata saved no assembled dataset.` in `harmonization-prep` | ASSEMBLY did not save its dataset. A wrong Stata path is the usual cause. | Do check 2 of step 9. If the Stata path is wrong, give the correct path at setup question 2. Then run `harmonization-prep` again. |
 | `No ReadMe. Write Where is this data from - ReadMe.txt and put it in Doc/Technical. Nothing is filed until it is there.` | The ReadMe file is missing. | Write the ReadMe file, put it in `Doc\Technical`, and run readiness again. |
 | `the Nesstar converter is not installed; run: pip install "nesstar-converter>=1.0.7,<2", then run this step again` | The survey has a `.Nesstar` file. | Type the Nesstar command of step 5. |
 | `Run: pip install pywin32, then run this again. Or save them by hand.` | Old Office files (`.doc`, `.xls` or `.ppt`) wait for doc-review, and `pywin32` is missing. | Type `python -m pip install pywin32`, or save the files in a newer format by hand. |
@@ -851,5 +898,5 @@ status mark. The mark depends on the window, so the tables leave it out.
 | `ERROR: the classifier failed; nothing was filed: transport failure after 3 attempt(s): ...` | Doc-review got one of these faults on all 3 tries. | Run readiness again later. |
 | `[error] <class>: <text>` and `If this is a 401, the bank token has expired - restart the chat to sign in again.` | One chat answer failed. | Type the question again. If it fails again, type `exit` and type the command again. |
 | `NotFoundError: Error code: 404 ...` | The gateway does not serve the model name in `MAIFACTORY_MODEL`. | Ask IT for the model name, and type it at setup question 3. |
-| `REFUSED: cost guard: <n> files would be sent to the model, but cost.max_files_per_run is 50. ...` | More than 50 documents wait for doc-review. The readiness run has no setting that raises this limit. | Report it to the maintainer of the repository. |
+| `REFUSED: cost guard: <n> files would be sent to the model, but cost.max_files_per_run is 50. ...` | More than 50 documents wait for doc-review. The readiness run has no setting that raises this limit. | Report it to the maintainer of the repository. The message also offers to split the folder into smaller runs. |
 | Ctrl+C does not stop `harmonization`. | `harmonization` keeps Ctrl+C for copying text. | Press Ctrl+Break. |
