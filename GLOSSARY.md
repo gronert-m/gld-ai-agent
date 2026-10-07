@@ -1941,7 +1941,11 @@ fixed list: a request word, a stored source, a stored series id or year,
 the variable, or a word of a stored measure with a published value. Any
 other word, for example informality or official, gives the token question.
 In `[s]` every message that gets the comparison tools (a word of compare
-or benchmark, or a named source) goes through this check.
+or benchmark, or a named source) goes through this check. A change that
+names a source after questions in **question mode** starts a **change
+mode** session, so its token question names the size of the opening of a
+change session of the card, not the size of the question session
+(2026-10-07).
 
 **Earlier year.** Another year of the same survey of the same country, with
 its own GLD folder, for example GEO 2022 when today's survey is GEO 2024

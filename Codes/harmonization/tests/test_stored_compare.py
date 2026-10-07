@@ -730,10 +730,13 @@ class TheConversationTests(unittest.TestCase):
                 found.store = store
 
         self.dry: list[int] = []
+        # Added (2026-10-07, cost): the mode of each dry session.
+        self.dry_modes: list[str] = []
         real = sc.dry_tokens
 
         def dry_tokens(session):
             self.dry.append(real(session))
+            self.dry_modes.append(session.mode)
             return self.dry[-1]
 
         for target, name, value in (
@@ -849,6 +852,41 @@ class TheConversationTests(unittest.TestCase):
         self.assertEqual(1, kinds.count("card_conversation_task"))
         self.assertEqual(1, len(self.talk_rows()))
         self.assertIn("urban approved", text)
+
+    def test_a_change_after_a_question_names_the_size_of_a_change_session(self):
+        # Added (2026-10-07, cost). A question opens a question session, and
+        # its request logs 31,234 input tokens. A change that names a source
+        # then starts a change session, so its token question names the size
+        # of a dry change session of the card. It named 31,000, the size of
+        # the question session.
+        code, lines, kinds = self.run_geo(
+            QUESTION_FIRST, CHANGE_WITH_SOURCE, "", REPORT_MESSAGE, "")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        questions = [index for index, line in enumerate(lines)
+                     if line.startswith(sc.QUESTION)]
+        self.assertEqual(2, len(questions))
+        self.assertEqual(1, kinds.count("card_conversation_task"))
+        self.assertEqual(1, len(self.talk_rows()))
+        # (C) The change: the estimate is the opening of a dry change
+        # session, which sends nothing.
+        self.assertEqual([card_conversation.CHANGE_MODE], self.dry_modes)
+        each = max(1000, round(self.dry[0] / 1000) * 1000)
+        self.assertNotEqual(31_000, each)
+        self.assertIn(f"about {each:,} tokens a request, 3 to 6 requests",
+                      " ".join(lines[questions[0] - 3:questions[0]]))
+        # (W) A comparison question after the question stays in the question
+        # session, so its estimate is the logged request: about 31,000.
+        self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
+                      " ".join(lines[questions[1] - 3:questions[1]]))
+        self.assertEqual(1, len(self.dry))
+        self.assertIn("urban approved", text)
+
+
+# A question with no word of compare and no change word, and a change that
+# names a source with no word of compare (Added 2026-10-07, cost).
+QUESTION_FIRST = "Which column holds the urban code?"
+CHANGE_WITH_SOURCE = "Use the WDI definition of urban."
 
 
 # ---------------------------------------------------------------------------

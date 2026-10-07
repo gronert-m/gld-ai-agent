@@ -1450,8 +1450,12 @@ def talk(
             # names no source asks no token question (earlier_only).
             if asks_compare(message) and not earlier_only(message,
                                                           earlier_provider):
+                # CHANGED (2026-10-07, cost): a message of the other mode
+                # starts a new session (a change after questions), so its
+                # estimate is the size of a dry session of its mode. It was
+                # the size of the question session, which is too low.
                 def estimate(text: str = message, kind: str = mode) -> int | None:
-                    if session is not None:
+                    if session is not None and session.mode == kind:
                         return conversation_tokens(session)
                     return dry_tokens(text, kind)
 

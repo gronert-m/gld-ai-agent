@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: The token question of a change after questions names the size of a change (hash: pending)
+
+What changed: in `[s]`, a message that asks to change the proposal and
+names a source (for example "Use the WDI definition of urban.") gets the
+token question. When questions came first, that question named the size of
+one request of the question session. Now it names the size of the opening
+of a change session of the same card, with the earlier messages. Code
+builds that session with a runner that sends nothing, as it does for the
+typed yes after `request_change`. A question after questions keeps the
+size of the last request of the question session.
+
+Why: the change does not go to the question session. It starts a change
+session, which holds the full context of the card, so the number was too
+low. On the invented GEO card of the tests, the first request of the
+question session has 4,767 tokens and the opening of the change session has
+19,954 tokens (both counted with tiktoken, o200k_base). The question now
+says "about 21,000 tokens a request" (the estimate counts 4 characters a
+token).
+
+What you will see: a higher and correct number in that one question. No
+request, card, payload or contract changes.
+
+---
+
 ## 2026-10-07: Every reply and refusal of the earlier-year look-up keeps the cap (hash: pending)
 
 What changed: the check of `earlier_harmonization` (round 3) found one
