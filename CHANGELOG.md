@@ -126,9 +126,11 @@ Why: the code review found that a master fixed by the duplicate step read
 as "keys unclear", and that the period key was read two ways.
 
 What you will see: on a survey whose master key the duplicate step fixed,
-the keys card shows hhid and pid built by code. On a survey with a period
-key in the master key, the wave check now gets that period key. Other
-surveys show no change.
+the keys card shows hhid and pid built by code. When the duplicate step
+added a period column, a saved SUR payload that assigns wave becomes stale
+once, so the run asks the rebuild question for SUR. On a survey with a
+period key in the master key, the wave check now gets that period key.
+Other surveys show no change.
 
 ## 2026-10-07: the ed_mod_age card flags a column of the attainment question (hash: pending)
 
