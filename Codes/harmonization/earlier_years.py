@@ -77,6 +77,8 @@ MAX_YEAR_LINES = 20
 MAX_FALLBACK_FILES = 15
 MAX_OPERATIONS = 40
 MAX_DESCRIPTION_CHARS = 1_200
+# A refusal shows at most this many characters of a bad survey argument.
+MAX_ECHO_CHARS = 32
 # The walk: at most this depth under the root, this many folders listed and
 # this many survey folders. A root such as the GLD GitHub clone holds the
 # survey folders two levels down (<root>/GEO/GEO_2022_LFS).
@@ -604,6 +606,21 @@ def _cut(text: str, variable: str, code: Mapping[int, str]) -> _Cut | None:
 _IN_PLACE = re.compile(r"^(?:recode|mvdecode|mvencode)\s+([^(,]*)")
 _PREFIX_OPTION = re.compile(r",.*\bpre(?:f(?:ix?)?)?\s*\(")
 _QUALIFIER = re.compile(r"\b(?:if|in)\b")
+# The varlist of a varlist command. It ends at "(" or ",".
+_VARLIST_HEAD = re.compile(
+    r"^(?:recode|mvdecode|mvencode|destring|tostring|encode|decode)\s+([^(,]*)")
+
+
+def _varlist(text: str) -> list[str]:
+    """The names of the varlist of a recode, mvdecode, mvencode, destring,
+    tostring, encode or decode line, before an if or in. _TOKEN skips a
+    name right before "(", so it does not find r6a in "recode r6a (1=2),
+    gen(educat7)" (check round 2, 2026-10-07: 64 of 351,056 blocks of the
+    GLD clone lost a column so, for example IDN_2021_SAKERNAS educat7)."""
+    match = _VARLIST_HEAD.match(_BY.sub("", text.strip()))
+    if match is None:
+        return []
+    return _tokens(_QUALIFIER.split(match.group(1))[0])
 
 
 def _in_place(code: Mapping[int, str], variable: str) -> list[int]:
@@ -1020,7 +1037,16 @@ class EarlierYears:
                            if isinstance(survey, str) and item.upper() == survey.upper()),
                           None)
             if chosen is None:
-                return _refused(NO_SURVEY.format(survey=survey, country=self.country,
+                # The refusal shows at most MAX_ECHO_CHARS characters of the
+                # argument (check round 2, 2026-10-07: a survey argument of
+                # 20,000 characters gave a refusal of 20,095 characters).
+                if not isinstance(survey, str):
+                    shown = "The survey argument"
+                elif len(survey) > MAX_ECHO_CHARS:
+                    shown = survey[:MAX_ECHO_CHARS - 3] + "..."
+                else:
+                    shown = survey
+                return _refused(NO_SURVEY.format(survey=shown, country=self.country,
                                                  names=", ".join(names)))
             survey = chosen
         return self.lookup(variable=variable, year=year, columns=columns,
@@ -1220,7 +1246,7 @@ class EarlierYears:
             elif name not in STATA_WORDS and not _TYPE_WORD.match(name):
                 others.append(name)
         helper_part, via = _helpers(helpers, creates, replaces, raw_lines, code,
-                                    known, cut_part)
+                                    known, cut_part, cut.first)
         raw_part: dict[str, list[str]] = {}
         for name in raw:
             raw_part.setdefault(columns[name][0].name, []).append(name)
@@ -1333,7 +1359,8 @@ def _names(lines: Sequence[tuple[int, str]], columns: Mapping[str, tuple[Path, i
     """The names of the block in their order, with no quoted text, no
     comment, no label line and no function name. A varlist range of two
     raw columns of one file (in a row function such as rowtotal(), or in a
-    varlist command) becomes one range with its columns in file order."""
+    varlist command) becomes one range with its columns in file order. The
+    varlist of a recode line counts, also a name right before "("."""
     tokens: list[str] = []
     ranges: list[tuple[str, str, list[str]]] = []
     seen_ranges: set[tuple[str, str]] = set()
@@ -1356,7 +1383,7 @@ def _names(lines: Sequence[tuple[int, str]], columns: Mapping[str, tuple[Path, i
                 if (first, last) not in seen_ranges:
                     seen_ranges.add((first, last))
                     ranges.append((first, last, members))
-        for token in _tokens(text):
+        for token in [*_varlist(text), *_tokens(text)]:
             if token != variable and token not in tokens:
                 tokens.append(token)
     return _Found(tokens, ranges)
@@ -1377,18 +1404,26 @@ def _members(first: str, last: str, columns: Mapping[str, tuple[Path, int]]
 
 def _helpers(helpers: Sequence[str], creates: Mapping[str, list[int]],
              replaces: Mapping[str, list[int]], raw_lines: Sequence[str],
-             code: Mapping[int, str], known: _Columns, cut_part: dict[str, Any]
-             ) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+             code: Mapping[int, str], known: _Columns, cut_part: dict[str, Any],
+             before: int) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
     """Each helper with its lines: the last definition before the block,
-    then the replace lines after it, MAX_HELPER_LINES in all. The raw
-    columns of the definition line come back as (column, helper), so the
-    raw input of a helper such as ``tostring Brunch, gen(nace2_code)`` is
-    profiled too."""
+    then the replace lines and the in-place lines (_in_place) between it
+    and the block in line order, MAX_HELPER_LINES in all. The raw columns
+    of the definition line come back as (column, helper), so the raw input
+    of a helper such as ``tostring Brunch, gen(nace2_code)`` is profiled
+    too.
+
+    CHANGED (2026-10-07, check round 2): the in-place lines count. In GEO
+    2022 the helper industrycat10 has "recode industrycat10 (1/3=1) (5/9=2)
+    ..." between its gen and its replace. Before, the reply left it out,
+    so the helper looked like NACE divisions."""
     part: list[dict[str, Any]] = []
     via: list[tuple[str, str]] = []
     for name in helpers[:MAX_HELPERS]:
         last = creates[name][-1]
-        later = [number for number in replaces.get(name, []) if number > last]
+        later = sorted({*(number for number in replaces.get(name, []) if number > last),
+                        *(number for number in _in_place(code, name)
+                          if last < number < before)})
         numbers = [last, *later][:MAX_HELPER_LINES]
         entry: dict[str, Any] = {"name": name, "lines": [
             _shown(number, raw_lines[number - 1]) for number in numbers]}
@@ -1396,7 +1431,8 @@ def _helpers(helpers: Sequence[str], creates: Mapping[str, list[int]],
         if more > 0:
             entry["more_lines"] = more
         part.append(entry)
-        for token in _tokens(_clean(_command(code.get(last, "")))):
+        text = _clean(_command(code.get(last, "")))
+        for token in [*_varlist(text), *_tokens(text)]:
             if (token != name and token in known.where
                     and not known.built(token, creates, last)
                     and all(token != item for item, _ in via)):

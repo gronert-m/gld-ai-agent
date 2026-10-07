@@ -655,6 +655,76 @@ merge 1:1 UID using "`old'", nogen
         self.assertNotIn("rows", reply["profiles"][0])
         self.assertEqual([[1, "", 2], [2, "", 2]], reply["profiles"][0]["codes"])
 
+    def test_the_varlist_of_a_recode_is_a_raw_input(self):
+        # Added (2026-10-07, check round 2). (C) Modeled on IDN 2021
+        # SAKERNAS educat7 (r6a) and male (k4), and on PAK 1999 LFS
+        # nlfreason (q39): the raw column of "recode <col> (...), gen(<var>)"
+        # comes right before "(". Before, the reply gave no raw input and no
+        # profile. The helper male of such a recode gives its raw column.
+        # (W) A function name in an if of a varlist command is no name, and
+        # the variable itself is no input.
+        text = """use "`p'/TST_MAIN.dta", clear
+recode k4 (2=0), gen(male)
+*<_educat7_>
+	recode r6a (1=2) (2=3) (3=4), gen(educat7)
+	mvdecode q39 if inlist(q40, 1, 2), mv(9)
+	replace educat7 = . if male == 0
+	recode educat7 (4=3)
+*</_educat7_>
+"""
+        make_year(self.root, "TST_2021_LFS", do_text=text, data={
+            "TST_MAIN.dta": {"UID": [1, 2, 3], "r6a": [1, 2, 3], "k4": [1, 2, 2],
+                             "q39": [1, 9, 2], "q40": [1, 2, 3]}})
+        reply = ey.EarlierYears(self.current).lookup(variable="educat7", year=2021).reply
+        self.assertEqual({"TST_MAIN.dta": ["r6a", "q39", "q40", "k4 (in helper male)"]},
+                         reply["raw_inputs"])
+        self.assertEqual(["r6a", "q39", "q40", "k4"],
+                         [item["column"] for item in reply["profiles"]])
+        self.assertEqual([], reply["other_names"])
+        self.assertEqual([{"name": "male", "lines": ["2: recode k4 (2=0), gen(male)"]}],
+                         reply["helpers"])
+
+    def test_a_helper_shows_its_in_place_recode(self):
+        # Added (2026-10-07, check round 2). (C) Modeled on GEO 2022
+        # industrycat4: the helper industrycat10 has an in-place recode
+        # between its gen and its replace. Before, the reply left it out, so
+        # the helper looked like NACE divisions. The lines go in line order
+        # under the cap of 3, and more_lines counts the rest. (W) An
+        # in-place recode before the last definition or after the block,
+        # and a recode with gen() into another name, are no lines of it.
+        text = """use "`p'/TST_MAIN.dta", clear
+recode industrycat10 (1=1)
+gen industrycat10=floor(nace/100)
+recode industrycat10 (1/3=1) (5/9=2), gen(other)
+recode industrycat10 (1/3=1) (5/9=2) (10/33=3)
+replace industrycat10=. if work!=1
+gen byte educat5=educ
+recode educat5 (4=3)
+replace educat5=. if age<15
+replace educat5=. if age>99
+mvdecode educat5, mv(9)
+*<_industrycat4_>
+	gen byte industrycat4=industrycat10 + educat5
+*</_industrycat4_>
+recode industrycat10 (2=5)
+"""
+        make_year(self.root, "TST_2021_LFS", do_text=text, data={
+            "TST_MAIN.dta": {"nace": [111, 520, 1010], "work": [1, 1, 2],
+                             "educ": [1, 4, 5], "age": [20, 30, 40]}})
+        reply = ey.EarlierYears(self.current).lookup(variable="industrycat4",
+                                                     year=2021).reply
+        helpers = {item["name"]: item for item in reply["helpers"]}
+        self.assertEqual({"name": "industrycat10", "lines": [
+            "3: gen industrycat10=floor(nace/100)",
+            "5: recode industrycat10 (1/3=1) (5/9=2) (10/33=3)",
+            "6: replace industrycat10=. if work!=1"]}, helpers["industrycat10"])
+        self.assertEqual({"name": "educat5", "lines": [
+            "7: gen byte educat5=educ", "8: recode educat5 (4=3)",
+            "9: replace educat5=. if age<15"], "more_lines": 2}, helpers["educat5"])
+        self.assertEqual({"TST_MAIN.dta": ["nace (in helper industrycat10)",
+                                           "educ (in helper educat5)"]},
+                         reply["raw_inputs"])
+
 
 # ---------------------------------------------------------------------------
 # 5. the gate
@@ -880,6 +950,26 @@ class WordTests(Folders):
                 self.assertEqual("refused", answer.reply["status"])
                 self.assertIsNone(answer.key)
         self.assertIsNotNone(provider.dispatch({"variable": "lstatus", "year": 2022}).key)
+
+    def test_a_refused_survey_shows_at_most_32_characters_of_it(self):
+        # Added (2026-10-07, check round 2). (C) A survey argument of
+        # 20,000 characters gave a refusal of 20,095 characters, and a list
+        # of 3,000 items one of 15,095 characters. (W) A short name shows in
+        # full, and a known survey name in any case still runs.
+        provider = ey.EarlierYears(country(self.root))
+        tail = " is not a survey of TST in reach. The surveys in reach are LFS, HIES."
+        for survey, shown in (("S" * 20_000, "S" * 29 + "..."),
+                              (["HIES"] * 3_000, "The survey argument"),
+                              ({"name": "x" * 9_000}, "The survey argument"),
+                              (2021, "The survey argument"), ("DHS", "DHS"),
+                              ("D" * 32, "D" * 32)):
+            with self.subTest(kind=type(survey).__name__, size=len(str(survey))):
+                answer = provider.dispatch({"variable": "lstatus", "survey": survey})
+                self.assertEqual({"status": "refused", "reason": shown + tail},
+                                 answer.reply)
+                self.assertIsNone(answer.key)
+                self.assertLessEqual(len(answer.text), ey.MAX_REPLY_CHARS)
+        self.assertIsNotNone(provider.dispatch({"variable": "lstatus", "survey": "hies"}).key)
 
 
 # ---------------------------------------------------------------------------
@@ -1124,6 +1214,19 @@ class ConversationGateTests(unittest.TestCase):
                           "reason": card_conversation.NOT_ASKED_EARLIER},
                          talks[0]["replies"][0])
         self.assertNotIn("Earlier year:", text)
+
+    def test_a_long_survey_argument_keeps_the_reply_cap(self):
+        # Added (2026-10-07, check round 2). (C) The fixture has no other
+        # survey, so the schema has no survey input, but the agent can still
+        # send one. A survey argument of 20,000 characters gave a tool reply
+        # of 20,095 characters.
+        script = SpyScript([[(ey.TOOL, {"variable": "subnatid1", "year": 2022,
+                                        "survey": "S" * 20_000})]])
+        code, _lines, text, talks = self.run_talk(script, ASKED)
+        self.assertEqual(0, code, text)
+        reply = talks[0]["replies"][0]
+        self.assertEqual("refused", reply["status"])
+        self.assertLessEqual(len(ey.to_json(reply)), 200)
 
     def test_a_repeat_call_is_no_progress(self):
         # (C) The agent asks again for the look-up of the first call. Each

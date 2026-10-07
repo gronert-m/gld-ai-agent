@@ -1973,9 +1973,12 @@ or `nace2_code` (`tostring Brunch, gen(nace2_code)`). The last definition
 before the block counts: a use, merge or append that brings the name is a
 definition too, and a merge does not bring its match columns. A merge of a
 tempfile brings the files that the do-file saved in it, at the line of the
-merge. The reply shows the last definition of each helper and the replace
-lines after it, at most 3 lines, and it profiles the raw columns of that
-definition line (here `Age` and `Brunch`).
+merge. The reply shows the last definition of each helper, then its
+replace lines and its in-place recode, mvdecode and mvencode lines before
+the block, in line order. It shows at most 3 lines and counts the rest. It
+profiles the raw columns of that definition line (here `Age` and
+`Brunch`), also the varlist of a recode such as `recode k4 (2=0),
+gen(male)`.
 
 **Benchmark catalogue.** The ILOSTAT catalogue of series or the WDI list of
 indicators, which `search_ilostat` and `search_wdi` search (2026-10-03). The

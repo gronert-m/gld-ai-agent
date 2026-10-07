@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: The earlier-year look-up finds the column of a recode and shows the recode of a helper (hash: pending)
+
+What changed: the check of `earlier_harmonization` (round 2) found three
+faults, and they are fixed.
+- A raw column in the varlist of a recode, mvdecode, mvencode, destring,
+  tostring, encode or decode line now counts, also when "(" comes right
+  after it. Before, a line such as `recode r6a (1=2) (2=3) (3=4),
+  gen(educat7)` gave no raw input and no profile of r6a. In the GLD clone,
+  64 of 351,056 blocks lost a column this way, for example educat7 (r6a)
+  and male (k4) of IDN 2021 SAKERNAS, and nlfreason (q39) of PAK 1999 LFS.
+  GEO 2017 to 2023 has no such block. The raw column of a helper that such
+  a recode builds now counts too.
+- The lines of a helper now hold its in-place recode, mvdecode and
+  mvencode lines between its last definition and the block, in line order.
+  The reply still shows at most 3 lines, and `more_lines` counts the rest.
+  In GEO 2022 the helper industrycat10 of industrycat4 now shows line 1038,
+  `recode industrycat10 (1/3=1) (5/9=2) ...`. Before, it showed only the
+  gen line and the replace line. In GEO 2017 to 2023, 56 of 885 helpers
+  have such a line, and the reply now shows it for all 56.
+- A refusal of an unknown survey now shows at most 32 characters of the
+  survey argument, and "The survey argument" for a value that is not
+  text. Before, a survey argument of 20,000 characters gave a refusal of
+  20,095 characters, over the cap of 8,000.
+
+Why: an agent that read the old industrycat10 helper could say that
+industrycat10 holds NACE divisions, and that is false. An agent that read
+the old educat7 reply could say that the block uses no raw column. The
+reply cap must hold for every call.
+
+What you will see: the look-ups of educat4, industrycat4, industrycat4_2,
+wage_no_compen, wage_no_compen_2 and unitwage of GEO 2017 to 2023 show the
+recode of their helpers. The other GEO replies do not change. No card,
+payload or contract changes.
+
+---
+
 ## 2026-10-07: The earlier-year look-up reads a broken block, a merged tempfile and many helpers correctly (hash: pending)
 
 What changed: the check of `earlier_harmonization` (round 1) found three
