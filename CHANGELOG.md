@@ -17,6 +17,72 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the earlier-year look-up works in both modes of [s] (hash: pending)
+
+What changed: the earlier-year look-up and the two modes of `[s]` came
+from two branches. Now they work together.
+- A question about another year, for example "How did GLD harmonize
+  lstatus in 2022?", opens **question mode**. It gets the tool
+  `earlier_harmonization` and the first look-up, as a change does.
+- A change that names another year, for example "Use the 2022 do-file
+  for lstatus", opens **change mode**. It gets the same tool and look-up.
+- In question mode, a message such as "Compare lstatus with 2022" gets no
+  comparison tool, no token question and no change request.
+
+Why: the look-up only reads, so a question must get it. On the branch of
+the earlier years, the conversation had one mode, the full context.
+
+What you will see: the same source line under the reply in both modes. A
+question about another year sends the small first message of question
+mode with the look-up.
+
+---
+
+## 2026-10-06: Ask the card agent how GLD coded a variable in another year (hash: pending)
+
+What changed: in `[s]` on every model card, the agent can read an
+**earlier year** of the same survey. Owner, 2026-10-06: "we need to have an
+agent that can look at previous GLD years for that country, and so if we
+ask, how did it harmonize in that year, then we can determine... so we can
+look at the do file, and it can run a variable profile to determine waht
+the variable is...".
+- A message that names a year in reach (for example "How did GLD harmonize
+  lstatus in 2022?"), or that holds do-file, do file, dofile, earlier year,
+  previous year, earlier GLD or previous GLD, gets the read-only tool
+  `earlier_harmonization`. Another message does not, so it pays no token
+  for it. The help line names the words.
+- Code runs one look-up before the first request and adds it to the
+  message. It finds the year in the country folder (the folder that holds
+  the survey folder), or in the folder of `GLD_EARLIER_ROOT`. It takes the
+  newest GLD version of that year and cuts the `*<_lstatus_>` block of its
+  do-file with the line numbers, the note comments included. It names the
+  raw columns of the block by file (a range such as G3_1 to G3_97 shows as
+  one item with its count) and the **helpers** with their last definition
+  before the block. It profiles at most 12 raw columns in the data of that
+  year: counts, codes and labels, under the privacy gate of the fill, so an
+  identifier, free text or a column with more than 40 values sends no code.
+  A "keep if Year == 2022" right after a use counts only those rows. Then
+  it says whether today's data has the same names, with today's label and
+  codes. The reply holds at most 8,000 characters (about 2,000 tokens).
+- The agent can call the tool for another year, another variable or named
+  raw columns of that year. A repeat call is no progress.
+- A message such as "Compare lstatus with 2022" names no source, so it gets
+  no comparison tool and no token question. A message that also names WDI,
+  ILOSTAT or a report keeps the comparison rule.
+- The fill never gets the tool. The current year is never read, also when
+  another folder holds a copy of it, because its GLD do-file is the answer
+  key.
+
+Why: the person can see how GLD coded a variable last year, which raw
+columns it used, and whether today's data has them, in one request.
+
+What you will see: under the agent's reply, one dim line for each look-up,
+for example "Earlier year: GEO 2022, GEO_2022_LFS_V01_M_V03_A_GLD_ALL.do,
+lines 829 to 878". The help line of `[s]` is longer. No card, payload or
+contract changes, so no agent rebuilds.
+
+---
+
 ## 2026-10-07: harmonize-compare flags each rename (hash: pending)
 
 What changed: a rename (SR, the same question with a new name) is now a

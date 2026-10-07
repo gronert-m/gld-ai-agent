@@ -504,6 +504,9 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on harmonization-2 (the number routes, hash ab23fc5): the route
   card of firmsize_l, firmsize_u and wage_no_compen (rule 3), with the
   numbers of section 4.
+- Built on the branch feat/earlier-years (the earlier years, hash pending):
+  the tool `earlier_harmonization` in [s] on every model card, and the
+  source line under the reply (section 7, rule 8).
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 
@@ -653,6 +656,20 @@ unless the rule names a card.
      comes back. A line with no printable character (an Escape and Enter)
      ends it too (2026-10-04, lstatus fix A1); before, it went to the agent
      as a paid message. A message holds at most 4,000 characters.
+   - A message that asks about an **earlier year** (a year in reach, or a
+     word of do-file, do file, dofile, earlier year, previous year, earlier
+     GLD, previous GLD) offers the read-only tool `earlier_harmonization`.
+     Code runs one look-up before the first request and adds it to the
+     message, so a typical question costs one request. Under the reply, one
+     dim line names the source of each look-up, for example "Earlier year:
+     GEO 2022, GEO_2022_LFS_V01_M_V03_A_GLD_ALL.do, lines 829 to 878". The
+     help line names the words. Such a message with no source (WDI,
+     ILOSTAT, a report) gets no comparison tool and no token question, and
+     a word of compare still takes away the submit tool. Owner, 2026-10-06:
+     "we need to have an agent that can look at previous GLD years for that
+     country". CHANGED (2026-10-07, earlier years in both modes): question
+     mode and change mode both offer the tool and the look-up. In question
+     mode a word of compare also takes away `request_change`.
    - Each message allows 10 requests, and a message stops after 3 requests
      with no progress. Every request is paid, and the end line counts it.
      A failed request ends the conversation with one line ("The
