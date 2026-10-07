@@ -31,7 +31,9 @@ document, from the free outline:
 
 * skip_rules: absent and "checked" only when the document has an id shape,
   every page has text, no page has a routing line, and no line names an id
-  after its start (the outline ``id_mentions``);
+  after its start or holds only an id (the outline ``id_mentions``). Code
+  does not find routing in words with no id, such as "End the interview",
+  so each reader searches one time for a skip rule before it accepts it;
 * code_lists: absent and "checked" only when every page has text and no
   page has a coded option line.
 

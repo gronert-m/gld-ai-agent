@@ -106,6 +106,20 @@ class OutlineTests(unittest.TestCase):
             self.assertFalse(outline.names_an_id(line, "letter-dotted"), line)
         self.assertFalse(outline.names_an_id("If No, proceed to B5", None))
 
+    def test_a_line_that_holds_only_an_id_is_a_mention(self):
+        # Added (2026-10-07, check round 2). pypdf gives the target of a
+        # skip column as a line of its own, such as "B3" after "2. No".
+        for line in ("B3", "  B12 ", "B3.", "B7D", "C7 (a)", "A1.5", "(B3)"):
+            self.assertTrue(outline.names_an_id(line, "letter-dotted"), line)
+        self.assertTrue(outline.names_an_id("Q12a", "letter-number"))
+        self.assertTrue(outline.names_an_id("2.3", "number-dotted"))
+        # A question start, an option, a page number, a header word and a
+        # longer word are no mention.
+        for line in ("B3. Did you work?", "2. No", "5", "Skip", "SKIP",
+                     "Page 3", "LFSB12"):
+            self.assertFalse(outline.names_an_id(line, "letter-dotted"), line)
+        self.assertFalse(outline.names_an_id("B3", None))
+
     def test_too_few_ids_give_no_shape(self):
         pages = self.pdf([page("A1. One question", "A2. Two questions")])
         self.assertIsNone(outline.pdf_outline(pages)["id_shape"])
@@ -207,6 +221,20 @@ class FeatureTests(unittest.TestCase):
             ])
             self.assertEqual({"state": "unknown", "source": "code"},
                              found["skip_rules"], words)
+
+    def test_a_skip_column_withholds_the_absence(self):
+        # Added (2026-10-07, check round 2). A skip column: the target id
+        # stands on the line after its option, with or without a "Skip"
+        # header. Code cannot prove that the document prints no routing.
+        for lines in (["2. No", "A5"], ["Skip", "2. No", "A5"],
+                      ["1. Employee", "A5"]):
+            found = self.features([
+                page("A1. Age?", "1. Yes", *lines, "A2. Sex?"),
+                page("A3. Married?", "A4. School?", "A5. Work?", "1. Yes",
+                     "2. No"),
+            ])
+            self.assertEqual({"state": "unknown", "source": "code"},
+                             found["skip_rules"], lines)
 
     def test_no_id_shape_leaves_the_routing_unknown(self):
         found = self.features([page("How old are you?", "Write the age.")])

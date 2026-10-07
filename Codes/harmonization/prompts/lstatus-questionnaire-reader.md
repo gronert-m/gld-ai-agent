@@ -27,8 +27,11 @@ the map first, before the bookmarks, the page map and the log index:
    it. A report or a manual can still print it. `map` "partial" means that
    some pages of the document have no map.
 4. `routing_pages` lists the pages of your section where code found a
-   routing line. `no_routing` true means that code found no routing line on
-   any page of the document. Do not search that document for skip rules.
+   routing line. `no_routing` true means that code found no routing line
+   and no question id outside a question start on any page of the
+   document. A document can still print routing in words with no id, such
+   as "end the interview". Search that document one time for a skip rule
+   before you write that it has none.
    `no_coded_options` true means that code found no coded answer option on
    any page of the document.
 5. Search a document in `not_mapped`, and a topic that the map does not

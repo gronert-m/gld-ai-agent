@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a reader searches one time before it accepts "no routing" (hash: pending)
+
+What changed: two fixes to `no_routing` from the second check.
+
+- A line that holds only a question id is now an **id mention**. A skip
+  column prints the target id in its own cell, and pypdf gives "B3" as a
+  line of its own after "2. No". Such a document no longer gets
+  `no_routing`.
+- The section find and the LS read no longer skip the search for skip
+  rules when the map gives `no_routing`. They search the document one
+  time for a skip rule before they accept it. Code does not find routing
+  in words with no id, such as "End the interview" or "pase a la seccion
+  C".
+
+Why: the check found invented forms that print routing and still got
+`no_routing` true: a skip column, and routing in words with no id. The
+prompt told each reader not to search such a document for skip rules.
+
+What you will see: no change for GEO. Each GEO main questionnaire prints
+routing, and the other GEO questionnaires have no id shape. No GEO
+questionnaire has a line that holds only an id. The outline version is
+now 3, so an outline-only map is built again, for free.
+
 ## 2026-10-07: the document map proves "no routing" less often and drops unproven page ranges (hash: pending)
 
 What changed: three fixes to the **document map** from the first check.

@@ -23,9 +23,11 @@ For a PDF the outline holds:
   "B7D";
 * ``id_mentions``: the count of lines on each page that name an id of the
   shape after the start of the line, for example "If No, proceed to B5" or
-  "Si la respuesta es 2, pase a P8". Such a line can print routing in words
-  that the routing rule does not know, so it withholds the proof of no
-  routing (docmap_claims.features);
+  "Si la respuesta es 2, pase a P8". A line that holds only an id of the
+  shape is also a mention: pypdf gives the target of a skip column, such
+  as "B3" after "2. No", as a line of its own. Such a line can print
+  routing that the routing rule does not know, so it withholds the proof
+  of no routing (docmap_claims.features);
 * ``option_lines``: the count of coded option lines on each page, for
   example "1. Yes" or "97. Other";
 * ``text_hashes``: a short hash of the folded text of each page with text,
@@ -37,7 +39,9 @@ survey_tools.document_rows.
 The two absences that code can prove for the whole document come from
 this outline (docmap_claims.features): no routing line and no id mention
 on any page, and no coded option line on any page. A word search alone is
-not that proof (design section "Three facts").
+not that proof (design section "Three facts"). A document can still print
+routing in words with no id, such as "End the interview", so each reader
+searches one time for a skip rule before it accepts ``no_routing``.
 
 This module reads files only. It makes no model call and no network call,
 and it writes no file.
@@ -60,7 +64,8 @@ for _folder in (CODES / "harmonization", CODES / "readiness"):
 import document_text  # noqa: E402
 
 # Version 2 (2026-10-07): the wider routing rule and ``id_mentions``.
-OUTLINE_VERSION = 2
+# Version 3 (2026-10-07): a line that holds only an id is an id mention.
+OUTLINE_VERSION = 3
 # A shape counts when it finds this many distinct ids or more.
 MIN_IDS = 5
 # The first rows of a file that is not a PDF.
@@ -90,6 +95,12 @@ _END = {name: re.compile(r"(?:^|\W)(" + end + r")[A-Za-z]?\s*"
 # An id of the shape anywhere in a line, not inside a longer word or number.
 _MENTION = {name: re.compile(r"(?<![A-Za-z0-9])(" + end + r")(?![0-9])")
             for name, _, end in ID_SHAPES}
+# A line that holds only an id of the shape, such as the target "B3" of a
+# skip column. The start form needs text after the id, so this line is
+# never a question start.
+_BARE = {name: re.compile(r"^\s*(" + end + r")[A-Za-z]?\s*"
+                          r"(?:\(\s*[a-z]\s*\))?\s*[.):\]]?\s*$")
+         for name, _, end in ID_SHAPES}
 OPTION_LINE = re.compile(r"^\s*\d{1,3}[.)]\s+\S")
 # "->", the Unicode blocks Arrows, Supplemental Arrows-A and Supplemental
 # Arrows-B, the arrows of Dingbats (U+2794-U+27BF), the first arrows of
@@ -180,10 +191,12 @@ def is_routing_line(line: str, shape: str | None) -> bool:
 
 def names_an_id(line: str, shape: str | None) -> bool:
     """True for a line that names an id of the shape after the start of the
-    line (see the module note). The id that starts a question line does not
-    count."""
+    line, or that holds only an id of the shape (see the module note). The
+    id that starts a question line does not count."""
     if shape is None:
         return False
+    if _BARE[shape].match(line):
+        return True
     begin = len(line) - len(line.lstrip())
     leading = _START[shape].match(line)
     if leading:

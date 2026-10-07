@@ -130,6 +130,18 @@ class FindSliceTests(unittest.TestCase):
                          len("<!-- map -->\n") + len("<!-- end map -->\n")
                          + (len(within) - len(without)))
 
+    def test_no_routing_asks_one_search_in_both_prompts(self):
+        # Added (2026-10-07, check round 2). Code does not find routing in
+        # words with no id, so `no_routing` never stops the search for a
+        # skip rule.
+        for path in (qx.FIND_PROMPT, qx.PROMPT):
+            within = qx.prompt_for_map(path.read_text(encoding="utf-8"), True)
+            self.assertIn("`no_routing` true means", within, path.name)
+            self.assertIn("Search that document one time for a skip rule",
+                          within, path.name)
+            self.assertNotIn("Do not search that document for skip rules",
+                             within, path.name)
+
 
 class ReadSliceTests(unittest.TestCase):
     def setUp(self):

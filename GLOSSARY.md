@@ -735,8 +735,10 @@ before any model call, with the status "outline_only".
 after the start of the line, for example "If No, proceed to B5". Such a
 line can print routing in words that code does not know, so one id
 mention in a document stops code from proving that the document prints
-no routing (see **structural absence**). The id that starts a question
-line is not a mention.
+no routing (see **structural absence**). A line that holds only a
+question id is also a mention, such as the target "B3" of a skip column
+on the line after "2. No". The id that starts a question line is not a
+mention.
 
 **Call group.** The pages that one mapping call sends: the small documents
 of one survey together, or one chunk of a long document. One call group
@@ -762,7 +764,9 @@ document has a question id shape and every page has text), and no coded
 option line on any page (every page has text). The slice shows them as
 `no_routing` and `no_coded_options`. The slice leaves `no_routing` out
 when a section of the map holds a skip rule quote that code did not
-refute. Every other absence is a **hint**.
+refute. Code does not find routing in words with no id, such as "End the
+interview", so a reader searches one time for a skip rule before it
+accepts `no_routing`. Every other absence is a **hint**.
 
 **Recall check.** The free check after an accepted find or LS read. Code
 compares the pages and the facts that the find cited with the map, and

@@ -45,11 +45,14 @@ slice in each section find and in the LS read.
 - A topic in `not_printed`, and an agent with no questions in a document,
   are hints. The reader searches one time before it accepts them.
 - Only two absences are proven by code, for the whole document:
-  `no_routing` (an id shape, text on every page, no routing line and no
-  line that names an id after its start) and `no_coded_options` (text on
-  every page, and no coded option line). The slice leaves `no_routing`
-  out when a section of the map holds a skip rule quote that code did not
-  refute.
+  `no_routing` (an id shape, text on every page, no routing line, no
+  line that names an id after its start, and no line that holds only an
+  id) and `no_coded_options` (text on every page, and no coded option
+  line). The slice leaves `no_routing` out when a section of the map
+  holds a skip rule quote that code did not refute.
+- Code does not find routing in words with no id, such as "End the
+  interview". So the reader searches one time for a skip rule before it
+  accepts `no_routing`.
 
 ## The limits of the mapping step
 

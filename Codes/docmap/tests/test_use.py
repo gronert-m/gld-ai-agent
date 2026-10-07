@@ -140,6 +140,27 @@ class SliceTests(cases.MapperCase):
             entry = use.slice_for(survey, documents(plan), "LS")["documents"][0]
             self.assertNotIn("no_routing", entry, line)
 
+    def test_skip_column_forms_never_give_no_routing(self):
+        # Added (2026-10-07, check round 2). A skip column: pypdf gives the
+        # target id as a line of its own after the option. The real path
+        # (prepare, a scripted answer with no skip rule, slice_for) gives
+        # no "no_routing".
+        forms = {"SKA": ["2. No", "A3"], "SKB": ["SKIP", "2. No", "A3"],
+                 "SKC": ["1. Employee", "A3"]}
+        for code, lines in forms.items():
+            survey = self.survey(f"{code}_2024_LFS", questionnaires={
+                "form.pdf": [
+                    fakes.page("A1. Did you work?", "1. Yes", *lines,
+                               "A2. Hours?"),
+                    fakes.page("A3. Did you look for work?", "1. Yes",
+                               "2. No", "A4. Why?", "A5. Available?")]})
+            answer = {"documents": [{"file": "form.pdf", "summary": "A form.",
+                                     "sections": {"LS": fakes.section(
+                                         [[1, 2]], (1, "A1."))}}]}
+            plan, _, _ = self.run_map(survey, [answer])
+            entry = use.slice_for(survey, documents(plan), "LS")["documents"][0]
+            self.assertNotIn("no_routing", entry, lines)
+
     def test_a_skip_rule_of_the_model_blocks_no_routing(self):
         # Added (2026-10-07, check round 1). Code finds no routing line, but
         # the model quotes a skip rule that code found on the page. The

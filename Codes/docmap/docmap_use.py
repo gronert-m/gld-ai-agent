@@ -21,7 +21,9 @@ the opening of a find or of the LS read, or None. The rules:
 * ``no_routing`` and ``no_coded_options`` are the two document-level
   absences that code proves on every page (docmap_claims.features). The
   slice leaves ``no_routing`` out when a section of the map holds a
-  skip_rules quote that code did not refute.
+  skip_rules quote that code did not refute. Code does not find routing
+  in words with no id, so the prompt tells the reader to search one time
+  for a skip rule before it accepts ``no_routing``.
 * A claim that the code check refuted is left out, so the reader treats it
   as unknown. A claim that an earlier find contradicted (recall.jsonl) is
   left out too.
