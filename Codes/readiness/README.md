@@ -581,8 +581,11 @@ fixed without leaving. The original is kept and moved into the Archive of
 its Doc subfolder: `Doc/Questionnaires/Archive` for a document in
 `Doc/Questionnaires`, and `Doc/Technical/Archive` for a document in
 `Doc/Technical` or at the top of `Doc`, whose folder is not known yet.
-Nothing is deleted, nothing is overwritten, and a target or archive name
-already taken is refused rather than resolved by guessing. A file outside
+Nothing is deleted and nothing is overwritten. A target name already taken
+is refused rather than resolved by guessing. An archive name already taken
+gives the original a numbered archive name, such as `report1.rtf`, then
+`report2.rtf` (the owner, 2026-10-07). `move_file` into an archive folder
+does the same, and the panel says the new name before the question. A file outside
 `Doc` keeps its original in an `Archive` folder beside it, so a file directly
 in `Data/Original` or `Data/Stata` keeps it in `Data/Original/Archive` or
 `Data/Stata/Archive`. The tool refuses a file in a subfolder of

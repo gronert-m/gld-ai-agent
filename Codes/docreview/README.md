@@ -1085,8 +1085,11 @@ yes.
    at the top of `Doc`, where they will keep being reported as unreadable.
 
 Nothing is deleted and nothing is overwritten. An original whose name is
-already taken in the archive stays where it is and is reported, because
-deciding which of two copies to keep is a person's job.
+already taken in the archive takes a numbered archive name, such as
+`report1.doc`, then `report2.doc` (the owner, 2026-10-07: "for an old copy
+just rename it to oldcopy.pdf to oldcopy1.pdf"). The older file does not
+change. Every archive step of the plan does the same, the screen and the log
+name the new name, and `back` moves the file back under its own name.
 
 **Where an archive move goes.** An Archive folder sits directly inside the
 folder of the files it holds (the owner, 2026-10-04: "It should be permitted to

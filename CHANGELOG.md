@@ -17,6 +17,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a name clash in an archive gets a number (hash: pending)
+
+What changed: a file that moves into an archive folder that already holds a
+file of the same name takes a **numbered archive name**. `oldcopy.pdf`
+becomes `oldcopy1.pdf`, then `oldcopy2.pdf`. Before, every archive move
+refused the taken name.
+- The chat: `move_file` into an archive folder, `convert_document` for the
+  original, and `apply_proposed_action` for an archive step. The panel or
+  the answer names the new name.
+- The archive question of harmonization-readiness. `back` moves the file
+  back under its own name.
+- The doc check: the archive steps of the plan and the archive of the
+  originals of converted documents. The screen says "archived X as X1",
+  and `back` moves that file back, never the older file of the same name.
+- The log line says "Moved X into Y as X1".
+- The older file in the archive does not change, and nothing is
+  overwritten. A taken name outside an archive folder is still refused. A
+  document that already sits in its own archive is still refused, because
+  nothing moves out of an archive.
+
+Why: the owner, 2026-10-07: "for an old copy just rename it to oldcopy.pdf
+to oldcopy1.pdf". The owner chose "Number on a name clash".
+
+What you will see: an archive move with a taken name goes through, and the
+file sits in the archive with a number before its extension.
+
+---
+
 ## 2026-10-06: an archive folder sits inside the folder of the files it holds (hash: pending)
 
 What changed: the tools put an **archive folder** directly inside the

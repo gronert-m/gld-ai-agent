@@ -225,7 +225,10 @@ def sentence(entry: dict[str, Any]) -> str:
     if kind == "filed":
         return f"Filed {_name(get('from'))} as {get('to')}."
     if kind == "archived":
+        # as_name is the numbered name of a name clash in the archive
+        # (added 2026-10-07, archive rule).
         return (f"Moved {_name(get('file'))} into {get('to')}"
+                + (f" as {_name(get('as_name'))}" if get("as_name") else "")
                 + (f": {get('why')}" if get("why") else "") + ".")
     if kind == "folder_created":
         return f"Created {get('path')}."

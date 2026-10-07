@@ -14,6 +14,11 @@ document at the top of Doc archives into Doc/Technical/Archive, and one in
 Doc/Questionnaires or Doc/Technical into the Archive of that folder.
 C11: the archive-name-taken refusal runs before the typed yes and is
 recorded.
+CHANGED (2026-10-07, archive rule): a taken name in the archive is no longer
+refused. The owner chose "Number on a name clash": the original takes the
+first free numbered name, such as q1.rtf. C11 now holds for the one refusal
+that is left, when no numbered name is free. C2 and C7 make the archive
+move fail with an invented error in place of a taken name.
 
 Every test runs without a real converter. A stub creates the target file
 and reports success, so the tests prove the chat behavior, not LibreOffice.
@@ -105,15 +110,22 @@ class TestApplyActionSaysThePartialOutcome(ConversionCase):
         # The owner chose "Doc/Technical/Archive" for an original whose
         # folder is not known. A plan step without "archive_folder" (written
         # before the change) goes there too.
+        # CHANGED (2026-10-07, archive rule): a taken name made the move
+        # fail. A taken name now gets a number, so an invented error of the
+        # move makes it fail, and the answer must say that error.
         self.write_convert_plan()
         archive = self.doc / "Technical" / "Archive"
         archive.mkdir(parents=True)
         (archive / "report.rtf").write_text("an older one")
-        with stubbed_converter():
+        with stubbed_converter() as dc, \
+             mock.patch.object(dc, "_replace_with_retry",
+                               side_effect=OSError("an invented lock")):
             out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
         self.assertIn("done: report.rtf", out)
         self.assertIn("could not move to Doc/Technical/Archive", out)
-        self.assertIn("already exists", out)
+        self.assertIn("an invented lock", out)
+        self.assertEqual("an older one", (archive / "report.rtf").read_text())
+        self.assertFalse((archive / "report1.rtf").exists())
         self.assertTrue((self.doc / "report.docx").is_file(),
                         "the conversion itself landed")
         self.assertTrue(self.source.is_file(),
@@ -266,24 +278,27 @@ class TestTheArchiveIsTheSubfoldersArchive(ConversionCase):
 
     def test_a_nested_source_hits_its_own_archive_collision(self) -> None:
         """The name check runs against the subfolder's archive. An old
-        Doc/Archive with the same name does not block, and it does not
-        change."""
+        Doc/Archive with the same name plays no part, and it does not
+        change.
+
+        CHANGED (2026-10-07, archive rule): the taken name in the
+        subfolder's archive was refused. The owner chose "Number on a name
+        clash", so the original takes q1.rtf there. The older q.rtf and the
+        q.rtf of the old Doc/Archive do not change."""
         archive = self.doc / "Questionnaires" / "Archive"
         archive.mkdir(parents=True)
         (archive / "q.rtf").write_text("an older one")
-        out = self.convert_inside("Questionnaires")
-        self.assertIn("refusing", out)
-        self.assertIn("already exists", out)
-        self.assertTrue((self.doc / "Questionnaires" / "q.rtf").is_file())
-        self.assertEqual("an older one", (archive / "q.rtf").read_text())
         old = self.doc / "Archive"
         old.mkdir()
         (old / "q.rtf").write_text("in the old archive")
-        (archive / "q.rtf").unlink()
         out = self.convert_inside("Questionnaires")
         self.assertIn("converted", out)
-        self.assertTrue((archive / "q.rtf").is_file())
+        self.assertIn("Doc/Questionnaires/Archive/q1.rtf", out)
+        self.assertFalse((self.doc / "Questionnaires" / "q.rtf").exists())
+        self.assertEqual("an older one", (archive / "q.rtf").read_text())
+        self.assertTrue((archive / "q1.rtf").is_file())
         self.assertEqual("in the old archive", (old / "q.rtf").read_text())
+        self.assertEqual(["q.rtf"], sorted(p.name for p in old.iterdir()))
 
 
 class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
@@ -298,6 +313,17 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
         archive = self.doc / "Technical" / "Archive"
         archive.mkdir(parents=True)
         (archive / "report.rtf").write_text("an older one")
+        # CHANGED (2026-10-07, archive rule): a taken name now gets a
+        # number. The refusal that is left comes when no numbered name is
+        # free. This stand-in finds no free name while the name is taken,
+        # so the class tests that refusal without 9999 invented files.
+        def no_free_name(folder, name):
+            return None if (Path(folder) / name).exists() else name
+
+        patch = mock.patch.object(survey_tools, "free_archive_name",
+                                  new=no_free_name)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_the_refusal_spends_no_yes(self) -> None:
         asked = []
@@ -309,7 +335,9 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf", confirm=yes)
         self.assertIn("refusing", out)
-        self.assertIn("already exists", out)
+        # CHANGED (2026-10-07, archive rule): the reason was "already
+        # exists".
+        self.assertIn("has no free numbered name for report.rtf", out)
         self.assertEqual([], asked, "the yes was asked before the refusal")
         self.assertTrue(self.source.is_file())
         self.assertFalse((self.doc / "report.docx").exists())
@@ -323,7 +351,9 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
         self.assertEqual(1, len(refused))
         self.assertEqual("refused", refused[0]["outcome"])
         self.assertEqual("report.rtf", refused[0]["file"])
-        self.assertIn("already exists", refused[0]["why"])
+        # CHANGED (2026-10-07, archive rule): the reason was "already
+        # exists".
+        self.assertIn("has no free numbered name", refused[0]["why"])
 
     def test_a_free_name_still_asks_and_converts(self) -> None:
         """The other direction: the moved check refuses only the

@@ -1514,16 +1514,34 @@ class TestConvertDocument(unittest.TestCase):
         self.assertIn("convert document", actions)
         self.assertIn("archive original", actions)
 
-    def test_it_refuses_when_the_archive_name_is_taken(self) -> None:
-        """Deciding which of two copies to keep is a person's job."""
+    def test_a_taken_archive_name_gets_a_number(self) -> None:
+        """Deciding which of two copies to keep is a person's job, so the
+        older copy is never overwritten."""
         # CHANGED (2026-10-06, archive rule): the taken name was in
         # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        # CHANGED (2026-10-07, archive rule): the taken name was refused.
+        # The owner chose "Number on a name clash": the original takes the
+        # first free numbered name. The converter is a stub here, so the
+        # test runs on a machine without one.
         archive = self.doc / "Technical" / "Archive"
         archive.mkdir(parents=True)
         (archive / "report.rtf").write_text("an older one")
-        out = self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
-        self.assertIn("already exists", out)
+        dc = survey_tools._load_doc_check()
+
+        def convert(source, target, converter):  # noqa: ARG001
+            target.write_text("an invented converted copy")
+            return ""
+
+        with mock.patch.object(dc, "converter_for",
+                               return_value=("stubconv", None)), \
+             mock.patch.object(dc, "convert_one", new=convert):
+            out = self.tools.convert_document("Doc/report.rtf",
+                                              confirm=self.yes)
+        self.assertIn("The original moved to Doc/Technical/Archive/"
+                      "report1.rtf.", out)
         self.assertEqual("an older one", (archive / "report.rtf").read_text())
+        self.assertTrue((archive / "report1.rtf").is_file())
+        self.assertFalse(self.source.exists())
 
     def test_both_tools_are_offered_to_the_agent(self) -> None:
         names = [t["name"] for t in survey_tools.tool_schemas()]

@@ -65,6 +65,7 @@ import gld_settings  # noqa: E402
 import prep_screen  # noqa: E402
 import runlog  # noqa: E402
 from readiness_rule import decide_readiness, find_doc_dir  # noqa: E402
+from survey_paths import free_archive_name  # noqa: E402
 
 # The words of the conversion flow (owner, 2026-10-02: "it should ask,
 # would you like to convert income.csv to Stata? If no, then it should
@@ -314,15 +315,21 @@ def archive_move(run: Run, name: str) -> tuple[Path | None, str]:
 
     Returns (the new path, "") or (None, the reason). It never
     overwrites, and the data log records the move with its from and to,
-    so back can undo it (``archive_undo``)."""
+    so back can undo it (``archive_undo``).
+
+    CHANGED (2026-10-07, archive rule): a name that the archive already
+    holds was refused. Now the file takes the first free numbered name,
+    such as oldcopy1.pdf, then oldcopy2.pdf (free_archive_name). The owner
+    chose "Number on a name clash". The new path carries that name."""
     source = _source_path(run, name)
     if source is None:
         return None, f"{name} is not in its Data folder any more"
     archive = _archive_of(source.parent)
-    target = archive / source.name
-    if target.exists():
-        return None, (f"Data/{source.parent.name}/{archive.name}/{name} "
-                      "already exists")
+    free = free_archive_name(archive, source.name)
+    if free is None:
+        return None, (f"Data/{source.parent.name}/{archive.name} has no free "
+                      f"numbered name for {name}")
+    target = archive / free
     log = _data_log(run)
     try:
         made = not archive.is_dir()
@@ -341,14 +348,18 @@ def archive_move(run: Run, name: str) -> tuple[Path | None, str]:
     return target, ""
 
 
-def archive_undo(run: Run, target: Path) -> str:
+def archive_undo(run: Run, target: Path, name: str = "") -> str:
     """Move a file of an archive back to its folder, such as
     Data/Original/Archive back to Data/Original. The data log records the
-    move back."""
-    back = target.parent.parent / target.name
+    move back.
+
+    ``name`` is the name of the file before the move. A file that took a
+    numbered name in the archive, such as oldcopy1.pdf, goes back under
+    its own name, oldcopy.pdf (added 2026-10-07, archive rule)."""
+    back = target.parent.parent / (name or target.name)
     folder = f"Data/{back.parent.name}"
     if back.exists():
-        return (f"{target.name} cannot go back: {folder} holds a file "
+        return (f"{back.name} cannot go back: {folder} holds a file "
                 "of that name")
     if not target.is_file():
         return f"{target.name} is not in the archive any more"
@@ -359,7 +370,7 @@ def archive_undo(run: Run, target: Path) -> str:
                    **{"from": _rel(run, target), "to": _rel(run, back),
                       "why": "undone with back"})
     run.data_dirty = True
-    return f"undone: {target.name} is back in {folder}"
+    return f"undone: {back.name} is back in {folder}"
 
 
 def _source_path(run: Run, name: str) -> Path | None:
@@ -540,11 +551,11 @@ def ask_archive(run: Run, name: str) -> None:
         run.status[name] = "kept"
         run.answered.append(Answered("archive", name, "failed"))
         return
-    view.done(f"moved to {shown}/{name}")
+    view.done(f"moved to {shown}/{target.name}")
     run.status[name] = "archived"
     run.answered.append(Answered(
         "archive", name, "yes",
-        undo=lambda target=target: archive_undo(run, target)))
+        undo=lambda target=target: archive_undo(run, target, name)))
 
 
 def _open_files(run: Run) -> list[str]:

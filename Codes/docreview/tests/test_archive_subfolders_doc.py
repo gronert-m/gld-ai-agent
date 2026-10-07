@@ -586,6 +586,47 @@ class TestASessionArchivesACopyInTechnical(SessionCase):
         self.assertFalse((doc / self.ONE).exists())
         self.assertFalse((doc / "Technical" / "Archive" / self.ONE).exists())
 
+    def test_back_after_a_numbered_name_moves_the_right_file(self) -> None:
+        """Added 2026-10-07 (archive rule). The archive already holds a file
+        named like the copy, so the copy moves as "annual report1.pdf". Back
+        must move that file back under its own name and leave the older
+        file in the archive. Before the fix, back would have taken the
+        older file out of the archive."""
+        doc, answers = self.survey_with_twins()
+        archive = doc / "Technical" / "Archive"
+        archive.mkdir()
+        (archive / self.ONE).write_bytes(b"%PDF-1.4 an invented older one")
+        provider, _, config = self.live_stack(answers)
+        doc_check._BLOCKS.clear()
+        self.addCleanup(doc_check._BLOCKS.clear)
+        script = ["no", "yes", "back"]
+        seen: list[str] = []
+
+        def typed(shown: str = "") -> str:
+            seen.append(shown)
+            return script.pop(0) if script else "no"
+
+        out = io.StringIO()
+        with redirect_stdout(out), \
+             mock.patch.dict("os.environ", {doc_check.ENV_SCREEN: "blocks"}), \
+             mock.patch("builtins.input", side_effect=typed):
+            run_full.run_full(
+                doc, None, self.contracts, "SEQ", "1970-01-01T00:00:00Z",
+                live=False, config=config, provider=provider,
+                decide_live=lambda result: run_full.screen_and_ask(
+                    result, self.contracts, doc, ask=True, default=False,
+                    out_dir=self.out, metadata_dir=self.metadata),
+                out_dir=self.out, confirm_fn=typed,
+                metadata_dir=self.metadata)
+        text = out.getvalue()
+        self.assertEqual([], script, seen)
+        self.assertIn(f"archived {self.ONE} as annual report1.pdf", text)
+        self.assertIn(f"undone: {self.ONE} is back in Doc/Technical", text)
+        self.assertTrue((doc / "Technical" / self.ONE).is_file())
+        self.assertFalse((archive / "annual report1.pdf").exists())
+        self.assertEqual(b"%PDF-1.4 an invented older one",
+                         (archive / self.ONE).read_bytes())
+
 
 class TestThePromotionLeavesTheArchivesBehind(PromotionCase):
     """The Archive of each Doc subfolder stays in the master folder, and

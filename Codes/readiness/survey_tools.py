@@ -90,7 +90,8 @@ import pipeline_source
 import readiness_rule
 import runlog
 import ui
-from survey_paths import find_stata_dir, survey_folder_of
+from survey_paths import (find_stata_dir, free_archive_name, is_archived,
+                          survey_folder_of)
 
 # The comparison engine is datacheck's, imported rather than rewritten, so the
 # chat and the pipeline can never disagree about what "the same data" means.
@@ -2142,10 +2143,15 @@ class SurveyTools:
                 log.record("converted", actor=actor,
                            **{"from": source, "to": target})
             elif action == "archive original":
+                # A numbered name in the archive (free_archive_name) is
+                # kept in as_name, so the log names the file on disk.
+                renamed = ({"as_name": Path(target).name}
+                           if Path(target).name != Path(source).name else {})
                 log.record("archived", actor=actor,
                            file=Path(source).name,
                            to=str(Path(target).parent).replace("\\", "/"),
-                           why="original of a converted document")
+                           why="original of a converted document",
+                           **renamed)
             elif action == "create folder":
                 log.record("folder_created", actor=actor, path=target)
             elif action == "split pdf":
@@ -2230,7 +2236,8 @@ class SurveyTools:
         Only the destination is tested, so a file can leave such a folder.
         A rename keeps the file in its folder, so a rename inside a
         misplaced archive is refused too. ``notes`` are the flags a copy
-        prints in the panel before the question.
+        prints in the panel before the question, and the numbered-name note
+        of a move into an archive (move_file).
         """
         source = self._inside(source_raw)
         target = self._inside(target_raw)
@@ -2275,6 +2282,11 @@ class SurveyTools:
                       for note in notes]
             if notes:
                 lines.append("Are you sure you want to proceed?")
+        else:
+            # A move into an archive can carry the numbered-name note
+            # (move_file).
+            lines += ["".join(ch for ch in note if ch.isprintable())
+                      for note in notes]
         ui.confirm_panel(action, lines)
         answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
         if not ui.is_yes(answer):
@@ -2304,13 +2316,31 @@ class SurveyTools:
         )
 
     def move_file(self, path: str, destination: str, confirm=input) -> str:
-        """Move one file into an existing survey folder, after a typed yes."""
+        """Move one file into an existing survey folder, after a typed yes.
+
+        CHANGED (2026-10-07, archive rule): a move into an archive folder
+        (survey_paths.is_archived) whose name is taken was refused. Now the
+        file takes the first free numbered name, such as oldcopy1.pdf, then
+        oldcopy2.pdf, and the panel says so before the question. The owner
+        chose "Number on a name clash". A taken name in any other folder is
+        still refused, because nothing is ever overwritten.
+        """
         source = self._inside(path)
         dest_dir = self._inside(destination)
         if not dest_dir.is_dir():
             return f"{destination!r} is not a folder in this survey."
+        name = source.name
+        notes: tuple[str, ...] = ()
+        if (os.path.lexists(dest_dir / name) and source.is_file()
+                and is_archived(self.root, dest_dir)):
+            free = free_archive_name(dest_dir, name)
+            if free is not None:
+                shown = dest_dir.relative_to(self.root).as_posix()
+                notes = (f"{name} already exists in {shown}. Nothing is "
+                         f"overwritten: the file takes the name {free}.",)
+                name = free
         return self._gated_file_change(
-            "move", path, str(dest_dir / source.name), confirm
+            "move", path, str(dest_dir / name), confirm, notes=notes
         )
 
     def copy_file(self, path: str, destination: str, new_name: str = "",
@@ -2769,8 +2799,11 @@ class SurveyTools:
         keeps its original in an Archive folder beside it. A data file
         directly in the survey's Data folder is refused, because no tool
         creates a new Data/Archive. Nothing is deleted and nothing is
-        overwritten: a target that already exists is refused, and so is an
-        archive name already taken.
+        overwritten: a target that already exists is refused. CHANGED
+        (2026-10-07, archive rule): an archive name already taken was
+        refused too. Now the original takes the first free numbered name,
+        such as report1.rtf (free_archive_name). The owner chose "Number on
+        a name clash".
 
         Both actions are described in one box and bought with one yes,
         because a conversion whose original stays at the top of Doc would
@@ -2874,11 +2907,13 @@ class SurveyTools:
                     f"file as {target_ext} by hand.")
         if self.metadata_dir is None:
             return _NO_LOG_HOME
-        if archived.exists():
-            # Refused BEFORE the ask: a typed yes is never spent on a
-            # conversion that cannot happen. The refusal is recorded,
-            # because a refusal with no record erases the attempt and
-            # the reason together.
+        # A source that already sits in its own archive, such as a document
+        # in an old Doc/Archive or in Doc/Technical/Archive, has no archive
+        # to move to: nothing moves out of an archive. Its name is taken by
+        # the source itself, so the refusal of a taken name stays for it.
+        free = (None if archive == source.parent
+                else free_archive_name(archive, source.name))
+        if archive == source.parent:
             log = self._run_log(str(rel))
             if log is not None:
                 log.record("not_converted", outcome="refused",
@@ -2886,6 +2921,25 @@ class SurveyTools:
                            why=f"{shown_archive}/{source.name} already exists")
             return (f"refusing: {shown_archive}/{source.name} "
                     "already exists. Nothing changed.")
+        if free is None:
+            # Refused BEFORE the ask: a typed yes is never spent on a
+            # conversion that cannot happen. The refusal is recorded,
+            # because a refusal with no record erases the attempt and
+            # the reason together.
+            why = (f"{shown_archive} has no free numbered name for "
+                   f"{source.name}")
+            log = self._run_log(str(rel))
+            if log is not None:
+                log.record("not_converted", outcome="refused",
+                           actor="person via chat", file=source.name,
+                           why=why)
+            return f"refusing: {why}. Nothing changed."
+        # CHANGED (2026-10-07, archive rule): a taken name was refused here.
+        # Now the original takes the first free numbered name.
+        archived = archive / free
+        renamed = ([f"{source.name} already exists there, so the original "
+                    f"takes the name {free}."]
+                   if free != source.name else [])
         ui.confirm_panel("convert this document", [
             f"CONVERT one document, using {converter[0]}:",
             f"  {rel}",
@@ -2894,6 +2948,7 @@ class SurveyTools:
             f"The original is kept and MOVED into {shown_archive},",
             "which is created if it is not there. Nothing is deleted and",
             "nothing is overwritten.",
+            *renamed,
             "Yes, y or yeah all mean yes. Anything else means no, "
             "including Enter.",
         ])
@@ -2919,6 +2974,14 @@ class SurveyTools:
                             str(target.relative_to(self.root)))
         try:
             archive.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(archived):
+                # The name was taken after the question. The next free
+                # number answers, so nothing is overwritten.
+                again = free_archive_name(archive, source.name)
+                if again is None:
+                    raise OSError(f"{shown_archive} has no free numbered "
+                                  f"name for {source.name}")
+                archived = archive / again
             source.replace(archived)
         except OSError as exc:
             log = self._run_log(str(rel))
@@ -2932,7 +2995,7 @@ class SurveyTools:
         self._record_change("archive original", str(rel),
                             str(archived.relative_to(self.root)))
         return (f"converted: {rel} became {target.name}. The original moved "
-                f"to {shown_archive}/{source.name}. "
+                f"to {shown_archive}/{archived.name}. "
                 f"Both recorded in {CHANGES_FILENAME}.")
 
     def create_folder(self, path: str, confirm=input) -> str:
@@ -3721,6 +3784,11 @@ class SurveyTools:
             done = (outcome.get("converted") or outcome.get("archived")
                     or outcome.get("moved") or [step.get("file")])[0]
             parts = [f"done: {done}."]
+            for name, new_name in (outcome.get("archived_as") or {}).items():
+                # A name clash in the archive: the file took a numbered
+                # name (added 2026-10-07, archive rule).
+                parts.append(f"{name} was already in the archive, so it "
+                             f"moved as {new_name}.")
             for name, why in outcome.get("archive_failed", []):
                 # The conversion landed and only the tidy-up move did
                 # not. run_full reports this partial outcome, and the
@@ -5210,7 +5278,10 @@ def tool_schemas() -> list[dict]:
                            "Doc/Technical/Archive and "
                            "Doc/Questionnaires/Archive take a document "
                            "retired from that folder. An old Data/Archive or "
-                           "Doc/Archive that exists still takes files. Use "
+                           "Doc/Archive that exists still takes files. A "
+                           "name already taken in an archive folder gets a "
+                           "number: oldcopy.pdf moves as oldcopy1.pdf, then "
+                           "oldcopy2.pdf. Use "
                            "only when the user explicitly asked for the "
                            "move.",
             "input_schema": {
@@ -5385,6 +5456,8 @@ def tool_schemas() -> list[dict]:
                            "for a document at the top of Doc), "
                            "nothing is deleted, nothing is overwritten, and "
                            "the person at the keyboard must type yes first. "
+                           "An original whose name the archive already "
+                           "holds moves as report1.rtf, then report2.rtf. "
                            "Both changes are recorded. A file outside Doc "
                            "keeps its original in an Archive folder beside "
                            "it, so a file directly in Data/Original or "

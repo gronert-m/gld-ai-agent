@@ -333,9 +333,11 @@ belongs in `Questionnaires` or `Technical`. `doc_filing_destinations` in
 `gffs_folder_schema.yaml` deliberately lists only those two, so the classifier
 can never choose an archive as a home for a document.
 
-**Nothing in them is deleted, and nothing in them is overwritten.** An original
-whose name is already taken there stays where it was and is reported instead,
-because deciding which of two copies to keep is a person's job.
+**Nothing in them is deleted, and nothing in them is overwritten.** A file
+whose name is already taken there takes a numbered name: `oldcopy.pdf` becomes
+`oldcopy1.pdf`, then `oldcopy2.pdf` (the owner, 2026-10-07: "for an old copy just
+rename it to oldcopy.pdf to oldcopy1.pdf"). The older file does not change, and
+deciding which of two copies to keep stays a person's job.
 
 **The review does not read them.** A document that has been archived is out of
 the run, and it is never sent to a model. The folder check counts the files in

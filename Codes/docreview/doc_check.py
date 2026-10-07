@@ -49,6 +49,9 @@ from intake import FOLDER_RE, QUESTIONNAIRES, TECHNICAL, IntakeManifest, \
 from intake import scan as intake_scan
 # intake puts Codes/readiness on the path for the guard of the household list.
 import household_guard  # noqa: E402
+# The one rule for a name clash in an archive, shared with the chat and the
+# archive question of harmonization-readiness.
+from survey_paths import free_archive_name  # noqa: E402
 
 # The readiness ui layer, reached by path because docreview runs both as its
 # own script and under run_readiness.py. Without it the same words print
@@ -1413,13 +1416,20 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
         A failure is logged HERE, not only printed: the person's yes has
         no twin entry by design, so a failed move with no record would
         erase the decision and the attempt together.
+
+        CHANGED (2026-10-07, archive rule): a name that the archive already
+        holds was refused. Now the file takes the first free numbered name,
+        such as oldcopy1.pdf (free_archive_name), and
+        outcome["archived_as"] maps the old name to the new one. The owner
+        chose "Number on a name clash". Nothing is overwritten.
         """
         archive = doc_archive(doc_dir, home)
         shown = archive_shown(home)
-        target = archive / source.name
+        free = free_archive_name(archive, source.name)
+        target = archive / (free or source.name)
         problem = ""
-        if target.exists():
-            problem = f"{shown}/{source.name} already exists"
+        if free is None:
+            problem = f"{shown} has no free numbered name for {source.name}"
         else:
             try:
                 existed = archive.is_dir()
@@ -1444,9 +1454,14 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                            file=source.name, to=shown, why=problem)
             return problem
         outcome["archived"].append(source.name)
+        renamed = {}
+        if target.name != source.name:
+            outcome.setdefault("archived_as", {})[source.name] = target.name
+            renamed = {"as_name": target.name}
         if log is not None:
             log.record("archived", actor="person",
-                       **{"file": source.name, "to": shown, "why": why})
+                       **{"file": source.name, "to": shown, "why": why},
+                       **renamed)
         return ""
 
     for step in plan:
@@ -2606,8 +2621,10 @@ def archive_originals(doc_dir: Path, originals: list[Path],
     create the Archive in Data or Doc top folders".
 
     A no leaves every original exactly where it is. Nothing is overwritten
-    and nothing is deleted: an original whose name is already taken in the
-    archive stays put and is reported.
+    and nothing is deleted. CHANGED (2026-10-07, archive rule): an original
+    whose name was already taken in the archive stayed put. Now it takes
+    the first free numbered name, such as report1.doc (free_archive_name).
+    The owner chose "Number on a name clash".
     """
     doc_dir = Path(doc_dir)
     result: dict[str, Any] = {"asked": False, "created": False,
@@ -2654,19 +2671,18 @@ def archive_originals(doc_dir: Path, originals: list[Path],
             log.record("folder_created", path=shown, actor="person")
 
     for source in originals:
-        target = archive / source.name
-        if target.exists():
-            # Never overwrite. A name already in the archive is a second
-            # copy of something, and deciding which one to keep is a
-            # person's job.
-            why = "a file of that name is already in the archive"
+        free = free_archive_name(archive, source.name)
+        if free is None:
+            # Never overwrite. Every numbered name is taken, so the
+            # original stays where it is.
+            why = "the archive has no free numbered name for it"
             result["kept"].append((source.name, why))
             if log is not None:
                 log.record("not_archived", outcome="skipped",
                            file=source.name, to=shown, why=why)
-            _say(ui, f"   {source.name} kept in place: it is already in "
-                     f"{shown}", "yellow")
+            _say(ui, f"   {source.name} kept in place: {why}", "yellow")
             continue
+        target = archive / free
         try:
             shutil.move(str(source), str(target))
         except OSError as exc:
@@ -2677,10 +2693,17 @@ def archive_originals(doc_dir: Path, originals: list[Path],
             _say(ui, f"   {source.name} could not be moved: {exc}", "yellow")
             continue
         result["archived"].append(source.name)
+        renamed = {}
+        if free != source.name:
+            # The person sees the new name, and the log keeps it.
+            renamed = {"as_name": free}
+            _say(ui, f"   {source.name} already in {shown}: moved as "
+                     f"{free}", "green")
         if log is not None:
             log.record("archived", actor="person",
                        **{"file": source.name, "to": shown,
-                          "why": "converted to a readable format"})
+                          "why": "converted to a readable format"},
+                       **renamed)
     if result["archived"]:
         _say(ui, f"   {len(result['archived'])} original(s) moved into "
                  f"{shown}", "green")

@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -170,19 +171,65 @@ class TestNoDoubleEntryFromToArchive(YesAuditCase):
     """A failure inside to_archive still writes one entry, never two."""
 
     def test_a_taken_archive_name_logs_exactly_one_not_archived(self):
+        # CHANGED (2026-10-07, archive rule): a taken name made to_archive
+        # fail. A taken name now gets a number, so an invented error of the
+        # move makes it fail. The entry count is the point of this test.
         (self.doc / "copy.pdf").write_bytes(b"%PDF-1.4 twin")
         (self.doc / "original.pdf").write_bytes(b"%PDF-1.4 twin")
         self.archive.mkdir(parents=True)
         (self.archive / "copy.pdf").write_bytes(b"already there")
         step = {"kind": "archive_duplicate", "file": "copy.pdf",
                 "duplicate_of": "original.pdf", "sentence": "x"}
-        outcome, entries = self.run_one(step)
+        with mock.patch.object(doc_check, "_replace_with_retry",
+                               side_effect=OSError("an invented lock")):
+            outcome, entries = self.run_one(step)
         self.assert_one_not_archived(outcome, entries, "copy.pdf",
-                                     "already exists")
+                                     "an invented lock")
         self.assertEqual(b"already there",
                          (self.archive / "copy.pdf").read_bytes(),
                          "nothing is ever overwritten")
         self.assertTrue((self.doc / "copy.pdf").is_file(), "nothing moved")
+
+
+class TestATakenNameGetsANumber(YesAuditCase):
+    """Added 2026-10-07 (archive rule). The owner chose "Number on a name
+    clash": a spare whose name the archive already holds takes the first
+    free numbered name, and the older file does not change."""
+
+    def step(self) -> dict:
+        (self.doc / "copy.pdf").write_bytes(b"%PDF-1.4 twin")
+        (self.doc / "original.pdf").write_bytes(b"%PDF-1.4 twin")
+        return {"kind": "archive_duplicate", "file": "copy.pdf",
+                "duplicate_of": "original.pdf", "sentence": "x"}
+
+    def test_a_taken_name_moves_as_the_numbered_name(self):
+        self.archive.mkdir(parents=True)
+        (self.archive / "copy.pdf").write_bytes(b"already there")
+        (self.archive / "copy1.pdf").write_bytes(b"also there")
+        outcome, entries = self.run_one(self.step())
+        self.assertEqual([], outcome["failed"])
+        self.assertEqual(["copy.pdf"], outcome["archived"])
+        self.assertEqual({"copy.pdf": "copy2.pdf"}, outcome["archived_as"])
+        self.assertEqual(b"already there",
+                         (self.archive / "copy.pdf").read_bytes())
+        self.assertEqual(b"also there",
+                         (self.archive / "copy1.pdf").read_bytes())
+        self.assertEqual(b"%PDF-1.4 twin",
+                         (self.archive / "copy2.pdf").read_bytes())
+        self.assertFalse((self.doc / "copy.pdf").exists())
+        self.assertEqual(1, len(entries))
+        self.assertEqual("archived", entries[0]["kind"])
+        self.assertEqual("copy.pdf", entries[0]["file"])
+        self.assertEqual("copy2.pdf", entries[0]["as_name"])
+
+    def test_a_free_name_keeps_its_name(self):
+        """The other direction: no number and no as_name."""
+        self.archive.mkdir(parents=True)
+        outcome, entries = self.run_one(self.step())
+        self.assertEqual([], outcome["failed"])
+        self.assertNotIn("archived_as", outcome)
+        self.assertTrue((self.archive / "copy.pdf").is_file())
+        self.assertNotIn("as_name", entries[0])
 
 
 if __name__ == "__main__":

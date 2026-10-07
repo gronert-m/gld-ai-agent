@@ -84,6 +84,31 @@ def is_archived(root: Path | str, path: Path | str) -> bool:
                for i in range(1, len(names)))
 
 
+def free_archive_name(folder: Path | str, name: str) -> str | None:
+    """The name that a file takes when it moves into the archive ``folder``.
+
+    The file keeps ``name`` when no file or folder of that name is in
+    ``folder``. Otherwise it takes the first free name <stem>1<suffix>,
+    <stem>2<suffix>, and so on. The answer is None when the numbers 1 to
+    9999 are all taken. Added 2026-10-07 (archive rule). The owner chose
+    "Number on a name clash": "for an old copy just rename it to oldcopy.pdf
+    to oldcopy1.pdf". Before, every archive move refused a taken name.
+
+    Every archive move uses this rule: move_file, convert_document and
+    apply_proposed_action in the chat, the archive question of
+    harmonization-readiness, and the archive steps of the doc check.
+    """
+    folder = Path(folder)
+    if not os.path.lexists(folder / name):
+        return name
+    stem, suffix = Path(name).stem, Path(name).suffix
+    for number in range(1, 10000):
+        candidate = f"{stem}{number}{suffix}"
+        if not os.path.lexists(folder / candidate):
+            return candidate
+    return None
+
+
 def _stata_candidates(root: Path):
     """Data/Stata folders below ``root``, shallowest first.
 

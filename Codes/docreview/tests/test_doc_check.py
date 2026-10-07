@@ -801,15 +801,20 @@ class TestOfferConversion(unittest.TestCase):
         self.assertEqual(1, len(asked))
 
     def test_an_original_is_never_overwritten_in_the_archive(self):
+        """CHANGED (2026-10-07, archive rule): the original stayed in place
+        when its name was taken in the archive. The owner chose "Number on a
+        name clash": it moves as Industry_code1.doc, and the older copy
+        does not change."""
         self.archive.mkdir(parents=True)
         (self.archive / "Industry_code.doc").write_bytes(b"an older copy")
         source = self.make_doc()
         out, _, text = self.call("yes", "yes")
         self.assertEqual(b"an older copy",
                          (self.archive / "Industry_code.doc").read_bytes())
-        self.assertTrue(source.is_file())
-        self.assertEqual([], out["archive"]["archived"])
-        self.assertIn("already in", text)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.archive / "Industry_code1.doc").is_file())
+        self.assertEqual(["Industry_code.doc"], out["archive"]["archived"])
+        self.assertIn("moved as Industry_code1.doc", text)
 
     def test_what_happened_is_written_to_the_log(self):
         import sys as _sys  # noqa: PLC0415
@@ -859,12 +864,18 @@ class TestOfferConversion(unittest.TestCase):
                                 / "readiness"))
         import runlog  # noqa: PLC0415
 
+        # CHANGED (2026-10-07, archive rule): a taken name in the archive
+        # kept the original in place. A taken name now gets a number, so
+        # the original stays in place only when no numbered name is free.
+        # The stand-in below finds no free name.
         self.archive.mkdir(parents=True)
         (self.archive / "Industry_code.doc").write_bytes(b"an older copy")
         self.make_doc()
         log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
         answers = iter(["yes", "yes"])
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()), \
+             mock.patch.object(doc_check, "free_archive_name",
+                               return_value=None):
             doc_check.offer_conversion(self.doc,
                                        confirm=lambda p: next(answers),
                                        log=log)
@@ -872,7 +883,8 @@ class TestOfferConversion(unittest.TestCase):
                  if e["kind"] == "not_archived"][0]
         self.assertEqual("Industry_code.doc", entry["file"])
         self.assertEqual("skipped", entry["outcome"])
-        self.assertIn("already in the archive", entry["why"])
+        self.assertIn("no free numbered name", entry["why"])
+        self.assertTrue((self.doc / "Industry_code.doc").is_file())
 
     def test_an_approved_archive_carries_the_person_as_actor(self):
         import sys as _sys  # noqa: PLC0415
@@ -898,6 +910,9 @@ class TestOfferConversion(unittest.TestCase):
                                 / "readiness"))
         import runlog  # noqa: PLC0415
 
+        # CHANGED (2026-10-07, archive rule): a taken name made the move
+        # fail. A taken name now gets a number, so an invented error of the
+        # move makes it fail here.
         (self.doc / "copy.pdf").write_bytes(b"%PDF-1.4 twin")
         (self.doc / "original.pdf").write_bytes(b"%PDF-1.4 twin")
         self.archive.mkdir(parents=True)
@@ -906,13 +921,16 @@ class TestOfferConversion(unittest.TestCase):
         plan = [{"kind": "archive_duplicate", "file": "copy.pdf",
                  "duplicate_of": "original.pdf",
                  "sentence": "copy.pdf holds the same bytes."}]
-        outcome = doc_check.execute_plan(plan, self.doc, log)
+        with mock.patch.object(doc_check, "_replace_with_retry",
+                               side_effect=OSError("an invented lock")):
+            outcome = doc_check.execute_plan(plan, self.doc, log)
         self.assertTrue(outcome["failed"])
         entry = [e for e in log.entries()
                  if e["kind"] == "not_archived"][0]
         self.assertEqual("failed", entry["outcome"])
         self.assertEqual("copy.pdf", entry["file"])
-        self.assertIn("already exists", entry["why"])
+        self.assertIn("an invented lock", entry["why"])
+        self.assertFalse((self.archive / "copy1.pdf").exists())
         # The failure moved nothing and overwrote nothing.
         self.assertEqual(b"already there",
                          (self.archive / "copy.pdf").read_bytes())

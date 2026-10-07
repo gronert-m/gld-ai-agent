@@ -110,9 +110,13 @@ class TestConvertDocumentUsesTheLowercaseFolder(ArchiveChatCase):
         self.assertIn("report.rtf",
                       os.listdir(self.doc / "Technical" / "archive"))
 
-    def test_a_taken_name_in_the_lowercase_folder_is_refused(self) -> None:
+    def test_a_taken_name_in_the_lowercase_folder_gets_a_number(self) -> None:
         # CHANGED (2026-10-06, archive rule): the taken name was in
         # Doc/archive. The owner chose "Doc/Technical/Archive".
+        # CHANGED (2026-10-07, archive rule): the taken name was refused
+        # before the question. The owner chose "Number on a name clash", so
+        # the original takes report1.rtf in the same lowercase folder. The
+        # older file does not change.
         (self.doc / "Technical" / "archive" / "report.rtf").write_text(
             "an older one")
         asked: list[str] = []
@@ -123,12 +127,16 @@ class TestConvertDocumentUsesTheLowercaseFolder(ArchiveChatCase):
 
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf", confirm=yes)
-        self.assertIn("refusing", out)
-        self.assertIn("already exists", out)
-        self.assertEqual([], asked)
+        self.assertIn("converted", out)
+        self.assertIn("Doc/Technical/archive/report1.rtf", out)
+        self.assertEqual(1, len(asked))
         self.assertEqual("an older one",
                          (self.doc / "Technical" / "archive"
                           / "report.rtf").read_text())
+        self.assertTrue((self.doc / "Technical" / "archive"
+                         / "report1.rtf").is_file())
+        self.assertEqual(["archive"], archive_like(self.doc / "Technical"),
+                         "a second archive folder appeared")
 
 
 class TestConvertDocumentCreatesArchive(ArchiveChatCase):

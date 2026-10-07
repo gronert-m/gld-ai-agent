@@ -105,6 +105,17 @@ file in it. `move_file` can still put a file into one that exists, after a
 typed yes. The GFFS contract lists the two in
 `legacy_archive_folders`.
 
+**Numbered archive name.** The name that a file takes when it moves into an
+archive folder that already holds a file of the same name. The number goes
+before the extension: `oldcopy.pdf` becomes `oldcopy1.pdf`, then
+`oldcopy2.pdf`, and so on (the owner, 2026-10-07: "for an old copy just
+rename it to oldcopy.pdf to oldcopy1.pdf"). Every archive move uses it:
+`move_file`, `convert_document` and `apply_proposed_action` in the chat,
+the archive question of harmonization-readiness, and the archive steps of
+the doc check. Nothing is overwritten, and the older file does not change.
+The answer and the log name the new name. `back` moves the file back under
+its own name. A taken name outside an archive folder is still refused.
+
 **Misplaced archive.** A folder named `archive`, in any capitals,
 deeper inside `Data/Original` or `Data/Stata`, such as
 `Data/Stata/2022/archive`. `Data/Original/Archive` and `Data/Stata/Archive`

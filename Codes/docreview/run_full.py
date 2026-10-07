@@ -533,14 +533,18 @@ def run_full(
             if kind == "archive_duplicate":
                 home = (doc_check.step_archive_home(step)[0]
                         or doc_check.DEFAULT_ARCHIVE_HOME)
-                source = doc_check.doc_archive(doc, home) / name
+                # A spare that took a numbered name in the archive comes
+                # back from that name, so back never moves the older file
+                # of the same name (added 2026-10-07, archive rule).
+                held = str(step.get("_archived_as") or name)
+                source = doc_check.doc_archive(doc, home) / held
                 # The file goes back to the folder it came from: the top
                 # of Doc, or the Doc subfolder its "location" names.
                 folder = doc_check.step_folder(step, doc)[0]
                 if folder is None:
                     return None
                 target = folder / name
-                where = f"{doc_check.archive_shown(home)}/{name}"
+                where = f"{doc_check.archive_shown(home)}/{held}"
             elif kind == "move_readme":
                 source = doc / Path(doc_check.TECHNICAL).name / name
                 came = str(step.get("_came_from") or "Doc")
@@ -680,6 +684,13 @@ def run_full(
                         done = (outcome.get("converted") or
                                 outcome.get("archived") or
                                 outcome.get("moved") or [step["file"]])[0]
+                        renamed = (outcome.get("archived_as") or {}).get(
+                            str(step["file"]))
+                        if renamed and step["kind"] == "archive_duplicate":
+                            # A name clash in the archive: the file took a
+                            # numbered name, and back must know it.
+                            step = dict(step, _archived_as=renamed)
+                            done = f"{done} as {renamed}"
                         if doc_check.blocks_mode():
                             # The vertical screen names what happened.
                             done = {"convert": "converted",
