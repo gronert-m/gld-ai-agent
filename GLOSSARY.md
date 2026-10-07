@@ -89,7 +89,8 @@ folder is called. A folder named data or doc below `Data`, `Doc`,
 `Programs` or `Work` inside the master or harmonized folder, such as
 `Work/doc`, is not one of them, and a converted file there keeps its
 original in an archive folder beside it. A folder with such a name above
-the master or harmonized folder does not count.
+the master or harmonized folder does not count, and a folder named
+archive above it does not count either.
 
 **Legacy archive folder.** An archive at the top of `Data` or `Doc`,
 `Data/Archive` or `Doc/Archive`, that a survey already has. Before

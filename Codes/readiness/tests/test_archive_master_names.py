@@ -625,5 +625,315 @@ class TestTheFileVerbsInAnyMaster(MasterNameCase):
                 self.assertEqual([], top_archives(folders["base"]))
 
 
+def make_master(folder: Path) -> None:
+    """The GLD folders of an invented master folder."""
+    for sub in ("Data/Original", "Data/Stata", "Doc/Technical",
+                "Doc/Questionnaires", "Work", "Programs"):
+        (folder / sub).mkdir(parents=True, exist_ok=True)
+
+
+def archive_folders(base: Path) -> list[str]:
+    """Every folder named archive, in any capitals, below ``base``."""
+    found = []
+    for dirpath, dirnames, _ in os.walk(base):
+        found += [(Path(dirpath) / name).relative_to(base).as_posix()
+                  for name in dirnames if name.casefold() == "archive"]
+    return sorted(found)
+
+
+class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
+    """Added 2026-10-07 (archive rule, check round 5).
+
+    _find_new_top_archive read the path from the chat root, and the first
+    folder named archive decided. An old master kept below a folder named
+    Archive, such as GEO_2024_LFS/Archive/<master>, gave that folder first.
+    Its parent is not Data or Doc, so nothing refused, and convert_document
+    made a new Data/Archive in the master and in its harmonized folder. The
+    scans now start at the outermost master or harmonized folder. A place
+    below a valid archive keeps its exemption.
+    """
+
+    # The folder above the master, and the folder the chat is rooted at.
+    LAYOUTS = ("container/Archive", "container/archive", "country/Archive",
+               "many/Archive")
+
+    def above(self, layout: str, master: str):
+        """An invented master below a folder named Archive, with a current
+        master beside it. The answer is (base, the master, its harmonized
+        folder, the chat, the prefix of a path)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        country = base / "many" / "GEO"
+        container = country / "GEO_2024_LFS"
+        make_master(container / "GEO_2024_LFS_V02_M")
+        if layout.startswith("container/"):
+            holder = container / layout.split("/")[1]
+            root = container
+        elif layout == "country/Archive":
+            holder = country / "Archive" / "GEO_2010_LFS"
+            root = country
+        else:
+            holder = base / "many" / "Archive" / "GEO" / "GEO_2010_LFS"
+            root = base / "many"
+        raw = holder / master
+        make_master(raw)
+        harmonized = holder / f"{master}_V01_A_GLD"
+        for sub in ("Doc/Technical", "Doc/Questionnaires", "Data"):
+            (harmonized / sub).mkdir(parents=True)
+        (base / "meta").mkdir()
+        (base / "docreview").mkdir()
+        doc_dir = (readiness_rule.find_doc_dir(root) if root == container
+                   else None)
+        tools = SurveyTools(root, metadata_dir=base / "meta",
+                            docs_dir=base / "docreview", doc_dir=doc_dir)
+        prefix = raw.parent.relative_to(root).as_posix() + "/"
+        return base, raw, harmonized, tools, prefix
+
+    def convert(self, tools: SurveyTools, source: Path, shown: str) -> str:
+        source.parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix == ".xls":
+            source.write_bytes(b"an invented broken workbook")
+        else:
+            source.write_text(r"{\rtf1\ansi An invented report.}")
+        with stubbed_converter():
+            return tools.convert_document(shown, confirm=self.yes)
+
+    def test_the_scan_starts_at_the_master(self) -> None:
+        start = survey_tools._archive_scan_start
+        find = survey_tools._find_new_top_archive
+        for layout in self.LAYOUTS:
+            for master in MASTERS:
+                _base, raw, harmonized, tools, _prefix = self.above(layout,
+                                                                    master)
+                with self.subTest(layout=layout, master=master):
+                    self.assertEqual(raw, start(tools.root,
+                                                raw / "Data" / "Archive"))
+                    for folder in (raw, harmonized):
+                        for top in ("Data", "Doc"):
+                            self.assertEqual(
+                                folder / top / "Archive",
+                                find(tools.root, folder / top / "Archive"))
+
+    def test_a_file_directly_in_data_is_refused(self) -> None:
+        for layout in self.LAYOUTS:
+            for master in MASTERS:
+                base, raw, harmonized, tools, prefix = self.above(layout,
+                                                                  master)
+                for folder, name in ((raw, "x.xls"), (harmonized, "hx.xls")):
+                    shown = f"{prefix}{folder.name}/Data/{name}"
+                    with self.subTest(layout=layout, master=master,
+                                      folder=folder.name):
+                        (folder / "Data" / name).write_bytes(
+                            b"an invented broken workbook")
+                        before = tree(base)
+                        self.asked.clear()
+                        with stubbed_converter():
+                            out = tools.convert_document(shown,
+                                                         confirm=self.yes)
+                        self.assertEqual(
+                            f"refusing: the original {shown} would land in "
+                            f"the new folder {prefix}{folder.name}/Data/"
+                            f"Archive. {RULE} {NO_TOP} Nothing changed.", out)
+                        self.assertEqual([], self.asked)
+                        self.assertEqual(before, tree(base))
+                        self.assertFalse((folder / "Data" / "Archive")
+                                         .exists())
+
+    def test_a_doc_original_goes_to_the_archive_of_its_subfolder(self) -> None:
+        cases = (("Doc/top.rtf", "Doc/Technical/Archive"),
+                 ("Doc/Questionnaires/q.rtf", "Doc/Questionnaires/Archive"))
+        for layout in self.LAYOUTS:
+            for master in MASTERS:
+                base, raw, _harmonized, tools, prefix = self.above(layout,
+                                                                   master)
+                for rel, archive in cases:
+                    with self.subTest(layout=layout, master=master, rel=rel):
+                        name = Path(rel).name
+                        shown = f"{prefix}{master}/{rel}"
+                        out = self.convert(tools, raw / rel, shown)
+                        self.assertEqual(
+                            f"converted: {shown} became "
+                            f"{Path(name).with_suffix('.docx')}. The original "
+                            f"moved to {prefix}{master}/{archive}/{name}. "
+                            "Both recorded in "
+                            f"{survey_tools.CHANGES_FILENAME}.", out)
+                        self.assertTrue((raw / archive / name).is_file())
+                self.assertFalse((raw / "Doc" / "Archive").exists())
+                self.assertFalse((raw / "Data" / "Archive").exists())
+
+    def test_the_data_archives_still_work(self) -> None:
+        """The other direction: Data/Original keeps its own archive, and a
+        misplaced archive in Data/Stata is still refused."""
+        for layout in self.LAYOUTS:
+            for master in MASTERS:
+                base, raw, _harmonized, tools, prefix = self.above(layout,
+                                                                   master)
+                with self.subTest(layout=layout, master=master,
+                                  rel="Data/Original/o.xls"):
+                    shown = f"{prefix}{master}/Data/Original/o.xls"
+                    out = self.convert(tools, raw / "Data/Original/o.xls",
+                                       shown)
+                    self.assertIn(
+                        f"The original moved to {prefix}{master}/Data/"
+                        "Original/Archive/o.xls.", out)
+                with self.subTest(layout=layout, master=master,
+                                  rel="Data/Stata/2022/s.xls"):
+                    source = raw / "Data" / "Stata" / "2022" / "s.xls"
+                    source.parent.mkdir()
+                    source.write_bytes(b"an invented broken workbook")
+                    before = tree(base)
+                    with stubbed_converter():
+                        out = tools.convert_document(
+                            f"{prefix}{master}/Data/Stata/2022/s.xls",
+                            confirm=self.yes)
+                    self.assertTrue(out.startswith(
+                        f"refusing: the original {prefix}{master}/Data/Stata/"
+                        f"2022/s.xls would land in {prefix}{master}/Data/"
+                        "Stata/2022/Archive. "), out)
+                    self.assertEqual(before, tree(base))
+
+    def test_create_folder_refuses_a_new_top_archive(self) -> None:
+        """create_folder answered "already exists" for a Data/Archive or
+        Doc/Archive that was not there."""
+        for layout in self.LAYOUTS:
+            for master in MASTERS:
+                base, raw, harmonized, tools, prefix = self.above(layout,
+                                                                  master)
+                for folder in (raw, harmonized):
+                    for top in ("Data", "Doc"):
+                        shown = f"{prefix}{folder.name}/{top}/Archive"
+                        with self.subTest(layout=layout, master=master,
+                                          path=shown):
+                            before = tree(base)
+                            self.asked.clear()
+                            out = tools.create_folder(shown,
+                                                      confirm=self.yes)
+                            self.assertEqual(
+                                f"refusing: the folder {shown} is a new "
+                                f"archive at the top of {top}. {RULE} "
+                                f"{NO_TOP} Nothing changed.", out)
+                            self.assertEqual([], self.asked)
+                            self.assertEqual(before, tree(base))
+
+    def test_create_folder_makes_the_four_archives(self) -> None:
+        """The other direction: the four archives are still made there."""
+        for layout in self.LAYOUTS:
+            for master in MASTERS:
+                _base, raw, _harmonized, tools, prefix = self.above(layout,
+                                                                    master)
+                for inner in FOUR:
+                    with self.subTest(layout=layout, master=master,
+                                      inner=inner):
+                        out = tools.create_folder(f"{prefix}{master}/{inner}",
+                                                  confirm=self.yes)
+                        self.assertEqual(
+                            f"created: {prefix}{master}/{inner}. Recorded in "
+                            f"{survey_tools.CHANGES_FILENAME}. Nothing was "
+                            "moved into it.", out)
+                        self.assertTrue((raw / inner).is_dir())
+
+    def test_a_place_below_a_valid_archive_keeps_its_exemption(self) -> None:
+        """The other direction: a copy of an older master kept in a valid
+        archive keeps its own layout, also in a chat rooted below the
+        master. Nothing there is refused, as before."""
+        start = survey_tools._archive_scan_start
+        find = survey_tools._find_new_top_archive
+        misplaced = survey_tools._misplaced_data_archive
+        copy = "GEO_2023_LFS_V01_M"
+        for master in MASTERS:
+            folders = self.survey(master)
+            raw = folders["master"]
+            for valid in FOUR:
+                held = raw / valid / copy
+                make_master(held)
+                subfolder = raw / Path(valid).parent
+                for root in (folders["container"], raw, raw / "Data",
+                             raw / "Doc", subfolder):
+                    if not held.is_relative_to(root):
+                        continue
+                    with self.subTest(master=master, valid=valid,
+                                      root=root.relative_to(
+                                          folders["base"]).as_posix()):
+                        # A chat rooted at or above the master starts at
+                        # the master. A chat rooted below it sees the
+                        # valid archive above the copy first.
+                        if root in (folders["container"], raw):
+                            self.assertEqual(raw, start(root, held / "Data"))
+                        else:
+                            self.assertIsNone(start(root, held / "Data"))
+                        for rel in ("Data/Archive", "Doc/Archive",
+                                    "Data/Stata/2022/Archive",
+                                    "Data/Original/Archive/x/Archive"):
+                            self.assertIsNone(find(root, held / rel))
+                        # A Doc archive never exempted a misplaced data
+                        # archive, and a chat rooted inside Data/Original
+                        # or Data/Stata does not see the Data folder. So
+                        # only the data archives and these roots count.
+                        if (valid.startswith("Data/")
+                                and root in (folders["container"], raw,
+                                             raw / "Data")):
+                            self.assertIsNone(misplaced(
+                                root, held / "Data/Stata/2022/Archive"))
+            with self.subTest(master=master, step="convert"):
+                tools = SurveyTools(folders["container"],
+                                    metadata_dir=folders["meta"],
+                                    docs_dir=folders["docs"])
+                held = raw / "Data" / "Original" / "Archive" / copy
+                shown = (f"{master}/Data/Original/Archive/{copy}/Data/"
+                         "x.xls")
+                out = self.convert(tools, held / "Data" / "x.xls", shown)
+                self.assertIn(f"The original moved to {master}/Data/Original/"
+                              f"Archive/{copy}/Data/Archive/x.xls.", out)
+
+    def test_a_folder_named_data_above_the_master_hides_nothing(self) -> None:
+        """A chat rooted at a folder of many surveys, with the survey below
+        Work/data/archive. That archive is not a valid archive, so it does
+        not exempt the master. A misplaced archive above a copy is still
+        refused."""
+        for master in MASTERS:
+            folders = self.survey(master, parent="many/Work/data/archive")
+            root = folders["base"] / "many"
+            raw = folders["master"]
+            tools = SurveyTools(root, metadata_dir=folders["meta"],
+                                docs_dir=folders["docs"])
+            prefix = f"Work/data/archive/GEO_2024_LFS/{master}/"
+            with self.subTest(master=master, rel="Data/x.xls"):
+                (raw / "Data" / "x.xls").write_bytes(b"an invented workbook")
+                before = tree(folders["base"])
+                with stubbed_converter():
+                    out = tools.convert_document(f"{prefix}Data/x.xls",
+                                                 confirm=self.yes)
+                self.assertEqual(
+                    f"refusing: the original {prefix}Data/x.xls would land "
+                    f"in the new folder {prefix}Data/Archive. {RULE} "
+                    f"{NO_TOP} Nothing changed.", out)
+                self.assertEqual(before, tree(folders["base"]))
+            with self.subTest(master=master, rel="Data/Stata/2022/s.xls"):
+                source = raw / "Data" / "Stata" / "2022" / "s.xls"
+                source.parent.mkdir()
+                source.write_bytes(b"an invented workbook")
+                before = tree(folders["base"])
+                with stubbed_converter():
+                    out = tools.convert_document(
+                        f"{prefix}Data/Stata/2022/s.xls", confirm=self.yes)
+                self.assertTrue(out.startswith(
+                    f"refusing: the original {prefix}Data/Stata/2022/s.xls "
+                    f"would land in {prefix}Data/Stata/2022/Archive. "), out)
+                self.assertEqual(before, tree(folders["base"]))
+            with self.subTest(master=master, step="misplaced above a copy"):
+                held = (raw / "Data" / "Original" / "2022" / "archive"
+                        / "GEO_2023_LFS_V01_M")
+                make_master(held)
+                self.assertEqual(
+                    raw / "Data" / "Original" / "2022" / "archive",
+                    survey_tools._misplaced_data_archive(raw / "Data",
+                                                         held / "Doc"))
+            self.assertEqual(
+                ["many/Work/data/archive"],
+                [name for name in archive_folders(folders["base"])
+                 if not name.endswith("2022/archive")])
+
+
 if __name__ == "__main__":
     unittest.main()

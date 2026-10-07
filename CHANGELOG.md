@@ -67,6 +67,11 @@ folder of the files it holds. The four archives are
   rooted at a folder of many surveys can find a survey below a folder
   named `Work`, `Data`, `Programs` or `Doc`. That survey keeps its own
   four archives, and the original of a conversion stays in the survey.
+  A folder named `Archive` above the master or harmonized folder, such as
+  `GEO_2024_LFS/Archive/<master>`, does not count either. Before,
+  `convert_document` made a new `Data/Archive` in such a master and in its
+  harmonized folder. A place below a valid archive, such as a copy of an
+  older master in `Data/Original/Archive`, keeps its own layout.
   The harmonized folder is the folder whose name ends in `_A_GLD`, as in
   the data check, so its `Data` gets no data archive.
 - The folder check counts each Doc archive on a line of its own. The

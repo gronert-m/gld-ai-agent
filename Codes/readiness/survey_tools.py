@@ -672,13 +672,34 @@ def _find_misplaced_archive(root: Path,
     rule. The path is read from left to right, and the first Data folder
     that is followed by Archive, Original or Stata decides. An Archive
     directly below that Original or Stata folder is a valid archive.
+
+    CHANGED (2026-10-07, archive rule, check round 5): the path was read
+    from ``root`` only. A folder named data above the master folder, such
+    as many/Work/data/archive/<master>, then decided, and a misplaced
+    archive in the master was not refused. When the read from ``root``
+    finds nothing, the path is now read again from the place that
+    _archive_scan_start gives. The second read can only add a refusal, so
+    each refusal of the read from ``root`` stays.
     """
     root = Path(root)
     try:
-        rel = Path(folder).relative_to(root)
+        Path(folder).relative_to(root)
     except ValueError:
         return None
-    names = [root.name, *rel.parts]
+    found = _scan_for_misplaced_archive(root, folder)
+    if found is not None:
+        return found
+    start = _archive_scan_start(root, folder)
+    if start is None or start == root:
+        return None
+    return _scan_for_misplaced_archive(start, folder)
+
+
+def _scan_for_misplaced_archive(start: Path,
+                                folder: Path) -> tuple[Path, Path] | None:
+    """One read of the path of ``folder`` from ``start``, for
+    _find_misplaced_archive. ``folder`` lies at or below ``start``."""
+    names = [start.name, *Path(folder).relative_to(start).parts]
     for i in range(len(names) - 1):
         if names[i].casefold() != "data":
             continue
@@ -693,8 +714,8 @@ def _find_misplaced_archive(root: Path,
             return None
         for j in range(i + 3, len(names)):
             if names[j].casefold() == "archive":
-                data = root if i == 0 else root.joinpath(*names[1:i + 1])
-                return root.joinpath(*names[1:j + 1]), data
+                data = start if i == 0 else start.joinpath(*names[1:i + 1])
+                return start.joinpath(*names[1:j + 1]), data
         return None
     return None
 
@@ -738,8 +759,11 @@ def _misplaced_data_archive(root: Path, folder: Path) -> Path | None:
     because a retired delivery copied there keeps its own layout. That
     exemption holds only when the valid archive comes first in the path. A
     Data/Archive below a subfolder of Data/Original or Data/Stata, such as
-    Data/Stata/<master>/Data/Archive, is itself misplaced. A place outside
-    ``root`` is never misplaced; _inside refuses it first.
+    Data/Stata/<master>/Data/Archive, is itself misplaced. A folder named
+    data or archive above the master folder does not hide a misplaced
+    archive in the master (_archive_scan_start), but a valid archive above
+    the master keeps the exemption. A place outside ``root`` is never
+    misplaced; _inside refuses it first.
     """
     found = _find_misplaced_archive(root, folder)
     return found[0] if found else None
@@ -761,17 +785,28 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
     archives in Data/Original and Data/Stata. ``folder`` is the place that
     receives a file, or the folder to create. A place outside ``root``
     answers None; _inside refuses it first.
+
+    CHANGED (2026-10-07, archive rule, check round 5): the path was read
+    from ``root``. A folder named Archive above the master folder, such as
+    GEO_2024_LFS/Archive/<master>, was the first archive, and its parent is
+    not Data or Doc. So convert_document made a new Data/Archive in that
+    master and in its harmonized folder. Now the path is read from the
+    place that _archive_scan_start gives, so an archive above the master
+    does not decide. A valid archive above the master still answers None.
     """
     root = Path(root)
     try:
-        rel = Path(folder).relative_to(root)
+        Path(folder).relative_to(root)
     except ValueError:
         return None
-    names = [root.name, *rel.parts]
+    start = _archive_scan_start(root, folder)
+    if start is None:
+        return None
+    names = [start.name, *Path(folder).relative_to(start).parts]
     for i in range(1, len(names)):
         if names[i].casefold() != "archive":
             continue
-        archive = root.joinpath(*names[1:i + 1])
+        archive = start.joinpath(*names[1:i + 1])
         # CHANGED (2026-10-06, archive rule, check round 2): only the Data
         # or Doc folder of the survey counts (_is_survey_top). A folder
         # named data or doc at any depth, such as Work/data, matched, so
@@ -831,6 +866,56 @@ def _outer_survey_folder(root: Path, path: Path) -> Path | None:
         if _names_survey_folder(part):
             return current
     return None
+
+
+def _is_valid_archive(root: Path, archive: Path) -> bool:
+    """True when the folder ``archive`` is a valid archive of a survey.
+
+    The valid archives are the four places of ARCHIVE_FOLDERS, and an old
+    Data/Archive or Doc/Archive that exists in a top folder of a survey
+    (_is_survey_top). The names count in any capitals. ``archive`` is a
+    folder named archive below ``root``. Added 2026-10-07 (archive rule,
+    check round 5).
+    """
+    parent = Path(archive).parent
+    holder = parent.name.casefold()
+    above = parent.parent.name.casefold()
+    if holder in _NO_ARCHIVE_INSIDE:
+        return above == "data"
+    if holder in ("questionnaires", "technical"):
+        return above == "doc"
+    return (holder in ("data", "doc") and Path(archive).is_dir()
+            and _is_survey_top(root, parent))
+
+
+def _archive_scan_start(root: Path, folder: Path) -> Path | None:
+    """The folder where the archive scans of ``folder`` start, or None.
+
+    _find_new_top_archive and _find_misplaced_archive read the path of
+    ``folder`` from left to right. The scan starts at the outermost master
+    or harmonized folder above ``folder`` (_outer_survey_folder), because a
+    folder above the master is not part of the survey. So a folder named
+    Archive above the master, such as GEO_2024_LFS/Archive/<master>, does
+    not decide. With no such folder, the scan starts at ``root``.
+
+    The answer is None when a valid archive (_is_valid_archive) lies
+    between ``root`` and that master folder. A place below a valid archive
+    is never judged, because a retired delivery copied there keeps its own
+    layout. An example is a chat rooted at <master>/Data with a copy of an
+    older master in Data/Original/Archive. Added 2026-10-07 (archive rule,
+    check round 5).
+    """
+    root = Path(root)
+    outer = _outer_survey_folder(root, folder)
+    if outer is None or outer == root:
+        return root
+    current = root
+    for part in outer.relative_to(root).parts[:-1]:
+        current = current / part
+        if (part.casefold() == "archive"
+                and _is_valid_archive(root, current)):
+            return None
+    return outer
 
 
 def _is_survey_top(root: Path, folder: Path) -> bool:
