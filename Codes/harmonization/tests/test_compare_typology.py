@@ -38,6 +38,10 @@ class StableTests(PairCase):
         self.assertEqual({"SS": 28, "SR": 0, "NS": 0, "NN": 0, "DR": 0}, counts)
         flagged = [item.id for item in result.comparison.records if item.changes]
         self.assertEqual([], flagged)
+        # Added (2026-10-07, check round 1): no record of a stable pair has
+        # the severity flag.
+        self.assertEqual([], [item.id for item in result.comparison.records
+                              if item.severity == "flag"])
         noted = {item.name for item in result.comparison.records if item.notes}
         # Only E notes: the ID, time and weight inputs.
         self.assertEqual({"HH_ID", "MemberNo", "Year", "Quarter", "Month",
@@ -67,6 +71,11 @@ class MatchCodeTests(PairCase):
                           "tests": ["storage", "label", "codes", "statistics"]},
                          item.rename)
         self.assertEqual(1, result.comparison.counts()["SR"])
+        # Added (2026-10-07, check round 1): a rename is a flag (design 2.1),
+        # with no change code.
+        self.assertEqual([], item.changes)
+        self.assertEqual("flag", item.severity)
+        self.assertEqual("flag", item.as_dict()["severity"])
 
     def test_a_rename_with_a_new_label_stays_dropped_and_added(self):
         """Code never pairs two names by statistics alone."""

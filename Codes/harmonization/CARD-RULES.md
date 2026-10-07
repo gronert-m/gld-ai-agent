@@ -378,6 +378,10 @@ pattern sends that variable to the SUR fill batch instead.
   keys: [a] approves, [s] opens the conversation with the agent (paid),
   [k] skips and [c] shows the code. A parent with no approval gives "waits
   for", as on a model card.
+- harmonize-compare, check round 1 (2026-10-07): NOTES of a reused card
+  flags each rename of its plan entry, for example "rename: Sex in GEO 2023
+  V03 is Gender in this survey." Owner, 2026-10-06: "If different name we
+  have to flag it".
 - Built on harmonization-2 (757909d): the lstatus card with the route
   table, the questionnaire chain, the data logic, the NSO comparison and
   the readable colored code under [c].

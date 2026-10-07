@@ -324,7 +324,10 @@ class Record:
 
     @property
     def severity(self) -> str:
-        if self.changes:
+        # CHANGED (2026-10-07, check round 1): a rename (SR) is a flag, as
+        # design 2.1 says. Owner, 2026-10-06: "If different name we have to
+        # flag it".
+        if self.changes or self.match == "SR":
             return "flag"
         return "note" if self.notes else "none"
 

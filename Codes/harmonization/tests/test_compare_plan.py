@@ -43,6 +43,10 @@ class ClassTests(PlanCase):
                          {name: kind for name, kind in held.items()
                           if kind not in ("reuse", "built_by_code")})
         self.assertEqual(["X3"], fx.reasons(result, "school"))
+        # Added (2026-10-07, check round 1): with no rename, a reused
+        # variable has no reason.
+        self.assertEqual([], [entry["variable"] for entry in result.variables
+                              if entry["class"] == "reuse" and entry["reasons"]])
         counts = result.counts()
         self.assertEqual((37, 0, 1, 0, AGENT_FILLED),
                          (counts["reuse"], counts["reuse_renamed"],
@@ -63,6 +67,13 @@ class ClassTests(PlanCase):
         self.assertEqual([{"from": "Education", "to": "Edu_level", "by": "nso"}],
                          entry["renames"])
         self.assertEqual("Edu_level", entry["inputs"][0]["new_name"])
+        # Added (2026-10-07, check round 1): a rename is a flag with a
+        # reason. The class stays reuse_renamed.
+        for name in ("educat7", "educat_orig", "literacy"):
+            self.assertEqual(["SR"], fx.reasons(result, name), name)
+        self.assertEqual("The NSO renamed Education to Edu_level in XYZ 2031.",
+                         entry["reasons"][0]["text"])
+        self.assertEqual("flag", entry["inputs"][0]["severity"])
 
     def test_a_reused_name_makes_its_users_redo(self):
         def change(frame, labels, values):

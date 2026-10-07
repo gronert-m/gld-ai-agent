@@ -3214,6 +3214,9 @@ back to the source name by position.
 (same question, same name), SR (same question, new name: a rename), NS
 (new question, same name: the name was reused), NN (added) and DR
 (dropped). The owner's four cells are SS, SR, NS and the pair NN and DR.
+SR is a flag: its record has the severity `flag`, the plan gives the
+reason SR, the page has a "Renamed" line for each `reuse_renamed`
+variable, and NOTES of a reused card names each rename.
 
 **Change code.** A change inside a kept question: C1 (the code list or the
 value labels), C2 (the missing share), C3 (the storage or the unit), C4 (a

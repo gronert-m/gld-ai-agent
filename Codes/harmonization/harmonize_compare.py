@@ -112,16 +112,21 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
                     f"year {new.year}.")
     for line in compare_plan.headline(result):
         screen.line(line)
+    # CHANGED (2026-10-07, check round 1): a reuse_renamed variable gets a
+    # flag line that names the rename. Owner, 2026-10-06: "If different
+    # name we have to flag it".
     look = [entry for entry in result.variables
-            if entry["class"] in ("redo", "review")]
+            if entry["class"] in ("redo", "review", "reuse_renamed")]
     if look:
         screen.blank()
-        for kind in ("redo", "review"):
+        for kind, word in (("redo", "Redo"), ("review", "Review"),
+                           ("reuse_renamed", "Renamed")):
             for entry in look:
                 if entry["class"] != kind:
                     continue
-                screen.mark("flag", f"{kind.capitalize():<7} "
-                            f"{entry['variable']:<16} {page_reason(entry, new)}")
+                text = (compare_plan.rename_text(entry["renames"], new)
+                        if kind == "reuse_renamed" else page_reason(entry, new))
+                screen.mark("flag", f"{word:<7} {entry['variable']:<16} {text}")
     screen.blank()
     screen.line(compare_plan.LIMITS_TEXT[0])
     screen.line(compare_plan.raw_line(result))

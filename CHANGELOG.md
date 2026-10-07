@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: harmonize-compare flags each rename (hash: pending)
+
+What changed: a rename (SR, the same question with a new name) is now a
+flag in each place where the person looks.
+
+- In `comparison.json`, the record of a rename has the severity `flag`.
+  Before, it had `none`, because only a change code made a flag.
+- In `plan.json`, a `reuse_renamed` variable has the reason SR, for example
+  "The NSO renamed Sex to Gender in GEO 2024." Its class does not change.
+- The page has one flag line for each `reuse_renamed` variable, after the
+  redo and review lines.
+- NOTES of a reused card has one flag line for each rename, for example
+  "rename: Sex in GEO 2023 V03 is Gender in this survey."
+
+Why: the owner said on 2026-10-06: "If different name we have to flag
+it". Design 2.1 makes SR a flag, and design 3.3 asks for a NOTES line for
+each rename. The check of the build found that a rename showed only as a
+count on the page and in section 3 of the report.
+
+What you will see: with Sex renamed to Gender in both GEO 2024 files, the
+page of GEO 2023 and GEO 2024 shows "Renamed male The NSO renamed Sex to
+Gender in GEO 2024." The reused card of male shows the rename in NOTES. A
+run with no rename shows no "Renamed" line.
+
 ## 2026-10-07: the harmonization run builds the reused cards of harmonize-compare (hash: pending)
 
 What changed: code now builds the card of a variable that the reuse plan

@@ -174,6 +174,26 @@ class ReusedCardTests(ReuseCase):
         self.assertTrue(any("[s]" in line and "[a]" in line and "[c]" in line
                             and "[k]" in line for line in lines), text)
 
+    def test_a_reused_card_flags_each_rename_in_notes(self):
+        """Added (2026-10-07, check round 1): design 3.3, "a NOTES line for
+        each rename". The card of urban has no rename, so it has no line."""
+        renamed = chain_entry("subnatid1", "Area",
+                              [([1], "1 - Alpha"), ([2], "2 - Beta"),
+                               ([3], "3 - Gamma")], new_source="Region")
+        renamed["class"] = "reuse_renamed"
+        renamed["renames"] = [{"from": "Area", "to": "Region", "by": "nso"}]
+        self.write_plan(URBAN, renamed)
+        code, lines, held = self.run_geo(None, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(renamed["renames"], self.task("subnatid1")["renames"])
+        self.assertEqual([], self.task("urban")["renames"])
+        shown = [line for line in lines if "rename:" in line]
+        self.assertEqual(1, len(shown), text)
+        self.assertIn("rename: Area in TST 2023 V02 is Region in this survey.",
+                      shown[0])
+
     def test_k_skips_a_reused_card(self):
         self.write_plan(URBAN, SUBNATID1)
         code, lines, held = self.run_geo(None, "k", "a")

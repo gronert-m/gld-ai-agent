@@ -6550,6 +6550,15 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
         if by_code or reused else ""
     if basis:
         notes = _note("basis: " + basis) + notes
+    # CHANGED (2026-10-07, harmonize-compare, check round 1): a reused card
+    # flags each rename of its plan entry in NOTES (design 3.3). Owner,
+    # 2026-10-06: "If different name we have to flag it".
+    renamed: list[str] = []
+    for line in reused_renames(task):
+        pieces = _fold(line, LINE_LIMIT - CARD_LABEL - 8)
+        renamed += [_flagged(screen, "flag", pieces[0]),
+                    *("  " + piece for piece in pieces[1:])]
+    notes = renamed + notes
     # CHANGED (2026-10-02, direct instruction): the card of a proposal that
     # the [s] conversation revised names the message of the person, cut to
     # one line. Owner, 2026-10-02: "it should just do what i told it to do".
@@ -6644,6 +6653,28 @@ def reused_line(task: Mapping[str, Any]) -> str | None:
     where = lines[lines.find(marker) + 2:] if marker in lines else ""
     label = _terminal_text(task.get("reused_from") or "the reference year").strip()
     return f"reused from {label}" + (f", {where}" if where else "")
+
+
+# CHANGED (2026-10-07, harmonize-compare, check round 1): the renames of a
+# reused card, from the field "renames" of task.json (reuse_cards.py).
+def reused_renames(task: Mapping[str, Any]) -> list[str]:
+    """One NOTES line for each rename of a reused card, for example
+    "rename: Sex in GEO 2023 V03 is Gender in this survey." An empty list
+    for another card. Each line shows once."""
+    if task.get("origin") != REUSED:
+        return []
+    label = _terminal_text(task.get("reused_from") or "the reference year").strip()
+    held: list[str] = []
+    renames = task.get("renames")
+    for item in renames if isinstance(renames, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        old = _terminal_text(item.get("from") or "").strip()
+        new = _terminal_text(item.get("to") or "").strip()
+        line = f"rename: {old} in {label} is {new} in this survey."
+        if old and new and line not in held:
+            held.append(line)
+    return held
 
 
 # CHANGED (2026-10-01, B4b item 28): the first NOTES line of a card whose

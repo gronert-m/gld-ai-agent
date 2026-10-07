@@ -113,6 +113,41 @@ class PageTests(CommandCase):
         self.assertIn("A swap of two codes that keeps the labels passes every "
                       "test.", report)
 
+    def test_a_rename_gets_a_flag_line_on_the_page(self):
+        """Added (2026-10-07, check round 1). Owner, 2026-10-06: "If
+        different name we have to flag it". Design 2.1: SR is a flag."""
+        def change(frame, labels, values):
+            labels["Edu_level"] = labels.pop("Education")
+            values["Edu_level"] = values.pop("Education")
+            return frame.rename(columns={"Education": "Edu_level"})
+        pair = fx.make_pair(self.root, change)
+        code, lines = self.command(pair.reference, pair.new)
+        self.assertEqual(0, code, lines)
+        page = "\n".join(lines)
+        for name in ("educat7", "educat_orig", "literacy"):
+            self.assertIn(f"Renamed {name:<16} The NSO renamed Education to "
+                          "Edu_level in XYZ 2031.", page)
+        self.assertIn("Raw variables: 27 paired, 1 renamed, 0 names reused, "
+                      "0 dropped, 0 added.", page)
+        comparison = json.loads((pair.reuse / "comparison.json").read_text())
+        self.assertEqual(["flag"], [record["severity"] for record
+                                    in comparison["records"]
+                                    if record["match"] == "SR"])
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        entry = next(item for item in plan["variables"]
+                     if item["variable"] == "educat7")
+        self.assertEqual(["SR"], [item["code"] for item in entry["reasons"]])
+
+    def test_a_stable_pair_has_no_rename_line_and_no_flag(self):
+        """Added (2026-10-07, check round 1): the quiet direction."""
+        pair = fx.make_pair(self.root)
+        code, lines = self.command(pair.reference, pair.new)
+        self.assertEqual(0, code, lines)
+        self.assertEqual([], [line for line in lines if "Renamed" in line])
+        comparison = json.loads((pair.reuse / "comparison.json").read_text())
+        self.assertEqual([], [record["id"] for record in comparison["records"]
+                              if record["severity"] == "flag"])
+
     def test_a_second_run_replaces_the_files(self):
         pair = fx.make_pair(self.root)
         self.assertEqual(0, self.command(pair.reference, pair.new)[0])

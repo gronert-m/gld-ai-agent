@@ -349,6 +349,19 @@ def short(name: str) -> str:
     return "_".join(kept)
 
 
+# CHANGED (2026-10-07, check round 1): the text of a rename flag, for the
+# reason in the plan and for the page line of a reuse_renamed variable.
+def rename_text(renames: list[dict[str, Any]], new: inventory.Survey) -> str:
+    """For example "The NSO renamed Sex to Gender in GEO 2024." Each pair
+    of names shows once."""
+    pairs: list[str] = []
+    for item in renames:
+        pair = f"{item['from']} to {item['to']}"
+        if pair not in pairs:
+            pairs.append(pair)
+    return f"The NSO renamed {typology._code_list(pairs)} in {new.label}."
+
+
 def _code_key(value: float) -> str:
     return inventory.canonical_code(value) or str(value)
 
@@ -421,6 +434,7 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
             "helpers": logic_v.helpers}
         redo: list[dict[str, str]] = []
         review: list[dict[str, str]] = []
+        renamed: list[dict[str, str]] = []
         for name, item in logic_v.inputs.items():
             mapped = to_compared(name)
             record = comparison.for_reference(mapped[0].path, mapped[1]) \
@@ -461,8 +475,14 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
                     "its label and its codes or statistics changed.")})
                 continue
             if record.match == "SR":
-                entry["renames"].append({"from": record.reference.name,
-                                         "to": record.new.name, "by": "nso"})
+                rename = {"from": record.reference.name,
+                          "to": record.new.name, "by": "nso"}
+                entry["renames"].append(rename)
+                # CHANGED (2026-10-07, check round 1): a rename is a flag
+                # with a reason (design 2.1 and 2.4). It does not change
+                # the class.
+                renamed.append({"code": "SR", "input": source,
+                                "text": rename_text([rename], new)})
             if item.role == "context":
                 continue
             for finding in record.changes:
@@ -489,7 +509,7 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
                 review.append({"code": "X3", "input": "", "text": (
                     f"The {reference.year} logic leaves {variable} missing. "
                     "The reference has no source to reuse.")})
-            entry["reasons"] = redo + review
+            entry["reasons"] = redo + review + renamed
             entry["class"] = ("redo" if redo else "review" if review
                               else "reuse_renamed" if entry["renames"]
                               else "reuse")
