@@ -100,7 +100,7 @@ request, card, payload or contract changes.
 
 ---
 
-## 2026-10-07: Every reply and refusal of the earlier-year look-up keeps the cap (hash: pending)
+## 2026-10-07: Every reply and refusal of the earlier-year look-up keeps the cap (hash: cd685a7)
 
 What changed: the check of `earlier_harmonization` (round 3) found one
 fault, and it is fixed.
@@ -123,7 +123,7 @@ changes.
 
 ---
 
-## 2026-10-07: The earlier-year look-up finds the column of a recode and shows the recode of a helper (hash: pending)
+## 2026-10-07: The earlier-year look-up finds the column of a recode and shows the recode of a helper (hash: dcacfbd)
 
 What changed: the check of `earlier_harmonization` (round 2) found three
 faults, and they are fixed.
@@ -159,7 +159,7 @@ payload or contract changes.
 
 ---
 
-## 2026-10-07: The earlier-year look-up reads a broken block, a merged tempfile and many helpers correctly (hash: pending)
+## 2026-10-07: The earlier-year look-up reads a broken block, a merged tempfile and many helpers correctly (hash: e12b118)
 
 What changed: the check of `earlier_harmonization` (round 1) found three
 faults, and they are fixed.
@@ -195,7 +195,7 @@ No card, payload or contract changes.
 
 ---
 
-## 2026-10-07: the earlier-year look-up works in both modes of [s] (hash: pending)
+## 2026-10-07: the earlier-year look-up works in both modes of [s] (hash: 16ba4c1)
 
 What changed: the earlier-year look-up and the two modes of `[s]` came
 from two branches. Now they work together.
@@ -216,7 +216,7 @@ mode with the look-up.
 
 ---
 
-## 2026-10-06: Ask the card agent how GLD coded a variable in another year (hash: pending)
+## 2026-10-06: Ask the card agent how GLD coded a variable in another year (hash: 16ba4c1)
 
 What changed: in `[s]` on every model card, the agent can read an
 **earlier year** of the same survey. Owner, 2026-10-06: "we need to have an
@@ -261,7 +261,7 @@ contract changes, so no agent rebuilds.
 
 ---
 
-## 2026-10-07: harmonize-compare flags each rename (hash: pending)
+## 2026-10-07: harmonize-compare flags each rename (hash: e0f18db)
 
 What changed: a rename (SR, the same question with a new name) is now a
 flag in each place where the person looks.
@@ -285,7 +285,7 @@ page of GEO 2023 and GEO 2024 shows "Renamed male The NSO renamed Sex to
 Gender in GEO 2024." The reused card of male shows the rename in NOTES. A
 run with no rename shows no "Renamed" line.
 
-## 2026-10-07: the harmonization run builds the reused cards of harmonize-compare (hash: pending)
+## 2026-10-07: the harmonization run builds the reused cards of harmonize-compare (hash: 4eb0b2d)
 
 What changed: code now builds the card of a variable that the reuse plan
 can reuse safely. The person approves it with [a].
@@ -327,7 +327,7 @@ file is older than its do-file, and that the gate still decides. In a run
 of GEO 2024, the GEO agent makes no request, and the SUR, DEM, JOB and OCC
 agents leave their reused variables out of the find.
 
-## 2026-10-07: harmonize-compare compares two years of one survey (hash: pending)
+## 2026-10-07: harmonize-compare compares two years of one survey (hash: ab75edf)
 
 What changed: a new free command, `harmonize-compare "<survey 1>" "<survey 2>"`.
 
@@ -375,7 +375,7 @@ warns that the questionnaire files of 2024 are the same files as 2021,
 2022 and 2023. The harmonization run does not read the plan yet. Every
 agent variable still goes to its agent.
 
-## 2026-10-07: a question in [s] sends a small first message (hash: pending)
+## 2026-10-07: a question in [s] sends a small first message (hash: 7bdbdbe)
 
 What changed: the **card conversation** of `[s]` has two modes.
 - A message that asks about the data, the documents or a comparison opens
@@ -414,7 +414,7 @@ one more question with a typed yes.
 
 ---
 
-## 2026-10-07: every absence of the document map is a hint (hash: pending)
+## 2026-10-07: every absence of the document map is a hint (hash: 50c03c3)
 
 What changed: code no longer claims that it proves an absence.
 
@@ -440,7 +440,7 @@ pages, its ids and its routing pages, and every GEO questionnaire prints
 `python3 Codes/docmap/docmap.py <survey>` now says "no routing line found
 (hint)" in place of "no routing line (checked)".
 
-## 2026-10-07: a reader searches one time before it accepts "no routing" (hash: pending)
+## 2026-10-07: a reader searches one time before it accepts "no routing" (hash: 17f8ca1)
 
 What changed: two fixes to `no_routing` from the second check.
 
@@ -463,7 +463,7 @@ routing, and the other GEO questionnaires have no id shape. No GEO
 questionnaire has a line that holds only an id. The outline version is
 now 3, so an outline-only map is built again, for free.
 
-## 2026-10-07: the document map proves "no routing" less often and drops unproven page ranges (hash: pending)
+## 2026-10-07: the document map proves "no routing" less often and drops unproven page ranges (hash: d9e2da7)
 
 What changed: three fixes to the **document map** from the first check.
 
@@ -492,7 +492,7 @@ with a refuted anchor shows no pages for that section, and the reader
 searches as before. The outline version is now 2, so an outline-only map
 is built again, for free.
 
-## 2026-10-06: the document map tells each find where to read first (hash: pending)
+## 2026-10-06: the document map tells each find where to read first (hash: a47dc7d)
 
 What changed: readiness can now make a **document map** of each
 questionnaire, and each section find and the LS read get the **map slice**
@@ -542,7 +542,7 @@ not measured yet.
 
 ---
 
-## 2026-10-06: a variable stop counts from the answer (hash: pending)
+## 2026-10-06: a variable stop counts from the answer (hash: 372c2ea)
 
 What changed: a **variable stop** now counts from the moment you answer the
 question. A submission or repair of that variable that starts after your
@@ -560,7 +560,7 @@ the screen could say "urban is not open now. Nothing was stopped."
 
 ---
 
-## 2026-10-06: two fixes to the variable stop (hash: pending)
+## 2026-10-06: two fixes to the variable stop (hash: c1dd1e2)
 
 What changed: this entry fixes two faults of the **variable stop**.
 - At "Stop which variable?", a character that looks like a digit but is
@@ -587,7 +587,7 @@ progress.
 
 ---
 
-## 2026-10-06: Escape stops one variable of a fill (hash: pending)
+## 2026-10-06: Escape stops one variable of a fill (hash: db83899)
 
 What changed: while the paid fill of an agent runs, Escape stops one
 variable (a **variable stop**). With two or more open variables, one line
@@ -625,7 +625,7 @@ The fill runs in a second thread while the program watches the keys, as the
 
 ---
 
-## 2026-10-06: a Windows setup guide from nothing to the first run (hash: pending)
+## 2026-10-06: a Windows setup guide from nothing to the first run (hash: 1289a1b)
 
 What changed: `docs/setup-guide.md` is new. It takes a Windows work
 laptop from nothing to the first run of `harmonization-readiness`,
@@ -646,7 +646,7 @@ code.
 
 ---
 
-## 2026-10-06: the entries of this push carry their hashes (hash: pending)
+## 2026-10-06: the entries of this push carry their hashes (hash: 3538f5d)
 
 What changed: the entries of option B, the subnatid1 rule, the check
 round 1, the minimum ages and the number routes carry the hashes of their
@@ -4737,7 +4737,7 @@ authoritative current dataset. Move the other representations to
 `Data/Archive`, then rerun harmonization-readiness. No tool chooses, moves or
 deletes a file. A survey without such files gets the same reports as before.
 
-## 2026-09-29: the harmonization command reaches labor-status review (hash: pending)
+## 2026-09-29: the harmonization command reaches labor-status review (hash: fb45603)
 
 What changed: `harmonization "folder"` now previews the current labor-status
 run and continues from the plan-page yes to one current `lstatus` attempt. That
@@ -4773,7 +4773,7 @@ instead says that labor status did not start and completed planning work was
 kept. After yes, an interruption says that completed harmonization work was
 kept. No other GLD variable runs and no final harmonization do-file is built.
 
-## 2026-09-28: hold the deterministic result runtime for later integration (hash: pending)
+## 2026-09-28: hold the deterministic result runtime for later integration (hash: 0f4c265)
 
 What changed: a separate, inactive layer can render a validated proposal into
 the pinned GLD template, receive results from a caller-owned executor, run
@@ -4793,7 +4793,7 @@ All 65 output schemas remain marked `not_connected`. This layer stays held until
 an owning review flow supplies the controlled executor and exercises the full
 boundary end to end.
 
-## 2026-09-28: preserve accepted proposals and stop stalled model sessions (hash: pending)
+## 2026-09-28: preserve accepted proposals and stop stalled model sessions (hash: 7dc4c3d)
 
 What changed: the labor-status pilot now saves a valid proposal as soon as the
 model submits it. A separate receipt records whether the rest of the session
@@ -4814,7 +4814,7 @@ whether later checks completed. Repeated invalid answers stop within three
 requests, and edits to unrelated runtime files do not make a saved proposal
 stale.
 
-## 2026-09-28: ground missing-label review in the questionnaire (hash: pending)
+## 2026-09-28: ground missing-label review in the questionnaire (hash: 7dc4c3d)
 
 What changed: harmonization prep can build a separate reviewed-label artifact
 from the survey questionnaire, categorical profiles, and the exact workbook
@@ -4873,7 +4873,7 @@ What you will see differently: the screen is the same. The agent may
 call describe_tool before it uses a menu tool. A gated tool still shows
 its red box and waits for your typed yes.
 
-## 2026-09-27: bind executable dependencies to approved results (hash: pending)
+## 2026-09-27: bind executable dependencies to approved results (hash: 717eeec)
 
 What changed: proposal schema version 3 adds `dependency_revisions`. Its keys
 must match proposal `dependencies` exactly, and each value is a lowercase
@@ -4898,7 +4898,7 @@ approval-store comparison to refuse the stale dependent proposal. Relationship
 guidance remains available to agents and reviewers without controlling execution
 order.
 
-## 2026-09-27: audit every variable contract against official GLD sources (hash: pending)
+## 2026-09-27: audit every variable contract against official GLD sources (hash: d4ef292)
 
 What changed: the catalog now has 65 active contract/output pairs, six true
 template-formula derivatives, and two deferred variables. It restores
