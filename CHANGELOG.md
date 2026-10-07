@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: code flags an underemployment code that breaks the owner's rule (hash: pending)
+
+What changed: the card of `underemployment` gets the **rule check**, as the
+cards of potential_lf and nlfreason have.
+- The routes of underemployment now name the question of the wish for more
+  work in `question_roles` (the role `wish`, with the codes of yes and of
+  no).
+- Code computes the owner's rule again for each person with lstatus 1: 1
+  when the person wants more work, 0 when not, and blank when the answer is
+  blank. Availability is no part of the rule.
+- The card then says, for example, "rule check: 1 of 6 people with lstatus 1
+  has a code that differs from the rule", with one line for each kind of
+  difference. It is a flag, never a fail, and it changes no value.
+- Routes that name no wish question get the flag "code cannot check the
+  rule".
+
+Why: the later list: "no code flag for the underemployment rule". Owner,
+2026-10-04: "Underemployment should basically be a question among the
+employed, who still want to work more work". Before, routes that also
+asked for availability passed every check.
+
+What you will see: the output schema of underemployment changes, so the
+next run on a survey with saved JOB work asks the paid rebuild question for
+JOB once. The fill prompt asks for the wish question.
+
 ## 2026-10-07: firmsize_u gets a route for the open top band (hash: pending)
 
 What changed: a route of `firmsize_u` can now give a blank.

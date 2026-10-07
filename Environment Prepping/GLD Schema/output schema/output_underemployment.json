@@ -444,6 +444,58 @@
             "explanation": {
               "type": "string",
               "minLength": 1
+            },
+            "question_roles": {
+              "type": "object",
+              "properties": {
+                "wish": {
+                  "type": "object",
+                  "properties": {
+                    "question_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The question id of the question of the wish for more work, for example \"Would you like to work more hours?\". It needs a matched binding."
+                    },
+                    "yes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "description": "The codes of the answer \"wants more work\", as the conditions test the question."
+                    },
+                    "no": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "description": "The codes of the answer \"does not want more work\", as the conditions test the question."
+                    }
+                  },
+                  "required": [
+                    "question_id",
+                    "yes",
+                    "no"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "wish"
+              ],
+              "additionalProperties": false,
+              "description": "The bound question of the owner's rule: an employed person who wants more work is underemployed, and the wish alone decides. Code computes the rule again from its answers and flags on the card the people with lstatus 1 whose underemployment differs. It never changes a value."
             }
           },
           "required": [

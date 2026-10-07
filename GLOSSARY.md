@@ -1248,7 +1248,9 @@ names the question of the reason for no availability and the question of
 the reason for no job search. A role of nlfreason is null when the survey
 asks no such question. The fill writes the roles, and code reads them for
 the **rule check**. They change no value. Added on 2026-10-04 (the rule
-check).
+check). Since 2026-10-07, the routes of `underemployment` name one role too:
+the question of the wish for more work (`wish`), with the codes of yes and
+of no.
 
 **Rule check.** The check `labor_rule` of the routes of `potential_lf` and
 `nlfreason`. It is a flag with counts on the route card, never a fail. For
@@ -1265,7 +1267,11 @@ reason, the note of the strategy `recode_or_standardize` in the nlfreason
 contract allows a recode of the reason for no job search only when the
 survey asks no question that the rule tests. In every other case, the fill
 gives that reason through routes (round 2 of the check of the D2a move,
-2026-10-04).
+2026-10-04). Since 2026-10-07, the rule check covers `underemployment` too: code
+computes the owner's rule again for each person with lstatus 1 (1 when
+the person wants more work, 0 when not, blank when the answer is
+blank; availability is no part of it), and counts the people whose
+code differs.
 
 **Readable Stata form.** The form of the saved Stata block when every
 labor-status route can be decided. It has one `replace` command for each route

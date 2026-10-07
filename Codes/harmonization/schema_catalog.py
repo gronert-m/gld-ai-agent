@@ -1080,9 +1080,17 @@ def recode_unmapped_rule(variable):
 # rather than deny the coding proposal". The field is optional, so a route
 # result without it stays valid, and its card says that code cannot check
 # the rule.
+#
+# CHANGED (2026-10-07, the later list, item i): underemployment too, with
+# the one role wish (the question of the wish for more work). The later
+# list: "no code flag for the underemployment rule". Owner, 2026-10-04:
+# "Underemployment should basically be a question among the employed, who
+# still want to work more work". The wish alone decides; availability is not
+# a part of the rule.
 RULE_ROLES = {
     'potential_lf': ('search', 'availability'),
     'nlfreason': ('availability_reason', 'search_reason', 'availability', 'search'),
+    'underemployment': ('wish',),
 }
 _ROLE_CODE = {'type': ['string', 'number', 'boolean']}
 
@@ -1109,11 +1117,16 @@ _SEARCH_QUESTION = ('the job search question, for example "Did you look for '
                     'work in the last four weeks?"')
 _AVAILABILITY_QUESTION = ('the availability question, for example "Could you '
                           'start work within two weeks?"')
+_WISH_QUESTION = ('the question of the wish for more work, for example "Would you '
+                  'like to work more hours?"')
 
 
 def question_roles_shape(variable):
-    """The optional field question_roles of the routes of potential_lf or
-    nlfreason, or None for another variable."""
+    """The optional field question_roles of the routes of potential_lf,
+    nlfreason or underemployment, or None for another variable.
+
+    CHANGED (2026-10-07, the later list, item i): underemployment names the
+    question of the wish for more work (RULE_ROLES)."""
     search = ('looked for work', 'did not look for work')
     available = ('could start work', 'could not start work')
     if variable == 'potential_lf':
@@ -1142,6 +1155,15 @@ def question_roles_shape(variable):
             'availability and the search questions also when no route reads '
             'them. Code counts the people whose nlfreason comes from the wrong '
             'question and flags them on the card. It never changes a value.'))
+    if variable == 'underemployment':
+        return obj({
+            'wish': answer_role_shape(_WISH_QUESTION, 'wants more work',
+                                      'does not want more work'),
+        }, description=(
+            'The bound question of the owner\'s rule: an employed person who wants '
+            'more work is underemployed, and the wish alone decides. Code computes '
+            'the rule again from its answers and flags on the card the people with '
+            'lstatus 1 whose underemployment differs. It never changes a value.'))
     return None
 
 

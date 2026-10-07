@@ -81,7 +81,10 @@ class TheSchemaTests(unittest.TestCase):
                 self.assertEqual(sorted(names), sorted(roles["required"]))
                 self.assertNotIn("question_roles", shape["required"])
         # The other direction: another route variable has no roles.
-        for variable in ("underemployment", "educat7"):
+        # CHANGED (2026-10-07, the later list, item i): underemployment has
+        # the role wish now (RULE_ROLES, checked by the loop above), so the
+        # other direction reads school in its place.
+        for variable in ("school", "educat7"):
             with self.subTest(variable=variable):
                 self.assertNotIn("question_roles",
                                  self.routes_shape(variable)["properties"])
@@ -95,7 +98,9 @@ class TheSchemaTests(unittest.TestCase):
                 shapes = catalog.strategy_shapes(variable)
                 self.assertNotIn("question_roles",
                                  shapes["multi_question_construction"]["required"])
-        self.assertIsNone(catalog.question_roles_shape("underemployment"))
+        # CHANGED (2026-10-07, the later list, item i): underemployment has a
+        # shape now, so the other direction reads educat7 in its place.
+        self.assertIsNone(catalog.question_roles_shape("educat7"))
 
     def test_a_proposal_with_or_without_roles_is_valid(self):
         for proposal in (lf.potential_lf_routes(), lf.potential_lf_routes(roles=False),

@@ -312,6 +312,11 @@ LABOR_RULE_MESSAGES = {
     'potential_lf': ('Code computed the owner\'s rule again from the search and '
                      'availability answers. The card counts the people with '
                      'lstatus 3 whose potential_lf differs.'),
+    # CHANGED (2026-10-07, the later list, item i): the rule of
+    # underemployment, recounted from the wish for more work.
+    'underemployment': ('Code computed the owner\'s rule again from the answer '
+                        'to the wish for more work. The card counts the people '
+                        'with lstatus 1 whose underemployment differs.'),
     'nlfreason': ('Code checked the order of the owner\'s rule. The card counts '
                   'the people whose nlfreason comes from the wrong question.'),
 }
@@ -337,7 +342,9 @@ def _role_question(role):
 
 
 # The yes-or-no roles; every other role is the question id of a reason.
-ANSWER_ROLES = ('search', 'availability')
+# CHANGED (2026-10-07, the later list, item i): wish, the role of
+# underemployment.
+ANSWER_ROLES = ('search', 'availability', 'wish')
 
 
 def _role_form(name, role):
@@ -361,7 +368,9 @@ def _role_problem(run, roles):
     if not isinstance(roles, Mapping) or any(
             name not in roles or not _role_form(name, roles[name]) for name in names):
         return 'missing', []
-    if run.variable == 'potential_lf' and any(
+    # CHANGED (2026-10-07, the later list, item i): underemployment needs its
+    # role too, as potential_lf does.
+    if run.variable in ('potential_lf', 'underemployment') and any(
             _role_question(roles[name]) is None for name in names):
         return 'missing', []
     named = []
@@ -413,20 +422,35 @@ def _potential_lf_rule(run, lstatus, roles):
     The rule: 1 when the person looked for work but could not start, or
     could start but did not look; 0 when both answers are known and neither
     case is true; blank when an answer is blank. The template lines of the
-    variable then clear the same people as in the executor."""
+    variable then clear the same people as in the executor.
+
+    CHANGED (2026-10-07, the later list, item i): the rule of
+    underemployment too, for the people with lstatus 1: 1 when the person
+    wants more work, 0 when the person does not, blank when the answer is
+    blank. The wish alone decides. Owner, 2026-10-04: "Underemployment
+    should basically be a question among the employed, who still want to
+    work more work"."""
     try:
         from . import template_adapter
     except ImportError:
         import template_adapter
-    search, availability = roles['search'], roles['availability']
-    asked = [equal(status, 3) for status in lstatus]
     expected = [None] * run.n
-    for row in range(run.n):
-        if not asked[row]:
-            continue
-        looked, available = _answer(run, search, row), _answer(run, availability, row)
-        if looked is not None and available is not None:
-            expected[row] = 1 if (looked == 'yes') != (available == 'yes') else 0
+    if run.variable == 'underemployment':
+        asked = [equal(status, 1) for status in lstatus]
+        for row in range(run.n):
+            wish = _answer(run, roles['wish'], row) if asked[row] else None
+            if wish is not None:
+                expected[row] = 1 if wish == 'yes' else 0
+    else:
+        search, availability = roles['search'], roles['availability']
+        asked = [equal(status, 3) for status in lstatus]
+        for row in range(run.n):
+            if not asked[row]:
+                continue
+            looked = _answer(run, search, row)
+            available = _answer(run, availability, row)
+            if looked is not None and available is not None:
+                expected[row] = 1 if (looked == 'yes') != (available == 'yes') else 0
     try:
         expected, _cleared, _pending = checker_layer.apply_fixed_rules(
             run.variable, expected, template_adapter.fixed_rules(run.variable),
@@ -532,14 +556,16 @@ def _labor_rule(run, lstatus):
         run.add(LABOR_RULE, 'review', LABOR_RULE_UNCHECKED[problem], affected_rows=0,
                 roles=problem, unbound=questions)
         return
-    if run.variable == 'potential_lf':
+    # CHANGED (2026-10-07, the later list, item i): underemployment as
+    # potential_lf, with its own rule and message.
+    if run.variable in ('potential_lf', 'underemployment'):
         found = _potential_lf_rule(run, lstatus, roles)
         if found is None:
             return
         people, differences = found
         bad = sum(item['rows'] for item in differences)
         run.add(LABOR_RULE, 'review' if bad else 'pass',
-                LABOR_RULE_MESSAGES['potential_lf'], affected_rows=bad,
+                LABOR_RULE_MESSAGES[run.variable], affected_rows=bad,
                 roles='named', people=people, differences=differences)
         return
     kinds, unchecked = _nlfreason_order(run, lstatus, roles)
@@ -672,8 +698,13 @@ def _binary(run):
     _employed(run)
     # CHANGED (2026-10-04, build D2a): an underemployment code needs the
     # answer of the employed person (the owner's rule).
+    # CHANGED (2026-10-07, the later list, item i): and the owner's rule,
+    # recounted by code (labor_rule), with the approved lstatus. With no
+    # lstatus, employed_universe is blocked already, so no second line.
     if run.variable == 'underemployment':
         _blank_parts(run)
+        if 'lstatus' in run.after:
+            _labor_rule(run, run.after['lstatus'])
     if run.variable == 'contract':
         run.add('contract_scope', 'review', 'Check the documented employee/contract question universe; employment alone does not establish eligibility.')
 

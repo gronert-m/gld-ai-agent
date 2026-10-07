@@ -6249,11 +6249,14 @@ def rule_check_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
              "has no matched binding")
         return lines
     count = _count(metrics.get("affected_rows"))
-    if variable == "potential_lf":
+    # CHANGED (2026-10-07, the later list, item i): underemployment as
+    # potential_lf, with lstatus 1.
+    if variable in ("potential_lf", "underemployment"):
         if count:
             people = _count(metrics.get("people"))
+            status = 1 if variable == "underemployment" else 3
             flag(f"rule check: {count:,} of {_people(people, proposal)} with "
-                 f"lstatus 3 {'has' if count == 1 else 'have'} a code that "
+                 f"lstatus {status} {'has' if count == 1 else 'have'} a code that "
                  "differs from the rule")
             for item in metrics.get("differences") or []:
                 rows = _count(item.get("rows")) if isinstance(item, Mapping) else 0

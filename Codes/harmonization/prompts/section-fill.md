@@ -236,14 +236,16 @@ uses routes. These rules hold for every lstatus proposal:
   Guard it with an answered test when the questionnaire supports it.
 
 <!-- end section -->
-The routes of potential_lf and nlfreason name the bound questions of the
-owner's rule in `construction.question_roles`, as the output schema shows.
+The routes of potential_lf, nlfreason and underemployment name the bound
+questions of the owner's rule in `construction.question_roles`, as the output schema shows.
 potential_lf names the search question and the availability question, each
 with the codes of yes and of no. nlfreason names the two reason questions
 and the search and availability questions, or null for a question that the
 survey does not ask. Bind the search and availability questions also when
-no route reads them. Code computes the rule again from these answers and
-flags on the card each person whose value differs. It never changes a value.
+no route reads them. underemployment names the question of the wish for more
+work, with the codes of yes and of no. Code computes the rule again from
+these answers and flags on the card each person whose value differs. It
+never changes a value.
 
 Each route has a chain source. `chain_source` "questionnaire" (the default)
 is the printed chain. Use "data" when no document prints a filter of the
