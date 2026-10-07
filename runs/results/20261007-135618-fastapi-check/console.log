@@ -4,3 +4,4 @@
 [PASS] package index: pip can download fastapi
 [PASS] outbound HTTPS: https://pypi.org/simple/fastapi/ answered 200; certificate issued by GlobalSign nv-sa
 [PASS] outbound HTTPS: https://management.azure.com/ answered 400; certificate issued by Microsoft Corporation
+[PASS] install: fastapi, uvicorn, websockets installed into a temporary environment

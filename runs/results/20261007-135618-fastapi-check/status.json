@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-10-07T13:57:08.502678+00:00",
-  "updated_at": "2026-10-07T13:58:09.392581+00:00",
+  "updated_at": "2026-10-07T13:59:09.809593+00:00",
   "state": "running",
   "watcher_pid": 34084,
   "push_logs": true,
@@ -15,10 +15,10 @@
     "--install"
   ],
   "pid": 3276,
-  "elapsed_seconds": 60.861,
-  "console_bytes": 449,
-  "last_output_at": "2026-10-07T13:57:22+00:00",
+  "elapsed_seconds": 121.277,
+  "console_bytes": 534,
+  "last_output_at": "2026-10-07T13:59:08+00:00",
   "output_scan_truncated": false,
-  "last_output": "[PASS] outbound HTTPS: https://management.azure.com/ answered 400; certificate issued by Microsoft Corporation",
+  "last_output": "[PASS] install: fastapi, uvicorn, websockets installed into a temporary environment",
   "last_output_truncated": false
 }
