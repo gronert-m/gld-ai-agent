@@ -1250,7 +1250,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_minlaborage.json",
-    "source_sha256": "9c54cc000629dca42e94d1d94eabc56082a342e1c4a6c038064c7a61d0b1bb55",
+    "source_sha256": "2e99f1f6f9eb1a21b2622139ccea05294c90f2d6e8be1021fe870eebb66bb721",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the minimum-age contracts state the data-minimum rule (hash: pending)
+
+What changed: the contracts of `ed_mod_age` and `minlaborage` no longer
+hold sentences that forbid the data minimum.
+- The VAR pages said "Do not infer the rule from the youngest observed
+  person with education data" (ed_mod_age) and "Do not use that observed
+  minimum to construct minlaborage". They now say what the run does: when
+  no document states the minimum age, the proposal stays unresolved and
+  names the column, code sets the youngest approved age with an answer,
+  the card says "from the data", and you approve it. A documented age
+  wins, and the data minimum is then a cross-check.
+- Two minlaborage statements of the contract said "do not infer it from the
+  youngest observed respondent" and "only to check the rule". They now
+  say, as for ed_mod_age, that the agent never writes that value itself.
+- schema-sources.json pins both pages to the commit of the pages.
+
+Why: the owner chose "Use the data minimum" on 2026-10-05. The contracts
+still held the older words, so an agent read two rules that disagree.
+
+What you will see: the contracts of EDU and LS change, so the next run on a
+survey with saved EDU or LS work asks the paid rebuild question for them
+once. The cards do not change.
+
+---
+
 ## 2026-10-07: a folder of many surveys with the name Data, Work or Archive asks too (hash: pending)
 
 What changed: two fixes to the question back of a **folder of many

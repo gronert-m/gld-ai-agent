@@ -1541,7 +1541,7 @@
     "requirements": [
       {
         "id": "documented_threshold",
-        "statement": "Obtain the threshold from explicit labour-module eligibility, routing or the first labour-screen universe; do not infer it from the youngest observed respondent.",
+        "statement": "Obtain the threshold from explicit labour-module eligibility, routing or the first labour-screen universe. Do not write the youngest observed respondent as the value yourself; the data_minimum rule says when code does.",
         "source_heading": "Construction notes"
       },
       {
@@ -1551,7 +1551,7 @@
       },
       {
         "id": "routing_diagnostics",
-        "statement": "Use minimum observed respondent age only to check the rule; report answers below the threshold and eligible people missing the first screen.",
+        "statement": "When a document states the threshold, use the data minimum only to check it; report answers below the threshold and eligible people missing the first screen.",
         "source_heading": "Consistency checks"
       },
       {

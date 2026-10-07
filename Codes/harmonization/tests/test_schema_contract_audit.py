@@ -136,10 +136,15 @@ class ContractOutputAuditTests(unittest.TestCase):
         # set still holds fourteen names. The stamp pins the two pages to
         # 4344be4 and VAR-ed_mod_age.md to acc6d2e, on harmonization-2,
         # because the rebase gave the page commits new hashes.
+        # CHANGED (2026-10-07, the later list, item a): the set holds fifteen
+        # names. VAR-minlaborage.md now states the data-minimum rule and is
+        # pinned with VAR-ed_mod_age.md to the commit of the two pages, so
+        # each page and its contract say the same. Owner, 2026-10-05: "Use
+        # the data minimum". The loop below checks the new pin too.
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
                      'weight', 'weight_q', 'unitwage', 'age', 'relationharm',
-                     'underemployment', 'nlfreason'}
+                     'underemployment', 'nlfreason', 'minlaborage'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its

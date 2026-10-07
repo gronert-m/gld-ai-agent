@@ -100,10 +100,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "acc6d2e9f99f4f7f0304d65c154e93f5284a477b",
+      "commit": "ee3e5175bec1f289c526892c0d15b4b6563368b7",
       "path": "Environment Prepping/GLD Schema/EDU/VAR-ed_mod_age.md",
-      "sha256": "b38f7231cc238c55193d0817bc452cff93f5f811a7c02ac61ab534fca6833275",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/acc6d2e9f99f4f7f0304d65c154e93f5284a477b/Environment%20Prepping/GLD%20Schema/EDU/VAR-ed_mod_age.md"
+      "sha256": "072a1fcfe98d144d500ec11e7367bde9db0b6b2571918ddad1ef0166bcebedcf",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/ee3e5175bec1f289c526892c0d15b4b6563368b7/Environment%20Prepping/GLD%20Schema/EDU/VAR-ed_mod_age.md"
     },
     "canonical_label": "Education module minimum age",
     "module": "MOD-EDU",
@@ -152,10 +152,10 @@
     ],
     "guidance": {
       "Definition": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. Do not use the educational attainment question. Use 0 when the question applies to people of all ages.",
-      "Construction notes": "Read the printed filter (\"asked if\") of the school attendance question. Store its minimum age as one survey-level value. Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason \"the questionnaire states no minimum age\". Do not infer the rule from the youngest observed person with education data. The card shows the youngest age with an answer to the attendance question as a cross-check.\n\n\n\nReplace the missing initialization with the documented nonnegative integer in\nthe survey-specific program.",
+      "Construction notes": "Read the printed filter (\"asked if\") of the school attendance question. Store its minimum age as one survey-level value. Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason \"the questionnaire states no minimum age\", and it names the column of the attendance question. Code then sets ed_mod_age on every row to the youngest approved age with an answer in that column (the data minimum). The card says \"from the data\", and the person approves it. The proposal never holds that value. When a document states the minimum age, that age wins, and the card shows the data minimum as a cross-check.\n\n\n\nReplace the missing initialization with the documented nonnegative integer in\nthe survey-specific program. When no document states the minimum age, use the\ndata minimum.",
       "Consistency checks": "- The value must be a nonnegative integer and must be constant within the survey.\n- Education variables must be missing when `age < ed_mod_age` and age is known.\n- The youngest age with education responses should agree with the questionnaire routing, subject to item nonresponse.",
-      "Escalation triggers": "- The questionnaire prints no age filter for the attendance question.\n- Observed education responses appear below the documented threshold.",
-      "Common mistakes": "- Using the minimum observed age as the rule without checking questionnaire routing.\n- Using the school-entry age or labor-module age as the education-module age.\n- Applying the threshold to some education variables but not others.\n- Using the educational attainment question."
+      "Escalation triggers": "- No column of the school attendance question has an answer, so code cannot take the data minimum.\n- Observed education responses appear below the documented threshold.",
+      "Common mistakes": "- Writing the youngest observed age into the proposal. Code sets the data minimum, and only when no document states the minimum age.\n- Using the school-entry age or labor-module age as the education-module age.\n- Applying the threshold to some education variables but not others.\n- Using the educational attainment question."
     },
     "cautions": [
       "Observed lower ages are diagnostic evidence, not automatic proof of the module threshold."
