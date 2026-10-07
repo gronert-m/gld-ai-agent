@@ -317,7 +317,11 @@ class RunScript:
         variable."""
         if self.talk_with is not None:
             return self.talk_with(opening, first)
-        variable = first["tasks"]["variables"][0]["variable"]
+        # CHANGED (2026-10-07, small [s] context): the variable comes from
+        # the card facts, which both modes of the conversation hold. It came
+        # from the tasks, which question mode does not hold. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
+        variable = first["card"]["variable"]
         return [("submit_variable_proposal",
                  {"variable": variable,
                   "proposal": self.proposals[variable](first)})]

@@ -1570,7 +1570,10 @@ and prep chats, and the bar "│ " before each line on the plain screen. A
 message offers the search and read tools only when it is a **look-up
 request**. An Escape while the agent works is a **cut message**. The card
 of a revised proposal shows "set by you in the conversation: " and the
-message in NOTES.
+message in NOTES. Since 2026-10-07 a question opens **question mode**, a
+small first message with no fill evidence, and a change opens **change
+mode**, the full context; the agent in question mode can make a **change
+request**.
 
 **Look-up request.** A message of a **card conversation** that asks the
 agent to look in the documents. It holds a word that starts with look,
@@ -1621,6 +1624,43 @@ card: no card shows, and the counts give it as unresolved. Ctrl-C
 conversation** is still a **cut message**. The find has no slot for each
 variable, so Escape does nothing there. Since 2026-10-06 (owner: "Yes,
 create a key to stop one variable").
+
+**Question mode.** The small form of a **card conversation**, for a
+message that asks about the data, the documents or a comparison
+(2026-10-07; owner, 2026-10-06: "yes, we need to fix that [s] code"). The
+first message holds the card facts, the column names of the assembled
+dataset (one list), the document list and the person's message. The prompt
+is the short `prompts/card-question.md`. The tools are the data tools, the
+look-up tools that the message asks for, `write_readme` and
+`request_change`. It holds no output schema, no contract and no fill
+evidence, so it cannot change the proposal. Code picks the mode from the
+words of the message: a comparison request (a word of compare or
+benchmark) and a message with no change word are questions, and in doubt
+the mode is question mode.
+
+**Change mode.** The full form of a **card conversation**, for a message
+that asks to change the proposal, for example "set code 9 to missing" or
+"use s1q4" (2026-10-07). The first message holds the full context of the
+fill, as before: the payload, the output schemas, the contracts, the
+evidence, the card facts and the message, and the earlier messages of a
+**question mode** session when one came first. A change session stays in
+change mode until the talk ends.
+
+**Change request.** The call `request_change` of the agent in **question
+mode**: the message asks to change the proposal, and the session cannot
+(2026-10-07). The screen then says "The agent says that this message asks
+to change the proposal.", names the tokens of one request of a **change
+mode** session, and asks "Type yes to send the message as a change (Enter
+skips): ". Only a typed yes sends the message again, in change mode. Enter
+sends nothing, and the question of the talk comes again.
+
+**Column names.** The one list of every column name of the assembled
+dataset in the first message of a fill and of **question mode**
+(2026-10-07). Before, every tool with a column argument listed the names as
+its allowed values, up to 9 times in one request. Now a column argument is a
+string with a short description, and the tool refuses a name that is not a
+column (owner, 2026-10-06: "no thats fine... we need descriptions"). The LS
+fill gets no second list, because its evidence holds the **column index**.
 
 **Short text table.** The NUMBERS rows of a text result with at most 12
 distinct values, each of at most 30 characters (for example `wave`): one

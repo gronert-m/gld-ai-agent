@@ -166,6 +166,13 @@ class FakeSession:
     control C to stop one message can we use escape?"."""
 
     accepted = stalled = limit_reached = chain_lost = False
+    # CHANGED (2026-10-07, small [s] context): the mode of the session and
+    # its change request, which talk() reads after each reply. The two
+    # messages of the screen are questions, so the mode is question mode,
+    # and the fake asks for no change. The screen does not change. Owner,
+    # 2026-10-06: "yes, we need to fix that [s] code".
+    mode = card_conversation.QUESTION_MODE
+    change_requested = None
 
     def __init__(self):
         self.messages: list[str] = []
@@ -785,6 +792,15 @@ class TheDirectInstructionTests(GeoTalkCase):
                          text)
 
 
+def change_mode():
+    """Every message opens change mode (Added 2026-10-07, small [s]
+    context). The cut tests with a submission keep one session for their
+    messages, as before the two modes; test_card_modes.py tests the mode
+    rule."""
+    return mock.patch.object(card_conversation, "message_mode",
+                             lambda message: card_conversation.CHANGE_MODE)
+
+
 class TheStopOneMessageTests(GeoTalkCase):
     """Item 6: a cut while the agent works stops one message.
 
@@ -822,6 +838,9 @@ class TheStopOneMessageTests(GeoTalkCase):
         # again, with the new message only.
         talk = self.talks(script)[0]
         self.assertEqual([[f"{BLOCK} on this one."], [QUESTION]], talk["chains"])
+        # Added (2026-10-07, small [s] context): the two messages are
+        # questions, so the cut happens in question mode.
+        self.assertEqual("question", talk["openings"][0]["mode"])
         self.assertEqual(TALK, talk["openings"][-1]["message_type"])
         self.assertEqual(QUESTION, talk["openings"][-1]["person_message"])
         # The cut request has a value-free log row, and the next message
@@ -857,9 +876,16 @@ class TheStopOneMessageTests(GeoTalkCase):
         script = self.new_script()
         script.talk_with = submit_on_set
         script.cut_calls = invalid_submission
-        code, lines, text = self.run_geo(
-            script, "yes", "s", QUESTION, f"{BLOCK} and submit.",
-            release(script), SET, "a", "a", keys=script.keys)
+        # CHANGED (2026-10-07, small [s] context): every message opens
+        # change mode (change_mode), so the messages share one session, as
+        # before. Without it, the first message opens question mode and the
+        # change opens a second session. This is an input change only; no
+        # assertion changed. Owner, 2026-10-06: "yes, we need to fix that
+        # [s] code".
+        with change_mode():
+            code, lines, text = self.run_geo(
+                script, "yes", "s", QUESTION, f"{BLOCK} and submit.",
+                release(script), SET, "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
         talk = self.talks(script)[0]
         # The cut message used the one submission (a repair was required).
@@ -878,8 +904,14 @@ class TheStopOneMessageTests(GeoTalkCase):
         script = self.new_script()
         script.talk_with = submit_on_set
         script.cut_calls = invalid_submission
+        # CHANGED (2026-10-07, small [s] context): every message opens
+        # change mode (change_mode), so the messages share one session, as
+        # before. Without it, the first message opens question mode and the
+        # change opens a second session. This is an input change only; no
+        # assertion changed. Owner, 2026-10-06: "yes, we need to fix that
+        # [s] code".
         with mock.patch.object(card_conversation.CardConversation, "_restore",
-                               lambda self, saved: None):
+                               lambda self, saved: None), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", QUESTION, f"{BLOCK} and submit.",
                 release(script), SET, "", "a", "a", keys=script.keys)
@@ -896,9 +928,16 @@ class TheStopOneMessageTests(GeoTalkCase):
         script = self.new_script()
         script.talk_with = submit_on_set
         script.late = late_changes
-        code, lines, text = self.run_geo(
-            script, "yes", "s", f"{BLOCK} and stop.", release(script), SET,
-            "a", "a", keys=script.keys)
+        # CHANGED (2026-10-07, small [s] context): every message opens
+        # change mode (change_mode), so the messages share one session, as
+        # before. Without it, the first message opens question mode and the
+        # change opens a second session. This is an input change only; no
+        # assertion changed. Owner, 2026-10-06: "yes, we need to fix that
+        # [s] code".
+        with change_mode():
+            code, lines, text = self.run_geo(
+                script, "yes", "s", f"{BLOCK} and stop.", release(script), SET,
+                "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
         talk = self.talks(script)[0]
         self.assertEqual("stopped", talk["late"]["status"])
@@ -926,8 +965,14 @@ class TheStopOneMessageTests(GeoTalkCase):
             real(conversation, *args)
             conversation._fenced = False
 
+        # CHANGED (2026-10-07, small [s] context): every message opens
+        # change mode (change_mode), so the messages share one session, as
+        # before. Without it, the first message opens question mode and the
+        # change opens a second session. This is an input change only; no
+        # assertion changed. Owner, 2026-10-06: "yes, we need to fix that
+        # [s] code".
         with mock.patch.object(card_conversation.CardConversation, "_cut",
-                               cut_with_no_fence):
+                               cut_with_no_fence), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", f"{BLOCK} and stop.", release(script),
                 SET, "a", "a", keys=script.keys)
@@ -939,8 +984,14 @@ class TheStopOneMessageTests(GeoTalkCase):
         script = self.new_script()
         script.talk_with = submit_on_set
         script.late = late_changes
+        # CHANGED (2026-10-07, small [s] context): every message opens
+        # change mode (change_mode), so the messages share one session, as
+        # before. Without it, the first message opens question mode and the
+        # change opens a second session. This is an input change only; no
+        # assertion changed. Owner, 2026-10-06: "yes, we need to fix that
+        # [s] code".
         with mock.patch.object(card_conversation, "_chain_rewind",
-                               lambda runner, mark: True):
+                               lambda runner, mark: True), change_mode():
             self.run_geo(script, "yes", "s", f"{BLOCK} and stop.",
                          release(script), SET, "a", "a", keys=script.keys)
         self.assertEqual([f"{BLOCK} and stop.", "late", SET],
@@ -1066,7 +1117,12 @@ class TheStopOneMessageTests(GeoTalkCase):
         and the log rows, the counted requests and the tool end at the
         return of the run."""
         script.talk_with = lambda opening, first: invalid_submission(opening)
-        with self.slow_tool(script, during, seconds):
+        # CHANGED (2026-10-07, small [s] context): QUESTION opens change
+        # mode here (change_mode), so its submission reaches the slow tool,
+        # as before. Question mode refuses a submission before any tool
+        # runs. This is an input change only; no assertion changed. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
+        with self.slow_tool(script, during, seconds), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", QUESTION, "a", "a", keys=script.keys)
             at_return = ([row["status"] for row in self.log_rows()],

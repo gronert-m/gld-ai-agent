@@ -103,6 +103,9 @@ QUESTION = "Why does route 1 give employed?"
 ANSWER = "Route 1 uses the invented question Q1 and the column q_work."
 CHANGE = "Use Q1 for the employed route and keep the rest."
 CUT = "WAIT and explain route 1 in detail."
+# CHANGED (2026-10-07, small [s] context): a change request of the
+# minlaborage card, with a change word, so it opens change mode.
+MINIMUM = "Set the minimum age to 15."
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +213,16 @@ class TheLstatusConversationTests(LsCase):
         self.assertEqual(1, len(with_proposal))
         self.assertFalse((with_proposal[0] / review.RETRY_RECORD).exists())
         self.assertTrue((with_proposal[0] / review.APPROVAL_RECORD).is_file())
+        # Added (2026-10-07, small [s] context): the question opens question
+        # mode on the lstatus card: the card facts with the proposal and no
+        # evidence, the short prompt, and no labor-status rule. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
+        talk = script.sessions[-1]["opening"]
+        self.assertEqual("question", talk["mode"])
+        self.assertEqual("lstatus", talk["card"]["variable"])
+        self.assertIn("routes", json.dumps(talk["card"]["proposal"]))
+        for absent in ("evidence", "tasks", "shared_payload"):
+            self.assertNotIn(absent, talk)
         self.assertIn("lstatus approved", text)
 
     def test_a_change_gives_a_revised_card_with_no_automatic_revision(self):
@@ -288,8 +301,13 @@ class TheLstatusConversationTests(LsCase):
             return rf.ScriptedRunner(script, dispatch, observer)
 
         script.factory = factory
-        code, lines, _prompts = self.run_ls(script, "s", QUESTION, "", "a",
-                                            "s", QUESTION, "", "a", "a")
+        # CHANGED (2026-10-07, small [s] context): the message is a change
+        # request (MINIMUM for minlaborage and CHANGE for lstatus). It was QUESTION for both cards. A question opens question mode,
+        # whose first message holds no evidence; the checks of this test are
+        # of the full context, which change mode keeps. Owner, 2026-10-06:
+        # "yes, we need to fix that [s] code".
+        code, lines, _prompts = self.run_ls(script, "s", MINIMUM, "", "a",
+                                            "s", CHANGE, "", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         talks = [(item, systems[index]) for index, item in enumerate(script.sessions)
                  if item.get("kind") == "card_conversation_task"]
@@ -433,7 +451,12 @@ class TheLstatusConversationTests(LsCase):
         script = rf.RunScript()
         script.proposals["lstatus"] = lambda opening: {"variable": "lstatus"}
         script.talk_with = lambda opening, first: []
-        code, lines, prompts = self.run_ls(script, "a", "s", QUESTION, "", "k", "k")
+        # CHANGED (2026-10-07, small [s] context): the message is a change
+        # request (CHANGE). It was QUESTION. A question opens question mode,
+        # whose first message holds no evidence; the checks of this test are
+        # of the full context, which change mode keeps. Owner, 2026-10-06:
+        # "yes, we need to fix that [s] code".
+        code, lines, prompts = self.run_ls(script, "a", "s", CHANGE, "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn(card_conversation.TALK_QUESTION, prompts)
@@ -455,7 +478,12 @@ class TheLstatusConversationTests(LsCase):
         rf.pending_lstatus(self, approve=True)
         script = rf.RunScript()
         script.talk_with = lambda opening, first: []
-        code, lines, prompts = self.run_ls(script, "a", "s", QUESTION, "", "a", "a")
+        # CHANGED (2026-10-07, small [s] context): the message is a change
+        # request (CHANGE). It was QUESTION. A question opens question mode,
+        # whose first message holds no evidence; the checks of this test are
+        # of the full context, which change mode keeps. Owner, 2026-10-06:
+        # "yes, we need to fix that [s] code".
+        code, lines, prompts = self.run_ls(script, "a", "s", CHANGE, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(["section_fill_task", "card_conversation_task"],
@@ -554,7 +582,12 @@ class TheReadRuleTests(LsCase):
             self.survey, section="LS").revision).unlink()
         again = rf.RunScript()
         again.talk_with = lambda opening, first: []
-        code, lines, _prompts = self.run_ls(again, "s", QUESTION, "", "a", "a")
+        # CHANGED (2026-10-07, small [s] context): the message is a change
+        # request (CHANGE). It was QUESTION. A question opens question mode,
+        # whose first message holds no evidence; the checks of this test are
+        # of the full context, which change mode keeps. Owner, 2026-10-06:
+        # "yes, we need to fix that [s] code".
+        code, lines, _prompts = self.run_ls(again, "s", CHANGE, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(["card_conversation_task"], again.kinds())
@@ -582,8 +615,12 @@ class TheReadRuleTests(LsCase):
         self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
         self.assertFalse(self.extract_file().exists())
         again = rf.RunScript()
-        code, lines, _prompts = self.run_ls(again, "s", "the minimum age is 15",
-                                            "a", "k", "k")
+        # CHANGED (2026-10-07, small [s] context): the message is a change
+        # request (MINIMUM). It was "the minimum age is 15", a statement with no change word. A question opens question mode,
+        # whose first message holds no evidence; the checks of this test are
+        # of the full context, which change mode keeps. Owner, 2026-10-06:
+        # "yes, we need to fix that [s] code".
+        code, lines, _prompts = self.run_ls(again, "s", MINIMUM, "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("questionnaire_read_task", again.kinds())

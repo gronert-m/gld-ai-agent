@@ -35,7 +35,8 @@ file only for something that the evidence does not hold. `columns_shown` says
 how many of the assembled columns the evidence shows. The shortlist can miss
 a column. `read_column_profiles` and `cross_tabulate_columns` accept every
 column name of the assembled dataset, so read another column when you need
-it. No questionnaire PDF is attached. An id that starts with `technical-` is
+it. `column_names` in the first message lists every column name (the LS
+evidence lists them in `column_index`). No questionnaire PDF is attached. An id that starts with `technical-` is
 a file of Doc/Technical.
 <!-- section: LS -->
 

@@ -182,6 +182,17 @@ PERSON_STOP_REFUSAL = ("The person stopped this variable. Send no submission "
 PERSON_STOP_REASON = "The person stopped this variable during the fill."
 # The receipt value of "stopped_by" for that variable.
 STOPPED_BY_PERSON = "person"
+# CHANGED (2026-10-07, small [s] context): a column argument of a tool is a
+# string with this short description. Before, the argument listed every
+# column name of the assembled dataset as its allowed values, so up to 9
+# tool definitions of one request each held the whole list. Owner,
+# 2026-10-06: "no thats fine... we need descriptions". The local check of
+# each tool still refuses a name that is not a column, with its own reason.
+COLUMN_DESCRIPTION = ("A column name of the assembled dataset, as the first "
+                      "message lists it.")
+TEMPORARY_DESCRIPTION = ("A column name of the assembled dataset, as the "
+                         "first message lists it, or a temporary variable "
+                         "of make_variable (tmp_<name>).")
 
 
 def unknown_tool_reply(tools: Sequence[Mapping[str, Any]]) -> str:
@@ -1539,7 +1550,14 @@ class ColumnProfileStore:
             raise SectionSessionError("Request 1-50 distinct assembled column names")
         unknown = [name for name in names if name not in self._columns]
         if unknown:
-            raise SectionSessionError("A profile request named an unknown assembled column")
+            # CHANGED (2026-10-07, small [s] context): the refusal names the
+            # unknown columns (at most 5), because no tool definition lists
+            # the column names now. It was "A profile request named an
+            # unknown assembled column".
+            shown = ", ".join(str(name)[:60] for name in unknown[:5])
+            raise SectionSessionError(
+                "A profile request named an unknown assembled column: "
+                f"{shown}. Use a name of the column list of the first message.")
         return {
             "columns": [self._columns[name] for name in names],
             "categories": {name: self._categories[name] for name in names
@@ -1788,7 +1806,13 @@ class CrossTabulator:
 def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
     """CHANGED (2026-10-04, temporary variables and the named groups): a
     column can be a temporary variable (tmp_<name>), and "groupings" gives
-    the bands or groups of a column in the same call."""
+    the bands or groups of a column in the same call.
+
+    CHANGED (2026-10-07, small [s] context): a column is a string with its
+    description (TEMPORARY_DESCRIPTION). It was one of ``names`` (an enum)
+    or a name of TEMPORARY_PATTERN. CrossTabulator.table refuses a name
+    that is no column and no temporary variable."""
+    del names  # a column names any column; the cross-tab checks each name
     return {
         "name": CROSSTAB_TOOL,
         "description": (
@@ -1810,9 +1834,8 @@ def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
                 "columns": {
                     "type": "array", "minItems": 2, "maxItems": 4,
                     "uniqueItems": True,
-                    "items": {"type": "string", "anyOf": [
-                        {"enum": list(names)},
-                        {"pattern": TEMPORARY_PATTERN}]},
+                    "items": {"type": "string", "minLength": 1,
+                              "description": TEMPORARY_DESCRIPTION},
                 },
                 "groupings": {"type": "object",
                               "additionalProperties": _grouping_schema()},
@@ -2056,7 +2079,13 @@ class ColumnSummary:
 def _summary_schema(names: Sequence[str]) -> dict[str, Any]:
     """CHANGED (2026-10-04, temporary variables): "by" can be a temporary
     variable of make_variable (tmp_<name>). CHANGED (2026-10-04, no
-    10-person rule): the statistics need one number, and the SD 2."""
+    10-person rule): the statistics need one number, and the SD 2.
+
+    CHANGED (2026-10-07, small [s] context): "column" and "by" are strings
+    with their descriptions. They were enums of ``names`` (and None or a
+    name of TEMPORARY_PATTERN for "by"). ColumnSummary.summarize refuses a
+    name that is no column."""
+    del names  # a column names any column; the summary checks each name
     return {
         "name": SUMMARY_TOOL,
         "description": (
@@ -2075,10 +2104,11 @@ def _summary_schema(names: Sequence[str]) -> dict[str, Any]:
         "input_schema": {
             "type": "object",
             "properties": {
-                "column": {"type": "string", "enum": list(names)},
-                "by": {"anyOf": [
-                    {"type": ["string", "null"], "enum": [*names, None]},
-                    {"type": "string", "pattern": TEMPORARY_PATTERN}]},
+                "column": {"type": "string", "minLength": 1,
+                           "description": COLUMN_DESCRIPTION},
+                "by": {"type": ["string", "null"],
+                       "description": TEMPORARY_DESCRIPTION
+                       + " null gives the line of all rows only."},
                 "bands": {"type": ["array", "null"], "minItems": 1,
                           "maxItems": MAX_SUMMARY_BANDS,
                           "items": {"type": "number"}},
@@ -2482,6 +2512,10 @@ def _grouping_schema() -> dict[str, Any]:
 
 
 def _make_schema(names: Sequence[str]) -> dict[str, Any]:
+    """CHANGED (2026-10-07, small [s] context): "from" is a string with its
+    description. It was an enum of ``names``. make_temporary refuses a name
+    that is no column (admit_source)."""
+    del names  # "from" names any column; make_temporary checks the name
     grouping = _grouping_schema()["properties"]
     return {
         "name": MAKE_TOOL,
@@ -2506,7 +2540,8 @@ def _make_schema(names: Sequence[str]) -> dict[str, Any]:
             "properties": {
                 "name": {"type": "string",
                          "pattern": r"^(tmp_)?[a-z][a-z0-9_]{0,27}$"},
-                "from": {"type": "string", "enum": list(names)},
+                "from": {"type": "string", "minLength": 1,
+                         "description": COLUMN_DESCRIPTION},
                 "bands": grouping["bands"],
                 "groups": grouping["groups"],
                 "labels": grouping["labels"],
@@ -2545,6 +2580,10 @@ _DOTTED_CODE = re.compile(r"[0-9]{1,2}\.[0-9]{1,2}")
 
 
 def _classification_schema(names: Sequence[str]) -> dict[str, Any]:
+    """CHANGED (2026-10-07, small [s] context): "column" is a string with
+    its description. It was an enum of ``names``.
+    SectionFillSession._classification refuses a name that is no column."""
+    del names  # "column" names any column; the tool checks the name
     return {
         "name": CLASSIFICATION_TOOL,
         "description": (
@@ -2560,7 +2599,8 @@ def _classification_schema(names: Sequence[str]) -> dict[str, Any]:
             "type": "object",
             "properties": {
                 "classification": {"type": "string", "enum": ["isic", "isco"]},
-                "column": {"type": "string", "enum": list(names)},
+                "column": {"type": "string", "minLength": 1,
+                           "description": COLUMN_DESCRIPTION},
                 "width": {"type": ["integer", "null"], "minimum": 2, "maximum": 6},
                 "documented_version": {"type": ["string", "null"], "maxLength": 40},
             },
@@ -2843,6 +2883,10 @@ def _receipt_status(error: BaseException) -> str:
 
 
 def _read_profile_schema(names: Sequence[str]) -> dict[str, Any]:
+    """CHANGED (2026-10-07, small [s] context): a column is a string with
+    its description. It was an enum of ``names``. ColumnProfileStore.read
+    refuses a name that is no column and names it."""
+    del names  # a column names any column; the store checks each name
     return {
         "name": "read_column_profiles",
         "description": (
@@ -2853,7 +2897,9 @@ def _read_profile_schema(names: Sequence[str]) -> dict[str, Any]:
             "properties": {"columns": {"type": "array", "minItems": 1,
                                            "maxItems": 50, "uniqueItems": True,
                                            "items": {"type": "string",
-                                                     "enum": list(names)}}},
+                                                     "minLength": 1,
+                                                     "description":
+                                                         COLUMN_DESCRIPTION}}},
             "required": ["columns"],
             "additionalProperties": False,
         },
@@ -4620,6 +4666,11 @@ class SectionFillSession(VariableAgentSession):
             proposal_transport.section_tool_schema(names),
             proposal_transport.repair_tool_schema(names),
         ]
+        # CHANGED (2026-10-07, small [s] context): a subclass keeps a part of
+        # the tools here (_session_tools), before the gated check and the
+        # prompt. The fill keeps every tool. The question mode of a card
+        # conversation drops the submit and repair tools and adds its own.
+        self.tools = self._session_tools(self.tools)
         readiness_chat.assert_no_gated_tools(self.tools)
         # CHANGED (2026-10-02, write_readme): the tools that wait for the
         # person at the keyboard come after the check, so only a session
@@ -4728,6 +4779,12 @@ class SectionFillSession(VariableAgentSession):
                     "of the assembled dataset.",
                 ],
             }),
+            # CHANGED (2026-10-07, small [s] context): every column name of
+            # the assembled dataset, once. Before, the tool definitions held
+            # the list as allowed values, up to 9 times. The LS evidence holds
+            # the column index, so the LS fill gets no second list.
+            *([("column_names", list(self.profiles.names))]
+              if "column_index" not in self.evidence else []),
             ("evidence", self.evidence),
         ]
         if self.review_feedback is not None:

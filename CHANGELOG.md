@@ -17,6 +17,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a question in [s] sends a small first message (hash: pending)
+
+What changed: the **card conversation** of `[s]` has two modes.
+- A message that asks about the data, the documents or a comparison opens
+  **question mode**. The first message holds the card facts, the **column
+  names**, the document list and your message. The agent gets a short
+  prompt and the data and look-up tools. It gets no output schema, no
+  contract and no fill evidence, so it cannot change the proposal.
+- A message that asks to change the proposal, for example "set code 9 to
+  missing" or "use s1q4 for age", opens **change mode**. The first message
+  holds the full context of the fill, as before.
+- Code picks the mode from the words of the message. A comparison request
+  (a word of compare or benchmark) is always a question. When in doubt, the
+  mode is question mode.
+- When the agent in question mode finds that your message asks for a
+  change, it makes a **change request**. The screen names the tokens of
+  one request of a change session and asks you to type yes. Only a yes
+  sends the message again, in change mode.
+- No tool definition lists the column names now. A column argument has a
+  short description, and the tool still refuses a name that is not a
+  column. The first message of a fill lists the column names once.
+
+Why: one DEM question in [s] used 25,909 input tokens on its first request
+(the request log of 2026-10-04), because it got the full context of the
+fill, and the column names went to the model up to 9 times in each request. Owner, 2026-10-06: "yes, we
+need to fix that [s] code", and on the column lists: "no thats fine... we
+need descriptions".
+
+What you will see: the first request of a question in [s] is about one
+fifth of its size before: 5,926 tokens in place of 30,315. A change is
+18,717 in place of 30,316, because the tool definitions are shorter. A fill
+of 5 variables is 36,347 in place of 47,987. The find does not change
+(11,882). These numbers come from invented data with 324 columns, counted
+with tiktoken (o200k_base) on the system text, the tool definitions and the
+first message. When the agent says that a question needs a change, you get
+one more question with a typed yes.
+
+---
+
 ## 2026-10-07: every absence of the document map is a hint (hash: pending)
 
 What changed: code no longer claims that it proves an absence.

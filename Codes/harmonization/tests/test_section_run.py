@@ -132,7 +132,11 @@ class Script:
         default the turn submits the proposal of the card's variable."""
         if self.talk_with is not None:
             return self.talk_with(opening, first)
-        variable = first["tasks"]["variables"][0]["variable"]
+        # CHANGED (2026-10-07, small [s] context): the variable comes from
+        # the card facts, which both modes of the conversation hold. It came
+        # from the tasks, which question mode does not hold. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
+        variable = first["card"]["variable"]
         return [("submit_variable_proposal",
                  {"variable": variable, "proposal": self.proposals[variable]()})]
 
@@ -591,9 +595,14 @@ class SectionRunTests(unittest.TestCase):
         # no dim line.
         script = Script()
         script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-07, small [s] context): the message is NOTE, a
+        # change request, here and in the rerun below. It was ASKED, a
+        # question, which now opens question mode with no find evidence.
+        # The find goes into the evidence of change mode, which this test
+        # checks. Owner, 2026-10-06: "yes, we need to fix that [s] code".
         # The end of input at the card after the talk pauses the run (2), so
         # the rerun shows the card again.
-        code, lines = self.front_door(script, "yes", "s", ASKED, "")
+        code, lines = self.front_door(script, "yes", "s", NOTE, "")
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         self.assertEqual(1, [item.get("kind") for item in script.sessions]
@@ -605,7 +614,7 @@ class SectionRunTests(unittest.TestCase):
         # The rerun shows the skipped cards again; [s] loads the saved find.
         rerun = Script()
         rerun.talk_with = lambda opening, first: []
-        ask, lines = self.answers("s", ASKED, "", "k", "k")
+        ask, lines = self.answers("s", NOTE, "", "k", "k")
         code = section_run.run(self.survey, section="GEO", say=lines.append,
                                ask=ask, runner_factory=rerun.factory)
         text = "\n".join(lines)

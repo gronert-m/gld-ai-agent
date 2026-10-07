@@ -136,18 +136,24 @@ class FillToolTests(unittest.TestCase):
         runner = runners[0]
         tools = {tool["name"]: tool for tool in runner.tools}
         names = [column["variable"] for column in geo.geo_columns()]
-        self.assertEqual(names, tools["read_column_profiles"]["input_schema"]
-                         ["properties"]["columns"]["items"]["enum"])
-        # CHANGED (2026-10-04, temporary variables): the enum of the
-        # cross-tab moved into the first branch of "anyOf"; the second branch
-        # admits a temporary variable (tmp_<name>). The assertion was
-        # ["columns"]["items"]["enum"]. The enum still holds every column
-        # name. Owner, 2026-10-04: "also, it should be able to create a
-        # temporary variable, say i asked the agent to crate an age variable
-        # by 0 - 14, 15 - 19 and 20 and above, but it cannot do that".
-        self.assertEqual(names, tools["cross_tabulate_columns"]["input_schema"]
-                         ["properties"]["columns"]["items"]["anyOf"][0]["enum"])
+        # CHANGED (2026-10-07, small [s] context): the two tools accept every
+        # column name with no list of allowed values. A column item is a
+        # string with the short description; the first message lists the
+        # names once in "column_names". The test asserted that the enum of
+        # read_column_profiles and the first "anyOf" branch of the cross-tab
+        # (CHANGED 2026-10-04, temporary variables) each held every column
+        # name. The rule of the test stays: the tools keep every column
+        # name, and a column outside the shortlist answers with its profile
+        # (below). Owner, 2026-10-06: "no thats fine... we need
+        # descriptions".
+        for name in ("read_column_profiles", "cross_tabulate_columns"):
+            items = tools[name]["input_schema"]["properties"]["columns"]["items"]
+            self.assertEqual("string", items["type"])
+            self.assertNotIn("enum", json.dumps(items))
+            self.assertIn("A column name of the assembled dataset",
+                          items["description"])
         opening = json.loads(runner.texts[0])
+        self.assertEqual(names, opening["column_names"])
         self.assertEqual("columns shown: 1 of 6",
                          opening["evidence"]["columns_shown"])
         # A column outside the shortlist answers with its profile.

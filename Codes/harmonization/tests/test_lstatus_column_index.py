@@ -70,6 +70,14 @@ import test_section_session as session_tests  # noqa: E402
 # script applied the subnatid1 change to the golden file of the hotfix
 # and checked that the result differs from the file before both changes
 # in exactly these three paths.
+# CHANGED (2026-10-07, small [s] context): the GEO fill opening holds the
+# part "column_names" (the six invented column names, once) before
+# "evidence". Before, the tool definitions listed the names as allowed
+# values, and the opening held no list. A script inserted the one part into
+# the fill opening of the old file, serialized it as the session does, and
+# got the new file exactly. The structural diff gives one added key and no
+# changed key. The find opening did not change. Owner, 2026-10-06: "no
+# thats fine... we need descriptions".
 GOLDEN = HERE / "golden" / "openings-fill-find.txt"
 PROMPTS = HERE.parent / "prompts"
 # The keys of a full column entry that the index never holds.

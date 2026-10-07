@@ -75,8 +75,12 @@ ROUTES = section_session.ROUTE_STRATEGY
 # now. The comment said that the runtime cannot run them yet and that they
 # keep the cannot_run card.
 NUMBER_ROUTES = ("firmsize_l", "firmsize_u", "wage_no_compen")
-QUESTION = "Which invented column gives the level of education?"
+# CHANGED (2026-10-07, small [s] context): QUESTION ("Which invented column
+# gives the level of education?") is gone; the tests send CHANGE.
 REPLY = "The invented column educ gives the level."
+# CHANGED (2026-10-07, small [s] context): a change request, which opens
+# change mode with the full context.
+CHANGE = "Use the invented column educ for the level of education."
 
 _HELD_CONNECT = None
 
@@ -254,8 +258,13 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
                 if item.get("kind") == kind]
 
     def test_the_fill_and_the_s_opening_of_educat7_list_the_routes(self):
+        # CHANGED (2026-10-07, small [s] context): the message is CHANGE, a
+        # change request. It was QUESTION, a question, which now opens
+        # question mode with no runtime strategy list. The list of the [s]
+        # opening that this test checks is in change mode. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
         self.edu_run({"educat7": ["educ"], "educat_orig": ["educ"]},
-                     {"educat7": ["s", "k"], "Ask": [QUESTION, ""]})
+                     {"educat7": ["s", "k"], "Ask": [CHANGE, ""]})
         (fill,) = self.openings("section_fill_task")
         self.assertEqual(["educat7", "educat_orig"],
                          [task["variable"] for task in fill["tasks"]["variables"]])
@@ -266,15 +275,20 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         # variable.
         self.assertEqual(["educat7"], runtime["route_variables"])
         (talk,) = self.openings("card_conversation_task")
-        self.assertEqual(QUESTION, talk["person_message"])
+        self.assertEqual(CHANGE, talk["person_message"])
         self.assertEqual("educat7", talk["card"]["variable"])
         self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
                          runtime_of(talk)["executable_strategies"])
         self.assertEqual(["educat7"], runtime_of(talk)["route_variables"])
 
     def test_a_fill_with_no_route_variable_does_not_list_the_routes(self):
+        # CHANGED (2026-10-07, small [s] context): the message is CHANGE, a
+        # change request. It was QUESTION, a question, which now opens
+        # question mode with no runtime strategy list. The list of the [s]
+        # opening that this test checks is in change mode. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
         self.edu_run({"educat_orig": ["educ"]}, {"educat_orig": ["s", "k"],
-                                                 "Ask": [QUESTION, ""]})
+                                                 "Ask": [CHANGE, ""]})
         (fill,) = self.openings("section_fill_task")
         self.assertEqual(["educat_orig"],
                          [task["variable"] for task in fill["tasks"]["variables"]])
@@ -303,9 +317,16 @@ class TheLstatusTalkTests(lstatus_tests.LsCase):
         # the normal LS fill with the coming routes".
         script = rf.RunScript()
         script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-07, small [s] context): the messages are change
+        # requests: lstatus_tests.MINIMUM for minlaborage and
+        # lstatus_tests.CHANGE for lstatus. They were lstatus_tests.QUESTION,
+        # a question, which now opens question mode with no runtime strategy
+        # list. The list of the [s] opening that this test checks is in
+        # change mode. Owner, 2026-10-06: "yes, we need to fix that [s]
+        # code".
         code, lines, _prompts = self.run_ls(
-            script, "s", lstatus_tests.QUESTION, "", "a",
-            "s", lstatus_tests.QUESTION, "", "a", "a")
+            script, "s", lstatus_tests.MINIMUM, "", "a",
+            "s", lstatus_tests.CHANGE, "", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         talks = [item["opening"] for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]

@@ -113,8 +113,18 @@ class SectionFillTests(SectionFillCase):
         _result, runners = self.fill([self.three_good()])
         runner = runners[0]
         opening = json.loads(runner.texts[0])
+        # CHANGED (2026-10-07, small [s] context): the opening holds the part
+        # "column_names" before "evidence": every column name once, as plain
+        # strings, with no profile. The tool definitions listed the names
+        # before, so the key list was without it. The rule of the test
+        # stays: no column inventory with profiles ("columns"), and no
+        # value (the sentinels below). Owner, 2026-10-06: "no thats fine...
+        # we need descriptions".
         self.assertEqual(["message_type", "agent", "section", "shared_payload",
-                          "tasks", "runtime", "evidence"], list(opening))
+                          "tasks", "runtime", "column_names", "evidence"],
+                         list(opening))
+        self.assertEqual([column["variable"] for column in geo.geo_columns()],
+                         opening["column_names"])
         self.assertEqual("section_fill_task", opening["message_type"])
         self.assertNotIn("columns", opening["shared_payload"])
         self.assertEqual(["Region", "Urban_Rural"],

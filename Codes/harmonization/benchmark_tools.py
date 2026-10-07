@@ -826,6 +826,10 @@ def record_schema(variable: str, reports: Mapping[str, str]) -> dict[str, Any]:
 
 
 def shares_schema(variables: Sequence[str], columns: Sequence[str]) -> dict[str, Any]:
+    """CHANGED (2026-10-07, small [s] context): ``columns`` no longer goes
+    into the schema. Owner, 2026-10-06: "no thats fine... we need
+    descriptions"."""
+    del columns  # source_id names any column; _shares checks the name
     return {
         "name": SHARES_TOOL,
         "description": (
@@ -845,7 +849,15 @@ def shares_schema(variables: Sequence[str], columns: Sequence[str]) -> dict[str,
                 "coding": {
                     "type": "object",
                     "properties": {
-                        "source_id": {"type": "string", "enum": list(columns)},
+                        # CHANGED (2026-10-07, small [s] context): a string
+                        # with its description; it was an enum of
+                        # ``columns``. _shares refuses another column.
+                        "source_id": {
+                            "type": "string", "minLength": 1,
+                            "description": (
+                                "A categorical column of the assembled dataset "
+                                "whose codes the payload lists, as the first "
+                                "message lists it.")},
                         "mapping": {
                             "type": "array", "minItems": 1, "maxItems": 60,
                             "items": {

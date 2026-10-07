@@ -132,6 +132,23 @@ says so and nothing is sent. Otherwise the token question comes, with the input
 tokens of this conversation's last request in the request log, or the size
 of its opening when it has none (a dry session that sends nothing). Only a
 yes sends the message.
+
+CHANGED (2026-10-07, small [s] context): a conversation has two modes.
+Owner, 2026-10-06, on the idea "question first, full context only for a
+change": "yes, we need to fix that [s] code". Code picks the mode of each
+message from its words (message_mode). A message that asks about the data,
+the documents or a comparison opens **question mode**: the opening holds
+the card facts, the column names, the document list and the message, the
+prompt is the short card-question.md, and the tools are the data and
+look-up tools with request_change. It holds no output schema, no contract
+and no fill evidence. A message that asks to change the proposal opens
+**change mode**: the full context of the fill, as before. When in doubt,
+the mode is question mode. When the agent in question mode calls
+request_change, the run asks the person to type yes, with the token
+estimate of a change session, and only a yes sends the message again in
+change mode. A change session stays in change mode. The stored comparison,
+the token question, write_readme, Escape and the lstatus conversation work
+in both modes.
 """
 from __future__ import annotations
 
@@ -144,7 +161,7 @@ import re
 import sys
 import textwrap
 import threading
-from typing import Any, Callable, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -261,6 +278,55 @@ _SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
                 "consecutive_no_progress", "_evidence_reads")
 _DRAFT_FIELDS = ("_draft", "_validation", "_revision")
 
+# CHANGED (2026-10-07, small [s] context): the two modes of a conversation,
+# the prompt and the tool of question mode, and the words of a change
+# request. Owner, 2026-10-06: "yes, we need to fix that [s] code".
+QUESTION_MODE = "question"
+CHANGE_MODE = "change"
+MODES = (QUESTION_MODE, CHANGE_MODE)
+QUESTION_PROMPT = HERE / "prompts" / "card-question.md"
+CHANGE_TOOL = "request_change"
+MAX_REASON_CHARS = 200
+# A change request names a change verb at the start of a clause: at the
+# start of the message, after a sentence mark, or after a polite or joining
+# word ("please", "can you", "and"). A change phrase ("should be",
+# "instead") counts anywhere, but not in a message that starts with a
+# question word. Every other message is a question.
+CHANGE_VERBS = ("change", "set", "use", "recode", "replace", "revise", "fix",
+                "correct", "map", "drop", "remove", "add", "switch", "swap",
+                "assign", "treat", "exclude", "include", "update", "reverse",
+                "build", "rebuild", "submit", "propose", "classify",
+                "reclassify", "split", "merge")
+CHANGE_PHRASES = ("should be", "must be", "needs to be", "need to be",
+                  "has to be", "instead")
+_CLAUSE_START = (r"(?:^|[.;:!?]\s+|\b(?:please|can you|could you|would you|"
+                 r"will you|you should|i want you to|i'd like you to|"
+                 r"i would like you to|let's|lets|then|and|also|just|now|so)"
+                 r"\s+)")
+_CHANGE_VERB = re.compile(_CLAUSE_START + r"(?:please\s+)?(?:"
+                          + "|".join(CHANGE_VERBS) + r")\b",
+                          re.IGNORECASE)
+_CHANGE_PHRASE = re.compile(r"\b(?:" + "|".join(
+    re.escape(phrase) for phrase in CHANGE_PHRASES) + r")\b", re.IGNORECASE)
+_QUESTION_START = re.compile(
+    r"\s*(?:what|why|how|which|who|whom|whose|where|when|is|are|was|were|"
+    r"does|do|did|has|have|should|could|would|can|will|may|might|shall)\b",
+    re.IGNORECASE)
+# The typed yes after request_change (the token estimate of a change).
+CHANGE_LINE = "The agent says that this message asks to change the proposal."
+CHANGE_TOKENS = ("A change sends the full context of the card: about "
+                 "{each:,} tokens a request, and this message allows up to "
+                 "{limit} requests.")
+CHANGE_TOKENS_UNKNOWN = ("A change sends the full context of the card. The "
+                         "size of a request is not known, and this message "
+                         "allows up to {limit} requests.")
+CHANGE_YES = "Type yes to send the message as a change (Enter skips): "
+CHANGE_NOTED = ("Noted. Code asks the person to type yes before a session "
+                "that can change the proposal starts. End your turn now.")
+QUESTION_ONLY = ("This session answers questions and cannot change the "
+                 "proposal. When the message asks for a change, call "
+                 "request_change.")
+
 
 def asks_documents(message: Any) -> bool:
     """True when the message asks the agent to look in the documents: it
@@ -288,6 +354,32 @@ def compare_only(message: Any) -> bool:
     """True when the message is a comparison request (Added 2026-10-03,
     compare)."""
     return section_session.benchmark_tools.compare_only(message)
+
+
+def asks_change(message: Any) -> bool:
+    """True when the message asks to change the proposal: a change verb at
+    the start of a clause (CHANGE_VERBS), or a change phrase
+    (CHANGE_PHRASES) in a message that does not start with a question word.
+    Added (2026-10-07, small [s] context)."""
+    text = str(message or "")
+    if _CHANGE_VERB.search(text):
+        return True
+    return bool(_CHANGE_PHRASE.search(text)) and not _QUESTION_START.match(text)
+
+
+def message_mode(message: Any) -> str:
+    """The mode of one message (Added 2026-10-07, small [s] context).
+
+    A change request (asks_change) opens change mode, with the look-up and
+    compare tools that its words ask for (asks_lookup), as before. A
+    comparison request (compare_only: a word of compare or benchmark) is a
+    question, also with a change word, because a comparison never changes
+    the proposal. Every other message is a question: when in doubt,
+    question mode, and the agent can still ask for a change with
+    request_change."""
+    if compare_only(message) or not asks_change(message):
+        return QUESTION_MODE
+    return CHANGE_MODE
 
 
 class MessageCut(Exception):
@@ -323,11 +415,27 @@ class CardConversation(section_session.SectionFillSession):
                  message: str,
                  readme: Callable[[Mapping[str, Any]], str] | None = None,
                  benchmark_card: Any = None,
+                 mode: str = CHANGE_MODE,
+                 earlier: Iterable[Mapping[str, Any]] | None = None,
                  **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
         # ``readme`` runs the gated write_readme (readme_tool); None offers
         # no note tool.
+        # CHANGED (2026-10-07, small [s] context): ``mode`` is question or
+        # change (talk picks it with message_mode). A direct build keeps the
+        # change mode, the full context of before. ``earlier`` holds the
+        # messages and replies of a question session that came before a
+        # change session. ``change_requested`` holds the reason of a
+        # request_change call of the current message.
+        if mode not in MODES:
+            raise section_session.SectionSessionError(
+                "The conversation mode is invalid")
+        self.mode = mode
+        self.earlier = [{"person_message": str(item.get("person_message", "")),
+                         "reply": str(item.get("reply", ""))}
+                        for item in earlier or [] if isinstance(item, Mapping)]
+        self.change_requested: str | None = None
         self._readme = readme
         # CHANGED (2026-10-02, Escape stops one message): the lock and the
         # fence of the worker thread. They exist before the fill __init__,
@@ -379,8 +487,13 @@ class CardConversation(section_session.SectionFillSession):
             return self._reading
         if name in COMPARE_TOOLS:
             return self._compare
+        # CHANGED (2026-10-07, small [s] context): the submit and repair
+        # tools only in change mode, and request_change only in question
+        # mode; a comparison never changes the proposal.
         if name in CHANGE_TOOLS:
-            return not self._compare_only
+            return self.mode == CHANGE_MODE and not self._compare_only
+        if name == CHANGE_TOOL:
+            return self.mode == QUESTION_MODE and not self._compare_only
         return True
 
     def _set_message(self, message: str) -> None:
@@ -403,7 +516,12 @@ class CardConversation(section_session.SectionFillSession):
         lstatus card also gets the labor-status rules
         (LSTATUS_TALK_PROMPT) after a blank line: the two logics, the route
         order, the substitutes, the code alignment, the blank reading and the
-        labor universe as the scope."""
+        labor universe as the scope.
+
+        CHANGED (2026-10-07, small [s] context): question mode gets the short
+        prompt QUESTION_PROMPT only, with no fill rule."""
+        if self.mode == QUESTION_MODE:
+            return QUESTION_PROMPT.read_text(encoding="utf-8")
         text = (super()._prompt_text().rstrip("\n") + "\n\n"
                 + TALK_PROMPT.read_text(encoding="utf-8"))
         if list(self.variables) == [LSTATUS]:
@@ -416,6 +534,15 @@ class CardConversation(section_session.SectionFillSession):
         if self._readme is None:
             return []
         return [readme_schema()]
+
+    def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The tools of the mode (Added 2026-10-07, small [s] context).
+        Change mode keeps every tool of the fill. Question mode drops the
+        submit and repair tools and adds request_change."""
+        if self.mode != QUESTION_MODE:
+            return tools
+        return [*(tool for tool in tools if tool.get("name") not in CHANGE_TOOLS),
+                change_schema()]
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> Any:
         """write_readme goes to the gated note tool; the rest to the fill.
@@ -451,9 +578,37 @@ class CardConversation(section_session.SectionFillSession):
                 # CHANGED (2026-10-03, compare): the refusal names why.
                 if name in DOCUMENT_TOOLS:
                     return self._refused(NOT_ASKED)
-                return self._refused(NOT_ASKED_COMPARE if name in COMPARE_TOOLS
-                                     else COMPARE_ONLY)
+                if name in COMPARE_TOOLS:
+                    return self._refused(NOT_ASKED_COMPARE)
+                if self._compare_only:
+                    return self._refused(COMPARE_ONLY)
+                # CHANGED (2026-10-07, small [s] context): question mode
+                # refuses a submission or a repair, and change mode has no
+                # request_change.
+                if name in CHANGE_TOOLS:
+                    return self._refused(QUESTION_ONLY)
+                self._made_no_progress()
+                return section_session.unknown_tool_reply(self.tools)
+            # CHANGED (2026-10-07, small [s] context): request_change of
+            # question mode.
+            if name == CHANGE_TOOL and self.mode == QUESTION_MODE:
+                return self._change_call(arguments)
             return super().dispatch(name, arguments)
+
+    def _change_call(self, arguments: Any) -> str:
+        """One request_change call: keep the reason line and stop the turn.
+        talk() then asks the person for a typed yes. The reason holds the
+        words of the agent only; the screen does not show it. Added
+        (2026-10-07, small [s] context)."""
+        if self.should_stop():
+            return self._stopped_reply()
+        self._tell(action="noting a change request")
+        reason = arguments.get("reason") if isinstance(arguments, Mapping) else None
+        reason = " ".join(str(reason or "").split())[:MAX_REASON_CHARS]
+        self.change_requested = reason or "the message asks for a change"
+        self._made_progress()
+        return section_session._canonical_json(
+            {"status": "noted", "rule": CHANGE_NOTED})
 
     def _main_call(self, function: Callable[[], Any]) -> Any:
         """Run ``function`` in the main thread during a watched turn, else
@@ -507,7 +662,14 @@ class CardConversation(section_session.SectionFillSession):
         and runtime.route_variables of the lstatus conversation names
         lstatus. The conversation still gets LSTATUS_STRATEGIES here,
         because the lstatus executor runs no fixed value
-        (proposal_executor._SUPPORTED_STRATEGIES)."""
+        (proposal_executor._SUPPORTED_STRATEGIES).
+
+        CHANGED (2026-10-07, small [s] context): question mode has its own
+        short opening (_question_parts). Change mode adds
+        ``earlier_messages`` before the message when a question session came
+        before it."""
+        if self.mode == QUESTION_MODE:
+            return self._question_parts()
         parts = []
         for key, value in super()._opening_parts():
             if key == "message_type":
@@ -517,7 +679,28 @@ class CardConversation(section_session.SectionFillSession):
                 value = {**value,
                          "executable_strategies": list(LSTATUS_STRATEGIES)}
             parts.append((key, value))
-        return [*parts, ("card", self.card_facts), ("person_message", self.message)]
+        earlier = [("earlier_messages", self.earlier)] if self.earlier else []
+        return [*parts, ("card", self.card_facts), *earlier,
+                ("person_message", self.message)]
+
+    def _question_parts(self) -> list[tuple[str, Any]]:
+        """The opening of question mode: the card facts, the column names
+        (one list), the document list, the request limit and the message.
+        It holds no output schema, no contract and no fill evidence. Added
+        (2026-10-07, small [s] context)."""
+        documents = [{"document_id": key, "file": name}
+                     for key, name in self._document_names.items()]
+        return [
+            ("message_type", "card_conversation_task"),
+            ("agent", self.AGENT_NAME),
+            ("section", self.section),
+            ("mode", QUESTION_MODE),
+            ("column_names", list(self.profiles.names)),
+            *([("documents", documents)] if documents else []),
+            ("runtime", {"request_limit": self.REQUEST_LIMIT}),
+            ("card", self.card_facts),
+            ("person_message", self.message),
+        ]
 
     @property
     def accepted(self) -> bool:
@@ -546,6 +729,9 @@ class CardConversation(section_session.SectionFillSession):
                    for slot in self.slots.values())
             or self.stalled
             or self.limit_reached
+            # CHANGED (2026-10-07, small [s] context): request_change ends
+            # the turn of question mode.
+            or self.change_requested is not None
         )
 
     def _rehydrate(self) -> str:
@@ -603,6 +789,9 @@ class CardConversation(section_session.SectionFillSession):
                          if self._offers(tool.get("name"))]
         self._message_limit = self.observed_requests + MAX_TALK_REQUESTS
         self.consecutive_no_progress = 0
+        # CHANGED (2026-10-07, small [s] context): a request_change of an
+        # earlier message does not stop this one.
+        self.change_requested = None
         try:
             self.runner.configure_limits(max_requests=MAX_TALK_REQUESTS,
                                          should_stop=self.should_stop)
@@ -763,6 +952,9 @@ class CardConversation(section_session.SectionFillSession):
         """Put back the state of _saved_state. A slot that saved a
         proposal keeps its state, because its file exists."""
         self._evidence_reads = set(saved["evidence_reads"])
+        # CHANGED (2026-10-07, small [s] context): a cut message asks for no
+        # change.
+        self.change_requested = None
         if self.crosstab is not None:
             self.crosstab.temporary = dict(saved.get("temporary") or {})
         self._request_made_progress = False
@@ -805,6 +997,27 @@ def _chain_rewind(runner: Any, mark: Any) -> bool:
 def _can_rewind(runner: Any, mark: Any) -> bool:
     """True when the runner can rewind to ``mark``."""
     return mark is not None and callable(getattr(runner, "rewind", None))
+
+
+def change_schema() -> dict[str, Any]:
+    """The schema of request_change, the one tool of question mode that is
+    not a data or look-up tool (Added 2026-10-07, small [s] context)."""
+    return {
+        "name": CHANGE_TOOL,
+        "description": (
+            "Say that the person's message asks to change the proposal. This "
+            "session cannot change it. Code then asks the person to type yes "
+            "before a session with the full context of the card starts. Give "
+            "one line that names the change. Call it once, then end your "
+            "turn. Never call it for a question."),
+        "input_schema": {
+            "type": "object",
+            "properties": {"reason": {"type": "string", "minLength": 1,
+                                      "maxLength": MAX_REASON_CHARS}},
+            "required": ["reason"],
+            "additionalProperties": False,
+        },
+    }
 
 
 def readme_schema() -> dict[str, Any]:
@@ -991,59 +1204,86 @@ def talk(
     held: dict[str, Any] = {}
     # The session of a cut message whose request can still run.
     pending: CardConversation | None = None
+    # CHANGED (2026-10-07, small [s] context): the messages and replies of a
+    # question session, which a change session gets in its opening, and the
+    # message that a typed yes sends again in change mode.
+    earlier: list[dict[str, str]] = []
+    again: str | None = None
+
+    def start(text: str, mode: str, factory: Callable[..., Any] | None,
+              **extra: Any) -> CardConversation:
+        return _start(survey, payload, variable=variable, card_root=card_root,
+                      section=section, find=find, message=text,
+                      column_loader=column_loader, runner_factory=factory,
+                      labor_universe=labor_universe, column_index=column_index,
+                      mode=mode, earlier=earlier, **extra)
+
+    def dry_tokens(text: str, mode: str) -> int:
+        """The opening size of a session of ``mode`` that sends nothing."""
+        return stored_compare.dry_tokens(start(
+            text, mode, stored_compare.dry_factory(), status=None, held={}))
+
     screen.dim(TALK_HELP)
     while True:
-        answer = screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
-        if answer is None:
-            screen.end_prompt_line()
-            return False
-        message = answer.strip()
-        # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
-        # printable character (an Escape and Enter) ends the talk as an
-        # empty line does. Before, it went to the agent as a paid message.
-        if not proposal_review._terminal_text(message).strip():
-            return False
-        if len(message) > MAX_MESSAGE_CHARS:
-            screen.mark("flag", TOO_LONG, whole=True)
-            continue
-        # CHANGED (2026-10-04, code compare): a message that gets the
-        # comparison tools (asks_compare: a word of compare or benchmark, or
-        # a named source) goes through the stored comparison and the token
-        # question first, so no look-up runs without a yes.
-        if asks_compare(message):
-            def estimate(text: str = message) -> int | None:
-                if session is not None:
-                    return conversation_tokens(session)
-                dry = _start(survey, payload, variable=variable, card_root=card_root,
-                             section=section, find=find, message=text,
-                             column_loader=column_loader,
-                             runner_factory=stored_compare.dry_factory(),
-                             status=None, labor_universe=labor_universe, held={},
-                             column_index=column_index)
-                return stored_compare.dry_tokens(dry)
-
-            try:
-                allowed = stored_compare.gate(screen, card_root, variable, message,
-                                              estimate)
-            except Exception as error:  # noqa: BLE001 - one line, and the card stays
-                screen.mark("fail", STOPPED.format(reason=_stop_reason(error)),
-                            whole=True)
+        if again is not None:
+            # The typed yes after request_change: the same message, in a
+            # change session, with no second question.
+            message, again = again, None
+            mode = CHANGE_MODE
+        else:
+            answer = screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
+            if answer is None:
+                screen.end_prompt_line()
                 return False
-            if not allowed:
+            message = answer.strip()
+            # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
+            # printable character (an Escape and Enter) ends the talk as an
+            # empty line does. Before, it went to the agent as a paid message.
+            if not proposal_review._terminal_text(message).strip():
+                return False
+            if len(message) > MAX_MESSAGE_CHARS:
+                screen.mark("flag", TOO_LONG, whole=True)
                 continue
+            # CHANGED (2026-10-07, small [s] context): the mode of the
+            # message. A change session stays in change mode.
+            mode = message_mode(message)
+            if session is not None and session.mode == CHANGE_MODE:
+                mode = CHANGE_MODE
+            # CHANGED (2026-10-04, code compare): a message that gets the
+            # comparison tools (asks_compare: a word of compare or benchmark,
+            # or a named source) goes through the stored comparison and the
+            # token question first, so no look-up runs without a yes.
+            if asks_compare(message):
+                def estimate(text: str = message, kind: str = mode) -> int | None:
+                    if session is not None:
+                        return conversation_tokens(session)
+                    return dry_tokens(text, kind)
+
+                try:
+                    allowed = stored_compare.gate(screen, card_root, variable,
+                                                  message, estimate)
+                except Exception as error:  # noqa: BLE001 - one line, and the card stays
+                    screen.mark("fail", STOPPED.format(reason=_stop_reason(error)),
+                                whole=True)
+                    return False
+                if not allowed:
+                    continue
         try:
             if pending is not None:
                 pending.settle(lambda: screen.dim(WAIT_LINE))
                 pending = None
+            carried: dict[str, Any] = {}
+            if session is not None and session.mode != mode:
+                # CHANGED (2026-10-07, small [s] context): a change after
+                # questions starts a change session. It gets the earlier
+                # messages and the temporary variables of the question
+                # session.
+                if session.crosstab is not None:
+                    carried = dict(session.crosstab.temporary)
+                session = None
             if session is None:
-                session = _start(survey, payload, variable=variable,
-                                 card_root=card_root, section=section,
-                                 find=find, message=message,
-                                 column_loader=column_loader,
-                                 runner_factory=runner_factory,
-                                 status=status,
-                                 labor_universe=labor_universe, held=held,
-                                 readme=readme, column_index=column_index)
+                session = start(message, mode, runner_factory, status=status,
+                                held=held, readme=readme, temporary=carried)
             if before_turn is not None:
                 before_turn()
             reply = session.ask(message, keys=KEYS())
@@ -1078,12 +1318,55 @@ def talk(
                         "human_review_feedback": message})
             screen.mark("done", REVISED.format(variable=variable), whole=True)
             return True
+        if session.mode == QUESTION_MODE:
+            if session.change_requested is not None:
+                # CHANGED (2026-10-07, small [s] context): the typed yes,
+                # with the token estimate of a change session. After a yes
+                # the message goes into the opening of the change session,
+                # so the earlier messages do not repeat it.
+                try:
+                    tokens = dry_tokens(message, CHANGE_MODE)
+                except Exception as error:  # noqa: BLE001 - one line, and the card stays
+                    screen.mark("fail", STOPPED.format(reason=_stop_reason(error)),
+                                whole=True)
+                    return False
+                if change_question(screen, tokens):
+                    again = message
+                    continue
+            shown = "" if str(reply).strip() == FINISHED else str(reply)
+            earlier.append({"person_message": message, "reply": shown})
+            if session.change_requested is not None:
+                continue
         if session.stalled:
             screen.mark("flag", STALL_LINE.format(
                 stalls=section_session.MAX_CONSECUTIVE_NO_PROGRESS), whole=True)
         elif session.limit_reached:
             screen.mark("flag", LIMIT_LINE.format(limit=MAX_TALK_REQUESTS),
                         whole=True)
+
+
+def change_question(screen: Any, tokens: int | None) -> bool:
+    """The typed yes after request_change (Added 2026-10-07, small [s]
+    context). It names the tokens of one request of a change session. True
+    only after a typed yes; Enter, any other answer and the end of input
+    send nothing and say so (stored_compare.SKIPPED)."""
+    screen.line(CHANGE_LINE)
+    if tokens is not None and tokens > 0:
+        each = max(1000, int(round(tokens / 1000.0)) * 1000)
+        text = CHANGE_TOKENS.format(each=each, limit=MAX_TALK_REQUESTS)
+    else:
+        text = CHANGE_TOKENS_UNKNOWN.format(limit=MAX_TALK_REQUESTS)
+    for piece in textwrap.wrap(text, width=78):
+        screen.line(piece)
+    answer = screen.ask(CHANGE_YES)
+    if answer is None:
+        screen.end_prompt_line()
+        screen.dim(stored_compare.SKIPPED)
+        return False
+    if answer.strip().casefold() in {"y", "yes"}:
+        return True
+    screen.dim(stored_compare.SKIPPED)
+    return False
 
 
 def conversation_tokens(session: CardConversation) -> int:
@@ -1149,6 +1432,9 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            held: dict[str, Any],
            readme: Callable[[Mapping[str, Any]], str] | None = None,
            column_index: bool = False,
+           mode: str = CHANGE_MODE,
+           earlier: Iterable[Mapping[str, Any]] | None = None,
+           temporary: Mapping[str, Any] | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1156,7 +1442,11 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     makes it at acceptance.
 
     CHANGED (2026-10-03, hotfix): with ``find`` None, the find is
-    card_find of the card proposal."""
+    card_find of the card proposal.
+
+    CHANGED (2026-10-07, small [s] context): ``mode`` and ``earlier`` go to
+    the session (CardConversation). ``temporary`` holds the temporary
+    variables of a question session that a change session takes over."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -1191,9 +1481,9 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         root=card_root, variable=variable,
         values=bench.card_values(survey, payload, card_root, section=section,
                                  column_loader=column_loader))
-    return CardConversation(
+    session = CardConversation(
         card_facts=facts, card_attempt=card_root.name, message=message,
-        readme=readme, benchmark_card=card,
+        readme=readme, benchmark_card=card, mode=mode, earlier=earlier,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,
@@ -1215,3 +1505,6 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         # CHANGED (2026-10-05, option B): the column index of an LS card.
         column_index=column_index,
     )
+    if temporary and session.crosstab is not None:
+        session.crosstab.temporary = dict(temporary)
+    return session

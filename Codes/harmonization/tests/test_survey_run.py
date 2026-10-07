@@ -41,7 +41,13 @@ import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import survey_run  # noqa: E402
 
-NOTE = "Read the labor module again."
+# CHANGED (2026-10-07, small [s] context): the note ends with "and revise
+# the proposal", a change word, so it opens change mode with the full
+# context. It was "Read the labor module again.", which has no change word
+# and now opens question mode, where the agent cannot submit. The tests
+# that use it expect a revised proposal. Owner, 2026-10-06: "yes, we need to
+# fix that [s] code".
+NOTE = "Read the labor module again and revise the proposal."
 # CHANGED (2026-10-05, option B): the text of the flag line of the lstatus
 # session after a failed read (lstatus_pilot.READ_FAILED_MESSAGE), which is
 # gone with the session. The tests check that it never shows.

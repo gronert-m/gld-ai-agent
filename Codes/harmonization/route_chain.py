@@ -654,8 +654,21 @@ def runtime_facts(chain: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return facts
 
 
+# CHANGED (2026-10-07, small [s] context): the short description of a column
+# argument, as section_session.COLUMN_DESCRIPTION (this module cannot import
+# section_session). Owner, 2026-10-06: "no thats fine... we need
+# descriptions".
+COLUMN_DESCRIPTION = ("A column name of the assembled dataset, as the first "
+                      "message lists it.")
+
+
 def tool_schema(names: Sequence[str]) -> dict[str, Any]:
-    """The schema of skip_pattern."""
+    """The schema of skip_pattern.
+
+    CHANGED (2026-10-07, small [s] context): "question" and "given" are
+    strings with their descriptions. They were enums of ``names``.
+    SectionFillSession._skip_pattern refuses a name that is no column."""
+    del names  # both name any column; the session checks each name
     return {
         "name": SKIP_TOOL,
         "description": (
@@ -668,8 +681,12 @@ def tool_schema(names: Sequence[str]) -> dict[str, Any]:
         "input_schema": {
             "type": "object",
             "properties": {
-                "question": {"type": "string", "enum": list(names)},
-                "given": {"type": "string", "enum": list(names)},
+                "question": {"type": "string", "minLength": 1,
+                             "description": "The question column. "
+                             + COLUMN_DESCRIPTION},
+                "given": {"type": "string", "minLength": 1,
+                          "description": "The column of the filter question. "
+                          + COLUMN_DESCRIPTION},
             },
             "required": ["question", "given"],
             "additionalProperties": False,

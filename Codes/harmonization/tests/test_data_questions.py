@@ -130,8 +130,14 @@ class TheMinlaborageQuestionTests(unittest.TestCase):
         talk = next(item for item in script.sessions
                     if item.get("kind") == "card_conversation_task")
         self.assertEqual(OWNER_QUESTION, talk["opening"]["person_message"])
-        self.assertEqual(["minlaborage"], [
-            task["variable"] for task in talk["opening"]["tasks"]["variables"]])
+        # CHANGED (2026-10-07, small [s] context): the question opens
+        # question mode, whose first message names the variable in the card
+        # facts and holds no tasks. The assertion read the variable of the
+        # tasks (["minlaborage"]). Owner, 2026-10-06: "yes, we need to fix
+        # that [s] code".
+        self.assertEqual("question", talk["opening"]["mode"])
+        self.assertEqual("minlaborage", talk["opening"]["card"]["variable"])
+        self.assertNotIn("tasks", talk["opening"])
         # The prompt holds the rule of a data question.
         system = " ".join(talk["system"].split())
         for rule in (

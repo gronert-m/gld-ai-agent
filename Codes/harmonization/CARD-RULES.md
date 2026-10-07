@@ -579,6 +579,33 @@ unless the rule names a card.
      the person asks for a change, the agent sends a revised proposal
      through the normal checks. The program then says "Revised <variable>
      proposal received" and shows the new card with its keys.
+   - CHANGED (2026-10-07, small [s] context): each message gets a mode
+     from its words. Owner, 2026-10-06: "yes, we need to fix that [s]
+     code". A question about the data, the documents or a comparison
+     opens **question mode**: the agent gets the card facts, the column
+     names, the document list and the message, the short prompt
+     (prompts/card-question.md), and the data and look-up tools. It gets
+     no output schema, no contract and no fill evidence, and it cannot
+     change the proposal. A message with a change word at the start of a
+     clause (for example set, use, change, recode, build) or a change
+     phrase (should be, instead) opens **change mode**, the full context
+     of before, with the look-up and compare tools that its words ask for.
+     A comparison request (a word of compare or benchmark) is always a
+     question. When in doubt, the mode is question mode.
+   - CHANGED (2026-10-07, small [s] context): when the agent in question
+     mode says that the message asks for a change (`request_change`), the
+     screen says "The agent says that this message asks to change the
+     proposal.", names the tokens of one request of a change session, and
+     asks "Type yes to send the message as a change (Enter skips): ". Only
+     a typed yes sends the message again, in change mode, with the earlier
+     messages and the temporary variables of the question session. A
+     change session stays in change mode.
+   - CHANGED (2026-10-07, small [s] context): no tool definition lists the
+     column names. A column argument is a string with a short description,
+     and the tool refuses a name that is not a column. The first message of
+     a fill and of question mode lists the column names once
+     (`column_names`); the LS fill has the column index. Owner, 2026-10-06:
+     "no thats fine... we need descriptions".
    - The question is cyan, so it does not look like the reply (owner,
      2026-10-02: "i mix that up with the response"). One dim help line
      comes first. The reply comes under the dim label "agent". The styled

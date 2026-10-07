@@ -710,10 +710,19 @@ class TheSessionTests(unittest.TestCase):
         tools = {tool["name"]: tool for tool in runner.tools}
         names = [column["variable"] for column in geo.geo_columns()] + [
             "age", "marital", "sex"]
-        self.assertEqual(names, tools[MAKE]["input_schema"]["properties"]
-                         ["from"]["enum"])
-        self.assertEqual(names, tools[CROSSTAB]["input_schema"]["properties"]
-                         ["columns"]["items"]["anyOf"][0]["enum"])
+        # CHANGED (2026-10-07, small [s] context): "from" and the cross-tab
+        # columns are strings with their short descriptions, and the first
+        # message lists the column names once. The assertions were that the
+        # enum of "from" and the first "anyOf" branch of the cross-tab held
+        # every column name. Owner, 2026-10-06: "no thats fine... we need
+        # descriptions".
+        made = tools[MAKE]["input_schema"]["properties"]["from"]
+        items = tools[CROSSTAB]["input_schema"]["properties"]["columns"]["items"]
+        self.assertNotIn("enum", json.dumps([made, items]))
+        self.assertEqual(section_session.COLUMN_DESCRIPTION, made["description"])
+        self.assertEqual(section_session.TEMPORARY_DESCRIPTION,
+                         items["description"])
+        self.assertEqual(names, json.loads(runner.texts[0])["column_names"])
         self.assertIn("Use `make_variable`", runner.system)
         self.assertIn("0-14, 15-19 and 20 and over", runner.system)
         made, table, summary, grouped = (reply[0] for reply in runner.replies)
@@ -905,15 +914,21 @@ class ThePromptTests(unittest.TestCase):
         names = ["age", "marital"]
         crosstab = section_session._crosstab_schema(names)
         items = crosstab["input_schema"]["properties"]["columns"]["items"]
-        self.assertEqual([{"enum": names},
-                          {"pattern": section_session.TEMPORARY_PATTERN}],
-                         items["anyOf"])
+        # CHANGED (2026-10-07, small [s] context): a column of the cross-tab
+        # and "by" of summarize_by are strings whose description names the
+        # temporary variables (tmp_<name>). The assertions were the "anyOf"
+        # of the enum of ``names`` and TEMPORARY_PATTERN. The tools still
+        # refuse an unknown name (test_card_modes.py). Owner, 2026-10-06:
+        # "no thats fine... we need descriptions".
+        self.assertEqual({"type": "string", "minLength": 1,
+                          "description": section_session.TEMPORARY_DESCRIPTION},
+                         items)
+        self.assertIn("tmp_<name>", items["description"])
         self.assertIn("groupings", crosstab["input_schema"]["properties"])
         by = section_session._summary_schema(names)["input_schema"][
             "properties"]["by"]
-        self.assertEqual({"type": "string",
-                          "pattern": section_session.TEMPORARY_PATTERN},
-                         by["anyOf"][1])
+        self.assertEqual(["string", "null"], by["type"])
+        self.assertIn("tmp_<name>", by["description"])
         self.assertTrue(re.fullmatch(section_session.TEMPORARY_PATTERN[1:-1],
                                      "tmp_agegroup"))
         self.assertIsNone(re.fullmatch(section_session.TEMPORARY_PATTERN[1:-1],

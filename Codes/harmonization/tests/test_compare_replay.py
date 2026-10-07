@@ -244,7 +244,11 @@ class TheReplayTests(rf.RunCase):
         reply is LS_REPLY."""
         if opening["message_type"] != "card_conversation_task":
             return []
-        if first["tasks"]["variables"][0]["variable"] == "lstatus":
+        # CHANGED (2026-10-07, small [s] context): the variable comes from
+        # the card facts, which both modes of the conversation hold. It came
+        # from the tasks, which question mode does not hold. Owner,
+        # 2026-10-06: "yes, we need to fix that [s] code".
+        if first["card"]["variable"] == "lstatus":
             self.script.talk_reply = LS_REPLY
             return [(bt.LOOKUP_TOOL, {"variable": "lstatus",
                                       "indicator": "UNE_DEAP_SEX_AGE_RT_A",

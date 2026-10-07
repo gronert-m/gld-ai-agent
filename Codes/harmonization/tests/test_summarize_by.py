@@ -554,8 +554,16 @@ class TheSessionTests(unittest.TestCase):
                                         "bands": [500]})]])
         tools = {tool["name"]: tool for tool in runner.tools}
         names = [column["variable"] for column in geo.geo_columns()]
-        self.assertEqual(names, tools[SUMMARY]["input_schema"]["properties"]
-                         ["column"]["enum"])
+        # CHANGED (2026-10-07, small [s] context): "column" is a string with
+        # its short description, and the first message lists the column
+        # names once. The assertion was that the enum of "column" held every
+        # column name. Owner, 2026-10-06: "no thats fine... we need
+        # descriptions".
+        column = tools[SUMMARY]["input_schema"]["properties"]["column"]
+        self.assertEqual("string", column["type"])
+        self.assertNotIn("enum", column)
+        self.assertEqual(section_session.COLUMN_DESCRIPTION, column["description"])
+        self.assertEqual(names, json.loads(runner.texts[0])["column_names"])
         self.assertIn("Use `summarize_by`", runner.system)
         answer = runner.replies[0][0]
         groups = {group["label"]: group for group in answer["groups"]}

@@ -90,6 +90,9 @@ class LoopRunner(run_tests.ScriptedRunner):
         if self.record["opening"] is None:
             self.record["opening"] = opening
             self.record["kind"] = opening["message_type"]
+            # CHANGED (2026-10-07, small [s] context): the column names of
+            # the first message.
+            self.names = list(opening.get("column_names") or self.names)
         while not self.should_stop():
             if self.record["requests"] >= self.limit:
                 raise BudgetExceeded("the model request budget is spent")
@@ -133,9 +136,13 @@ class LoopScript(run_tests.Script):
         if RULES not in system:
             return super().factory(_provider, system, tools, dispatch,
                                    observer=observer)
-        names = next(tool for tool in tools if tool["name"] == "read_column_profiles")[
-            "input_schema"]["properties"]["columns"]["items"]["enum"]
-        return LoopRunner(self, dispatch, observer, list(names))
+        # CHANGED (2026-10-07, small [s] context): the runner takes the
+        # column names from "column_names" of the first message
+        # (LoopRunner.run_turn). They came from the enum of
+        # read_column_profiles, which no longer lists the names. Owner,
+        # 2026-10-06: "no thats fine... we need descriptions". The names
+        # and their order are the same.
+        return LoopRunner(self, dispatch, observer, [])
 
 
 def no_talk(script):
@@ -430,22 +437,43 @@ class GeoConversationTests(unittest.TestCase):
             return [("submit_section_find", found)]
 
         script.find_calls = find
-        script.talk_with = lambda opening, first: []
-        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
+        # CHANGED (2026-10-07, small [s] context): the question opens
+        # question mode, and NOTE then opens change mode with the full
+        # context. Before, the question opened the full context, and the
+        # test checked that opening only. The checks of the full opening
+        # (the card, the evidence with respondent_name, the parts and the
+        # request limit) now run on the change opening, and the question
+        # opening gets the same checks of its own parts. No value check
+        # changed. Owner, 2026-10-06: "yes, we need to fix that [s] code".
+        script.talk_with = lambda opening, first: (
+            [] if first.get("mode") == "question" else
+            [("submit_variable_proposal", {"variable": "subnatid1",
+                                           "proposal": geo.subnatid1_recode()})])
+        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, NOTE,
+                                         "a", "a")
         self.assertEqual(0, code, text)
-        opening = self.talks(script)[0]["opening"]
+        question, change = (item["opening"] for item in self.talks(script))
+        self.assertEqual(["message_type", "agent", "section", "mode",
+                          "column_names", "documents", "runtime", "card",
+                          "person_message"], list(question))
+        self.assertEqual(QUESTION, question["person_message"])
+        self.assertEqual("subnatid1", question["card"]["variable"])
+        self.assertIn("respondent_name", question["column_names"])
+        self.assertEqual(LIMIT, question["runtime"]["request_limit"])
+        opening = change
         self.assertEqual("card-conversation", opening["agent"])
-        self.assertEqual(QUESTION, opening["person_message"])
+        self.assertEqual(NOTE, opening["person_message"])
         self.assertEqual("subnatid1", opening["card"]["variable"])
         self.assertIn("respondent_name", [column["variable"] for column
                                           in opening["evidence"]["columns"]])
         self.assertEqual(["message_type", "agent", "section", "shared_payload",
-                          "tasks", "runtime", "evidence", "card",
-                          "person_message"], list(opening))
+                          "tasks", "runtime", "column_names", "evidence", "card",
+                          "earlier_messages", "person_message"], list(opening))
         self.assertEqual(LIMIT, opening["runtime"]["request_limit"])
-        sent = json.dumps(opening)
+        for sent in (json.dumps(question), json.dumps(opening)):
+            for value in ("Alice", "Bob"):
+                self.assertNotIn(value, sent)
         for value in ("Alice", "Bob"):
-            self.assertNotIn(value, sent)
             self.assertNotIn(value, text)
             for path in self.work.rglob("*"):
                 if path.is_file():

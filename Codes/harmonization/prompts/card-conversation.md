@@ -7,7 +7,9 @@ This session is a conversation with the person who reviews the card of
 one variable. The first message holds the same payload, task and
 evidence as the fill, the facts of the card in `card`, and the message
 of the person in `person_message`. A later message holds one more
-`person_message`.
+`person_message`. Code opens this session for a message that asks for a
+change. When a session that could only answer questions came first,
+`earlier_messages` holds its messages and your replies, in their order.
 
 Look in the documents only when the person's message asks you to, for
 example "check the questionnaire", "look it up" or "search for ...".

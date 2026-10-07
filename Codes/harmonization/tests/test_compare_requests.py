@@ -870,7 +870,14 @@ class TheConversationTests(unittest.TestCase):
                      bt.RECORD_TOOL):
             self.assertNotIn(name, plain)
         self.assertIn(bt.LOOKUP_TOOL, plain)
-        self.assertIn("submit_variable_proposal", plain)
+        # CHANGED (2026-10-07, small [s] context): the plain question opens
+        # question mode, which offers request_change in place of the submit
+        # tool; the comparison message offers neither. The assertion was
+        # assertIn("submit_variable_proposal", plain). The rule of the test
+        # stays: only a comparison word takes the way to a change away.
+        # Owner, 2026-10-06: "yes, we need to fix that [s] code".
+        self.assertIn(card_conversation.CHANGE_TOOL, plain)
+        self.assertNotIn(card_conversation.CHANGE_TOOL, compare)
         found, recorded, refused = replies
         self.assertEqual(("found", 58.0, 2023), (found["status"], found["value"],
                                                  found["year"]))
