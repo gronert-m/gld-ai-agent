@@ -1250,7 +1250,8 @@ asks no such question. The fill writes the roles, and code reads them for
 the **rule check**. They change no value. Added on 2026-10-04 (the rule
 check). Since 2026-10-07, the routes of `underemployment` name one role too:
 the question of the wish for more work (`wish`), with the codes of yes and
-of no.
+of no. The role `wish` can be a list when the survey asks two or more wish
+questions, for example more hours and another job.
 
 **Rule check.** The check `labor_rule` of the routes of `potential_lf` and
 `nlfreason`. It is a flag with counts on the route card, never a fail. For
@@ -1269,8 +1270,8 @@ survey asks no question that the rule tests. In every other case, the fill
 gives that reason through routes (round 2 of the check of the D2a move,
 2026-10-04). Since 2026-10-07, the rule check covers `underemployment` too: code
 computes the owner's rule again for each person with lstatus 1 (1 when
-the person wants more work, 0 when not, blank when the answer is
-blank; availability is no part of it), and counts the people whose
+one wish answer is yes, 0 when every wish answer is no, blank in every
+other case; availability is no part of it), and counts the people whose
 code differs.
 
 **Readable Stata form.** The form of the saved Stata block when every

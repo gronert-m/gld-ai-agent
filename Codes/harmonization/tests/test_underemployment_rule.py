@@ -141,10 +141,129 @@ class TheRuleTests(unittest.TestCase):
                          (finding["metrics"]["roles"], finding["metrics"]["unbound"]))
 
 
+# Added (2026-10-07, the later list, item i, round 1). The check found that
+# correct routes of a survey with two wish questions (U1 more hours, U3
+# another job) got the flag, because the role named only one of them. The
+# contract (wish_alone: "more hours, more work or another job"), the rule
+# line of the card and test_labor_rules.py accept such routes. wish can now
+# name a list: 1 when one answer is yes, 0 when every answer is no, else
+# blank.
+WISHES = [WISH, dict(WISH, question_id="U3")]
+
+
+def two_wish_rows():
+    """(inputs, approved columns, expected underemployment), by hand, for
+    lf.underemployment_routes(other_job=True): 1 when U1 or U3 is Yes, 0
+    when both are No."""
+    nan = lf.NAN
+    rows = [
+        # lstatus, age, minlaborage, more_hours, avail_more, other_job -> value
+        (1, 30, 15, 1, 2, nan, 1),       # U1 Yes, U3 blank: one yes gives 1
+        (1, 30, 15, 2, 1, 1, 1),         # U1 No, U3 Yes: 1
+        (1, 45, 15, 2, nan, 2, 0),       # both No: 0
+        (1, 45, 15, 2, nan, nan, None),  # U1 No, U3 blank: blank
+        (1, 45, 15, nan, nan, nan, None),  # employed, no answer
+        (2, 30, 15, 1, 1, 1, None),      # unemployed
+        (1, 14, 15, 1, 1, 1, None),      # below the labor age
+    ]
+    columns = {name: [row[index] for row in rows] for index, name in enumerate(
+        ("lstatus", "age", "minlaborage", "more_hours", "avail_more", "other_job"))}
+    expected = [row[6] for row in rows]
+    approved = {name: columns.pop(name) for name in lf.APPROVED}
+    return columns, approved, expected
+
+
+def u1_only():
+    """Wrong routes for a survey with two wish questions: they read U1 and
+    leave out U3 (another job)."""
+    proposal = lf.underemployment_routes(other_job=True)
+    proposal["construction"]["routes"] = [
+        rf.route(1, "wants more hours", rf.test("U1", 1)),
+        rf.route(0, "does not want more hours", rf.test("U1", 2)),
+    ]
+    for route in proposal["construction"]["routes"]:
+        route["assign"]["variable"] = "underemployment"
+    return with_wish(proposal, WISHES)
+
+
+class TheTwoWishTests(unittest.TestCase):
+
+    def test_the_schema_takes_a_list_of_wish_questions(self):
+        schema = output_schema("underemployment")
+        proposal = with_wish(lf.underemployment_routes(other_job=True), WISHES)
+        Draft7Validator(schema).validate(proposal)
+        catalog.validate_proposal(proposal, output_schema=schema)
+        # The other direction: an empty list and an item with no codes fail.
+        for wish in ([], [WISH, {"question_id": "U3", "yes": [1]}]):
+            with self.subTest(wish=wish), self.assertRaises(ValidationError):
+                Draft7Validator(schema).validate(
+                    with_wish(lf.underemployment_routes(other_job=True), wish))
+
+    def test_correct_routes_with_two_wish_questions_get_no_flag(self):
+        rows = two_wish_rows()
+        finding, values, _found = rule_finding(
+            "underemployment",
+            with_wish(lf.underemployment_routes(other_job=True), WISHES), rows)
+        self.assertEqual(rows[2], values)
+        self.assertEqual(("pass", 0), (finding["status"],
+                                       finding["metrics"]["affected_rows"]))
+        # The people with lstatus 1, by hand: rows 0-4 and 6.
+        self.assertEqual(6, finding["metrics"]["people"])
+
+    def test_routes_that_leave_out_one_wish_question_get_the_flag(self):
+        # Row 1 (U1 No, U3 Yes): the routes give 0, the rule gives 1. Row 3
+        # (U1 No, U3 blank): the routes give 0, the rule gives blank.
+        rows = two_wish_rows()
+        finding, values, _found = rule_finding("underemployment", u1_only(), rows)
+        self.assertEqual([0, 0], [values[1], values[3]])
+        self.assertEqual(("review", 2), (finding["status"],
+                                         finding["metrics"]["affected_rows"]))
+        self.assertEqual([{"proposed": 0, "rule": 1, "rows": 1},
+                          {"proposed": 0, "rule": None, "rows": 1}],
+                         finding["metrics"]["differences"])
+
+    def test_a_list_with_an_unbound_question_cannot_be_checked(self):
+        finding, _values, _found = rule_finding(
+            "underemployment",
+            with_wish(lf.underemployment_routes(other_job=True),
+                      [WISH, dict(WISH, question_id="U9")]),
+            two_wish_rows())
+        self.assertEqual(("unbound", ["U9"]),
+                         (finding["metrics"]["roles"], finding["metrics"]["unbound"]))
+
+    def test_only_wish_takes_a_list(self):
+        # The schema refuses a list in a role of potential_lf, and the check
+        # reads it as out of form.
+        proposal = lf.potential_lf_routes()
+        roles = proposal["construction"]["question_roles"]
+        search = roles["search"]
+        roles["search"] = [search]
+        with self.assertRaises(ValidationError):
+            Draft7Validator(output_schema("potential_lf")).validate(proposal)
+        self.assertFalse(specialized_checks._role_form("search", [search]))
+        self.assertTrue(specialized_checks._role_form("search", search))
+        self.assertTrue(specialized_checks._role_form("wish", WISHES))
+        self.assertFalse(specialized_checks._role_form("wish", []))
+
+
 class TheCardTests(LaborCase):
 
     def text(self, proposal, rows):
         return "\n".join(self.card(self.labor_attempt(proposal, rows)))
+
+    def test_a_correct_two_wish_card_has_no_rule_flag(self):
+        # Added (2026-10-07, the later list, item i, round 1).
+        text = self.text(with_wish(lf.underemployment_routes(other_job=True),
+                                   WISHES), two_wish_rows())
+        self.assertNotIn("rule check", text)
+        self.assertNotIn("code cannot check", text)
+        self.assertIn("Ready for your decision", text)
+        # The other direction: the routes that leave out U3 get the flag.
+        text = "\n".join(self.card(self.labor_attempt(u1_only(), two_wish_rows(),
+                                                       name="a-2")))
+        self.assertIn("flag rule check: 2 of 6 people with lstatus 1 have a code "
+                      "that differs from the rule", text)
+        self.assertIn("    underemployment 0 where the rule gives 1: 1 person", text)
 
     def test_the_flag_with_its_count(self):
         text = self.text(wish_and_availability(), lf.underemployment_rows())

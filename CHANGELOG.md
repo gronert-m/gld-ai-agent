@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the underemployment rule check reads two or more wish questions (hash: pending)
+
+What changed: the role `wish` of the routes of `underemployment` can name a
+list of questions, for example a question about more hours and a question
+about another job.
+- Code computes the owner's rule from all of them: 1 when one answer is
+  yes, 0 when every answer is no, and blank in every other case.
+- One wish question still has the same form as before.
+
+Why: the check of the entry below found a false flag. A survey with two wish
+questions has correct routes that give 1 when either answer is yes. The
+role named only one question, so the card said that a correct code
+differed from the rule. A person could then pay for an agent rerun with no
+reason.
+
+What you will see: the output schema of underemployment changes in the same
+push as the entry below, so the paid rebuild question for JOB comes once.
+The fill prompt asks for a list when the survey asks two or more wish
+questions.
+
 ## 2026-10-07: code flags an underemployment code that breaks the owner's rule (hash: pending)
 
 What changed: the card of `underemployment` gets the **rule check**, as the

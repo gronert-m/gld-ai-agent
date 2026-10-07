@@ -1156,14 +1156,24 @@ def question_roles_shape(variable):
             'them. Code counts the people whose nlfreason comes from the wrong '
             'question and flags them on the card. It never changes a value.'))
     if variable == 'underemployment':
+        # CHANGED (2026-10-07, the later list, item i, round 1): wish names
+        # one question or a list of questions. The check found that a survey
+        # with two wish questions (more hours, another job) got a false flag,
+        # because the role named only one of them.
+        wish = answer_role_shape(_WISH_QUESTION, 'wants more work',
+                                 'does not want more work')
         return obj({
-            'wish': answer_role_shape(_WISH_QUESTION, 'wants more work',
-                                      'does not want more work'),
+            'wish': {'oneOf': [wish, arr(wish, 1)], 'description': (
+                'One question of the wish for more work, or a list when the '
+                'survey asks two or more (for example more hours and another '
+                'job). The rule gives 1 when one answer is yes, 0 when every '
+                'answer is no, and blank in every other case.')},
         }, description=(
-            'The bound question of the owner\'s rule: an employed person who wants '
-            'more work is underemployed, and the wish alone decides. Code computes '
-            'the rule again from its answers and flags on the card the people with '
-            'lstatus 1 whose underemployment differs. It never changes a value.'))
+            'The bound questions of the owner\'s rule: an employed person who wants '
+            'more work (more hours, more work or another job) is underemployed, and '
+            'the wish alone decides. Code computes the rule again from their answers '
+            'and flags on the card the people with lstatus 1 whose underemployment '
+            'differs. It never changes a value.'))
     return None
 
 

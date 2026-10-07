@@ -345,12 +345,24 @@ def _role_question(role):
 # CHANGED (2026-10-07, the later list, item i): wish, the role of
 # underemployment.
 ANSWER_ROLES = ('search', 'availability', 'wish')
+# The roles that may name a list of questions.
+# CHANGED (2026-10-07, the later list, item i, round 1): wish, because a
+# survey can ask two or more wish questions (more hours, another job).
+LIST_ROLES = ('wish',)
+
+
+def _role_items(role):
+    """The answer roles of one role: the list of a list role, else [role]."""
+    return list(role) if isinstance(role, list) else [role]
 
 
 def _role_form(name, role):
     """True when one role has its form: an answer role is null or holds a
     question id and the lists yes and no; a reason role is null or a
-    question id."""
+    question id. A list role is also a list of one or more answer roles."""
+    if isinstance(role, list):
+        return name in LIST_ROLES and bool(role) and all(
+            isinstance(item, Mapping) and _role_form(name, item) for item in role)
     if role is None:
         return True
     if name not in ANSWER_ROLES:
@@ -371,13 +383,15 @@ def _role_problem(run, roles):
     # CHANGED (2026-10-07, the later list, item i): underemployment needs its
     # role too, as potential_lf does.
     if run.variable in ('potential_lf', 'underemployment') and any(
-            _role_question(roles[name]) is None for name in names):
+            _role_question(item) is None
+            for name in names for item in _role_items(roles[name])):
         return 'missing', []
     named = []
     for name in names:
-        question = _role_question(roles[name])
-        if question is not None and question not in named:
-            named.append(question)
+        for item in _role_items(roles[name]):
+            question = _role_question(item)
+            if question is not None and question not in named:
+                named.append(question)
     unbound = [question for question in named
                if len(run.question_parts(question)[0]) != 1]
     return ('unbound', unbound) if unbound else (None, [])
@@ -429,7 +443,11 @@ def _potential_lf_rule(run, lstatus, roles):
     wants more work, 0 when the person does not, blank when the answer is
     blank. The wish alone decides. Owner, 2026-10-04: "Underemployment
     should basically be a question among the employed, who still want to
-    work more work"."""
+    work more work".
+
+    CHANGED (2026-10-07, the later list, item i, round 1): wish can name
+    two or more questions. The rule gives 1 when one answer is yes, 0 when
+    every answer is no, and blank in every other case."""
     try:
         from . import template_adapter
     except ImportError:
@@ -437,10 +455,15 @@ def _potential_lf_rule(run, lstatus, roles):
     expected = [None] * run.n
     if run.variable == 'underemployment':
         asked = [equal(status, 1) for status in lstatus]
+        wishes = _role_items(roles['wish'])
         for row in range(run.n):
-            wish = _answer(run, roles['wish'], row) if asked[row] else None
-            if wish is not None:
-                expected[row] = 1 if wish == 'yes' else 0
+            if not asked[row]:
+                continue
+            answers = [_answer(run, wish, row) for wish in wishes]
+            if 'yes' in answers:
+                expected[row] = 1
+            elif all(answer == 'no' for answer in answers):
+                expected[row] = 0
     else:
         search, availability = roles['search'], roles['availability']
         asked = [equal(status, 3) for status in lstatus]
