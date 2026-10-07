@@ -1,5 +1,7 @@
 # Setting up the harmonization readiness pipeline
 
+The setup guide for a new Windows user is [docs/setup-guide.md](../../docs/setup-guide.md). Where the two differ, follow the setup guide.
+
 This guide takes a fresh Windows work machine from nothing to a working run.
 Follow the steps in order. Each step says how to check it worked. The
 troubleshooting table at the end covers every error seen in real setups.

@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-06: a Windows setup guide from nothing to the first run (hash: pending)
+
+What changed: `docs/setup-guide.md` is new. It takes a Windows work
+laptop from nothing to the first run of `harmonization-readiness`,
+`harmonization-prep` and `harmonization`. It is for a GLD team member who
+already has Desktop or App gateway access, and it says where each value of
+that access goes. `README.md` links the guide, and
+`Codes/readiness/SETUP.md` points to it.
+
+Why: the owner asked for "a guide on how to set this up, like starting from
+scratch but that person already has their own desktop/app gateway access".
+SETUP.md describes an older branch and misses steps, such as the short
+command for `harmonization`.
+
+What you will see: the tools do not change. Two independent readers, one
+with App access only and one with Desktop access only, followed the guide
+step by step and checked each command, path and screen text against the
+code.
+
 ## 2026-10-06: the entries of this push carry their hashes (hash: pending)
 
 What changed: the entries of option B, the subnatid1 rule, the check

@@ -1,5 +1,7 @@
 # GLD AI Agent Workplan
 
+To set up the tools on a Windows laptop, follow the [setup guide](docs/setup-guide.md).
+
 ## The change log and the glossary
 
 Every change that alters what the tools do gets a plain-language entry
