@@ -661,6 +661,10 @@ ARCHIVE_RULE = ("An Archive folder sits directly inside the folder of the "
                 "Doc/Technical/Archive or Doc/Questionnaires/Archive.")
 # The second sentence of the refusal of a new top archive.
 NO_TOP_ARCHIVE = "No tool creates a new Data/Archive or Doc/Archive."
+# The first words of the question back of a folder of many surveys
+# (_archive_refusal, create_folder). The tool changes nothing and asks which
+# survey the person means. Added 2026-10-07 (archive rule).
+WHICH_SURVEY = "which survey?"
 
 
 def _find_misplaced_archive(root: Path,
@@ -2309,7 +2313,7 @@ class SurveyTools:
                 if creates and Path(folder) == new
                 else f"{subject} would land in the new folder {where}")
         shown = "".join(ch for ch in said if ch.isprintable())
-        return (f"which survey? {shown[:1].upper()}{shown[1:]}, and that "
+        return (f"{WHICH_SURVEY} {shown[:1].upper()}{shown[1:]}, and that "
                 "place is in no survey of this folder by the GLD layout. "
                 "The tool does not guess where an archive belongs. "
                 f"{self._survey_list(layout)} Name the survey or the "
@@ -3230,7 +3234,10 @@ class SurveyTools:
         # mkdir would make.
         refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target,
                                         creates=True)
-        if refusal:
+        # The question back of a folder of many surveys waits for the
+        # refusals below, so a path that they refuse keeps its old answer.
+        asks = refusal if refusal and refusal.startswith(WHICH_SURVEY) else ""
+        if refusal and not asks:
             return refusal
         if master is not None:
             parts = target.relative_to(master).parts
@@ -3282,6 +3289,8 @@ class SurveyTools:
             return ("give a folder inside the master or harmonized folder, "
                     "for example GEO_2024_LFS_V01_M/Doc/Questionnaires.")
         if inner in TOP_ARCHIVE_FOLDERS:
+            if asks:
+                return asks
             # _archive_refusal above refused a new one, so this one is an
             # old archive that a survey already has. It stays as it is.
             existing = _existing_archive_folder(target.parent) or target
@@ -3300,6 +3309,8 @@ class SurveyTools:
                         "only, because the harmonized folder's Data holds "
                         "outputs, not deliveries. The convention place is "
                         f"{master_name}/{inner}.")
+        if asks:
+            return asks
         if inner in ARCHIVE_FOLDERS:
             # A person makes an archive by hand, often in lowercase. On a
             # case-sensitive disk a new Archive would sit beside it, so the
@@ -3377,7 +3388,7 @@ class SurveyTools:
         if not selected:
             shown = "".join(ch for ch in target.relative_to(self.root)
                             .as_posix() if ch.isprintable())
-            return (f"which survey? This folder holds many surveys, and "
+            return (f"{WHICH_SURVEY} This folder holds many surveys, and "
                     f"the tool does not guess where {shown} belongs. "
                     f"{self._survey_list(layout)} Name the survey or the "
                     "country, or say all surveys, and the folder is made "
@@ -3433,7 +3444,7 @@ class SurveyTools:
         if unknown or not selected:
             shown = "".join(ch for ch in ", ".join(unknown or [surveys])
                             if ch.isprintable())
-            return (f"which survey? No survey of this folder matches "
+            return (f"{WHICH_SURVEY} No survey of this folder matches "
                     f"{shown}. {self._survey_list(layout)} Nothing changed.")
         return selected
 

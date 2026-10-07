@@ -447,6 +447,31 @@ class TestNoArchiveOutsideTheLayout(ManyCase):
             self.tools, "convert_nesstar_to_dta",
             {"output_directory": f"{rel}/Data/Stata"}))
 
+    def test_create_folder_asks_for_a_master_outside_the_layout(self) -> None:
+        """create_folder in a master that no survey of the layout holds
+        asks which survey. A path that an older check refuses keeps that
+        refusal, so its answer does not change."""
+        master = (self.many / "Old" / "a" / "b" / "GEO_2023_LFS"
+                  / "GEO_2023_LFS_V01_M")
+        make_master(master)
+        rel = master.relative_to(self.many).as_posix()
+        _deep, nested = self.deep_master("Work/data/original/archive")
+        before = tree(self.base)
+        out = self.tools.create_folder(f"{rel}/Doc/Questionnaires/Archive",
+                                       confirm=self.yes)
+        self.assertTrue(out.startswith(
+            f"which survey? The folder {rel}/Doc/Questionnaires/Archive is a "
+            "new archive folder, and that place is in no survey of this "
+            "folder by the GLD layout."), out)
+        out = self.tools.create_folder(f"{nested}/Data/Archive",
+                                       confirm=self.yes)
+        self.assertEqual(
+            f"refusing: the folder {nested}/Data/Archive puts "
+            "GEO_2023_LFS_V01_M inside a data folder. A master or harmonized "
+            "folder never sits inside Data or Doc. Nothing changed.", out)
+        self.assertEqual([], self.asked)
+        self.assertEqual(before, tree(self.base))
+
     def test_a_move_into_an_existing_folder_outside_the_layout(self) -> None:
         """A move into a folder that exists makes no new archive, so it
         needs no survey."""
