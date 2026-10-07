@@ -870,6 +870,42 @@ class CapTests(Folders):
         self.assertGreaterEqual(cut["raw_files_more"], 5)
         self.assertLessEqual(len(answer.reply["source"]["raw_files"]), ey.MAX_RAW_FILES)
 
+    def test_every_reply_and_refusal_goes_through_the_cap(self):
+        # Added (2026-10-07, check round 3). (C) A refusal, and a reply that
+        # _read does not build, skipped _fit. Now _answer sends each one
+        # through it. (W) A reply under the cap does not change.
+        normal = ey._refused(ey.BAD_VARIABLE)
+        self.assertEqual({"status": "refused", "reason": ey.BAD_VARIABLE}, normal.reply)
+        small = {"source": {"country": "TST", "year": 2023}, "looked_in": "L" * 100,
+                 "notes": ["N" * 100], "other_years": ["Y" * 30] * 20}
+        kept = ey._answer(json.loads(json.dumps(small)), ("key",), "line")
+        self.assertEqual(small, kept.reply)
+        self.assertEqual(ey.to_json(small), kept.text)
+        # (C) A refusal of 20,000 characters keeps its form and loses its end.
+        long = ey._refused("R" * 20_000)
+        self.assertLessEqual(len(long.text), ey.MAX_REPLY_CHARS)
+        self.assertEqual(["status", "reason"], list(long.reply))
+        self.assertEqual("refused", long.reply["status"])
+        self.assertTrue(long.reply["reason"].startswith("R" * 7_000))
+        self.assertTrue(long.reply["reason"].endswith("R..."))
+        # (C) A reply of the no-do-file form: the far year lines go first
+        # and cut counts them, then the longest text loses its end.
+        reply = {"source": {"country": "TST", "year": 2023}, "looked_in": "L" * 3_000,
+                 "notes": ["N" * 5_000], "other_years": ["Y" * 300] * 20}
+        answer = ey._answer(reply, ("key",), "line")
+        self.assertLessEqual(len(answer.text), ey.MAX_REPLY_CHARS)
+        self.assertEqual((("key",), "line"), (answer.key, answer.line))
+        self.assertEqual(["Y" * 300], answer.reply["other_years"])
+        self.assertEqual({"other_years": 19}, answer.reply["cut"])
+        self.assertEqual("L" * 3_000, answer.reply["looked_in"])
+        self.assertTrue(answer.reply["notes"][0].endswith("N..."))
+        self.assertGreater(len(answer.reply["notes"][0]), 4_000)
+        # (C) A reply of many short texts that nothing can shorten gives
+        # one short refusal. No reply of the module has this form.
+        crowd = ey._answer({"status": "x", "items": ["ab"] * 3_000})
+        self.assertEqual({"status": "refused", "reason": ey.TOO_LONG}, crowd.reply)
+        self.assertLessEqual(len(crowd.text), ey.MAX_REPLY_CHARS)
+
     def test_at_most_12_columns_are_profiled_in_the_order_of_the_block(self):
         current = make_year(self.root, CURRENT)
         names = [f"Q{index}" for index in range(15)]
@@ -970,6 +1006,50 @@ class WordTests(Folders):
                 self.assertIsNone(answer.key)
                 self.assertLessEqual(len(answer.text), ey.MAX_REPLY_CHARS)
         self.assertIsNotNone(provider.dispatch({"variable": "lstatus", "survey": "hies"}).key)
+
+    def test_a_refusal_lists_at_most_20_survey_names(self):
+        # Added (2026-10-07, check round 3). (C) A country folder with 40
+        # other survey names of 220 characters gave a refusal of 8,979
+        # characters, over the cap. The refusal now lists 20 names and
+        # counts the rest. (W) A known long name still runs, and a list of
+        # 20 names shows in full, as before.
+        current = make_year(self.root, CURRENT)
+        surveys = [f"S{index:02d}" + "Y" * 217 for index in range(40)]
+        for survey in surveys:
+            make_year(self.root, f"TST_2023_{survey}", do_text=None)
+        provider = ey.EarlierYears(current)
+        self.assertEqual(sorted(surveys), sorted(provider.surveys()))
+        names = ["LFS", *provider.surveys()]
+        # The old refusal of this tree breaks the cap, so the tree tests it.
+        self.assertGreater(len(ey.to_json({"status": "refused", "reason": ey.NO_SURVEY.format(
+            survey="NOPE", country="TST", names=", ".join(names))})), ey.MAX_REPLY_CHARS)
+        answer = provider.dispatch({"variable": "lstatus", "survey": "NOPE"})
+        self.assertLessEqual(len(answer.text), ey.MAX_REPLY_CHARS)
+        self.assertIsNone(answer.key)
+        self.assertEqual({"status": "refused", "reason": ey.NO_SURVEY.format(
+            survey="NOPE", country="TST",
+            names=", ".join(names[:20]) + " and 21 more")}, answer.reply)
+        self.assertIn(names[1], answer.reply["reason"])
+        self.assertNotIn(names[20], answer.reply["reason"])
+        # (W) A long survey name that the person names still runs. Its year
+        # has no do-file, and the reply under the cap gets no cut.
+        named = provider.dispatch({"variable": "lstatus", "survey": surveys[5].lower()})
+        self.assertIsNotNone(named.key)
+        self.assertEqual(surveys[5], named.reply["source"]["survey"])
+        self.assertLessEqual(len(named.text), ey.MAX_REPLY_CHARS)
+        self.assertNotIn("cut", named.reply)
+        # (W) 20 names: the refusal lists all of them, as before.
+        root = self.base / "twenty" / "TST"
+        current = make_year(root, CURRENT)
+        for index in range(19):
+            make_year(root, f"TST_2023_S{index:02d}", do_text=None)
+        provider = ey.EarlierYears(current)
+        names = ["LFS", *provider.surveys()]
+        self.assertEqual(20, len(names))
+        answer = provider.dispatch({"variable": "lstatus", "survey": "NOPE"})
+        self.assertEqual({"status": "refused", "reason": ey.NO_SURVEY.format(
+            survey="NOPE", country="TST", names=", ".join(names))}, answer.reply)
+        self.assertNotIn("more", answer.reply["reason"])
 
 
 # ---------------------------------------------------------------------------

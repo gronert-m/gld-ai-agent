@@ -79,6 +79,10 @@ MAX_OPERATIONS = 40
 MAX_DESCRIPTION_CHARS = 1_200
 # A refusal shows at most this many characters of a bad survey argument.
 MAX_ECHO_CHARS = 32
+# A refusal lists at most this many survey names and a count of the rest
+# (check round 3, 2026-10-07: 41 survey names of up to 220 characters gave
+# a refusal of 8,979 characters).
+MAX_SURVEY_NAMES = 20
 # The walk: at most this depth under the root, this many folders listed and
 # this many survey folders. A root such as the GLD GitHub clone holds the
 # survey folders two levels down (<root>/GEO/GEO_2022_LFS).
@@ -143,6 +147,8 @@ BAD_VARIABLE = "Give the variable as a Stata name of 1 to 32 characters."
 BAD_YEAR = "Give the year as a whole number from the years in reach."
 BAD_COLUMNS = "Give 1 to 12 distinct raw column names, each a Stata name."
 FAILED = "The look-up failed ({error}). Answer without it."
+TOO_LONG = (f"The reply was over {MAX_REPLY_CHARS:,} characters, so code sent "
+            "none. Answer without it.")
 LINE = "Earlier year: {where}, {do_file}, {lines}"
 LINES = "lines {first} to {last}"
 
@@ -226,7 +232,19 @@ class Answer:
 
 def _answer(reply: dict[str, Any], key: tuple[Any, ...] | None = None,
             line: str | None = None) -> Answer:
+    """Every reply and every refusal goes through _fit here, so the cap
+    of MAX_REPLY_CHARS holds for every call (check round 3, 2026-10-07).
+    A reply under the cap does not change."""
+    _fit(reply, [])
     return Answer(reply, to_json(reply), key, line)
+
+
+def _some(names: Sequence[str], most: int = MAX_SURVEY_NAMES) -> str:
+    """The names joined by ", ": at most ``most`` names, then "and N more"
+    for the rest."""
+    shown = ", ".join(names[:most])
+    left = len(names) - most
+    return f"{shown} and {left} more" if left > 0 else shown
 
 
 def _refused(reason: str) -> Answer:
@@ -1039,7 +1057,8 @@ class EarlierYears:
             if chosen is None:
                 # The refusal shows at most MAX_ECHO_CHARS characters of the
                 # argument (check round 2, 2026-10-07: a survey argument of
-                # 20,000 characters gave a refusal of 20,095 characters).
+                # 20,000 characters gave a refusal of 20,095 characters). It
+                # lists at most MAX_SURVEY_NAMES names (check round 3).
                 if not isinstance(survey, str):
                     shown = "The survey argument"
                 elif len(survey) > MAX_ECHO_CHARS:
@@ -1047,7 +1066,7 @@ class EarlierYears:
                 else:
                     shown = survey
                 return _refused(NO_SURVEY.format(survey=shown, country=self.country,
-                                                 names=", ".join(names)))
+                                                 names=_some(names)))
             survey = chosen
         return self.lookup(variable=variable, year=year, columns=columns,
                            survey=survey, today=today, seen=seen)
@@ -1478,20 +1497,26 @@ def _fit(reply: dict[str, Any], block_rows: list[tuple[str, bool]]) -> None:
     today's codes first (the last column first), then the profiles of the
     last columns, then the far year lines, the helpers, the other names
     and the raw inputs from the end, then the comment lines of the block
-    from the top and its code lines from the end. Last come the raw file
+    from the top and its code lines from the end. Then come the raw file
     names of the source and the names of ``cut`` (check round 1,
     2026-10-07: 600 helpers broke the cap). ``cut`` names what went, at
-    most MAX_CUT_NAMES names in a list and a count of the rest."""
-    cut = reply["cut"]
+    most MAX_CUT_NAMES names in a list and a count of the rest. Last, the
+    longest text loses its end, with "..." (check round 3, 2026-10-07:
+    a refusal, a note or a folder name). A reply under the cap does not
+    change, and a reply with no ``cut`` gets one only when a part goes."""
 
     def size() -> int:
         return len(to_json(reply))
 
+    if size() <= MAX_REPLY_CHARS:
+        return
+
     def count(part: str) -> None:
+        cut = reply.setdefault("cut", {})
         cut[part] = cut.get(part, 0) + 1
 
     def note(part: str, value: Any) -> None:
-        names = cut.setdefault(part, [])
+        names = reply.setdefault("cut", {}).setdefault(part, [])
         names.insert(0, value)
         if len(names) > MAX_CUT_NAMES:
             names.pop()
@@ -1535,14 +1560,45 @@ def _fit(reply: dict[str, Any], block_rows: list[tuple[str, bool]]) -> None:
         block_rows.pop()
         reply["block"].pop()
         count("block_code_lines")
-    files = reply["source"].get("raw_files") or []
+    files = (reply.get("source") or {}).get("raw_files") or []
     while size() > MAX_REPLY_CHARS and files:
         files.pop()
         count("raw_files_more")
+    cut = reply.get("cut") or {}
     for part in [name for name, value in cut.items() if isinstance(value, list)]:
         while size() > MAX_REPLY_CHARS and cut[part]:
             cut[part].pop()
             count(f"{part}_more")
+    while size() > MAX_REPLY_CHARS:
+        place = _longest_text(reply)
+        if place is None:
+            break
+        holder, at, text = place
+        keep = max(len(text) - (size() - MAX_REPLY_CHARS) - 3, 0)
+        holder[at] = text[:keep] + "..."
+    if size() > MAX_REPLY_CHARS:
+        # No text is longer than "..." and the reply is still too long.
+        # No reply of this module has that shape; the line keeps the cap.
+        reply.clear()
+        reply.update({"status": "refused", "reason": TOO_LONG})
+
+
+def _longest_text(value: Any) -> tuple[Any, Any, str] | None:
+    """(the dict or list that holds it, its key or index, the text) of the
+    longest text of more than 3 characters in the reply, or None."""
+    best: tuple[Any, Any, str] | None = None
+    stack = [value]
+    while stack:
+        holder = stack.pop()
+        items = (holder.items() if isinstance(holder, dict)
+                 else enumerate(holder) if isinstance(holder, list) else ())
+        for at, item in items:
+            if isinstance(item, str):
+                if len(item) > 3 and (best is None or len(item) > len(best[2])):
+                    best = (holder, at, item)
+            elif isinstance(item, (dict, list)):
+                stack.append(item)
+    return best
 
 
 __all__ = ["Answer", "EARLIER_WORDS", "EarlierYears", "MAX_REPLY_CHARS", "PART",

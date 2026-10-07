@@ -1958,8 +1958,9 @@ year with a do-file), the `*<_variable_>` block of its do-file with the line
 numbers, the raw columns and the **helpers** of the block, a profile of the
 raw columns in the data of that year under the privacy gate of the fill,
 and the same names in today's data. A block whose close marker has no
-slash ends at the next `*<_variable_>` line. The reply holds at most 8,000
-characters. Another survey name of the country (for example HIES next to
+slash ends at the next `*<_variable_>` line. Every reply and every refusal
+holds at most 8,000 characters, and a refusal lists at most 20 survey
+names. Another survey name of the country (for example HIES next to
 LFS) is listed and used only when the person names it. A message that asks
 about an earlier year and names no source is no **comparison request**: it
 gets no comparison tool and no **token question**. The look-up needs no

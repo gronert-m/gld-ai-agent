@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: Every reply and refusal of the earlier-year look-up keeps the cap (hash: pending)
+
+What changed: the check of `earlier_harmonization` (round 3) found one
+fault, and it is fixed.
+- A refusal of an unknown survey now lists at most 20 survey names, then
+  "and N more" for the rest. Before, it listed every survey name of the
+  country. In an invented country folder with 40 other survey names of 220
+  characters, the refusal had 8,979 characters, over the cap of 8,000. Now
+  it has 4,329 characters and names 20 surveys.
+- Every reply and every refusal now goes through the same cap. Before,
+  only the reply with a block did. If a reply is still too long after the
+  other cuts, its longest text loses its end, with "...". A reply under the
+  cap does not change.
+
+Why: the reply cap must hold for every call. In the GLD clone, a country
+has at most 4 other survey names, so no real look-up reached this case.
+
+What you will see: nothing changes for GEO. All 1,247 look-ups of GEO 2017
+to 2023 give the same reply as before. No card, payload or contract
+changes.
+
+---
+
 ## 2026-10-07: The earlier-year look-up finds the column of a recode and shows the recode of a helper (hash: pending)
 
 What changed: the check of `earlier_harmonization` (round 2) found three
