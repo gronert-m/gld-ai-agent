@@ -89,6 +89,12 @@ a role. It reads relationharm, or relationcs with the codes of each role.
 It uses the approved hhid, or the prep key before hhid is approved, and it
 gives counts only.
 <!-- end tool -->
+<!-- tool: run_calculation -->
+When no other data tool answers a question about the data, write a short
+Python calculation with `run_calculation` on the assembled dataset. Print
+counts, shares and summaries, never a row. A calculation informs your
+proposal; the proposal still uses only the operations of the schema.
+<!-- end tool -->
 <!-- tool: read_questionnaire_pages -->
 Use `search_questionnaire` and `read_questionnaire_pages` to see a page. A
 page read gives the text of the page, and also its image when the text is

@@ -15,6 +15,7 @@ Two directions, as the owner asks for every check:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -215,9 +216,15 @@ class CorrectWorkRuns(_Base):
         for code in ("df.rename(columns={'age': 'years'}).columns.tolist()",
                      "df.eval('age + 1').max()",
                      "print(df.head(2).to_csv())",
+                     "print(df.head(2).to_csv(index=False))",
                      "df.head(2).to_json()"):
             with self.subTest(code=code):
                 self.assertEqual((None, []), calc.python_check(code))
+        # The other direction: a target, by place or by name, is a flag.
+        for code in ("df.to_csv('x.csv')", "df.to_csv(path_or_buf='x.csv')",
+                     "df.to_html(buf='x.html')", "df.to_json(**{'a': 1})"):
+            with self.subTest(code=code):
+                self.assertEqual(1, len(calc.python_check(code)[1]))
         answer = self.tool().run(
             DATASET, "df.rename(columns={'age': 'years'}).columns.tolist()")
         self.assertEqual("ok", answer.status)
@@ -465,6 +472,42 @@ class TheHookBlocks(_Base):
                 answer = self.blocked(code)
                 self.assertIn(reason, answer.text)
                 self.assertNotIn("H000000", answer.text)
+
+    def test_the_writers_and_readers_that_open_a_file_in_c(self):
+        """pyarrow, PyTables and ReadStat open a file in C, with no open
+        event. The guard checks their path before they run."""
+        target = ROOT / "Data" / "Stata" / "persons.dta"
+        cases = {
+            f"import pyreadstat\npyreadstat.write_dta(df, {str(target)!r})":
+                "a write outside the scratch folder",
+            "import pyreadstat\n"
+            f"pyreadstat.read_sav({str(OUTSIDE / 'secret.csv')!r})":
+                "a read outside the data and the scratch folder",
+        }
+        if importlib.util.find_spec("pyarrow") is not None:
+            cases[f"df.head().to_parquet({str(ROOT / 'Data' / 'x.parquet')!r})"] = \
+                "a write outside the scratch folder"
+            cases[f"pd.read_parquet({str(OUTSIDE / 'secret.csv')!r})"] = \
+                "a read outside the data and the scratch folder"
+        if importlib.util.find_spec("tables") is not None:
+            cases[f"df.head().to_hdf({str(ROOT / 'Data' / 'x.h5')!r}, "
+                  "key='k')"] = "a write outside the scratch folder"
+            cases[f"pd.HDFStore({str(ROOT / 'Data' / 's.h5')!r}, mode='w')"] = \
+                "a write outside the scratch folder"
+        for code, reason in cases.items():
+            with self.subTest(code=code):
+                self.assertIn(reason, self.blocked(code).text)
+        self.assertEqual(pd.read_stata(target).shape, (2_000, 9))
+
+    @unittest.skipIf(importlib.util.find_spec("pyarrow") is None,
+                     "pyarrow is not installed")
+    def test_after_a_yes_a_parquet_file_lands_in_the_scratch_folder(self):
+        answer = self.tool(ask=lambda lines: True).run(
+            DATASET, "df.head().to_parquet('out.parquet')\n"
+                     "pd.read_parquet('out.parquet').shape")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("(5, 9)", answer.text)
+        self.assertTrue((self.scratch / "out.parquet").is_file())
 
     def test_two_evasions_with_no_flag_are_blocked(self):
         leak = ROOT / "Data" / "evasion.csv"

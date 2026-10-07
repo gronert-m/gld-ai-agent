@@ -118,9 +118,12 @@ READ_METHODS = frozenset({
     "read_orc", "load", "loadtxt", "genfromtxt", "fromfile", "memmap",
     "read_text", "read_bytes",
 })
-# A to_* method with no target returns text and writes nothing.
+# A to_* method with no target returns text and writes nothing. The target
+# is the first positional argument or one of TARGET_KEYWORDS, so
+# to_csv(index=False) only returns text.
 TEXT_WHEN_EMPTY = frozenset({"to_csv", "to_json", "to_html", "to_latex",
                              "to_markdown", "to_xml"})
+TARGET_KEYWORDS = frozenset({"path_or_buf", "buf", "path_or_buffer", "path"})
 # The attributes of a frame or a traceback. They reach the runner's own
 # names, the hook among them.
 FRAME_ATTRIBUTES = frozenset({
@@ -173,7 +176,9 @@ def python_check(code: str) -> tuple[dict | None, list[dict]]:
                 add(node, f"{node.attr} reaches the runner's own frames")
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             name = node.func.attr
-            empty = not node.args and not node.keywords
+            empty = not node.args and not any(
+                keyword.arg is None or keyword.arg in TARGET_KEYWORDS
+                for keyword in node.keywords)
             if name in WRITE_METHODS and not (name in TEXT_WHEN_EMPTY
                                               and empty):
                 add(node, f"{name} writes a file")

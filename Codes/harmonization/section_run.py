@@ -2497,6 +2497,11 @@ def run_agent(
                 survey, screen, pause=live.close, resume=before_turn)
             if readme is not None:
                 options["readme"] = readme
+            # CHANGED (2026-10-07, calculation tool): the typed yes of a
+            # calculation with a calculation flag, with the same pause of
+            # the live line.
+            options["calc_ask"] = card_conversation.calc_asker(
+                screen, pause=live.close, resume=before_turn)
             earlier = state.paid_step
             try:
                 return talk(survey, payload_of(variable), variable=variable,

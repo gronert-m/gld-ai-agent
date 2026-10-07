@@ -156,6 +156,37 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
     def household_named(raw, target) -> bool:
         return household.named(raw) or household.named(target)
 
+    def check_path(raw, writing: bool) -> None:
+        """The rule of one path that is opened, by an open event or by a
+        reader or writer that opens the file in C (guard_native)."""
+        target = _norm(raw)
+        if target is None:
+            return
+        if household_named(raw, target):
+            refuse("the household list", target)
+        if writing:
+            if not _inside(target, scratch_n):
+                refuse("a write outside the scratch folder", target)
+            return
+        if in_library(target):
+            return
+        if not readable(target):
+            refuse("a read outside the data and the scratch folder", target)
+        if household.refused(target):
+            refuse("the household list", target)
+
+    def checked(raw, writing: bool) -> None:
+        """check_path while the guard is armed, for a native reader or
+        writer. The check itself reads the first line of a file, so the
+        hook stands aside during it."""
+        if not state["armed"] or getattr(local, "busy", False):
+            return
+        local.busy = True
+        try:
+            check_path(raw, writing)
+        finally:
+            local.busy = False
+
     def hook(event: str, args: tuple) -> None:
         if not state["armed"] or getattr(local, "busy", False):
             return
@@ -163,26 +194,11 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
         try:
             if event == "open":
                 path, mode, flags = (tuple(args) + (None, None, None))[:3]
-                target = _norm(path)
-                if target is None:
-                    return
-                if household_named(path, target):
-                    refuse("the household list", target)
                 writing = ((isinstance(mode, str)
                             and any(c in mode for c in "wax+"))
                            or bool(isinstance(flags, int)
                                    and flags & WRITE_FLAGS))
-                if writing:
-                    if not _inside(target, scratch_n):
-                        refuse("a write outside the scratch folder", target)
-                    return
-                if in_library(target):
-                    return
-                if not readable(target):
-                    refuse("a read outside the data and the scratch folder",
-                           target)
-                if household.refused(target):
-                    refuse("the household list", target)
+                check_path(path, writing)
             elif event in CHANGE_EVENTS:
                 for index in CHANGE_EVENTS[event]:
                     if index < len(args):
@@ -218,7 +234,91 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             local.busy = False
 
     state["refuse"] = refuse
+    state["check"] = checked
     return hook, blocked, state
+
+
+# The readers and writers that open their file in C, so the audit hook sees
+# no open event: (module, function, place of the path, name of the path,
+# writes). guard_native wraps each one with the rule of the hook.
+NATIVE_IO = (
+    ("pandas.io.parquet", "to_parquet", 1, "path", True),
+    ("pandas.io.feather_format", "to_feather", 1, "path", True),
+    ("pandas.io.orc", "to_orc", 1, "path", True),
+    ("pandas.io.pytables", "to_hdf", 0, "path_or_buf", True),
+    ("pandas.io.parquet", "read_parquet", 0, "path", False),
+    ("pandas.io.feather_format", "read_feather", 0, "path", False),
+    ("pandas.io.orc", "read_orc", 0, "path", False),
+    ("pandas.io.pytables", "read_hdf", 0, "path_or_buf", False),
+    *(("pyreadstat", name, 1, "dst_path", True)
+      for name in ("write_dta", "write_sav", "write_por", "write_xport")),
+    *(("pyreadstat", name, 0, "filename_path", False)
+      for name in ("read_dta", "read_sav", "read_por", "read_xport",
+                   "read_sas7bdat", "read_sas7bcat")),
+    *(("pyreadstat", name, 1, "file_path", False)
+      for name in ("read_file_in_chunks", "read_file_multiprocessing")),
+)
+
+
+def guard_native(state: dict) -> None:
+    """Give the readers and writers of NATIVE_IO the rule of the hook.
+
+    pyarrow, PyTables and ReadStat open a file in C, so a write by
+    to_parquet, to_feather, to_orc, to_hdf or pyreadstat.write_dta, and a
+    read by their readers, raises no open event. Each function, in its own
+    module and wherever pandas or pyreadstat name it, gets a wrapper that
+    checks the path first. The HDFStore class checks its path and its mode.
+    A direct call of pyarrow, PyTables or h5py is not covered: the code must
+    import such a library, which is a calculation flag."""
+    import importlib
+
+    def path_of(args, kwargs, place, name):
+        value = kwargs.get(name) if name in kwargs else (
+            args[place] if len(args) > place else None)
+        return value if isinstance(value, (str, bytes, os.PathLike)) else None
+
+    for module_name, name, place, keyword, writes in NATIVE_IO:
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        original = getattr(module, name, None)
+        if original is None:
+            continue
+
+        def guarded(*args, _original=original, _place=place,
+                    _keyword=keyword, _writes=writes, **kwargs):
+            target = path_of(args, kwargs, _place, _keyword)
+            if target is not None:
+                state["check"](target, _writes)
+            return _original(*args, **kwargs)
+
+        holders = [module, sys.modules.get("pandas"),
+                   sys.modules.get("pyreadstat"),
+                   sys.modules.get("pyreadstat.pyreadstat")]
+        for holder in holders:
+            if holder is None:
+                continue
+            for attr in dir(holder):
+                try:
+                    if getattr(holder, attr) is original:
+                        setattr(holder, attr, guarded)
+                except Exception:  # noqa: BLE001 - a read-only attribute
+                    continue
+    try:
+        pytables = importlib.import_module("pandas.io.pytables")
+    except ImportError:
+        return
+    store_init = pytables.HDFStore.__init__
+
+    def store(self, *args, **kwargs):
+        target = path_of(args, kwargs, 0, "path")
+        mode = kwargs.get("mode", args[1] if len(args) > 1 else "a")
+        if target is not None:
+            state["check"](target, str(mode) != "r")
+        return store_init(self, *args, **kwargs)
+
+    pytables.HDFStore.__init__ = store
 
 
 def stub_fork_exec(state: dict) -> None:
@@ -400,6 +500,7 @@ def main() -> None:
                                       job["dataset"], household_guard,
                                       job.get("root") or "")
     stub_fork_exec(state)
+    guard_native(state)
     sys.addaudithook(hook)
     writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
     ran = time.monotonic()

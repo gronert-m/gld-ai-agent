@@ -3238,7 +3238,10 @@ others").
 run, a static check reads the code. During the run, an audit hook blocks
 a write outside the **calculation scratch folder**, a delete, another
 program, the network, native code and the household list, also after a
-typed yes. The guard stops model mistakes and plain injections from survey
+typed yes. The readers and writers that open a file in C, where the hook
+sees nothing (`to_parquet`, `to_feather`, `to_orc`, `to_hdf`, `HDFStore`
+and the readers and writers of pyreadstat), check their path by the same
+rule. The guard stops model mistakes and plain injections from survey
 documents. It is not a sandbox: deliberate, obfuscated code can get past
 an audit hook, and the **calculation log** keeps every code.
 

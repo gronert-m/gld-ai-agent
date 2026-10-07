@@ -757,13 +757,25 @@ class _LiveLine:
         self.checked = False
 
 
+class _ColumnLoader:
+    """Read the confirmed assembly once, when the first cross-tab asks.
+
+    CHANGED (2026-10-07, calculation tool): the loader is an object that
+    also carries ``payload``. A fill session and the card conversation
+    build run_calculation on the same confirmed dataset from it
+    (section_session.calculator_for). A call reads the columns as before.
+    """
+
+    def __init__(self, payload: payload_builder.PayloadBuild) -> None:
+        self.payload = payload
+        self._held: dict[str, dict[str, Any]] = {}
+
+    def __call__(self) -> dict[str, Any]:
+        if "columns" not in self._held:
+            self._held["columns"] = _load_columns(self.payload)
+        return self._held["columns"]
+
+
 def _column_loader(payload: payload_builder.PayloadBuild) -> Callable[[], dict[str, Any]]:
     """Read the confirmed assembly once, when the first cross-tab asks."""
-    held: dict[str, dict[str, Any]] = {}
-
-    def load() -> dict[str, Any]:
-        if "columns" not in held:
-            held["columns"] = _load_columns(payload)
-        return held["columns"]
-
-    return load
+    return _ColumnLoader(payload)

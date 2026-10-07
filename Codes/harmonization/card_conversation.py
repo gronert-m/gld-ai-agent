@@ -482,6 +482,7 @@ class CardConversation(section_session.SectionFillSession):
                  mode: str = CHANGE_MODE,
                  earlier: Iterable[Mapping[str, Any]] | None = None,
                  earlier_provider: Any = None,
+                 calc_ask: Callable[[list[str]], bool | None] | None = None,
                  **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
@@ -520,6 +521,14 @@ class CardConversation(section_session.SectionFillSession):
         # runs write_readme in the main thread during a watched turn.
         self._lock = threading.RLock()
         self._fenced = False
+        # CHANGED (2026-10-07, calculation tool): ``calc_ask`` asks the
+        # person a typed yes for a calculation with a calculation flag
+        # (calc_asker), or None: then such code does not run. It exists
+        # before the fill __init__, because _calc_person() reads it there.
+        # ``_calc_lines`` holds the screen line of each calculation of the
+        # current message.
+        self._calc_ask = calc_ask
+        self._calc_lines: list[str] = []
         self._pending: tuple[threading.Thread, Any] | None = None
         self._calls: escape_keys.MainCalls | None = None
         self.card_facts = dict(card_facts)
@@ -554,6 +563,8 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-02, stop one message): True after a cut that the
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
+        if self.calc is not None:
+            self.calc.show = self._calc_lines.append
 
     def _benchmark_card(self) -> Any:
         """The card that the comparison tools read (Added 2026-10-03,
@@ -632,6 +643,28 @@ class CardConversation(section_session.SectionFillSession):
             tools.append(provider.schema())
         return tools
 
+    def _calc_person(self) -> bool:
+        """Whether the person can type yes to a calculation flag (Added
+        2026-10-07, calculation tool)."""
+        return self._calc_ask is not None
+
+    def _person_calc_ask(self, lines: list[str]) -> bool | None:
+        """The typed yes of a flagged calculation, asked in the main thread
+        (_main_call). After a cut the worker never asks, and None says no
+        person, so nothing runs."""
+        if self._calc_ask is None:
+            return None
+        try:
+            return self._main_call(lambda: self._calc_ask(lines))
+        except escape_keys.CallCancelled:
+            return None
+
+    @property
+    def calc_lines(self) -> tuple[str, ...]:
+        """The screen line of each calculation of the last message (Added
+        2026-10-07, calculation tool)."""
+        return tuple(self._calc_lines)
+
     def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The tools of the mode (Added 2026-10-07, small [s] context).
         Change mode keeps every tool of the fill. Question mode drops the
@@ -666,6 +699,23 @@ class CardConversation(section_session.SectionFillSession):
             # Every tool of the session answers in JSON.
             return section_session._canonical_json(
                 {"tool": README_TOOL, "result": result})
+        # CHANGED (2026-10-07, calculation tool): run_calculation runs
+        # outside the lock, because a flagged calculation asks in the main
+        # thread, as write_readme does. A cut (the fence) kills the child.
+        if name == section_session.CALC_TOOL and self.calc is not None:
+            with self._lock:
+                if self._fenced or self.should_stop():
+                    return self._stopped_reply()
+            self._tell(action="running a calculation")
+            answer = self.calc.call(arguments, ask=self._person_calc_ask,
+                                    cancelled=lambda: self._fenced)
+            with self._lock:
+                if self._fenced:
+                    return self._stopped_reply()
+                self._calc_progress(answer)
+            return section_session._canonical_json({
+                "tool": section_session.CALC_TOOL, "status": answer.status,
+                "result": answer.text})
         with self._lock:
             if self._fenced:
                 return self._stopped_reply()
@@ -948,6 +998,11 @@ class CardConversation(section_session.SectionFillSession):
         message ends before the next message (settle, which calls
         ``waiting`` once when it must wait)."""
         self.settle(waiting)
+        # CHANGED (2026-10-07, calculation tool): each message is a new turn
+        # of run_calculation: its cap starts again.
+        self._calc_lines.clear()
+        if self.calc is not None:
+            self.calc.new_turn()
         # CHANGED (2026-10-03, compare): the comparison tools and the change
         # tools follow the message too (_offers).
         self._set_message(message)
@@ -1257,6 +1312,42 @@ def readme_tool(survey: Path | str, screen: Any, *,
     return write
 
 
+def calc_asker(screen: Any, *,
+               pause: Callable[[], None] | None = None,
+               resume: Callable[[], None] | None = None
+               ) -> Callable[[list[str]], bool | None]:
+    """The typed yes of a calculation with a calculation flag.
+
+    Added (2026-10-07, calculation tool). The panel shows the code and its
+    flags with the real characters (control characters as escapes, as
+    ui.gate_confirm shows them). ``pause`` stops the live line before the
+    panel and ``resume`` starts it again. The answer is True for a yes,
+    False for another answer, and None at the end of input (no person)."""
+    import ui  # noqa: PLC0415 - Codes/readiness
+
+    def shown(line: str) -> str:
+        return "".join(ch if ch == "\t" or ch.isprintable()
+                       else repr(ch)[1:-1] for ch in str(line))
+
+    def ask(lines: list[str]) -> bool | None:
+        if pause is not None:
+            pause()
+        try:
+            screen.blank()
+            for line in lines:
+                screen.line(shown(line), 4)
+            answer = screen.ask("Type yes to run this calculation: ")
+            if answer is None:
+                screen.end_prompt_line()
+                return None
+            return ui.is_yes(answer)
+        finally:
+            if resume is not None:
+                resume()
+
+    return ask
+
+
 def reply_lines(reply: str) -> list[str]:
     """The reply folded at the card width, one paragraph per line of the
     reply, with control characters removed. The transport text of a stopped
@@ -1352,6 +1443,7 @@ def talk(
     after_turn: Callable[[], None] | None = None,
     readme: Callable[[Mapping[str, Any]], str] | None = None,
     column_index: bool = False,
+    calc_ask: Callable[[list[str]], bool | None] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -1483,7 +1575,8 @@ def talk(
                 session = None
             if session is None:
                 session = start(message, mode, runner_factory, status=status,
-                                held=held, readme=readme, temporary=carried)
+                                held=held, readme=readme, temporary=carried,
+                                calc_ask=calc_ask)
             if before_turn is not None:
                 before_turn()
             reply = session.ask(message, keys=KEYS())
@@ -1513,6 +1606,10 @@ def talk(
         # look-up of another year, so the person sees the source even when
         # the agent does not cite it.
         for line in getattr(session, "earlier_lines", ()) or ():
+            screen.dim(line, 4)
+        # CHANGED (2026-10-07, calculation tool): one dim line for each
+        # calculation of the message.
+        for line in getattr(session, "calc_lines", ()) or ():
             screen.dim(line, 4)
         if session.accepted:
             section_session.write_fill_task(
@@ -1641,6 +1738,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            earlier: Iterable[Mapping[str, Any]] | None = None,
            temporary: Mapping[str, Any] | None = None,
            earlier_provider: Any = None,
+           calc_ask: Callable[[list[str]], bool | None] | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1695,7 +1793,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     session = CardConversation(
         card_facts=facts, card_attempt=card_root.name, message=message,
         readme=readme, benchmark_card=card, mode=mode, earlier=earlier,
-        earlier_provider=earlier_provider,
+        earlier_provider=earlier_provider, calc_ask=calc_ask,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

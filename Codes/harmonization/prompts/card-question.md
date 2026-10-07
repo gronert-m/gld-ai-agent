@@ -65,6 +65,12 @@ constant, size or composition. Examples are "is urban the same for each
 member?", "how big are the households?" and "does each household have one
 head?". Reply with the counts of its answer, never a household id.
 <!-- end tool -->
+<!-- tool: run_calculation -->
+When no other data tool answers a question about the data, write a short
+Python calculation with `run_calculation`. Print counts, shares and
+summaries, never a row. Reply with the numbers it printed and the code in
+one line.
+<!-- end tool -->
 When no tool can answer a question about the data, say in one line which
 tool is missing. When the answer needs a document and the person did not
 ask you to look, say so in one line and stop.

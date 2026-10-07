@@ -577,8 +577,13 @@ class QuestionnaireReadSession:
         log_entries: Sequence[Any] | None = None,
         on_accept: Callable[[dict[str, Any]], None] | None = None,
         document_map: Mapping[str, Any] | None = None,
+        calc: Any = None,
     ) -> None:
         self.status = status
+        # CHANGED (2026-10-07, calculation tool): run_calculation on the
+        # confirmed assembled dataset (section_session.calculator_for), or
+        # None. A read has no person, so flagged code does not run.
+        self.calc = calc
         # CHANGED (2026-10-06, document map): the map slice of the agent
         # (map_slice). With a slice, the opening holds ``document_map`` and
         # the prompt keeps its map passage. With None, both keep their
@@ -611,6 +616,7 @@ class QuestionnaireReadSession:
         self.tools = [
             *self.provider.tool_schemas(),
             *([questionnaire_log.tool_schema()] if self.log_index else []),
+            *([calc.schema()] if calc is not None else []),
             self._tool(),
         ]
         readiness_chat.assert_no_gated_tools(self.tools)
@@ -1025,6 +1031,15 @@ class QuestionnaireReadSession:
                                                 self.attached)
             self._read_key(key)
             return text
+        # CHANGED (2026-10-07, calculation tool): a new calculation that ran
+        # with status ok is progress; anything else is no progress.
+        if name == section_session.CALC_TOOL and self.calc is not None:
+            self._tell(action="running a calculation")
+            answer = self.calc.call(arguments, ask=None)
+            self._read_key(answer.key)
+            return section_session._canonical_json({
+                "tool": section_session.CALC_TOOL, "status": answer.status,
+                "result": answer.text})
         if name == self.TOOL:
             return self._submit(arguments)
         # CHANGED (2026-10-02, document access): one refusal that names the
@@ -1544,6 +1559,7 @@ class SectionFindSession(QuestionnaireReadSession):
         log_entries: Sequence[Any] | None = None,
         on_accept: Callable[[dict[str, Any]], None] | None = None,
         document_map: Mapping[str, Any] | None = None,
+        calc: Any = None,
     ) -> None:
         self.section = str(shared_payload.get("section"))
         self.variables = list(dict.fromkeys(str(item) for item in variables))
@@ -1576,6 +1592,7 @@ class SectionFindSession(QuestionnaireReadSession):
             log_entries=log_entries,
             on_accept=on_accept,
             document_map=document_map,
+            calc=calc,
         )
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -2468,6 +2485,9 @@ def find_or_load(
         on_accept=save,
         # CHANGED (2026-10-06, document map): the slice of this section.
         document_map=map_slice(survey, documents, section),
+        # CHANGED (2026-10-07, calculation tool): run_calculation on the
+        # confirmed assembled dataset, with no person.
+        calc=section_session.calculator_for(payload, shared),
     )
     if before_find is not None:
         before_find()

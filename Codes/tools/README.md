@@ -49,7 +49,10 @@ asks for a typed yes; with no person it does not run. After a yes the code
 can read the other files of the survey and write into the **calculation
 scratch folder** only. The audit hook of the child blocks every other
 write, a delete, another program, the network, native code and the
-household list, also after a yes. Each call writes one line into
+household list, also after a yes. The readers and writers that open a file
+in C (pyarrow, PyTables and ReadStat, through pandas and pyreadstat) check
+their path by the same rule, because the hook sees no open event of
+theirs. Each call writes one line into
 calc_log.jsonl. The pack is not gated, because code that only reads asks
 nothing; the tool asks its own yes. `tests/test_calc.py` holds the correct
 work and the blocks, and `tests/test_calc_windows.py` holds the checks for a

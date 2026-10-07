@@ -258,8 +258,17 @@ model does the following:
    column that must be constant in each household, the household sizes,
    and the heads, spouses, children and parents, by the approved `hhid` or
    the prep key; the answer gives counts only;
-9. submit one complete proposal for its assigned variable; and
-10. if local validation rejects that draft, make up to two restricted JSON
+9. run a short read-only Python calculation on the confirmed assembled
+   dataset with `run_calculation` (added 2026-10-07; also in the find and
+   the card conversation): the row keys and the identifiers hold the
+   numbers 1 to N, the dataset must still match the size and the sha256 of
+   the payload, and the answer is what the code prints, at most 6,000
+   bytes. The fill and the find have no person, so code with a calculation
+   flag does not run. At most 5 calculations run in one session (one
+   message in the card conversation), and a calculation never changes the
+   closed set of operations of a proposal;
+10. submit one complete proposal for its assigned variable; and
+11. if local validation rejects that draft, make up to two restricted JSON
     Patch repairs. One answer lists every schema error with its place. The
     second repair is allowed only when the first one left fewer errors.
 

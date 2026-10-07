@@ -1592,6 +1592,83 @@ def hidden_row_keys(scope: Any) -> list[str]:
     return [str(name) for name in scope.get("row_key") or [] if str(name) not in period]
 
 
+# CHANGED (2026-10-07, calculation tool): the name of run_calculation in the
+# find, the fill and the card conversation.
+CALC_TOOL = "run_calculation"
+
+
+def calculator_for(source: Any, shared: Mapping[str, Any], *,
+                   person: bool = False) -> Any:
+    """run_calculation on the confirmed assembled dataset, or None.
+
+    Added (2026-10-07, calculation tool). The owner chose the four mounts,
+    the find and the fill among them. ``source`` is a payload
+    (payload_builder.PayloadBuild) or a column loader that carries one
+    (run_common._column_loader). With no confirmed dataset identity the
+    answer is None, and the session has no such tool.
+
+    The code reads assembled.dta only. Before each run the dataset must
+    still match the size and the sha256 of the confirmed payload
+    (plan_choices.verified_dataset_signature, as run_common._load_columns
+    checks it). The row keys of the scope (hidden_row_keys) and the
+    identifier columns hold the numbers 1 to N in place of their values,
+    the owner's answer to Q5 of the design. The scratch folder is
+    <Work>/calc_scratch and the log is calc_log.jsonl in
+    <Work>/harmonization-prep, beside assembled.dta's own folder.
+    ``person`` is False in a find and a fill: flagged code does not run.
+    """
+    payload = getattr(source, "payload", source)
+    dataset = getattr(payload, "dataset_path", None)
+    stat = getattr(payload, "dataset_stat", None)
+    revision = getattr(payload, "input_revision", None)
+    record = (revision.get("assembled_dataset")
+              if isinstance(revision, Mapping) else None)
+    if dataset is None or stat is None or not isinstance(record, Mapping):
+        return None
+    expected_bytes = record.get("size")
+    expected_sha256 = record.get("sha256")
+    if (isinstance(expected_bytes, bool) or not isinstance(expected_bytes, int)
+            or not isinstance(expected_sha256, str)):
+        return None
+    tools = CODES / "tools"
+    if str(tools) not in sys.path:
+        # Appended, so no module of Codes/tools takes the place of a
+        # module of this folder.
+        sys.path.append(str(tools))
+    import calc  # noqa: PLC0415 - Codes/tools
+    import plan_choices  # noqa: PLC0415
+    from survey_paths import survey_folder_of  # noqa: PLC0415
+
+    dataset = Path(dataset)
+    # <Work>/harmonization-prep/assembly/assembled.dta
+    prep = dataset.parent.parent
+    work = prep.parent
+    held = {"signature": stat}
+
+    def verify() -> None:
+        try:
+            held["signature"] = plan_choices.verified_dataset_signature(
+                dataset, expected_bytes=expected_bytes,
+                expected_sha256=expected_sha256,
+                expected_signature=held["signature"])
+        except (plan_choices.DatasetChangedDuringRead,
+                plan_choices.DatasetContentChanged):
+            raise ValueError("it differs from the confirmed assembled "
+                             "dataset") from None
+
+    columns = shared.get("columns") if isinstance(shared, Mapping) else None
+    identifiers = [str(column.get("variable") or column.get("name"))
+                   for column in columns or [] if isinstance(column, Mapping)
+                   and column.get("rule_based_type") in _IDENTIFIER_TYPES]
+    mask = list(dict.fromkeys(
+        [*hidden_row_keys(shared.get("scope")), *identifiers]))
+    survey = survey_folder_of(work.parent)
+    return calc.Calculator(survey, scratch=work / calc.SCRATCH_NAME,
+                           log_dir=prep, survey_id=survey.name,
+                           dataset=dataset, verify=verify, mask=mask,
+                           person=person)
+
+
 class CrossTabulator:
     """Count the rows of each combination of 2 to 4 categorical columns.
 
@@ -4473,6 +4550,28 @@ class SectionFillSession(VariableAgentSession):
         """
         return []
 
+    def _calc_person(self) -> bool:
+        """Whether a person can type yes to a calculation flag. A fill has
+        no person (Added 2026-10-07, calculation tool)."""
+        return False
+
+    def _calc_call(self, arguments: Any, *, ask: Any = None,
+                   cancelled: Callable[[], bool] | None = None) -> str:
+        """One run_calculation call. A new calculation that ran with status
+        ok is progress once; a repeat, an error, a refusal, a block and a
+        timeout are no progress. The answer is JSON, as every tool of the
+        session answers. Added (2026-10-07, calculation tool)."""
+        answer = self.calc.call(arguments, ask=ask, cancelled=cancelled)
+        self._calc_progress(answer)
+        return _canonical_json({"tool": CALC_TOOL, "status": answer.status,
+                                "result": answer.text})
+
+    def _calc_progress(self, answer: Any) -> None:
+        if answer.key is None:
+            self._made_no_progress()
+        else:
+            self._record_evidence_key(answer.key)
+
     def __init__(
         self,
         *,
@@ -4577,6 +4676,12 @@ class SectionFillSession(VariableAgentSession):
                 found["kind"] if found is not None else None)
         first = self.slots[names[0]]
         self.shared_payload = first.shared_payload
+        # CHANGED (2026-10-07, calculation tool): run_calculation when the
+        # column loader carries its payload (run_common._column_loader). A
+        # fill has no person, so flagged code does not run; a card
+        # conversation with a calc_ask asks the person (_calc_person).
+        self.calc = calculator_for(column_loader, self.shared_payload,
+                                   person=self._calc_person())
         self.section = str(self.shared_payload.get("section"))
         self.task_payloads = {name: self.slots[name].task_payload
                               for name in names}
@@ -4663,6 +4768,8 @@ class SectionFillSession(VariableAgentSession):
               if self.skip_offered else []),
             *(self.benchmark_tools.schemas()
               if self.benchmark_tools is not None else []),
+            # CHANGED (2026-10-07, calculation tool).
+            *([self.calc.schema()] if self.calc is not None else []),
             proposal_transport.section_tool_schema(names),
             proposal_transport.repair_tool_schema(names),
         ]
@@ -4956,6 +5063,11 @@ class SectionFillSession(VariableAgentSession):
         if self.benchmark_tools is not None and self.benchmark_tools.handles(name):
             self._tell(action=self.benchmark_tools.action_words(name, arguments))
             return self._benchmark_call(name, arguments)
+        # CHANGED (2026-10-07, calculation tool): no person, so flagged
+        # code does not run.
+        if name == CALC_TOOL and self.calc is not None:
+            self._tell(action="running a calculation")
+            return self._calc_call(arguments, ask=None)
         if name in {proposal_transport.TOOL_NAME,
                     getattr(proposal_transport, "REPAIR_TOOL_NAME",
                             "repair_variable_proposal")}:

@@ -19,11 +19,12 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-10-07: the agent can run a short Python calculation on the data (hash: pending)
 
-What changed: the readiness chat (the readiness, prep and plan stages)
-and wba have a new tool, `run_calculation`. The agent writes a short
-Python **calculation** on one dataset. The tool runs it in a separate
-process, read only, for at most 120 seconds, and gives back what it
-prints, at most 6,000 bytes. Code that only reads runs with no question,
+What changed: the readiness chat (the readiness, prep and plan stages),
+wba, and the **find session**, the **fill session** and the **card
+conversation** of a harmonization run have a new tool, `run_calculation`.
+The agent writes a short Python **calculation** on one dataset. The tool
+runs it in a separate process, read only, for at most 120 seconds, and
+gives back what it prints, at most 6,000 bytes. Code that only reads runs with no question,
 and a dim line on the screen shows each run. Code that writes, deletes,
 reads another file or starts a program has a **calculation flag**. The red
 box shows that code and asks for your typed yes. With no person at the
@@ -33,6 +34,15 @@ files of the survey and write only into the **calculation scratch folder**,
 guard** blocks every other write, a delete, another program, the network
 and native code, also after a yes. At most 5 calculations run in one
 message. Every call goes into the **calculation log**.
+
+In the harmonization run the code reads the confirmed assembled dataset
+only, and the row keys and the identifiers hold the numbers 1 to N in place
+of their values. The find and the fill have no person at the keyboard, so
+code with a calculation flag does not run there, and at most 5
+calculations run in one find or one fill. In the card conversation the red
+box asks your typed yes, in question mode and in change mode. A
+calculation informs the agent, but a proposal still uses only the closed set
+of operations, and the request limits of each session stay as they were.
 
 Why: the agents could read the data only through fixed tools, so a simple
 question that no tool covered had no answer. You said on 2026-10-07: "We
@@ -44,10 +54,11 @@ What you will see: answers with numbers that no fixed tool gave. A dim
 line for each calculation. A red box only for code with a calculation
 flag. A new file, calc_log.md, beside the other logs: in the readiness
 metadata folder in the readiness stage, in Work/harmonization-prep in the
-prep and plan stages, and in `.wba` in wba. In the plan stage the tool is
-on the menu under "Look at the data". What the code prints goes to the
-World Bank gateway, at most 6,000 bytes per call, and it can hold any value
-or row of the dataset. `run_calculation` sends values, so the prompts, the
+prep and plan stages and in the harmonization run, and in `.wba` in wba.
+In the plan stage the tool is on the menu under "Look at the data". In the
+card conversation a dim line under the reply names each calculation. What
+the code prints goes to the World Bank gateway, at most 6,000 bytes per
+call, and it can hold any value or row of the dataset. `run_calculation` sends values, so the prompts, the
 prep consent box and SECURITY.md name it with the other tools that send
 values.
 
