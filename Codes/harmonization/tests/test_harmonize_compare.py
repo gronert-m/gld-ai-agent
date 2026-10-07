@@ -75,7 +75,19 @@ class PageTests(CommandCase):
                       page)
         self.assertIn("Raw variables: 27 paired, 0 renamed, 0 names reused, "
                       "1 dropped, 0 added.", page)
-        self.assertIn("The harmonization run does not read the plan yet.", page)
+        # CHANGED (2026-10-07, part B): the run reads the plan now, so the
+        # line "The harmonization run does not read the plan yet." is gone.
+        # The page says how many cards code builds. This fixture has no
+        # reference harmonized file, so the gate cannot run and code builds
+        # no card. The counts below do not change.
+        self.assertIn("The harmonization run builds the code cards from this "
+                      "plan. You approve each one with [a].", page)
+        self.assertIn("Code builds 0 reused cards. 38 variables go to their "
+                      "agents.", page)
+        self.assertIn("The fidelity gate cannot run: XYZ 2030 has no harmonized "
+                      "file named XYZ_2030_LFS_V01_M_V02_A_GLD_ALL.dta. Each "
+                      "reusable variable goes to its agent.", page)
+        self.assertNotIn("does not read the plan yet", page)
         self.assertIn("Wrote XYZ_2031_LFS_V01_M_V01_A_GLD/Work/harmonization/"
                       "reuse/plan.json, comparison.json and report.md.", page)
         after = self.files_under(self.root)

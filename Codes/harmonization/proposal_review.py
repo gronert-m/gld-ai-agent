@@ -6506,10 +6506,14 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # built ends with "computed by code", and NOTES gives its basis.
     task = _task_record(root)
     by_code = task.get("origin") == CODE_BUILT
+    # CHANGED (2026-10-07, harmonize-compare, part B): a reused card says
+    # where its logic comes from, and NOTES gives its basis.
+    reused = reused_line(task)
     # CHANGED (2026-10-04, routes build, addition C): the classification
     # lines of WHAT (classification_lines).
     _block(screen, "WHAT", [_what_line(variable)]
            + proposal_lines(proposal, by_code=by_code)
+           + ([reused] if reused else [])
            + classification_lines(screen, proposal, result)
            + ([version_what(pair)] if pair is not None else []))
     _block(screen, "SOURCE", _source_lines(proposal, root))
@@ -6542,7 +6546,8 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
         notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
-    basis = _terminal_text(task.get("basis")).strip() if by_code else ""
+    basis = _terminal_text(task.get("basis")).strip() \
+        if by_code or reused else ""
     if basis:
         notes = _note("basis: " + basis) + notes
     # CHANGED (2026-10-02, direct instruction): the card of a proposal that
@@ -6623,6 +6628,22 @@ CODES_FLAG = "A plausible source, but the codes cannot be read"
 # code wrote with a complete proposal (code_built.write_code_attempt).
 CODE_BUILT = "code_built"
 CODE_BUILT_NO_SPAWN = "Code computed this result, so no agent can be spawned."
+# CHANGED (2026-10-07, harmonize-compare, part B): the origin of an attempt
+# that code built from the reuse plan (reuse_cards.py). Its card keeps the
+# keys [a] [s] [k] [c]: [s] opens the conversation with the agent.
+REUSED = "reused"
+
+
+def reused_line(task: Mapping[str, Any]) -> str | None:
+    """The WHAT line of a reused card, for example "reused from GEO 2023
+    V03, lines 412 to 418", or None for another card."""
+    if task.get("origin") != REUSED:
+        return None
+    lines = _terminal_text(task.get("reference_lines") or "").strip()
+    marker = ", line"
+    where = lines[lines.find(marker) + 2:] if marker in lines else ""
+    label = _terminal_text(task.get("reused_from") or "the reference year").strip()
+    return f"reused from {label}" + (f", {where}" if where else "")
 
 
 # CHANGED (2026-10-01, B4b item 28): the first NOTES line of a card whose

@@ -3258,6 +3258,42 @@ its reasons, its raw inputs, its block and a card source. Its companion
 `comparison.json` holds one **comparison record** for each raw variable,
 and `report.md` is the readable report.
 
+**Card source.** Who makes the card of a variable in the run, as the
+**reuse plan** says: `code` (a **reused card**), `agent` (the find and the
+fill of its agent, as before) or `built_by_code` (the code path of before).
+An `agent` entry says why in one sentence.
+
+**Closed form.** A block of the **reference logic** that the **translator**
+reads: a constant, a copy of one **raw input**, or a recode or a chain of
+one raw input. After its value lines the block may clear the variable with
+a test that reads only GLD variables. Any other line makes the block not
+translatable.
+
+**Translator.** The code that turns a block in a **closed form** into a
+**draft** (`compare_translate.py`). It keeps Stata's rule for missing
+values: a missing number is larger than any number.
+
+**Draft.** The closed-language parts of a **reused card** in the **reuse
+plan**: the strategy, the raw input, the mapping rows, the missing codes,
+the scope and the GLD variables of the scope. It holds codes and fixed
+values of the block, and no data row.
+
+**Fidelity gate.** The check that harmonize-compare runs on each **draft**
+before it gives the variable the **card source** `code`. It runs the draft
+on the raw rows of the **reference year** and compares the result with the
+harmonized file of that year, row by row. Below 99.9% equal rows, the
+variable goes to its agent.
+
+**Reused card.** A card that code builds in the harmonization run from the
+**draft** of the **reuse plan**. Its attempt has the origin `reused`. Its
+card says "reused from GEO 2023 V03, lines ..." and has the keys [a], [s],
+[k] and [c].
+
+**Out-of-date plan.** A **reuse plan** whose raw files of the new year or
+whose reference do-file changed after harmonize-compare wrote it. The run
+then builds no **reused card** and says "The reuse plan is out of date. Run
+harmonize-compare again."
+
 ## Industry and occupation codes
 
 **Code list.** The official list of the codes of one classification

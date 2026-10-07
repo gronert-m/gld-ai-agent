@@ -22,11 +22,16 @@ else.
 The command makes no model call and no network call. It asks nothing. It
 reads data rows only to count, and it writes aggregates only. It never
 reads the do-file or the harmonized file of survey 2, any Data/Harmonized
-file, or any Archive subfolder.
+file of survey 2, or any Archive subfolder.
 
 A refusal is one line, exit 1, and nothing is written.
 
-The harmonization run does not read the plan yet (part B of the design).
+CHANGED (2026-10-07, harmonize-compare, part B): the plan names the code
+cards (compare_plan._reuse_cards), and the harmonization run builds them
+(reuse_cards.py). The fidelity gate reads one more file: the harmonized
+file of survey 1, which is the reference result of its own do-file
+(compare_gate.py). The page says how many cards code builds, and it names
+each variable that the gate refused.
 """
 from __future__ import annotations
 
@@ -130,8 +135,16 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
                     "changed their words. See the report.")
     for note in result.assembly:
         screen.mark("flag", note["text"])
-    screen.line("The harmonization run does not read the plan yet. Every "
-                "agent variable still goes to its agent.")
+    # CHANGED (2026-10-07, part B): the gate lines and the run line. The
+    # line "The harmonization run does not read the plan yet." is gone.
+    for line in compare_plan.gate_lines(result):
+        screen.mark("flag", line)
+    for entry in result.variables:
+        if entry["variable"] in (result.gate or {}).get("refused", []):
+            gate = entry["card"].get("gate") or {}
+            screen.mark("flag", f"Gate    {entry['variable']:<16} "
+                        f"{gate.get('text', '')}")
+    screen.line(compare_plan.RUN_LINE)
     screen.blank()
     try:
         shown = folder.relative_to(new.container).as_posix()

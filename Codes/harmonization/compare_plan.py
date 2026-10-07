@@ -25,8 +25,24 @@ changes the class: the plan lists it in depends_on.
 The 13 variables that code builds in every run get the class
 built_by_code. The reuse question does not apply to them.
 
-Part A writes every card source as ``agent`` or ``built_by_code``. The run
-does not read the plan yet.
+CHANGED (2026-10-07, harmonize-compare, part B): the card source of each
+variable. A variable gets ``code`` (a reused card that the run builds) only
+when all of these hold, and else ``agent`` with one sentence in ``why``:
+
+* its class is reuse or reuse_renamed;
+* it is not a variable that needs questionnaire evidence from its agent
+  (schema_catalog.STRUCTURED_ROUTE_VARIABLES). The skeptic's point 6 asks the
+  owner for this exception, and the owner has not given it;
+* its block is in a closed form (compare_translate.translate): a constant,
+  a copy, or a recode or a chain of one raw input, with a scope that reads
+  only GLD variables. A variable that the reference leaves missing is never
+  in a closed form;
+* the fidelity gate (compare_gate) finds 99.9% or more of the reference rows
+  equal when the draft runs on the reference data.
+
+The draft of a code card holds the closed-language parts, the reference
+lines and the gate record. It holds codes and fixed values of the block, and
+no data row.
 """
 from __future__ import annotations
 
@@ -39,8 +55,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import compare_gate as gate
 import compare_inventory as inventory
 import compare_logic
+import compare_translate as translate
 import compare_typology as typology
 import schema_catalog
 
@@ -121,12 +139,15 @@ class Result:
     assembly: list[dict[str, Any]]
     questionnaires: dict[str, Any]
     unloaded: list[str] = field(default_factory=list)
+    # CHANGED (2026-10-07, part B): the fidelity gate of the code cards.
+    gate: dict[str, Any] = field(default_factory=dict)
 
     def counts(self) -> dict[str, int]:
         held = {name: 0 for name in CLASSES}
         for entry in self.variables:
             held[entry["class"]] += 1
-        held["card_by_code"] = 0
+        held["card_by_code"] = sum(1 for entry in self.variables
+                                   if entry["card"]["source"] == "code")
         held["card_by_agent"] = sum(1 for entry in self.variables
                                     if entry["card"]["source"] == "agent")
         return held
@@ -270,6 +291,30 @@ def run(reference: inventory.Survey, new: inventory.Survey, *,
     assembly = _assembly(logic, comparison, to_compared, reference, new)
     unloaded = [load.path_text for load in logic.loads
                 if load.path is None and not load.tempfile]
+
+    def codes_of(name: str) -> list[float] | None:
+        """The codes of a raw input in the reference data, from its record.
+        None when the record has no shares or a code is not a number."""
+        mapped = to_compared(name)
+        record = comparison.for_reference(mapped[0].path, mapped[1]) \
+            if mapped else None
+        facts = record.reference.facts if record is not None \
+            and record.reference is not None else None
+        if facts is None or facts.shares is None:
+            return None
+        found = []
+        for code in facts.shares:
+            number = typology._number(code)
+            if number is None:
+                return None
+            found.append(number)
+        return sorted(found)
+
+    checked = _reuse_cards(variables, logic, reference, gld, do_file, codes_of)
+    for entry in variables:
+        entry.pop("entry_sha256", None)
+        body = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
+        entry["entry_sha256"] = hashlib.sha256(body).hexdigest()
     return Result(reference=reference, new=new, gld=gld, do_file=do_file,
                   do_sha256=inventory.file_sha256(do_file),
                   ref_master=ref_master, new_master=new_master,
@@ -278,7 +323,7 @@ def run(reference: inventory.Survey, new: inventory.Survey, *,
                   assembly=assembly,
                   questionnaires=_questionnaires(reference, new, ref_master,
                                                  new_master),
-                  unloaded=unloaded)
+                  unloaded=unloaded, gate=checked)
 
 
 # ---------------------------------------------------------------------------
@@ -456,8 +501,6 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
     for entry in entries:
         entry.pop("helper_blocks", None)
         entry["card"] = _card(entry)
-        body = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
-        entry["entry_sha256"] = hashlib.sha256(body).hexdigest()
     return entries
 
 
@@ -502,9 +545,111 @@ def _card(entry: dict[str, Any]) -> dict[str, Any]:
     if entry["class"] in ("review", "redo"):
         return {"source": "agent", "why": f"The class is {entry['class']}.",
                 "draft": None}
+    # CHANGED (2026-10-07, part B): _reuse_cards decides the reusable
+    # variables. This text stays only when it does not run.
     return {"source": "agent", "why": (
         "Code does not build reused cards yet. The variable goes to its agent."),
         "draft": None}
+
+
+# CHANGED (2026-10-07, harmonize-compare, part B): the code cards.
+QUESTIONNAIRE_WHY = ("The variable needs questionnaire evidence from its "
+                     "agent, so code builds no card for it.")
+
+
+def _reuse_cards(variables: list[dict[str, Any]], logic: compare_logic.Logic,
+                 reference: inventory.Survey, gld: Path, do_file: Path,
+                 codes_of) -> dict[str, Any]:
+    """Decide the card source of each reusable variable: translate its block,
+    then run the fidelity gate on the drafts. It returns the gate record of
+    the page and the report: the harmonized file, its row counts, whether it
+    is older than the do-file, and the reason when the gate cannot run."""
+    version = inventory.gld_version(gld)
+    drafts: dict[str, dict[str, Any]] = {}
+    for entry in variables:
+        if entry["class"] not in ("reuse", "reuse_renamed"):
+            continue
+        variable = entry["variable"]
+        if variable in schema_catalog.STRUCTURED_ROUTE_VARIABLES:
+            entry["card"] = {"source": "agent", "why": QUESTIONNAIRE_WHY,
+                             "draft": None}
+            continue
+        logic_v = logic.variable(variable)
+        try:
+            draft = translate.translate(
+                variable, logic_v.lines, logic_v.later, raw_names=set(logic.raw),
+                gld_names=gld_names(), codes_of=codes_of)
+        except translate.NotTranslatable as error:
+            text = str(error)
+            entry["card"] = {"source": "agent", "why": (
+                f"The block is not in a closed form: {text[:1].lower()}{text[1:]}."),
+                "draft": None}
+            continue
+        source = draft.get("source")
+        if source is not None:
+            new_name = next((item.get("new_name") for item in entry["inputs"]
+                             if item.get("reference_name") == source), None)
+            if not new_name:
+                entry["card"] = {"source": "agent", "why": (
+                    f"The plan has no new name for {source}."), "draft": None}
+                continue
+            draft["new_source"] = new_name
+        logic_record = entry.get("reference_logic") or {}
+        draft["reference"] = translate.reference_text(
+            reference.label, version, logic_record.get("lines"),
+            logic_record.get("later_lines") or ())
+        drafts[variable] = draft
+    record: dict[str, Any] = {"harmonized": None, "rows": 0,
+                              "harmonized_rows": 0, "older": False,
+                              "problem": None, "refused": []}
+    if not drafts:
+        return record
+    harmonized = gate.harmonized_file(gld, do_file)
+    rows = None
+    if harmonized is None:
+        record["problem"] = (f"{reference.label} has no harmonized file named "
+                             f"{do_file.stem}.dta.")
+    else:
+        record["harmonized"] = _relative(harmonized, reference.container.parent)
+        wanted = set(drafts)
+        for variable, draft in drafts.items():
+            wanted |= set(draft.get("dependencies") or [])
+            wanted |= set(schema_catalog.NEEDS.get(variable, ()))
+        sources = {draft["source"] for draft in drafts.values()
+                   if draft.get("source")}
+        try:
+            rows = gate.reference_rows(logic, do_file, harmonized, sources, wanted)
+        except gate.GateError as error:
+            record["problem"] = str(error)
+        except Exception as error:  # noqa: BLE001 - the cards go to agents
+            record["problem"] = (f"The gate cannot read the reference rows: "
+                                 f"{type(error).__name__}.")
+        if rows is not None:
+            record.update(rows=rows.rows, harmonized_rows=rows.harmonized_rows,
+                          older=rows.older)
+    for entry in variables:
+        draft = drafts.get(entry["variable"])
+        if draft is None:
+            continue
+        if rows is None:
+            entry["card"] = {"source": "agent", "why": (
+                f"The fidelity gate cannot run: {record['problem']}"),
+                "draft": draft, "gate": None}
+            continue
+        checked = gate.check(entry["variable"], draft, rows,
+                             survey_id=reference.name,
+                             reference=draft["reference"])
+        if checked["status"] == "pass":
+            entry["card"] = {"source": "code", "why": (
+                f"Code builds the card from {draft['reference']}. In the "
+                f"fidelity gate, {checked['text']}"),
+                "draft": draft, "gate": checked}
+        else:
+            record["refused"].append(entry["variable"])
+            entry["card"] = {"source": "agent", "why": (
+                f"The fidelity gate refused the draft. {checked['text']}"),
+                "draft": draft, "gate": checked}
+    return record
 
 
 def _logic_record(logic_v: compare_logic.VariableLogic,
@@ -674,7 +819,31 @@ def headline(result: Result) -> list[str]:
                      f"and {counts['review']} review.")
     else:
         lines.append("No variable needs a look.")
+    # CHANGED (2026-10-07, part B): the card sources.
+    by_code, by_agent = counts["card_by_code"], counts["card_by_agent"]
+    lines.append(f"Code builds {by_code} reused card{'s' if by_code != 1 else ''}. "
+                 f"{by_agent} variable{'s go' if by_agent != 1 else ' goes'} "
+                 "to their agents.")
     return lines
+
+
+# CHANGED (2026-10-07, part B): the line of the run, on the page and in the
+# report. It replaced "The harmonization run does not read the plan yet."
+RUN_LINE = ("The harmonization run builds the code cards from this plan. "
+            "You approve each one with [a].")
+
+
+def gate_lines(result: Result) -> list[str]:
+    """The flag lines of the fidelity gate, for the page and the report."""
+    record = result.gate or {}
+    held: list[str] = []
+    if record.get("problem"):
+        held.append(f"The fidelity gate cannot run: {record['problem']} Each "
+                    "reusable variable goes to its agent.")
+    elif record.get("older"):
+        held.append(f"The {result.reference.label} harmonized file is older "
+                    "than its do-file. The gate still decides.")
+    return held
 
 
 def raw_line(result: Result) -> str:
@@ -722,8 +891,7 @@ def report_text(result: Result, made: str) -> str:
     for name in CLASSES:
         out.append(f"| {name} | {counts[name]} | {meanings[name]} |")
     out.append("")
-    out.append("The harmonization run does not read this plan yet. Every "
-               "agent variable still goes to its agent.")
+    out.append(RUN_LINE)
     out.append("")
     out.append("## 2. The variables to redo or review")
     out.append("")
@@ -742,6 +910,11 @@ def report_text(result: Result, made: str) -> str:
                        f"{entry['class']} | {reasons} |")
     else:
         out.append("None.")
+    out.append("")
+    # CHANGED (2026-10-07, part B): the card of each reusable variable.
+    out.append("## 2a. The cards of the reusable variables")
+    out.append("")
+    out.extend(_card_rows(result))
     out.append("")
     out.append("## 3. The renames")
     out.append("")
@@ -890,6 +1063,33 @@ def report_text(result: Result, made: str) -> str:
         out.append(f"- The code revision: `{revision}`.")
     out.append("")
     return "\n".join(out)
+
+
+def _card_rows(result: Result) -> list[str]:
+    """The card source of each reusable variable, with the reference lines
+    and the gate record, or the reason that it goes to its agent."""
+    rows: list[str] = []
+    rows.extend(gate_lines(result))
+    record = result.gate or {}
+    if record.get("harmonized"):
+        rows.append(f"The gate compared {record['rows']:,} of "
+                    f"{record['harmonized_rows']:,} rows of "
+                    f"`{record['harmonized']}`.")
+    if rows:
+        rows.append("")
+    reusable = [entry for entry in result.variables
+                if entry["class"] in ("reuse", "reuse_renamed")]
+    if not reusable:
+        return rows + ["None."]
+    rows.append("| Variable | Agent | Card | Form | Why |")
+    rows.append("|---|---|---|---|---|")
+    for entry in reusable:
+        card = entry["card"]
+        draft = card.get("draft") or {}
+        rows.append(f"| {entry['variable']} | {entry['agent']} | "
+                    f"{card['source']} | {draft.get('form', '-')} | "
+                    f"{_cell(card['why'])} |")
+    return rows
 
 
 def _used_names(result: Result) -> set[str]:

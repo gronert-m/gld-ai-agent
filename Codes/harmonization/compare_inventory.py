@@ -15,9 +15,11 @@ The rules of this module:
   the highest master version, then the highest A version.
 * The raw files are the top-level .dta and .sav files of Data/Original and
   Data/Stata of a raw master. The listing never goes into a subfolder, so an
-  Archive folder is never read. The command never reads a Data/Harmonized
-  file and never reads a do-file or a harmonized file of survey 2. Those are
-  the answer key of the new year.
+  Archive folder is never read. The inventory never reads a Data/Harmonized
+  file as a raw file, and the command never reads a do-file or a harmonized
+  file of survey 2. Those are the answer key of the new year. (CHANGED
+  2026-10-07, part B: the fidelity gate of compare_gate.py reads the
+  harmonized file of survey 1, the result of its own do-file.)
 * The command reads data rows only to count. The facts of a variable hold
   counts, shares and summary numbers. They never hold a data row.
 """

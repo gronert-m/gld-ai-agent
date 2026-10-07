@@ -207,9 +207,14 @@ def write_code_attempt(
     section: str,
     basis: str,
     fields: Mapping[str, Any] | None = None,
+    origin: str = CODE_BUILT,
 ) -> Path:
     """Write one code-built proposal in a new attempt, with its task.json and
     the moved current.json, as a model attempt has them.
+
+    CHANGED (2026-10-07, harmonize-compare, part B): ``origin`` is
+    "code_built" for the cards of before, and "reused" for a card that code
+    builds from the reuse plan (reuse_cards.py). The writer is the same.
 
     The writer follows section_run._unresolved_attempt. The proposal must
     validate against the task of the payload, so the attempt binds to the
@@ -236,7 +241,8 @@ def write_code_attempt(
     root = run_common._harmonization_root(Path(survey))
     attempts = root / "variables" / variable / "attempts"
     attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
-                  + f"{variable}-code-built-" + uuid.uuid4().hex[:8])
+                  + f"{variable}-{origin.replace('_', '-')}-"
+                  + uuid.uuid4().hex[:8])
     attempt = attempts / attempt_id
     section_session._assert_confined_output(attempt, root)
     attempts.mkdir(parents=True, exist_ok=True)
@@ -255,7 +261,7 @@ def write_code_attempt(
             Path(payload.task_paths[variable]), root),
         "started_at_utc": started,
         "section": section,
-        "origin": CODE_BUILT,
+        "origin": origin,
         "basis": _basis_text(basis),
         **extra,
     }, root=root)

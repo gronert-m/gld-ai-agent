@@ -146,6 +146,19 @@ occup_isco, code sets the version from the executed codes (pair_step),
 writes the version attempt and runs its free local stages. The card shows
 the version, and one decision decides both. A version that code cannot set
 keeps its own unresolved card after the partner card.
+
+CHANGED (2026-10-07, harmonize-compare, part B). Owner, 2026-10-06: "it only
+needs the one that are not recyclable, and it creates the variable cards
+built by the harmonization from there". When the survey has a current reuse
+plan (<Work>/harmonization/reuse/plan.json of harmonize-compare), each agent
+writes the reused attempts of its variables right after the code attempts
+and before the pre-pass (reuse_attempts, reuse_cards.build_attempts). A
+reused attempt has the origin "reused". It is past the proposal stage, so
+it leaves the fill batch, and find_variables leaves it out of the find. Its
+card shows like a model card, with [a] [s] [k] [c]: [s] opens the
+conversation with the agent (_TALK_FROM), and a parent with no approval
+gives "waits for", as for a model card. A survey with no plan file runs as
+before.
 """
 from __future__ import annotations
 
@@ -184,6 +197,7 @@ import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import resume_scan  # noqa: E402
+import reuse_cards  # noqa: E402
 import route_chain  # noqa: E402
 import run_common  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -255,8 +269,15 @@ _DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
 # CHANGED (2026-10-04, lstatus fix A1): and the free copy card of lstatus
 # (labor_age_rule), whose proposal is a model proposal that runs again with
 # the labor-age rule.
+# CHANGED (2026-10-07, harmonize-compare, part B): and the reused card of
+# the reuse plan (reuse_cards.REUSED). Design section 5.3: "Add "reused" to
+# _TALK_FROM, so [s] opens the card conversation."
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
-              "cannot_run", "result_changed", "labor_age_rule")
+              "cannot_run", "result_changed", "labor_age_rule",
+              reuse_cards.REUSED)
+# CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
+# proposal meets the parent check (decision D3) like a model proposal.
+_PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED)
 # CHANGED (2026-10-04, lstatus fix A1, F8): the line of [s] on the lstatus
 # card that waits for a parent. No agent runs and no note is saved. Before,
 # [s] asked for a note, said "Agent revision requested", and wrote the same
@@ -427,6 +448,9 @@ class RunState:
         self.resume: Any = None
         self.paid_step: tuple[str, str] | None = None
         self.retry: frozenset[str] = frozenset()
+        # CHANGED (2026-10-07, harmonize-compare, part B): the lines of a
+        # reuse plan that is not used, said once in a run.
+        self.reuse_said: set[str] = set()
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -1978,6 +2002,10 @@ def run_agent(
             built = set(constants_by_code())
             if any(name in code_built.KEYS for name in own):
                 built |= set(keys_by_code()[1])
+            # CHANGED (2026-10-07, harmonize-compare, part B): a variable
+            # whose current attempt is a reused card leaves the find.
+            built |= {name for name in own
+                      if _origin(state_of(name)[0]) == reuse_cards.REUSED}
             held["find_variables"] = [
                 name for name in own
                 if name not in schema_catalog.CODE_DERIVED
@@ -2568,7 +2596,7 @@ def run_agent(
             # proposal (or a copy) then gets the card from code, and the
             # model attempt stays. A card from code is unresolved already;
             # its [s] meets the same check below.
-            if _origin(attempt) in {None, "labor_age_rule"}:
+            if _origin(attempt) in _PARENT_CHECKED:
                 missing = store.missing(variable, proposal_of(attempt))
                 if missing:
                     waits(variable, missing, attempt)
@@ -3065,6 +3093,30 @@ def run_agent(
             unresolved(name, "keys_unclear", f"{problem[:1].upper()}{problem[1:]}.",
                        logic=problem)
 
+    def reuse_attempts() -> None:
+        """The reused attempts of the agent from the reuse plan (Added
+        2026-10-07, harmonize-compare, part B). After the code attempts and
+        before the pre-pass, so a reused variable does not join the fill
+        batch. A variable whose card code cannot build goes to its agent,
+        and one flag line says why. A plan that is not used gives its line
+        once in the run. No model call."""
+        built, refused, problem = reuse_cards.build_attempts(
+            survey, payload, section=section, variables=own,
+            has_attempt=lambda name: state_of(name)[0] is not None)
+        if problem and problem not in state.reuse_said:
+            state.reuse_said.add(problem)
+            live.close()
+            screen.mark("flag", problem, whole=True)
+        if built:
+            live.close()
+            screen.dim(f"{section}: code built {len(built)} reused "
+                       f"card{'s' if len(built) != 1 else ''} from the reuse "
+                       f"plan: {', '.join(built)}.")
+        for name, reason in refused:
+            live.close()
+            screen.mark("flag", f"{name} goes to its agent: code cannot build "
+                        f"its reused card, because {reason}.", whole=True)
+
     def group_step(members: Sequence[str]) -> str:
         """Step 7: the free local stages of each member with a code attempt
         and no decision, then one group card. "paused" at the end of input.
@@ -3185,6 +3237,9 @@ def run_agent(
         # Step 6 (B2): the code attempts, before the pre-pass, so a variable
         # with a code attempt does not join the fill batch.
         code_attempts()
+        # CHANGED (2026-10-07, harmonize-compare, part B): the reused
+        # attempts of the reuse plan, next to the code attempts.
+        reuse_attempts()
 
         # The variables that need a model proposal before the cards. A
         # parent with no decision is open: its card comes first, so its
@@ -3230,7 +3285,7 @@ def run_agent(
                     else:
                         batch.append(variable)
                     continue
-                if _origin(attempt) in {None, "labor_age_rule"} and store.missing(
+                if _origin(attempt) in _PARENT_CHECKED and store.missing(
                         variable, proposal_of(attempt), open_names=open_names):
                     open_names.discard(variable)
                 continue

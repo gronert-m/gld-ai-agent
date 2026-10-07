@@ -232,10 +232,25 @@ class ClassTests(PlanCase):
         self.assertIn("recode firmsize_l (2=2) (3=10)", logic["text"])
         self.assertEqual(64, len(logic["sha256"]))
         self.assertEqual(64, len(entry["entry_sha256"]))
-        self.assertEqual({"source": "agent", "draft": None,
-                          "why": "Code does not build reused cards yet. "
-                                 "The variable goes to its agent."},
-                         entry["card"])
+        # CHANGED (2026-10-07, part B): the card of a reusable variable. Part
+        # A gave every one the text "Code does not build reused cards yet".
+        # Now the translator gives firmsize_l a draft, and the gate cannot
+        # run, because this fixture has no reference harmonized file. So the
+        # variable still goes to its agent, and the card says why.
+        card = entry["card"]
+        self.assertEqual("agent", card["source"])
+        self.assertEqual("The fidelity gate cannot run: XYZ 2030 has no "
+                         "harmonized file named "
+                         "XYZ_2030_LFS_V01_M_V02_A_GLD_ALL.dta.", card["why"])
+        self.assertIsNone(card["gate"])
+        self.assertEqual("recode", card["draft"]["form"])
+        # recode firmsize_l (2=2) (3=10) (4=50) (5=100): code 1 keeps 1.
+        self.assertEqual([{"source_codes": [1], "target": 1},
+                          {"source_codes": [2], "target": 2},
+                          {"source_codes": [3], "target": 10},
+                          {"source_codes": [4], "target": 50},
+                          {"source_codes": [5], "target": 100}],
+                         card["draft"]["mapping"])
         self.assertEqual(["lstatus"], entry["depends_on"])
         self.assertEqual(["2", "3", "4", "5"],
                          entry["inputs"][0]["literal_codes"])

@@ -371,6 +371,13 @@ pattern sends that variable to the SUR fill batch instead.
 - harmonize-compare part A (2026-10-07) changes no card. It writes the
   reuse plan, and every card source in it is `agent` or `built_by_code`.
   Part B adds the reused card, with [a], [s], [k] and [c].
+- harmonize-compare part B (2026-10-07): the reused card. Code builds it
+  from the draft of the reuse plan (origin `reused`), after the code cards
+  and before the find. WHAT adds "reused from <survey> <version>, lines
+  <first> to <last>", and NOTES gives the basis. The card keeps all four
+  keys: [a] approves, [s] opens the conversation with the agent (paid),
+  [k] skips and [c] shows the code. A parent with no approval gives "waits
+  for", as on a model card.
 - Built on harmonization-2 (757909d): the lstatus card with the route
   table, the questionnaire chain, the data logic, the NSO comparison and
   the readable colored code under [c].

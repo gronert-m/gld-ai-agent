@@ -17,6 +17,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the harmonization run builds the reused cards of harmonize-compare (hash: pending)
+
+What changed: code now builds the card of a variable that the reuse plan
+can reuse safely. The person approves it with [a].
+
+- harmonize-compare gives each reusable variable a **card source**. A
+  variable gets the source `code` only when its block is in a **closed
+  form** (a constant, a copy, or a recode or a chain of one raw input, with
+  a scope that reads only GLD variables), when it needs no questionnaire
+  evidence from its agent, and when the **fidelity gate** passes. The gate
+  runs the **draft** on the raw rows of the reference year and compares it
+  with the harmonized file of that year. Below 99.9% equal rows, the
+  variable goes to its agent.
+- Each other variable goes to its agent as before, and the plan says why:
+  the block is not in a closed form, the variable needs questionnaire
+  evidence, or the gate refused the draft.
+- In the run, each agent builds its **reused cards** after the code cards
+  and before the find. A reused variable leaves the find and the fill. The
+  card says "reused from GEO 2023 V03, lines ...", and NOTES gives the
+  basis. [a] approves, [s] opens the conversation with the agent, [k]
+  skips and [c] shows the code. A parent with no approval gives "waits
+  for", as on any card.
+- A survey with no reuse plan runs as before. An **out-of-date plan**
+  builds no reused card, and the run says so once.
+
+Why: the owner asked on 2026-10-06 for the run to use the plan: "it only
+needs the one that are not recyclable, and it creates the variable cards
+built by the harmonization from there". The skeptic's review limits the
+reused cards to the closed forms and puts the fidelity gate in front of
+them. Code writes each Stata test with explicit blank tests, so a reused
+card keeps Stata's rule for missing values.
+
+What you will see: on GEO 2023 (V03) and GEO 2024 the page says "Code
+builds 12 reused cards. 26 variables go to their agents." The 12 are
+int_year, int_month, survey, male, marital, relationcs, subnatid1, urban,
+ocusec, unempldur_l, unempldur_u and occup_orig. Each gave 71,062 of 71,062
+reference rows equal in the gate. The gate refused industry_orig, because
+its draft does not validate. The page also says that the 2023 harmonized
+file is older than its do-file, and that the gate still decides. In a run
+of GEO 2024, the GEO agent makes no request, and the SUR, DEM, JOB and OCC
+agents leave their reused variables out of the find.
+
 ## 2026-10-07: harmonize-compare compares two years of one survey (hash: pending)
 
 What changed: a new free command, `harmonize-compare "<survey 1>" "<survey 2>"`.
