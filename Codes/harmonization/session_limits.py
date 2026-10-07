@@ -103,14 +103,21 @@ def max_requests(agents: Iterable | None = None) -> int:
     find.
 
     CHANGED (2026-10-01, B4b item 13): [s] on a model card opens a card
-    conversation in place of one small fill."""
+    conversation in place of one small fill.
+
+    CHANGED (2026-10-07, cost): the agent of the extract find (LS) counts
+    one more find. A read whose extract holds no question is followed by a
+    model find from the column index (section_run.the_find), so LS can make
+    a read, a find and a fill. The maximum of the run was 10 too low."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 
         agents = schema_catalog.AGENTS
     total = 0
-    for _agent in agents:
+    for agent in agents:
         total += MAX_READ_REQUESTS + MAX_FILL_REQUESTS
+        if getattr(agent, "extract_find", False):
+            total += MAX_READ_REQUESTS
     return total
 
 
@@ -128,7 +135,10 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
     CHANGED (2026-10-05, option B): the agent with a route (LS) also counted
     the questionnaire read and the lstatus session with its one automatic
     revision while lstatus was open. lstatus is a variable of the LS fill
-    now, so LS counts as every agent counts; its find is the read."""
+    now, so LS counts as every agent counts; its find is the read.
+
+    CHANGED (2026-10-07, cost): LS with no saved find counts its read and
+    one model find, as in max_requests."""
     finds = set(saved_finds)
     total = 0
     for agent in agents:
@@ -137,5 +147,7 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
             continue
         if agent.code not in finds:
             total += MAX_READ_REQUESTS
+            if getattr(agent, "extract_find", False):
+                total += MAX_READ_REQUESTS
         total += MAX_FILL_REQUESTS
     return total

@@ -59,6 +59,13 @@ the normal LS fill with the coming routes". The maximum of the run is
 and checked by diff: only "at most 200" becomes "at most 180" (line 12 of
 the plain file and line 14 of the styled file), and the fold does not
 change.
+
+CHANGED (2026-10-07, cost): the two goldens changed once more. A
+questionnaire read of LS whose extract holds no question is followed by a
+model find, so LS counts one more find: 9 x (10 + 10) + 10 = 190. The new
+goldens were made with write_golden_files() and checked by diff: only "at
+most 180" becomes "at most 190" (line 12 of the plain file and line 14 of
+the styled file), and the fold does not change.
 """
 from __future__ import annotations
 

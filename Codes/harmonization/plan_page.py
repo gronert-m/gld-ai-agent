@@ -150,10 +150,13 @@ FIND_ATTACHED = "One session, at most {limit} requests, the PDFs attached once."
 # CHANGED (2026-10-05, option B): the find row of the labor-status agent.
 # CHANGED (2026-10-07, cost): a survey with codebooks only gets no read
 # (route_chain.needs_read). The line said "With a questionnaire or a
-# codebook, one questionnaire read".
+# codebook, one questionnaire read". The last sentence names the find
+# after a read with no question, which the maximum of the run counts
+# (session_limits.max_requests).
 LS_FIND = ("With a document that is not a codebook, one questionnaire read of "
            "at most {limit} requests, and code builds the find from it. With "
-           "only codebooks or no document, one find from the column index.")
+           "only codebooks or no document, one find from the column index. A "
+           "read that gives no question is followed by that find.")
 LS_AGE_RULE = "The labor-age rule runs after age and minlaborage are approved."
 FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
                "pages that it needs.")

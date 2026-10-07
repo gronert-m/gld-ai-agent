@@ -989,7 +989,11 @@ class EntryTests(unittest.TestCase):
                 expected += (questionnaire_extract.SectionFindSession.MAX_REQUESTS
                              + section_session.MAX_FILL_REQUESTS)
             else:
+                # CHANGED (2026-10-07, cost): LS also counts the model find
+                # that follows a read with no question. It counted the read
+                # and the fill only.
                 expected += (questionnaire_extract.QuestionnaireReadSession.MAX_REQUESTS
+                             + questionnaire_extract.SectionFindSession.MAX_REQUESTS
                              + section_session.MAX_FILL_REQUESTS)
         self.assertEqual(expected, survey_run.max_requests())
         # The sessions take their ceilings from session_limits.

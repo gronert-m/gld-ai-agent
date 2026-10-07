@@ -64,8 +64,12 @@ class TheConstantTests(unittest.TestCase):
         # route agent (LS), and the field route of an agent is gone. The
         # owner asked to "move lstatus onto the normal LS fill with the
         # coming routes".
-        self.assertEqual(180, session_limits.max_requests())
-        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT,
+        # CHANGED (2026-10-07, cost): LS counts one more find, because a read
+        # whose extract holds no question is followed by a model find. The
+        # maximum is 9 x (10 + 10) + 10 = 190. The assertions were 180 and
+        # 9 x 2 x LIMIT, which were 10 too low for that path.
+        self.assertEqual(190, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT + LIMIT,
                          session_limits.max_requests())
 
     def test_no_code_file_or_prompt_names_an_old_limit(self):

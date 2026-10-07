@@ -57,7 +57,9 @@ import questionnaire_extract as qx  # noqa: E402
 import resume_scan  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import run_start  # noqa: E402
+import schema_catalog as catalog  # noqa: E402
 import section_run  # noqa: E402
+import session_limits  # noqa: E402
 
 GOLDEN = HERE / "golden"
 LS = ["minlaborage", "lstatus", "icls_v"]
@@ -335,6 +337,42 @@ class CodebookOnlyTests(lf.ParityCase):
         self.assertNotIn("section_find_task", script.kinds())
         payload = payload_builder.load_current_payload(self.survey, section="LS")
         self.assertTrue(resume_scan._route_documents(self.survey, payload))
+
+
+class ReadWithNoQuestionTests(lf.ParityCase):
+    """A read whose extract holds no question (Added 2026-10-07, cost).
+
+    The LS run then makes a read, a model find from the column index and a
+    fill (section_run.the_find). The maximum of the run counts all three
+    sessions for LS (session_limits.max_requests)."""
+
+    def run_ls(self, extract):
+        rf.approve_age(self)
+        script = lf.no_document_script()
+        script.read = lambda _opening: [("submit_questionnaire_extract", extract)]
+        ask, lines, _held = self.answers()
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        return script, code, lines
+
+    def test_the_maximum_counts_the_read_the_find_and_the_fill(self):
+        script, code, lines = self.run_ls({"questions": [], "labor_universe": None})
+        self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
+        self.assertEqual(["questionnaire_read_task", "section_find_task",
+                          "section_fill_task"], script.kinds())
+        ls = next(agent for agent in catalog.AGENTS if agent.code == "LS")
+        ceilings = (session_limits.MAX_READ_REQUESTS
+                    + session_limits.MAX_READ_REQUESTS
+                    + session_limits.MAX_FILL_REQUESTS)
+        self.assertEqual(ceilings, session_limits.max_requests([ls]))
+        self.assertEqual(ceilings, session_limits.requests_left([ls], {}, ()))
+
+    def test_an_agent_with_no_extract_find_counts_one_find(self):
+        # The other direction: every other agent makes one find and one fill.
+        geo = next(agent for agent in catalog.AGENTS if agent.code == "GEO")
+        self.assertEqual(session_limits.MAX_READ_REQUESTS
+                         + session_limits.MAX_FILL_REQUESTS,
+                         session_limits.max_requests([geo]))
 
 
 class SavedWorkTests(lf.ParityCase):

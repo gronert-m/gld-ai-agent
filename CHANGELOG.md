@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: The request maximum counts the LS find after a read with no question (hash: pending)
+
+What changed: the most requests that a run can make now count one more
+find for the labor-status agent (LS). The page of the whole run says "at
+most 190 requests in all" (it said 180), and a resumed run counts 30 for LS
+when its find is not saved (it counted 20). The LS line of the section page
+now says that a read that gives no question is followed by the find from
+the column index.
+
+Why: when the questionnaire read of LS gives an extract with no question,
+the run makes a model find from the column index and then the fill. LS
+then makes three sessions of at most 10 requests each, so the old maximum
+could be 10 too low. The entry of option B said "the LS run makes one read
+(or one find) and one fill", which is not true in this case. On the
+invented survey of the tests, the first requests of the three sessions
+have 4,228 (read), 3,839 (find) and 21,663 (fill) tokens (tiktoken,
+o200k_base).
+
+What you will see: a number 10 higher on the plan page. No request, card,
+payload or contract changes, and each session keeps its own limit of 10.
+
+---
+
 ## 2026-10-07: A survey with only codebooks gets no questionnaire read for LS (hash: pending)
 
 What changed: the labor-status agent (LS) reads its documents with a paid

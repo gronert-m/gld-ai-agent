@@ -443,7 +443,10 @@ class TheLimitTests(unittest.TestCase):
                                        if name != "lstatus")}
         self.assertEqual(fill, session_limits.requests_left(
             [ls], only_lstatus, {ls.code}))
-        self.assertEqual(read + fill, session_limits.requests_left(
+        # CHANGED (2026-10-07, cost): LS with no saved find counts its read
+        # and one model find, because a read with no question is followed by
+        # a find. The assertion was read + fill.
+        self.assertEqual(read + read + fill, session_limits.requests_left(
             [ls], only_lstatus, ()))
         lstatus_done = {ls.code: ("lstatus",)}
         self.assertEqual(fill, session_limits.requests_left([ls], lstatus_done,
@@ -473,7 +476,10 @@ class ThePageTests(rebuild.PausedRunCase):
         # and its revision, and the sum was 10 + 5 * 20 + 40 = 150. The owner
         # asked to "move lstatus onto the normal LS fill with the coming
         # routes".
-        self.assertIn("at most 130 requests in this run", self.stripped(lines))
+        # CHANGED (2026-10-07, cost): LS counts 30 (its read, one model find
+        # after a read with no question, and its fill), so the sum is
+        # 10 + 5 * 20 + 30 = 140. It was 130.
+        self.assertIn("at most 140 requests in this run", self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
 
     def test_every_variable_decided_makes_no_request(self):
@@ -493,7 +499,9 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertIn(plan_page.SAVED_RUN_LINE, "\n".join(lines))
         # CHANGED (2026-10-05, option B): the first maximum is 9 x 20 = 180.
         # It was 200 with the lstatus session (2 x 10).
-        self.assertIn("at most 180 requests in this run", self.stripped(lines))
+        # CHANGED (2026-10-07, cost): 9 x 20 + 10 = 190, with the LS find
+        # after a read with no question. It was 180.
+        self.assertIn("at most 190 requests in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------
