@@ -64,8 +64,17 @@ work and the blocks, and `tests/test_calc_windows.py` holds the checks for a
 WB laptop. The guard stops model mistakes and plain injections. It is not a
 sandbox: code that attacks the guard itself can get past it. So `calc.py`
 compares the survey folder before and after each run, in the main program
-where the code cannot reach (the calculation change check). A change shows a
-WARNING, goes into the log, and turns the tool off for the session.
+where the code cannot reach (the calculation change check). For each file
+it compares the size, the modification time, the mode, the inode and (on
+macOS and Linux) the change time. A change shows a WARNING, goes into the
+log, and turns the tool off for the session. In a harmonization run the
+tool is off for the rest of the run (`calc.bind_run`). The check reports a
+change also after a Ctrl-C and after a false status line. It has limits: it
+does not undo a change, it does not see a change outside the folder, above
+`MAX_WATCHED` (100,000) entries it reads only the folder of the dataset, and
+it does not see a change that a process left behind by the code makes after
+the run. On Windows it does not see a rewrite with the same size that puts
+the old modification time back.
 
 The three GLD tools are read-only static audits. They were ported from the
 Codex-like agent scaffold and adapted: flat imports, the folder parser pulled

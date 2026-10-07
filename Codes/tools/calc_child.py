@@ -69,8 +69,15 @@ a sandbox: Python's documentation says so about audit hooks. Code that
 changes the state of the guard (for example through gc), and a call that
 raises no audit event (for example os.mkfifo), can get past it. So the
 parent compares the root folder before and after each run (the change
-check, calc.watch_state), where the code cannot reach. The calculation log
-keeps every code.
+check, calc.watch_state), where the code cannot reach. The parent builds
+the reply of a change before it reads any field of the CALC_STATUS line,
+because such code can also write that line. The check has limits: it does
+not undo a change, it does not see a change outside the root folder, above
+calc.MAX_WATCHED entries it reads only the folder of the dataset, and it
+does not see a change that a process left behind by the code makes after
+the run. On Windows it does not see a rewrite with the same size that puts
+the old modification time back, because st_ctime is the creation time
+there. The calculation log keeps every code.
 """
 from __future__ import annotations
 

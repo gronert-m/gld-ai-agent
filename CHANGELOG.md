@@ -21,7 +21,8 @@ written for a person, not for a programmer. The rules:
 
 What changed: the **calculation guard** closes the ways past it that the
 checks of the calculation tool found. A new **calculation change check**
-reports a change that still gets past it.
+reports a change in the survey folder that still gets past it. The check
+has limits, and the end of this entry names them.
 
 The guard now does these things:
 
@@ -57,12 +58,18 @@ The guard now does these things:
    identifiers in memory.
 
 The change check: before and after each run, the main program compares the
-files of the survey folder (or of the wba workspace) and their sizes and
-dates. The scratch folder does not count. The code of the calculation runs
-in another process and cannot reach this check. When a file is new, gone or
-changed, the reply and the screen show a WARNING with the files. The
-calculation log records them, and the tool is off for the rest of the
-session.
+files of the survey folder (or of the wba workspace). For each file it
+compares the size, the modification time, the mode and the inode, and on
+macOS and Linux also the change time, which a process cannot set. The
+scratch folder does not count. The code of the calculation runs in another
+process and cannot reach this check. When a file is new, gone or changed,
+the reply and the screen show a WARNING with the files. The calculation log
+records them, and the tool is off for the rest of the session. In a
+harmonization run, the WARNING is a flag line, and the tool is off for the
+rest of the run: the find, the fill and each [s] card conversation. The
+check also reports a change when the person presses Ctrl-C during the run
+(then the reply is lost, but the screen line and the log entry stay), and
+when the code writes a false status line.
 
 Why: a guard inside the Python process is not a sandbox, as the Python
 documentation says. The checks found code that switches the guard off
@@ -75,10 +82,20 @@ What you will see: the same tool, with no change to a correct read-only
 calculation. A blocked action names its reason. A calculation can no longer
 use parquet, feather, ORC or SQLite. A module outside the allowed set stops
 with ModuleNotFoundError. A CSV or a Stata file still lands in the scratch
-folder after a yes. These limits stay: the change check reports a change
-but does not undo it, and it does not see a change outside the survey
-folder. `tempfile.NamedTemporaryFile(dir='.')` and `to_excel` in the scratch
-folder are refused after a yes.
+folder after a yes. `tempfile.NamedTemporaryFile(dir='.')` and `to_excel`
+in the scratch folder are refused after a yes.
+
+These limits of the change check stay:
+
+1. It reports a change, but it does not undo the change.
+2. It does not see a change outside the survey folder (or the wba
+   workspace).
+3. Above 100,000 entries in that folder, it reads only the folder of the
+   dataset. A large wba workspace can pass this limit.
+4. It reads the files when the run ends. A process that the code leaves
+   behind can change a file after that, and nothing reports the change.
+5. On Windows, the change time is the creation time. So a rewrite with the
+   same size that puts the old modification time back is not seen there.
 
 ---
 

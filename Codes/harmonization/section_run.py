@@ -451,6 +451,10 @@ class RunState:
         # CHANGED (2026-10-07, harmonize-compare, part B): the lines of a
         # reuse plan that is not used, said once in a run.
         self.reuse_said: set[str] = set()
+        # CHANGED (2026-10-07, final guard check, B4): the calculation
+        # binding of the run (section_session.bind_calculations). A change
+        # that a calculation makes turns the tool off for the whole run.
+        self.calc: Any = None
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -1667,6 +1671,23 @@ def run_agent(
     # approved results of the run, and the survey of the prep key, from this
     # binding. Owner, 2026-10-04: "ok do 1 and 2".
     data_checks.bind_run(survey, store)
+
+    # CHANGED (2026-10-07, final guard check, B4): the WARNING line of a
+    # calculation that changed survey files is one flag line on the screen
+    # of the run, in the find, the fill and the card conversation. The off
+    # state of the binding holds for the whole run.
+    def calc_warning(text: str) -> None:
+        held_line = live.held
+        if not held_line:
+            live.hold()
+        try:
+            screen.mark("flag", text, whole=True)
+        finally:
+            if not held_line:
+                live.release()
+
+    state.calc = section_session.bind_calculations(
+        survey, getattr(state, "calc", None), calc_warning)
     held: dict[str, Any] = {}
     payload: Any = None
     # CHANGED (2026-10-06, Escape stops one variable): the attempt names of

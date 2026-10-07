@@ -18,6 +18,7 @@ Each rule is tested in both directions:
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -170,6 +171,44 @@ class CalculatorForTests(unittest.TestCase):
         answer = calc.call({"code": "df.to_csv('out.csv')"}, ask=None)
         self.assertEqual("refused_no_person", answer.status)
         self.assertFalse(calc.scratch.exists())
+
+    def test_the_binding_of_a_run_holds_the_off_state(self):
+        # Added (2026-10-07, final guard check, B4). A change in one session
+        # of a run turns the tool off for the later sessions of the run, and
+        # the WARNING goes to the screen of the run.
+        calc_module = section_session._calc_module()
+        lines: list[str] = []
+        binding = section_session.bind_calculations(self.survey, None,
+                                                    lines.append)
+        find = section_session.calculator_for(self.payload, SHARED)
+        self.assertIs(binding, find.binding)
+        planted = self.survey / "planted.txt"
+        real = calc_module.run_python
+
+        def child_that_wrote(*args, **kwargs):
+            result = real(*args, **kwargs)
+            planted.write_text("invented\n")
+            return result
+
+        with mock.patch.object(calc_module, "run_python", child_that_wrote):
+            answer = find.call({"code": "df.shape"})
+        self.assertEqual("changed", answer.status, answer.text)
+        self.assertEqual(1, len(lines))
+        self.assertTrue(lines[0].startswith("WARNING: 1 file(s) of the survey"))
+        for person in (False, True):
+            later = section_session.calculator_for(self.payload, SHARED,
+                                                   person=person)
+            self.assertEqual("off", later.call({"code": "df.shape"}).status)
+        # The next agent of the same run gives its binding again: still off.
+        section_session.bind_calculations(self.survey, binding, lines.append)
+        self.assertEqual("off", section_session.calculator_for(
+            self.payload, SHARED).call({"code": "df.shape"}).status)
+        # The other direction: a new run binds a new state, and read-only
+        # code runs with no WARNING.
+        section_session.bind_calculations(self.survey, None, lines.append)
+        fresh = section_session.calculator_for(self.payload, SHARED)
+        self.assertEqual("ok", fresh.call({"code": "df.shape"}).status)
+        self.assertEqual(1, len(lines))
 
 
 class _SessionCase(unittest.TestCase):
@@ -331,6 +370,66 @@ class TheConversationTests(unittest.TestCase):
         reply = talks[0]["replies"][0]
         self.assertEqual("declined", reply["status"])
         self.assertFalse(self.scratch.exists())
+
+
+class TheChangeCheckOfARun(unittest.TestCase):
+    """Added (2026-10-07, final guard check, B4). Through the front door
+    with scripted runners: a change in the find shows one flag WARNING line,
+    and the fill and the [s] conversation of the run get "off". Read-only
+    code in the find, the fill and [s] gives "ok" and no WARNING."""
+
+    def setUp(self):
+        self.case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+
+    def run_with(self, find_code):
+        script = run_tests.Script()
+
+        def find_calls(opening):
+            document = opening["questionnaires"][0]["document_id"]
+            return [(CALC, {"code": find_code}), (CALC, {"code": "df.shape"}),
+                    (qx.FIND_TOOL, geo.good_find(document))]
+
+        real_fill = script.fill
+        script.find_calls = find_calls
+        script.fill = lambda opening: [(CALC, {"code": "df.shape"}),
+                                       *real_fill(opening)]
+        script.talk_with = lambda opening, first: [(CALC, {"code": "df.shape"})]
+        script.talk_reply = "Done."
+        with mock.patch.object(card_conversation, "KEYS", lambda: None):
+            code, lines = self.case.front_door(script, "yes", "s", QUESTION,
+                                               "", "a", "a")
+        replies = [(session.get("kind"), reply.get("status"))
+                   for session in script.sessions
+                   for reply in session["replies"] if reply.get("tool") == CALC]
+        return code, lines, replies
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no os.mkfifo here")
+    def test_a_change_in_the_find_turns_the_tool_off_for_the_run(self):
+        fifo = self.case.survey / "pipe"
+        code, lines, replies = self.run_with(
+            f"pd.io.common.os.mkfifo({str(fifo)!r})")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual([("section_find_task", "changed"),
+                          ("section_find_task", "off"),
+                          ("section_fill_task", "off"),
+                          ("card_conversation_task", "off")], replies)
+        warnings = [line for line in lines if "WARNING" in line]
+        self.assertEqual(1, len(warnings), lines)
+        self.assertTrue(warnings[0].startswith("flag  WARNING: 1 file(s)"),
+                        warnings)
+        self.assertIn("new pipe", warnings[0])
+
+    def test_read_only_code_in_every_session_keeps_the_tool_on(self):
+        code, lines, replies = self.run_with("df.shape")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual([("section_find_task", "ok"),
+                          ("section_find_task", "ok"),
+                          ("section_fill_task", "ok"),
+                          ("card_conversation_task", "ok")], replies)
+        self.assertFalse(any("WARNING" in line for line in lines), lines)
 
 
 if __name__ == "__main__":

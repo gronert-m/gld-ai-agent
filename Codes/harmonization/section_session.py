@@ -1630,12 +1630,7 @@ def calculator_for(source: Any, shared: Mapping[str, Any], *,
     if (isinstance(expected_bytes, bool) or not isinstance(expected_bytes, int)
             or not isinstance(expected_sha256, str)):
         return None
-    tools = CODES / "tools"
-    if str(tools) not in sys.path:
-        # Appended, so no module of Codes/tools takes the place of a
-        # module of this folder.
-        sys.path.append(str(tools))
-    import calc  # noqa: PLC0415 - Codes/tools
+    calc = _calc_module()
     import plan_choices  # noqa: PLC0415
     from survey_paths import survey_folder_of  # noqa: PLC0415
 
@@ -1663,10 +1658,39 @@ def calculator_for(source: Any, shared: Mapping[str, Any], *,
     mask = list(dict.fromkeys(
         [*hidden_row_keys(shared.get("scope")), *identifiers]))
     survey = survey_folder_of(work.parent)
+    # CHANGED (2026-10-07, final guard check, B4): the Calculator shares the
+    # binding of the run (bind_calculations), so a change in the find turns
+    # the tool off for the fill and the card conversations of the run too,
+    # and the WARNING shows on the screen of the run.
     return calc.Calculator(survey, scratch=work / calc.SCRATCH_NAME,
                            log_dir=prep, survey_id=survey.name,
                            dataset=dataset, verify=verify, mask=mask,
-                           person=person)
+                           person=person,
+                           binding=calc.run_of(survey))
+
+
+def _calc_module() -> Any:
+    """The module calc of Codes/tools."""
+    tools = CODES / "tools"
+    if str(tools) not in sys.path:
+        # Appended, so no module of Codes/tools takes the place of a
+        # module of this folder.
+        sys.path.append(str(tools))
+    import calc  # noqa: PLC0415 - Codes/tools
+
+    return calc
+
+
+def bind_calculations(survey: Path | str, binding: Any,
+                      warn: Callable[[str], None]) -> Any:
+    """Bind the calculation state of one harmonization run to the survey,
+    and return it.
+
+    Added (2026-10-07, final guard check, B4). ``binding`` is the binding of
+    the run (None at its first agent), so the off state holds for the whole
+    run. ``warn(line)`` shows the WARNING line of a change on the screen of
+    the agent that runs. calculator_for reads the binding."""
+    return _calc_module().bind_run(survey, binding, warn=warn)
 
 
 class CrossTabulator:

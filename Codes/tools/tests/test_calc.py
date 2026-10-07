@@ -918,6 +918,207 @@ class TheChangeCheck(_Base):
         self.assertFalse(tool.off)
         self.assertTrue((self.scratch / "out.csv").is_file())
 
+    # Added (2026-10-07, final guard check). The tests below are new; the
+    # tests above assert what they asserted before.
+
+    def _forged(self, fifo: Path | None, line: bytes) -> str:
+        """Plain code with no flag: it makes a FIFO (a call with no audit
+        event), writes its own status line, and closes fd 2, so the real
+        status line of the child cannot follow it."""
+        made = f"o.mkfifo({str(fifo)!r})\n" if fifo is not None else ""
+        return ("o = pd.io.common.os\n" + made
+                + f"o.write(2, b'\\nCALC_STATUS ' + {line!r} + b'\\n')\n"
+                "o.close(2)\n'end'")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no os.mkfifo here")
+    def test_a_forged_status_line_still_gives_the_change_reply(self):
+        # B1: the change reply reads no field of the status line.
+        forged = [b'{"status": "ok", "cut": true, "printed_chars": "x"}',
+                  b'{"status": "load_error", "error": "invented"}',
+                  b'{"status": "blocked", "blocked": 7}']
+        for number, line in enumerate(forged):
+            with self.subTest(line=line):
+                fifo = ROOT / "Doc" / f"pipe_{self.case.name}_{number}"
+                self.addCleanup(lambda p=fifo: p.unlink(missing_ok=True))
+                code = self._forged(fifo, line)
+                self.assertEqual([], calc.python_check(code)[1])
+                tool = self.tool()
+                shown = len(self.shown)
+                answer = tool.run(DATASET, code)
+                self.assertEqual("changed", answer.status, answer.text)
+                self.assertIn("WARNING: 1 file(s) of the survey changed",
+                              answer.text)
+                self.assertIn(f"new Doc/{fifo.name}", answer.text)
+                self.assertNotIn("could not be loaded", answer.text)
+                self.assertTrue(any("WARNING" in text
+                                    for text in self.shown[shown:]))
+                entry = self.entries()[-1]
+                self.assertEqual("changed", entry["status"])
+                self.assertEqual([f"new Doc/{fifo.name}"], entry["changed"])
+                self.assertTrue(tool.off)
+                self.assertEqual("off", tool.run(DATASET, "1 + 1").status)
+
+    def test_a_forged_status_line_with_no_change_keeps_the_tool_on(self):
+        # The other direction of B1: with no change there is no WARNING.
+        tool = self.tool()
+        answer = tool.run(DATASET, self._forged(
+            None, b'{"status": "load_error", "error": "invented"}'))
+        self.assertEqual("load_error", answer.status, answer.text)
+        self.assertNotIn("WARNING", answer.text)
+        # A status line that is not an object counts as no status.
+        answer = tool.run(DATASET, self._forged(None, b"[1, 2]"))
+        self.assertEqual("error", answer.status, answer.text)
+        self.assertIn("ended with no status", answer.text)
+        self.assertFalse(tool.off)
+        self.assertFalse(any("WARNING" in text for text in self.shown))
+        self.assertEqual("ok", tool.run(DATASET, "1 + 1").status)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no os.mkfifo here")
+    def test_a_ctrl_c_after_a_change_still_reports_it(self):
+        # B3: the KeyboardInterrupt goes up after the report.
+        fifo = ROOT / "Doc" / f"pipe_{self.case.name}"
+        self.addCleanup(lambda: fifo.unlink(missing_ok=True))
+        code = (f"pd.io.common.os.mkfifo({str(fifo)!r})\n"
+                "while True:\n    pass")
+        self.assertEqual([], calc.python_check(code)[1])
+
+        def cancelled() -> bool:
+            if fifo.exists():
+                raise KeyboardInterrupt
+            return False
+
+        tool = self.tool()
+        with self.assertRaises(KeyboardInterrupt):
+            tool.run(DATASET, code, cancelled=cancelled)
+        self.assertTrue(any("WARNING" in text for text in self.shown))
+        entry = self.entries()[-1]
+        self.assertEqual("changed", entry["status"])
+        self.assertEqual([f"new Doc/{fifo.name}"], entry["changed"])
+        self.assertTrue(tool.off)
+        self.assertEqual("off", tool.run(DATASET, "1 + 1").status)
+
+    def test_an_interrupt_of_the_run_after_a_change_reports_it(self):
+        # B3 with an invented child, also where there is no os.mkfifo.
+        planted = ROOT / "Data" / "Stata" / f"planted_{self.case.name}.dta"
+        self.addCleanup(lambda: planted.unlink(missing_ok=True))
+
+        def interrupted(*args, **kwargs):
+            planted.write_bytes(b"invented")
+            raise KeyboardInterrupt
+
+        tool = self.tool()
+        with mock.patch.object(calc, "run_python", interrupted), \
+                self.assertRaises(KeyboardInterrupt):
+            tool.run(DATASET, "df.age.max()")
+        self.assertTrue(any("WARNING" in text for text in self.shown))
+        self.assertEqual([f"new Data/Stata/{planted.name}"],
+                         self.entries()[-1]["changed"])
+        self.assertTrue(tool.off)
+
+    def test_a_ctrl_c_with_no_change_keeps_the_tool_on(self):
+        # The other direction of B3.
+        started = time.monotonic()
+
+        def cancelled() -> bool:
+            if time.monotonic() - started > 1:
+                raise KeyboardInterrupt
+            return False
+
+        tool = self.tool()
+        with self.assertRaises(KeyboardInterrupt):
+            tool.run(DATASET, "while True:\n    pass", cancelled=cancelled)
+        self.assertFalse(tool.off)
+        self.assertEqual([], self.entries())
+        self.assertFalse(any("WARNING" in text for text in self.shown))
+        self.assertEqual("ok", tool.run(DATASET, "1 + 1").status)
+
+    def test_a_binding_holds_the_off_state_for_each_tool_of_a_run(self):
+        # B4: the tools of one run share the off state and the WARNING line.
+        planted = ROOT / "Data" / "Stata" / f"planted_{self.case.name}.dta"
+        self.addCleanup(lambda: planted.unlink(missing_ok=True))
+        warned: list[str] = []
+        binding = calc.RunBinding(warned.append)
+        first = calc.Calculator(ROOT, scratch=self.scratch,
+                                log_dir=self.log_dir, binding=binding)
+        second = calc.Calculator(ROOT, scratch=self.scratch,
+                                 log_dir=self.log_dir, binding=binding)
+        alone = self.tool()
+
+        def child_that_wrote(*args, **kwargs):
+            planted.write_bytes(b"invented")
+            return {"status": "ok", "output": "7", "seconds": 0.1}
+
+        with mock.patch.object(calc, "run_python", child_that_wrote):
+            self.assertEqual("changed",
+                             first.run(DATASET, "df.age.max()").status)
+        self.assertEqual(1, len(warned))
+        self.assertTrue(warned[0].startswith("WARNING: 1 file(s)"))
+        self.assertTrue(second.off)
+        self.assertEqual("off", second.run(DATASET, "1 + 1").status)
+        # The other direction: a tool outside the binding stays on.
+        self.assertFalse(alone.off)
+        self.assertEqual("ok", alone.run(DATASET, "1 + 1").status)
+
+
+class TheChangeState(unittest.TestCase):
+    """B2 of the final guard check: the state of a file holds its mode, its
+    inode and, on macOS and Linux, its change time, which a process cannot
+    set. A read changes none of them."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "S"
+        data = self.root / "Data"
+        data.mkdir(parents=True)
+        self.dataset = data / "persons.dta"
+        shutil.copyfile(ROOT / DATASET, self.dataset)
+        self.file = data / "other.dta"
+        self.file.write_bytes(b"invented data 1234")
+        self.scratch = self.root / "Work" / "calc_scratch"
+
+    def state(self) -> dict:
+        return calc.watch_state(self.root, self.scratch, self.dataset,
+                                "root")[1]
+
+    def changes(self, before: dict) -> list[str]:
+        return calc.watch_changes(self.root, before, self.state())
+
+    def test_a_read_changes_nothing(self):
+        before = self.state()
+        pd.read_stata(self.dataset)
+        pyreadstat.read_dta(str(self.dataset))
+        self.file.read_bytes()
+        self.assertEqual([], self.changes(before))
+
+    def test_a_mode_change_is_a_change(self):
+        before = self.state()
+        os.chmod(self.file, 0o400)
+        self.addCleanup(os.chmod, self.file, 0o600)
+        self.assertEqual(["changed Data/other.dta"], self.changes(before))
+
+    @unittest.skipUnless(calc.WATCH_CTIME,
+                         "st_ctime is the creation time on Windows")
+    def test_a_same_size_rewrite_with_the_old_time_is_a_change(self):
+        info = self.file.stat()
+        before = self.state()
+        self.file.write_bytes(b"invented data 9999")
+        os.utime(self.file, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertEqual((info.st_size, info.st_mtime_ns),
+                         (self.file.stat().st_size,
+                          self.file.stat().st_mtime_ns))
+        self.assertEqual(["changed Data/other.dta"], self.changes(before))
+
+    @unittest.skipIf(os.name == "nt", "a scandir entry has no inode there")
+    def test_a_file_replaced_with_the_old_size_and_time_is_a_change(self):
+        info = self.file.stat()
+        before = self.state()
+        new = self.file.with_name("new.tmp")
+        new.write_bytes(b"invented data 5678")
+        os.utime(new, ns=(info.st_atime_ns, info.st_mtime_ns))
+        os.replace(new, self.file)
+        self.assertEqual(["changed Data/other.dta"], self.changes(before))
+
 
 class TheChildEnvironment(_Base):
     """SPEC 6.2, guard gap 1: the child gets a small environment, so

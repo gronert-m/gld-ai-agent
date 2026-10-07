@@ -280,17 +280,29 @@ OUTCOMES = {"ok": "done", "declined": "declined", "blocked": "blocked",
 
 # The change check reads at most this many entries of the root folder. A
 # survey folder holds far fewer. Above the limit it reads only the folder of
-# the dataset.
+# the dataset, and the docs name this limit.
 MAX_WATCHED = 100_000
 MAX_CHANGES_SHOWN = 10
+# A process cannot set the change time (st_ctime) of a file on macOS and
+# Linux, so code that puts the old modification time back still changes it.
+# On Windows st_ctime is the creation time, so it is left out there.
+WATCH_CTIME = os.name != "nt"
+
+
+def _file_state(kind: str, info: os.stat_result) -> tuple:
+    """The state of one file: the kind, the size, the modification time,
+    the mode, the inode and (WATCH_CTIME) the change time."""
+    state = (kind, info.st_size, info.st_mtime_ns, info.st_mode, info.st_ino)
+    return state + (info.st_ctime_ns,) if WATCH_CTIME else state
 
 
 def watch_state(root: Path, scratch: Path, near: Path,
                 mode: str | None = None) -> tuple[str, dict]:
     """The state of the entries below ``root`` that a calculation must not
-    change: the kind, and for a file its size and modification time, by
-    path. The scratch folder is left out. A folder counts only by being
-    there, because a new scratch folder changes the time of its parent.
+    change: the kind, and for a file its size, modification time, mode,
+    inode and change time (_file_state), by path. The scratch folder is
+    left out. A folder counts only by being there, because a new scratch
+    folder changes the time of its parent.
 
     The main program reads this before and after each run. The code of the
     calculation runs in the child process and cannot reach it, so a change
@@ -317,9 +329,9 @@ def watch_state(root: Path, scratch: Path, near: Path,
             if is_dir:
                 state[entry.path] = ("folder",)
             elif entry.is_file(follow_symlinks=False):
-                state[entry.path] = ("file", info.st_size, info.st_mtime_ns)
+                state[entry.path] = _file_state("file", info)
             else:
-                state[entry.path] = ("other", info.st_size, info.st_mtime_ns)
+                state[entry.path] = _file_state("other", info)
             if len(state) > MAX_WATCHED:
                 return False
             if is_dir and not walk(entry.path):
@@ -345,6 +357,44 @@ def watch_changes(root: Path, before: dict, after: dict) -> list[str]:
         rel = runlog.within(Path(path), root) or os.path.basename(path)
         out.append(f"{word} {rel}")
     return out
+
+
+class RunBinding:
+    """The calculation state of one run that builds several Calculators on
+    one root: the find, the fill and the card conversations of a
+    harmonization run (section_run.run_agent binds it). ``off`` is True
+    after a run changed files of the root, and then every Calculator of the
+    binding is off. ``warn(line)`` shows the WARNING line on the screen of
+    the run."""
+
+    def __init__(self, warn: Callable[[str], None] | None = None) -> None:
+        self.off = False
+        self.warn = warn
+
+
+_RUNS: dict[str, RunBinding] = {}
+
+
+def _root_key(root: Path | str) -> str:
+    return os.path.normcase(str(Path(root).resolve()))
+
+
+def bind_run(root: Path | str, binding: RunBinding | None = None, *,
+             warn: Callable[[str], None] | None = None) -> RunBinding:
+    """Bind ``binding`` (a new one when None) to ``root`` and return it.
+    A new binding replaces the binding of an earlier run of the root, so a
+    new run starts with the tool on. ``warn`` replaces its WARNING line
+    printer."""
+    binding = binding if binding is not None else RunBinding()
+    if warn is not None:
+        binding.warn = warn
+    _RUNS[_root_key(root)] = binding
+    return binding
+
+
+def run_of(root: Path | str) -> RunBinding | None:
+    """The binding of ``root``, or None outside a bound run."""
+    return _RUNS.get(_root_key(root))
 
 
 def _refusal(reason: str) -> str:
@@ -518,6 +568,10 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                 status = json.loads(line[len("CALC_STATUS "):])
             except ValueError:
                 status = {}
+            # Code can write its own status line. A line that is not an
+            # object counts as no status.
+            if not isinstance(status, dict):
+                status = {}
     output = out.decode("utf-8", "replace")
     if outcome != "done":
         status = {"status": outcome, "printed_chars": len(output),
@@ -584,6 +638,9 @@ class Calculator:
     True, False, or None for no person. ``show(line)`` prints the dim line
     of each call. ``person`` sets the words of the schema; it defaults to
     whether ``ask`` is given. ``place`` names the root in the panel.
+    ``binding`` is the RunBinding of a run with several sessions (run_of):
+    its off state holds for each Calculator of the run, and its ``warn``
+    shows the WARNING line.
     """
 
     def __init__(self, root: Path | str, *, scratch: Path | str,
@@ -596,7 +653,8 @@ class Calculator:
                  person: bool | None = None,
                  place: str = "survey",
                  time_limit: float = TIME_LIMIT_SECONDS,
-                 per_turn: int = MAX_PER_TURN) -> None:
+                 per_turn: int = MAX_PER_TURN,
+                 binding: RunBinding | None = None) -> None:
         self.root = Path(root).resolve()
         self.scratch = Path(scratch)
         self.log_dir = Path(log_dir)
@@ -612,8 +670,22 @@ class Calculator:
         self.per_turn = per_turn
         self.calls = 0
         self.run_id = runlog.new_run_id()
+        self.binding = binding
         # True after a run changed files of the root: the tool is off then.
-        self.off = False
+        self._off = False
+
+    @property
+    def off(self) -> bool:
+        """True after a run of this Calculator, or of another Calculator of
+        the same RunBinding, changed files of the root."""
+        return self._off or (self.binding is not None
+                              and self.binding.off)
+
+    @off.setter
+    def off(self, value: bool) -> None:
+        self._off = bool(value)
+        if value and self.binding is not None:
+            self.binding.off = True
 
     # -- the turn --------------------------------------------------------
 
@@ -749,17 +821,39 @@ class Calculator:
         # main program compares the root folder before and after the run.
         self.scratch.mkdir(parents=True, exist_ok=True)
         mode, before = watch_state(self.root, self.scratch, target)
-        result = run_python(
-            target, code, self.scratch, columns=call["columns"],
-            read_roots=[str(self.root)] if call["answer"] == "yes" else [],
-            mask=self.mask, masked=bool(self.mask), root=self.root,
-            time_limit=self.time_limit, cancelled=cancelled)
+        started = time.monotonic()
+        try:
+            result = run_python(
+                target, code, self.scratch, columns=call["columns"],
+                read_roots=[str(self.root)] if call["answer"] == "yes" else [],
+                mask=self.mask, masked=bool(self.mask), root=self.root,
+                time_limit=self.time_limit, cancelled=cancelled)
+        except BaseException:
+            # A Ctrl-C (or an error) during the run. The check still reads
+            # the after state, and a change gets its reply, its log entry
+            # and its WARNING, and turns the tool off, before the exception
+            # goes up. A failure of the report keeps the first exception.
+            try:
+                result = self._checked(target, mode, before, {
+                    "status": "cancelled", "output": "",
+                    "seconds": round(time.monotonic() - started, 2)})
+                if result.get("changed"):
+                    self._ran(call, result)
+            except Exception:  # noqa: BLE001 - the first exception goes up
+                pass
+            raise
+        return self._ran(call, self._checked(target, mode, before, result))
+
+    def _checked(self, target: Path, mode: str, before: dict,
+                 result: dict) -> dict:
+        """``result`` with the key ``changed`` when the root changed during
+        the run. A change turns the tool off."""
         _, after = watch_state(self.root, self.scratch, target, mode)
         changes = watch_changes(self.root, before, after)
-        if changes:
-            self.off = True
-            result = dict(result, changed=changes)
-        return self._ran(call, result)
+        if not changes:
+            return result
+        self.off = True
+        return dict(result, changed=changes)
 
     def _target(self, path: Any) -> Path:
         if self.dataset is not None:
@@ -786,6 +880,9 @@ class Calculator:
         return lines
 
     def _ran(self, call: dict, result: dict) -> Answer:
+        changes = result.get("changed") or []
+        if changes:
+            return self._changed(call, result, changes)
         status = result.get("status", "error")
         if status == "load_error":
             return self._done(call, "load_error", TEXTS["load_error"].format(
@@ -806,15 +903,6 @@ class Calculator:
             footer = TEXTS["timed_out"].format(limit=round(self.time_limit))
         elif status == "cancelled":
             footer = TEXTS["cancelled"]
-        changes = result.get("changed") or []
-        if changes:
-            status = "changed"
-            shown = changes[:MAX_CHANGES_SHOWN]
-            files = "; ".join(shown) + (
-                f"; and {len(changes) - len(shown)} more"
-                if len(changes) > len(shown) else "")
-            footer = TEXTS["changed"].format(count=len(changes),
-                                             place=self.place, files=files)
         body = result.get("output", "")
         if result.get("cut_child"):
             body = body.rstrip("\n") + "\n" + CHILD_CUT_LINE.format(
@@ -828,6 +916,27 @@ class Calculator:
         return self._done(call, status, text, result=result, cut=cut,
                           key=key)
 
+    def _changed(self, call: dict, result: dict, changes: list[str]) -> Answer:
+        """The reply of a run that changed files of the root. Code that got
+        past the guard can also write the status line of the child, so this
+        reply reads no field of that line: only the output, the time and
+        the changes, which the main program made."""
+        seconds = result.get("seconds")
+        seconds = (float(seconds) if isinstance(seconds, (int, float))
+                   and not isinstance(seconds, bool) else 0.0)
+        body = result.get("output")
+        body = body if isinstance(body, str) else ""
+        shown = changes[:MAX_CHANGES_SHOWN]
+        files = "; ".join(shown) + (
+            f"; and {len(changes) - len(shown)} more"
+            if len(changes) > len(shown) else "")
+        footer = TEXTS["changed"].format(count=len(changes),
+                                         place=self.place, files=files)
+        text, cut = fit(f"{LANGUAGE}, {call['rel']}, {seconds:.1f} s", body,
+                        footer)
+        return self._done(call, "changed", text, cut=cut,
+                          result={"seconds": seconds, "changed": changes})
+
     def _done(self, call: dict, status: str, text: str, *,
               answer: str | None = None, result: dict | None = None,
               cut: bool = False, key: tuple | None = None) -> Answer:
@@ -840,10 +949,18 @@ class Calculator:
             try:
                 self.show(screen_line(call["rel"] or "?", status, seconds,
                                       call["code"]))
-                if status == "changed":
-                    self.show(_shown(text.splitlines()[-1]))
             except Exception:  # noqa: BLE001 - the line is a courtesy
                 pass
+        if status == "changed":
+            # The WARNING line goes to the screen of the run when the run
+            # bound one (the find and the fill have no show), else to show.
+            warn = (self.binding.warn if self.binding is not None
+                    and self.binding.warn is not None else self.show)
+            if warn is not None:
+                try:
+                    warn(_shown(text.splitlines()[-1]))
+                except Exception:  # noqa: BLE001 - the reply and log keep it
+                    pass
         return Answer(text, status, key)
 
     def _record(self, call: dict, status: str, text: str, result: dict,
