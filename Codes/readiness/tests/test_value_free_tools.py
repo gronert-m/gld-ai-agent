@@ -527,7 +527,14 @@ COLUMN_VALUE_TOOLS = ("tabulate_column", "analyze_gld_classification")
 # it too. That makes those checks stricter, not weaker.
 SUMMARY_TOOLS = ("profile_dataset", "variable_profile", "compare_datasets")
 ROW_TOOLS = ("read_document", "search_document")
-VALUE_TOOLS = PREVIEW_TOOLS + COLUMN_VALUE_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
+# CHANGED (2026-10-07, calculation tool): CALC_TOOLS joins VALUE_TOOLS.
+# run_calculation sends what a calculation prints, any value or row of one
+# dataset, so every text that loops over VALUE_TOOLS (the prompts, the
+# consent box, SECURITY.md, GLOSSARY.md) must name it too. That makes those
+# checks stricter, not weaker.
+CALC_TOOLS = ("run_calculation",)
+VALUE_TOOLS = (PREVIEW_TOOLS + COLUMN_VALUE_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
+               + CALC_TOOLS)
 # wba also reads any file raw and runs commands.
 WBA_VALUE_TOOLS = VALUE_TOOLS + ("read_file", "run_command")
 
@@ -608,7 +615,10 @@ class TestTheTextsNameTheToolsThatSendValues(unittest.TestCase):
         import run_harmonization_prep as prep
         import wba
 
-        mounted = {"run_gld_audit", "convert_nesstar_to_dta"}
+        # CHANGED (2026-10-07, calculation tool): wba mounts run_calculation
+        # by default, so the wba prompt is built with it.
+        mounted = {"run_gld_audit", "convert_nesstar_to_dta",
+                   "run_calculation"}
         schemas = survey_tools.tool_schemas() + wba.tool_schemas()
         return {
             "readiness prompt": rc.system_text_for("readiness", True),
@@ -686,8 +696,10 @@ class TestTheTextsNameTheToolsThatSendValues(unittest.TestCase):
         # The prep note names the value tools the prep agent is told about.
         # CHANGED (2026-09-18, preview_rows stays): preview_rows joins the
         # list, so the check is stricter.
+        # CHANGED (2026-10-07, calculation tool): CALC_TOOLS joins the
+        # list, so the check is stricter.
         for tool in (PREVIEW_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
-                     + ("tabulate_column",)):
+                     + ("tabulate_column",) + CALC_TOOLS):
             self.assertTrue(says_it_sends(texts["prep note"], tool), tool)
 
     def test_the_read_tool_descriptions_say_what_they_send(self):

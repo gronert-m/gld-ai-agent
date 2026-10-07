@@ -692,6 +692,10 @@ class TestPacks(unittest.TestCase):
     def test_no_pack_means_no_registry(self):
         self.assertIsNone(wba.mount_packs([], Path(".")))
 
+    # CHANGED (2026-10-07, calculation tool): the calc pack mounts by
+    # default, so the names gain run_calculation. The owner: "We need that
+    # for sure and maybe we should prioritize that before the others". No
+    # name is removed.
     def test_every_pack_mounts_when_none_is_named(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_workspace(Path(tmp))
@@ -700,8 +704,11 @@ class TestPacks(unittest.TestCase):
             self.assertEqual(
                 registry.names(),
                 ["analyze_gld_classification", "audit_gld_variable_coding",
-                 "convert_nesstar_to_dta", "run_gld_audit"])
+                 "convert_nesstar_to_dta", "run_calculation",
+                 "run_gld_audit"])
 
+    # CHANGED (2026-10-07, calculation tool): the default packs gain
+    # "calc", for the same reason as above. The narrowing checks below stay.
     def test_the_default_is_every_pack_and_the_switches_narrow_it(self):
         parser = wba.build_parser()
 
@@ -710,7 +717,7 @@ class TestPacks(unittest.TestCase):
         self.assertFalse(default.no_packs)
         self.assertEqual(
             [] if default.no_packs else list(default.pack or wba.ALL_PACKS),
-            ["gld", "nesstar"])
+            ["gld", "nesstar", "calc"])
 
         narrowed = parser.parse_args(["/some/folder", "--pack", "gld"])
         self.assertEqual(

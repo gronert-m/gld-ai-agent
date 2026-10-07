@@ -215,6 +215,12 @@ whole, the rows that share the key only because a key column is missing,
 and which column of the key agent's identification universe would split
 the rest.
 
+A NEW NUMBER OF THE DATA. When no tool above answers a question about the
+data, run_calculation runs a short Python calculation on one dataset as it
+is on disk, before the duplicate rules, and sends what the code prints.
+Code that only reads asks nothing. Measure keys, duplicates and joins with
+the key tools, because they apply the key rule.
+
 THE DUPLICATE RULES. When no key of a dataset is unique, the key record
 keeps the best key the key agent measured, and the uniqueness table shows
 it FLAGGED. The duplicate step then reads the nature of the duplicates

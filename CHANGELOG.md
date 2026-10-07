@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the agent can run a short Python calculation on the data (hash: pending)
+
+What changed: the readiness chat (the readiness, prep and plan stages)
+and wba have a new tool, `run_calculation`. The agent writes a short
+Python **calculation** on one dataset. The tool runs it in a separate
+process, read only, for at most 120 seconds, and gives back what it
+prints, at most 6,000 bytes. Code that only reads runs with no question,
+and a dim line on the screen shows each run. Code that writes, deletes,
+reads another file or starts a program has a **calculation flag**. The red
+box shows that code and asks for your typed yes. With no person at the
+keyboard, that code does not run. After a yes, the code can read the other
+files of the survey and write only into the **calculation scratch folder**,
+`<Work>/calc_scratch` (`.wba\calc_scratch` in wba). The **calculation
+guard** blocks every other write, a delete, another program, the network
+and native code, also after a yes. At most 5 calculations run in one
+message. Every call goes into the **calculation log**.
+
+Why: the agents could read the data only through fixed tools, so a simple
+question that no tool covered had no answer. You said on 2026-10-07: "We
+need that for sure and maybe we should prioritize that before the others".
+You chose "Reads free, writes ask" for the gate and "a scratch folder in
+Work" for what a yes unlocks.
+
+What you will see: answers with numbers that no fixed tool gave. A dim
+line for each calculation. A red box only for code with a calculation
+flag. A new file, calc_log.md, beside the other logs: in the readiness
+metadata folder in the readiness stage, in Work/harmonization-prep in the
+prep and plan stages, and in `.wba` in wba. In the plan stage the tool is
+on the menu under "Look at the data". What the code prints goes to the
+World Bank gateway, at most 6,000 bytes per call, and it can hold any value
+or row of the dataset. `run_calculation` sends values, so the prompts, the
+prep consent box and SECURITY.md name it with the other tools that send
+values.
+
+---
+
 ## 2026-10-07: a numbered archive name after a final digit takes an underscore (hash: pending)
 
 What changed: the **numbered archive name** changes for a file whose name

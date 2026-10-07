@@ -68,8 +68,9 @@ refused.
   plain-text file as it is and `search_document` sends the text around
   each match, so on a .csv, .tsv or .txt dataset they send its rows.
   `read_document` also sends the rows of an .asc dataset.
-  `read_file` sends any file's raw text, a dataset included, and
-  `run_command` sends what a confirmed command prints.
+  `read_file` sends any file's raw text, a dataset included,
+  `run_command` sends what a confirmed command prints, and
+  `run_calculation` sends what a short Python calculation prints.
 - **Borrows the pipeline's free tools**: `survey_board` gives one row per
   survey when the workspace holds many surveys; `file_hash` gives the same
   checksum as Get-FileHash; `read_run_log`, `read_proposals` and
@@ -108,8 +109,8 @@ Extra capabilities live in `Codes/tools` and mount by themselves:
 wba.bat "C:\path\to\any\folder"
 ```
 
-That is the whole command. Both tool packs from `Codes\tools` mount by
-themselves, so there is no flag to remember:
+That is the whole command. The three tool packs from `Codes\tools` mount
+by themselves, so there is no flag to remember:
 
 - the three read-only GLD audits: the folder and do-file checks, the
   variable-coding trace, and the ISIC/ISCO code-shape sweep. The sweep
@@ -123,11 +124,19 @@ themselves, so there is no flag to remember:
   follows the GLD layout, a report and two receipts under
   `Work\harmonization-readiness\metadata`. Point wba at the survey container
   or higher, not at the `_V01_M` folder, or the receipts have nowhere to go
-  and the report says they were skipped.
+  and the report says they were skipped;
+- `run_calculation`, a short read-only Python calculation on one data file
+  of the workspace. It sends what the code prints, at most 6,000 bytes per
+  call, so it can send any value or row of that file. Code that only reads
+  asks nothing, and one dim line names each run. Code that writes, deletes,
+  reads another file or starts a program shows the red box and waits for
+  your typed yes. After a yes it writes into `.wba\calc_scratch` only. A
+  run stops after 120 seconds, at most 5 run in one message, and each call
+  goes into `.wba\calc_log.jsonl` and `.wba\calc_log.md`.
 
 Nothing a pack adds costs anything until it is called, and the audits change
-nothing. Two switches narrow it: `--pack gld` mounts only that one, and
-`--no-packs` mounts none.
+nothing. Two switches narrow it: `--pack gld` mounts only that one (the
+names are `gld`, `nesstar` and `calc`), and `--no-packs` mounts none.
 
 ## What run_command can reach (read this before using it)
 

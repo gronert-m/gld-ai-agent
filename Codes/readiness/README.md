@@ -671,6 +671,22 @@ confined to the survey folder and size-capped:
   the size and the checksum. The chat uses `describe_dataset` and
   `value_shapes` for the shape of a dataset, and `preview_rows` when you ask
   to see real rows.
+- **calculate**: `run_calculation` runs a short read-only Python
+  calculation on one dataset in a separate process and sends what the code
+  prints, at most 6,000 bytes per call, so it can send any value or row of
+  that dataset. The agent uses it when no other tool answers a question
+  about the data. It runs in the readiness, prep and plan stages; in the
+  plan stage it is on the menu under "Look at the data". Code that only
+  reads asks nothing, and one dim line names each run. Code with a
+  calculation flag (a write, a read of another file, another program, the
+  network or native code) shows the red box and waits for your typed yes;
+  with no keyboard it does not run. After a yes, the code can read the
+  other files of the survey and write into `<Work>/calc_scratch` only. The
+  guard blocks every other write, a delete, another program, the network
+  and native code, also after a yes. A run stops after 120 seconds, and at
+  most 5 run in one message. Each call goes into `calc_log.jsonl` and
+  `calc_log.md`, in the metadata folder (readiness stage) or the prep
+  folder (prep and plan stages). The log keeps the code, never the output.
 - **review loop**: `rerun_check` re-runs data-check; `diff_reports` shows what
   a rerun cleared or added; `read_proposals` recalls earlier sessions
 - **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a

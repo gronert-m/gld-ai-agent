@@ -69,13 +69,21 @@ OWNER_TIER_ONE = {"read_assembly_plan", "read_classification",
 # stage mounts 63. The owner: "Can you also let it create or edit a
 # readme.txt just to document things? i meant that for all agents". Each
 # count assertion rises by one tool; none is removed.
+# CHANGED (2026-10-07, calculation tool): the "Look at the data" group
+# gains run_calculation after variable_profile, so the menu holds 50 tools
+# and the plan stage mounts 64. The owner: "We need that for sure and maybe
+# we should prioritize that before the others". Each count assertion rises
+# by one tool; none is removed. ARGUMENTS gains run_calculation with code
+# that has a calculation flag, so the keyboard's no gives the same answer
+# to the direct call and to call_tool.
 OWNER_MENU = {
     "Keys and duplicates": ["explain_duplicates", "compare_columns",
                             "measure_link", "read_duplicate_rules",
                             "set_duplicate_rules"],
     "Look at the data": ["value_shapes", "profile_dataset",
                          "compare_datasets", "tabulate_column",
-                         "preview_rows", "variable_profile"],
+                         "preview_rows", "variable_profile",
+                         "run_calculation"],
     "Documents and files": ["list_files", "read_document",
                             "search_document", "inspect_file", "file_hash",
                             "write_readme", "create_folder",
@@ -128,6 +136,7 @@ ARGUMENTS = {
     "tabulate_column": {"path": DTA, "column": "sex"},
     "preview_rows": {"path": DTA},
     "variable_profile": {"path": DTA, "variables": ["sex", "age"]},
+    "run_calculation": {"path": DTA, "code": "df.head().to_csv('out.csv')"},
     "list_files": {"subfolder": "THA_2004_LFS_V01_M/Data/Stata"},
     "read_document": {"path": DOC},
     "search_document": {"path": DOC, "phrase": "household"},
@@ -288,12 +297,12 @@ class TierTests(_Plan):
                           for name in names}, rc.PLAN_MENU_GROUPS)
         self.assertEqual(list(OWNER_MENU), list(dict.fromkeys(
             rc.PLAN_MENU_GROUPS.values())))
-        self.assertEqual(49, len(rc.PLAN_MENU_GROUPS))
+        self.assertEqual(50, len(rc.PLAN_MENU_GROUPS))
         self.assertFalse(OWNER_TIER_ONE & set(rc.PLAN_MENU_GROUPS))
 
     def test_the_plan_stage_sends_exactly_nine_tools(self):
         tools, _, sent, _, _ = self.mount()
-        self.assertEqual(63, len(tools))
+        self.assertEqual(64, len(tools))
         self.assertEqual(OWNER_TIER_ONE | set(OWNER_MENU_NAMES),
                          {tool["name"] for tool in tools})
         self.assertEqual(16, len(sent))
@@ -326,7 +335,7 @@ class TierTests(_Plan):
         self.assertEqual(rc.MENU_HEADING, lines[0])
         listed = [line[2:].split(":", 1)[0] for line in lines
                   if line.startswith("- ")]
-        self.assertEqual(49, len(listed))
+        self.assertEqual(50, len(listed))
         self.assertEqual(collections.Counter(OWNER_MENU_NAMES),
                          collections.Counter(listed))
         groups = [line[:-1] for line in lines[1:] if not line.startswith("- ")]
@@ -690,7 +699,7 @@ class OtherStageTests(_Plan):
                                  stage="prep", code_changes=True,
                                  prep_dir=self.prep_dir)
         plan, _, _, _, _ = self.mount()
-        self.assertEqual(63, len(prep))
+        self.assertEqual(64, len(prep))
         self.assertEqual(plan, prep)
 
 

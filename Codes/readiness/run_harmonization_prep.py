@@ -2189,6 +2189,8 @@ def prep_agent_lines(prep_dir: Path) -> list[str]:
         "    send the rows of such a dataset. read_document also sends the",
         "    rows of an .asc file. inspect_file sends the first bytes of a",
         "    text file or a document outside a Data folder.",
+        "  - run_calculation sends what a short Python calculation prints:",
+        "    any value or row of one dataset, at most 6,000 bytes per call.",
         "  - The tools that read the reports send what the reports hold.",
         "    dataset_profiles.json holds each column's smallest, largest,",
         "    mean and median, and the variable_completeness reports hold",

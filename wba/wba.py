@@ -90,7 +90,10 @@ WBA_DIRNAME = ".wba"
 # otherwise: nothing here costs anything until it is called, the audits are
 # read-only, and the one tool that writes is gated behind the same red box as
 # every other write. Having to remember a flag is how a capability goes unused.
-ALL_PACKS = ("gld", "nesstar")
+ALL_PACKS = ("gld", "nesstar", "calc")
+# CHANGED (2026-10-07, calculation tool): the scratch folder of
+# run_calculation, inside .wba, and its log, calc_log.jsonl in .wba.
+CALC_SCRATCH = "calc_scratch"
 
 # open_file launches a file's default application. Only formats whose "open"
 # association shows content (never runs code) are listed; see the note inside.
@@ -1163,6 +1166,31 @@ def _pack_gate(name: str, args: dict) -> bool:
     return WorkspaceTools._confirm(f"run {name}", lines, input)
 
 
+def _calc_ask(lines: list[str]) -> bool | None:
+    """The typed yes of a calculation with a calculation flag. With no
+    keyboard, input() raises EOFError, and None says that no person is
+    here, so the code does not run. Added (2026-10-07, calculation tool)."""
+    try:
+        return WorkspaceTools._confirm("run this calculation", lines, input)
+    except EOFError:
+        return None
+
+
+def _calc_show(line: str) -> None:
+    """The one dim line of each calculation. The model never gets it."""
+    ui.styled(line, "dim")
+
+
+def _calc_builder(registry, workspace: Path) -> None:
+    """The calculation pack of wba: the scratch folder and the log in .wba."""
+    from packs import calc_pack  # noqa: PLC0415
+
+    folder = Path(workspace).resolve() / WBA_DIRNAME
+    calc_pack(registry, workspace, log_dir=folder,
+              scratch=folder / CALC_SCRATCH, ask=_calc_ask, show=_calc_show,
+              place="workspace")
+
+
 def mount_packs(names: list[str], workspace: Path):
     """Mount named tool packs from Codes/tools; returns a registry or None."""
     if not names:
@@ -1178,7 +1206,8 @@ def mount_packs(names: list[str], workspace: Path):
     from packs import gld_pack, nesstar_pack  # noqa: PLC0415
     from registry import ToolRegistry  # noqa: PLC0415
 
-    builders = {"gld": gld_pack, "nesstar": nesstar_pack}
+    builders = {"gld": gld_pack, "nesstar": nesstar_pack,
+                "calc": _calc_builder}
     registry = ToolRegistry(gate=_pack_gate)
     # --pack is repeatable, and a repeated name must not register twice.
     for name in dict.fromkeys(names):
@@ -1307,7 +1336,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "pack mounts by default, so this is for "
                              "narrowing (gld: the read-only GLD audits. "
                              "nesstar: convert a .Nesstar container to "
-                             "Stata, gated)")
+                             "Stata, gated. calc: run_calculation, a short "
+                             "read-only Python calculation)")
     parser.add_argument("--no-packs", action="store_true",
                         help="mount no tool packs at all, only wba's own tools")
     return parser
@@ -1341,6 +1371,13 @@ def build_system_text(workspace: Path, mounted: set) -> str:
             "call it only when the user asks for that exact conversion. Every "
             "value it writes is text, so codes keep their leading zeros and "
             "the harmonization do-file has to destring them."
+        )
+    if "run_calculation" in mounted:
+        system_text += (
+            "\n\nThis session also mounts run_calculation: it runs a short "
+            "read-only Python calculation on one data file of the workspace "
+            "and sends what the code prints, so it can send values and rows. "
+            "Use it when no other tool answers a question about the data."
         )
     return system_text + code_change.PROMPT_NOTE
 
@@ -1390,6 +1427,10 @@ def main() -> None:
             continue
         if not user:
             continue
+        if registry is not None:
+            # CHANGED (2026-10-07, calculation tool): the cap of
+            # run_calculation per turn starts again.
+            registry.new_turn()
         try:
             reply = runner.run_turn(user)
         except Exception as exc:

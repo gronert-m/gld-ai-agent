@@ -93,6 +93,8 @@ def usage_line() -> str:
 # batch of renames and moves, each with its own typed yes), so the runaway
 # guard sits well above real use.
 MAX_TOOL_ROUNDS = 24
+# The calculation scratch folder in the survey's Work folder (calc.SCRATCH_NAME).
+CALC_SCRATCH_NAME = "calc_scratch"
 
 # The only files the chat may read: the pipeline's report files. Data-check
 # and doc-review write most of them; ensure_stata_inputs.py (the converter)
@@ -288,6 +290,10 @@ of a dataset, use describe_dataset and value_shapes. For a sneak peek at
 real rows, when the person wants one, use preview_rows. Do not open a
 dataset with read_document, search_document or inspect_file. Use another
 tool that sends values only when the question needs a value.
+run_calculation runs a short read-only Python calculation on one dataset
+and sends what the code prints, so it can send values and rows. Use it
+when no other tool answers a question about the data, and print counts and
+summaries.
 read_run_log reads the survey's three logs as plain sentences, newest
 first. The data log and the doc log hold every readiness run, waiver,
 decline, rename and conversion, with its reason. Use them for questions
@@ -500,6 +506,22 @@ def _pack_gate(name: str, args: dict) -> bool:
     return ui.gate_confirm(f"run {name}", lines, ui.ask)
 
 
+def _calc_ask(lines: list[str]) -> bool | None:
+    """The typed yes of a calculation with a calculation flag: the red box
+    shows the code and its flags. Added (2026-10-07, calculation tool).
+    With no keyboard, input() raises EOFError, and None says that no person
+    is here, so the code does not run."""
+    try:
+        return ui.gate_confirm("run this calculation", lines, ui.ask)
+    except EOFError:
+        return None
+
+
+def _calc_show(line: str) -> None:
+    """The one dim line of each calculation. The model never gets it."""
+    ui.styled(line, "dim")
+
+
 CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "Environment Prepping"
 
 # The frozen contracts a harmonizer asks about. Keyed by the short name the
@@ -672,7 +694,8 @@ PLAN_MENU_GROUPS = {name: group for group, names in (
                              "set_duplicate_rules")),
     ("Look at the data", ("value_shapes", "profile_dataset",
                           "compare_datasets", "tabulate_column",
-                          "preview_rows", "variable_profile")),
+                          "preview_rows", "variable_profile",
+                          "run_calculation")),
     ("Documents and files", ("list_files", "read_document",
                              "search_document", "inspect_file", "file_hash",
                              "write_readme", "create_folder",
@@ -1106,12 +1129,28 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         if TOOLS_DIR.is_dir():
             if str(TOOLS_DIR) not in sys.path:
                 sys.path.insert(0, str(TOOLS_DIR))
-            from packs import gld_pack, nesstar_pack  # noqa: PLC0415
+            from packs import calc_pack, gld_pack, nesstar_pack  # noqa: PLC0415
             from registry import ToolRegistry  # noqa: PLC0415
 
             registry = ToolRegistry(gate=_pack_gate)
             gld_pack(registry, survey_root)
             nesstar_pack(registry, survey_root, metadata_dir=data_dir)
+            # CHANGED (2026-10-07, calculation tool): run_calculation in
+            # every stage. The scratch folder is <Work>/calc_scratch, never
+            # a folder of Work/harmonization-prep, because such a folder
+            # makes the next chat read the prep folder (durable_prep above).
+            # The log goes into a folder that exists: the prep folder in
+            # prep and plan, else the metadata folder, else the scratch
+            # folder. So the log never makes a prep or metadata folder.
+            survey_folder = survey_folder_of(Path(survey_root))
+            scratch = (prep_paths.work_folder(survey_folder)
+                       / CALC_SCRATCH_NAME)
+            log_dir = next((Path(folder) for folder in (
+                prep_dir if stage != "readiness" else None, data_dir)
+                if folder is not None and Path(folder).is_dir()), scratch)
+            calc_pack(registry, survey_root, log_dir=log_dir,
+                      scratch=scratch, ask=_calc_ask, show=_calc_show,
+                      survey_id=survey_folder.name)
             tools = tools + registry.schemas()
         else:
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
@@ -1283,7 +1322,16 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
 
     shown = _durable_view(prep_dir, durable_prep)
-    return tools, (lambda name, args: shown(dispatch(name, args)))
+
+    def answer(name: str, args: dict) -> str:
+        return shown(dispatch(name, args))
+
+    # CHANGED (2026-10-07, calculation tool): _chat calls new_turn at each
+    # message of the person, so the cap of run_calculation per turn starts
+    # again.
+    answer.new_turn = (registry.new_turn if registry is not None
+                       else (lambda: None))
+    return tools, answer
 
 
 def _durable_view(prep_dir: Path | None, durable_prep: Path | None):
@@ -2621,6 +2669,7 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
                                   doc_dir=args.doc_dir, stage=stage,
                                   code_changes=code_changes,
                                   prep_dir=args.prep)
+    new_turn = getattr(dispatch, "new_turn", None)
     # The plan stage sends the tier-1 tools and the two menu tools. The
     # other tools are on the menu of its system text.
     menu = ""
@@ -2642,11 +2691,18 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the World Bank "
           "gateway.\n")
+    def turn(text: str) -> None:
+        # One message of the person. CHANGED (2026-10-07, calculation
+        # tool): the cap of run_calculation per turn starts again.
+        if new_turn is not None:
+            new_turn()
+        _answer(runner, text)
+
     if getattr(args, "ask", None):
         # The first question comes from the command line (the plan page
         # sends its facts and the typed text). The reply prints as any
         # other reply, and then the chat goes on.
-        _answer(runner, args.ask)
+        turn(args.ask)
     while True:
         try:
             user = ui.ask("you> ").strip()
@@ -2662,7 +2718,7 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
             continue
         if not user:
             continue
-        _answer(runner, user)
+        turn(user)
 
 
 def _answer(runner: ChatRunner, text: str) -> None:
