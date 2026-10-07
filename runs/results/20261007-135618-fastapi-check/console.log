@@ -1,2 +1,6 @@
 [INFO] python: 3.13.7 on Windows-11-10.0.26200-SP0 (C:\WBG\Python313\python.exe)
 [INFO] proxy: no proxy is set for this user
+[INFO] package index: the default index (pypi.org)
+[PASS] package index: pip can download fastapi
+[PASS] outbound HTTPS: https://pypi.org/simple/fastapi/ answered 200; certificate issued by GlobalSign nv-sa
+[PASS] outbound HTTPS: https://management.azure.com/ answered 400; certificate issued by Microsoft Corporation
