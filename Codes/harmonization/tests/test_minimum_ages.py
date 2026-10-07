@@ -411,6 +411,23 @@ class LookOnceTests(unittest.TestCase):
         self.assertIn("A documented age wins", text)
         self.assertNotIn("Never take the value from the data.", text)
 
+    def test_the_find_prompt_says_that_code_sets_the_value(self):
+        """Added (2026-10-07, later list): the LS passage of the find
+        prompt said that code "shows" the youngest age on the card. Since
+        024e274, code sets the value when no document states the age, as
+        the fill prompt says. Only an LS find gets the passage."""
+        text = (HERE.parent / "prompts" / "section-find.md").read_text(
+            encoding="utf-8")
+        ls = " ".join(section_session.prompt_for_section(text, "LS").split())
+        geo = " ".join(section_session.prompt_for_section(text, "GEO").split())
+        rule = ("When no document states the age, code sets minlaborage to the "
+                "youngest approved age with an answer in that column, and the "
+                'card says "from the data".')
+        self.assertIn(rule, ls)
+        self.assertNotIn("Code shows on the card", ls)
+        self.assertNotIn(rule, geo)
+        self.assertNotIn("minlaborage with no listed document", geo)
+
 
 class TheRunTests(run_fixtures.RunCase):
     """The data minimum in the labor-status run: minlaborage names the

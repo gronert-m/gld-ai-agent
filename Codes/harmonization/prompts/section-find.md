@@ -140,9 +140,10 @@ Put one entry for each variable of the brief in `shortlist`:
 <!-- section: LS -->
 - minlaborage with no listed document: put the column of the first
   question of the labour module (for example the work question) first in
-  `columns`, with the "one question" classification. Code shows on the card
-  the youngest age with an answer in that column. Do not send no_source for
-  minlaborage when the index holds such a column.
+  `columns`, with the "one question" classification. When no document
+  states the age, code sets minlaborage to the youngest approved age with an
+  answer in that column, and the card says "from the data". Do not send
+  no_source for minlaborage when the index holds such a column.
 - lstatus needs the questions of the labor module: classify it "several
   questions", and put the columns of the work question, the job absence
   question, the job search question and the availability question in

@@ -17,6 +17,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the find prompt says that code sets minlaborage from the data (hash: pending)
+
+What changed: the LS passage of the find prompt (`section-find.md`) said
+that code "shows" on the card the youngest age with an answer in the
+column of the first work question. Since 2026-10-05 (024e274), code sets
+minlaborage to that age when no document states the age. This is the
+**value from the data**. The passage now says that code sets the value,
+and that the card says "from the data", in the same words as the fill
+prompt.
+
+Why: the find prompt and the fill prompt must state the same rule. The
+old word "shows" told the find agent that the age was only a note on the
+card.
+
+What you will see: nothing new on the screen. The LS find reads the new
+sentence. No saved find or card needs a rebuild, because no saved record
+holds the text of the prompt.
+
+The same push also makes these changes, and none of them changes what the
+tools do. The 24 entries that said "pending" carry their hashes.
+`Codes/readiness/SETUP.md` names the branch harmonization-2 and Python 3.9,
+and it no longer lists the removed unfile step. `docs/setup-guide.md`
+takes the small points of its two test readers. The dead parameter
+`revise` of `run_common._execute_then_review` is gone. The readiness tests
+pass in one process, and 18 test lines lose their trailing spaces.
+
+---
+
 ## 2026-10-07: The request maximum counts the LS find after a read with no question (hash: pending)
 
 What changed: the most requests that a run can make now count one more
