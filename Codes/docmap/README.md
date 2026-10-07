@@ -12,7 +12,8 @@ slice in each section find and in the LS read.
 1. **The free outline.** Code reads the text of each questionnaire PDF and
    saves its outline for free: the pages with text and the image pages, the
    first lines, the bookmarks, the printed question ids of each page, and
-   the routing lines and coded option lines of each page
+   the routing lines, the id mentions and the coded option lines of each
+   page
    (`docmap_outline.py`).
 2. **The map.** After the doc check, harmonization-readiness shows the DOC
    MAP block. One billable box gives the estimate of the input and output
@@ -23,7 +24,8 @@ slice in each section find and in the LS read.
    `schemas/document_map_answer.schema.json`).
 3. **The checks.** Code checks every page and every quote. A wrong one goes
    back to the model with its page named, up to 2 times. After that the
-   claim is kept as "refuted", and no reader uses it (`docmap_claims.py`).
+   claim is kept as "refuted", and no reader uses it. A section whose
+   anchor is refuted keeps no page range (`docmap_claims.py`).
 4. **The store.** One map for each file, by the sha256 of its bytes, in
    `<Work>/harmonization-readiness/docmap/` (`docmap_store.py`,
    `schemas/document_map.schema.json`). A map with model facts is valid only
@@ -43,8 +45,11 @@ slice in each section find and in the LS read.
 - A topic in `not_printed`, and an agent with no questions in a document,
   are hints. The reader searches one time before it accepts them.
 - Only two absences are proven by code, for the whole document:
-  `no_routing` (an id shape, text on every page, and no routing line) and
-  `no_coded_options` (text on every page, and no coded option line).
+  `no_routing` (an id shape, text on every page, no routing line and no
+  line that names an id after its start) and `no_coded_options` (text on
+  every page, and no coded option line). The slice leaves `no_routing`
+  out when a section of the map holds a skip rule quote that code did not
+  refute.
 
 ## The limits of the mapping step
 

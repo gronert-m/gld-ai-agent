@@ -19,7 +19,9 @@ the opening of a find or of the LS read, or None. The rules:
 * ``not_printed`` and "no questions of this agent" are hints. The reader
   searches one time before it accepts them (point 1).
 * ``no_routing`` and ``no_coded_options`` are the two document-level
-  absences that code proves on every page (docmap_claims.features).
+  absences that code proves on every page (docmap_claims.features). The
+  slice leaves ``no_routing`` out when a section of the map holds a
+  skip_rules quote that code did not refute.
 * A claim that the code check refuted is left out, so the reader treats it
   as unknown. A claim that an earlier find contradicted (recall.jsonl) is
   left out too.
@@ -134,6 +136,16 @@ def _latest_recall(folder: Path) -> dict[tuple[str, str], dict[str, Any]]:
     return found
 
 
+def _model_routing(held: Mapping[str, Any]) -> bool:
+    """True when a section of any agent holds a skip_rules quote that code
+    did not refute. Such a quote contradicts a code absence of routing."""
+    for section in (held.get("sections") or {}).values():
+        point = section.get("skip_rules") if isinstance(section, Mapping) else None
+        if isinstance(point, Mapping) and point.get("check") != claims.REFUTED:
+            return True
+    return False
+
+
 def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
            recall: Mapping[str, Any] | None) -> dict[str, Any]:
     """The slice entry of one mapped document."""
@@ -195,7 +207,7 @@ def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
             entry["routing_pages"] = _ranges(mine)
     elif routing.get("state") == "absent" \
             and routing.get("check") == claims.CHECKED \
-            and NO_ROUTING not in refuted:
+            and NO_ROUTING not in refuted and not _model_routing(held):
         entry[NO_ROUTING] = True
     options = features.get("code_lists") or {}
     if options.get("state") == "absent" and options.get("check") == claims.CHECKED:

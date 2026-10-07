@@ -117,6 +117,77 @@ class SliceTests(cases.MapperCase):
         entry = use.slice_for(other, documents(plan), "LS")["documents"][0]
         self.assertNotIn("no_routing", entry)
 
+    def test_routing_forms_never_give_no_routing(self):
+        # Added (2026-10-07, check round 1). Invented forms that print
+        # routing with a bracket, a chevron, a suffix or in words. The real
+        # path (prepare, a scripted answer, slice_for) gives no
+        # "no_routing" for any of them.
+        forms = {"ONE": "1. Yes (A3)", "TWO": "1. Yes [A3]",
+                 "TRE": "1. Yes >>A3", "FOR": "1. Yes  A3 (a)",
+                 "FIV": "If No, proceed to A3",
+                 "SIX": "Si la respuesta es 2, pase a A3"}
+        for code, line in forms.items():
+            survey = self.survey(f"{code}_2024_LFS", questionnaires={
+                "form.pdf": [
+                    fakes.page("A1. Did you work?", line, "2. No",
+                               "A2. Hours?"),
+                    fakes.page("A3. Did you look for work?", "1. Yes",
+                               "2. No", "A4. Why?", "A5. Available?")]})
+            answer = {"documents": [{"file": "form.pdf", "summary": "A form.",
+                                     "sections": {"LS": fakes.section(
+                                         [[1, 2]], (1, "A1."))}}]}
+            plan, _, _ = self.run_map(survey, [answer])
+            entry = use.slice_for(survey, documents(plan), "LS")["documents"][0]
+            self.assertNotIn("no_routing", entry, line)
+
+    def test_a_skip_rule_of_the_model_blocks_no_routing(self):
+        # Added (2026-10-07, check round 1). Code finds no routing line, but
+        # the model quotes a skip rule that code found on the page. The
+        # slice gives the fact and no "no_routing".
+        pages = [fakes.page("A1. Age?", "1. Under 15", "A2. Sex?",
+                            "A3. Married?", "If under 15, end the interview",
+                            "A4. School?", "A5. Work?", "1. Yes", "2. No")]
+        survey = self.survey(questionnaires={"plain.pdf": pages})
+        answer = {"documents": [{"file": "plain.pdf", "summary": "A form.",
+                                 "sections": {"DEM": fakes.section(
+                                     [[1, 1]], (1, "A1."),
+                                     skip=(1, "If under 15, end the "
+                                              "interview"))}}]}
+        plan, _, _ = self.run_map(survey, [answer])
+        held = self.held(survey, "plain.pdf")
+        self.assertEqual("absent", held["features"]["skip_rules"]["state"])
+        entry = use.slice_for(survey, documents(plan), "DEM")["documents"][0]
+        self.assertNotIn("no_routing", entry)
+        self.assertIn("If under 15, end the interview",
+                      entry["facts"]["skip_rules"])
+        # A refuted skip rule does not block it: the same form without the
+        # skip rule, and a quote that is not on the page.
+        plain = [fakes.page("A1. Age?", "1. Under 15", "A2. Sex?",
+                            "A3. Married?", "A4. School?", "A5. Work?",
+                            "1. Yes", "2. No")]
+        other = self.survey("RFT_2024_LFS", questionnaires={"plain.pdf": plain})
+        plan, _, _ = self.run_map(other, [answer] * 3)
+        self.assertEqual("refuted", self.held(other, "plain.pdf")["sections"]
+                         ["DEM"]["skip_rules"]["check"])
+        entry = use.slice_for(other, documents(plan), "DEM")["documents"][0]
+        self.assertIs(True, entry["no_routing"])
+
+    def test_a_refuted_anchor_gives_no_pages_in_the_slice(self):
+        # Added (2026-10-07, check round 1). The model gives LS pages 2-3
+        # with an anchor that is not on page 2, three times. The stored map
+        # keeps no range, so the slice gives no pages and no routing pages.
+        survey = self.survey()
+        bad = cases.wrong_quote_answer()
+        plan, _, _ = self.run_map(survey, [bad, bad, bad])
+        self.assertEqual([], self.held(survey, "main.pdf")["sections"]["LS"]
+                         ["pages"])
+        main = use.slice_for(survey, documents(plan), "LS")["documents"][0]
+        self.assertNotIn("pages", main)
+        self.assertNotIn("routing_pages", main)
+        # The checked filter page and facts stay.
+        self.assertIn("filter_pages", main)
+        self.assertIn("min_age", main["facts"])
+
 
 class RecallTests(cases.MapperCase):
     def test_a_find_inside_the_map_has_full_recall(self):

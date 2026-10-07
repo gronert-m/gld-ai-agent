@@ -38,6 +38,8 @@
                                                  "items": {"type": "string"}}},
         "routing_lines": {"type": "object",
                           "additionalProperties": {"type": "integer"}},
+        "id_mentions": {"type": "object",
+                        "additionalProperties": {"type": "integer"}},
         "option_lines": {"type": "object",
                          "additionalProperties": {"type": "integer"}},
         "text_hashes": {"type": "object",

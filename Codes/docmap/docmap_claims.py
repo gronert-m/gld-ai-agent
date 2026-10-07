@@ -9,7 +9,9 @@ quote of a mapping answer before the map is saved:
   without private use, format and symbol characters). A quote of one word
   and ANCHOR_ID_CHARS characters or fewer is a question id, and it must
   stand at the start of a line of that page;
-* the anchor of a section is on a page of the section ranges;
+* the anchor of a section is on a page of the section ranges. The anchor
+  is the only evidence of the ranges, so a section whose anchor is missing
+  or refuted keeps no range (document-map-CHALLENGE.md point 11);
 * ``not_printed`` holds only the keys of its agent
   (docmap_topics.keys_of), and no key that the section also gives as a
   fact.
@@ -28,7 +30,8 @@ repair) it keeps every claim and marks each failed one "refuted".
 document, from the free outline:
 
 * skip_rules: absent and "checked" only when the document has an id shape,
-  every page has text, and no page has a routing line;
+  every page has text, no page has a routing line, and no line names an id
+  after its start (the outline ``id_mentions``);
 * code_lists: absent and "checked" only when every page has text and no
   page has a coded option line.
 
@@ -194,6 +197,8 @@ def _section(part: Part, agent: str, entry: Any, errors: list[str]
                     ranges)
     if anchor is not None:
         held["anchor"] = anchor
+    if anchor is None or anchor["check"] == REFUTED:
+        held["pages"] = []
     filters = [_point(part, item, f"{agent} filter", errors)
                for item in entry.get("filter") or []]
     held["filter"] = [item for item in filters if item is not None]
@@ -267,7 +272,8 @@ def features(outline: dict[str, Any], pages: int) -> dict[str, Any]:
     if routing:
         found["skip_rules"] = {"state": "present", "pages": routing,
                                "source": "code"}
-    elif every_page_text and outline.get("id_shape"):
+    elif every_page_text and outline.get("id_shape") \
+            and not outline.get("id_mentions"):
         found["skip_rules"] = {"state": "absent", "check": CHECKED,
                                "source": "code"}
     else:

@@ -70,6 +70,42 @@ class OutlineTests(unittest.TestCase):
         self.assertFalse(outline.is_routing_line("The employee works for B12",
                                                  "letter-dotted"))
 
+    def test_the_glued_and_suffixed_targets_of_geo_are_routing(self):
+        # Added (2026-10-07, check round 1). GEO 2024 and GEO 2019 print
+        # the glyph U+F0E8 glued to the target id, and ids with a suffix.
+        glyph = "\uf0e8"
+        for line in (f"4. Other (non-family) person {glyph}B26",
+                     f"1. More hours than usual {glyph} C7 (a)",
+                     f"3. Fewer hours than usual{glyph} C6(b)",
+                     f"3. Mainly for own/family use {glyph} B7D",
+                     f"2. No {glyph} E3B",
+                     # A glyph on an option line with no id after it.
+                     f"2. Other household member (Number)___{glyph}",
+                     # Invented forms with a bracket, a chevron or a suffix.
+                     "1. Yes (A3)", "1. Yes [A3]", "1. Yes >>A3",
+                     "1. Yes  A3 (a)", "2. No \u21e8 A5"):
+            self.assertTrue(outline.is_routing_line(line, "letter-dotted"),
+                            line)
+        # An option whose own text holds a number or a bracket is no
+        # routing.
+        for line in ("2. 15 or more", "97. Other (specify)", "1. Grade (a)"):
+            self.assertFalse(outline.is_routing_line(line, "letter-dotted"),
+                             line)
+
+    def test_a_line_that_names_an_id_after_its_start(self):
+        # Added (2026-10-07, check round 1). Routing in words that the
+        # routing rule does not know.
+        for line in ("If No, proceed to B5", "Si la respuesta es 2, pase a P8",
+                     "Ask B6 only if B5 = 1", "B6. Ask only if B5 = 1",
+                     "2. No (pase a P5)"):
+            self.assertTrue(outline.names_an_id(line, "letter-dotted"), line)
+        # The id that starts a question line, an option code, a number and
+        # an id inside a longer word are no mention.
+        for line in ("B5. Did you look for work?", "A1 Did you work?",
+                     "1. Under 15", "2. 15 or more", "Form LFSB12 of 2024"):
+            self.assertFalse(outline.names_an_id(line, "letter-dotted"), line)
+        self.assertFalse(outline.names_an_id("If No, proceed to B5", None))
+
     def test_too_few_ids_give_no_shape(self):
         pages = self.pdf([page("A1. One question", "A2. Two questions")])
         self.assertIsNone(outline.pdf_outline(pages)["id_shape"])
@@ -138,6 +174,39 @@ class FeatureTests(unittest.TestCase):
         ])
         self.assertEqual("unknown", found["skip_rules"]["state"])
         self.assertEqual("present", found["code_lists"]["state"])
+
+    def test_the_geo_page_12_forms_give_routing(self):
+        # Added (2026-10-07, check round 1). The line forms of GEO 2024
+        # page 12 on an invented form. The test PDF font has no U+F0E8, so
+        # the page texts go to the outline directly.
+        glyph = "\uf0e8"
+        texts = [
+            page("E1. Did you look for another job?", f"1. Yes {glyph}E3",
+                 f"2. No {glyph}H1", "E2. Why are you looking?",
+                 f"1. Present job(s) is/are temporary{glyph}H1"),
+            page("E3. How many hours do you want to work?",
+                 f"1. More hours than usual {glyph} E7 (a)",
+                 "E4. Are you available?", f"1. Yes {glyph}E6"),
+            page("E5. Why are you not available?", "1. Studies",
+                 "E6. What is your main occupation?", "E7. Thank you."),
+        ]
+        held = outline.pdf_outline(outline.Pages(texts=texts))
+        self.assertEqual({"1": 3, "2": 2}, held["routing_lines"])
+        found = claims.features(held, len(texts))
+        self.assertEqual({"state": "present", "pages": [1, 2],
+                          "source": "code"}, found["skip_rules"])
+
+    def test_a_line_that_names_an_id_withholds_the_absence(self):
+        # Added (2026-10-07, check round 1). Routing in words that the
+        # routing rule does not know: code cannot prove its absence.
+        for words in ("If No, proceed to A5", "Si la respuesta es 2, pase a A5"):
+            found = self.features([
+                page("A1. Age?", "1. Under 15", "2. 15 or more", words),
+                page("A2. Sex?", "1. Male", "2. Female", "A3. Married?",
+                     "A4. School?", "A5. Work?", "1. Yes", "2. No"),
+            ])
+            self.assertEqual({"state": "unknown", "source": "code"},
+                             found["skip_rules"], words)
 
     def test_no_id_shape_leaves_the_routing_unknown(self):
         found = self.features([page("How old are you?", "Write the age.")])

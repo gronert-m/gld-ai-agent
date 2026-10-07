@@ -14,8 +14,18 @@ For a PDF the outline holds:
   distinct ids, MIN_IDS or more. None when no shape has enough;
 * ``ids_by_page``: the printed ids at a line start, for each page;
 * ``routing_lines``: the count of routing lines on each page. A routing line
-  holds an arrow, or "go to", "skip to" or "pass to", or it is a coded
-  option line that ends with an id of the shape, "continue" or "end";
+  holds an arrow symbol, or "go to", "skip to" or "pass to". A coded option
+  line is also a routing line when it holds a private-use glyph, or when it
+  ends with "continue", "end" or an id of the shape. The id can follow any
+  character that is not a letter or a digit, and it can have a letter or an
+  "(a)" after it, or a closing bracket. GEO 2024 prints the glyph U+F0E8
+  glued to the id ("B26" on page 5) and "C7 (a)", and GEO 2019 prints
+  "B7D";
+* ``id_mentions``: the count of lines on each page that name an id of the
+  shape after the start of the line, for example "If No, proceed to B5" or
+  "Si la respuesta es 2, pase a P8". Such a line can print routing in words
+  that the routing rule does not know, so it withholds the proof of no
+  routing (docmap_claims.features);
 * ``option_lines``: the count of coded option lines on each page, for
   example "1. Yes" or "97. Other";
 * ``text_hashes``: a short hash of the folded text of each page with text,
@@ -25,9 +35,9 @@ A file that is not a PDF gets its rows and sheets from
 survey_tools.document_rows.
 
 The two absences that code can prove for the whole document come from
-this outline (docmap_claims.features): no routing line on any page, and
-no coded option line on any page. A word search alone is not that proof
-(design section "Three facts").
+this outline (docmap_claims.features): no routing line and no id mention
+on any page, and no coded option line on any page. A word search alone is
+not that proof (design section "Three facts").
 
 This module reads files only. It makes no model call and no network call,
 and it writes no file.
@@ -49,7 +59,8 @@ for _folder in (CODES / "harmonization", CODES / "readiness"):
 
 import document_text  # noqa: E402
 
-OUTLINE_VERSION = 1
+# Version 2 (2026-10-07): the wider routing rule and ``id_mentions``.
+OUTLINE_VERSION = 2
 # A shape counts when it finds this many distinct ids or more.
 MIN_IDS = 5
 # The first rows of a file that is not a PDF.
@@ -70,10 +81,23 @@ ID_SHAPES: tuple[tuple[str, str, str], ...] = (
      r"\d{1,2}(?:\.\d{1,2})+"),
 )
 _START = {name: re.compile(start, re.M) for name, start, _ in ID_SHAPES}
-_END = {name: re.compile(r"(?:^|\s)(" + end + r")\s*$")
+# The target id at the end of an option line: after any character that is
+# not a letter or a digit ("(A3)", "[A3]", ">>A3", a glyph glued to "B26"),
+# with an optional letter ("B7D") and an optional "(a)" or closing bracket.
+_END = {name: re.compile(r"(?:^|\W)(" + end + r")[A-Za-z]?\s*"
+                         r"(?:\(\s*[a-z]\s*\)|[)\]])?\s*$")
         for name, _, end in ID_SHAPES}
+# An id of the shape anywhere in a line, not inside a longer word or number.
+_MENTION = {name: re.compile(r"(?<![A-Za-z0-9])(" + end + r")(?![0-9])")
+            for name, _, end in ID_SHAPES}
 OPTION_LINE = re.compile(r"^\s*\d{1,3}[.)]\s+\S")
-ARROW = re.compile(r"(?:→|►|⇒|➔|➜|->)")
+# "->", the Unicode blocks Arrows, Supplemental Arrows-A and Supplemental
+# Arrows-B, the arrows of Dingbats (U+2794-U+27BF), the first arrows of
+# Miscellaneous Symbols and Arrows, and the pointers U+25B6 and U+25BA.
+ARROW = re.compile("->|[\u2190-\u21ff\u2794-\u27bf\u27f0-\u27ff"
+                   "\u2900-\u297f\u2b00-\u2b11\u25b6\u25ba]")
+# A private-use glyph of a symbol font. GEO 2024 gives U+F0E8 for its arrow.
+PRIVATE_USE = re.compile("[\ue000-\uf8ff]")
 GO_TO = re.compile(r"\b(?:go|skip|pass)\s+to\b", re.I)
 END_MARKER = re.compile(r"\b(?:continue|end)\s*$", re.I)
 
@@ -143,13 +167,29 @@ def is_routing_line(line: str, shape: str | None) -> bool:
         return True
     if not is_option_line(line):
         return False
-    if END_MARKER.search(line):
+    if PRIVATE_USE.search(line) or END_MARKER.search(line):
         return True
     if shape is not None:
         found = _END[shape].search(line)
         # The code of the option itself is no id: "1. 2.3" ends with the
         # option text, so the id must come after the first word.
         if found and found.start(1) > len(line) - len(line.lstrip()) + 3:
+            return True
+    return False
+
+
+def names_an_id(line: str, shape: str | None) -> bool:
+    """True for a line that names an id of the shape after the start of the
+    line (see the module note). The id that starts a question line does not
+    count."""
+    if shape is None:
+        return False
+    begin = len(line) - len(line.lstrip())
+    leading = _START[shape].match(line)
+    if leading:
+        begin = leading.end(1)
+    for found in _MENTION[shape].finditer(line, begin):
+        if found.start(1) > len(line) - len(line.lstrip()):
             return True
     return False
 
@@ -167,6 +207,7 @@ def pdf_outline(pages: Pages) -> dict[str, Any]:
     shape = id_shape(texts)
     ids: dict[str, list[str]] = {}
     routing: dict[str, int] = {}
+    mentions: dict[str, int] = {}
     options: dict[str, int] = {}
     hashes: dict[str, str] = {}
     for number, text in enumerate(texts, 1):
@@ -178,6 +219,9 @@ def pdf_outline(pages: Pages) -> dict[str, Any]:
         count = sum(1 for line in lines if is_routing_line(line, shape))
         if count:
             routing[key] = count
+        count = sum(1 for line in lines if names_an_id(line, shape))
+        if count:
+            mentions[key] = count
         count = sum(1 for line in lines if is_option_line(line))
         if count:
             options[key] = count
@@ -196,6 +240,7 @@ def pdf_outline(pages: Pages) -> dict[str, Any]:
         "id_shape": shape,
         "ids_by_page": ids,
         "routing_lines": routing,
+        "id_mentions": mentions,
         "option_lines": options,
         "text_hashes": hashes,
     }
@@ -233,5 +278,5 @@ def rows_outline(path: Path | str) -> tuple[dict[str, Any], str]:
 
 
 __all__ = ["ID_SHAPES", "MIN_IDS", "OUTLINE_VERSION", "Pages", "id_shape",
-           "ids_on", "is_option_line", "is_routing_line", "pdf_outline",
-           "read_pages", "rows_outline", "text_hash"]
+           "ids_on", "is_option_line", "is_routing_line", "names_an_id",
+           "pdf_outline", "read_pages", "rows_outline", "text_hash"]

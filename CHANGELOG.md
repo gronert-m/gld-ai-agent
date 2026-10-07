@@ -17,6 +17,35 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the document map proves "no routing" less often and drops unproven page ranges (hash: pending)
+
+What changed: three fixes to the **document map** from the first check.
+
+- The **free outline** finds more routing lines. An answer option now
+  counts as routing when it holds a glyph of a symbol font, or when its
+  target id stands in brackets, is glued to the glyph, or has a suffix.
+  GEO 2024 prints the glyph U+F0E8 glued to the target id, as in "B26"
+  on page 5, and also "C7 (a)" on page 9. In the GEO 2024 main questionnaire, the outline now
+  finds 194 routing lines. Before, it found 161.
+- Code no longer proves "no routing" for a document with an **id mention**,
+  a line that names a question id after its start, such as "If No, proceed
+  to B5". The slice also leaves `no_routing` out when the model quoted a
+  skip rule that code found on its page.
+- A section whose anchor is refuted keeps no page range. The anchor is the
+  only proof of the ranges, so the slice no longer sends unproven pages.
+
+Why: the check found that code gave `no_routing` true for invented forms
+that print routing, such as "1. Yes (A3)" and "If No, proceed to B5". The
+prompt tells each reader not to search such a document for skip rules. It
+also found that the slice sent the LS pages 9-12 of GEO 2024 after code
+refuted their anchor. The true LS pages are 2-3 and 15-16.
+
+What you will see: no change for GEO. Each GEO main questionnaire already
+prints routing, and the other GEO questionnaires have no id shape. A map
+with a refuted anchor shows no pages for that section, and the reader
+searches as before. The outline version is now 2, so an outline-only map
+is built again, for free.
+
 ## 2026-10-06: the document map tells each find where to read first (hash: pending)
 
 What changed: readiness can now make a **document map** of each

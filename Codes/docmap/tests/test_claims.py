@@ -131,6 +131,24 @@ class CheckTests(unittest.TestCase):
         self.assertEqual("refuted", section["anchor"]["check"])
         self.assertEqual("checked", section["universe"]["check"])
 
+    def test_a_refuted_anchor_drops_the_ranges_of_its_section(self):
+        # Added (2026-10-07, check round 1). The anchor is the only
+        # evidence of the ranges (challenge point 11). An anchor on a page
+        # that does not print it, and an anchor outside the ranges, both
+        # leave the section with no range. The checked facts stay.
+        for anchor in ({"page": 3, "quote": "A. Activity in the reference "
+                                            "week"},
+                       {"page": 1, "quote": "Labour Force Survey"}):
+            errors, kept = claims.check_answer(answer(anchor=anchor), [part()])
+            self.assertEqual(1, len(errors), anchor)
+            section = kept["main.pdf"]["sections"]["LS"]
+            self.assertEqual("refuted", section["anchor"]["check"])
+            self.assertEqual([], section["pages"])
+            self.assertEqual("checked", section["skip_rules"]["check"])
+        # A checked anchor keeps the ranges.
+        _, kept = claims.check_answer(answer(), [part()])
+        self.assertEqual([[2, 3]], kept["main.pdf"]["sections"]["LS"]["pages"])
+
 
 class MergeTests(unittest.TestCase):
     def test_two_chunks_merge_and_an_absence_needs_every_chunk(self):

@@ -714,8 +714,9 @@ pages, and four facts with a page and a quote (skip rules, minimum age,
 reference period and universe). It also lists the topics that the
 document does not print, as **hints**. Code checks every page number and
 every quote before it saves the map. A claim that fails its check is
-marked "refuted", and no reader uses it. A map with model facts is valid
-only for the prompt that made it. `harmonization-readiness` makes the maps
+marked "refuted", and no reader uses it. The anchor is the only proof of
+the page ranges, so a section whose anchor is refuted keeps no range. A
+map with model facts is valid only for the prompt that made it. `harmonization-readiness` makes the maps
 after the doc check (the DOC MAP block), with one typed yes. The code is in
 `Codes/docmap`.
 
@@ -723,9 +724,19 @@ after the doc check (the DOC MAP block), with one typed yes. The code is in
 the PDF text for free: the pages with text and the pages that need their
 image, the first line of each page, the bookmarks, the printed question
 ids of each page, and the count of routing lines and coded option lines on
-each page. A routing line is an answer option that ends with a question
-id, "continue" or "end", or a line with an arrow or "go to". Code saves
-the outline before any model call, with the status "outline_only".
+each page, and the count of **id mentions** on each page. A routing line
+is a line with an arrow symbol or "go to", or an answer option that
+holds a glyph of a symbol font or ends with a question id, "continue"
+or "end". The id can stand in brackets, can be glued to the glyph, and
+can have a suffix, as in "C7 (a)" or "B7D". Code saves the outline
+before any model call, with the status "outline_only".
+
+**Id mention.** A line of a questionnaire page that names a question id
+after the start of the line, for example "If No, proceed to B5". Such a
+line can print routing in words that code does not know, so one id
+mention in a document stops code from proving that the document prints
+no routing (see **structural absence**). The id that starts a question
+line is not a mention.
 
 **Call group.** The pages that one mapping call sends: the small documents
 of one survey together, or one chunk of a long document. One call group
@@ -746,10 +757,12 @@ time before it accepts a hint. A report or a manual can still print the
 topic.
 
 **Structural absence.** One of the two absences that code proves for a
-whole document: no routing line on any page (the document has a question
-id shape and every page has text), and no coded option line on any page
-(every page has text). The slice shows them as `no_routing` and
-`no_coded_options`. Every other absence is a **hint**.
+whole document: no routing line and no **id mention** on any page (the
+document has a question id shape and every page has text), and no coded
+option line on any page (every page has text). The slice shows them as
+`no_routing` and `no_coded_options`. The slice leaves `no_routing` out
+when a section of the map holds a skip rule quote that code did not
+refute. Every other absence is a **hint**.
 
 **Recall check.** The free check after an accepted find or LS read. Code
 compares the pages and the facts that the find cited with the map, and
