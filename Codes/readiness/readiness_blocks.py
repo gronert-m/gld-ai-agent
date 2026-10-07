@@ -268,19 +268,61 @@ def _first_sentence(text: str, limit: int = 90) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _archive_of(folder: Path) -> Path:
+    """The Archive folder directly inside ``folder``, in any capitals.
+
+    An existing folder named archive in any capitals answers, the exact
+    name first, so a case-sensitive disk never gets a second one beside a
+    lowercase one. Otherwise the answer is ``folder`` / Archive, which
+    archive_move creates. It is the lookup of _existing_archive_folder in
+    survey_tools.py, done here without importing survey_tools.
+    """
+    try:
+        matches = sorted(child for child in folder.iterdir()
+                         if child.is_dir()
+                         and child.name.casefold() == ARCHIVE_NAME.casefold())
+    except OSError:
+        matches = []
+    for child in matches:
+        if child.name == ARCHIVE_NAME:
+            return child
+    return matches[0] if matches else folder / ARCHIVE_NAME
+
+
+def archive_shown(run: Run, name: str) -> str:
+    """The archive of one source file as a person reads it.
+
+    The answer is the Archive of the file's own folder, such as
+    Data/Original/Archive or Data/Stata/Archive. A file that is gone gives
+    Data/Original/Archive, the folder of most sources.
+    """
+    source = _source_path(run, name)
+    folder = source.parent.name if source is not None else "Original"
+    return f"Data/{folder}/{ARCHIVE_NAME}"
+
+
 def archive_move(run: Run, name: str) -> tuple[Path | None, str]:
-    """Move one source file of Data/Original into Data/Original/Archive.
+    """Move one source file into the Archive of its own folder.
+
+    The file sits in Data/Original or Data/Stata, so the archive is
+    Data/Original/Archive or Data/Stata/Archive. An existing archive folder
+    in any capitals takes the file. CHANGED (2026-10-06, archive rule): the
+    folder was always <folder>/Archive, so a case-sensitive disk could get
+    a second one beside a lowercase one. The owner, 2026-10-04: "It should
+    be permitted to do that for Doc/Technical, Doc/Questionnaire,
+    Data/Original, Data/Stata".
 
     Returns (the new path, "") or (None, the reason). It never
     overwrites, and the data log records the move with its from and to,
     so back can undo it (``archive_undo``)."""
     source = _source_path(run, name)
     if source is None:
-        return None, f"{name} is not in Data/Original any more"
-    archive = source.parent / ARCHIVE_NAME
+        return None, f"{name} is not in its Data folder any more"
+    archive = _archive_of(source.parent)
     target = archive / source.name
     if target.exists():
-        return None, f"Data/Original/{ARCHIVE_NAME}/{name} already exists"
+        return None, (f"Data/{source.parent.name}/{archive.name}/{name} "
+                      "already exists")
     log = _data_log(run)
     try:
         made = not archive.is_dir()
@@ -300,11 +342,13 @@ def archive_move(run: Run, name: str) -> tuple[Path | None, str]:
 
 
 def archive_undo(run: Run, target: Path) -> str:
-    """Move a file of Data/Original/Archive back to Data/Original. The
-    data log records the move back."""
+    """Move a file of an archive back to its folder, such as
+    Data/Original/Archive back to Data/Original. The data log records the
+    move back."""
     back = target.parent.parent / target.name
+    folder = f"Data/{back.parent.name}"
     if back.exists():
-        return (f"{target.name} cannot go back: Data/Original holds a file "
+        return (f"{target.name} cannot go back: {folder} holds a file "
                 "of that name")
     if not target.is_file():
         return f"{target.name} is not in the archive any more"
@@ -315,7 +359,7 @@ def archive_undo(run: Run, target: Path) -> str:
                    **{"from": _rel(run, target), "to": _rel(run, back),
                       "why": "undone with back"})
     run.data_dirty = True
-    return f"undone: {target.name} is back in Data/Original"
+    return f"undone: {target.name} is back in {folder}"
 
 
 def _source_path(run: Run, name: str) -> Path | None:
@@ -475,13 +519,17 @@ def ask_convert(run: Run, name: str) -> None:
 
 
 def ask_archive(run: Run, name: str) -> None:
-    """Move <file> to Data/Original/Archive? (owner, 2026-10-02)."""
+    """Move <file> to Data/Original/Archive? (owner, 2026-10-02).
+
+    The question names the Archive of the file's own folder, so a source in
+    Data/Stata is asked about Data/Stata/Archive (archive rule,
+    2026-10-06)."""
     view = run.view
-    view.question(f"Move {name} to Data/Original/{ARCHIVE_NAME}?",
-                  [ARCHIVE_FACT])
+    shown = archive_shown(run, name)
+    view.question(f"Move {name} to {shown}?", [ARCHIVE_FACT])
     answer = view.prompt(MOVE_PROMPT)
     approved = answer is not None and blocks._is_yes(answer)
-    _consent(run, f"move {name} to Data/Original/{ARCHIVE_NAME}", approved)
+    _consent(run, f"move {name} to {shown}", approved)
     if not approved:
         run.status[name] = "kept"
         run.answered.append(Answered("archive", name, "no"))
@@ -492,7 +540,7 @@ def ask_archive(run: Run, name: str) -> None:
         run.status[name] = "kept"
         run.answered.append(Answered("archive", name, "failed"))
         return
-    view.done(f"moved to Data/Original/{ARCHIVE_NAME}/{name}")
+    view.done(f"moved to {shown}/{name}")
     run.status[name] = "archived"
     run.answered.append(Answered(
         "archive", name, "yes",
@@ -552,8 +600,8 @@ def ask_agent(run: Run) -> None:
         # "No, then would ask to spawn the agent."). Names only.
         command += ["--ask", (f"Help me with {about}. data-check found no "
                               ".dta for it in Data/Stata, and I did not "
-                              "convert it or move it to Data/Original/"
-                              "Archive. What should I do?")]
+                              "convert it or move it to the Archive of its "
+                              "folder. What should I do?")]
     _open_chat(command)
     changes = fresh_checks.changes_since(run.metadata_dir, marks)
     del rr
@@ -917,14 +965,16 @@ def data_items(run: Run) -> list[tuple[str, str]]:
             items.append(("data", f"Convert {name}: {run.no_stata}."))
         else:
             items.append(("data", f"Convert {name}, or move it to "
-                                  f"Data/Original/{ARCHIVE_NAME}."))
+                                  f"{archive_shown(run, name)}."))
     for entry in report.get("names") or []:
         for comparison in entry.get("comparisons") or []:
             verdict = comparison.get("verdict")
             if verdict == "disagrees":
                 items.append(("data", _comparison_words(comparison)
                               + " Keep the right copy, and move the other "
-                                "to Data/Archive."))
+                                "to the Archive of its own folder, "
+                                "Data/Original/Archive or "
+                                "Data/Stata/Archive."))
             elif verdict == "not_checked":
                 items.append(("data", _comparison_words(comparison)
                               + f" Check it against {entry.get('filename')}"

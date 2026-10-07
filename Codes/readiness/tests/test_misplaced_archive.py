@@ -1,7 +1,17 @@
 """Tests for the misplaced data archive rule in the chat.
 
-Angelo's rule: the data archives are Data/Archive, Data/Original/Archive
-and Data/Stata/Archive, each directly inside its folder, in any capitals.
+Angelo's rule: the data archives are Data/Original/Archive and
+Data/Stata/Archive, each directly inside its folder, in any capitals. An old
+Data/Archive that a survey already has stays valid, but no tool creates a
+new one.
+CHANGED (2026-10-06, archive rule): the rule named Data/Archive as a data
+archive that the tools create, and every refusal named <master>/Data/Archive
+as the convention place. The owner, 2026-10-04: "It should be permitted to
+do that for Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It
+should not create the Archive in Data or Doc top folders". The refusals name
+the Archive of the Data subfolder that holds the misplaced archive, the rule
+sentence names the four places, create_folder refuses a new Data/Archive,
+and convert_document keeps a Doc original in Doc/Technical/Archive.
 CHANGED (2026-10-02, the ready-items build): the rule said "the only data
 archive is Data/Archive", and an archive directly inside Data/Original or
 Data/Stata was misplaced. The owner: "In creating an archive, it should be
@@ -59,15 +69,46 @@ HARMONIZED = "GEO_2024_LFS_V01_M_V01_A_GLD"
 # "Archive folders belong directly in Data." The owner: "In creating an
 # archive, it should be possible to create for Data/Original/Archive and
 # Data/Stata/Archive", so the sentence names the three places now.
-RULE_SENTENCE = ("An archive folder belongs directly in Data, Data/Original "
-                 "or Data/Stata.")
-RULE = (f"{RULE_SENTENCE} The convention place is "
-        f"{MASTER}/Data/Archive. Nothing changed.")
-# convert_document cannot put the original into Data/Archive, so its
-# refusal for the original tells the person to do the work by hand.
-CONVERT_RULE = (f"{RULE_SENTENCE} This tool cannot keep "
-                "the original there. Save a readable copy by hand, and move the "
-                f"original to {MASTER}/Data/Archive. Nothing changed.")
+# CHANGED (2026-10-06, archive rule): the sentence was "An archive folder
+# belongs directly in Data, Data/Original or Data/Stata.", and the convention
+# place was <master>/Data/Archive for every refusal. The owner, 2026-10-04:
+# "It should be permitted to do that for Doc/Technical, Doc/Questionnaire,
+# Data/Original, Data/Stata. It should not create the Archive in Data or Doc
+# top folders". The sentence names the four places, and the convention place
+# is the Archive of the Data subfolder that holds the misplaced archive:
+# home_of gives it from the misplaced path, so each refusal is pinned to the
+# exact place, as before.
+RULE_SENTENCE = ("An Archive folder sits directly inside the folder of the "
+                 "files it holds: Data/Original/Archive, Data/Stata/Archive, "
+                 "Doc/Technical/Archive or Doc/Questionnaires/Archive.")
+
+
+def home_of(where: str) -> str:
+    """The convention place for the misplaced archive at ``where``.
+
+    The first Data folder followed by Original or Stata decides, as in
+    _find_misplaced_archive.
+    """
+    parts = [part.casefold() for part in where.split("/")]
+    for i in range(len(parts) - 1):
+        if parts[i] == "data" and parts[i + 1] in ("original", "stata"):
+            sub = "Original" if parts[i + 1] == "original" else "Stata"
+            return f"{MASTER}/Data/{sub}/Archive"
+    raise AssertionError(f"no Data/Original or Data/Stata in {where}")
+
+
+def rule_for(where: str) -> str:
+    """The tail of the refusal for the misplaced archive at ``where``."""
+    return (f"{RULE_SENTENCE} The convention place is {home_of(where)}. "
+            "Nothing changed.")
+
+
+def convert_rule_for(where: str) -> str:
+    """convert_document cannot put the original into the archive, so its
+    refusal for the original tells the person to do the work by hand."""
+    return (f"{RULE_SENTENCE} This tool cannot keep the original there. Save "
+            "a readable copy by hand, and move the original to "
+            f"{home_of(where)}. Nothing changed.")
 
 
 def tree(root: Path) -> dict[str, bytes | None]:
@@ -173,7 +214,12 @@ class TestTheRule(unittest.TestCase):
             with self.subTest(rel=rel):
                 found = survey_tools._find_misplaced_archive(self.ROOT, self.ROOT / rel)
                 self.assertEqual((self.ROOT / archive, self.ROOT / data), found)
-                self.assertEqual(f"{MASTER}/Data/Archive",
+                # CHANGED (2026-10-06, archive rule): the home was
+                # <master>/Data/Archive for each case. The owner,
+                # 2026-10-04: "It should not create the Archive in Data or
+                # Doc top folders". It is the Archive of the Data subfolder
+                # that holds the misplaced archive.
+                self.assertEqual(home_of(archive),
                                  survey_tools._data_archive_home(*found))
         data = self.ROOT / MASTER / "Data"
         # CHANGED (2026-10-02, the ready-items build): the case was
@@ -231,11 +277,18 @@ class TestTheRule(unittest.TestCase):
             self.ROOT / MASTER, Path("/elsewhere/Data/Stata/archive")))
 
     def test_the_convention_place_names_the_master_folder(self) -> None:
+        # CHANGED (2026-10-06, archive rule): both answers were
+        # <master>/Data/Archive. The owner, 2026-10-04: "It should not
+        # create the Archive in Data or Doc top folders". The answer is the
+        # Archive of the Data subfolder, in the master folder, and an
+        # Original case is added so both subfolders are pinned.
         home = survey_tools._data_archive_home
-        self.assertEqual(f"{MASTER}/Data/Archive",
+        self.assertEqual(f"{MASTER}/Data/Stata/Archive",
                          home(self.ROOT / MASTER / "Data" / "Stata" / "archive"))
-        self.assertEqual(f"{MASTER}/Data/Archive",
+        self.assertEqual(f"{MASTER}/Data/Stata/Archive",
                          home(self.ROOT / HARMONIZED / "Data" / "Stata" / "archive"))
+        self.assertEqual(f"{MASTER}/Data/Original/Archive",
+                         home(self.ROOT / MASTER / "Data" / "original" / "Archive"))
 
 
 class SurveyCase(unittest.TestCase):
@@ -289,7 +342,11 @@ class SurveyCase(unittest.TestCase):
         return sorted(p.name for p in self.meta.iterdir())
 
     def assert_refused(self, out: str, subject: str, where: str,
-                       before: dict, rule: str = RULE) -> None:
+                       before: dict, rule: str = "") -> None:
+        # CHANGED (2026-10-06, archive rule): the default tail was the one
+        # constant RULE with <master>/Data/Archive. It is rule_for(where),
+        # the tail with the Archive of the folder of ``where``.
+        rule = rule or rule_for(where)
         self.assertEqual(f"refusing: {subject} would land in {where}. {rule}", out)
         self.assertEqual([], self.asked)
         self.assertEqual([], self.panels)
@@ -548,11 +605,22 @@ class TestCreateFolder(SurveyCase):
             "Nothing changed.", out)
         self.assertEqual(before, tree(self.container))
 
-    def test_data_archive_is_still_created(self) -> None:
+    def test_a_new_data_archive_is_refused(self) -> None:
+        # CHANGED (2026-10-06, archive rule): this test was
+        # test_data_archive_is_still_created, and it expected "created:". The
+        # owner, 2026-10-04: "It should not create the Archive in Data or Doc
+        # top folders". A new Data/Archive is refused with the four places,
+        # it asks nothing, and nothing changes.
         (self.data / "Archive").rmdir()
+        before = tree(self.container)
         out = self.tools.create_folder(f"{MASTER}/Data/Archive", confirm=self.yes)
-        self.assertTrue(out.startswith("created:"), out)
-        self.assertTrue((self.data / "Archive").is_dir())
+        self.assertEqual(
+            f"refusing: the folder {MASTER}/Data/Archive is a new archive at "
+            f"the top of Data. {RULE_SENTENCE} No tool creates a new "
+            "Data/Archive or Doc/Archive. Nothing changed.", out)
+        self.assertEqual([], self.asked)
+        self.assertEqual(before, tree(self.container))
+        self.assertFalse((self.data / "Archive").exists())
 
     def test_a_survey_copy_nested_in_stata_or_original_is_refused(self) -> None:
         """Rooted at the master folder, a one-level shift once passed.
@@ -591,11 +659,14 @@ class TestCreateFolder(SurveyCase):
 
     def test_contract_folders_are_still_created_from_every_root(self) -> None:
         """The other direction: the master, the survey and a folder of surveys."""
-        (self.data / "Archive").rmdir()
+        # CHANGED (2026-10-06, archive rule): the folder was Data/Archive.
+        # The owner, 2026-10-04: "It should not create the Archive in Data or
+        # Doc top folders". The data archive is Data/Original/Archive.
+        (self.data / "Original" / "Archive").rmdir()
         tools = SurveyTools(self.master, metadata_dir=self.meta)
-        out = tools.create_folder("Data/Archive", confirm=self.yes)
+        out = tools.create_folder("Data/Original/Archive", confirm=self.yes)
         self.assertTrue(out.startswith("created:"), out)
-        self.assertTrue((self.data / "Archive").is_dir())
+        self.assertTrue((self.data / "Original" / "Archive").is_dir())
         out = self.tools.create_folder(f"{MASTER}/Doc/Questionnaires", confirm=self.yes)
         self.assertTrue(out.startswith("created:"), out)
         many = SurveyTools(self.container.parent, metadata_dir=self.meta)
@@ -603,10 +674,13 @@ class TestCreateFolder(SurveyCase):
                                  confirm=self.yes)
         self.assertTrue(out.startswith("created:"), out)
         self.assertTrue((self.master / "Doc" / "Technical").is_dir())
-        out = many.create_folder(f"GEO_2024_LFS/{HARMONIZED}/Doc/Archive",
+        # CHANGED (2026-10-06, archive rule): the folder was Doc/Archive. The
+        # owner, 2026-10-04: "It should be permitted to do that for
+        # Doc/Technical". The document archive is Doc/Technical/Archive.
+        out = many.create_folder(f"GEO_2024_LFS/{HARMONIZED}/Doc/Technical/Archive",
                                  confirm=self.yes)
         self.assertTrue(out.startswith("created:"), out)
-        self.assertTrue((self.harmonized / "Doc" / "Archive").is_dir())
+        self.assertTrue((self.harmonized / "Doc" / "Technical" / "Archive").is_dir())
 
 
 @contextlib.contextmanager
@@ -660,7 +734,7 @@ class TestConvertDocument(SurveyCase):
                 with stubbed_converter():
                     out = self.tools.convert_document(source, confirm=self.yes)
                 self.assert_refused(out, f"the original {source}", where, before,
-                                    rule=CONVERT_RULE)
+                                    rule=convert_rule_for(where))
         self.assertFalse((delivery / "Archive").exists())
         self.assertFalse((self.data / "Stata" / "Archive_2022" / "Archive").exists())
 
@@ -698,7 +772,13 @@ class TestConvertDocument(SurveyCase):
                                               confirm=self.yes)
         self.assertTrue(out.startswith("converted:"), out)
         self.assertTrue((self.master / "Doc" / "report.docx").exists())
-        self.assertTrue((self.master / "Doc" / "Archive" / "report.rtf").exists())
+        # CHANGED (2026-10-06, archive rule): the original went to
+        # Doc/Archive. The owner chose "Doc/Technical/Archive" for an
+        # original whose folder is not known, and said, 2026-10-04: "It
+        # should not create the Archive in Data or Doc top folders".
+        self.assertTrue((self.master / "Doc" / "Technical" / "Archive"
+                         / "report.rtf").exists())
+        self.assertFalse((self.master / "Doc" / "Archive").exists())
 
 
 class TestPdfTools(SurveyCase):
@@ -815,7 +895,11 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
                     f"land in {where}. {RULE_SENTENCE} "
                     "Converted files of the current delivery belong in "
                     "Data/Stata. Retired data files belong in "
-                    f"{MASTER}/Data/Archive. Nothing changed.", out)
+                    # CHANGED (2026-10-06, archive rule): this was
+                    # <master>/Data/Archive. The owner, 2026-10-04: "It
+                    # should not create the Archive in Data or Doc top
+                    # folders".
+                    f"{home_of(where)}. Nothing changed.", out)
                 self.assertEqual([], self.asked)
                 self.assertEqual([], self.panels)
                 self.assertEqual(before, tree(self.container))
@@ -876,7 +960,11 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
                     f"land in {where}. {RULE_SENTENCE} "
                     "Converted files of the current delivery belong in "
                     "Data/Stata. Retired data files belong in "
-                    f"{MASTER}/Data/Archive. Nothing changed.", out)
+                    # CHANGED (2026-10-06, archive rule): this was
+                    # <master>/Data/Archive. The owner, 2026-10-04: "It
+                    # should not create the Archive in Data or Doc top
+                    # folders".
+                    f"{home_of(where)}. Nothing changed.", out)
                 self.assertEqual([], self.asked)
                 self.assertEqual([], self.panels)
                 self.assertEqual(before, tree(self.container))
@@ -913,36 +1001,43 @@ class TestThePromptCarriesTheRule(unittest.TestCase):
         # said "It holds data files retired from the current delivery". The
         # owner: "I got error ealrier that only certain types of files can
         # be moved to Data/Archive. I dont like restrictions like that". It
-        # now says that Data/Archive takes any file type, and the old
+        # now says that a data archive takes any file type, and the old
         # wording must be gone. The rest of the rule stays pinned.
-        self.assertIn("Data/Archive sits directly inside Data of the master "
-                      "folder. It holds any file retired from the current "
-                      "delivery, of any type, and no step reads it.", text)
-        self.assertIn("move_file accepts every file type for Data/Archive.",
-                      text)
+        # CHANGED (2026-10-06, archive rule): the rule named Data/Archive as
+        # the data archive that create_folder makes, said that the contract
+        # names only Data/Archive, and told the person to move the files of
+        # a misplaced archive "to one of the three archives". The owner,
+        # 2026-10-04: "It should be permitted to do that for Doc/Technical,
+        # Doc/Questionnaire, Data/Original, Data/Stata. It should not create
+        # the Archive in Data or Doc top folders". The rule names the four
+        # places and the move of each kind of file, and the old sentences
+        # must be gone.
+        self.assertIn("An Archive folder sits directly inside the folder of "
+                      "the files it holds: Data/Original/Archive, "
+                      "Data/Stata/Archive, Doc/Technical/Archive and "
+                      "Doc/Questionnaires/Archive, with Archive in any "
+                      "capitals.", text)
+        self.assertIn("No tool creates a new Data/Archive or Doc/Archive. An "
+                      "old Data/Archive or Doc/Archive that a survey already "
+                      "has stays: no step reads it, and nothing moves out of "
+                      "it.", text)
+        self.assertIn("A data file retired from the current delivery goes "
+                      "into the Archive of its own folder: "
+                      "Data/Original/Archive or Data/Stata/Archive, in the "
+                      "master folder only. move_file accepts every file type "
+                      "for them.", text)
         self.assertNotIn("It holds data files retired", text)
-        # CHANGED (2026-10-02, the ready-items build): the rule said "An
-        # archive folder inside Data/Original or Data/Stata is misplaced:
-        # tell the person to move its files to Data/Archive". The owner: "In
-        # creating an archive, it should be possible to create for
-        # Data/Original/Archive and Data/Stata/Archive". The prompt names the
-        # two new archives, says that the contract names only Data/Archive,
-        # and keeps the misplaced rule for a deeper folder. The old
-        # sentence must be gone.
-        self.assertIn("This pipeline also takes Data/Original/Archive and "
-                      "Data/Stata/Archive as archives (the owner's rule of "
-                      "2026-10-02), with Archive in any capitals, and no step "
-                      "reads them either. The contract names only "
-                      "Data/Archive, so say so when you quote it.", text)
-        self.assertIn("create_folder makes all three archives, and move_file "
+        self.assertIn("create_folder makes the four archives, and move_file "
                       "and copy_file put files into them.", text)
         self.assertIn("An archive folder deeper inside Data/Original or "
                       "Data/Stata, such as Data/Stata/2022/archive, is "
-                      "misplaced: tell the person to move its files to one of "
-                      "the three archives, and never propose creating an "
-                      "archive folder for data anywhere else.", text)
+                      "misplaced: tell the person to move its files to the "
+                      "Archive of that folder, and never propose creating an "
+                      "archive folder anywhere else.", text)
         self.assertNotIn("An archive folder inside Data/Original or "
                          "Data/Stata is misplaced", text)
+        self.assertNotIn("The contract names only Data/Archive", text)
+        self.assertNotIn("create_folder makes all three archives", text)
 
     def test_the_survey_tools_say_they_refuse(self) -> None:
         # CHANGED (2026-10-02, the ready-items build): each sentence said
@@ -957,26 +1052,43 @@ class TestThePromptCarriesTheRule(unittest.TestCase):
                       "folder named archive there, at any depth, except "
                       "Data/Original/Archive and Data/Stata/Archive "
                       "themselves.", text)
+        # CHANGED (2026-10-06, archive rule): added. The owner, 2026-10-04:
+        # "It should not create the Archive in Data or Doc top folders".
+        self.assertIn("They also refuse to create a new Data/Archive or "
+                      "Doc/Archive.", text)
         self.assertIn("It refuses an output_directory inside a misplaced "
                       "archive folder in Data/Original or Data/Stata, with no "
                       "question asked.", text)
+        # CHANGED (2026-10-06, archive rule): the sentence ended "because its
+        # Archive folder would be misplaced." The owner, 2026-10-04: "It
+        # should not create the Archive in Data or Doc top folders". It also
+        # names the refusal of a file directly in Data.
         self.assertIn("a file directly in Data/Original or Data/Stata keeps "
                       "it in Data/Original/Archive or Data/Stata/Archive. "
                       "convert_document refuses a file in a subfolder of "
                       "Data/Original or Data/Stata, because its Archive "
-                      "folder would be misplaced. A person converts that file "
-                      "by hand and moves the original to an archive.", text)
+                      "folder would be misplaced, and a file directly in "
+                      "Data, because no tool creates a new Data/Archive. A "
+                      "person converts that file by hand and moves the "
+                      "original to an archive.", text)
         self.assertNotIn("convert_document refuses a file at any depth", text)
         system = " ".join(rc.SYSTEM.split())
         self.assertIn("never inside a misplaced archive folder in "
                       "Data/Original or Data/Stata", system)
         schemas = {tool["name"]: tool for tool in survey_tools.tool_schemas()}
+        # CHANGED (2026-10-06, archive rule): the descriptions said "an
+        # archive folder belongs directly in Data, Data/Original or
+        # Data/Stata" and "Data/Archive, Data/Original/Archive and
+        # Data/Stata/Archive take any file". The owner, 2026-10-04: "It
+        # should not create the Archive in Data or Doc top folders".
         for name in ("move_file", "rename_file"):
-            self.assertIn("an archive folder belongs directly in Data, "
-                          "Data/Original or Data/Stata",
+            self.assertIn("an Archive folder sits directly inside the folder "
+                          "of the files it holds",
                           schemas[name]["description"])
-        self.assertIn("Data/Archive, Data/Original/Archive and "
-                      "Data/Stata/Archive take any file",
+            self.assertNotIn("belongs directly in Data,",
+                             schemas[name]["description"])
+        self.assertIn("Data/Original/Archive and Data/Stata/Archive take any "
+                      "file retired from that folder",
                       schemas["move_file"]["description"])
 
 

@@ -56,39 +56,50 @@ A variable can carry two kinds of description:
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
 
-**Archive folder.** A folder that keeps files taken out of use. A
-survey can have four. No check reads the files in any of them, and the
-pipeline deletes nothing in them.
+**Archive folder.** A folder that keeps files taken out of use. It sits
+directly inside the folder of the files it holds. A survey can have four
+(the owner, 2026-10-04: "It should be permitted to do that for
+Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It should not
+create the Archive in Data or Doc top folders"). No check reads the files in
+any of them, and the pipeline deletes nothing in them.
 
-- **`Doc/Archive`.** The originals of upgraded documents (see
-  Upgrade). The pipeline moves them there after a typed yes. The doc
-  check counts its files on a line of its own.
-- **`Data/Archive`.** Any file retired from the current delivery, of
-  any type, such as an earlier delivery, last year's `.dta` or a helper
-  table the survey does not need. A person creates the folder and puts
-  the files there; `move_file` takes every file type into it. It sits
-  directly inside `Data` of the master folder. The data check counts its
-  files on a line of its own.
-- **`Data/Original/Archive` and `Data/Stata/Archive`.** The same, for
-  the retired files of one of those two folders (the owner, 2026-10-02:
-  "In creating an archive, it should be possible to create for
-  Data/Original/Archive and Data/Stata/Archive"). Each one sits directly
-  inside its folder of the master folder. The chat creates it with
-  `create_folder`, and `move_file` and `copy_file` put files into it.
-  The data check counts its files on a line of its own and does not list
-  it as a skipped folder. The GFFS contract names only `Data/Archive`;
-  this pipeline accepts the other two as well.
+- **`Data/Original/Archive` and `Data/Stata/Archive`.** Any file retired
+  from that folder, of any type, such as an earlier delivery, last year's
+  `.dta` or an alternate representation of a dataset. Each one sits
+  directly inside its folder of the master folder, never in the harmonized
+  folder. The chat creates it with `create_folder`, and `move_file` and
+  `copy_file` put files into it. The data check counts its files on a line
+  of its own and does not list it as a skipped folder.
+- **`Doc/Questionnaires/Archive` and `Doc/Technical/Archive`.** A document
+  retired from that folder: the original of an upgraded document (see
+  Upgrade) or a spare copy of a document. A document whose folder is not
+  known yet, such as the original of a document converted at the top of
+  `Doc`, goes to `Doc/Technical/Archive` (the owner chose
+  "Doc/Technical/Archive"). The pipeline moves files there after a typed
+  yes. The doc check counts the files of each one on a line of its own, and
+  the promotion into `_A_GLD` leaves them behind.
 
-A folder with the same name in other capitals, such as `archive`, is
-the same folder. The check adds a note that asks for a rename, and
-the note never puts the survey in REVIEW.
+A folder with the same name in other capitals, such as `archive`, is the
+same folder. The check adds a note that asks for a rename, and the note
+never puts the survey in REVIEW. No tool creates a new `Data/Archive` or
+`Doc/Archive` (see Legacy archive folder).
+
+**Legacy archive folder.** An archive at the top of `Data` or `Doc`,
+`Data/Archive` or `Doc/Archive`, that a survey already has. Before
+2026-10-06 the tools made these two. It stays: the checks still skip it and
+count its files, no step moves a file out of it, and the label steps do not
+read it. No tool creates a new one, and the pipeline puts no new archived
+file in it. `move_file` can still put a file into one that exists, after a
+typed yes. The GFFS contract lists the two in
+`legacy_archive_folders`.
 
 **Misplaced archive.** A folder named `archive`, in any capitals,
 deeper inside `Data/Original` or `Data/Stata`, such as
 `Data/Stata/2022/archive`. `Data/Original/Archive` and `Data/Stata/Archive`
 themselves are archive folders (2026-10-02). A misplaced archive is not an
 archive folder, so do not create one. The data check does not look in
-it, and its line tells the person to move the files to `Data/Archive`.
+it, and its line tells the person to move the files to the Archive of that
+folder, such as `Data/Stata/Archive`.
 The chat refuses to put a file or a folder into it with
 `rename_file`, `move_file`, `copy_file`, `create_folder`,
 `convert_document`, `split_pdf`, `merge_pdfs`, or
@@ -98,8 +109,8 @@ Stata run puts a file there. Until the files move, it is an ordinary
 folder for the label steps, and they can read its files. One exception
 applies. The label steps skip a `Data/Archive` inside a survey copy
 below those folders, because their skip rule matches any `Archive`
-folder directly inside a folder named `Data`, `Doc`, `Data/Original` or
-`Data/Stata`.
+folder directly inside a folder named `Data`, `Doc`, `Data/Original`,
+`Data/Stata`, `Doc/Questionnaires` or `Doc/Technical`.
 
 **Possible alternate representation.** A dataset that may hold the same
 records as another file of the survey, stored in another way. Examples
@@ -110,7 +121,7 @@ equal, the variable names correspond, and most numeric summaries agree.
 It is a weaker finding than the strict comparison, which says whether
 two copies agree. It is not a claim that the files are identical. The
 data check lists the files of one group together. It stays in REVIEW
-until a person keeps one file and moves the others to `Data/Archive`.
+until a person keeps one file and moves the others to `Data/Stata/Archive`.
 The conversion step holds back a source that may be one, and names the
 candidate files.
 
@@ -581,7 +592,8 @@ where a check applies it: the doc check applies a waiver to a file
 directly in `Doc` that needs a person. data-check reads no waiver, so a
 waiver on a data file does not let harmonization-prep start. The chat
 says so when a person asks to waive a data file, and offers `move_file`
-to `Data/Archive`.
+to the Archive of its folder, `Data/Original/Archive` or
+`Data/Stata/Archive`.
 
 **Readiness rule.** The one rule that says whether a survey is ready for
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's
@@ -3134,7 +3146,8 @@ with a push.
 **Upgrade.** Turning a file the pipeline cannot read into one it can:
 old Word files into `.docx`, a broken `.xls` into `.xlsx`, slides into
 a PDF, a Nesstar container into Stata datasets. The original is always
-kept (moved into `Doc/Archive`), nothing is ever overwritten, and
+kept (moved into `Doc/Technical/Archive` or `Doc/Questionnaires/Archive`,
+see Archive folder), nothing is ever overwritten, and
 document macros are switched off during the conversion.
 
 ## Stata in the loop

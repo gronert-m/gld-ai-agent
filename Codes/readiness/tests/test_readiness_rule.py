@@ -546,10 +546,15 @@ class TestTheChatIsToldTheRule(unittest.TestCase):
         self.assertIn("assess_readiness gives the one readiness verdict. "
                       "harmonization-prep and the closing of "
                       "harmonization-readiness use the same rule.", text)
+        # CHANGED (2026-10-06, archive rule): the offer was "move_file to
+        # Data/Archive". The owner, 2026-10-04: "It should not create the
+        # Archive in Data or Doc top folders".
         self.assertIn("When the person asks you to waive a data file, say "
                       "first that a waiver on a data file does not let "
-                      "harmonization-prep start, and offer move_file to "
-                      "Data/Archive", text)
+                      "harmonization-prep start, and offer move_file to the "
+                      "Archive of its folder for a file the survey does not "
+                      "need.", text)
+        self.assertNotIn("offer move_file to Data/Archive", text)
         self.assertIn("No questionnaire is a flag on the doc screen, never a "
                       "stop.", text)
         system = " ".join(rc.SYSTEM.split())

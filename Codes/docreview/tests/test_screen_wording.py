@@ -260,11 +260,15 @@ class TestTheConvertSentence(unittest.TestCase):
                                lambda suffix: ("office_script", "cscript")):
             plan = doc_check.action_plan([], {}, self.doc)
         step = next(s for s in plan if s["kind"] == "convert")
+        # CHANGED (2026-10-06, archive rule): the original moved to
+        # Doc/Archive. The owner chose "Doc/Technical/Archive" for the
+        # original of a document converted at the top of Doc.
         self.assertEqual(
             "Convert Industry_code.doc into Industry_code.docx. The "
-            f"original moves to Doc/{doc_check.ARCHIVE_DIRNAME}; the new "
-            "file is classified this session after its own billable yes, "
-            "and otherwise waits for the next run.", step["sentence"])
+            f"original moves to Doc/Technical/{doc_check.ARCHIVE_DIRNAME}; "
+            "the new file is classified this session after its own billable "
+            "yes, and otherwise waits for the next run.", step["sentence"])
+        self.assertEqual("Technical", step["archive_folder"])
         self.assertNotIn("read on the next check", step["sentence"])
 
 

@@ -19,8 +19,8 @@ format 12 (wdFormatXMLDocument), which is ALWAYS .docx; 16 follows
 whatever default save format the machine is configured with.
 
 The caller owns everything around it (the typed yes, moving the original
-to Doc/Archive, the log entry), the same way it owns those steps for
-textutil and LibreOffice.
+to the Archive of its Doc subfolder, the log entry), the same way it owns
+those steps for textutil and LibreOffice.
 
 This is the FIRST choice on Windows because it needs no shell at all.
 The PowerShell route dies on bank laptops (Constrained Language Mode

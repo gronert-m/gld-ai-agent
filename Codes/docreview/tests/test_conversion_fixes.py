@@ -20,7 +20,12 @@ The contracts under test:
     sits beside it gets an archive offer in the plan, so a stranded
     original has a path back on the next run. The offer's marker is
     re-proven at act time.
-  * C12: the to_archive move that creates Doc/Archive records
+  * CHANGED (2026-10-06, archive rule): every archive move went to
+    Doc/Archive. The owner, 2026-10-04: "It should not create the Archive
+    in Data or Doc top folders", and the owner chose "Doc/Technical/Archive"
+    for a document whose folder is not known. The moves of this file go to
+    Doc/Technical/Archive.
+  * C12: the to_archive move that creates Doc/Technical/Archive records
     folder_created, and a move into an existing folder does not.
 """
 from __future__ import annotations
@@ -178,7 +183,10 @@ class TestTheFinalMoveIsGuarded(ConvertCase):
         self.assertEqual(["report.doc"], outcome["converted"])
         self.assertEqual(PK_PAYLOAD,
                          (self.doc / "report.docx").read_bytes())
-        self.assertTrue((self.doc / "Archive" / "report.doc").is_file())
+        # CHANGED (2026-10-06, archive rule): the original went to
+        # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.doc").is_file())
 
 
 class TestTheOutputSignature(ConvertCase):
@@ -292,7 +300,11 @@ class TestTheStrandedOriginalOffer(ConvertCase):
         outcome = doc_check.execute_plan([step], self.doc, self.log)
         self.assertEqual([], outcome["failed"])
         self.assertEqual(["report.doc"], outcome["archived"])
-        self.assertTrue((self.doc / "Archive" / "report.doc").is_file())
+        # CHANGED (2026-10-06, archive rule): the original went to
+        # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        self.assertEqual("Technical", step["archive_folder"])
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.doc").is_file())
         self.assertTrue((self.doc / "report.docx").is_file(),
                         "the readable product stays at the top of Doc")
 
@@ -330,7 +342,10 @@ class TestTheStrandedOriginalOffer(ConvertCase):
 
 
 class TestTheArchiveFolderRecord(ConvertCase):
-    """C12: the move that creates Doc/Archive records the folder."""
+    """C12: the move that creates the archive records the folder.
+
+    CHANGED (2026-10-06, archive rule): the folder was Doc/Archive. The
+    owner chose "Doc/Technical/Archive"."""
 
     def test_the_first_move_records_folder_created(self):
         (self.doc / "notes.pdf").write_bytes(b"%PDF-1.4 old year")
@@ -340,14 +355,14 @@ class TestTheArchiveFolderRecord(ConvertCase):
         self.assertEqual([], outcome["failed"])
         self.assertEqual(["folder_created", "archived"], self.log.kinds())
         folder = self.log.records[0][1]
-        self.assertEqual(f"Doc/{doc_check.ARCHIVE_DIRNAME}",
+        self.assertEqual(f"Doc/Technical/{doc_check.ARCHIVE_DIRNAME}",
                          folder["path"])
         self.assertEqual("person", folder["actor"])
 
     def test_an_existing_folder_adds_no_record(self):
         """The other direction: an archive folder that is already there
         appears in no new record."""
-        (self.doc / doc_check.ARCHIVE_DIRNAME).mkdir()
+        (self.doc / "Technical" / doc_check.ARCHIVE_DIRNAME).mkdir(parents=True)
         (self.doc / "notes.pdf").write_bytes(b"%PDF-1.4 old year")
         step = {"kind": "archive_file", "file": "notes.pdf",
                 "why": "the year does not match", "sentence": "x"}

@@ -156,7 +156,8 @@ beside them. A survey is ready when three things are true:
 A waiver counts only where a check applies it. The doc check applies a
 waiver to a file directly in `Doc` that needs a person. data-check reads no
 waiver, so a waiver on a data file does not let prep start: convert the file,
-or move a file the survey does not need to `Data/Archive`. A missing
+or move a file the survey does not need to the Archive of its own folder,
+`Data/Original/Archive` or `Data/Stata/Archive`. A missing
 questionnaire, a scanned questionnaire and a waived questionnaire are flags
 on the doc screen and never a stop. The agents read a scanned page as an
 image.
@@ -166,7 +167,7 @@ When the rule says no, prep gives the reasons and the next steps:
 ```
 $ harmonization-prep GHA_2025_QLFS
 not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
-  - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to Data/Archive. A helper table that the converter skips passes only with --force for now.
+  - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive. A helper table that the converter skips passes only with --force for now.
   - data-check does not read waivers, so a waiver on a data file does not let harmonization-prep start.
   - Rerun data-check (rerun_check in the chat).
   - Fix the block. For a duplicate, archive it (apply_proposed_action in the chat). A waiver never clears a block.
@@ -576,15 +577,19 @@ chat-completions if ever needed.
 
 `convert_document` turns a `.doc`, `.rtf` or `.odt` into `.docx` from inside
 the chat, so a document reported unreadable **because of its format** can be
-fixed without leaving. The original is kept and moved into `Doc/Archive`.
+fixed without leaving. The original is kept and moved into the Archive of
+its Doc subfolder: `Doc/Questionnaires/Archive` for a document in
+`Doc/Questionnaires`, and `Doc/Technical/Archive` for a document in
+`Doc/Technical` or at the top of `Doc`, whose folder is not known yet.
 Nothing is deleted, nothing is overwritten, and a target or archive name
 already taken is refused rather than resolved by guessing. A file outside
 `Doc` keeps its original in an `Archive` folder beside it, so a file directly
 in `Data/Original` or `Data/Stata` keeps it in `Data/Original/Archive` or
 `Data/Stata/Archive`. The tool refuses a file in a subfolder of
-`Data/Original` or `Data/Stata`, because an archive folder belongs directly in
-`Data`, `Data/Original` or `Data/Stata`. A person converts that file by hand
-and moves the original to an archive.
+`Data/Original` or `Data/Stata`, because an Archive folder sits directly
+inside the folder of the files it holds, and a file directly in `Data`,
+because no tool creates a new `Data/Archive`. A person converts that file by
+hand and moves the original to an archive.
 
 `file_hash` gives the checksum of one file, the same answer PowerShell's
 `Get-FileHash` gives, so you can check it by hand. Use it to decide whether
@@ -605,16 +610,19 @@ confidently reads exactly like a correct one.
 
 Four rules it carries in the prompt itself, because they come up in almost
 every session: documents are filed into `Doc/Questionnaires` or `Doc/Technical`
-and nowhere else; `Doc/Archive` is a real folder that holds the originals of
-converted documents and is never a filing destination; the provenance ReadMe
-has one fixed name and is never renamed or prefixed; `Data/Archive` sits
-directly inside `Data` of the master folder. Since 2026-10-02 the pipeline
-also takes `Data/Original/Archive` and `Data/Stata/Archive` as archives (the
-owner: "it should be possible to create for Data/Original/Archive and
-Data/Stata/Archive"), and the agent says that the GFFS contract names only
-`Data/Archive`. The agent tells a person to move the files of an archive
-folder deeper inside `Data/Original` or `Data/Stata`, such as
-`Data/Stata/2022/archive`, to one of the three archives.
+and nowhere else; an Archive folder sits directly inside the folder of the
+files it holds (`Data/Original/Archive`, `Data/Stata/Archive`,
+`Doc/Technical/Archive` and `Doc/Questionnaires/Archive`), and no tool
+creates a new `Data/Archive` or `Doc/Archive`; the provenance ReadMe has one
+fixed name and is never renamed or prefixed; a retired data file goes into the
+Archive of its own folder. Since 2026-10-06 the four archives are the
+contract's (the owner, 2026-10-04: "It should be permitted to do that for
+Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It should not
+create the Archive in Data or Doc top folders"). An old `Data/Archive` or
+`Doc/Archive` stays: no step reads it, and nothing moves out of it. The agent
+tells a person to move the files of an archive folder deeper inside
+`Data/Original` or `Data/Stata`, such as `Data/Stata/2022/archive`, to the
+Archive of that folder.
 
 ## The chat
 
@@ -671,12 +679,16 @@ confined to the survey folder and size-capped:
   is ever overwritten or deleted, the provenance ReadMe can never be touched,
   and every change lands in `chat_changes.json`. All three refuse a destination
   inside a misplaced archive folder in `Data/Original` or `Data/Stata`, such as
-  `Data/Stata/2022/archive`, with no question asked, because an archive folder
-  belongs directly in `Data`, `Data/Original` or `Data/Stata`. `Data/Archive`,
-  `Data/Original/Archive` and `Data/Stata/Archive` take any file type, and
-  `create_folder` makes each of them. `copy_file` copies any file,
-  data files included. Its panel flags a copy into `Doc` (the doc check can
-  see an exact copy as a duplicate, and classifies an unfiled copy again)
+  `Data/Stata/2022/archive`, with no question asked, because an Archive folder
+  sits directly inside the folder of the files it holds.
+  `Data/Original/Archive` and `Data/Stata/Archive` take any file type,
+  `Doc/Technical/Archive` and `Doc/Questionnaires/Archive` take retired
+  documents, and `create_folder` makes each of the four. No tool creates a
+  new `Data/Archive` or `Doc/Archive`; an old one still takes a file.
+  `copy_file` copies any file,
+  data files included. Its panel flags a copy into `Doc`, outside its
+  archives (the doc check can see an exact copy as a duplicate, and
+  classifies an unfiled copy again)
   and a copy into `Data` (a second copy of a dataset can make data-check say
   REVIEW), and asks "Are you sure you want to proceed?". A name that exists
   at the destination is flagged, and the copy takes the free name

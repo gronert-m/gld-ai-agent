@@ -24,9 +24,11 @@ The output is a completeness record per variable plus a summary, written as
 JSON, CSV and Markdown. Nothing in the survey's data or programs is
 modified: this check reads.
 
-No source is taken from Data/Archive or Doc/Archive. GFFS keeps retired
-data and the originals of converted documents there, so they do not
-describe the current delivery. Every walk of the survey below uses
+No source is taken from an archive folder: Data/Original/Archive,
+Data/Stata/Archive, Doc/Questionnaires/Archive, Doc/Technical/Archive, or
+an old Data/Archive or Doc/Archive. They keep retired data and the
+originals of converted documents, so they do not describe the current
+delivery. Every walk of the survey below uses
 label_sources.walk_unarchived, which leaves those folders out.
 
     python3 completeness.py <survey folder> [--dataset Data/Stata/x.dta]
@@ -498,8 +500,7 @@ def apply_exact_sources(records: list[VariableRecord],
 def find_document_sources(survey_root: Path) -> list[dict]:
     """Documents that could explain what remains, best candidates first.
 
-    Doc/Archive and Data/Archive are not searched (see
-    label_sources.is_archived).
+    No archive folder is searched (see label_sources.is_archived).
 
     CHANGED (2026-10-03, guard round 2, verifier B2): the household list is
     never a candidate, by its name or by its header line (household_guard).
@@ -680,7 +681,7 @@ def find_siblings(survey_root: Path, dataset: Path) -> list[Path]:
     shallower path before a deeper one; the caller still checks each
     candidate for labels before trusting it.
 
-    A file in Data/Archive or Doc/Archive is never a candidate (see
+    A file in an archive folder is never a candidate (see
     label_sources.is_archived). An earlier delivery of the same dataset
     can carry labels that the current delivery does not have.
     """
@@ -704,8 +705,7 @@ def apply_sps_sources(records: list[VariableRecord],
     """Apply every readable .sps. Returns (files read, statements
     skipped across them). Skipped statements are counted, because a
     silent skip is indistinguishable from an absent source. A .sps in
-    Data/Archive or Doc/Archive is not read (see
-    label_sources.is_archived)."""
+    an archive folder is not read (see label_sources.is_archived)."""
     read: list[str] = []
     skipped = 0
     for candidate in label_sources.walk_unarchived(survey_root):
@@ -745,7 +745,7 @@ def apply_sps_sources(records: list[VariableRecord],
 def find_ddi_candidates(survey_root: Path) -> list[Path]:
     """Every .xml worth sniffing, under the same exclusions the command
     harvest applies: no dotted paths, never this check's own output, and
-    nothing in Data/Archive or Doc/Archive."""
+    nothing in an archive folder (label_sources.is_archived)."""
     out: list[Path] = []
     for path in label_sources.walk_unarchived(survey_root):
         if not fnmatch(path.name, "*.xml") or not path.is_file():

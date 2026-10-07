@@ -67,9 +67,13 @@ RULE_TEXT = ("ready = the last data-check run says OK, the last doc check "
              "same rule")
 
 # Why a waiver does not count. The chat shows these with each target.
+# CHANGED (2026-10-06, archive rule): the advice named Data/Archive. A data
+# file goes into the Archive of its own folder. The owner, 2026-10-04: "It
+# should not create the Archive in Data or Doc top folders".
 WHY_DATA = ("data-check does not read waivers. A waiver on a data file does "
             "not let harmonization-prep start. Convert the file or move it "
-            "to Data/Archive.")
+            "to the Archive of its own folder, Data/Original/Archive or "
+            "Data/Stata/Archive.")
 WHY_SUBFOLDER = "the doc check reads waivers only for files directly in Doc."
 WHY_VOID = "void: the file changed after the waiver."
 WHY_SETTLED = ("settled: the file is no longer directly in Doc (filed or "
@@ -85,19 +89,22 @@ STEP_NO_DTA = ("Put a .dta in Data/Stata, or let harmonization-readiness "
 STEP_BY_STOP = {
     "conversions_needed": (
         "Convert each file: harmonization-readiness converts with Stata. Or "
-        "move a file the survey does not need to Data/Archive. A helper "
+        "move a file the survey does not need to the Archive of its own "
+        "folder, Data/Original/Archive or Data/Stata/Archive. A helper "
         "table that the converter skips passes only with --force for now."),
     "names_disagreed": (
         "Read data_check.md for each name. Keep the right copy, and move the "
-        "other copy to Data/Archive."),
+        "other copy to the Archive of its own folder, Data/Original/Archive "
+        "or Data/Stata/Archive."),
     "formats_not_read": (
         "Keep a companion of a readable .dta where it is. A companion is "
         "never moved. Until the companion-file rule exists, only --force "
         "passes this stop."),
     "duplicate_file_groups": (
-        "Move the extra copy in each duplicate group to Data/Archive."),
+        "Move the extra copy in each duplicate group to the Archive of its "
+        "own folder, Data/Original/Archive or Data/Stata/Archive."),
     "possible_variant_groups": (
-        "Move the alternates in each group to Data/Archive."),
+        "Move the alternates in each group to Data/Stata/Archive."),
 }
 STEP_BY_STOP["names_not_checked"] = STEP_BY_STOP["names_disagreed"]
 # The order of the data steps on the screen.

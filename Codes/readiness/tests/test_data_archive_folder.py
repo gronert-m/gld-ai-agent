@@ -1,18 +1,25 @@
-"""Tests for Data/Archive on the readiness side.
+"""Tests for the data archives on the readiness side.
 
-GFFS names Data/Archive in the master folder for data files retired from
-the current delivery. Three things are tested here, each in both
-directions:
+CHANGED (2026-10-06, archive rule): this file tested that GFFS names
+Data/Archive and that create_folder makes it. The owner, 2026-10-04: "It
+should be permitted to do that for Doc/Technical, Doc/Questionnaire,
+Data/Original, Data/Stata. It should not create the Archive in Data or Doc
+top folders". The data archives are Data/Original/Archive and
+Data/Stata/Archive in the master folder. Data/Archive is a legacy folder: a
+survey that has one keeps it, but no tool creates a new one. Three things
+are tested here, each in both directions:
 
-1. The contract: the schema names the folder in the master folder only,
-   create_folder is allowed to make it, and the filing destinations stay
-   the two Doc subfolders.
-2. create_folder makes Data/Archive, and an existing folder with other
-   capitals answers instead, so no second folder is made. It refuses
-   Data/Archive inside the harmonized folder and names the master folder
-   as the convention place. Doc/Archive stays allowed in both folders.
+1. The contract: the schema names the two data archives in the master
+   folder only, lists Data/Archive and Doc/Archive as legacy folders, and
+   keeps the filing destinations at the two Doc subfolders.
+2. create_folder makes Data/Stata/Archive, and an existing folder with
+   other capitals answers instead, so no second folder is made. It refuses
+   a new Data/Archive with the four places. It refuses Data/Stata/Archive
+   inside the harmonized folder and names the master folder as the
+   convention place. Doc/Technical/Archive stays allowed in both folders.
 3. The readiness verdict and the data-check board row are the same with
-   and without the folder. The folder neither adds a finding nor hides one.
+   and without an old Data/Archive. The folder neither adds a finding nor
+   hides one.
 
 Windows NTFS and default macOS APFS ignore case, so a second folder cannot
 appear on those disks at all. The create_folder tests therefore also read
@@ -67,6 +74,13 @@ def load_data_check():
 
 
 class TestTheContractNamesDataArchive(unittest.TestCase):
+    """CHANGED (2026-10-06, archive rule): each test asserted Data/Archive
+    in fixed_folder_names, in GFFS_FOLDERS and in the master folder. The
+    owner, 2026-10-04: "It should not create the Archive in Data or Doc top
+    folders". The same checks run on the two data archives, and Data/Archive
+    is asserted to be a legacy folder outside both lists."""
+
+    DATA_ARCHIVES = ("Data/Original/Archive", "Data/Stata/Archive")
 
     def schema(self) -> dict:
         import yaml  # noqa: PLC0415
@@ -74,19 +88,33 @@ class TestTheContractNamesDataArchive(unittest.TestCase):
         return yaml.safe_load(SCHEMA.read_text(encoding="utf-8"))
 
     def test_the_folder_is_a_fixed_name_and_create_folder_allows_it(self) -> None:
-        self.assertIn("Data/Archive", self.schema()["fixed_folder_names"])
-        self.assertIn("Data/Archive", survey_tools.GFFS_FOLDERS)
+        for inner in self.DATA_ARCHIVES:
+            with self.subTest(inner=inner):
+                self.assertIn(inner, self.schema()["fixed_folder_names"])
+                self.assertIn(inner, survey_tools.GFFS_FOLDERS)
+        self.assertNotIn("Data/Archive", self.schema()["fixed_folder_names"])
+        self.assertNotIn("Data/Archive", survey_tools.GFFS_FOLDERS)
+        self.assertEqual(["Data/Archive", "Doc/Archive"],
+                         self.schema()["legacy_archive_folders"])
+        self.assertEqual(("Data/Archive", "Doc/Archive"),
+                         survey_tools.TOP_ARCHIVE_FOLDERS)
 
     def test_the_master_folder_has_it_on_demand(self) -> None:
         tree = self.schema()["folder_tree"]
         master = {s["path"]: s for s in tree["master_folder"]["subfolders"]}
-        self.assertEqual("on demand", master["Data/Archive"].get("created"))
+        for inner in self.DATA_ARCHIVES:
+            with self.subTest(inner=inner):
+                self.assertEqual("on demand", master[inner].get("created"))
+        self.assertNotIn("Data/Archive", master)
 
     def test_the_harmonized_folder_does_not_have_it(self) -> None:
         tree = self.schema()["folder_tree"]
         paths = [s["path"] for s in tree["harmonized_folder"]["subfolders"]]
-        self.assertNotIn("Data/Archive", paths)
-        self.assertIn("Doc/Archive", paths)
+        for inner in (*self.DATA_ARCHIVES, "Data/Archive", "Doc/Archive"):
+            with self.subTest(inner=inner):
+                self.assertNotIn(inner, paths)
+        self.assertIn("Doc/Technical/Archive", paths)
+        self.assertIn("Doc/Questionnaires/Archive", paths)
 
     def test_the_filing_destinations_are_unchanged(self) -> None:
         paths = [d["path"] for d in self.schema()["doc_filing_destinations"]]
@@ -95,8 +123,11 @@ class TestTheContractNamesDataArchive(unittest.TestCase):
     @unittest.skipUnless(CAN_READ_DATA, "data_check needs pandas")
     def test_data_check_uses_the_name_the_contract_uses(self) -> None:
         data_check = load_data_check()
+        for parent in data_check.FOLDER_ARCHIVE_PARENTS:
+            self.assertIn(f"Data/{parent}/{data_check.DATA_ARCHIVE_DIRNAME}",
+                          self.schema()["fixed_folder_names"])
         self.assertIn(f"Data/{data_check.DATA_ARCHIVE_DIRNAME}",
-                      self.schema()["fixed_folder_names"])
+                      self.schema()["legacy_archive_folders"])
 
 
 class CreateFolderCase(unittest.TestCase):
@@ -126,30 +157,49 @@ class CreateFolderCase(unittest.TestCase):
 
 
 class TestCreateFolderMakesDataArchive(CreateFolderCase):
+    """CHANGED (2026-10-06, archive rule): these tests created Data/Archive.
+    The owner, 2026-10-04: "It should not create the Archive in Data or Doc
+    top folders". A new Data/Archive is refused with the four places, and
+    the same create checks run on Data/Stata/Archive."""
+
+    def test_a_new_data_archive_is_refused_with_the_four_places(self) -> None:
+        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Archive",
+                                       confirm=self.yes)
+        self.assertEqual(
+            "refusing: the folder GEO_2024_LFS_V01_M/Data/Archive is a new "
+            f"archive at the top of Data. {survey_tools.ARCHIVE_RULE} No tool "
+            "creates a new Data/Archive or Doc/Archive. Nothing changed.", out)
+        for place in ("Data/Original/Archive", "Data/Stata/Archive",
+                      "Doc/Technical/Archive", "Doc/Questionnaires/Archive"):
+            self.assertIn(place, out)
+        self.assertEqual([], self.asked)
+        self.assertEqual([], archive_like(self.data))
+        self.assertEqual([], self.changes())
 
     def test_a_missing_archive_is_created_with_a_capital_a(self) -> None:
-        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Archive",
+        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Stata/Archive",
                                        confirm=self.yes)
         self.assertIn("created", out)
         self.assertEqual(1, len(self.asked))
-        self.assertEqual(["Archive"], archive_like(self.data))
+        self.assertEqual(["Archive"], archive_like(self.data / "Stata"))
+        self.assertEqual([], archive_like(self.data))
         recorded = [c for c in self.changes() if c["action"] == "create folder"]
-        self.assertEqual(["GEO_2024_LFS_V01_M/Data/Archive"],
+        self.assertEqual(["GEO_2024_LFS_V01_M/Data/Stata/Archive"],
                          [c["to"].replace("\\", "/") for c in recorded])
 
     def test_a_similar_name_does_not_block_the_create(self) -> None:
         """The guard matches the whole name, so Archives is not the archive."""
-        (self.data / "Archives").mkdir()
-        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Archive",
+        (self.data / "Stata" / "Archives").mkdir()
+        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Stata/Archive",
                                        confirm=self.yes)
         self.assertIn("created", out)
-        self.assertEqual(["Archive"], archive_like(self.data))
+        self.assertEqual(["Archive"], archive_like(self.data / "Stata"))
 
     def test_a_no_creates_nothing(self) -> None:
-        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Archive",
+        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Stata/Archive",
                                        confirm=lambda _: "no")
         self.assertIn("did not confirm", out)
-        self.assertEqual([], archive_like(self.data))
+        self.assertEqual([], archive_like(self.data / "Stata"))
 
 
 class TestCreateFolderUsesAnExistingLowercaseFolder(CreateFolderCase):
@@ -183,64 +233,91 @@ class TestCreateFolderUsesAnExistingLowercaseFolder(CreateFolderCase):
         out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/archive",
                                        confirm=self.yes)
         self.assertIn("refusing", out)
-        self.assertIn("Data/Archive", out)
+        # CHANGED (2026-10-06, archive rule): the answer named Data/Archive,
+        # a contract folder then. The owner, 2026-10-04: "It should not
+        # create the Archive in Data or Doc top folders". The answer lists
+        # the contract folders, which name the data archives.
+        self.assertIn("Data/Stata/Archive", out)
+        self.assertNotIn("Data/Archive,", out)
         self.assertEqual([], self.asked)
 
 
 class TestCreateFolderKeepsDataArchiveInTheMasterFolder(CreateFolderCase):
-    """Data/Archive belongs to the master folder. Doc/Archive belongs to both."""
+    """The data archives belong to the master folder. The Doc archives
+    belong to both.
+
+    CHANGED (2026-10-06, archive rule): the folder was Data/Archive and the
+    convention place GEO_2024_LFS_V01_M/Data/Archive; the Doc case was
+    Doc/Archive. The owner, 2026-10-04: "It should be permitted to do that
+    for Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It
+    should not create the Archive in Data or Doc top folders". The same
+    checks run on Data/Stata/Archive and Doc/Technical/Archive, and a new
+    harmonized Data/Archive is refused by the top-archive rule.
+    """
 
     HARMONIZED = "GEO_2024_LFS_V01_M_V01_A_GLD"
-    POINTER = "The convention place is GEO_2024_LFS_V01_M/Data/Archive."
+    POINTER = "The convention place is GEO_2024_LFS_V01_M/Data/Stata/Archive."
 
     def setUp(self) -> None:
         super().setUp()
         self.harmonized = self.container / self.HARMONIZED
         (self.harmonized / "Data" / "Harmonized").mkdir(parents=True)
+        (self.harmonized / "Data" / "Stata").mkdir(parents=True)
         (self.harmonized / "Doc").mkdir()
 
     def assert_refused(self, out: str) -> None:
-        self.assertTrue(out.startswith("refusing: Data/Archive belongs in the "
-                                       "master folder only"), out)
+        self.assertTrue(out.startswith("refusing: Data/Stata/Archive belongs in "
+                                       "the master folder only"), out)
         self.assertIn(self.POINTER, out)
         self.assertEqual([], self.asked)
-        self.assertEqual([], archive_like(self.harmonized / "Data"))
+        self.assertEqual([], archive_like(self.harmonized / "Data" / "Stata"))
         self.assertEqual([], self.changes())
 
     def test_the_harmonized_folder_is_refused_from_the_survey_folder(self) -> None:
         self.assert_refused(self.tools.create_folder(
-            f"{self.HARMONIZED}/Data/Archive", confirm=self.yes))
+            f"{self.HARMONIZED}/Data/Stata/Archive", confirm=self.yes))
 
     def test_the_harmonized_folder_is_refused_when_it_is_the_root(self) -> None:
         tools = SurveyTools(self.harmonized, metadata_dir=self.meta)
-        self.assert_refused(tools.create_folder("Data/Archive", confirm=self.yes))
+        self.assert_refused(tools.create_folder("Data/Stata/Archive",
+                                                confirm=self.yes))
+
+    def test_a_new_harmonized_data_archive_is_refused(self) -> None:
+        out = self.tools.create_folder(f"{self.HARMONIZED}/Data/Archive",
+                                       confirm=self.yes)
+        self.assertTrue(out.startswith("refusing:"), out)
+        self.assertIn("No tool creates a new Data/Archive or Doc/Archive.", out)
+        self.assertEqual([], self.asked)
+        self.assertEqual([], archive_like(self.harmonized / "Data"))
 
     def test_an_existing_harmonized_archive_still_gets_the_refusal(self) -> None:
-        (self.harmonized / "Data" / "archive").mkdir()
-        out = self.tools.create_folder(f"{self.HARMONIZED}/Data/Archive",
+        (self.harmonized / "Data" / "Stata" / "archive").mkdir()
+        out = self.tools.create_folder(f"{self.HARMONIZED}/Data/Stata/Archive",
                                        confirm=self.yes)
         self.assertTrue(out.startswith("refusing:"), out)
         self.assertIn(self.POINTER, out)
         self.assertEqual([], self.asked)
 
     def test_the_master_folder_is_allowed_from_the_survey_folder(self) -> None:
-        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Archive",
+        out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Stata/Archive",
                                        confirm=self.yes)
         self.assertIn("created", out)
-        self.assertEqual(["Archive"], archive_like(self.data))
+        self.assertEqual(["Archive"], archive_like(self.data / "Stata"))
 
     def test_the_master_folder_is_allowed_when_it_is_the_root(self) -> None:
         tools = SurveyTools(self.master, metadata_dir=self.meta)
-        out = tools.create_folder("Data/Archive", confirm=self.yes)
+        out = tools.create_folder("Data/Stata/Archive", confirm=self.yes)
         self.assertIn("created", out)
         self.assertEqual(1, len(self.asked))
-        self.assertEqual(["Archive"], archive_like(self.data))
+        self.assertEqual(["Archive"], archive_like(self.data / "Stata"))
 
     def test_doc_archive_is_allowed_in_the_harmonized_folder(self) -> None:
-        out = self.tools.create_folder(f"{self.HARMONIZED}/Doc/Archive",
+        out = self.tools.create_folder(f"{self.HARMONIZED}/Doc/Technical/Archive",
                                        confirm=self.yes)
         self.assertIn("created", out)
-        self.assertEqual(["Archive"], archive_like(self.harmonized / "Doc"))
+        self.assertEqual(["Archive"],
+                         archive_like(self.harmonized / "Doc" / "Technical"))
+        self.assertEqual([], archive_like(self.harmonized / "Doc"))
 
 
 @unittest.skipUnless(CAN_READ_DATA, "pandas and pyreadstat are needed to read the fixtures")

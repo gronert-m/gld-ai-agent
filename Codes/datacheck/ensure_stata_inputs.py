@@ -60,7 +60,8 @@ So a source is only converted after three guards have failed to find its .dta:
      compare_possible_variants in dataset_profile.py) is HELD BACK, and the
      note names every candidate .dta. This is a safety hold and not a claim
      that the files are identical. A person chooses the authoritative file
-     and moves the others to Data/Archive.
+     and moves the others to the Archive of their own folder,
+     Data/Original/Archive or Data/Stata/Archive.
 
 When neither guard can run, because the source cannot be opened for a shape
 comparison while unmatched .dta files are sitting in the folder, the source is

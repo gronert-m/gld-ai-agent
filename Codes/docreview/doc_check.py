@@ -220,11 +220,13 @@ def _action_lines(step: dict[str, Any]) -> list[str]:
         return [f"{here}", f"   → {dest + '/' if dest else ''}{target}"]
     if kind in ("archive_duplicate", "archive_file"):
         keep = str(step.get("duplicate_of") or "")
-        return [f"{here}", f"   → Doc/{ARCHIVE_DIRNAME}/"
+        home = step_archive_home(step)[0] or DEFAULT_ARCHIVE_HOME
+        return [f"{here}", f"   → {archive_shown(home)}/"
                 + (f", a copy of Doc/{keep}" if keep else "")]
     if kind == "convert":
+        home = step_archive_home(step)[0] or DEFAULT_ARCHIVE_HOME
         return [f"{here}", f"   → Doc/{step.get('target') or ''}, and the "
-                           f"original moves to Doc/{ARCHIVE_DIRNAME}"]
+                           f"original moves to {archive_shown(home)}"]
     if kind == "move_readme":
         return [f"{here}", f"   → Doc/{Path(TECHNICAL).name}/{name}"]
     return [str(step.get("sentence") or here)]
@@ -385,7 +387,12 @@ class FolderReport:
     context: str | None          # "master" | "harmonized" | None
     notes: list[str] = field(default_factory=list)
     unread_subfolders: list[tuple[str, int]] = field(default_factory=list)
+    # The files of every document archive together.
     archived_files: int = 0
+    # (the archive as a person reads it, its file count), one for each
+    # document archive that exists: an old Doc/Archive first, then
+    # Doc/Questionnaires/Archive and Doc/Technical/Archive.
+    archives: list[tuple[str, int]] = field(default_factory=list)
 
 
 def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
@@ -420,15 +427,19 @@ def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
 
     # Every subfolder of Doc that is neither Questionnaires nor Technical. The
     # run does not read them, and a reader who is not told will assume it did.
-    # Doc/Archive is different: this pipeline itself puts byte-identical
-    # copies there, and the log records each one. Counting it as unread
-    # would hold a survey in REVIEW for the check's own action, so it is
-    # reported on its own line instead. A survey archived before the name
-    # took its capital A holds a lowercase folder. That folder is the
-    # archive too, and it gets a note, never a REVIEW reason.
+    # An old Doc/Archive is different: this pipeline put byte-identical
+    # copies there before 2026-10-06, and the log records each one. Counting
+    # it as unread would hold a survey in REVIEW for the check's own action,
+    # so it is reported on its own line instead. A survey archived before
+    # the name took its capital A holds a lowercase folder. That folder is
+    # the archive too, and it gets a note, never a REVIEW reason.
+    # CHANGED (2026-10-06, archive rule): the archives inside
+    # Doc/Questionnaires and Doc/Technical are counted the same way. The
+    # owner, 2026-10-04: "It should be permitted to do that for
+    # Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata".
     expected = {Path(QUESTIONNAIRES).name, Path(TECHNICAL).name}
     unread: list[tuple[str, int]] = []
-    archived = 0
+    archives: list[tuple[str, int]] = []
     if doc_dir.is_dir():
         archive_name = archive_dir(doc_dir).name
         for child in sorted(doc_dir.iterdir()):
@@ -436,14 +447,24 @@ def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
                 continue
             count = sum(1 for p in child.iterdir() if p.is_file())
             if child.name == archive_name:
-                archived = count
+                archives.append((f"Doc/{ARCHIVE_DIRNAME}", count))
                 if child.name != ARCHIVE_DIRNAME:
                     notes.append(archive_case_note(child.name))
             else:
                 unread.append((child.name, count))
+        for home in ARCHIVE_HOMES:
+            archive = archive_dir(doc_dir / home)
+            if not archive.is_dir():
+                continue
+            count = sum(1 for p in archive.iterdir() if p.is_file())
+            archives.append((archive_shown(home), count))
+            if archive.name != ARCHIVE_DIRNAME:
+                notes.append(archive_case_note(archive.name, f"Doc/{home}"))
 
     return FolderReport(ok=ok, survey_id=survey_id, context=context, notes=notes,
-                        unread_subfolders=unread, archived_files=archived)
+                        unread_subfolders=unread,
+                        archived_files=sum(count for _, count in archives),
+                        archives=archives)
 
 
 def readme_answer(manifest: IntakeManifest, contracts: Any) -> Answer:
@@ -884,7 +905,8 @@ def rename_table(rows: list[dict[str, Any]],
 def filed_file_hashes(doc_dir: Path | str) -> dict[str, str]:
     """sha256 -> "Subfolder/name" for the files already filed in Doc.
 
-    Only the two destination subfolders count, never Archive/. On a tie
+    Only the files directly in the two destination subfolders count, never
+    a file in an archive folder such as Doc/Technical/Archive. On a tie
     (two filed files with the same bytes) the first in sorted order wins
     (Questionnaires before Technical, then by name), so the keep a
     proposal names is the same on every run.
@@ -939,6 +961,17 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     Order matters and is the order of execution: conversions first,
     duplicate copies into the archive second, renames last, because a
     rename of the kept copy only makes sense once its double is gone.
+
+    CHANGED (2026-10-06, archive rule): each archive step names its
+    archive in "archive_folder", and no step goes to Doc/Archive. The
+    owner, 2026-10-04: "It should be permitted to do that for
+    Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It should
+    not create the Archive in Data or Doc top folders". The original of a
+    conversion goes to Doc/Technical/Archive, because its folder is not
+    known yet (the owner chose "Doc/Technical/Archive"). A copy of a filed
+    document goes to the Archive of the folder of the filed copy. Of two
+    unfiled copies, the spare goes to the Archive of the destination of
+    the kept copy, or to Doc/Technical/Archive when it has none.
     """
     plan: list[dict[str, Any]] = []
 
@@ -954,8 +987,9 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             continue
         plan.append({
             "kind": "convert", "file": source.name, "target": target.name,
+            "archive_folder": DEFAULT_ARCHIVE_HOME,
             "sentence": (f"Convert {source.name} into {target.name}. The "
-                         f"original moves to Doc/{ARCHIVE_DIRNAME}; the "
+                         f"original moves to {archive_shown()}; the "
                          "new file is classified this session after its "
                          "own billable yes, and otherwise waits for the "
                          "next run."),
@@ -978,10 +1012,11 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             "kind": "archive_duplicate", "file": original.name,
             "duplicate_of": product.name,
             "already_converted": True,
+            "archive_folder": DEFAULT_ARCHIVE_HOME,
             "sentence": (f"{original.name} is already converted: "
                          f"{product.name} sits beside it and is "
                          "readable. The original moves to "
-                         f"Doc/{ARCHIVE_DIRNAME}."),
+                         f"{archive_shown()}."),
         })
 
     readme = (contracts.readme_filename() if contracts
@@ -1015,12 +1050,16 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
         if parent != doc_top:
             continue
         archived.add(name)
+        # The keep is "Questionnaires/<name>" or "Technical/<name>", and
+        # the copy goes to the Archive of that folder.
+        home = Path(keep).parts[0]
         plan.append({
             "kind": "archive_duplicate", "file": name,
             "duplicate_of": keep,
+            "archive_folder": home,
             "sentence": (f"{name} holds the same bytes as the filed "
                          f"{keep}. {name} moves to "
-                         f"Doc/{ARCHIVE_DIRNAME}."),
+                         f"{archive_shown(home)}."),
         })
 
     # 3) byte-identical duplicates among the unfiled: keep one, archive
@@ -1046,14 +1085,21 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             if len(twins) < 2:
                 continue
             keep = twins[0]["original_filename"]
+            # The spare goes to the Archive of the folder the kept copy
+            # is filed into. A keep with no destination of the two gives
+            # the default.
+            home = Path(str(twins[0].get("destination") or "")).name
+            if home not in ARCHIVE_HOMES:
+                home = DEFAULT_ARCHIVE_HOME
             for row in twins[1:]:
                 name = row["original_filename"]
                 archived.add(name)
                 plan.append({
                     "kind": "archive_duplicate", "file": name,
                     "duplicate_of": keep,
+                    "archive_folder": home,
                     "sentence": (f"{name} holds the same bytes as {keep}. "
-                                 f"{name} moves to Doc/{ARCHIVE_DIRNAME}."),
+                                 f"{name} moves to {archive_shown(home)}."),
                 })
 
     # 4) the provenance ReadMe, when it sits outside Doc/Technical. Its
@@ -1255,8 +1301,11 @@ def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
                               if kind == "archive_duplicate" else None):
             return ("the step does not name a plain file; run doc-check "
                     "again for a fresh list")
+        home, problem = step_archive_home(step)
+        if problem:
+            return problem
         if not (doc_dir / name).is_file():
-            if (archive_dir(doc_dir) / name).is_file():
+            if (doc_archive(doc_dir, home) / name).is_file():
                 return f"{name} is already in the archive"
             return f"{name} is not at the top of Doc any more"
         if kind == "archive_duplicate" \
@@ -1329,32 +1378,34 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
     file must not hold the other actions hostage.
     """
     doc_dir = Path(doc_dir)
-    archive = archive_dir(doc_dir)
     outcome: dict[str, Any] = {"converted": [], "archived": [], "failed": []}
 
-    def to_archive(source: Path, why: str) -> str:
-        """Move one file into the archive. Returns "" or the reason not.
+    def to_archive(source: Path, why: str,
+                   home: str = DEFAULT_ARCHIVE_HOME) -> str:
+        """Move one file into Doc/<home>/Archive. Returns "" or the reason
+        not.
 
         A failure is logged HERE, not only printed: the person's yes has
         no twin entry by design, so a failed move with no record would
         erase the decision and the attempt together.
         """
+        archive = doc_archive(doc_dir, home)
+        shown = archive_shown(home)
         target = archive / source.name
         problem = ""
         if target.exists():
-            problem = f"{ARCHIVE_DIRNAME}/{source.name} already exists"
+            problem = f"{shown}/{source.name} already exists"
         else:
             try:
                 existed = archive.is_dir()
                 archive.mkdir(parents=True, exist_ok=True)
                 if not existed and log is not None:
-                    # Every other path that makes Doc/Archive records
+                    # Every other path that makes a Doc archive records
                     # the folder's appearance (archive_originals, the
                     # move_readme branch). Without the same record here
                     # the doc log never shows when or why the archive
                     # folder appeared on the live path.
-                    log.record("folder_created",
-                               path=f"Doc/{ARCHIVE_DIRNAME}",
+                    log.record("folder_created", path=shown,
                                actor="person")
                 _replace_with_retry(source, target)
             except PermissionError:
@@ -1365,15 +1416,12 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
         if problem:
             if log is not None:
                 log.record("not_archived", outcome="failed", actor="person",
-                           file=source.name, to=f"Doc/{ARCHIVE_DIRNAME}",
-                           why=problem)
+                           file=source.name, to=shown, why=problem)
             return problem
         outcome["archived"].append(source.name)
         if log is not None:
             log.record("archived", actor="person",
-                       **{"file": source.name,
-                          "to": f"Doc/{ARCHIVE_DIRNAME}",
-                          "why": why})
+                       **{"file": source.name, "to": shown, "why": why})
         return ""
 
     for step in plan:
@@ -1388,10 +1436,11 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             # consented convert into a transcode to an arbitrary format.
             offered = {(s.name, t.name)
                        for s, t in convertible_documents(doc_dir)}
-            if (source.name, target.name) not in offered:
-                why = (f"{step['file']} to {step['target']} is not a "
-                       "conversion this pipeline offers; run doc-check "
-                       "again for a fresh list")
+            home, why = step_archive_home(step)
+            if why or (source.name, target.name) not in offered:
+                why = why or (f"{step['file']} to {step['target']} is not a "
+                              "conversion this pipeline offers; run doc-check "
+                              "again for a fresh list")
                 outcome["failed"].append((step["file"], why))
                 if log is not None:
                     log.record("not_converted", outcome="failed",
@@ -1418,7 +1467,8 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                                            "to": step["target"],
                                            "converter": converter[0],
                                            "actor": "person"})
-            problem = to_archive(source, "converted to a readable format")
+            problem = to_archive(source, "converted to a readable format",
+                                 home)
             if problem:
                 # The conversion SUCCEEDED; only the tidy-up move did
                 # not. Reporting it under "failed" made both consumers
@@ -1437,11 +1487,13 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
 
             name = str(step.get("file") or "")
             keep_rel = str(step.get("duplicate_of") or "")
-            problem = ""
-            if _bad_archive_names(name, keep_rel):
+            # The archive the step names is checked first, by the same
+            # rule as the names: it must be Questionnaires or Technical.
+            home, problem = step_archive_home(step)
+            if not problem and _bad_archive_names(name, keep_rel):
                 problem = ("the step does not name a plain file; run "
                            "doc-check again for a fresh list")
-            else:
+            elif not problem:
                 dup = doc_dir / name
                 keep = doc_dir / Path(keep_rel)
                 if not keep.is_file():
@@ -1469,9 +1521,10 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                 if log is not None:
                     log.record("not_archived", outcome="failed",
                                actor="person", file=name,
-                               to=f"Doc/{ARCHIVE_DIRNAME}", why=problem)
+                               to=archive_shown(home or DEFAULT_ARCHIVE_HOME),
+                               why=problem)
             else:
-                problem = to_archive(dup, f"same bytes as {keep_rel}")
+                problem = to_archive(dup, f"same bytes as {keep_rel}", home)
             if problem:
                 outcome["failed"].append((str(step.get("file")), problem))
         elif step["kind"] == "archive_file":
@@ -1479,11 +1532,11 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             # every archive: shape checked, presence proven at act time,
             # nothing overwritten, logged the moment it lands.
             name = str(step.get("file") or "")
-            problem = ""
-            if _bad_archive_names(name, None):
+            home, problem = step_archive_home(step)
+            if not problem and _bad_archive_names(name, None):
                 problem = ("the step does not name a plain file; run "
                            "doc-check again for a fresh list")
-            elif not (doc_dir / name).is_file():
+            elif not problem and not (doc_dir / name).is_file():
                 problem = (f"{name} is not at the top of Doc any more; "
                            "run doc-check again for a fresh list")
             if problem:
@@ -1493,11 +1546,13 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                 if log is not None:
                     log.record("not_archived", outcome="failed",
                                actor="person", file=name,
-                               to=f"Doc/{ARCHIVE_DIRNAME}", why=problem)
+                               to=archive_shown(home or DEFAULT_ARCHIVE_HOME),
+                               why=problem)
             else:
                 problem = to_archive(doc_dir / name,
                                      str(step.get("why") or
-                                         "a person chose to archive it"))
+                                         "a person chose to archive it"),
+                                     home)
             if problem:
                 outcome["failed"].append((name, problem))
         elif step["kind"] == "move_readme":
@@ -1829,9 +1884,10 @@ def _terminal_report_long(manifest: IntakeManifest,
         _say(ui, _legend(listed, actions, contracts), "dim")
     for name, count in folders.unread_subfolders:
         _say(ui, f"Not looked in: Doc/{name} ({count} file(s) inside)")
-    if folders.archived_files:
-        _say(ui, f"Doc/{ARCHIVE_DIRNAME} holds {folders.archived_files} "
-                 "archived file(s), each recorded in the document log.", "dim")
+    for shown, count in folders.archives:
+        if count:
+            _say(ui, f"{shown} holds {count} archived file(s), each "
+                     "recorded in the document log.", "dim")
     screen["notes"] = {str(i): note for i, note in enumerate(notes, 1)}
     if plan:
         screen["proposed_actions"] = [
@@ -2356,6 +2412,58 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
 
 
 ARCHIVE_DIRNAME = "Archive"
+# CHANGED (2026-10-06, archive rule): an Archive folder sits directly inside
+# the folder of the files it holds, so the document archives are
+# Doc/Questionnaires/Archive and Doc/Technical/Archive. No step creates a new
+# Doc/Archive. An old Doc/Archive that a survey already has stays: the
+# checks skip it, and nothing moves out of it. The owner, 2026-10-04: "It
+# should be permitted to do that for Doc/Technical, Doc/Questionnaire,
+# Data/Original, Data/Stata. It should not create the Archive in Data or Doc
+# top folders". The Doc subfolders whose Archive takes a document:
+ARCHIVE_HOMES = (Path(QUESTIONNAIRES).name, Path(TECHNICAL).name)
+# The archive of a document whose folder is not known, such as the original
+# of a document converted at the top of Doc. The owner chose
+# "Doc/Technical/Archive" (2026-10-04).
+DEFAULT_ARCHIVE_HOME = Path(TECHNICAL).name
+
+
+def doc_archive(doc_dir: Path | str,
+                home: str = DEFAULT_ARCHIVE_HOME) -> Path:
+    """The Archive folder of one Doc subfolder: Doc/<home>/Archive.
+
+    ``home`` is Questionnaires or Technical. The folder is found without
+    regard to case (archive_dir), and the caller creates it when it needs
+    it.
+    """
+    return archive_dir(Path(doc_dir) / home)
+
+
+def archive_shown(home: str = DEFAULT_ARCHIVE_HOME) -> str:
+    """The archive of a Doc subfolder as a person reads it."""
+    return f"Doc/{home}/{ARCHIVE_DIRNAME}"
+
+
+def step_archive_home(step: dict[str, Any]) -> tuple[str, str]:
+    """(the Doc subfolder whose Archive takes the file of a step, problem).
+
+    The plan writes the subfolder into the step as "archive_folder". The
+    step can arrive from a JSON file a person edited, so the value must be
+    Questionnaires or Technical exactly; anything else gives a problem and
+    no subfolder. A step written before 2026-10-06 has no archive_folder:
+    a copy of a filed document goes to the folder of its keep, and any
+    other step goes to DEFAULT_ARCHIVE_HOME.
+    """
+    value = step.get("archive_folder")
+    if value in (None, ""):
+        keep = Path(str(step.get("duplicate_of") or "")).parts
+        if (step.get("kind") == "archive_duplicate" and len(keep) == 2
+                and keep[0] in ARCHIVE_HOMES):
+            return keep[0], ""
+        return DEFAULT_ARCHIVE_HOME, ""
+    if value not in ARCHIVE_HOMES:
+        return "", ("the step does not name Questionnaires or Technical "
+                    "for its archive; run doc-check again for a fresh list")
+    return str(value), ""
 
 
 def archive_dir(doc_dir: Path | str) -> Path:
@@ -2385,15 +2493,16 @@ def archive_dir(doc_dir: Path | str) -> Path:
     return matches[0]
 
 
-def archive_case_note(name: str) -> str:
+def archive_case_note(name: str, where: str = "Doc") -> str:
     """The folder-check note for an archive folder with the wrong capitals.
 
+    ``where`` is the folder that holds it, such as Doc or Doc/Technical.
     It is a note only. The folder holds the pipeline's own moves, so it
     must never put a survey in REVIEW.
     """
     how = "in lowercase" if name.islower() else "with other capitals"
-    return (f"Doc/{name} is named {how}; the convention is "
-            f"Doc/{ARCHIVE_DIRNAME}. Rename the folder when convenient.")
+    return (f"{where}/{name} is named {how}; the convention is "
+            f"{where}/{ARCHIVE_DIRNAME}. Rename the folder when convenient.")
 
 
 def _ask(ui: Any, lines: list[str], title: str, prompt: str,
@@ -2421,17 +2530,22 @@ def _ask(ui: Any, lines: list[str], title: str, prompt: str,
 
 def archive_originals(doc_dir: Path, originals: list[Path],
                       confirm: Any = None, log: Any = None) -> dict[str, Any]:
-    """Move the originals of converted documents into ``Doc/Archive``.
+    """Move the originals of converted documents into Doc/Technical/Archive.
 
     Asked SEPARATELY from the conversion. Writing a new file beside an old
     one changes nothing that was there; creating a folder inside the
     survey's Doc and moving delivered files into it is a different thing,
     and it deserves its own yes.
 
-    ON THE CONTRACT: ``gffs_folder_schema.yaml`` names Doc/Archive in
-    fixed_folder_names and leaves it out of doc_filing_destinations. It is
-    created only on a typed yes, nothing is ever filed into it, and the
-    folder check counts its files on a line of its own.
+    ON THE CONTRACT: ``gffs_folder_schema.yaml`` names
+    Doc/Technical/Archive in fixed_folder_names and leaves it out of
+    doc_filing_destinations. It is created only on a typed yes, nothing is
+    ever filed into it, and the folder check counts its files on a line of
+    its own. The originals sit at the top of Doc, so their folder is not
+    known yet, and they go to Doc/Technical/Archive (the owner chose
+    "Doc/Technical/Archive", 2026-10-04). CHANGED (2026-10-06, archive
+    rule): they went to Doc/Archive. The owner, 2026-10-04: "It should not
+    create the Archive in Data or Doc top folders".
 
     A no leaves every original exactly where it is. Nothing is overwritten
     and nothing is deleted: an original whose name is already taken in the
@@ -2443,9 +2557,10 @@ def archive_originals(doc_dir: Path, originals: list[Path],
     if not originals:
         return result
     ui = _ui()
-    archive = archive_dir(doc_dir)
+    archive = doc_archive(doc_dir)
+    shown = archive_shown()
     result["asked"] = True
-    lines = [f"CREATE {doc_dir.name}/{ARCHIVE_DIRNAME} and move "
+    lines = [f"CREATE {shown} and move "
              f"{len(originals)} original(s) into it.", ""]
     lines += [f"  {path.name}" for path in originals]
     lines += ["",
@@ -2453,13 +2568,13 @@ def archive_originals(doc_dir: Path, originals: list[Path],
               "originals stay at",
               "the top of Doc, where they will keep being reported as "
               "unreadable."]
-    if not _ask(ui, lines, f"create {doc_dir.name}/{ARCHIVE_DIRNAME}",
+    if not _ask(ui, lines, f"create {shown}",
                 f"  Type yes to create {ARCHIVE_DIRNAME} and move them: ",
                 confirm, yes_rule=False):
         if log is not None:
             log.record("consent", actor="person", outcome="declined",
                        answer="no",
-                       question=f"create Doc/{ARCHIVE_DIRNAME} and move "
+                       question=f"create {shown} and move "
                                 f"{len(originals)} original(s)",
                        count=len(originals))
         _say(ui, "   not archived. The originals stay where they are.")
@@ -2470,17 +2585,15 @@ def archive_originals(doc_dir: Path, originals: list[Path],
         archive.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         if log is not None:
-            log.record("not_archived", outcome="failed",
-                       to=f"Doc/{ARCHIVE_DIRNAME}",
+            log.record("not_archived", outcome="failed", to=shown,
                        why=f"the folder could not be created: {exc}")
-        _say(ui, f"   {ARCHIVE_DIRNAME} could not be created: {exc}", "yellow")
+        _say(ui, f"   {shown} could not be created: {exc}", "yellow")
         return result
     result["created"] = not existed
     if result["created"]:
-        _say(ui, f"   created {doc_dir.name}/{ARCHIVE_DIRNAME}", "green")
+        _say(ui, f"   created {shown}", "green")
         if log is not None:
-            log.record("folder_created", path=f"Doc/{ARCHIVE_DIRNAME}",
-                       actor="person")
+            log.record("folder_created", path=shown, actor="person")
 
     for source in originals:
         target = archive / source.name
@@ -2492,10 +2605,9 @@ def archive_originals(doc_dir: Path, originals: list[Path],
             result["kept"].append((source.name, why))
             if log is not None:
                 log.record("not_archived", outcome="skipped",
-                           file=source.name, to=f"Doc/{ARCHIVE_DIRNAME}",
-                           why=why)
+                           file=source.name, to=shown, why=why)
             _say(ui, f"   {source.name} kept in place: it is already in "
-                     f"{ARCHIVE_DIRNAME}", "yellow")
+                     f"{shown}", "yellow")
             continue
         try:
             shutil.move(str(source), str(target))
@@ -2503,19 +2615,17 @@ def archive_originals(doc_dir: Path, originals: list[Path],
             result["kept"].append((source.name, str(exc)))
             if log is not None:
                 log.record("not_archived", outcome="failed",
-                           file=source.name, to=f"Doc/{ARCHIVE_DIRNAME}",
-                           why=str(exc))
+                           file=source.name, to=shown, why=str(exc))
             _say(ui, f"   {source.name} could not be moved: {exc}", "yellow")
             continue
         result["archived"].append(source.name)
         if log is not None:
             log.record("archived", actor="person",
-                       **{"file": source.name,
-                          "to": f"Doc/{ARCHIVE_DIRNAME}",
+                       **{"file": source.name, "to": shown,
                           "why": "converted to a readable format"})
     if result["archived"]:
         _say(ui, f"   {len(result['archived'])} original(s) moved into "
-                 f"{ARCHIVE_DIRNAME}", "green")
+                 f"{shown}", "green")
     return result
 
 
@@ -2843,7 +2953,12 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
 
     WHAT COPIES, precisely: regular files at the top of
     Doc/Questionnaires and Doc/Technical, plus waived regular files at
-    the top of Doc. Doc/Archive stays behind. A nested folder inside
+    the top of Doc. An old Doc/Archive stays behind. The Archive folder
+    of each subfolder (Archive in any capitals) stays behind too, and it
+    is not reported: it holds the originals and spare copies the doc
+    check set aside, and no check reads it. CHANGED (2026-10-06, archive
+    rule): the owner, 2026-10-04: "It should be permitted to do that for
+    Doc/Technical, Doc/Questionnaire". Any other nested folder inside
     the two subfolders holds content nobody reviewed, and a symlink can
     pull in bytes from outside the reviewed tree, so both are held and
     reported by name, never followed and never copied.
@@ -2872,6 +2987,10 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
             if child.is_symlink():
                 manifest.held.append(
                     (shown, "a symlink is never followed or copied"))
+            elif (child.is_dir() and child.name.casefold()
+                  == ARCHIVE_DIRNAME.casefold()):
+                # The archive of the subfolder stays in the master.
+                continue
             elif child.is_dir():
                 manifest.held.append(
                     (shown, "a nested folder was not reviewed by the "

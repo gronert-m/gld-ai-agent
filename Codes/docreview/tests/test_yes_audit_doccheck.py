@@ -6,8 +6,15 @@ in the log, so the step itself must leave the record. When the act-time
 pre-check fails, execute_plan writes exactly one not_archived entry
 with the outcome, the file, and the reason. When the step succeeds, it
 writes exactly one archived entry, plus one folder_created entry when
-the move itself creates Doc/Archive (finding C12). When to_archive
+the move itself creates the archive (finding C12). When to_archive
 itself fails, the log holds one not_archived entry, never two.
+
+CHANGED (2026-10-06, archive rule): the archive was Doc/Archive, and every
+"to" and "path" said Doc/Archive. The owner, 2026-10-04: "It should not
+create the Archive in Data or Doc top folders", and the owner chose
+"Doc/Technical/Archive" for a document whose folder is not known. These
+steps name no subfolder, so the archive is Doc/Technical/Archive and the
+records say so.
 """
 from __future__ import annotations
 
@@ -32,7 +39,8 @@ class YesAuditCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.doc = self.tmp / "GEO_2024_LFS_V01_M" / "Doc"
         self.doc.mkdir(parents=True)
-        self.archive = self.doc / doc_check.ARCHIVE_DIRNAME
+        self.archive = self.doc / "Technical" / doc_check.ARCHIVE_DIRNAME
+        self.shown = f"Doc/Technical/{doc_check.ARCHIVE_DIRNAME}"
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -53,7 +61,7 @@ class YesAuditCase(unittest.TestCase):
         self.assertEqual("failed", entry["outcome"])
         self.assertEqual("person", entry["actor"])
         self.assertEqual(file_name, entry["file"])
-        self.assertEqual(f"Doc/{doc_check.ARCHIVE_DIRNAME}", entry["to"])
+        self.assertEqual(self.shown, entry["to"])
         self.assertIn(why_part, entry["why"])
 
 
@@ -133,7 +141,7 @@ class TestSuccessStillWritesOneEntry(YesAuditCase):
         self.assertEqual(2, len(entries))
         folder, entry = entries
         self.assertEqual("folder_created", folder["kind"])
-        self.assertEqual(f"Doc/{doc_check.ARCHIVE_DIRNAME}", folder["path"])
+        self.assertEqual(self.shown, folder["path"])
         self.assertEqual("person", folder["actor"])
         self.assertEqual("archived", entry["kind"])
         self.assertEqual("person", entry["actor"])
@@ -151,7 +159,7 @@ class TestSuccessStillWritesOneEntry(YesAuditCase):
         self.assertEqual(2, len(entries))
         folder, entry = entries
         self.assertEqual("folder_created", folder["kind"])
-        self.assertEqual(f"Doc/{doc_check.ARCHIVE_DIRNAME}", folder["path"])
+        self.assertEqual(self.shown, folder["path"])
         self.assertEqual("archived", entry["kind"])
         self.assertEqual("person", entry["actor"])
         self.assertEqual("notes.pdf", entry["file"])

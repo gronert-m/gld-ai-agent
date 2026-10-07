@@ -34,24 +34,27 @@ job, so no file is nominated as the reference in the output and no verdict is
 graded. The review table has one row per dataset NAME and says which formats
 are present and which of them agree with each other.
 
-AN ARCHIVE IS COUNTED AND NEVER READ. GFFS keeps data files retired from the
-current delivery in Data/Archive, beside Data/Original and Data/Stata. The
-owner added two more on 2026-10-02: "In creating an archive, it should be
-possible to create for Data/Original/Archive and Data/Stata/Archive". The
-report gives the file count of each archive on one line, and nothing in an
-archive is inventoried, profiled or compared. See archived_data and
-folder_archives. An archive directly inside Data/Original or Data/Stata is
-not a skipped folder. A folder named archive deeper inside Data/Original or
-Data/Stata is misplaced. It stays skipped and counted like any subfolder,
-and its line tells the person to move the files to an archive. See
-skipped_pointer.
+AN ARCHIVE IS COUNTED AND NEVER READ. A data file retired from the current
+delivery goes into the Archive of its own folder: Data/Original/Archive or
+Data/Stata/Archive (the owner, 2026-10-02: "In creating an archive, it should
+be possible to create for Data/Original/Archive and Data/Stata/Archive"). An
+old Data/Archive that a survey already has stays an archive, but no tool
+creates a new one (the owner, 2026-10-04: "It should not create the Archive
+in Data or Doc top folders"). The report gives the file count of each
+archive on one line, and nothing in an archive is inventoried, profiled or
+compared. See archived_data and folder_archives. An archive directly inside
+Data/Original or Data/Stata is not a skipped folder. A folder named archive
+deeper inside Data/Original or Data/Stata is misplaced. It stays skipped and
+counted like any subfolder, and its line tells the person to move the files
+to the Archive of that folder. See skipped_pointer.
 
 ONE DATASET STORED IN TWO WAYS IS A FINDING. Two .dta files in Data/Stata
 under different names can hold one dataset, for example raw codes in one and
 text labels in the other. The strict comparison rejects such a pair, and
 harmonization-prep would merge or append the two. possible_variant_groups
 reports them as possible alternate representations, and the status stays
-completed_with_findings until a person moves the alternates to Data/Archive.
+completed_with_findings until a person moves the alternates to
+Data/Stata/Archive.
 No file is chosen, moved or changed.
 
 THIS VERSION IS REPORT ONLY. It converts nothing. It never writes into Data/,
@@ -450,10 +453,12 @@ def skipped_subdirectories(folder: Path) -> list[dict[str, Any]]:
     return skipped
 
 
-# GFFS names Data/Archive as the place for data files retired from the
-# survey's current delivery, such as an earlier delivery or last year's .dta.
-# It mirrors Doc/Archive. A person creates it; nothing in this pipeline files
-# into it, and this check never reads it. It only counts the files.
+# The name of every data archive folder. An old Data/Archive keeps data files
+# retired from the survey's current delivery, such as an earlier delivery or
+# last year's .dta. No tool creates a new one since 2026-10-06 (the owner,
+# 2026-10-04: "It should not create the Archive in Data or Doc top
+# folders"), but a survey that has one keeps it. Nothing in this pipeline
+# files into it, and this check never reads it. It only counts the files.
 DATA_ARCHIVE_DIRNAME = "Archive"
 
 # The two folders of Data that may hold an archive directly inside them, such
@@ -464,18 +469,27 @@ FOLDER_ARCHIVE_PARENTS = ("Original", "Stata")
 
 # Added to the line of a skipped subfolder of Data/Original or Data/Stata that
 # holds a folder named archive in any capitals below it, such as
-# Data/Stata/2022/archive. The data archives are Data/Archive,
-# Data/Original/Archive and Data/Stata/Archive. A folder named archive deeper
+# Data/Stata/2022/archive. The data archives are Data/Original/Archive and
+# Data/Stata/Archive, and an old Data/Archive. A folder named archive deeper
 # below Data/Original or Data/Stata is misplaced, so the line tells the person
 # to move its files. It is not a finding: the folder stays skipped and
 # counted, and the status does not change.
-ARCHIVE_RULE = ("An archive folder belongs directly in Data, Data/Original "
-                "or Data/Stata.")
-ARCHIVE_POINTER = f"{ARCHIVE_RULE} Move these files to Data/Archive."
+# CHANGED (2026-10-06, archive rule): the rule named Data first, and the
+# pointer said "Move these files to Data/Archive". The owner, 2026-10-04:
+# "It should be permitted to do that for Doc/Technical, Doc/Questionnaire,
+# Data/Original, Data/Stata. It should not create the Archive in Data or Doc
+# top folders". The pointer now names the Archive of the skipped folder's
+# own parent (skipped_pointer).
+ARCHIVE_RULE = ("An Archive folder sits directly inside the folder of the "
+                "files it holds: Data/Original/Archive or Data/Stata/Archive.")
+ARCHIVE_POINTER = (f"{ARCHIVE_RULE} Move these files to the Archive of their "
+                   "own folder.")
 # The sentence the Markdown table adds to its introduction when a row carries
 # one of the archive instructions. The introduction says "move them up a
-# level", and a misplaced archive moves to Data/Archive instead.
-ARCHIVE_TABLE_NOTE = "Move the files of a folder named archive to Data/Archive instead."
+# level", and a misplaced archive moves to the Archive of its folder instead.
+ARCHIVE_TABLE_NOTE = ("Move the files of a folder named archive to "
+                      "Data/Original/Archive or Data/Stata/Archive instead, "
+                      "whichever folder holds it.")
 
 
 def looks_like_archive(name: str) -> bool:
@@ -512,7 +526,7 @@ def find_data_archive(data_dir: Path) -> Path | None:
 
 
 def archived_data(raw_folder: Path) -> dict[str, Any] | None:
-    """The Data/Archive folder of the master folder and its file count.
+    """The old Data/Archive folder of the master folder and its file count.
 
     The result is {"folder": the name on disk relative to the master folder,
     "files": every file underneath, of any type}, or None when the folder is
@@ -1233,7 +1247,8 @@ def attach_duplicate_notes(records: dict[str, StemRecord], groups: list[dict[str
 VARIANT_TITLE = "Possible alternate representations of the same dataset"
 VARIANT_NEXT_ACTION = (
     "Choose the authoritative current dataset. Move alternate or superseded "
-    "representations to Data/Archive, then rerun harmonization-readiness."
+    "representations to Data/Stata/Archive, then rerun "
+    "harmonization-readiness."
 )
 
 
@@ -1268,7 +1283,7 @@ def possible_variant_groups(records: dict[str, StemRecord], cache: ProfileCache,
     files as separate datasets and merge or append them. This finds them,
     in four steps, the cheap ones first:
 
-      1. Only the top-level .dta files of Data/Stata take part. Data/Archive
+      1. Only the top-level .dta files of Data/Stata take part. The archives
          and every subfolder are outside the inventory already.
       2. The row count and the column count shortlist the pairs. They come
          from the cache or from the file header, so a .dta with a shape of
@@ -2073,7 +2088,7 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
         # harmonizes next either processes it twice or silently picks one.
         or counts["duplicate_file_groups"]
         # The same holds for one dataset stored in two ways. Until a person
-        # moves the alternates to Data/Archive, the status is not success,
+        # moves the alternates to Data/Stata/Archive, the status is not success,
         # so the data log is not clean and harmonization-prep stops.
         or counts.get("possible_variant_groups", 0)
     )
@@ -2208,22 +2223,44 @@ def skipped_pointer(entry: dict[str, Any]) -> str:
 
     A skipped folder with another name that holds a folder named archive at
     any depth gets an instruction that names those folders, and the person
-    moves their files to Data/Archive. The folder stays skipped and counted,
-    and the status does not change. Any other folder gets "". Since
-    2026-10-02 an archive folder directly inside Data/Original or Data/Stata
-    is a valid archive and skipped_subdirectories leaves it out, so only an
-    entry written before that date can carry the name archive itself.
+    moves their files to the Archive of the folder that holds the skipped
+    folder, Data/Original/Archive or Data/Stata/Archive. The folder stays
+    skipped and counted, and the status does not change. Any other folder
+    gets "". Since 2026-10-02 an archive folder directly inside
+    Data/Original or Data/Stata is a valid archive and
+    skipped_subdirectories leaves it out, so only an entry written before
+    that date can carry the name archive itself.
+
+    CHANGED (2026-10-06, archive rule): the instruction said "Data/Archive".
+    The owner, 2026-10-04: "It should not create the Archive in Data or Doc
+    top folders".
     """
     if looks_like_archive(str(entry.get("name", ""))):
         return f". {ARCHIVE_POINTER}"
     inside = [str(path) for path in entry.get("archives_inside") or []]
     if not inside:
         return ""
+    home = _skipped_archive_home(entry)
     if len(inside) == 1:
         return (f". It holds the archive folder {inside[0]}. {ARCHIVE_RULE} "
-                "Move the files of that folder to Data/Archive.")
+                f"Move the files of that folder to {home}.")
     return (f". It holds the archive folders {', '.join(inside)}. {ARCHIVE_RULE} "
-            "Move the files of those folders to Data/Archive.")
+            f"Move the files of those folders to {home}.")
+
+
+def _skipped_archive_home(entry: dict[str, Any]) -> str:
+    """The archive for the files of a skipped folder's misplaced archives.
+
+    The skipped folder sits directly in Data/Original or Data/Stata, and
+    its "folder" names the path. The answer is the Archive of that parent:
+    Data/Original/Archive or Data/Stata/Archive. A parent with another name
+    gives both places.
+    """
+    parent = Path(str(entry.get("folder", "")).replace("\\", "/")).parent.name
+    for name in FOLDER_ARCHIVE_PARENTS:
+        if parent.casefold() == name.casefold():
+            return f"Data/{name}/{DATA_ARCHIVE_DIRNAME}"
+    return "Data/Original/Archive or Data/Stata/Archive"
 
 
 def _escape_cell(value: Any) -> str:

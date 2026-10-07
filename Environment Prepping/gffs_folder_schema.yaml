@@ -62,40 +62,50 @@ folder_tree:
         contents: Files as received from the data sharer, if not already Stata .dta format.
       - path: Data/Stata
         contents: The survey microdata in Stata .dta format.
-      - path: Data/Archive
+      - path: Data/Original/Archive
         contents: >-
-          Data files retired from the survey's current delivery, for example an
-          earlier delivery or a previous year's .dta. It sits directly inside
-          Data. Created ON DEMAND by a person, so a survey that never needed one
-          does not have one. The pipeline files nothing here, and no check reads
-          the files in it. The data check reports its file count on a line of
-          its own. A folder spelled with other capitals, such as archive, is
-          still this folder; the data check asks for a rename in a note. Master
-          folder only: the harmonized folder's Data holds outputs, not
-          deliveries. This is the ONLY data archive. Do not create an archive
-          folder inside Data/Original or Data/Stata. A folder named archive in
-          any capitals inside either one, at any depth, is a misplaced archive.
-          The data check tells the person to move its files here, and the chat
-          refuses to move files into it. Until its files move, it is an
-          ordinary folder for the label steps, and they can read its files.
-          One exception applies: the label steps skip a Data/Archive inside a
-          survey copy below those folders, because their skip rule matches any
-          Archive folder directly inside a folder named Data.
+          Files retired from Data/Original, of any type, for example an earlier
+          delivery or a source file the survey does not need. An Archive folder
+          sits directly inside the folder of the files it holds. Created ON
+          DEMAND, so a survey that never needed one does not have one. The
+          pipeline files nothing here, and no check reads the files in it. The
+          data check reports its file count on a line of its own. A folder
+          spelled with other capitals, such as archive, is still this folder;
+          the data check asks for a rename in a note. Master folder only: the
+          harmonized folder's Data holds outputs, not deliveries. A folder named
+          archive in any capitals deeper inside Data/Original, such as
+          Data/Original/2022/archive, is a misplaced archive. The data check
+          tells the person to move its files here, and the chat refuses to move
+          files into it. Until its files move, it is an ordinary folder for the
+          label steps, and they can read its files.
+        created: on demand
+      - path: Data/Stata/Archive
+        contents: >-
+          Files retired from Data/Stata, of any type, for example last year's
+          .dta or an alternate representation of a dataset. The same rules as
+          Data/Original/Archive apply. Master folder only.
         created: on demand
       - path: Doc/Questionnaires
         contents: The questionnaire and documents needed to understand questionnaire design and survey flow.
       - path: Doc/Technical
         contents: All other supporting documentation, including the mandatory ReadMe file.
-      - path: Doc/Archive
+      - path: Doc/Questionnaires/Archive
         contents: >-
-          Originals of documents that were converted into a readable format, for
-          example the .doc kept after a .docx was made from it. Created ON DEMAND
-          and only after a person agrees, so a survey that never needed one does
-          not have one. Nothing is ever FILED here: it is not a filing
-          destination, and a document that belongs to the survey belongs in
-          Questionnaires or Technical. Nothing is deleted from it either. A
-          lowercase archive folder made before the name took its capital A is
+          Documents retired from Doc/Questionnaires: the original of a
+          questionnaire that was converted into a readable format, or a spare
+          copy of a questionnaire. Created ON DEMAND and only after a person
+          agrees, so a survey that never needed one does not have one. Nothing
+          is ever FILED here: it is not a filing destination. No check reads
+          it, and the promotion into the harmonized folder leaves it behind.
+          Nothing is deleted from it. A folder spelled with other capitals is
           still this folder; the doc check asks for a rename in a note.
+        created: on demand
+      - path: Doc/Technical/Archive
+        contents: >-
+          Documents retired from Doc/Technical, and the documents whose folder
+          is not known yet: the original of a document converted at the top of
+          Doc, or a spare copy of an unfiled document. The same rules as
+          Doc/Questionnaires/Archive apply.
         created: on demand
       - path: Programs
         contents: Any code that operates on the raw data.
@@ -117,10 +127,15 @@ folder_tree:
         contents: A copy of the master Doc/Questionnaires folder.
       - path: Doc/Technical
         contents: A copy of the master Doc/Technical folder.
-      - path: Doc/Archive
+      - path: Doc/Questionnaires/Archive
         contents: >-
-          As in the master folder. Created on demand, holds the originals of
-          converted documents, and is never a filing destination.
+          As in the master folder. Created on demand, holds retired documents,
+          and is never a filing destination.
+        created: on demand
+      - path: Doc/Technical/Archive
+        contents: >-
+          As in the master folder. Created on demand, holds retired documents,
+          and is never a filing destination.
         created: on demand
       - path: Programs
         contents: The harmonization .do file.
@@ -137,27 +152,37 @@ fixed_folder_names:
   - Data/Stata
   - Data/Harmonized
   - Data/Additional Data
-  # Created on demand, directly inside Data of the master folder only, for data
-  # files retired from the current delivery. The pipeline files nothing into
-  # it. It is the only data archive: Data/Original/Archive and
-  # Data/Stata/Archive are not folder names in this list.
-  - Data/Archive
+  # Created on demand, in the master folder only, for the files retired from
+  # Data/Original or Data/Stata. An Archive folder sits directly inside the
+  # folder of the files it holds. The pipeline files nothing into them.
+  - Data/Original/Archive
+  - Data/Stata/Archive
   - Doc
   - Doc/Questionnaires
   - Doc/Technical
   # Created on demand, never a filing destination. See doc_filing_destinations
   # below, which stays at exactly two entries: a document is filed into
   # Questionnaires or Technical and nowhere else.
-  - Doc/Archive
+  - Doc/Questionnaires/Archive
+  - Doc/Technical/Archive
   - Programs
   - Work
+
+# The archives at the top of Data and Doc that an older survey can hold. They
+# are not fixed folder names any more, and no tool creates a new one. A survey
+# that already has one keeps it: the checks still skip it as an archive and
+# count its files, and nothing moves out of it.
+legacy_archive_folders:
+  - Data/Archive
+  - Doc/Archive
 
 # The only folders the document review files into. The review places documents
 # in one of these two Doc subfolders and nowhere else. Both exist in the master
 # folder and in the harmonized folder, and the same rules apply to each.
-# The two folders a document may be FILED into. Doc/Archive is deliberately
-# absent: it holds the originals of converted files, which are not filed, and
-# adding it here would make it a destination the classifier could choose.
+# The two folders a document may be FILED into. The Doc archives are
+# deliberately absent: they hold the originals of converted files and spare
+# copies, which are not filed, and adding them here would make them a
+# destination the classifier could choose.
 doc_filing_destinations:
   - path: Doc/Questionnaires
     files_here: The questionnaire and documents about questionnaire design and survey flow.

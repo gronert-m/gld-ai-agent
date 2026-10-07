@@ -1,9 +1,18 @@
 """Tests for the Doc archive folder name in the chat verbs.
 
-The convention names the folder Doc/Archive. Surveys archived before that
-change hold a lowercase Doc/archive folder. convert_document and
-create_folder must use that folder and never make a second one beside
-it, and a fresh action must create Doc/Archive.
+The convention names the folder Archive, with a capital A. A survey can
+hold a lowercase archive folder. convert_document and create_folder must
+use that folder and never make a second one beside it, and a fresh action
+must create the folder with a capital A.
+
+CHANGED (2026-10-06, archive rule): the folder was Doc/Archive. The owner,
+2026-10-04: "It should be permitted to do that for Doc/Technical,
+Doc/Questionnaire, Data/Original, Data/Stata. It should not create the
+Archive in Data or Doc top folders", and the owner chose
+"Doc/Technical/Archive" for an original whose folder is not known. The
+original of a document at the top of Doc goes to Doc/Technical/Archive, so
+the same checks run on Doc/Technical/archive, and create_folder refuses a
+new Doc/Archive.
 
 Windows NTFS and default macOS APFS ignore case, so a second folder
 cannot appear on those disks at all. The tests therefore also read the
@@ -44,7 +53,9 @@ def stubbed_converter():
 
 
 def archive_like(doc: Path) -> list[str]:
-    """The on-disk names of every child of Doc that reads as archive."""
+    """The on-disk names of every child of a folder that reads as archive."""
+    if not doc.is_dir():
+        return []
     return sorted(name for name in os.listdir(doc)
                   if name.casefold() == "archive")
 
@@ -76,25 +87,34 @@ class ArchiveChatCase(unittest.TestCase):
 
 
 class TestConvertDocumentUsesTheLowercaseFolder(ArchiveChatCase):
-    """(c) A Doc that already holds a lowercase archive folder."""
+    """(c) A Doc/Technical that already holds a lowercase archive folder.
+
+    CHANGED (2026-10-06, archive rule): the folder was Doc/archive. The
+    owner chose "Doc/Technical/Archive" for an original whose folder is not
+    known."""
 
     def setUp(self) -> None:
         super().setUp()
-        (self.doc / "archive").mkdir()
+        (self.doc / "Technical" / "archive").mkdir(parents=True)
 
     def test_the_original_moves_into_the_lowercase_folder(self) -> None:
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf",
                                               confirm=lambda _: "yes")
         self.assertIn("converted", out)
-        self.assertEqual("Doc/archive/report.rtf",
+        self.assertEqual("Doc/Technical/archive/report.rtf",
                          self.archived_to().replace("\\", "/"))
-        self.assertEqual(["archive"], archive_like(self.doc),
+        self.assertEqual(["archive"], archive_like(self.doc / "Technical"),
                          "a second archive folder appeared")
-        self.assertIn("report.rtf", os.listdir(self.doc / "archive"))
+        self.assertEqual([], archive_like(self.doc))
+        self.assertIn("report.rtf",
+                      os.listdir(self.doc / "Technical" / "archive"))
 
     def test_a_taken_name_in_the_lowercase_folder_is_refused(self) -> None:
-        (self.doc / "archive" / "report.rtf").write_text("an older one")
+        # CHANGED (2026-10-06, archive rule): the taken name was in
+        # Doc/archive. The owner chose "Doc/Technical/Archive".
+        (self.doc / "Technical" / "archive" / "report.rtf").write_text(
+            "an older one")
         asked: list[str] = []
 
         def yes(prompt: str) -> str:
@@ -107,20 +127,26 @@ class TestConvertDocumentUsesTheLowercaseFolder(ArchiveChatCase):
         self.assertIn("already exists", out)
         self.assertEqual([], asked)
         self.assertEqual("an older one",
-                         (self.doc / "archive" / "report.rtf").read_text())
+                         (self.doc / "Technical" / "archive"
+                          / "report.rtf").read_text())
 
 
 class TestConvertDocumentCreatesArchive(ArchiveChatCase):
-    """(d) With no archive folder, the verb creates Doc/Archive."""
+    """(d) With no archive folder, the verb creates Doc/Technical/Archive.
+
+    CHANGED (2026-10-06, archive rule): the verb created Doc/Archive. The
+    owner, 2026-10-04: "It should not create the Archive in Data or Doc top
+    folders", and the owner chose "Doc/Technical/Archive"."""
 
     def test_a_fresh_conversion_creates_archive(self) -> None:
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf",
                                               confirm=lambda _: "yes")
         self.assertIn("converted", out)
-        self.assertIn("Doc/Archive/report.rtf", out)
-        self.assertEqual(["Archive"], archive_like(self.doc))
-        self.assertEqual("Doc/Archive/report.rtf",
+        self.assertIn("Doc/Technical/Archive/report.rtf", out)
+        self.assertEqual(["Archive"], archive_like(self.doc / "Technical"))
+        self.assertEqual([], archive_like(self.doc))
+        self.assertEqual("Doc/Technical/Archive/report.rtf",
                          self.archived_to().replace("\\", "/"))
 
 
@@ -144,10 +170,25 @@ class TestCreateFolderAndTheArchive(ArchiveChatCase):
         self.assertEqual(["archive"], archive_like(self.doc))
 
     def test_a_missing_archive_is_created_with_a_capital_a(self) -> None:
-        """The other direction: the guard does not block a real create."""
+        """The other direction: the guard does not block a real create.
+
+        CHANGED (2026-10-06, archive rule): the folder was Doc/Archive, and
+        it was created. The owner, 2026-10-04: "It should be permitted to
+        do that for Doc/Technical, Doc/Questionnaire, Data/Original,
+        Data/Stata. It should not create the Archive in Data or Doc top
+        folders". Doc/Technical/Archive
+        and Doc/Questionnaires/Archive are created, and a new Doc/Archive is
+        refused."""
+        for sub in ("Technical", "Questionnaires"):
+            with self.subTest(sub=sub):
+                out = self.tools.create_folder(f"Doc/{sub}/Archive",
+                                               confirm=lambda _: "yes")
+                self.assertIn("created", out)
+                self.assertEqual(["Archive"], archive_like(self.doc / sub))
         out = self.tools.create_folder("Doc/Archive", confirm=lambda _: "yes")
-        self.assertIn("created", out)
-        self.assertEqual(["Archive"], archive_like(self.doc))
+        self.assertTrue(out.startswith("refusing:"), out)
+        self.assertIn("No tool creates a new Data/Archive or Doc/Archive.", out)
+        self.assertEqual([], archive_like(self.doc))
 
     def test_the_lowercase_name_is_not_a_contract_folder(self) -> None:
         out = self.tools.create_folder("Doc/archive", confirm=lambda _: "yes")

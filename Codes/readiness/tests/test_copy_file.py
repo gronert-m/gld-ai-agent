@@ -266,10 +266,16 @@ class TestTheCopyRefuses(CopyCase):
                 self.tools, f"{MASTER}/Doc/Technical/{CODEBOOK}",
                 f"{MASTER}/Doc/Technical", PROTECTED_FILENAME,
                 "never renamed, moved or copied"),
+            # CHANGED (2026-10-06, archive rule): the words were "An archive
+            # folder belongs directly in Data, Data/Original or Data/Stata".
+            # The owner, 2026-10-04: "It should not create the Archive in
+            # Data or Doc top folders". The refusal names the new rule and
+            # the Archive of the Data/Stata folder.
             "a misplaced archive": (
                 self.tools, f"{MASTER}/Data/Stata/hh.dta",
-                f"{MASTER}/Data/Stata/2022/archive", "", "An archive folder "
-                "belongs directly in Data, Data/Original or Data/Stata"),
+                f"{MASTER}/Data/Stata/2022/archive", "",
+                f"{survey_tools.ARCHIVE_RULE} The convention place is "
+                f"{MASTER}/Data/Stata/Archive."),
             "a destination that is not a folder": (
                 self.tools, f"{MASTER}/Data/Stata/hh.dta",
                 f"{MASTER}/Data/Nowhere", "", "is not a folder in this survey"),
@@ -391,10 +397,15 @@ class TestDataArchiveTakesAnyFile(CopyCase):
         # any type." The owner: "it should be possible to create for
         # Data/Original/Archive and Data/Stata/Archive", so it names the
         # three archives.
-        self.assertIn("Data/Archive, Data/Original/Archive and "
-                      "Data/Stata/Archive take any file retired from the "
-                      "current delivery, of any type.",
+        # CHANGED (2026-10-06, archive rule): the sentence named
+        # Data/Archive first. The owner, 2026-10-04: "It should not create
+        # the Archive in Data or Doc top folders". It names the two data
+        # archives, and an old Data/Archive still takes files.
+        self.assertIn("Data/Original/Archive and Data/Stata/Archive take any "
+                      "file retired from that folder, of any type",
                       schemas["move_file"]["description"])
+        self.assertIn("An old Data/Archive or Doc/Archive that exists still "
+                      "takes files.", schemas["move_file"]["description"])
         self.assertNotIn("retired data files", schemas["move_file"]["description"])
         self.assertIn("copy_file", schemas)
 
@@ -408,8 +419,12 @@ class TestDataArchiveTakesAnyFile(CopyCase):
         out = self.tools.move_file(f"{MASTER}/Data/Original/extra.csv",
                                    f"{MASTER}/Data/Stata/2022/archive",
                                    confirm=self.yes)
-        self.assertIn("An archive folder belongs directly in Data, "
-                      "Data/Original or Data/Stata", out)
+        # CHANGED (2026-10-06, archive rule): the words were "An archive
+        # folder belongs directly in Data, Data/Original or Data/Stata". The
+        # owner, 2026-10-04: "It should not create the Archive in Data or Doc
+        # top folders".
+        self.assertIn(f"{survey_tools.ARCHIVE_RULE} The convention place is "
+                      f"{MASTER}/Data/Stata/Archive.", out)
         self.assertEqual([], self.asked)
 
     def test_any_file_type_moves_into_a_folder_archive(self):

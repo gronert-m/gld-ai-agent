@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Tests for Data/Archive in data_check.py.
 
-GFFS names Data/Archive in the master folder for data files retired from
-the current delivery. The contract under test has four parts:
+A survey can hold an old Data/Archive in the master folder for data files
+retired from the current delivery. CHANGED (2026-10-06, archive rule): GFFS
+named Data/Archive as a data archive that the tools create. The owner,
+2026-10-04: "It should not create the Archive in Data or Doc top folders".
+No tool creates a new one now, but a survey that has one keeps it, and the
+check still counts it and never reads it, so parts 1 to 3 stand. The
+instructions of part 4 name Data/Original/Archive or Data/Stata/Archive in
+place of Data/Archive. The contract under test has four parts:
 
 1. The check counts the files in Data/Archive. It reports the count in
    data_check.json as archived_data and prints one line on the screen and
@@ -15,7 +21,7 @@ the current delivery. The contract under test has four parts:
    archive line of its own, as for Data/Archive. A folder named archive
    deeper inside them is a misplaced archive. A skipped folder that holds
    one names it on its line and tells the person to move the files to
-   Data/Archive. The survey does not go into REVIEW.
+   the Archive of its folder. The survey does not go into REVIEW.
    CHANGED (2026-10-02, the ready-items build): a folder named archive
    directly inside Data/Original or Data/Stata was a misplaced archive that
    stayed skipped and counted with an instruction. The owner: "In creating
@@ -77,9 +83,16 @@ LINE_THREE = ("Data/Archive holds 3 archived file(s). "
 # "Archive folders belong directly in Data." The owner: "it should be
 # possible to create for Data/Original/Archive and Data/Stata/Archive", so
 # the sentence names the three places.
-RULE_SENTENCE = ("An archive folder belongs directly in Data, Data/Original "
-                 "or Data/Stata.")
-POINTER = f"{RULE_SENTENCE} Move these files to Data/Archive."
+# CHANGED (2026-10-06, archive rule): the sentence was "An archive folder
+# belongs directly in Data, Data/Original or Data/Stata.", and every
+# instruction said "Data/Archive". The owner, 2026-10-04: "It should be
+# permitted to do that for Doc/Technical, Doc/Questionnaire, Data/Original,
+# Data/Stata. It should not create the Archive in Data or Doc top folders".
+# The sentence names the two data archives, and an instruction names the
+# Archive of the folder that holds the skipped folder.
+RULE_SENTENCE = ("An Archive folder sits directly inside the folder of the "
+                 "files it holds: Data/Original/Archive or Data/Stata/Archive.")
+POINTER = f"{RULE_SENTENCE} Move these files to the Archive of their own folder."
 
 
 def make_survey(tmp: Path, scenario: str = "S1_clean_pair") -> tuple[Path, Path]:
@@ -450,9 +463,13 @@ class TestAMisplacedArchiveGetsAnInstruction(ArchiveCase):
             "not read them.")
 
     def test_the_pointer_is_the_instruction(self) -> None:
-        self.assertEqual(f"{RULE_SENTENCE} Move these files to Data/Archive.",
-                         data_check.ARCHIVE_POINTER)
-        self.assertEqual(f". {RULE_SENTENCE} Move these files to Data/Archive.",
+        # CHANGED (2026-10-06, archive rule): the instruction ended "Move
+        # these files to Data/Archive." The owner, 2026-10-04: "It should not
+        # create the Archive in Data or Doc top folders".
+        self.assertEqual(f"{RULE_SENTENCE} Move these files to the Archive of "
+                         "their own folder.", data_check.ARCHIVE_POINTER)
+        self.assertEqual(f". {RULE_SENTENCE} Move these files to the Archive of "
+                         "their own folder.",
                          data_check.skipped_pointer({"name": "Archive"}))
 
     def test_the_screen_line_is_the_count(self) -> None:
@@ -506,11 +523,16 @@ class TestANestedMisplacedArchiveIsNamed(ArchiveCase):
     # CHANGED (2026-10-02, the ready-items build): the rule sentence was
     # "Archive folders belong directly in Data." The owner: "it should be
     # possible to create for Data/Original/Archive and Data/Stata/Archive".
+    # CHANGED (2026-10-06, archive rule): both instructions said "to
+    # Data/Archive". The owner, 2026-10-04: "It should not create the
+    # Archive in Data or Doc top folders". Each names the Archive of the
+    # folder that holds the skipped folder: 2022 is in Data/Stata, and
+    # 2024_delivery is in Data/Original.
     ONE = (f"It holds the archive folder 2022/q1/archive. {RULE_SENTENCE} "
-           "Move the files of that folder to Data/Archive.")
+           "Move the files of that folder to Data/Stata/Archive.")
     TWO = ("It holds the archive folders 2024_delivery/old/Archive, "
            f"2024_delivery/sub/ARCHIVE. {RULE_SENTENCE} "
-           "Move the files of those folders to Data/Archive.")
+           "Move the files of those folders to Data/Original/Archive.")
 
     def setUp(self) -> None:
         super().setUp()
@@ -574,9 +596,13 @@ class TestANestedMisplacedArchiveIsNamed(ArchiveCase):
         self.assertIn(f"| `{self.skipped['2024_delivery']['folder']}`. {self.TWO} | 2 |",
                       text)
         self.assertIn(f"| `{self.skipped['Archive_2022']['folder']}` | 1 |", text)
+        # CHANGED (2026-10-06, archive rule): the sentence said "to
+        # Data/Archive instead". The owner, 2026-10-04: "It should not create
+        # the Archive in Data or Doc top folders".
         self.assertIn("If real datasets are in one of these, move them up a level. "
-                      "Move the files of a folder named archive to Data/Archive "
-                      "instead.\n", text)
+                      "Move the files of a folder named archive to "
+                      "Data/Original/Archive or Data/Stata/Archive instead, "
+                      "whichever folder holds it.\n", text)
 
     def test_the_verdict_is_the_same_as_without_the_folders(self) -> None:
         self.assertEqual("success", self.summary["status"])

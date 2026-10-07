@@ -443,7 +443,9 @@ def doc_folder_files(survey: Path | str, folder: str,
     The walk is the walk of questionnaire_documents: it covers the
     survey folder and its master and harmonized folders, it counts a
     copy once, and it skips an Office owner file ("~$..."). It does not
-    enter Data, Doc/Archive or the top of Doc. ``extensions`` names the
+    enter Data, the top of Doc, or any folder below Doc/Questionnaires or
+    Doc/Technical, so an archive such as Doc/Technical/Archive is never
+    read. ``extensions`` names the
     suffixes, such as {".pdf", ".xlsx"}.
 
     Added (2026-10-02, label fill build): prep's label fill lists the

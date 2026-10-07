@@ -31,10 +31,14 @@ assess_readiness writes readiness_assessment.json, and rerun_check snapshots
 the old report into history/ before refreshing it. The gated file verbs
 (rename, move, copy, convert, create a folder, split, merge, write a note)
 change survey files, each behind its own typed yes; nothing is ever deleted
-or overwritten, and an edit of a note keeps the old version. No file
-verb puts a file or a folder inside a misplaced archive folder in
-Data/Original or Data/Stata; see _misplaced_data_archive. Data/Archive,
-Data/Original/Archive and Data/Stata/Archive are valid archives. Every change and
+or overwritten, and an edit of a note keeps the old version. An Archive
+folder sits directly inside the folder of the files it holds:
+Data/Original/Archive, Data/Stata/Archive, Doc/Technical/Archive and
+Doc/Questionnaires/Archive (ARCHIVE_RULE). No file verb puts a file or a
+folder inside a misplaced archive folder in Data/Original or Data/Stata
+(see _misplaced_data_archive), and no file verb creates a new Data/Archive
+or Doc/Archive (see _find_new_top_archive). An old Data/Archive or
+Doc/Archive that a survey already has stays an archive. Every change and
 every decline lands in the run log (doc_log or data_log, by the path it
 touches), so the survey's memory holds what the chat did. A chat
 opened without a metadata folder refuses the file verbs: a change with no
@@ -153,7 +157,8 @@ COPY_DATA_INTO_DOC_FLAG = (
 COPY_DATA_FLAG = (
     "This copy goes into Data. A second copy of a dataset can make "
     "data-check say REVIEW, and harmonization-prep then waits until one "
-    "copy moves to Data/Archive.")
+    "copy moves to the Archive of its own folder, Data/Original/Archive or "
+    "Data/Stata/Archive.")
 _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
                 "recorded in the run log; nothing changed. Open the chat "
                 "through the pipeline, which passes the metadata folder.")
@@ -210,17 +215,24 @@ _HARMONIZED_SUFFIX = re.compile(r"_V\d+_A_GLD$")
 # the tree against exactly this list. gffs_folder_schema.yaml calls it
 # fixed_folder_names and says a filing step may treat any name outside it
 # as invalid.
+# CHANGED (2026-10-06, archive rule): the archives are the four folders
+# below, each directly inside the folder of the files it holds. Data/Archive
+# and Doc/Archive left the list, so no tool creates them. The owner,
+# 2026-10-04: "It should be permitted to do that for Doc/Technical,
+# Doc/Questionnaire, Data/Original, Data/Stata. It should not create the
+# Archive in Data or Doc top folders".
 GFFS_FOLDERS = (
     "Data", "Data/Original", "Data/Stata", "Data/Harmonized",
     "Data/Additional Data",
-    # Created on demand by a person, for any file retired from the current
-    # delivery, of any type. The pipeline files nothing there, and data-check
-    # only counts its files.
-    "Data/Archive",
+    # Created on demand, for any file retired from the current delivery of
+    # that folder, of any type. The pipeline files nothing there, and
+    # data-check only counts their files. Master folder only.
+    "Data/Original/Archive", "Data/Stata/Archive",
     "Doc", "Doc/Questionnaires", "Doc/Technical",
-    # Created on demand for the originals of converted documents. Never a
-    # filing destination: doc_filing_destinations stays at two entries.
-    "Doc/Archive",
+    # Created on demand, for the originals of converted documents and for
+    # spare copies of documents. Never a filing destination:
+    # doc_filing_destinations stays at two entries.
+    "Doc/Questionnaires/Archive", "Doc/Technical/Archive",
     "Programs", "Work",
 )
 ASSESSMENT_FILENAME = "readiness_assessment.json"
@@ -229,7 +241,8 @@ ASSESSMENT_FILENAME = "readiness_assessment.json"
 DATA_WAIVER_NOTE = (
     "data-check does not read waivers, so a waiver on a data file does not "
     "let harmonization-prep start. To settle the finding, convert the file, "
-    "or move a file the survey does not need to Data/Archive with move_file.")
+    "or move a file the survey does not need to the Archive of its own "
+    "folder, Data/Original/Archive or Data/Stata/Archive, with move_file.")
 HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
@@ -621,14 +634,27 @@ def _existing_archive_folder(parent: Path) -> Path | None:
 # creating an archive, it should be possible to create for
 # Data/Original/Archive and Data/Stata/Archive".
 _NO_ARCHIVE_INSIDE = ("original", "stata")
+# CHANGED (2026-10-06, archive rule): an Archive folder sits directly inside
+# the folder of the files it holds. The owner, 2026-10-04: "It should be
+# permitted to do that for Doc/Technical, Doc/Questionnaire, Data/Original,
+# Data/Stata. It should not create the Archive in Data or Doc top folders".
 # The data archives, relative to a master folder. Each one is valid in any
-# capitals of Archive. GFFS_FOLDERS (the contract) names only Data/Archive,
-# so create_folder accepts the other two from this list.
-DATA_ARCHIVE_FOLDERS = ("Data/Archive", "Data/Original/Archive",
-                        "Data/Stata/Archive")
-# The first sentence of every refusal and notice about a misplaced archive.
-ARCHIVE_RULE = ("An archive folder belongs directly in Data, Data/Original "
-                "or Data/Stata.")
+# capitals of Archive, and each one is refused in a harmonized folder.
+DATA_ARCHIVE_FOLDERS = ("Data/Original/Archive", "Data/Stata/Archive")
+# The document archives, relative to a master or harmonized folder.
+DOC_ARCHIVE_FOLDERS = ("Doc/Questionnaires/Archive", "Doc/Technical/Archive")
+ARCHIVE_FOLDERS = DATA_ARCHIVE_FOLDERS + DOC_ARCHIVE_FOLDERS
+# The old archives at the top of Data and Doc. A survey that has one keeps
+# it: the checks still skip it, and nothing moves out of it. No tool
+# creates a new one.
+TOP_ARCHIVE_FOLDERS = ("Data/Archive", "Doc/Archive")
+# The first sentence of every refusal and notice about an archive folder in
+# the wrong place. It names the four places.
+ARCHIVE_RULE = ("An Archive folder sits directly inside the folder of the "
+                "files it holds: Data/Original/Archive, Data/Stata/Archive, "
+                "Doc/Technical/Archive or Doc/Questionnaires/Archive.")
+# The second sentence of the refusal of a new top archive.
+NO_TOP_ARCHIVE = "No tool creates a new Data/Archive or Doc/Archive."
 
 
 def _find_misplaced_archive(root: Path,
@@ -671,13 +697,14 @@ def _find_misplaced_archive(root: Path,
 def _misplaced_data_archive(root: Path, folder: Path) -> Path | None:
     """The misplaced data archive that holds ``folder``, or None.
 
-    The rule: the data archives are Data/Archive, Data/Original/Archive
-    and Data/Stata/Archive, each directly inside its folder, with Archive
-    in any capitals (the owner, 2026-10-02: "In creating an archive, it
+    The rule: the data archives are Data/Original/Archive and
+    Data/Stata/Archive, each directly inside its folder, with Archive in
+    any capitals (the owner, 2026-10-02: "In creating an archive, it
     should be possible to create for Data/Original/Archive and
-    Data/Stata/Archive"). Any other folder named archive in any capitals
-    below Data/Original or Data/Stata is misplaced, in the master folder
-    and in the harmonized folder. Data/Stata/archive is valid, and
+    Data/Stata/Archive"). An old Data/Archive that a survey already has is
+    valid too. Any other folder named archive in any capitals below
+    Data/Original or Data/Stata is misplaced, in the master folder and in
+    the harmonized folder. Data/Stata/archive is valid, and
     Data/Stata/2022/archive is misplaced. ``folder`` counts when it is
     such a folder or lies at any depth below one. The answer is the
     outermost such archive folder, below ``root``. The folder names decide,
@@ -687,7 +714,7 @@ def _misplaced_data_archive(root: Path, folder: Path) -> Path | None:
 
     The reason: a misplaced archive is not treated as an archive. The
     label steps read its files as part of the current delivery
-    (label_sources.is_archived skips only the three valid archives and a
+    (label_sources.is_archived skips only the valid archives and a
     Data/Archive nested below them), and the data check skips it only
     because it skips every subfolder. A file that a tool puts there stays
     in the run. So the file verbs of the chat refuse a place inside one:
@@ -713,13 +740,45 @@ def _misplaced_data_archive(root: Path, folder: Path) -> Path | None:
     return found[0] if found else None
 
 
+def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
+    """The new Data/Archive or Doc/Archive that ``folder`` needs, or None.
+
+    The owner, 2026-10-04: "It should not create the Archive in Data or Doc
+    top folders". The path is read from left to right, and the first
+    folder named archive in any capitals decides. When its parent is named
+    Data or Doc in any capitals and it does not exist yet, the answer is
+    that archive folder: the place itself, or a place below it, would make
+    a new top archive. An old Data/Archive or Doc/Archive that exists is a
+    valid archive, so a place in it or below it answers None. Any other
+    first archive answers None too; _find_misplaced_archive judges the
+    archives in Data/Original and Data/Stata. ``folder`` is the place that
+    receives a file, or the folder to create. A place outside ``root``
+    answers None; _inside refuses it first.
+    """
+    root = Path(root)
+    try:
+        rel = Path(folder).relative_to(root)
+    except ValueError:
+        return None
+    names = [root.name, *rel.parts]
+    for i in range(1, len(names)):
+        if names[i].casefold() != "archive":
+            continue
+        if names[i - 1].casefold() not in ("data", "doc"):
+            return None
+        archive = root.joinpath(*names[1:i + 1])
+        return None if archive.is_dir() else archive
+    return None
+
+
 def _in_data_archive(under: str) -> bool:
     """True when a path under the master folder lies in a valid data archive.
 
     ``under`` is the path of a file below the master or harmonized folder,
     in the form _plain(_under_survey(rel)): "data/stata/archive/x.dta".
     Only the folders of the path count, so a file named archive is not an
-    archive. The valid archives are DATA_ARCHIVE_FOLDERS.
+    archive. The valid archives are DATA_ARCHIVE_FOLDERS and an old
+    Data/Archive.
     """
     folders = [part for part in str(under).split("/") if part][:-1]
     if len(folders) < 2 or folders[0] != "data":
@@ -730,23 +789,53 @@ def _in_data_archive(under: str) -> bool:
             and folders[2] == "archive")
 
 
+def _in_doc_archive(under: str) -> bool:
+    """True when a path under the master folder lies in a document archive.
+
+    ``under`` has the form of _in_data_archive: "doc/technical/archive/x.pdf".
+    The document archives are Doc/Questionnaires/Archive,
+    Doc/Technical/Archive and an old Doc/Archive. No check reads them, so
+    copy_file gives a copy there no Doc flag (added 2026-10-06, archive
+    rule).
+    """
+    folders = [part for part in str(under).split("/") if part][:-1]
+    if len(folders) < 2 or folders[0] != "doc":
+        return False
+    if folders[1] == "archive":
+        return True
+    return (len(folders) >= 3 and folders[1] in ("questionnaires", "technical")
+            and folders[2] == "archive")
+
+
 def _data_archive_home(misplaced: Path, data: Path | None = None) -> str:
     """The convention place for the files of a misplaced archive.
 
-    The answer is <master>/Data/Archive, where <master> is the folder that
-    holds ``data``, the Data folder above ``misplaced``. Pass ``data`` from
+    The answer is <master>/Data/Original/Archive or
+    <master>/Data/Stata/Archive: the Archive of the Data subfolder that
+    holds ``misplaced``. <master> is the folder that holds ``data``, the
+    Data folder above ``misplaced``. Pass ``data`` from
     _find_misplaced_archive. Without it, ``misplaced`` must sit directly in
     Data/Original or Data/Stata. A harmonized folder answers with its
-    master folder's name, because Data/Archive belongs to the master
+    master folder's name, because the data archives belong to the master
     folder only.
+
+    CHANGED (2026-10-06, archive rule): the answer was <master>/Data/Archive.
+    The owner, 2026-10-04: "It should not create the Archive in Data or Doc
+    top folders".
     """
     if data is None:
         data = misplaced.parent.parent
+    try:
+        below = misplaced.relative_to(data).parts[0]
+    except (ValueError, IndexError):
+        below = ""
+    sub = "Original" if below.casefold() == "original" else "Stata"
     holder = data.parent.name
     harmonized = _HARMONIZED_SUFFIX.search(holder)
     if harmonized and _MASTER_OR_HARMONIZED.fullmatch(holder):
         holder = holder[:harmonized.start()]
-    return f"{holder}/Data/Archive" if holder else "Data/Archive"
+    home = f"Data/{sub}/Archive"
+    return f"{holder}/{home}" if holder else home
 
 
 def _load_docreview():
@@ -1862,7 +1951,8 @@ class SurveyTools:
         self._record_receipt(action, source, target)
 
     def _archive_refusal(self, subject: str, folder: Path,
-                         advice: str = "") -> str | None:
+                         advice: str = "",
+                         creates: bool = False) -> str | None:
         """The refusal for a place inside a misplaced archive, or None.
 
         ``subject`` names the file or folder, and ``folder`` is the place
@@ -1870,10 +1960,27 @@ class SurveyTools:
         refusal comes before any question, so nothing is asked and nothing
         changes. ``advice`` replaces the sentence that names the convention
         place. It is a format string, and {home} in it becomes that place.
+
+        CHANGED (2026-10-06, archive rule): a place that would make a new
+        Data/Archive or Doc/Archive is refused too (_find_new_top_archive).
+        The owner, 2026-10-04: "It should not create the Archive in Data
+        or Doc top folders". That refusal names the four places.
+        ``creates`` is True when ``folder`` is the folder to create, so the
+        refusal says that the folder itself is the new archive.
         """
         found = _find_misplaced_archive(self.root, folder)
         if found is None:
-            return None
+            new_top = _find_new_top_archive(self.root, folder)
+            if new_top is None:
+                return None
+            where = new_top.relative_to(self.root).as_posix()
+            said = (f"{subject} is a new archive at the top of "
+                    f"{new_top.parent.name}"
+                    if creates and Path(folder) == new_top
+                    else f"{subject} would land in the new folder {where}")
+            shown = "".join(ch for ch in said if ch.isprintable())
+            return (f"refusing: {shown}. {ARCHIVE_RULE} {NO_TOP_ARCHIVE} "
+                    "Nothing changed.")
         misplaced, data = found
         home = _data_archive_home(misplaced, data)
         where = misplaced.relative_to(self.root).as_posix()
@@ -2011,13 +2118,14 @@ class SurveyTools:
         archive rule, a typed yes and a record. Where a copy can make a
         check stop, the panel flags it before the question:
 
-          * a copy into Doc, because the doc check can see an exact copy
-            as a duplicate and classifies an unfiled copy again;
-          * a data file copied into Doc, because the doc check sends a
-            document's text to the model;
-          * a copy into Data (not into Data/Archive, Data/Original/Archive
-            or Data/Stata/Archive), because a second copy of a dataset can
-            make data-check say REVIEW;
+          * a copy into Doc (not into an archive of Doc), because the doc
+            check can see an exact copy as a duplicate and classifies an
+            unfiled copy again;
+          * a data file copied into Doc (not into an archive of Doc),
+            because the doc check sends a document's text to the model;
+          * a copy into Data (not into Data/Original/Archive,
+            Data/Stata/Archive or an old Data/Archive), because a second
+            copy of a dataset can make data-check say REVIEW;
           * a name that exists at the destination: the copy takes the
             free name <stem>-copy<suffix>, then <stem>-copy2<suffix>;
           * a change of the document type in the name.
@@ -2052,7 +2160,7 @@ class SurveyTools:
         # The folder names are compared in any capitals, as the archive
         # rule compares them.
         under_to = _plain(self._under_survey(rel_to))
-        if under_to.startswith("doc/"):
+        if under_to.startswith("doc/") and not _in_doc_archive(under_to):
             notes.append(COPY_DOC_FLAG)
             if _data_rule_note(rel_from):
                 notes.append(COPY_DATA_INTO_DOC_FLAG)
@@ -2443,10 +2551,14 @@ class SurveyTools:
         leaving the chat. A valid .rtf or .odt reads since 2026-09-17, and
         this still converts one when a person asks.
 
-        The original is KEPT and moved into Doc/Archive, which the GFFS
-        contract names for exactly this. Nothing is deleted and nothing is
-        overwritten: a target that already exists is refused, and so is an
-        archive name already taken.
+        The original is KEPT and moved into the Archive of its folder: a
+        document in Doc/Technical or Doc/Questionnaires, at any depth, goes
+        into Doc/Technical/Archive or Doc/Questionnaires/Archive. Any other
+        document in Doc goes into Doc/Technical/Archive, because its folder
+        is not known yet (the owner chose "Doc/Technical/Archive",
+        2026-10-04). Nothing is deleted and nothing is overwritten: a target
+        that already exists is refused, and so is an archive name already
+        taken.
 
         Both actions are described in one box and bought with one yes,
         because a conversion whose original stays at the top of Doc would
@@ -2466,21 +2578,40 @@ class SurveyTools:
                     f"converts. It converts {readable}.")
         target = source.with_suffix(target_ext)
 
-        # The original archives into the Doc folder's own archive, the
-        # one folder the GFFS contract names for this. A source inside
-        # Doc/Questionnaires or Doc/Technical must not grow a nested
-        # archive there, because the promotion holds a nested folder
-        # forever.
-        doc_dir = source.parent
+        # CHANGED (2026-10-06, archive rule): the original archives into
+        # the Archive of its Doc subfolder, and no longer into Doc/Archive.
+        # The owner, 2026-10-04: "It should be permitted to do that for
+        # Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It
+        # should not create the Archive in Data or Doc top folders". A
+        # source whose Doc subfolder is not known (the top of Doc, or
+        # another subfolder) goes to Doc/Technical/Archive. The promotion
+        # into _A_GLD leaves these archives behind.
+        doc_dir = None
         for ancestor in source.parents:
-            if ancestor.name == "Doc":
+            if ancestor.name.casefold() == "doc":
                 doc_dir = ancestor
                 break
             if ancestor == self.root:
                 break
-        archive = doc_check.archive_dir(doc_dir)
+        if doc_dir is not None:
+            below = source.relative_to(doc_dir).parts
+            first = below[0].casefold() if len(below) > 1 else ""
+            if first == doc_check.ARCHIVE_DIRNAME.casefold():
+                # A document in an old Doc/Archive stays in it: nothing
+                # moves out of an old archive. Its own archive is that
+                # folder, so the name check below refuses the step.
+                home = doc_dir
+            elif first in {name.casefold()
+                           for name in doc_check.ARCHIVE_HOMES}:
+                home = doc_dir / below[0]
+            else:
+                home = doc_dir / doc_check.DEFAULT_ARCHIVE_HOME
+            archive = doc_check.archive_dir(home)
+        else:
+            archive = doc_check.archive_dir(source.parent)
         archived = archive / source.name
         rel = source.relative_to(self.root)
+        shown_archive = archive.relative_to(self.root).as_posix()
         # A source outside Doc archives beside itself. A file directly in
         # Data/Original or Data/Stata archives into Data/Original/Archive or
         # Data/Stata/Archive, which are valid archives. For a file in a
@@ -2489,7 +2620,8 @@ class SurveyTools:
         # A source already inside one would put the new copy there too.
         # Both are refused before anything else. This tool cannot put the
         # original into a valid archive from there, so the refusal tells
-        # the person to do the work by hand.
+        # the person to do the work by hand. A file directly in Data would
+        # need a new Data/Archive, and that is refused too.
         refusal = (self._archive_refusal(
                        target.relative_to(self.root).as_posix(), target.parent)
                    or self._archive_refusal(
@@ -2518,18 +2650,17 @@ class SurveyTools:
             if log is not None:
                 log.record("not_converted", outcome="refused",
                            actor="person via chat", file=source.name,
-                           why=(f"{doc_check.ARCHIVE_DIRNAME}/"
-                                f"{source.name} already exists"))
-            return (f"refusing: {doc_check.ARCHIVE_DIRNAME}/{source.name} "
+                           why=f"{shown_archive}/{source.name} already exists")
+            return (f"refusing: {shown_archive}/{source.name} "
                     "already exists. Nothing changed.")
         ui.confirm_panel("convert this document", [
             f"CONVERT one document, using {converter[0]}:",
             f"  {rel}",
             f"  ==> {target.name}",
             "",
-            f"The original is kept and MOVED into {doc_dir.name}/"
-            f"{doc_check.ARCHIVE_DIRNAME}, which is created if it is not",
-            "there. Nothing is deleted and nothing is overwritten.",
+            f"The original is kept and MOVED into {shown_archive},",
+            "which is created if it is not there. Nothing is deleted and",
+            "nothing is overwritten.",
             "Yes, y or yeah all mean yes. Anything else means no, "
             "including Enter.",
         ])
@@ -2561,14 +2692,14 @@ class SurveyTools:
             if log is not None:
                 log.record("not_archived", outcome="failed",
                            actor="person via chat", file=source.name,
-                           to=f"Doc/{doc_check.ARCHIVE_DIRNAME}", why=str(exc))
+                           to=shown_archive, why=str(exc))
             return (f"converted: {target.name} is there. The original could "
                     f"not be archived ({exc}), so it is still beside it and "
                     "will be reported unreadable again.")
         self._record_change("archive original", str(rel),
                             str(archived.relative_to(self.root)))
         return (f"converted: {rel} became {target.name}. The original moved "
-                f"to {doc_dir.name}/{doc_check.ARCHIVE_DIRNAME}/{source.name}. "
+                f"to {shown_archive}/{source.name}. "
                 f"Both recorded in {CHANGES_FILENAME}.")
 
     def create_folder(self, path: str, confirm=input) -> str:
@@ -2583,14 +2714,17 @@ class SurveyTools:
         make a place documents could be filed into that no check looks at,
         which is the drift the contract exists to stop.
 
-        The data archives are the contract's Data/Archive and the two
-        archives the owner added on 2026-10-02, Data/Original/Archive and
-        Data/Stata/Archive (DATA_ARCHIVE_FOLDERS). Each one is refused inside
-        a harmonized (_A_GLD) folder. The convention puts them in the master
+        The archives are Data/Original/Archive, Data/Stata/Archive,
+        Doc/Questionnaires/Archive and Doc/Technical/Archive
+        (ARCHIVE_FOLDERS). The two data archives are refused inside a
+        harmonized (_A_GLD) folder. The convention puts them in the master
         folder only, because the harmonized folder's Data holds outputs, not
-        deliveries. Doc/Archive is allowed in both folders. A folder inside a
-        misplaced archive, or the misplaced archive itself, is refused (see
-        _misplaced_data_archive).
+        deliveries. The two document archives are allowed in both folders.
+        A new Data/Archive or Doc/Archive is refused with ARCHIVE_RULE, which
+        names the four places (the owner, 2026-10-04: "It should not create
+        the Archive in Data or Doc top folders"). An old one that exists is
+        reported as there. A folder inside a misplaced archive, or the
+        misplaced archive itself, is refused (see _misplaced_data_archive).
         A path that puts a master or harmonized folder inside a Data or Doc
         folder is refused too, because the contract check reads only the
         part after that name.
@@ -2603,7 +2737,8 @@ class SurveyTools:
         # below a misplaced archive, such as
         # Data/Stata/2022/archive/<master>/Data/Archive, whose parents the
         # mkdir would make.
-        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target)
+        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target,
+                                        creates=True)
         if refusal:
             return refusal
         # What the contract names is the path UNDER the master or harmonized
@@ -2634,7 +2769,14 @@ class SurveyTools:
         if not inner:
             return ("give a folder inside the master or harmonized folder, "
                     "for example GEO_2024_LFS_V01_M/Doc/Questionnaires.")
-        creatable = GFFS_FOLDERS + tuple(name for name in DATA_ARCHIVE_FOLDERS
+        if inner in TOP_ARCHIVE_FOLDERS:
+            # _archive_refusal above refused a new one, so this one is an
+            # old archive that a survey already has. It stays as it is.
+            existing = _existing_archive_folder(target.parent) or target
+            shown = existing.relative_to(self.root).as_posix()
+            return (f"{shown!r} already exists; nothing to do. "
+                    f"{ARCHIVE_RULE}")
+        creatable = GFFS_FOLDERS + tuple(name for name in ARCHIVE_FOLDERS
                                          if name not in GFFS_FOLDERS)
         if inner not in creatable:
             allowed = ", ".join(creatable)
@@ -2652,18 +2794,10 @@ class SurveyTools:
                         "only, because the harmonized folder's Data holds "
                         "outputs, not deliveries. The convention place is "
                         f"{master}/{inner}.")
-        if inner == "Doc/Archive":
-            # A survey archived before the name took its capital A holds a
-            # lowercase archive folder. On a case-sensitive disk a new
-            # Doc/Archive would sit beside it, so the old one answers.
-            doc_check = _load_doc_check()
-            if doc_check is not None:
-                target = doc_check.archive_dir(target.parent)
-                rel = target.relative_to(self.root)
-        if inner in DATA_ARCHIVE_FOLDERS:
-            # A person makes a data archive by hand, often in lowercase. On a
+        if inner in ARCHIVE_FOLDERS:
+            # A person makes an archive by hand, often in lowercase. On a
             # case-sensitive disk a new Archive would sit beside it, so the
-            # existing folder answers, as for Doc/Archive above.
+            # existing folder answers.
             existing = _existing_archive_folder(target.parent)
             if existing is not None:
                 target = existing
@@ -3339,8 +3473,10 @@ class SurveyTools:
                 # The conversion landed and only the tidy-up move did
                 # not. run_full reports this partial outcome, and the
                 # chat answer must report it too.
+                home = (doc_check.step_archive_home(step)[0]
+                        or doc_check.DEFAULT_ARCHIVE_HOME)
                 parts.append(f"The original {name} could not move to "
-                             f"Doc/{doc_check.ARCHIVE_DIRNAME}: {why}. "
+                             f"{doc_check.archive_shown(home)}: {why}. "
                              "It still sits beside the new copy.")
             parts.append("Run doc-check again to refresh the screen "
                          "and the list.")
@@ -4794,8 +4930,8 @@ def tool_schemas() -> list[dict]:
                            "nothing is ever overwritten, and the change is "
                            "recorded. It refuses a file inside a misplaced "
                            "archive folder in Data/Original or Data/Stata, "
-                           "because an archive folder belongs directly in "
-                           "Data, Data/Original or Data/Stata. Use only "
+                           "because an Archive folder sits directly inside "
+                           "the folder of the files it holds. Use only "
                            "when the user explicitly asked for the rename.",
             "input_schema": {
                 "type": "object",
@@ -4815,12 +4951,16 @@ def tool_schemas() -> list[dict]:
                            "ever overwritten, and the change is recorded. It "
                            "refuses a destination inside a misplaced archive "
                            "folder in Data/Original or Data/Stata, because an "
-                           "archive folder belongs directly in Data, "
-                           "Data/Original or Data/Stata. Data/Archive, "
-                           "Data/Original/Archive and Data/Stata/Archive "
-                           "take any file retired from the current "
-                           "delivery, of any type. Use only when the user "
-                           "explicitly asked for the move.",
+                           "Archive folder sits directly inside the folder "
+                           "of the files it holds. Data/Original/Archive and "
+                           "Data/Stata/Archive take any file retired from "
+                           "that folder, of any type, and "
+                           "Doc/Technical/Archive and "
+                           "Doc/Questionnaires/Archive take a document "
+                           "retired from that folder. An old Data/Archive or "
+                           "Doc/Archive that exists still takes files. Use "
+                           "only when the user explicitly asked for the "
+                           "move.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -4848,8 +4988,9 @@ def tool_schemas() -> list[dict]:
                            "data-check say REVIEW). It refuses the provenance "
                            "ReadMe and a destination inside a misplaced "
                            "archive folder in Data/Original or Data/Stata. "
-                           "A copy into Data/Archive, Data/Original/Archive "
-                           "or Data/Stata/Archive gets no flag. The copy is a "
+                           "A copy into Data/Original/Archive, "
+                           "Data/Stata/Archive or an old Data/Archive gets "
+                           "no flag. The copy is a "
                            "second copy on purpose, so say so. Use only when "
                            "the user explicitly asked for the copy.",
             "input_schema": {
@@ -4986,7 +5127,10 @@ def tool_schemas() -> list[dict]:
                            "or .odt, becomes .docx, a corrupted .xls becomes "
                            ".xlsx, and a .ppt becomes a PDF. Use it when a check "
                            "reports a document as unreadable. The "
-                           "original is kept and moved into Doc/Archive, "
+                           "original is kept and moved into the Archive of "
+                           "its Doc subfolder, Doc/Technical/Archive or "
+                           "Doc/Questionnaires/Archive (Doc/Technical/Archive "
+                           "for a document at the top of Doc), "
                            "nothing is deleted, nothing is overwritten, and "
                            "the person at the keyboard must type yes first. "
                            "Both changes are recorded. A file outside Doc "
@@ -4995,10 +5139,11 @@ def tool_schemas() -> list[dict]:
                            "Data/Stata keeps it in Data/Original/Archive or "
                            "Data/Stata/Archive. It refuses a file in a "
                            "subfolder of Data/Original or Data/Stata, "
-                           "because an archive folder belongs directly in "
-                           "Data, Data/Original or Data/Stata. A person "
-                           "converts that file by hand and moves the "
-                           "original to an archive.",
+                           "because an Archive folder sits directly inside "
+                           "the folder of the files it holds, and a file "
+                           "directly in Data, because no tool creates a new "
+                           "Data/Archive. A person converts that file by "
+                           "hand and moves the original to an archive.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -5018,9 +5163,12 @@ def tool_schemas() -> list[dict]:
                            "the contract's folders are allowed, the person at "
                            "the keyboard must type yes first, nothing is "
                            "written into it, and the change is recorded. It "
-                           "also creates the archives Data/Archive, "
-                           "Data/Original/Archive and Data/Stata/Archive in "
-                           "the master folder. It refuses a folder inside a "
+                           "also creates the archives Data/Original/Archive "
+                           "and Data/Stata/Archive in the master folder, and "
+                           "Doc/Technical/Archive and "
+                           "Doc/Questionnaires/Archive. It never creates a "
+                           "new Data/Archive or Doc/Archive. It refuses a "
+                           "folder inside a "
                            "misplaced archive folder in Data/Original or "
                            "Data/Stata, and a master or harmonized folder "
                            "inside a Data or Doc folder.",

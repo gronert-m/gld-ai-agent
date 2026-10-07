@@ -38,15 +38,27 @@ from pathlib import Path
 SOURCE_EXTENSIONS = {".do", ".ado", ".dct"}
 MAX_SOURCE_BYTES = 4_000_000
 
-# GFFS keeps retired files in Data/Archive and originals of converted
-# documents in Doc/Archive. Neither folder describes the current delivery,
-# so no source is ever taken from them. Names are compared in any capitals.
+# An archive folder keeps files taken out of the current delivery, so no
+# source is ever taken from one. An old survey can keep retired files in
+# Data/Archive and the originals of converted documents in Doc/Archive. No
+# tool creates those two any more, but they stay archives. Names are
+# compared in any capitals.
 # The owner, 2026-10-02: "In creating an archive, it should be possible to
 # create for Data/Original/Archive and Data/Stata/Archive". An archive
 # folder directly inside Data/Original or Data/Stata is an archive too.
 ARCHIVE_DIRNAME = "archive"
 ARCHIVE_PARENTS = ("data", "doc")
 ARCHIVE_DATA_SUBFOLDERS = ("original", "stata")
+# CHANGED (2026-10-06, archive rule): an archive folder directly inside
+# Doc/Questionnaires or Doc/Technical is an archive too. The owner,
+# 2026-10-04: "It should be permitted to do that for Doc/Technical,
+# Doc/Questionnaire, Data/Original, Data/Stata". Each subfolder name maps to
+# the folder that must hold it.
+ARCHIVE_DOC_SUBFOLDERS = ("questionnaires", "technical")
+ARCHIVE_SUBFOLDERS = {
+    **{name: "data" for name in ARCHIVE_DATA_SUBFOLDERS},
+    **{name: "doc" for name in ARCHIVE_DOC_SUBFOLDERS},
+}
 
 # harmonization-prep writes its outputs into Work/harmonization-prep: the
 # labels a person accepted (model proposals among them) in
@@ -117,12 +129,14 @@ def is_harmonized_output(root: Path | str, path: Path | str) -> bool:
 def is_archived(root: Path | str, path: Path | str) -> bool:
     """True when ``path`` lies inside an archive folder.
 
-    The archive folders are Data/Archive, Doc/Archive,
-    Data/Original/Archive and Data/Stata/Archive. A folder below ``root``
-    counts when it is named archive in any capitals and its parent is named
-    Data or Doc in any capitals, or its parent is named Original or Stata
-    and the parent of that is named Data. The parents can be ``root``
-    itself. Every part of ``path`` below ``root`` is tested, the last part
+    The archive folders are Data/Original/Archive, Data/Stata/Archive,
+    Doc/Questionnaires/Archive and Doc/Technical/Archive, and an old
+    Data/Archive or Doc/Archive that a survey already has. A folder below
+    ``root`` counts when it is named archive in any capitals and its parent
+    is named Data or Doc in any capitals, or its parent is named Original or
+    Stata and the parent of that is named Data, or its parent is named
+    Questionnaires or Technical and the parent of that is named Doc. The
+    parents can be ``root`` itself. Every part of ``path`` below ``root`` is tested, the last part
     too, so a caller can pass a folder or a file. A path outside ``root``
     is never archived.
 
@@ -142,8 +156,8 @@ def is_archived(root: Path | str, path: Path | str) -> bool:
     return any(names[i].casefold() == ARCHIVE_DIRNAME
                and (names[i - 1].casefold() in ARCHIVE_PARENTS
                     or (i >= 2
-                        and names[i - 1].casefold() in ARCHIVE_DATA_SUBFOLDERS
-                        and names[i - 2].casefold() == "data"))
+                        and ARCHIVE_SUBFOLDERS.get(names[i - 1].casefold())
+                        == names[i - 2].casefold()))
                for i in range(1, len(names)))
 
 
@@ -724,8 +738,8 @@ def parse_dct(text: str, origin: str, into: Harvest) -> None:
 def harvest_folder(root: Path, limit: int = 400) -> tuple[Harvest, list[str]]:
     """Read every command file under ``root``. Returns (harvest, files read).
 
-    Files are read as text only. Nothing is executed. Data/Archive and
-    Doc/Archive are left out of the walk (see is_archived), because a label
+    Files are read as text only. Nothing is executed. The archive
+    folders are left out of the walk (see is_archived), because a label
     in a retired file does not describe the current delivery.
     """
     root = Path(root)

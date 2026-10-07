@@ -36,7 +36,8 @@ THE VERTICAL SCREEN. CHANGED (2026-10-02, screens build): the run prints
 the vertical screen of readiness_blocks.py by default: a blue title box,
 the blocks SIGN-IN, DATA and DOCUMENTS with one fact a line, and one
 verdict over data and documents. For each file that needs converting, it
-asks to convert it, then to move it to Data/Original/Archive, and the data
+asks to convert it, then to move it to the Archive of its folder (such as
+Data/Original/Archive), and the data
 agent question names a file that stays. The data agent question shows only
 when data-check has a finding. The answer "back" returns to the question
 before. GLD_SCREEN=long keeps the long screens that main() prints below.

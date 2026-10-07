@@ -587,8 +587,13 @@ class TestTheClosingHoldsEveryFinding(unittest.TestCase):
         joined = "\n".join(items)
         for text in ("Keep one of a.dta and a (1).dta.",
                      "Convert income.csv, or move it to Data/Original/Archive.",
+                     # CHANGED (2026-10-06, archive rule): the item said
+                     # "move the other to Data/Archive." The owner,
+                     # 2026-10-04: "It should not create the Archive in Data
+                     # or Doc top folders".
                      "b.sav disagrees on rows: 10 against 12. Keep the right "
-                     "copy, and move the other to Data/Archive.",
+                     "copy, and move the other to the Archive of its own "
+                     "folder, Data/Original/Archive or Data/Stata/Archive.",
                      "c.csv could not be checked: variable names differ, and "
                      "their conversion mapping is unverified. Check it against "
                      "c.",

@@ -531,9 +531,11 @@ def run_full(
                 return None
             doc = Path(doc_dir)
             if kind == "archive_duplicate":
-                source = doc_check.archive_dir(doc) / name
+                home = (doc_check.step_archive_home(step)[0]
+                        or doc_check.DEFAULT_ARCHIVE_HOME)
+                source = doc_check.doc_archive(doc, home) / name
                 target = doc / name
-                where = f"Doc/{doc_check.ARCHIVE_DIRNAME}/{name}"
+                where = f"{doc_check.archive_shown(home)}/{name}"
             elif kind == "move_readme":
                 source = doc / Path(doc_check.TECHNICAL).name / name
                 came = str(step.get("_came_from") or "Doc")
@@ -1665,11 +1667,15 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
         return True
 
     def archive(name: str) -> bool:
+        # The file sits at the top of Doc, so its folder is not known, and
+        # it goes to the default archive, Doc/Technical/Archive (the owner
+        # chose "Doc/Technical/Archive", 2026-10-04).
         step = {"kind": "archive_file", "file": name,
+                "archive_folder": doc_check.DEFAULT_ARCHIVE_HOME,
                 "why": ("the document's year does not match the survey; "
                         "a person chose to archive it"),
                 "sentence": (f"{name} moves to "
-                             f"Doc/{doc_check.ARCHIVE_DIRNAME}: the "
+                             f"{doc_check.archive_shown()}: the "
                              "document's year does not match the "
                              "survey.")}
         if not doc_check.ask_action(step, 1, 1, confirm):

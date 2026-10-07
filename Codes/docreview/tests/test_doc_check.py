@@ -731,7 +731,11 @@ class TestOfferConversion(unittest.TestCase):
 
     @property
     def archive(self) -> Path:
-        return self.doc / doc_check.ARCHIVE_DIRNAME
+        # CHANGED (2026-10-06, archive rule): the archive was Doc/Archive.
+        # The owner, 2026-10-04: "It should not create the Archive in Data
+        # or Doc top folders", and the owner chose "Doc/Technical/Archive"
+        # for the original of a document converted at the top of Doc.
+        return self.doc / "Technical" / doc_check.ARCHIVE_DIRNAME
 
     def test_a_doc_is_offered_and_converted(self):
         """ASSERTIONS CHANGED. There are two questions now, and on a yes to
@@ -827,7 +831,9 @@ class TestOfferConversion(unittest.TestCase):
         self.assertIn("archived", kinds)
         text = (self.tmp / "out" / "doc_log.md").read_text()
         self.assertIn("Converted Industry_code.doc to Industry_code.docx", text)
-        self.assertIn("Moved Industry_code.doc into Doc/Archive", text)
+        # CHANGED (2026-10-06, archive rule): the line said "into
+        # Doc/Archive". The owner chose "Doc/Technical/Archive".
+        self.assertIn("Moved Industry_code.doc into Doc/Technical/Archive", text)
 
     def test_a_declined_conversion_is_a_consent_entry(self):
         import sys as _sys  # noqa: PLC0415
@@ -1347,7 +1353,12 @@ class TestARealConversionThroughTheWholeRun(unittest.TestCase):
         self.assertEqual(5, len(asked), asked)
         # The original is kept in the archive; the conversion is filed
         # under its proposed name; the text inside it survived.
-        self.assertTrue((doc / "Archive" / "recode_education.doc").is_file())
+        # CHANGED (2026-10-06, archive rule): the archive was Doc/Archive.
+        # The owner chose "Doc/Technical/Archive" for an original whose
+        # folder is not known when it is converted.
+        self.assertTrue((doc / "Technical" / "Archive"
+                         / "recode_education.doc").is_file())
+        self.assertFalse((doc / "Archive").exists())
         filed = doc / "Questionnaires" / "GEO_2024_LFS_Q-Recode.docx"
         self.assertTrue(filed.is_file(), buf.getvalue())
         import zipfile  # noqa: PLC0415
@@ -1569,7 +1580,12 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertIn("8 file(s) are on no proposed action and stay "
                       "where they are.", text)
         # The yes archived the duplicate copy and filed NOTHING.
-        archive = doc / "Archive"
+        # CHANGED (2026-10-06, archive rule): the archive was Doc/Archive.
+        # The owner, 2026-10-04: "It should not create the Archive in Data
+        # or Doc top folders". The spare of two unfiled copies goes to the
+        # Archive of the destination of the kept copy, Doc/Technical.
+        self.assertFalse((doc / "Archive").exists(), text)
+        archive = doc / "Technical" / "Archive"
         self.assertTrue(archive.is_dir(), text)
         self.assertEqual(["GEO_2024_LFS_isic_codes_v2.pdf"],
                          sorted(p.name for p in archive.iterdir()))

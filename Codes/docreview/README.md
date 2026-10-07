@@ -847,9 +847,10 @@ offer.
 Proposed actions for THA_2003_LFS-Q1 (3):
 
   1. Convert recode education.doc into recode education.docx. The
-     original moves to Doc/Archive; the new file is read on the next check.
+     original moves to Doc/Technical/Archive; the new file is read on the
+     next check.
   2. Layout-Q3-46.xls holds the same bytes as Layout-Q1-46.xls.
-     Layout-Q3-46.xls moves to Doc/Archive.
+     Layout-Q3-46.xls moves to Doc/Questionnaires/Archive.
   3. Rename Layout-Q1-46.xls to THA_2003_LFS-Q1_DataLayout-Provincial.xls
      and file it into Doc/Questionnaires.
 
@@ -1079,29 +1080,48 @@ yes.
    to a temporary folder and is moved into place only once it exists, so a
    converter that fails halfway leaves nothing at the name the reader was
    promised.
-2. *Create `Doc/Archive` and move the originals into it?* On a yes, the folder
-   is created and each original is moved. On a no the originals stay at the top
-   of `Doc`, where they will keep being reported as unreadable.
+2. *Create `Doc/Technical/Archive` and move the originals into it?* On a yes,
+   the folder is created and each original is moved. On a no the originals stay
+   at the top of `Doc`, where they will keep being reported as unreadable.
 
 Nothing is deleted and nothing is overwritten. An original whose name is
 already taken in the archive stays where it is and is reported, because
 deciding which of two copies to keep is a person's job.
 
-**On the folder contract.** `gffs_folder_schema.yaml` names `Doc/Archive` in
-`fixed_folder_names` and leaves it out of `doc_filing_destinations`. It is
-created only on a typed yes, and nothing is ever filed into it. The folder check
-counts its files on a line of its own and does not hold the survey in review for
-it.
+**Where an archive move goes.** An Archive folder sits directly inside the
+folder of the files it holds (the owner, 2026-10-04: "It should be permitted to
+do that for Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It
+should not create the Archive in Data or Doc top folders"). A copy of a document
+filed in `Doc/Technical` or `Doc/Questionnaires` goes to the Archive of that
+folder. Of two unfiled copies, the spare goes to the Archive of the destination
+of the kept copy, or to `Doc/Technical/Archive` when the keep has none. The
+original of a conversion, and a document archived for its year, sit at the top
+of `Doc`, so their folder is not known yet and they go to
+`Doc/Technical/Archive` (the owner chose "Doc/Technical/Archive"). Each archive
+step carries its folder in `archive_folder` in `proposed_actions.json`, and a
+step that names any other folder is refused at act time. No step creates a new
+`Doc/Archive`.
 
-**A lowercase `archive` folder still counts.** A survey archived before the name
-took its capital A holds `Doc/archive`. The pipeline moves files into that
-folder and never makes a second one beside it. The folder check adds one note
-that asks a person to rename it to `Doc/Archive`. The note is not a review
-reason.
+**On the folder contract.** `gffs_folder_schema.yaml` names
+`Doc/Questionnaires/Archive` and `Doc/Technical/Archive` in
+`fixed_folder_names` and leaves them out of `doc_filing_destinations`. They are
+created only on a typed yes, and nothing is ever filed into them. No check reads
+them, and the promotion into `_A_GLD` leaves them behind. The folder check
+counts the files of each archive on a line of its own and does not hold the
+survey in review for it. An old `Doc/Archive` at the top of `Doc` is listed in
+`legacy_archive_folders`: the folder check counts it the same way, and nothing
+moves into or out of it.
+
+**A lowercase `archive` folder still counts.** A survey can hold
+`Doc/Technical/archive`, or an old `Doc/archive` from before the name took its
+capital A. The pipeline moves files into the lowercase folder of a subfolder and
+never makes a second one beside it. The folder check adds one note that asks a
+person to rename the folder. The note is not a review reason.
 
 **All of it is logged**, at the moment it happens rather than at the end of the
 run: the file is already changed on disk by then, and a run that dies before its
 summary must not lose the note about it. The log records the conversion, the
 folder creation and each move. In `doc_log.md` a converted-then-archived file is
-ONE row, `codes.doc -> codes.docx, the original is in Doc/Archive`, because two
+ONE row, `codes.doc -> codes.docx, the original is in Doc/Technical/Archive`,
+because two
 rows for one file read as two files.

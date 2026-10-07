@@ -9,9 +9,17 @@ a lowercase Doc/archive folder. The contracts under test:
     and otherwise gives Doc/Archive.
   * The folder check counts a lowercase folder as the archive. It adds
     one note and never a REVIEW reason.
-  * An archive action on a Doc that holds a lowercase folder moves the
-    file into that folder, and no second folder appears.
-  * A fresh archive action creates Doc/Archive.
+  * An archive action on a Doc/Technical that holds a lowercase folder
+    moves the file into that folder, and no second folder appears.
+  * A fresh archive action creates Doc/Technical/Archive.
+
+CHANGED (2026-10-06, archive rule): the actions used Doc/archive and
+created Doc/Archive. The owner, 2026-10-04: "It should be permitted to do
+that for Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It
+should not create the Archive in Data or Doc top folders", and the owner
+chose "Doc/Technical/Archive" for a document whose folder is not known. The
+action tests run on Doc/Technical/archive and Doc/Technical/Archive. The
+folder check still reads an old Doc/archive, so those tests stay.
 
 Windows NTFS and default macOS APFS ignore case. On such a disk a second
 folder cannot appear at all, so the tests also spy on the move target.
@@ -84,8 +92,8 @@ class ArchiveCase(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
         ui.force_plain()
 
-    def make_archive(self, name: str, files: int = 1) -> Path:
-        folder = self.doc / name
+    def make_archive(self, name: str, files: int = 1, under: str = "") -> Path:
+        folder = (self.doc / under if under else self.doc) / name
         folder.mkdir()
         for i in range(files):
             (folder / f"old_{i}.pdf").write_bytes(b"%PDF-1.4 superseded")
@@ -192,7 +200,8 @@ class TestActionsUseTheExistingLowercaseFolder(ArchiveCase):
     file into it, and no second folder appears."""
 
     def test_execute_plan_moves_into_the_lowercase_folder(self):
-        self.make_archive("archive")
+        # CHANGED (2026-10-06, archive rule): the folder was Doc/archive.
+        self.make_archive("archive", under="Technical")
         (self.doc / "notes.pdf").write_bytes(b"%PDF-1.4 old year")
         step = {"kind": "archive_file", "file": "notes.pdf",
                 "why": "the year does not match", "sentence": "x"}
@@ -207,13 +216,16 @@ class TestActionsUseTheExistingLowercaseFolder(ArchiveCase):
             outcome = doc_check.execute_plan([step], self.doc)
         self.assertEqual([], outcome["failed"])
         self.assertEqual(["notes.pdf"], outcome["archived"])
-        self.assertEqual([self.doc / "archive" / "notes.pdf"], targets)
-        self.assertEqual(["archive"], archive_like(self.doc),
+        technical = self.doc / "Technical"
+        self.assertEqual([technical / "archive" / "notes.pdf"], targets)
+        self.assertEqual(["archive"], archive_like(technical),
                          "a second archive folder appeared")
-        self.assertIn("notes.pdf", os.listdir(self.doc / "archive"))
+        self.assertEqual([], archive_like(self.doc))
+        self.assertIn("notes.pdf", os.listdir(technical / "archive"))
 
     def test_archive_originals_moves_into_the_lowercase_folder(self):
-        self.make_archive("archive")
+        # CHANGED (2026-10-06, archive rule): the folder was Doc/archive.
+        self.make_archive("archive", under="Technical")
         original = self.doc / "codes.doc"
         original.write_bytes(b"\xd0\xcf\x11\xe0 old word file")
         targets: list[str] = []
@@ -229,11 +241,14 @@ class TestActionsUseTheExistingLowercaseFolder(ArchiveCase):
                 self.doc, [original], confirm=lambda _: "yes")
         self.assertEqual(["codes.doc"], result["archived"])
         self.assertFalse(result["created"])
-        self.assertEqual([str(self.doc / "archive" / "codes.doc")], targets)
-        self.assertEqual(["archive"], archive_like(self.doc))
+        technical = self.doc / "Technical"
+        self.assertEqual([str(technical / "archive" / "codes.doc")], targets)
+        self.assertEqual(["archive"], archive_like(technical))
+        self.assertEqual([], archive_like(self.doc))
 
     def test_the_stale_check_looks_in_the_lowercase_folder(self):
-        folder = self.make_archive("archive")
+        # CHANGED (2026-10-06, archive rule): the folder was Doc/archive.
+        folder = self.make_archive("archive", under="Technical")
         (folder / "notes.pdf").write_bytes(b"%PDF-1.4 already moved")
         step = {"kind": "archive_file", "file": "notes.pdf"}
         seen: list[Path] = []
@@ -247,11 +262,15 @@ class TestActionsUseTheExistingLowercaseFolder(ArchiveCase):
         with mock.patch.object(doc_check, "archive_dir", spy):
             why = doc_check.step_stale(step, self.doc)
         self.assertEqual("notes.pdf is already in the archive", why)
-        self.assertEqual([self.doc / "archive"], seen)
+        self.assertEqual([self.doc / "Technical" / "archive"], seen)
 
 
 class TestAFreshArchiveCreatesTheConventionName(ArchiveCase):
-    """(d) With no archive folder, the action creates Doc/Archive."""
+    """(d) With no archive folder, the action creates Doc/Technical/Archive.
+
+    CHANGED (2026-10-06, archive rule): the action created Doc/Archive. The
+    owner, 2026-10-04: "It should not create the Archive in Data or Doc top
+    folders", and the owner chose "Doc/Technical/Archive"."""
 
     def test_execute_plan_creates_archive(self):
         (self.doc / "notes.pdf").write_bytes(b"%PDF-1.4 old year")
@@ -259,8 +278,9 @@ class TestAFreshArchiveCreatesTheConventionName(ArchiveCase):
                 "why": "the year does not match", "sentence": "x"}
         outcome = doc_check.execute_plan([step], self.doc)
         self.assertEqual([], outcome["failed"])
-        self.assertEqual(["Archive"], archive_like(self.doc))
-        self.assertIn("notes.pdf", os.listdir(self.doc / "Archive"))
+        self.assertEqual(["Archive"], archive_like(self.doc / "Technical"))
+        self.assertEqual([], archive_like(self.doc))
+        self.assertIn("notes.pdf", os.listdir(self.doc / "Technical" / "Archive"))
 
     def test_archive_originals_creates_archive(self):
         original = self.doc / "codes.doc"
@@ -270,7 +290,8 @@ class TestAFreshArchiveCreatesTheConventionName(ArchiveCase):
                 self.doc, [original], confirm=lambda _: "yes")
         self.assertTrue(result["created"])
         self.assertEqual(["codes.doc"], result["archived"])
-        self.assertEqual(["Archive"], archive_like(self.doc))
+        self.assertEqual(["Archive"], archive_like(self.doc / "Technical"))
+        self.assertEqual([], archive_like(self.doc))
 
     def test_the_new_folder_gets_no_note(self):
         (self.doc / "notes.pdf").write_bytes(b"%PDF-1.4 old year")

@@ -140,7 +140,7 @@ another file holds the same records.
 That question belongs to readiness. The data check reports a group of possible
 alternate representations, and harmonization-prep does not start until
 readiness is clean. The reviewer keeps one file and moves the others to
-`Data/Archive`. Prep then sees one all-in-one dataset, makes it the master and
+`Data/Stata/Archive`. Prep then sees one all-in-one dataset, makes it the master and
 plans no merge or append. See "Possible alternate representations of one
 dataset" in `Codes/datacheck/README.md`.
 

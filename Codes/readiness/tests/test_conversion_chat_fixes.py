@@ -3,7 +3,15 @@
 C2 and C7: apply_proposed_action says the archive_failed partial outcome.
 C3: convert_document treats a closed stdin as a recorded no.
 C6: the system-prompt sentence names every format the tool converts.
-C10: the original archives into the Doc root's archive, never a nested one.
+C10: the original archives into the Archive of its Doc subfolder.
+CHANGED (2026-10-06, archive rule): C10 said "the original archives into the
+Doc root's archive, never a nested one", and every case used Doc/Archive. The
+owner, 2026-10-04: "It should be permitted to do that for Doc/Technical,
+Doc/Questionnaire, Data/Original, Data/Stata. It should not create the
+Archive in Data or Doc top folders", and the owner chose
+"Doc/Technical/Archive" for an original whose folder is not known. A
+document at the top of Doc archives into Doc/Technical/Archive, and one in
+Doc/Questionnaires or Doc/Technical into the Archive of that folder.
 C11: the archive-name-taken refusal runs before the typed yes and is
 recorded.
 
@@ -77,7 +85,7 @@ class ConversionCase(unittest.TestCase):
                 "n": 1, "kind": "convert", "file": "report.rtf",
                 "target": "report.docx",
                 "sentence": "Convert report.rtf into report.docx. The "
-                            "original moves to Doc/Archive."}]}))
+                            "original moves to Doc/Technical/Archive."}]}))
 
     def entries(self):
         path = self.meta / "doc_log.jsonl"
@@ -93,14 +101,18 @@ class TestApplyActionSaysThePartialOutcome(ConversionCase):
     reports this partial outcome; the chat must not hide it."""
 
     def test_the_done_line_says_the_archive_failure(self) -> None:
+        # CHANGED (2026-10-06, archive rule): the archive was Doc/Archive.
+        # The owner chose "Doc/Technical/Archive" for an original whose
+        # folder is not known. A plan step without "archive_folder" (written
+        # before the change) goes there too.
         self.write_convert_plan()
-        archive = self.doc / "Archive"
-        archive.mkdir()
+        archive = self.doc / "Technical" / "Archive"
+        archive.mkdir(parents=True)
         (archive / "report.rtf").write_text("an older one")
         with stubbed_converter():
             out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
         self.assertIn("done: report.rtf", out)
-        self.assertIn("could not move to Doc/Archive", out)
+        self.assertIn("could not move to Doc/Technical/Archive", out)
         self.assertIn("already exists", out)
         self.assertTrue((self.doc / "report.docx").is_file(),
                         "the conversion itself landed")
@@ -117,13 +129,21 @@ class TestApplyActionSaysThePartialOutcome(ConversionCase):
         self.assertIn("done: report.rtf", out)
         self.assertIn("Run doc-check again", out)
         self.assertNotIn("could not move", out)
-        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
+        # CHANGED (2026-10-06, archive rule): the original went to
+        # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.rtf").is_file())
+        self.assertFalse((self.doc / "Archive").exists())
         self.assertTrue((self.doc / "report.docx").is_file())
 
     def test_convert_document_says_its_own_archive_failure(self) -> None:
         """The direct verb also says the partial outcome. A plain file
-        named Archive makes the mkdir fail after the conversion."""
-        (self.doc / "Archive").write_text("a file, not a folder")
+        named Archive makes the mkdir fail after the conversion.
+
+        CHANGED (2026-10-06, archive rule): the plain file was Doc/Archive.
+        The owner chose "Doc/Technical/Archive", so the file sits there."""
+        (self.doc / "Technical").mkdir()
+        (self.doc / "Technical" / "Archive").write_text("a file, not a folder")
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf",
                                               confirm=lambda _: "yes")
@@ -160,7 +180,10 @@ class TestAClosedStdinIsARecordedNo(ConversionCase):
                                               confirm=lambda _: "yes")
         self.assertIn("converted", out)
         self.assertTrue((self.doc / "report.docx").is_file())
-        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
+        # CHANGED (2026-10-06, archive rule): the original went to
+        # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.rtf").is_file())
 
 
 class TestThePromptSentenceNamesEveryFormat(unittest.TestCase):
@@ -181,56 +204,86 @@ class TestThePromptSentenceNamesEveryFormat(unittest.TestCase):
     def test_the_addendum_still_promises_the_archive_move(self) -> None:
         """The other direction: the wider sentence drops nothing."""
         self.assertIn("convert_document", rc.SURVEY_ADDENDUM)
-        self.assertIn("original into Doc/Archive", rc.SURVEY_ADDENDUM)
+        # CHANGED (2026-10-06, archive rule): the words were "original into
+        # Doc/Archive". The owner, 2026-10-04: "It should not create the
+        # Archive in Data or Doc top folders".
+        text = " ".join(rc.SURVEY_ADDENDUM.split())
+        self.assertIn("original into the Archive of its Doc subfolder: "
+                      "Doc/Technical/Archive or Doc/Questionnaires/Archive, "
+                      "and Doc/Technical/Archive for a document at the top of "
+                      "Doc.", text)
+        self.assertNotIn("original into Doc/Archive", text)
 
 
-class TestTheArchiveIsTheDocRootsArchive(ConversionCase):
-    """C10: the original always archives into the Doc root's archive.
-    A nested archive inside Questionnaires or Technical is off-contract
-    and the promotion holds it forever."""
+class TestTheArchiveIsTheSubfoldersArchive(ConversionCase):
+    """C10: the original archives into the Archive of its Doc subfolder.
+
+    CHANGED (2026-10-06, archive rule): this class was
+    TestTheArchiveIsTheDocRootsArchive. It said "A nested archive inside
+    Questionnaires or Technical is off-contract and the promotion holds it
+    forever", and every original went to Doc/Archive. The owner,
+    2026-10-04: "It should be permitted to do that for Doc/Technical,
+    Doc/Questionnaire, Data/Original, Data/Stata. It should not create the
+    Archive in Data or Doc top folders". The promotion leaves these
+    archives behind now. A document at the top of Doc goes to
+    Doc/Technical/Archive (the owner chose "Doc/Technical/Archive").
+    """
 
     def convert_inside(self, folder: str) -> str:
         nested = self.doc / folder
-        nested.mkdir()
+        nested.mkdir(exist_ok=True)
         source = nested / "q.rtf"
         source.write_text(r"{\rtf1\ansi A nested document.}")
         with stubbed_converter():
             return self.tools.convert_document(f"Doc/{folder}/q.rtf",
                                                confirm=lambda _: "yes")
 
-    def test_a_questionnaires_source_archives_at_the_doc_root(self) -> None:
+    def test_a_questionnaires_source_archives_in_its_folder(self) -> None:
         out = self.convert_inside("Questionnaires")
-        self.assertIn("Doc/Archive/q.rtf", out)
-        self.assertTrue((self.doc / "Archive" / "q.rtf").is_file())
-        self.assertFalse((self.doc / "Questionnaires" / "Archive").exists(),
-                         "a nested archive must never be created")
+        self.assertIn("Doc/Questionnaires/Archive/q.rtf", out)
+        self.assertTrue((self.doc / "Questionnaires" / "Archive"
+                         / "q.rtf").is_file())
+        self.assertFalse((self.doc / "Archive").exists(),
+                         "a new Doc/Archive must never be created")
         self.assertTrue((self.doc / "Questionnaires" / "q.docx").is_file(),
                         "the readable copy stays beside the source")
 
-    def test_a_technical_source_archives_at_the_doc_root(self) -> None:
+    def test_a_technical_source_archives_in_its_folder(self) -> None:
         out = self.convert_inside("Technical")
-        self.assertIn("Doc/Archive/q.rtf", out)
-        self.assertTrue((self.doc / "Archive" / "q.rtf").is_file())
-        self.assertFalse((self.doc / "Technical" / "Archive").exists())
+        self.assertIn("Doc/Technical/Archive/q.rtf", out)
+        self.assertTrue((self.doc / "Technical" / "Archive" / "q.rtf").is_file())
+        self.assertFalse((self.doc / "Archive").exists())
 
-    def test_a_top_of_doc_source_archives_as_before(self) -> None:
-        """The other direction: the walk changes nothing at the top."""
+    def test_a_top_of_doc_source_archives_in_technical(self) -> None:
+        """The folder of a document at the top of Doc is not known."""
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf",
                                               confirm=lambda _: "yes")
-        self.assertIn("Doc/Archive/report.rtf", out)
-        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
+        self.assertIn("Doc/Technical/Archive/report.rtf", out)
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.rtf").is_file())
+        self.assertFalse((self.doc / "Archive").exists())
 
-    def test_a_nested_source_hits_the_doc_root_collision(self) -> None:
-        """The name check runs against the Doc root's archive too."""
-        archive = self.doc / "Archive"
-        archive.mkdir()
+    def test_a_nested_source_hits_its_own_archive_collision(self) -> None:
+        """The name check runs against the subfolder's archive. An old
+        Doc/Archive with the same name does not block, and it does not
+        change."""
+        archive = self.doc / "Questionnaires" / "Archive"
+        archive.mkdir(parents=True)
         (archive / "q.rtf").write_text("an older one")
         out = self.convert_inside("Questionnaires")
         self.assertIn("refusing", out)
         self.assertIn("already exists", out)
         self.assertTrue((self.doc / "Questionnaires" / "q.rtf").is_file())
-        self.assertFalse((self.doc / "Questionnaires" / "Archive").exists())
+        self.assertEqual("an older one", (archive / "q.rtf").read_text())
+        old = self.doc / "Archive"
+        old.mkdir()
+        (old / "q.rtf").write_text("in the old archive")
+        (archive / "q.rtf").unlink()
+        out = self.convert_inside("Questionnaires")
+        self.assertIn("converted", out)
+        self.assertTrue((archive / "q.rtf").is_file())
+        self.assertEqual("in the old archive", (old / "q.rtf").read_text())
 
 
 class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
@@ -240,8 +293,10 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
 
     def setUp(self) -> None:
         super().setUp()
-        archive = self.doc / "Archive"
-        archive.mkdir()
+        # CHANGED (2026-10-06, archive rule): the taken name was in
+        # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        archive = self.doc / "Technical" / "Archive"
+        archive.mkdir(parents=True)
         (archive / "report.rtf").write_text("an older one")
 
     def test_the_refusal_spends_no_yes(self) -> None:
@@ -273,7 +328,7 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
     def test_a_free_name_still_asks_and_converts(self) -> None:
         """The other direction: the moved check refuses only the
         collision, never a clean conversion."""
-        (self.doc / "Archive" / "report.rtf").unlink()
+        (self.doc / "Technical" / "Archive" / "report.rtf").unlink()
         asked = []
 
         def yes(prompt: str) -> str:
@@ -284,7 +339,8 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
             out = self.tools.convert_document("Doc/report.rtf", confirm=yes)
         self.assertIn("converted", out)
         self.assertEqual(1, len(asked))
-        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.rtf").is_file())
 
 
 if __name__ == "__main__":

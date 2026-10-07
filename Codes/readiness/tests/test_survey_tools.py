@@ -1497,7 +1497,13 @@ class TestConvertDocument(unittest.TestCase):
         self.assertIn("converted", out)
         self.assertTrue((self.doc / "report.docx").is_file())
         self.assertFalse(self.source.exists(), "the original stayed in Doc")
-        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
+        # CHANGED (2026-10-06, archive rule): the original went to
+        # Doc/Archive. The owner, 2026-10-04: "It should not create the
+        # Archive in Data or Doc top folders", and the owner chose
+        # "Doc/Technical/Archive" for an original whose folder is not known.
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "report.rtf").is_file())
+        self.assertFalse((self.doc / "Archive").exists())
 
     def test_both_changes_are_recorded(self) -> None:
         if not self.converter_present():
@@ -1510,8 +1516,10 @@ class TestConvertDocument(unittest.TestCase):
 
     def test_it_refuses_when_the_archive_name_is_taken(self) -> None:
         """Deciding which of two copies to keep is a person's job."""
-        archive = self.doc / "Archive"
-        archive.mkdir()
+        # CHANGED (2026-10-06, archive rule): the taken name was in
+        # Doc/Archive. The owner chose "Doc/Technical/Archive".
+        archive = self.doc / "Technical" / "Archive"
+        archive.mkdir(parents=True)
         (archive / "report.rtf").write_text("an older one")
         out = self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
         self.assertIn("already exists", out)
@@ -1544,8 +1552,18 @@ class TestTheFolderListMatchesTheContract(unittest.TestCase):
 
     def test_the_archive_folder_is_in_the_contract(self) -> None:
         """It started as a deviation. It is part of the standard now, and
-        the schema is where that is recorded."""
-        self.assertIn("Doc/Archive", self.schema()["fixed_folder_names"])
+        the schema is where that is recorded.
+
+        CHANGED (2026-10-06, archive rule): the folder was Doc/Archive. The
+        owner, 2026-10-04: "It should be permitted to do that for
+        Doc/Technical, Doc/Questionnaire, Data/Original, Data/Stata. It
+        should not create the Archive in Data or Doc top folders". The four
+        archives are fixed names, and Doc/Archive is a legacy folder."""
+        for name in ("Doc/Technical/Archive", "Doc/Questionnaires/Archive",
+                     "Data/Original/Archive", "Data/Stata/Archive"):
+            self.assertIn(name, self.schema()["fixed_folder_names"])
+        self.assertNotIn("Doc/Archive", self.schema()["fixed_folder_names"])
+        self.assertIn("Doc/Archive", self.schema()["legacy_archive_folders"])
 
     def test_the_archive_is_not_a_filing_destination(self) -> None:
         """The rule that keeps it from becoming a third home for
@@ -1557,8 +1575,15 @@ class TestTheFolderListMatchesTheContract(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "docreview"))
         import doc_check  # noqa: PLC0415
 
+        # CHANGED (2026-10-06, archive rule): the name was
+        # Doc/<ARCHIVE_DIRNAME>. The owner, 2026-10-04: "It should not
+        # create the Archive in Data or Doc top folders". The document
+        # archives of the doc check are fixed names.
+        for home in doc_check.ARCHIVE_HOMES:
+            self.assertIn(doc_check.archive_shown(home),
+                          self.schema()["fixed_folder_names"])
         self.assertIn(f"Doc/{doc_check.ARCHIVE_DIRNAME}",
-                      self.schema()["fixed_folder_names"])
+                      self.schema()["legacy_archive_folders"])
 
 
 class TestDependencyPreflight(unittest.TestCase):

@@ -199,7 +199,7 @@ files of `Data/Stata`. The row and column counts in the file header shortlist
 the pairs. Then the normalized names of the two headers must correspond. Only a
 pair that passes both is profiled and compared, and a profile in the cache is
 not built again. Connected pairs form one group. A pair of identical bytes
-stays a duplicate finding and is not also a group. Files in `Data/Archive` and
+stays a duplicate finding and is not also a group. Files in an archive and
 in any subfolder are not read.
 
 **Why the conversion is held and not skipped.** A skip says that the source is
@@ -208,8 +208,8 @@ support. A conversion writes one more copy of the same records. A hold converts
 nothing, claims nothing and asks a person.
 
 **How a reviewer resolves a group.** Choose the authoritative current dataset.
-Move the alternate or superseded representations to `Data/Archive`, then rerun
-harmonization-readiness. A raw source in `Data/Original` that the kept `.dta`
+Move the alternate or superseded representations to `Data/Stata/Archive`, then
+rerun harmonization-readiness. A raw source in `Data/Original` that the kept `.dta`
 represents is an alternate too. Move it as well, or its conversion stays held.
 No tool chooses, moves, renames or deletes a file. There is no waiver and no
 exclusion list, because the files that stay active are the decision.
@@ -291,20 +291,26 @@ the table is drawn with rich and coloured. When the output is captured, or
 
 The report also says what it did not read. Each subfolder of `Data/Original`
 or `Data/Stata` gets a "Not looked in" line with its file count. The data
-archives are `Data/Archive`, `Data/Original/Archive` and `Data/Stata/Archive`,
-each directly inside its folder, with Archive in any capitals. The owner added
-the last two on 2026-10-02: "In creating an archive, it should be possible to
-create for Data/Original/Archive and Data/Stata/Archive". An archive directly
+archives are `Data/Original/Archive` and `Data/Stata/Archive`, each directly
+inside its folder, with Archive in any capitals (the owner, 2026-10-04: "It
+should be permitted to do that for Doc/Technical, Doc/Questionnaire,
+Data/Original, Data/Stata. It should not create the Archive in Data or Doc top
+folders"). An old `Data/Archive` that a survey already has stays an archive:
+the check counts it and never reads it, but no tool creates a new one. An
+archive directly
 inside `Data/Original` or `Data/Stata` is not a skipped folder and gets no
 "Not looked in" line. A folder named archive deeper down, such as
 `Data/Stata/2022/archive`, is a misplaced archive. The skipped folder that
 holds it names it on its line, for example "It holds the archive folder
-2022/archive. An archive folder belongs directly in Data, Data/Original or
-Data/Stata. Move the files of that folder to Data/Archive." `data_check.json` lists such folders
+2022/archive. An Archive folder sits directly inside the folder of the files
+it holds: Data/Original/Archive or Data/Stata/Archive. Move the files of that
+folder to Data/Stata/Archive." The instruction names the Archive of the folder
+that holds the skipped folder. `data_check.json` lists such folders
 under `archives_inside` in the entry of the skipped folder. The key is absent
 when there is none. When a row carries one of these instructions, the table
 introduction in `data_check.md` adds "Move the files of a folder named archive
-to Data/Archive instead." A subfolder with no folder named archive in it, such
+to Data/Original/Archive or Data/Stata/Archive instead, whichever folder holds
+it." A subfolder with no folder named archive in it, such
 as `Archive_2022`, keeps the plain line. The chat refuses to put a file or a
 folder into a misplaced archive with `rename_file`, `move_file`,
 `create_folder`, `convert_document`, `split_pdf`, `merge_pdfs`, or
@@ -318,8 +324,8 @@ When the master folder has an archive, one line per archive gives its file
 count and says that the check does not read those files, for example
 "Data/Stata/Archive holds 5 archived file(s). This check does not read them."
 A folder spelled with other capitals gets a rename note on the same line.
-`data_check.json` records `Data/Archive` under `archived_data`, or null when it
-is absent, and `Data/Original/Archive` and `Data/Stata/Archive` under
+`data_check.json` records an old `Data/Archive` under `archived_data`, or null
+when it is absent, and `Data/Original/Archive` and `Data/Stata/Archive` under
 `folder_archives`, a list that is empty when there is none. None of these
 lines changes the status or the counts.
 

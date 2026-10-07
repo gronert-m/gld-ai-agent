@@ -17,6 +17,58 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-06: an archive folder sits inside the folder of the files it holds (hash: pending)
+
+What changed: the tools put an **archive folder** directly inside the
+folder of the files it holds. The four archives are
+`Data/Original/Archive`, `Data/Stata/Archive`, `Doc/Technical/Archive` and
+`Doc/Questionnaires/Archive`, with Archive in any capitals.
+- No tool creates a new `Data/Archive` or `Doc/Archive`. `create_folder`
+  makes the four archives and refuses a new top archive with a sentence
+  that names the four places. A file verb that would need a new top archive
+  is refused the same way, with no question and no change.
+- A survey that already has a `Data/Archive` or a `Doc/Archive` keeps it.
+  It is now a **legacy archive folder**: the checks still skip it and count
+  its files, and nothing moves out of it.
+- The doc check archives a copy of a document filed in `Doc/Technical`
+  into `Doc/Technical/Archive`, and a copy of one filed in
+  `Doc/Questionnaires` into `Doc/Questionnaires/Archive`. Of two unfiled
+  copies, the spare goes to the Archive of the destination of the kept
+  copy. The original of a conversion at the top of `Doc` goes to
+  `Doc/Technical/Archive`, because its folder is not known yet. Each
+  archive step names its folder in `proposed_actions.json`
+  (`archive_folder`), and a step that names any other folder is refused.
+- `convert_document` in the chat keeps the original in the Archive of its
+  Doc subfolder, and refuses a file directly in `Data`.
+- The folder check counts each Doc archive on a line of its own. The
+  promotion into `_A_GLD` leaves the archives of the two Doc subfolders
+  behind and no longer reports them as held.
+- The label steps, the intake sweep and the questionnaire list never read
+  a file in the two new Doc archives, as for the data archives.
+- The advice of the readiness rule, the data check and the chat names the
+  Archive of the file's own folder in place of `Data/Archive`. The GFFS
+  contract (`gffs_folder_schema.yaml` and the convention document) names
+  the four archives and lists the two old ones under
+  `legacy_archive_folders`.
+
+Why: the owner, 2026-10-04: "i saw in the doc check that a file in
+Doc/Technical has a duplicate, but it proposed creating an archive in
+Data/Archive rather tahn Doc/Technical/Archive... that should be allowed.
+It said it cannot create an archive in Doc/Technical. It should be
+permitted to do that for Doc/Technical, Doc/Questionnaire, Data/Original,
+Data/Stata. It should not create the Archive in Data or Doc top folders".
+For the originals of converted documents the owner chose
+"Doc/Technical/Archive". 2026-10-06: "And also the archive rule for
+readiness, lets do that".
+
+What you will see: the doc-check plan says "moves to
+Doc/Technical/Archive" or "moves to Doc/Questionnaires/Archive", never
+"moves to Doc/Archive". The chat refuses "create Data/Archive" and names
+the four places. An old `Data/Archive` or `Doc/Archive` still shows its
+file count, and its files stay where they are.
+
+---
+
 ## 2026-10-07: the find prompt says that code sets minlaborage from the data (hash: pending)
 
 What changed: the LS passage of the find prompt (`section-find.md`) said

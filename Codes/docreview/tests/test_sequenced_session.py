@@ -260,8 +260,14 @@ class TestTheFullLadder(SessionCase):
         self.assertEqual("done", gate[0].get("outcome", "done"))
 
         # The disk: converted, archived, waived, filed.
-        self.assertTrue((doc / "Archive" / SRC).is_file())
-        self.assertTrue((doc / "Archive" / AR).is_file())
+        # CHANGED (2026-10-06, archive rule): both went to Doc/Archive. The
+        # owner, 2026-10-04: "It should not create the Archive in Data or Doc
+        # top folders". The converted SRC sat at the top of Doc, so it goes
+        # to Doc/Technical/Archive (the owner chose "Doc/Technical/Archive").
+        # The AR copy goes to the Archive of its filed copy, Doc/Technical.
+        self.assertTrue((doc / "Technical" / "Archive" / SRC).is_file())
+        self.assertTrue((doc / "Technical" / "Archive" / AR).is_file())
+        self.assertFalse((doc / "Archive").exists())
         self.assertTrue((doc / "Questionnaires" / Q_FILED).is_file())
         self.assertTrue((doc / "Questionnaires" / NOTES_FILED).is_file())
         # The waiver record: read raw, because load_waivers only lists
@@ -332,6 +338,10 @@ class TestTheLadderOfNoes(SessionCase):
         self.assertTrue((doc / SRC).is_file())
         self.assertTrue((doc / AR).is_file())
         self.assertFalse((doc / "Archive").exists())
+        # CHANGED (2026-10-06, archive rule): added, because the archive of
+        # these moves is Doc/Technical/Archive now. The owner, 2026-10-04:
+        # "It should be permitted to do that for Doc/Technical".
+        self.assertFalse((doc / "Technical" / "Archive").exists())
         self.assertEqual([], bundle["filing"].records)
 
         declines = [e for e in self.log_entries()
