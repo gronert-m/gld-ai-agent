@@ -17,6 +17,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a folder of many surveys never guesses the survey (hash: pending)
+
+What changed: the chat finds the surveys of its root folder by the **GLD
+layout**, `<country>/<survey>/<master>`. A chat rooted at a **folder of
+many surveys** never guesses the survey.
+- `create_folder` with a path that names no survey, such as
+  `Doc/Technical/Archive`, answers with a **question back**: "which
+  survey?", with the list of surveys. Nothing changes. The chat asks the
+  person and calls `create_folder` again with the new `surveys` value:
+  `all`, or the names the person gave (a survey folder, a master folder, a
+  country folder or a country code). The folder is made inside the master
+  folder of each named survey, behind one typed yes, and the answer has one
+  line for each survey. "All surveys" leaves out an old copy kept below a
+  folder named Archive.
+- In a chat rooted at a survey folder, `Doc/Technical/Archive` goes into
+  the master folder. Before, it was made at the top of the survey folder,
+  outside the master.
+- An archive move, a conversion and the output folder of
+  `convert_nesstar_to_dta` are judged inside the survey that holds the
+  place, as in a chat rooted at that survey folder. Every refusal of the
+  old reading stays.
+- A place in no survey of the layout never gets a new archive folder. An
+  example is a master kept below `Work/data/original/archive` or
+  `Data/Archive` of the folder of many surveys. The tool answers "which
+  survey?" and changes nothing. A move into a folder that exists there
+  still works.
+
+Why: the owner, 2026-10-07: "If many surveys then we need to specify
+where... bec it just needs to know the folder structure... if i say add
+doc/technical/arhicve in all surveys then it should know that. If not all
+surbeys, it should ask back, what country do you want me to add it". The
+check of round 7 found that a chat rooted at a folder of many surveys made
+a new `Data/Archive` in a master kept deep below that folder.
+
+What you will see: in a folder of many surveys, "add Doc/Technical/Archive"
+gives a question about the survey or the country. "Add it in all surveys"
+makes it in the master folder of every survey and lists each one.
+
+---
+
 ## 2026-10-07: a name clash in an archive gets a number (hash: pending)
 
 What changed: a file that moves into an archive folder that already holds a

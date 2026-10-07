@@ -10,6 +10,33 @@ to the smallest. Every tool and every entry in
 year. Example: `THA_2003_LFS-Q1`. It contains data files, document
 files, and program files.
 
+**Folder of many surveys.** A chat root that is not a master or
+harmonized folder, not a folder inside one, and holds no master or
+harmonized folder directly. Examples are a country folder and a folder of
+countries. The tools find its surveys by the **GLD layout**:
+`<country>/<survey>/<master>`, at most three levels below the root, as the
+survey board finds them. A **survey folder** is a folder that holds a
+master folder (a name that ends in `_M`) or a harmonized folder (a name
+that ends in `_A_GLD`). A chat rooted at a folder of many surveys never
+guesses the survey (the owner, 2026-10-07: "If many surveys then we need to
+specify where... If not all surbeys, it should ask back, what country do
+you want me to add it").
+- `create_folder` with a path that names no survey, such as
+  `Doc/Technical/Archive`, answers with a **question back**: "which
+  survey?", with the list of surveys. Nothing changes. The person then
+  names the survey, the master folder, the country folder or the country
+  code, or says "all surveys". The folder is made inside the master folder
+  of each named survey, behind one typed yes, and the answer has one line
+  for each. "All surveys" leaves out an old copy kept below a folder named
+  Archive.
+- An archive move or a conversion is judged inside the survey that holds
+  the place, as in a chat rooted at that survey folder. A place in no
+  survey of the layout never gets a new archive folder: the tool answers
+  with the question back.
+
+In a chat rooted at a survey folder, the survey is known, so
+`create_folder` puts `Doc/Technical/Archive` into its master folder.
+
 **Folder alias.** A shorter name for the same folder. On Windows, prep
 temporarily assigns an unused drive letter, such as `X:`, to its prep
 folder, so Python can reach deeply nested reports while the run lasts.

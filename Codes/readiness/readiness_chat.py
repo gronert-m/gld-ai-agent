@@ -319,7 +319,12 @@ note when a decision, a file or a step is worth keeping for the next
 person. Write notes about decisions, files and steps, never values from
 the data. write_readme never writes the provenance ReadMe.
 create_folder makes a missing GLD
-folder; convert_document turns a .doc, .rtf or .odt into .docx, a
+folder. In a chat rooted at a folder of many surveys, never guess the
+survey: when create_folder or another file tool answers "which survey?",
+ask the person which survey or country, or whether they mean all surveys,
+and call create_folder again with surveys. A name already taken in an
+archive folder gets a number: oldcopy.pdf moves as oldcopy1.pdf.
+convert_document turns a .doc, .rtf or .odt into .docx, a
 corrupted .xls into .xlsx, and a .ppt into a PDF, and moves the
 original into the Archive of its Doc subfolder: Doc/Technical/Archive or
 Doc/Questionnaires/Archive, and Doc/Technical/Archive for a document at the
@@ -1200,7 +1205,9 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 if name == "convert_document":
                     return survey.convert_document(str(args.get("path", "")))
                 if name == "create_folder":
-                    return survey.create_folder(str(args.get("path", "")))
+                    return survey.create_folder(
+                        str(args.get("path", "")),
+                        surveys=str(args.get("surveys") or ""))
                 if name == "move_file":
                     return survey.move_file(
                         str(args.get("path", "")), str(args.get("destination", ""))

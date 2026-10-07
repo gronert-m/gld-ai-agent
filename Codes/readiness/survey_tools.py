@@ -929,6 +929,102 @@ def _archive_scan_start(root: Path, folder: Path) -> Path | None:
     return outer
 
 
+# The names of the folders inside a master or harmonized folder, compared in
+# any capitals. A chat rooted at a folder with one of these names is rooted
+# inside a survey.
+_INSIDE_SURVEY_NAMES = frozenset({
+    "data", "doc", "programs", "work", "original", "stata", "harmonized",
+    "additional data", "questionnaires", "technical", "archive"})
+# How deep below a folder of many surveys the survey folders can sit. The
+# GLD layout is <root>/<country>/<survey>, and the survey board looks one
+# level deeper (survey_board.MAX_DEPTH). The two use the same depth.
+_LAYOUT_DEPTH = 3
+
+
+def _child_folders(folder: Path) -> list[Path]:
+    """The folders directly inside ``folder``, sorted, without dot folders."""
+    try:
+        return sorted(child for child in Path(folder).iterdir()
+                      if child.is_dir() and not child.name.startswith("."))
+    except OSError:
+        return []
+
+
+def _survey_folders_in(folder: Path) -> list[Path]:
+    """The master and harmonized folders directly inside ``folder``."""
+    return [child for child in _child_folders(folder)
+            if _names_survey_folder(child.name)]
+
+
+def _root_kind(root: Path) -> str:
+    """What the chat root is, by the GLD layout.
+
+    "inside": the root is a master or harmonized folder, or a folder inside
+    one, by its name (_names_survey_folder, _INSIDE_SURVEY_NAMES).
+    "survey": the root holds a master or harmonized folder, so it is the
+    folder of one survey. "many": any other folder, a folder of many
+    surveys (or of none). Only the names decide, as the data check takes a
+    master folder by the end of its name. Added 2026-10-07 (archive rule).
+    """
+    name = Path(root).name
+    if _names_survey_folder(name) or name.casefold() in _INSIDE_SURVEY_NAMES:
+        return "inside"
+    if _survey_folders_in(root):
+        return "survey"
+    return "many"
+
+
+def _layout_surveys(root: Path, depth: int = _LAYOUT_DEPTH) -> list[Path]:
+    """The survey folders that a folder of many surveys holds.
+
+    A survey folder is a folder that holds a master or harmonized folder
+    (_survey_folders_in). The walk reads ``depth`` levels below ``root`` and
+    does not enter a survey folder. A survey deeper down, such as a copy of
+    a master kept below Work/data/original/archive, is not a survey of this
+    folder by the GLD layout, so no tool guesses its archives. The owner,
+    2026-10-07: "If many surveys then we need to specify where... bec it
+    just needs to know the folder structure". Added 2026-10-07 (archive
+    rule).
+    """
+    found: list[Path] = []
+    for child in _child_folders(root):
+        if _survey_folders_in(child):
+            found.append(child)
+        elif depth > 1:
+            found.extend(_layout_surveys(child, depth - 1))
+    return found
+
+
+def _new_archive_on_path(root: Path, folder: Path) -> Path | None:
+    """The first folder named archive, in any capitals, that does not exist
+    yet on the path from ``root`` to ``folder``, ``folder`` included. None
+    means a place there makes no new archive folder. Added 2026-10-07
+    (archive rule)."""
+    current = Path(root)
+    for part in Path(folder).relative_to(root).parts:
+        current = current / part
+        if part.casefold() == "archive" and not current.is_dir():
+            return current
+    return None
+
+
+# The folders create_folder makes, relative to a master or harmonized
+# folder: the GFFS folders and the four archives.
+_CREATABLE_FOLDERS = GFFS_FOLDERS + tuple(name for name in ARCHIVE_FOLDERS
+                                          if name not in GFFS_FOLDERS)
+
+
+def _creatable_name(inner: str) -> str | None:
+    """The spelling in _CREATABLE_FOLDERS or TOP_ARCHIVE_FOLDERS of
+    ``inner``, compared in any capitals, or None. A person writes
+    doc/technical/archive, and the folder is Doc/Technical/Archive. A top
+    archive is named here so that _plan_folder can refuse a new one with
+    ARCHIVE_RULE, or name an old one that exists."""
+    wanted = inner.strip("/").casefold()
+    return next((name for name in _CREATABLE_FOLDERS + TOP_ARCHIVE_FOLDERS
+                 if name.casefold() == wanted), None)
+
+
 def _is_survey_top(root: Path, folder: Path) -> bool:
     """True when ``folder`` is a top folder of a survey, such as its Doc.
 
@@ -2179,10 +2275,55 @@ class SurveyTools:
         or Doc top folders". That refusal names the four places.
         ``creates`` is True when ``folder`` is the folder to create, so the
         refusal says that the folder itself is the new archive.
+
+        CHANGED (2026-10-07, archive rule): in a chat rooted at a folder of
+        many surveys (_root_kind), the place was judged from the chat root,
+        and the names in the path decided where the survey starts. A master
+        kept deep below such a folder, such as
+        many/Work/data/original/archive/<survey>/<master>, then got a new
+        Data/Archive. Now the code finds the surveys by the GLD layout
+        (_layout_surveys). The read from the chat root stays, so each of
+        its refusals stays. A place inside a survey of the layout is read
+        again from that survey folder, as in a chat rooted there. A place in
+        no survey of the layout that would make a new folder named archive
+        gets a question back (which survey), and nothing changes. The
+        owner, 2026-10-07: "If many surveys then we need to specify
+        where... If not all surbeys, it should ask back".
         """
-        found = _find_misplaced_archive(self.root, folder)
+        refusal = self._archive_refusal_at(self.root, subject, folder,
+                                           advice, creates)
+        if refusal or _root_kind(self.root) != "many":
+            return refusal
+        layout = _layout_surveys(self.root)
+        survey = next((survey for survey in layout
+                       if Path(folder) == survey
+                       or survey in Path(folder).parents), None)
+        if survey is not None:
+            return self._archive_refusal_at(survey, subject, folder, advice,
+                                            creates)
+        new = _new_archive_on_path(self.root, Path(folder))
+        if new is None:
+            return None
+        where = new.relative_to(self.root).as_posix()
+        said = (f"{subject} is a new archive folder"
+                if creates and Path(folder) == new
+                else f"{subject} would land in the new folder {where}")
+        shown = "".join(ch for ch in said if ch.isprintable())
+        return (f"which survey? {shown[:1].upper()}{shown[1:]}, and that "
+                "place is in no survey of this folder by the GLD layout. "
+                "The tool does not guess where an archive belongs. "
+                f"{self._survey_list(layout)} Name the survey or the "
+                "country, or open the chat at the survey folder. Nothing "
+                "changed.")
+
+    def _archive_refusal_at(self, root: Path, subject: str, folder: Path,
+                            advice: str = "",
+                            creates: bool = False) -> str | None:
+        """The refusal of _archive_refusal, with the place read from
+        ``root``. Paths in the answer are relative to the chat root."""
+        found = _find_misplaced_archive(root, folder)
         if found is None:
-            new_top = _find_new_top_archive(self.root, folder)
+            new_top = _find_new_top_archive(root, folder)
             if new_top is None:
                 return None
             where = new_top.relative_to(self.root).as_posix()
@@ -2998,7 +3139,7 @@ class SurveyTools:
                 f"to {shown_archive}/{archived.name}. "
                 f"Both recorded in {CHANGES_FILENAME}.")
 
-    def create_folder(self, path: str, confirm=input) -> str:
+    def create_folder(self, path: str, confirm=input, surveys: str = "") -> str:
         """Create one GLD folder inside the survey, after a typed yes.
 
         Only the folders the GFFS contract names, and only inside the
@@ -3024,98 +3165,32 @@ class SurveyTools:
         A path that puts a master or harmonized folder inside a Data or Doc
         folder is refused too, because the contract check reads only the
         part after that name.
+
+        CHANGED (2026-10-07, archive rule): in a chat rooted at a survey
+        folder or at a folder of many surveys, a path that names no master
+        or harmonized folder, such as Doc/Technical/Archive, made that
+        folder at the top of the root, outside every survey. Now the tool
+        finds the master folders by the GLD layout (_folders_by_layout). A
+        survey folder has one survey, so the folder goes into its master
+        folder. A folder of many surveys never guesses: with no ``surveys``,
+        the answer is a question back (which survey or country), and nothing
+        changes. ``surveys`` is "all" for every survey of the folder, or the
+        names the person gave: a survey folder, a master folder, a country
+        folder or a country code, separated by commas. The owner,
+        2026-10-07: "if i say add doc/technical/arhicve in all surveys then
+        it should know that. If not all surbeys, it should ask back, what
+        country do you want me to add it".
         """
         target = self._inside(path)
-        rel = target.relative_to(self.root)
-        # Data/Stata/2022/Archive is not a contract folder, and the check
-        # below refuses it too. This refusal comes first because it says
-        # where the archive belongs. It also stops a contract path nested
-        # below a misplaced archive, such as
-        # Data/Stata/2022/archive/<master>/Data/Archive, whose parents the
-        # mkdir would make.
-        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target,
-                                        creates=True)
-        if refusal:
-            return refusal
-        # What the contract names is the path UNDER the master or harmonized
-        # folder. The root may be either the container that holds them or one
-        # of them, so the folder is found by its name rather than by counting
-        # path components.
-        parts = rel.parts
-        cut = 0
-        for i, part in enumerate(parts):
-            if _MASTER_OR_HARMONIZED.fullmatch(part):
-                cut = i + 1
-                break
-        else:
-            # CHANGED (2026-10-06, archive rule, check round 3): a master
-            # folder with another name, such as GEO_2024_LFS_M, gave no cut,
-            # so the four archives were refused in it. The real folders
-            # decide then: the contract path starts at the first folder
-            # named Data, Doc, Programs or Work, the place _is_survey_top
-            # takes as a top folder.
-            for i, part in enumerate(parts):
-                if part.casefold() in _NOT_SURVEY_TOP_HOLDERS:
-                    cut = i
-                    break
-        # A master or harmonized name below a Data or Doc folder is a copy
-        # nested inside a survey folder, such as Data/Stata/<master>/Doc in
-        # a chat rooted at the master folder. The contract check below reads
-        # only the path after that name, so it would allow the copy.
-        nested_in = [part for part in parts[:max(cut - 1, 0)]
-                     if part.casefold() in ("data", "doc")]
-        if nested_in:
-            shown = "".join(
-                ch for ch in (f"the folder {rel.as_posix()} puts "
-                              f"{parts[cut - 1]} inside a {nested_in[0]} "
-                              "folder")
-                if ch.isprintable())
-            return (f"refusing: {shown}. A master or harmonized folder never "
-                    "sits inside Data or Doc. Nothing changed.")
-        inner = "/".join(parts[cut:])
-        if not inner:
-            return ("give a folder inside the master or harmonized folder, "
-                    "for example GEO_2024_LFS_V01_M/Doc/Questionnaires.")
-        if inner in TOP_ARCHIVE_FOLDERS:
-            # _archive_refusal above refused a new one, so this one is an
-            # old archive that a survey already has. It stays as it is.
-            existing = _existing_archive_folder(target.parent) or target
-            shown = existing.relative_to(self.root).as_posix()
-            return (f"{shown!r} already exists; nothing to do. "
-                    f"{ARCHIVE_RULE}")
-        creatable = GFFS_FOLDERS + tuple(name for name in ARCHIVE_FOLDERS
-                                         if name not in GFFS_FOLDERS)
-        if inner not in creatable:
-            allowed = ", ".join(creatable)
-            return (f"refusing: {inner!r} is not a folder the GLD structure "
-                    f"names. This tool creates only: {allowed}.")
-        if inner in DATA_ARCHIVE_FOLDERS:
-            # The name that decides is the folder the contract path sits
-            # under. With no folder above the contract path, the root itself
-            # is that folder.
-            base = parts[cut - 1] if cut else self.root.name
-            harmonized = _HARMONIZED_SUFFIX.search(base)
-            if harmonized:
-                master = base[:harmonized.start()]
-                return (f"refusing: {inner} belongs in the master folder "
-                        "only, because the harmonized folder's Data holds "
-                        "outputs, not deliveries. The convention place is "
-                        f"{master}/{inner}.")
-        if inner in ARCHIVE_FOLDERS:
-            # A person makes an archive by hand, often in lowercase. On a
-            # case-sensitive disk a new Archive would sit beside it, so the
-            # existing folder answers.
-            existing = _existing_archive_folder(target.parent)
-            if existing is not None:
-                target = existing
-                rel = target.relative_to(self.root)
-        if target.is_dir():
-            return f"{str(rel)!r} already exists; nothing to do."
-        if target.exists():
-            return (f"refusing: {str(rel)!r} exists and is a file, not a "
-                    "folder. A person settles that one.")
-        missing = [p for p in (target, *target.parents)
-                   if self.root in p.parents and not p.exists()]
+        by_layout = self._folders_by_layout(target, str(surveys or "").strip())
+        if isinstance(by_layout, str):
+            return by_layout
+        if by_layout is not None:
+            return self._create_folders(by_layout, confirm)
+        planned = self._plan_folder(target)
+        if isinstance(planned, str):
+            return planned
+        target, rel, missing = planned
         shown = "".join(ch for ch in str(rel) if ch.isprintable())
         if self.metadata_dir is None:
             return _NO_LOG_HOME
@@ -3136,6 +3211,306 @@ class SurveyTools:
         self._record_change("create folder", "", str(rel))
         return (f"created: {rel}. Recorded in {CHANGES_FILENAME}. "
                 "Nothing was moved into it.")
+
+    def _plan_folder(self, target: Path, master: Path | None = None):
+        """The checks of create_folder for one folder.
+
+        The answer is a sentence when the folder is refused or already
+        there, or the triple (target, rel, missing) of a folder to make.
+        ``master`` is the master or harmonized folder that holds the
+        contract path, when _folders_by_layout found it. Without it, the
+        folder is found by its name in the path, as before.
+        """
+        rel = target.relative_to(self.root)
+        # Data/Stata/2022/Archive is not a contract folder, and the check
+        # below refuses it too. This refusal comes first because it says
+        # where the archive belongs. It also stops a contract path nested
+        # below a misplaced archive, such as
+        # Data/Stata/2022/archive/<master>/Data/Archive, whose parents the
+        # mkdir would make.
+        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target,
+                                        creates=True)
+        if refusal:
+            return refusal
+        if master is not None:
+            parts = target.relative_to(master).parts
+            cut = 0
+            base = master.name
+        else:
+            # What the contract names is the path UNDER the master or
+            # harmonized folder. The root may be either the container that
+            # holds them or one of them, so the folder is found by its name
+            # rather than by counting path components.
+            parts = rel.parts
+            cut = 0
+            for i, part in enumerate(parts):
+                if _MASTER_OR_HARMONIZED.fullmatch(part):
+                    cut = i + 1
+                    break
+            else:
+                # CHANGED (2026-10-06, archive rule, check round 3): a master
+                # folder with another name, such as GEO_2024_LFS_M, gave no
+                # cut, so the four archives were refused in it. The real
+                # folders decide then: the contract path starts at the first
+                # folder named Data, Doc, Programs or Work, the place
+                # _is_survey_top takes as a top folder.
+                for i, part in enumerate(parts):
+                    if part.casefold() in _NOT_SURVEY_TOP_HOLDERS:
+                        cut = i
+                        break
+            # A master or harmonized name below a Data or Doc folder is a
+            # copy nested inside a survey folder, such as
+            # Data/Stata/<master>/Doc in a chat rooted at the master folder.
+            # The contract check below reads only the path after that name,
+            # so it would allow the copy.
+            nested_in = [part for part in parts[:max(cut - 1, 0)]
+                         if part.casefold() in ("data", "doc")]
+            if nested_in:
+                shown = "".join(
+                    ch for ch in (f"the folder {rel.as_posix()} puts "
+                                  f"{parts[cut - 1]} inside a {nested_in[0]} "
+                                  "folder")
+                    if ch.isprintable())
+                return (f"refusing: {shown}. A master or harmonized folder "
+                        "never sits inside Data or Doc. Nothing changed.")
+            # The name that decides is the folder the contract path sits
+            # under. With no folder above the contract path, the root itself
+            # is that folder.
+            base = parts[cut - 1] if cut else self.root.name
+        inner = "/".join(parts[cut:])
+        if not inner:
+            return ("give a folder inside the master or harmonized folder, "
+                    "for example GEO_2024_LFS_V01_M/Doc/Questionnaires.")
+        if inner in TOP_ARCHIVE_FOLDERS:
+            # _archive_refusal above refused a new one, so this one is an
+            # old archive that a survey already has. It stays as it is.
+            existing = _existing_archive_folder(target.parent) or target
+            shown = existing.relative_to(self.root).as_posix()
+            return (f"{shown!r} already exists; nothing to do. "
+                    f"{ARCHIVE_RULE}")
+        if inner not in _CREATABLE_FOLDERS:
+            allowed = ", ".join(_CREATABLE_FOLDERS)
+            return (f"refusing: {inner!r} is not a folder the GLD structure "
+                    f"names. This tool creates only: {allowed}.")
+        if inner in DATA_ARCHIVE_FOLDERS:
+            harmonized = _HARMONIZED_SUFFIX.search(base)
+            if harmonized:
+                master_name = base[:harmonized.start()]
+                return (f"refusing: {inner} belongs in the master folder "
+                        "only, because the harmonized folder's Data holds "
+                        "outputs, not deliveries. The convention place is "
+                        f"{master_name}/{inner}.")
+        if inner in ARCHIVE_FOLDERS:
+            # A person makes an archive by hand, often in lowercase. On a
+            # case-sensitive disk a new Archive would sit beside it, so the
+            # existing folder answers.
+            existing = _existing_archive_folder(target.parent)
+            if existing is not None:
+                target = existing
+                rel = target.relative_to(self.root)
+        if target.is_dir():
+            return f"{str(rel)!r} already exists; nothing to do."
+        if target.exists():
+            return (f"refusing: {str(rel)!r} exists and is a file, not a "
+                    "folder. A person settles that one.")
+        missing = [p for p in (target, *target.parents)
+                   if self.root in p.parents and not p.exists()]
+        return target, rel, missing
+
+    def _folders_by_layout(self, target: Path, surveys: str):
+        """The master folders that create_folder works in, by the GLD layout.
+
+        The answer is None when the old rule applies: the chat is rooted at
+        or inside a master or harmonized folder, the path to ``target``
+        names one, or the path below its survey folder does not start with
+        Data, Doc, Programs or Work. Otherwise the answer is a sentence (a question back or a
+        refusal, and nothing changes), or the list of pairs (master folder,
+        folder to make). _root_kind and _layout_surveys hold the layout.
+        Added 2026-10-07 (archive rule).
+        """
+        kind = _root_kind(self.root)
+        if kind == "inside":
+            if surveys:
+                return ("refusing: this chat is rooted inside one survey, so "
+                        "give the path of the folder, such as "
+                        "Doc/Technical/Archive, without surveys. Nothing "
+                        "changed.")
+            return None
+        # A path through a master or harmonized folder, at any depth, names
+        # its folder, and the old rule reads the contract path after it.
+        if any(_names_survey_folder(part)
+               for part in target.relative_to(self.root).parts):
+            if surveys:
+                return ("refusing: the path already names a master or "
+                        "harmonized folder. Give either that path, or "
+                        "surveys and a folder inside the master folder, "
+                        "such as Doc/Technical/Archive. Nothing changed.")
+            return None
+        layout = [self.root] if kind == "survey" else _layout_surveys(self.root)
+        holder = next((survey for survey in layout
+                       if target == survey or survey in target.parents),
+                      None)
+        if surveys:
+            if holder is not None and holder != self.root:
+                return ("refusing: the path already names a survey. Give "
+                        "either that path, or surveys and a folder inside "
+                        "the master folder, such as Doc/Technical/Archive. "
+                        "Nothing changed.")
+            inner_path = target.relative_to(self.root)
+            selected = self._select_surveys(layout, surveys)
+            if isinstance(selected, str):
+                return selected
+        elif holder is None:
+            # A folder of many surveys, and the path is in none of them.
+            # create_folder makes only folders of a master, so any folder
+            # here would be a guess.
+            selected = []
+        else:
+            # Only a path that starts with a top folder of a master, such as
+            # Doc/Technical/Archive, is a folder inside the master folder.
+            # Any other path keeps the old rule.
+            inner_path = target.relative_to(holder)
+            if (not inner_path.parts or inner_path.parts[0].casefold()
+                    not in _NOT_SURVEY_TOP_HOLDERS):
+                return None
+            selected = [holder]
+        if not selected:
+            shown = "".join(ch for ch in target.relative_to(self.root)
+                            .as_posix() if ch.isprintable())
+            return (f"which survey? This folder holds many surveys, and "
+                    f"the tool does not guess where {shown} belongs. "
+                    f"{self._survey_list(layout)} Name the survey or the "
+                    "country, or say all surveys, and the folder is made "
+                    "inside the master folder of each. Nothing changed.")
+        inner = _creatable_name(inner_path.as_posix())
+        if inner is None:
+            shown = "".join(ch for ch in inner_path.as_posix()
+                            if ch.isprintable())
+            allowed = ", ".join(_CREATABLE_FOLDERS)
+            return (f"refusing: {shown!r} is not a folder the GLD structure "
+                    f"names. This tool creates only: {allowed}.")
+        pairs: list[tuple[Path, Path | None, str]] = []
+        for survey in selected:
+            folders = _survey_folders_in(survey)
+            masters = [folder for folder in folders
+                       if not _HARMONIZED_SUFFIX.search(folder.name)]
+            homes = masters or folders
+            label = (survey.relative_to(self.root).as_posix()
+                     if survey != self.root else survey.name)
+            if not homes:
+                pairs.append((survey, None,
+                              f"{label}: no master or harmonized folder "
+                              "was found, so nothing was made there."))
+            for home in homes:
+                pairs.append((home, home / inner, ""))
+        return pairs
+
+    def _select_surveys(self, layout: list[Path], surveys: str):
+        """The surveys that ``surveys`` names, or a question back.
+
+        "all" or "all surveys" names every survey of the layout, except an
+        old copy kept below a folder named Archive. Other words are names,
+        separated by commas or semicolons. A name matches a survey when it
+        is, in any capitals, the survey folder, a folder between the root
+        and it (the country folder), one of its master or harmonized
+        folders, or the country code before the first underscore of the
+        survey folder. A name that matches nothing gets the question back.
+        """
+        if surveys.casefold() in ("all", "all surveys", "every survey"):
+            return [survey for survey in layout
+                    if not any(part.casefold() == "archive" for part in
+                               survey.relative_to(self.root).parts[:-1])]
+        selected: list[Path] = []
+        unknown: list[str] = []
+        for name in (part.strip() for part in re.split(r"[,;]", surveys)):
+            if not name:
+                continue
+            hits = [survey for survey in layout
+                    if name.casefold() in self._survey_names(survey)]
+            if not hits:
+                unknown.append(name)
+            selected += [survey for survey in hits if survey not in selected]
+        if unknown or not selected:
+            shown = "".join(ch for ch in ", ".join(unknown or [surveys])
+                            if ch.isprintable())
+            return (f"which survey? No survey of this folder matches "
+                    f"{shown}. {self._survey_list(layout)} Nothing changed.")
+        return selected
+
+    def _survey_names(self, survey: Path) -> set[str]:
+        """The names that select ``survey``, in lower case (_select_surveys)."""
+        names = {survey.name, survey.name.split("_")[0]}
+        if survey != self.root:
+            names.update(survey.relative_to(self.root).parts)
+        names.update(folder.name for folder in _survey_folders_in(survey))
+        return {name.casefold() for name in names}
+
+    def _survey_list(self, layout: list[Path]) -> str:
+        """One sentence that names the surveys of the layout, at most 20."""
+        if not layout:
+            return ("This folder holds no survey by the GLD layout "
+                    "(country, then survey, then the master folder).")
+        names = [survey.relative_to(self.root).as_posix()
+                 if survey != self.root else survey.name
+                 for survey in layout]
+        shown = ", ".join(names[:20])
+        if len(names) > 20:
+            shown += f" and {len(names) - 20} more"
+        return "".join(ch for ch in f"The surveys here are: {shown}."
+                       if ch.isprintable())
+
+    def _create_folders(self, pairs, confirm) -> str:
+        """Create the folders of _folders_by_layout behind one typed yes.
+
+        Each folder goes through the checks of _plan_folder. One panel
+        lists every folder to make, and the answer has one line for each
+        survey: made, already there, refused, or no master folder.
+        """
+        lines: list[str] = []
+        to_make: list[tuple[Path, Path, list[Path]]] = []
+        for home, target, note in pairs:
+            if target is None:
+                lines.append(note)
+                continue
+            planned = self._plan_folder(target, master=home)
+            if isinstance(planned, str):
+                lines.append(planned)
+            else:
+                to_make.append(planned)
+                lines.append("")
+        if not to_make:
+            return " ".join(lines) + " Nothing changed."
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
+        shown = ["".join(ch for ch in rel.as_posix() if ch.isprintable())
+                 for _, rel, _ in to_make]
+        ui.confirm_panel("create folders", [
+            f"The chat proposes to CREATE {len(to_make)} folder(s), one in "
+            "each master folder:",
+            *(f"  {name}" for name in shown),
+            "Parents are made too. Nothing is written into them and no file "
+            "moves.",
+            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
+        ])
+        answer = confirm("  Type yes to create these folders: ").strip().lower()
+        if not ui.is_yes(answer):
+            self._record_decline(f"create {len(to_make)} folder(s): "
+                                 + ", ".join(shown), shown[0])
+            return "the person at the keyboard did not confirm; nothing changed."
+        made = iter(to_make)
+        for i, line in enumerate(lines):
+            if line:
+                continue
+            target, rel, _missing = next(made)
+            if target.exists():  # re-checked at act time
+                lines[i] = (f"refusing: {rel.as_posix()} appeared in the "
+                            "meantime; nothing changed there.")
+                continue
+            target.mkdir(parents=True)
+            self._record_change("create folder", "", str(rel))
+            lines[i] = f"created: {rel.as_posix()}."
+        return (" ".join(lines) + f" Recorded in {CHANGES_FILENAME}. "
+                "Nothing was moved into them.")
 
     def split_pdf(self, path: str, pages: str, new_name: str,
                   confirm=input) -> str:
@@ -5496,13 +5871,28 @@ def tool_schemas() -> list[dict]:
                            "folder inside a "
                            "misplaced archive folder in Data/Original or "
                            "Data/Stata, and a master or harmonized folder "
-                           "inside a Data or Doc folder.",
+                           "inside a Data or Doc folder. In a chat rooted at "
+                           "a survey folder, a path such as "
+                           "Doc/Technical/Archive goes into the master "
+                           "folder. In a chat rooted at a folder of many "
+                           "surveys, a path that names no survey gets a "
+                           "question back: ask the person which survey or "
+                           "country, then call again with surveys.",
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string",
                              "description": "the folder to create, relative to "
                                             "the survey"},
+                    "surveys": {"type": "string",
+                                "description": "only in a folder of many "
+                                               "surveys: all, or the survey, "
+                                               "master or country names the "
+                                               "person gave, separated by "
+                                               "commas. path is then the "
+                                               "folder inside each master "
+                                               "folder, such as "
+                                               "Doc/Technical/Archive."},
                 },
                 "required": ["path"],
             },

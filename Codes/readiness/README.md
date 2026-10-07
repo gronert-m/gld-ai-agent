@@ -778,6 +778,21 @@ contract does not know, and doc-check judges the tree against exactly that
 list, so a folder outside it would be a place documents could go that no
 check looks at.
 
+A chat rooted at a **folder of many surveys** never guesses the survey (the
+owner, 2026-10-07: "If many surveys then we need to specify where... If not
+all surbeys, it should ask back, what country do you want me to add it").
+The tools find the surveys by the GLD layout, `<country>/<survey>/<master>`.
+`create_folder("Doc/Technical/Archive")` there answers "which survey?" with
+the list of surveys, and nothing changes. The chat asks the person, then
+calls `create_folder` again with `surveys`: `all`, or the survey, master,
+country folder or country code names, separated by commas. The folder is
+made inside the master folder of each named survey, behind one typed yes,
+with one answer line for each survey. In a chat rooted at a survey folder,
+the one survey is known, and `Doc/Technical/Archive` goes into its master
+folder. An archive move or a conversion is judged inside the survey that
+holds the place. A place in no survey of the layout never gets a new
+archive folder: the tool asks which survey.
+
 `split_pdf` exists for the questionnaire delivered as an annex of a report,
 which the structure wants as its own file in `Doc/Questionnaires`. Pages are
 the PDF's own 1-based numbers, the ones `read_document` reports, not the
