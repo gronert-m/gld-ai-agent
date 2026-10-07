@@ -69,6 +69,10 @@ MAX_PROFILED = 12
 MAX_CODES = 40
 MAX_HELPERS = 8
 MAX_HELPER_LINES = 3
+# A list of names in "cut" holds at most this many names, and a count of
+# the rest (check round 1, 2026-10-07: 600 helpers broke the reply cap).
+MAX_CUT_NAMES = 12
+MAX_RAW_FILES = 15
 MAX_YEAR_LINES = 20
 MAX_FALLBACK_FILES = 15
 MAX_OPERATIONS = 40
@@ -388,6 +392,8 @@ class _Load:
 
 
 _MATCH_SPEC = re.compile(r"^\s*[1mn]:[1mn]\b")
+_SAVE = re.compile(r"^save\s+(.*)$")
+_MACRO_PATH = re.compile(r"^`(\w+)'$")
 # A "keep if Year == 2022" right after a use: the profile counts only those
 # rows, as the do-file does (a raw file of several years).
 _KEEP_ROWS = re.compile(r"^keep\s+if\s+([A-Za-z_]\w*)\s*==\s*(-?\d+(?:\.\d+)?)\s*$")
@@ -410,15 +416,52 @@ def _file_name(token: str) -> str | None:
     return name if name.lower().endswith(".dta") else None
 
 
+def _macro(token: str) -> str | None:
+    """The macro name of a path that is only a macro (a tempfile such as
+    `old'), or None."""
+    if token.startswith('`"') and token.endswith("\"'"):
+        token = token[2:-2]
+    elif len(token) > 1 and token.startswith('"') and token.endswith('"'):
+        token = token[1:-1]
+    match = _MACRO_PATH.match(token.strip())
+    return match.group(1) if match else None
+
+
+def _both(first: frozenset[str] | None, second: frozenset[str] | None
+          ) -> frozenset[str] | None:
+    """The columns that two column limits both keep (None: all)."""
+    if first is None or second is None:
+        return second if first is None else first
+    return first & second
+
+
 def _loads(code: Mapping[int, str], before: int) -> list[_Load]:
     """The .dta files that the do-file loads before line ``before``, in
     order. A merge with keepusing() and a use with a varlist give only
-    those columns. A path that is only a macro (a tempfile) is left out."""
+    those columns.
+
+    CHANGED (2026-10-07, check round 1): a save to a path that is only a
+    macro (a tempfile) keeps the files of the data at that line. A use,
+    merge or append of that macro brings those files again at its own
+    line. In GEO 2017 to 2019 the do-file saves the Old Standards file as
+    a tempfile and merges it before LFS_ID.dta, so Stata takes Year from
+    Old Standards. A file that the data already holds is not brought
+    again."""
     found: list[_Load] = []
+    data: list[_Load] = []
+    saved: dict[str, list[_Load]] = {}
     for number in sorted(code):
         if number >= before:
             break
-        match = _LOAD.match(_command(code[number]))
+        text = _command(code[number])
+        save = _SAVE.match(text)
+        if save is not None:
+            target = _PATH.findall(save.group(1).split(",", 1)[0])
+            name = _macro(target[0]) if target else None
+            if name is not None:
+                saved[name] = list(data)
+            continue
+        match = _LOAD.match(text)
         if match is None:
             continue
         verb, rest = match.group(1), match.group(2)
@@ -444,11 +487,25 @@ def _loads(code: Mapping[int, str], before: int) -> list[_Load]:
         if option is not None:
             keep = frozenset(_tokens(option.group(1)))
         rows = _kept_rows(code, number, before) if verb == "use" else None
+        if verb == "use":
+            data = []
         for token in paths:
             name = _file_name(token)
             if name is not None:
-                found.append(_Load(line=number, name=name, keep=keep, keys=keys,
-                                   verb=verb, rows=rows))
+                load = _Load(line=number, name=name, keep=keep, keys=keys,
+                             verb=verb, rows=rows)
+                found.append(load)
+                data.append(load)
+                continue
+            for item in saved.get(_macro(token) or "", ()):
+                if verb != "use" and item in data:
+                    continue
+                load = _Load(line=number, name=item.name, keep=_both(item.keep, keep),
+                             keys=item.keys | keys,
+                             verb=item.verb if verb == "use" else verb,
+                             rows=(rows or item.rows) if verb == "use" else item.rows)
+                found.append(load)
+                data.append(load)
     return found
 
 
@@ -515,22 +572,56 @@ class _Cut:
     marker: bool
 
 
-def _cut(text: str, variable: str) -> _Cut | None:
+def _cut(text: str, variable: str, code: Mapping[int, str]) -> _Cut | None:
     """The block from *<_var_> to *</_var_>, or else at most MAX_OPERATIONS
-    lines that build the variable (analyze_stata_variable). None when the
-    do-file has neither."""
+    lines that build the variable (analyze_stata_variable and the in-place
+    lines of _in_place). None when the do-file has neither.
+
+    CHANGED (2026-10-07, check round 1): with no close marker after the
+    first *<_var_> line, the next *<_var_> line closes the block. In GEO
+    2017 to 2023 the close marker of relationharm has no slash (2022 line
+    456 is "*<_relationharm_>"). A close marker still comes first. In the
+    GLD clone, 105 blocks have a second open line before the close, and in
+    100 of them it is one or two lines after the first."""
     trace = stata_analysis.analyze_stata_variable(text, variable)
     marker = trace["marker"]
     opens = list(marker["open_lines"])
     if opens:
         close = next((line for line in marker["close_lines"] if line > opens[0]), None)
+        if close is None and len(opens) > 1:
+            close = opens[1]
         if close is not None:
             return _Cut(opens[0], close, tuple(range(opens[0], close + 1)), True)
-    numbers = tuple(operation["line"] for operation in trace["operations"]
-                    if operation["assigns"])[:MAX_OPERATIONS]
+    numbers = tuple(sorted(
+        {operation["line"] for operation in trace["operations"] if operation["assigns"]}
+        | set(_in_place(code, variable))))[:MAX_OPERATIONS]
     if not numbers:
         return None
     return _Cut(numbers[0], numbers[-1], numbers, False)
+
+
+# A change of the codes in place. The varlist ends at "(" or ",".
+_IN_PLACE = re.compile(r"^(?:recode|mvdecode|mvencode)\s+([^(,]*)")
+_PREFIX_OPTION = re.compile(r",.*\bpre(?:f(?:ix?)?)?\s*\(")
+_QUALIFIER = re.compile(r"\b(?:if|in)\b")
+
+
+def _in_place(code: Mapping[int, str], variable: str) -> list[int]:
+    """The lines that change the codes of ``variable`` in place: a recode
+    with no gen() or prefix() option, an mvdecode and an mvencode.
+    analyze_stata_variable does not list them, but such a line sets the
+    codes (check round 1, 2026-10-07: GEO 2022 line 447 is "recode
+    relationharm (4 8=3) (5 6=4) (7 9 10=5) (11=6)")."""
+    numbers = []
+    for number in sorted(code):
+        text = _command(code[number])
+        match = _IN_PLACE.match(text)
+        if match is None or _GEN_OPTION.match(text) or _PREFIX_OPTION.search(text):
+            continue
+        varlist = _QUALIFIER.split(_clean(match.group(1)))[0]
+        if variable in _tokens(varlist):
+            numbers.append(number)
+    return numbers
 
 
 def _shown(number: int, raw: str) -> str:
@@ -1045,9 +1136,10 @@ class EarlierYears:
         fallback = not chosen and bool(entry.stata)
         if fallback:
             chosen = [(path, None) for path in entry.stata[:MAX_FALLBACK_FILES]]
-        # The files of the last use come first, then the earlier files (for
-        # example a file that the do-file saved as a tempfile and merged):
-        # in Stata the master keeps its own column at a merge.
+        # The files of the last use come first, in the order of the merges
+        # (a merge of a tempfile brings its files at its line, see _loads),
+        # then the earlier files: in Stata the master keeps its own column
+        # at a merge.
         last_use = max((index for index, (_, load) in enumerate(chosen)
                         if load is not None and load.verb == "use"), default=0)
         chosen = [*chosen[last_use:], *chosen[:last_use]]
@@ -1086,7 +1178,7 @@ class EarlierYears:
             return _answer(reply, key)
         raw_lines = text.splitlines()
         code = dict(stata_analysis.iter_stata_code_lines(text))
-        cut = _cut(text, variable)
+        cut = _cut(text, variable, code)
         notes: list[str] = []
         if cut is None:
             notes.append(NOT_IN_DO.format(year=entry.year, variable=variable))
@@ -1110,11 +1202,13 @@ class EarlierYears:
         if not entry.stata:
             folder = (entry.master / "Data" / "Stata") if entry.master else entry.container
             notes.append(NO_RAW.format(year=entry.year, folder=self._relative(folder)))
-        source["raw_files"] = [path.name for path in files]
+        cut_part: dict[str, Any] = {}
+        source["raw_files"] = [path.name for path in files[:MAX_RAW_FILES]]
+        if len(files) > MAX_RAW_FILES:
+            cut_part["raw_files_more"] = len(files) - MAX_RAW_FILES
         found = _names([(number, code.get(number, "")) for number in cut.numbers],
                        columns, variable)
         creates, replaces = _definitions(code, cut.first)
-        cut_part: dict[str, Any] = {}
         raw: list[str] = []
         helpers: list[str] = []
         others: list[str] = []
@@ -1308,7 +1402,10 @@ def _helpers(helpers: Sequence[str], creates: Mapping[str, list[int]],
                     and all(token != item for item, _ in via)):
                 via.append((token, name))
     if len(helpers) > MAX_HELPERS:
-        cut_part["helpers"] = list(helpers[MAX_HELPERS:])
+        left = list(helpers[MAX_HELPERS:])
+        cut_part["helpers"] = left[:MAX_CUT_NAMES]
+        if len(left) > MAX_CUT_NAMES:
+            cut_part["helpers_more"] = len(left) - MAX_CUT_NAMES
     return part, via
 
 
@@ -1345,18 +1442,24 @@ def _fit(reply: dict[str, Any], block_rows: list[tuple[str, bool]]) -> None:
     today's codes first (the last column first), then the profiles of the
     last columns, then the far year lines, the helpers, the other names
     and the raw inputs from the end, then the comment lines of the block
-    from the top and, last, its code lines from the end. ``cut`` names
-    what went."""
+    from the top and its code lines from the end. Last come the raw file
+    names of the source and the names of ``cut`` (check round 1,
+    2026-10-07: 600 helpers broke the cap). ``cut`` names what went, at
+    most MAX_CUT_NAMES names in a list and a count of the rest."""
     cut = reply["cut"]
 
     def size() -> int:
         return len(to_json(reply))
 
-    def note(part: str, value: Any) -> None:
-        cut.setdefault(part, []).insert(0, value)
-
     def count(part: str) -> None:
         cut[part] = cut.get(part, 0) + 1
+
+    def note(part: str, value: Any) -> None:
+        names = cut.setdefault(part, [])
+        names.insert(0, value)
+        if len(names) > MAX_CUT_NAMES:
+            names.pop()
+            count(f"{part}_more")
 
     for entry in reversed(reply.get("today") or []):
         if size() <= MAX_REPLY_CHARS:
@@ -1396,6 +1499,14 @@ def _fit(reply: dict[str, Any], block_rows: list[tuple[str, bool]]) -> None:
         block_rows.pop()
         reply["block"].pop()
         count("block_code_lines")
+    files = reply["source"].get("raw_files") or []
+    while size() > MAX_REPLY_CHARS and files:
+        files.pop()
+        count("raw_files_more")
+    for part in [name for name, value in cut.items() if isinstance(value, list)]:
+        while size() > MAX_REPLY_CHARS and cut[part]:
+            cut[part].pop()
+            count(f"{part}_more")
 
 
 __all__ = ["Answer", "EARLIER_WORDS", "EarlierYears", "MAX_REPLY_CHARS", "PART",

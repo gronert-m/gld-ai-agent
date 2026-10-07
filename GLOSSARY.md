@@ -1957,7 +1957,8 @@ request: the newest GLD version of that year (or of the nearest earlier
 year with a do-file), the `*<_variable_>` block of its do-file with the line
 numbers, the raw columns and the **helpers** of the block, a profile of the
 raw columns in the data of that year under the privacy gate of the fill,
-and the same names in today's data. The reply holds at most 8,000
+and the same names in today's data. A block whose close marker has no
+slash ends at the next `*<_variable_>` line. The reply holds at most 8,000
 characters. Another survey name of the country (for example HIES next to
 LFS) is listed and used only when the person names it. A message that asks
 about an earlier year and names no source is no **comparison request**: it
@@ -1970,10 +1971,11 @@ is `earlier_years.py`.
 builds before the block of the variable, for example `age` (`gen age=Age`)
 or `nace2_code` (`tostring Brunch, gen(nace2_code)`). The last definition
 before the block counts: a use, merge or append that brings the name is a
-definition too, and a merge does not bring its match columns. The reply
-shows the last definition of each helper and the replace lines after it,
-at most 3 lines, and it profiles the raw columns of that definition line
-(here `Age` and `Brunch`).
+definition too, and a merge does not bring its match columns. A merge of a
+tempfile brings the files that the do-file saved in it, at the line of the
+merge. The reply shows the last definition of each helper and the replace
+lines after it, at most 3 lines, and it profiles the raw columns of that
+definition line (here `Age` and `Brunch`).
 
 **Benchmark catalogue.** The ILOSTAT catalogue of series or the WDI list of
 indicators, which `search_ilostat` and `search_wdi` search (2026-10-03). The

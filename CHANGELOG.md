@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: The earlier-year look-up reads a broken block, a merged tempfile and many helpers correctly (hash: pending)
+
+What changed: the check of `earlier_harmonization` (round 1) found three
+faults, and they are fixed.
+- A block whose close marker has no slash now ends at the next
+  `*<_variable_>` line. In GEO 2017 to 2023 the close marker of
+  relationharm is `*<_relationharm_>`. Before, the reply showed only the
+  gen and replace lines. It left out the recode that sets the codes, for
+  example `recode relationharm (4 8=3) (5 6=4) (7 9 10=5) (11=6)` on line
+  447 of GEO 2022. A close marker after the first open line still comes
+  first. With no marker pair, the lines that build the variable now also
+  hold an in-place recode, mvdecode or mvencode.
+- A merge of a tempfile now brings its files at the line of the merge. In
+  GEO 2017 to 2019 the do-file saves the Old Standards file as a tempfile
+  and merges it before LFS_ID.dta, so Stata takes Year and P_Weights from
+  Old Standards. Before, the reply gave Year of 2019 to LFS_ID.dta, with
+  21,501 rows. Now it gives Year to the Old Standards file, with the
+  61,386 rows of Year == 2019.
+- The reply cap of 8,000 characters now holds for every do-file. `cut`
+  lists at most 12 helper names and counts the rest. The source lists at
+  most 15 raw files. If the reply is still too long after the block, code
+  removes the raw file names and then the names in `cut`. Before, a block
+  that named 600 helpers gave a reply of 16,683 characters. No real GLD
+  do-file reached this case.
+
+Why: an agent that read the old relationharm reply could say that GLD used
+the Relationship codes directly, and that is false. The wrong file gave a
+wrong profile of Year.
+
+What you will see: the relationharm look-up of GEO 2017 to 2023 shows the
+whole block, for example "lines 437 to 456" for GEO 2022. The int_year and
+weight look-ups of GEO 2017 to 2019 name 2017-2019_LFS_Old_Standards.dta.
+No card, payload or contract changes.
+
+---
+
 ## 2026-10-07: the earlier-year look-up works in both modes of [s] (hash: pending)
 
 What changed: the earlier-year look-up and the two modes of `[s]` came

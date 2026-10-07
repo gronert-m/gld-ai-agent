@@ -400,7 +400,10 @@ class BlockTests(Folders):
         self.assertIn("Age_years (in helper age)", main)
         # (C) The file of the last use comes first: A1 of the old file (a
         # tempfile that the do-file merged) is not the A1 of the block.
-        self.assertEqual(["TST_MAIN.dta", "TST_LABOR.dta", "TST_LOOKUP.dta", "TST_OLD.dta"],
+        # CHANGED (2026-10-07, check round 1): the tempfile of TST_OLD now
+        # comes at its merge line, after TST_LABOR and before TST_LOOKUP,
+        # as in Stata. Before, it came last.
+        self.assertEqual(["TST_MAIN.dta", "TST_LABOR.dta", "TST_OLD.dta", "TST_LOOKUP.dta"],
                          self.reply["source"]["raw_files"])
         self.assertEqual(["seeking", "workers", "kind"], self.reply["other_names"])
 
@@ -543,6 +546,115 @@ replace lstatus = 2 if A1 == 2
         self.assertEqual(["The 2021 do-file has no block and no line that builds "
                           "wage_no_compen."], missing.reply["notes"])
 
+    def test_a_close_marker_with_no_slash_ends_at_the_next_open_marker(self):
+        # Added (2026-10-07, check round 1). (C) Modeled on relationharm of
+        # GEO 2017 to 2023: the close marker has no slash. The block holds
+        # the recode that sets the codes, and no note says that the block
+        # is missing.
+        text = """use "`p'/TST_MAIN.dta", clear
+*<_relationharm_>
+	gen byte relationharm=Relationship
+	recode relationharm (4 8=3) (5 6=4)
+	replace relationharm=1 if relationharm==2 & Head==0
+*<_relationharm_>
+
+*<_relationcs_>
+	gen relationcs=Relationship
+*</_relationcs_>
+"""
+        make_year(self.root, "TST_2021_LFS", do_text=text, data={
+            "TST_MAIN.dta": {"Relationship": [1, 2, 4], "Head": [1, 0, 0]}})
+        answer = ey.EarlierYears(self.current).lookup(variable="relationharm", year=2021)
+        reply = answer.reply
+        self.assertEqual([2, 6], reply["source"]["lines"])
+        self.assertNotIn("block", reply["source"])
+        self.assertNotIn("notes", reply)
+        self.assertEqual(5, len(reply["block"]))
+        self.assertIn("4:   recode relationharm (4 8=3) (5 6=4)", reply["block"])
+        self.assertIn("lines 2 to 6", answer.line)
+        # (W) A doubled open line before a close marker keeps the close
+        # marker (lstatus of RWA 2017 to 2019 in the GLD clone).
+        text = """use "`p'/TST_MAIN.dta", clear
+*<_lstatus_>
+*<_lstatus_>
+	gen lstatus = A1
+*</_lstatus_>
+"""
+        make_year(self.root, "TST_2020_LFS", do_text=text, data={"TST_MAIN.dta": MAIN})
+        reply = ey.EarlierYears(self.current).lookup(variable="lstatus", year=2020).reply
+        self.assertEqual([2, 5], reply["source"]["lines"])
+        self.assertIn("4:   gen lstatus = A1", reply["block"])
+
+    def test_the_lines_that_build_it_hold_an_in_place_recode(self):
+        # Added (2026-10-07, check round 1). (C) One open marker and no
+        # close: the lines that build the variable hold the in-place recode
+        # and mvdecode lines, because they set the codes. (W) A recode with
+        # gen() into another name does not change the variable.
+        text = """use "`p'/TST_MAIN.dta", clear
+*<_lstatus_>
+gen byte lstatus = A1
+recode lstatus (2=3)
+recode lstatus (3=4), gen(other)
+mvdecode lstatus, mv(9)
+replace lstatus = 1 if A1 == 1
+"""
+        make_year(self.root, "TST_2021_LFS", do_text=text, data={"TST_MAIN.dta": MAIN})
+        reply = ey.EarlierYears(self.current).lookup(variable="lstatus", year=2021).reply
+        self.assertEqual("missing", reply["source"]["block"])
+        self.assertEqual([3, 7], reply["source"]["lines"])
+        self.assertEqual(["3: gen byte lstatus = A1", "4: recode lstatus (2=3)",
+                          "6: mvdecode lstatus, mv(9)",
+                          "7: replace lstatus = 1 if A1 == 1"], reply["block"])
+        self.assertEqual({"TST_MAIN.dta": ["A1"]}, reply["raw_inputs"])
+
+    def test_a_tempfile_merge_brings_its_files_at_its_merge_line(self):
+        # Added (2026-10-07, check round 1). (C) Modeled on GEO 2017 to
+        # 2019: TST_OLD is saved as a tempfile and merged before TST_ID, so
+        # Stata takes Region from TST_OLD (the master keeps its own column
+        # at a merge). The profile counts the kept year only. A later save
+        # and merge of the same data brings no file again.
+        text = """use "`p'/TST_OLD.dta", clear
+keep if Year == 2021
+tempfile old
+save `old'
+use "`p'/TST_MAIN.dta", clear
+{merges}
+preserve
+keep UID
+save "`old'", replace
+restore
+merge 1:1 UID using "`old'", nogen
+*<_subnatid1_>
+	gen subnatid1 = Region
+*</_subnatid1_>
+"""
+        old = 'merge 1:1 UID using "`old\'", nogen'
+        index = 'merge m:1 UID using "`p\'/TST_ID.dta", nogen'
+        data = {"TST_MAIN.dta": {"UID": [1, 2, 3, 4]},
+                "TST_OLD.dta": {"UID": [1, 2, 3, 4, 5], "Year": [2021] * 4 + [2020],
+                                "Region": [11, 11, 15, 15, 99]},
+                "TST_ID.dta": {"UID": [1, 2, 3, 4], "Region": [1, 1, 2, 2]}}
+        make_year(self.root, "TST_2021_LFS", data=data,
+                  do_text=text.replace("{merges}", f"{old}\n{index}"))
+        # (W) The tempfile merged after TST_ID: Region comes from TST_ID.
+        make_year(self.root, "TST_2020_LFS", data=data,
+                  do_text=text.replace("{merges}", f"{index}\n{old}"))
+        provider = ey.EarlierYears(self.current)
+        reply = provider.lookup(variable="subnatid1", year=2021).reply
+        self.assertEqual({"TST_OLD.dta": ["Region"]}, reply["raw_inputs"])
+        self.assertEqual(["TST_MAIN.dta", "TST_OLD.dta", "TST_ID.dta"],
+                         reply["source"]["raw_files"])
+        region = reply["profiles"][0]
+        self.assertEqual(("Region", "TST_OLD.dta", "Year == 2021"),
+                         (region["column"], region["file"], region["rows"]))
+        self.assertEqual([[11, "", 2], [15, "", 2]], region["codes"])
+        reply = provider.lookup(variable="subnatid1", year=2020).reply
+        self.assertEqual({"TST_ID.dta": ["Region"]}, reply["raw_inputs"])
+        self.assertEqual(["TST_MAIN.dta", "TST_ID.dta", "TST_OLD.dta"],
+                         reply["source"]["raw_files"])
+        self.assertNotIn("rows", reply["profiles"][0])
+        self.assertEqual([[1, "", 2], [2, "", 2]], reply["profiles"][0]["codes"])
+
 
 # ---------------------------------------------------------------------------
 # 5. the gate
@@ -647,6 +759,46 @@ class CapTests(Folders):
         self.assertEqual(2, answer.reply["cut"]["block_comment_lines"])
         self.assertTrue(answer.reply["block"][0].startswith(
             "3:   replace lstatus = 1 if A1 == 0 & "))
+
+    def test_many_helpers_and_long_names_keep_the_cap(self):
+        # Added (2026-10-07, check round 1). (C) 600 helpers of 24
+        # characters broke the cap: the reply had 16,683 characters. "cut"
+        # now lists 12 helper names and counts the rest. (W) The block and
+        # the 8 shown helpers stay.
+        current = make_year(self.root, CURRENT)
+        names = [f"h{index:023d}" for index in range(600)]
+        lines = ["use \"`p'/TST_MAIN.dta\", clear", *(f"gen {name}=A1" for name in names),
+                 "*<_lstatus_>", "\tgen lstatus=" + "+".join(names), "*</_lstatus_>"]
+        make_year(self.root, "TST_2022_LFS", do_text="\n".join(lines) + "\n",
+                  data={"TST_MAIN.dta": MAIN})
+        answer = ey.EarlierYears(current).lookup(variable="lstatus", year=2022)
+        self.assertLessEqual(len(answer.text), ey.MAX_REPLY_CHARS)
+        cut = answer.reply["cut"]
+        self.assertEqual(names[8:20], cut["helpers"])
+        self.assertEqual(580, cut["helpers_more"])
+        self.assertEqual(names[:8], [item["name"] for item in answer.reply["helpers"]])
+        self.assertEqual(3, len(answer.reply["block"]))
+        self.assertNotIn("block_code_lines", cut)
+        # (C) Names that no real do-file holds: 20 helpers of 2,000
+        # characters and 20 raw files with names of 201 characters. The
+        # source lists 15 files, and the cap holds.
+        long = [f"g{index:02d}" + "x" * 1997 for index in range(20)]
+        files = [f"TST_{index:02d}_" + "f" * 190 + ".dta" for index in range(20)]
+        lines = ["use \"`p'/TST_MAIN.dta\", clear",
+                 *(f"merge 1:1 UID using \"`p'/{name}\", nogen" for name in files),
+                 *(f"gen {name}=A1" for name in long),
+                 "*<_lstatus_>", "\tgen lstatus=" + "+".join(long), "*</_lstatus_>"]
+        data = {"TST_MAIN.dta": {"UID": [1, 2], "A1": [1, 2]},
+                **{name: {"UID": [1, 2], f"C{index}": [1, 2]}
+                   for index, name in enumerate(files)}}
+        make_year(self.root, "TST_2021_LFS", do_text="\n".join(lines) + "\n", data=data)
+        answer = ey.EarlierYears(current).lookup(variable="lstatus", year=2021)
+        self.assertLessEqual(len(answer.text), ey.MAX_REPLY_CHARS)
+        cut = answer.reply["cut"]
+        self.assertLessEqual(len(cut["helpers"]), ey.MAX_CUT_NAMES)
+        self.assertGreater(cut["helpers_more"], 0)
+        self.assertGreaterEqual(cut["raw_files_more"], 5)
+        self.assertLessEqual(len(answer.reply["source"]["raw_files"]), ey.MAX_RAW_FILES)
 
     def test_at_most_12_columns_are_profiled_in_the_order_of_the_block(self):
         current = make_year(self.root, CURRENT)
