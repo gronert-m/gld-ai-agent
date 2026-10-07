@@ -17,65 +17,68 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-07: the calculation guard closes the gaps the checks found (hash: pending)
+## 2026-10-07: the calculation guard closes the gaps the checks found, and a change check reports the rest (hash: pending)
 
-What changed: the **calculation guard** now stops five ways that code could
-get past it. First, the calculation runs with a small environment. Before,
-the child process got the whole environment of the parent, so code that
-only reads could print a gateway token or an AZURE_* value through
-`os.environ`. Now the child gets only the variables that Python, pandas,
-pyreadstat and numpy need. Second, the guard refuses a directory file
-descriptor and any delete, rename or write that passes a `dir_fd`. A
-`dir_fd` made a path land outside the **calculation scratch folder** after
-a typed yes. Third, the calculation does not load pyarrow, lxml, h5py,
-polars or duckdb. These libraries open files in C, where the guard sees
-nothing, and code reached pyarrow and lxml with no **calculation flag**
-through `pd.io.parquet.import_optional_dependency`. Then the code wrote,
-deleted, moved and read survey files, and read a file outside the survey.
-Also, `import_optional_dependency` and `import_module` are now a
-calculation flag, because they import a module by its name. Fourth, the
-guard checks `read_html` and `read_xml` under each name that pandas gives
-them (`pd.read_html`, `pd.io.api.read_html`). An alias read could reach a
-file outside the survey. Fifth, in the find, the fill and the [s] card
-conversation, where the row keys and the identifiers hold the numbers 1 to
-N in the loaded frame, the code reads only the Python installation, and
-after a typed yes the survey. The guard refuses a reread of the dataset
-file there. An alias read (`r = pd.read_stata`) returned the real
-identifiers before. The scratch folder is not readable there either,
-because the readiness chat writes in it too. The frame there is copied
-after the mask, because the other columns stayed views on the loaded block,
-and `df[c].to_numpy().base` gave the real identifiers with no flag. A reread
-of the dataset under another spelling (other capitals) is refused too.
-Sixth, once the guard is armed, the calculation imports only the standard
-library, the packages that are already loaded, and a short list (pandas,
-numpy, pyreadstat, scipy, statsmodels and the helpers that pandas loads).
-Some standard modules stay out, for example readline, ctypes, socket,
-subprocess, mmap and sqlite3. `pd.set_option('plotting.backend', <name>)`
-imported any module with no flag, and readline then wrote a survey file in
-C. Seventh, the guard refuses every SQLite connection, an in-memory one
-too, because an in-memory database can ATTACH a file and SQLite creates it
-in C. Eighth, the guard refuses a mode change, an owner change, a time
-change, a truncate or a change of the working folder that names its file
-by a file descriptor (`os.fchmod`, `os.fchown`, `os.utime` of a
-descriptor, `os.ftruncate`, `os.fchdir`). A descriptor names no path, so
-the scratch folder rule did not see it. Code with no flag opened the
-dataset for a read and changed its mode and its modification time.
+What changed: the **calculation guard** closes the ways past it that the
+checks of the calculation tool found. A new **calculation change check**
+reports a change that still gets past it.
 
-Why: the checkers of the calculation tool found these five escapes after
-it landed, and then found that the first fix of the third, the fourth and
-the fifth missed some routes. The last checks found the import by name,
-the memory views and the SQLite ATTACH, and then the change by a file
-descriptor. The threat is a model mistake or an
-injection from a survey document, not a person who writes deliberate,
-obfuscated code. The guard still is not a sandbox.
+The guard now does these things:
+
+1. The calculation runs with a small environment. Before, code that only
+   reads could print a gateway token or an AZURE_* value through
+   `os.environ`.
+2. The guard refuses a directory file descriptor, and a delete, a rename or
+   a write that passes a `dir_fd`. A `dir_fd` made a path land outside the
+   **calculation scratch folder** after a typed yes.
+3. The guard refuses a mode, owner, time or size change, and a change of the
+   working folder, that names its file by a file descriptor (`os.fchmod`,
+   `os.ftruncate` and others).
+4. The calculation does not load pyarrow, lxml, h5py, polars or duckdb.
+   These libraries open files in C, where the guard sees nothing.
+   `import_optional_dependency` and `import_module` are now a **calculation
+   flag**.
+5. The guard checks `read_html` and `read_xml` under each name that pandas
+   gives them.
+6. Once the guard is armed, the calculation imports only the standard
+   library, the packages that are already loaded, and a short list (pandas,
+   numpy, pyreadstat, scipy, statsmodels and the helpers that pandas loads).
+   readline, sqlite3 and some other standard modules stay out.
+   `pd.set_option('plotting.backend', <name>)` imported any module, and
+   readline then wrote a survey file in C. pandas and numpy already load
+   ctypes, socket, subprocess and mmap, so these stay reachable, but the
+   audit events still guard what they do.
+7. The guard refuses every SQLite connection. An in-memory database can
+   ATTACH a file, and SQLite then creates it in C.
+8. In the find, the fill and the [s] card conversation, the code reads only
+   the Python installation, and after a typed yes the survey. It cannot
+   read the dataset file again, under any alias or spelling. The frame is
+   copied after the mask, because the other columns kept the real
+   identifiers in memory.
+
+The change check: before and after each run, the main program compares the
+files of the survey folder (or of the wba workspace) and their sizes and
+dates. The scratch folder does not count. The code of the calculation runs
+in another process and cannot reach this check. When a file is new, gone or
+changed, the reply and the screen show a WARNING with the files. The
+calculation log records them, and the tool is off for the rest of the
+session.
+
+Why: a guard inside the Python process is not a sandbox, as the Python
+documentation says. The checks found code that switches the guard off
+through the `gc` module and then deletes a data file. They also found a
+call (`os.mkfifo`) that raises no audit event. The guard cannot stop code
+that attacks the guard itself, so the change check makes such a change
+loud. The threat is a model mistake or an injection from a survey document.
 
 What you will see: the same tool, with no change to a correct read-only
-calculation. Each of the five actions above is now blocked or stops with
-an error. The guard names the reason. A calculation can no longer write or
-read a parquet, feather or ORC file, because pyarrow does not load. It can
-no longer use SQLite, and a module outside the allowed set stops with
-ModuleNotFoundError. A CSV
-or a Stata file still lands in the scratch folder after a yes.
+calculation. A blocked action names its reason. A calculation can no longer
+use parquet, feather, ORC or SQLite. A module outside the allowed set stops
+with ModuleNotFoundError. A CSV or a Stata file still lands in the scratch
+folder after a yes. These limits stay: the change check reports a change
+but does not undo it, and it does not see a change outside the survey
+folder. `tempfile.NamedTemporaryFile(dir='.')` and `to_excel` in the scratch
+folder are refused after a yes.
 
 ---
 

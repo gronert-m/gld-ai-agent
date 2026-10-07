@@ -53,7 +53,9 @@ The hook raises PermissionError and records the reason for:
   optional package as not installed. A native module loaded by its spec
   (importlib.util) stops too. A pure-Python module can still load by its
   spec with no import event, but each file, process and network action
-  of that module meets the hook.
+  of that module meets the hook. pandas and numpy already load ctypes,
+  socket, subprocess and mmap, so these stay reachable, and the audit
+  events guard what they do.
 
 In a masked mount, the frame is copied after the mask, so no column
 stays a view on the block that held the real identifiers.
@@ -63,8 +65,12 @@ secret of the parent (a gateway token, an AZURE_* value) through
 os.environ.
 
 The hook is a guard against model mistakes and plain injections. It is not
-a sandbox: Python's documentation says so about audit hooks. Deliberate,
-obfuscated code can get past it. The calculation log keeps every code.
+a sandbox: Python's documentation says so about audit hooks. Code that
+changes the state of the guard (for example through gc), and a call that
+raises no audit event (for example os.mkfifo), can get past it. So the
+parent compares the root folder before and after each run (the change
+check, calc.watch_state), where the code cannot reach. The calculation log
+keeps every code.
 """
 from __future__ import annotations
 

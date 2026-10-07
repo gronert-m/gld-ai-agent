@@ -3260,11 +3260,24 @@ readiness chat writes in it too. The guard stops model mistakes and plain
 injections from survey documents. It is not a sandbox: deliberate,
 obfuscated code can get past an audit hook, and the **calculation log**
 keeps every code. Once the guard is armed, the calculation imports only the
-standard library (minus modules such as readline, ctypes, socket, mmap and
-sqlite3), the packages that are already loaded, and a short list that pandas
-uses; any other module stops with ModuleNotFoundError. Every SQLite
-connection is refused. In a masked mount, the frame is copied after the
-mask, so no column holds the real identifiers in memory.
+standard library (minus modules such as readline and sqlite3), the packages
+that are already loaded, and a short list that pandas uses. Any other module
+stops with ModuleNotFoundError. pandas and numpy already load ctypes,
+socket, subprocess and mmap, so the audit events guard what they do. Every
+SQLite connection is refused. In a masked mount, the frame is copied after
+the mask, so no column holds the real identifiers in memory. Code that
+attacks the guard itself can get past it, so the **calculation change
+check** reports a change.
+
+**Calculation change check.** The check of the main program around each
+**calculation**. Before and after the run, it reads the files of the survey
+folder (or of the wba workspace) and their sizes and modification times,
+except the **calculation scratch folder**. The code of the calculation runs
+in another process and cannot reach it. When a file is new, gone or changed,
+the reply and the screen show a WARNING with the files. The calculation log
+records them, and the tool is off for the rest of the session. The check
+reports a change. It does not undo the change, and it does not see a change
+outside that folder.
 
 **Calculation flag.** A line that the **calculation guard** marks before
 the run: a write, a read of another file, another program, the network,

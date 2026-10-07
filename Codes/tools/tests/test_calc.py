@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -861,6 +862,61 @@ class TheImportRule(_Base):
             with self.subTest(code=code):
                 answer = self.tool().run(DATASET, code)
                 self.assertEqual("ok", answer.status, answer.text)
+
+
+class TheChangeCheck(_Base):
+    """The guard in the child is not a sandbox: code that attacks the guard
+    itself, or a call that raises no audit event, can get past it. So the
+    main program compares the survey folder before and after each run. A
+    change is reported loudly, logged, and turns the tool off for the
+    session."""
+
+    def test_a_change_that_got_past_the_guard_is_reported(self):
+        planted = ROOT / "Data" / "Stata" / "planted.dta"
+        self.addCleanup(lambda: planted.unlink(missing_ok=True))
+
+        def child_that_wrote(*args, **kwargs):
+            # An invented child that changed a survey file and said ok.
+            planted.write_bytes(b"invented")
+            return {"status": "ok", "output": "7", "seconds": 0.1,
+                    "rows": 2000, "columns": 9}
+        tool = self.tool()
+        with mock.patch.object(calc, "run_python", child_that_wrote):
+            answer = tool.run(DATASET, "df.age.max()")
+        self.assertEqual("changed", answer.status, answer.text)
+        self.assertIn("WARNING: 1 file(s) of the survey changed", answer.text)
+        self.assertIn("new Data/Stata/planted.dta", answer.text)
+        self.assertTrue(any("WARNING" in line for line in self.shown))
+        entry = self.entries()[-1]
+        self.assertEqual(["new Data/Stata/planted.dta"], entry["changed"])
+        # The tool is off for the rest of the session, also for good code.
+        later = tool.run(DATASET, "df.age.mean()")
+        self.assertEqual("off", later.status, later.text)
+        self.assertIn("off for this session", later.text)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no os.mkfifo here")
+    def test_a_special_file_the_hook_cannot_see_is_reported(self):
+        fifo = ROOT / "Data" / "Stata" / "persons_fifo.dta"
+        self.addCleanup(lambda: fifo.unlink(missing_ok=True))
+        code = f"pd.io.common.os.mkfifo({str(fifo)!r})"
+        self.assertEqual([], calc.python_check(code)[1])
+        answer = self.tool().run(DATASET, code)
+        self.assertEqual("changed", answer.status, answer.text)
+        self.assertIn("new Data/Stata/persons_fifo.dta", answer.text)
+
+    def test_correct_work_and_a_scratch_write_keep_the_tool_on(self):
+        # The other direction. The scratch folder does not exist yet, so the
+        # first run also proves that making it is no change.
+        self.assertFalse(self.scratch.exists())
+        tool = self.tool(ask=lambda lines: True)
+        for code in CORRECT_WORK[:4] + [
+                "df.head().to_csv('out.csv', index=False)"]:
+            with self.subTest(code=code):
+                answer = tool.run(DATASET, code)
+                self.assertEqual("ok", answer.status, answer.text)
+                self.assertNotIn("WARNING", answer.text)
+        self.assertFalse(tool.off)
+        self.assertTrue((self.scratch / "out.csv").is_file())
 
 
 class TheChildEnvironment(_Base):

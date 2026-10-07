@@ -264,11 +264,87 @@ TEXTS = {
     "load_error": "The dataset could not be loaded: {error}. Nothing ran.",
     "capped": ("Not run. This turn already ran {cap} calculations, the most "
                "for one turn. Answer with what you have."),
+    "changed": ("WARNING: {count} file(s) of the {place} changed during this "
+                "calculation, and the guard did not stop it: {files}. The "
+                "calculation tool is off for the rest of this session. Tell "
+                "the person to check these files."),
+    "off": ("Not run. The calculation tool is off for this session, because "
+            "an earlier calculation changed files of the {place}."),
 }
 # The run log outcome of each status.
 OUTCOMES = {"ok": "done", "declined": "declined", "blocked": "blocked",
             "refused": "skipped", "refused_no_person": "skipped",
-            "syntax_error": "skipped", "capped": "skipped"}
+            "syntax_error": "skipped", "capped": "skipped",
+            "off": "skipped"}
+
+
+# The change check reads at most this many entries of the root folder. A
+# survey folder holds far fewer. Above the limit it reads only the folder of
+# the dataset.
+MAX_WATCHED = 100_000
+MAX_CHANGES_SHOWN = 10
+
+
+def watch_state(root: Path, scratch: Path, near: Path,
+                mode: str | None = None) -> tuple[str, dict]:
+    """The state of the entries below ``root`` that a calculation must not
+    change: the kind, and for a file its size and modification time, by
+    path. The scratch folder is left out. A folder counts only by being
+    there, because a new scratch folder changes the time of its parent.
+
+    The main program reads this before and after each run. The code of the
+    calculation runs in the child process and cannot reach it, so a change
+    that got past the guard of the child is still seen. ``mode`` "root"
+    reads the whole root; "near" reads only the folder of ``near``. With no
+    mode, the root is read, and "near" is used when the root holds more
+    than MAX_WATCHED entries."""
+    skip = os.path.normcase(str(Path(scratch).resolve()))
+    state: dict[str, tuple] = {}
+
+    def walk(folder: str) -> bool:
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            return True
+        for entry in entries:
+            if os.path.normcase(entry.path) == skip:
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                state[entry.path] = ("folder",)
+            elif entry.is_file(follow_symlinks=False):
+                state[entry.path] = ("file", info.st_size, info.st_mtime_ns)
+            else:
+                state[entry.path] = ("other", info.st_size, info.st_mtime_ns)
+            if len(state) > MAX_WATCHED:
+                return False
+            if is_dir and not walk(entry.path):
+                return False
+        return True
+
+    if mode in (None, "root"):
+        if walk(str(root)) or mode == "root":
+            return "root", state
+        state.clear()
+    walk(str(Path(near).parent))
+    return "near", state
+
+
+def watch_changes(root: Path, before: dict, after: dict) -> list[str]:
+    """The entries that are new, gone or changed, as paths inside ``root``."""
+    out = []
+    for path in sorted(set(before) | set(after)):
+        old, new = before.get(path), after.get(path)
+        if old == new:
+            continue
+        word = "new" if old is None else "gone" if new is None else "changed"
+        rel = runlog.within(Path(path), root) or os.path.basename(path)
+        out.append(f"{word} {rel}")
+    return out
 
 
 def _refusal(reason: str) -> str:
@@ -536,6 +612,8 @@ class Calculator:
         self.per_turn = per_turn
         self.calls = 0
         self.run_id = runlog.new_run_id()
+        # True after a run changed files of the root: the tool is off then.
+        self.off = False
 
     # -- the turn --------------------------------------------------------
 
@@ -597,6 +675,9 @@ class Calculator:
                         else str(path)[:200] if isinstance(path, str)
                         else "")}
         self.calls += 1
+        if self.off:
+            return self._done(call, "off",
+                              TEXTS["off"].format(place=self.place))
         if self.calls > self.per_turn:
             return self._done(call, "capped",
                               TEXTS["capped"].format(cap=self.per_turn))
@@ -664,11 +745,20 @@ class Calculator:
             except Exception as exc:  # noqa: BLE001 - said to the model
                 return self._done(call, "load_error",
                                   TEXTS["load_error"].format(error=str(exc)))
+        # The change check: the guard of the child is not a sandbox, so the
+        # main program compares the root folder before and after the run.
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        mode, before = watch_state(self.root, self.scratch, target)
         result = run_python(
             target, code, self.scratch, columns=call["columns"],
             read_roots=[str(self.root)] if call["answer"] == "yes" else [],
             mask=self.mask, masked=bool(self.mask), root=self.root,
             time_limit=self.time_limit, cancelled=cancelled)
+        _, after = watch_state(self.root, self.scratch, target, mode)
+        changes = watch_changes(self.root, before, after)
+        if changes:
+            self.off = True
+            result = dict(result, changed=changes)
         return self._ran(call, result)
 
     def _target(self, path: Any) -> Path:
@@ -716,6 +806,15 @@ class Calculator:
             footer = TEXTS["timed_out"].format(limit=round(self.time_limit))
         elif status == "cancelled":
             footer = TEXTS["cancelled"]
+        changes = result.get("changed") or []
+        if changes:
+            status = "changed"
+            shown = changes[:MAX_CHANGES_SHOWN]
+            files = "; ".join(shown) + (
+                f"; and {len(changes) - len(shown)} more"
+                if len(changes) > len(shown) else "")
+            footer = TEXTS["changed"].format(count=len(changes),
+                                             place=self.place, files=files)
         body = result.get("output", "")
         if result.get("cut_child"):
             body = body.rstrip("\n") + "\n" + CHILD_CUT_LINE.format(
@@ -741,6 +840,8 @@ class Calculator:
             try:
                 self.show(screen_line(call["rel"] or "?", status, seconds,
                                       call["code"]))
+                if status == "changed":
+                    self.show(_shown(text.splitlines()[-1]))
             except Exception:  # noqa: BLE001 - the line is a courtesy
                 pass
         return Answer(text, status, key)
@@ -769,6 +870,7 @@ class Calculator:
             "output_sha256": hashlib.sha256(text.encode()).hexdigest(),
             "printed_chars": result.get("printed_chars"), "cut": cut,
             "seconds": seconds,
+            "changed": (result.get("changed") or [])[:50] or None,
         }
         runlog.RunLog(self.log_dir, "calc", self.survey_id,
                       run_id=self.run_id).record(

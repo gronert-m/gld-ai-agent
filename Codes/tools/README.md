@@ -62,7 +62,10 @@ calc_log.jsonl. The pack is not gated, because code that only reads asks
 nothing; the tool asks its own yes. `tests/test_calc.py` holds the correct
 work and the blocks, and `tests/test_calc_windows.py` holds the checks for a
 WB laptop. The guard stops model mistakes and plain injections. It is not a
-sandbox.
+sandbox: code that attacks the guard itself can get past it. So `calc.py`
+compares the survey folder before and after each run, in the main program
+where the code cannot reach (the calculation change check). A change shows a
+WARNING, goes into the log, and turns the tool off for the session.
 
 The three GLD tools are read-only static audits. They were ported from the
 Codex-like agent scaffold and adapted: flat imports, the folder parser pulled
