@@ -26,22 +26,22 @@ For a PDF the outline holds:
   "Si la respuesta es 2, pase a P8". A line that holds only an id of the
   shape is also a mention: pypdf gives the target of a skip column, such
   as "B3" after "2. No", as a line of its own. Such a line can print
-  routing that the routing rule does not know, so it withholds the proof
+  routing that the routing rule does not know, so it withholds the hint
   of no routing (docmap_claims.features);
 * ``option_lines``: the count of coded option lines on each page, for
-  example "1. Yes" or "97. Other";
+  example "1. Yes" or "97. Other". Only the forms "1." and "1)" count;
 * ``text_hashes``: a short hash of the folded text of each page with text,
   so a reader and the mapper know a page with the same text.
 
 A file that is not a PDF gets its rows and sheets from
 survey_tools.document_rows.
 
-The two absences that code can prove for the whole document come from
-this outline (docmap_claims.features): no routing line and no id mention
-on any page, and no coded option line on any page. A word search alone is
-not that proof (design section "Three facts"). A document can still print
-routing in words with no id, such as "End the interview", so each reader
-searches one time for a skip rule before it accepts ``no_routing``.
+Code proves no absence from this outline. A page with no routing line, no
+id mention and no coded option line can still print routing in words
+("End the interview"), a column of codes, or options such as "[1] Yes",
+"1 - Yes" or "Yes ..... 1". So docmap_claims.features gives each absence
+as a hint, and a reader searches one time before it accepts one (check
+round 3).
 
 This module reads files only. It makes no model call and no network call,
 and it writes no file.
@@ -101,6 +101,8 @@ _MENTION = {name: re.compile(r"(?<![A-Za-z0-9])(" + end + r")(?![0-9])")
 _BARE = {name: re.compile(r"^\s*(" + end + r")[A-Za-z]?\s*"
                           r"(?:\(\s*[a-z]\s*\))?\s*[.):\]]?\s*$")
          for name, _, end in ID_SHAPES}
+# A coded option in the form "1. Yes" or "1)". Other forms do not match, so
+# a page with no match is no proof that the page prints no code.
 OPTION_LINE = re.compile(r"^\s*\d{1,3}[.)]\s+\S")
 # "->", the Unicode blocks Arrows, Supplemental Arrows-A and Supplemental
 # Arrows-B, the arrows of Dingbats (U+2794-U+27BF), the first arrows of

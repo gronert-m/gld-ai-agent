@@ -2,7 +2,9 @@
 
 Added (2026-10-06, document map). The PDFs are made by the tests with
 invented text. Each rule is tested in both directions: the outline finds
-what a page prints, and it proves an absence only when every page has text.
+what a page prints, and it gives an absence only when every page has
+text. Code proves no absence, so an absence has the check "hint" (check
+round 3).
 The page "1. Employee  B12" is the form of GEO 2024 page 5: routing with no
 skip word.
 """
@@ -148,7 +150,8 @@ class OutlineTests(unittest.TestCase):
 
 
 class FeatureTests(unittest.TestCase):
-    """The two absences that code proves for the whole document."""
+    """The two absences that code finds for the whole document. Each one
+    is a hint (check round 3)."""
 
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
@@ -159,13 +162,13 @@ class FeatureTests(unittest.TestCase):
         read = outline.read_pages(fakes.write_pdf(self.root / "q.pdf", pages))
         return claims.features(outline.pdf_outline(read), len(read.texts))
 
-    def test_no_routing_is_checked_when_every_page_has_text_and_ids(self):
+    def test_no_routing_is_a_hint_when_every_page_has_text_and_ids(self):
         found = self.features([
             page("A1. Age?", "1. Under 15", "2. 15 or more"),
             page("A2. Sex?", "1. Male", "2. Female", "A3. Married?",
                  "A4. School?", "A5. Work?", "1. Yes", "2. No"),
         ])
-        self.assertEqual({"state": "absent", "check": "checked",
+        self.assertEqual({"state": "absent", "check": "hint",
                           "source": "code"}, found["skip_rules"])
         self.assertEqual("present", found["code_lists"]["state"])
 
@@ -239,7 +242,7 @@ class FeatureTests(unittest.TestCase):
     def test_no_id_shape_leaves_the_routing_unknown(self):
         found = self.features([page("How old are you?", "Write the age.")])
         self.assertEqual("unknown", found["skip_rules"]["state"])
-        self.assertEqual({"state": "absent", "check": "checked",
+        self.assertEqual({"state": "absent", "check": "hint",
                           "source": "code"}, found["code_lists"])
 
 

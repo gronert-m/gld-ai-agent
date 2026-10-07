@@ -42,17 +42,20 @@ slice in each section find and in the LS read.
 - A fact with a page and a quote is a pointer. The reader reads that page
   first, and it searches the whole document as before when the page does
   not answer. A map entry is never a page read.
-- A topic in `not_printed`, and an agent with no questions in a document,
-  are hints. The reader searches one time before it accepts them.
-- Only two absences are proven by code, for the whole document:
-  `no_routing` (an id shape, text on every page, no routing line, no
-  line that names an id after its start, and no line that holds only an
-  id) and `no_coded_options` (text on every page, and no coded option
-  line). The slice leaves `no_routing` out when a section of the map
-  holds a skip rule quote that code did not refute.
-- Code does not find routing in words with no id, such as "End the
-  interview". So the reader searches one time for a skip rule before it
-  accepts `no_routing`.
+- Every absence is a hint: a topic in `not_printed`, an agent with no
+  questions in a document, and `no_routing`. A hint never lets the reader
+  skip a page or a document. The reader searches one time before it
+  accepts a hint.
+- Code proves no absence. `no_routing` comes from code (an id shape, text
+  on every page, no routing line, no line that names an id after its
+  start, and no line that holds only an id). Code does not find routing
+  in words with no id, such as "End the interview", or in a column of
+  codes, so `no_routing` stays a hint. The slice leaves it out when a
+  section of the map holds a skip rule quote that code did not refute.
+- The stored map also records when code finds no coded option line
+  (`code_lists` absent, check "hint"), but the slice does not show it.
+  The outline knows only "1." and "1)", and a questionnaire can print
+  "[1] Yes", "1 - Yes" or "Yes ..... 1".
 
 ## The limits of the mapping step
 

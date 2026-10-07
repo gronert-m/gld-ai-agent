@@ -106,7 +106,7 @@
       "properties": {
         "state": {"enum": ["present", "absent", "unknown"]},
         "pages": {"$ref": "#/$defs/page_list"},
-        "check": {"enum": ["checked", "refuted"]},
+        "check": {"enum": ["hint"]},
         "source": {"const": "code"}
       }
     },

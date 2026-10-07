@@ -16,14 +16,18 @@ the opening of a find or of the LS read, or None. The rules:
 * A present fact gives its page and its quote. The reader reads that page
   first; the map is a pointer, never a page read (point 5: "read first",
   not "read only").
-* ``not_printed`` and "no questions of this agent" are hints. The reader
-  searches one time before it accepts them (point 1).
-* ``no_routing`` and ``no_coded_options`` are the two document-level
-  absences that code proves on every page (docmap_claims.features). The
-  slice leaves ``no_routing`` out when a section of the map holds a
-  skip_rules quote that code did not refute. Code does not find routing
-  in words with no id, so the prompt tells the reader to search one time
-  for a skip rule before it accepts ``no_routing``.
+* Every absence is a hint: ``not_printed``, "no questions of this agent"
+  and ``no_routing``. A hint never lets the reader skip a page or a
+  document, and the reader searches one time before it accepts it (point
+  1, check round 3).
+* ``no_routing`` comes from code: no routing line and no id mention on any
+  page (docmap_claims.features). Code does not know every routing form,
+  such as routing in words with no id or a column of codes, so it stays a
+  hint. The slice leaves it out when a section of the map holds a
+  skip_rules quote that code did not refute.
+* The slice does not show the absence of coded options. The outline knows
+  only the option forms "1." and "1)", and a reader copies each option
+  with its code from the pages that it reads, so that hint saves no read.
 * A claim that the code check refuted is left out, so the reader treats it
   as unknown. A claim that an earlier find contradicted (recall.jsonl) is
   left out too.
@@ -208,12 +212,9 @@ def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
         if mine:
             entry["routing_pages"] = _ranges(mine)
     elif routing.get("state") == "absent" \
-            and routing.get("check") == claims.CHECKED \
             and NO_ROUTING not in refuted and not _model_routing(held):
+        # A hint: the prompt tells the reader to search one time.
         entry[NO_ROUTING] = True
-    options = features.get("code_lists") or {}
-    if options.get("state") == "absent" and options.get("check") == claims.CHECKED:
-        entry["no_coded_options"] = True
     images = outline.get("image_pages") or []
     if images:
         entry["image_pages"] = _ranges(images)

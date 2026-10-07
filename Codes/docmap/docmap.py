@@ -45,7 +45,7 @@ def _state_lines(plan: mapper.Plan) -> list[str]:
         if routing.get("state") == "present":
             said.append(f"routing on {len(routing.get('pages') or [])} pages")
         elif routing.get("state") == "absent":
-            said.append("no routing line (checked)")
+            said.append("no routing line found (hint)")
         if outline.get("image_pages"):
             said.append(f"{len(outline['image_pages'])} image pages")
         if not document.model:

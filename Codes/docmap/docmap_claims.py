@@ -1,4 +1,4 @@
-"""The code checks of a model answer, and the claims that code proves.
+"""The code checks of a model answer, and the findings of code.
 
 Added (2026-10-06, document map). Code checks every page number and every
 quote of a mapping answer before the map is saved:
@@ -26,20 +26,24 @@ errors, and the adapter sends them to the model in the repair message, so
 each failed page and quote is named. In the keep mode (after the last
 repair) it keeps every claim and marks each failed one "refuted".
 
-``features`` gives the two absences that code can prove for the whole
-document, from the free outline:
+``features`` gives two findings of code for the whole document, from the
+free outline. Code proves no absence. Each absence gets the check "hint",
+because a questionnaire can print a form that the patterns of the outline
+do not know (check round 3):
 
-* skip_rules: absent and "checked" only when the document has an id shape,
-  every page has text, no page has a routing line, and no line names an id
-  after its start or holds only an id (the outline ``id_mentions``). Code
-  does not find routing in words with no id, such as "End the interview",
-  so each reader searches one time for a skip rule before it accepts it;
-* code_lists: absent and "checked" only when every page has text and no
-  page has a coded option line.
+* skip_rules: absent only when the document has an id shape, every page
+  has text, no page has a routing line, and no line names an id after its
+  start or holds only an id (the outline ``id_mentions``). Code does not
+  find routing in words with no id, such as "End the interview", or in a
+  column of codes;
+* code_lists: absent only when every page has text and no page has a
+  coded option line. The outline knows only "1." and "1)", and a
+  questionnaire can print "[1] Yes", "1 - Yes" or "Yes ..... 1". The slice
+  does not show this absence (docmap_use).
 
-Every other absence is a hint. The model's ``not_printed`` keys are never
-"checked", because a word search does not prove that a document does not
-print a topic (design section "Three facts", challenge point 1).
+The model's ``not_printed`` keys are hints too, because a word search does
+not prove that a document does not print a topic (design section "Three
+facts", challenge point 1).
 
 This module makes no model call and writes no file.
 """
@@ -64,6 +68,8 @@ document_text = outline_module.document_text
 CHECKED = "checked"
 REFUTED = "refuted"
 IMAGE = "image"
+# The check of an absence that code found on every page but cannot prove.
+HINT = "hint"
 ANCHOR_ID_CHARS = 8
 MAX_ERRORS = 30
 QUOTE_SHOWN = 60
@@ -265,7 +271,8 @@ def check_answer(answer: Any, parts: list[Part]
 
 
 def features(outline: dict[str, Any], pages: int) -> dict[str, Any]:
-    """The two document-level claims of code (see the module note)."""
+    """The two document-level findings of code (see the module note). An
+    absence is always a hint."""
     images = list(outline.get("image_pages") or [])
     routing = sorted(int(page) for page in outline.get("routing_lines") or {})
     options = sorted(int(page) for page in outline.get("option_lines") or {})
@@ -276,7 +283,7 @@ def features(outline: dict[str, Any], pages: int) -> dict[str, Any]:
                                "source": "code"}
     elif every_page_text and outline.get("id_shape") \
             and not outline.get("id_mentions"):
-        found["skip_rules"] = {"state": "absent", "check": CHECKED,
+        found["skip_rules"] = {"state": "absent", "check": HINT,
                                "source": "code"}
     else:
         found["skip_rules"] = {"state": "unknown", "source": "code"}
@@ -284,7 +291,7 @@ def features(outline: dict[str, Any], pages: int) -> dict[str, Any]:
         found["code_lists"] = {"state": "present", "pages": options,
                                "source": "code"}
     elif every_page_text:
-        found["code_lists"] = {"state": "absent", "check": CHECKED,
+        found["code_lists"] = {"state": "absent", "check": HINT,
                                "source": "code"}
     else:
         found["code_lists"] = {"state": "unknown", "source": "code"}
@@ -334,5 +341,5 @@ def merge_parts(chunks: list[dict[str, Any]]) -> dict[str, Any]:
     return {"summary": summary, "sections": sections}
 
 
-__all__ = ["CHECKED", "IMAGE", "Part", "REFUTED", "check_answer", "features",
-           "merge_parts", "quote_check"]
+__all__ = ["CHECKED", "HINT", "IMAGE", "Part", "REFUTED", "check_answer",
+           "features", "merge_parts", "quote_check"]

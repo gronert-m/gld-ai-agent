@@ -17,6 +17,32 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: every absence of the document map is a hint (hash: pending)
+
+What changed: code no longer claims that it proves an absence.
+
+- The map slice no longer gives `no_coded_options`. Code counted only the
+  answer options that start with "1." or "1)". A questionnaire can print
+  "[1] Yes", "1 - Yes", "Yes ..... 1" or "1 = Yes", and the slice then
+  said "no coded options" for a document that prints a code on every
+  option.
+- `no_routing` is now a **hint**, as the other absences are. The stored
+  map gives the check "hint" in place of "checked". Code does not know
+  every routing form: routing in words with no id, or a column of codes.
+- Both prompts say that every absence of the map is a hint. A hint never
+  lets a reader skip a page or a document.
+
+Why: the third check found that the slice gave `no_coded_options` as an
+absence that code proves, but code does not prove it. A reader that
+trusted it could skip the search for a code list. The same test applies
+to `no_routing`, so it is a hint too.
+
+What you will see: no change for GEO. The GEO main questionnaire keeps its
+pages, its ids and its routing pages, and every GEO questionnaire prints
+"1." options. For a document where code finds no routing line,
+`python3 Codes/docmap/docmap.py <survey>` now says "no routing line found
+(hint)" in place of "no routing line (checked)".
+
 ## 2026-10-07: a reader searches one time before it accepts "no routing" (hash: pending)
 
 What changed: two fixes to `no_routing` from the second check.

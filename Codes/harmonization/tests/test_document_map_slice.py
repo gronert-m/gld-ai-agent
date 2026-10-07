@@ -142,6 +142,43 @@ class FindSliceTests(unittest.TestCase):
             self.assertNotIn("Do not search that document for skip rules",
                              within, path.name)
 
+    def test_every_absence_is_a_hint_in_both_prompts(self):
+        # Added (2026-10-07, check round 3). Code proves no absence. Both
+        # prompts call every absence a hint, a hint never lets the reader
+        # skip a page or a document, and no prompt names the absence of
+        # coded options.
+        for path in (qx.FIND_PROMPT, qx.PROMPT):
+            within = " ".join(qx.prompt_for_map(
+                path.read_text(encoding="utf-8"), True).split())
+            self.assertIn('Every absence in the map is a hint: `not_printed`, '
+                          '`questions` "none (hint)" and `no_routing`.',
+                          within, path.name)
+            self.assertIn("A hint never lets you skip a page or a document",
+                          within, path.name)
+            self.assertIn("in a column of codes", within, path.name)
+            self.assertNotIn("no_coded_options", within, path.name)
+
+    def test_a_code_absence_reaches_the_find_only_as_a_hint(self):
+        # Added (2026-10-07, check round 3). A stored map where code found
+        # no routing line and no coded option line: the find still gets its
+        # pages, `no_routing` (a hint in the prompt) and no
+        # `no_coded_options`.
+        held = stored_map(self.digest, "GEO")
+        held["features"] = {
+            "skip_rules": {"state": "absent", "check": "hint",
+                           "source": "code"},
+            "code_lists": {"state": "absent", "check": "hint",
+                           "source": "code"}}
+        docmap_store.save(docmap_store.folder_for(self.root), held)
+        _, runner = self.run_find()
+        entry = json.loads(runner.texts[0])["document_map"]["documents"][0]
+        self.assertEqual("1-2", entry["pages"])
+        self.assertIs(True, entry["no_routing"])
+        self.assertNotIn("no_coded_options", entry)
+        self.assertNotIn("no_coded_options", runner.system)
+        self.assertIn("A hint never lets you skip a page",
+                      " ".join(runner.system.split()))
+
 
 class ReadSliceTests(unittest.TestCase):
     def setUp(self):

@@ -734,11 +734,10 @@ before any model call, with the status "outline_only".
 **Id mention.** A line of a questionnaire page that names a question id
 after the start of the line, for example "If No, proceed to B5". Such a
 line can print routing in words that code does not know, so one id
-mention in a document stops code from proving that the document prints
-no routing (see **structural absence**). A line that holds only a
-question id is also a mention, such as the target "B3" of a skip column
-on the line after "2. No". The id that starts a question line is not a
-mention.
+mention in a document withholds `no_routing` (see **structural
+absence**). A line that holds only a question id is also a mention, such
+as the target "B3" of a skip column on the line after "2. No". The id
+that starts a question line is not a mention.
 
 **Call group.** The pages that one mapping call sends: the small documents
 of one survey together, or one chunk of a long document. One call group
@@ -753,20 +752,21 @@ first": the agent reads the mapped pages first, and it searches the whole
 document as before when the map says nothing or the page does not answer.
 A map entry is never a page read.
 
-**Hint.** An absence that the map gives but code cannot prove, such as
-"this document does not print own-use production". A reader searches one
-time before it accepts a hint. A report or a manual can still print the
-topic.
+**Hint.** An absence that the map gives, such as "this document does
+not print own-use production". Code proves no absence, so every absence
+of the map is a hint, also a **structural absence**. A reader searches
+one time before it accepts a hint, and a hint never lets it skip a page
+or a document. A report or a manual can still print the topic.
 
-**Structural absence.** One of the two absences that code proves for a
-whole document: no routing line and no **id mention** on any page (the
-document has a question id shape and every page has text), and no coded
-option line on any page (every page has text). The slice shows them as
-`no_routing` and `no_coded_options`. The slice leaves `no_routing` out
-when a section of the map holds a skip rule quote that code did not
-refute. Code does not find routing in words with no id, such as "End the
-interview", so a reader searches one time for a skip rule before it
-accepts `no_routing`. Every other absence is a **hint**.
+**Structural absence.** An absence that code finds in the **free
+outline** of a whole document: no routing line and no **id mention** on
+any page (the document has a question id shape and every page has text).
+The slice shows it as `no_routing`, and it is a **hint**: code does not
+find routing in words with no id, such as "End the interview", or in a
+column of codes. The slice leaves `no_routing` out when a section of the
+map holds a skip rule quote that code did not refute. Code also records
+when no page has a coded option line, but the slice does not show it,
+because the outline knows only the option forms "1." and "1)".
 
 **Recall check.** The free check after an accepted find or LS read. Code
 compares the pages and the facts that the find cited with the map, and

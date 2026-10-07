@@ -9,6 +9,7 @@ are invented.
 """
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -101,7 +102,7 @@ class SliceTests(cases.MapperCase):
         found = use.slice_for(survey, listed, "LS")
         self.assertEqual(["new.pdf"], found["not_mapped"])
 
-    def test_no_routing_shows_only_when_code_checked_it(self):
+    def test_no_routing_shows_only_when_code_found_no_routing(self):
         survey = self.survey(questionnaires={"plain.pdf": [
             fakes.page("A1. Age?", "1. Under 15", "A2. Sex?", "A3. Married?",
                        "A4. School?", "A5. Work?", "1. Yes", "2. No")]})
@@ -111,6 +112,11 @@ class SliceTests(cases.MapperCase):
         plan, _, _ = self.run_map(survey, [answer])
         entry = use.slice_for(survey, documents(plan), "DEM")["documents"][0]
         self.assertIs(True, entry["no_routing"])
+        # Added (2026-10-07, check round 3): the stored absence is a hint.
+        self.assertEqual({"state": "absent", "check": "hint",
+                          "source": "code"},
+                         self.held(survey, "plain.pdf")["features"]
+                         ["skip_rules"])
         # The survey of the other tests prints routing, so it has none.
         other = self.survey("RTE_2024_LFS")
         plan, _, _ = self.run_map(other, [cases.good_answer()])
@@ -208,6 +214,89 @@ class SliceTests(cases.MapperCase):
         # The checked filter page and facts stay.
         self.assertIn("filter_pages", main)
         self.assertIn("min_age", main["facts"])
+
+    def test_option_forms_never_give_no_coded_options(self):
+        # Added (2026-10-07, check round 3). The outline counts only the
+        # options "1." and "1)", so code cannot prove that a document
+        # prints no code. Invented forms print a code on every option in
+        # another form, and "1. Yes" is the control. On the real path
+        # (prepare, a scripted answer, slice_for) no slice says "no coded
+        # options", each slice keeps its pages and its anchor, and a stored
+        # absence is a hint that fits the schema.
+        from jsonschema import Draft202012Validator  # noqa: PLC0415
+
+        schema = json.loads(mapper.MAP_SCHEMA_PATH.read_text(encoding="utf-8"))
+        forms = {"OPA": ("[1] Yes", "[2] No"), "OPB": ("1 - Yes", "2 - No"),
+                 "OPC": ("(1) Yes", "(2) No"), "OPD": ("1 = Yes", "2 = No"),
+                 "OPE": ("1 Yes", "2 No"),
+                 "OPF": ("Yes ........ 1", "No ......... 2"),
+                 "OPG": ("Yes 1     No 2", "Don't know 8"),
+                 "OPH": ("1. Yes", "2. No")}
+        states = {}
+        for code, (first, second) in forms.items():
+            survey = self.survey(f"{code}_2024_LFS", questionnaires={
+                "form.pdf": [
+                    fakes.page("A1. Did you work?", first, second,
+                               "A2. Did you have a job?", first, second,
+                               "A3. Did you look for work?", first, second),
+                    fakes.page("A4. Are you available?", first, second,
+                               "A5. Do you want more hours?", first,
+                               second)]})
+            answer = {"documents": [{"file": "form.pdf", "summary": "A form.",
+                                     "sections": {"LS": fakes.section(
+                                         [[1, 2]], (1, "A1."))}}]}
+            plan, _, _ = self.run_map(survey, [answer])
+            held = self.held(survey, "form.pdf")
+            lists = held["features"]["code_lists"]
+            states[first] = lists["state"]
+            if lists["state"] == "absent":
+                self.assertEqual("hint", lists["check"], first)
+            self.assertEqual([], [error.message for error in
+                                  Draft202012Validator(schema).iter_errors(held)],
+                             first)
+            entry = use.slice_for(survey, documents(plan), "LS")["documents"][0]
+            self.assertNotIn("no_coded_options", entry, first)
+            self.assertEqual(("1-2", 'p1: "A1."'),
+                             (entry["pages"], entry["anchor"]), first)
+        # The outline does not know the other forms: their absence is only
+        # a hint. The control form gives the options of both pages.
+        self.assertEqual("absent", states["[1] Yes"])
+        self.assertEqual("absent", states["1 - Yes"])
+        self.assertEqual("present", states["1. Yes"])
+        self.assertEqual([1, 2], lists["pages"])
+
+    def test_a_geo_form_keeps_its_ids_pages_and_routing_pages(self):
+        # Added (2026-10-07, check round 3). The other direction: a form in
+        # the GEO shape (dotted ids, and "1." options that end with a
+        # target id or "continue") keeps its ids, its pages and its routing
+        # pages, and its slice gives no absence of routing or of codes.
+        pages = [
+            fakes.page("A1. How old are you?", "A2. Sex?", "1. Male",
+                       "2. Female"),
+            fakes.page("B. Employment", "B1. Did you work last week?",
+                       "1. Yes  B3", "2. No  continue",
+                       "B2. Did you have a job?", "1. Yes  B3", "2. No  C1"),
+            fakes.page("B3. What is your status?", "1. Employee  B12",
+                       "2. Own business", "C1. Did you look for work?",
+                       "1. Yes", "2. No"),
+        ]
+        survey = self.survey(questionnaires={"main.pdf": pages})
+        answer = {"documents": [{"file": "main.pdf", "summary": "The form.",
+                                 "sections": {"LS": fakes.section(
+                                     [[2, 3]], (2, "B. Employment"))}}]}
+        plan, _, _ = self.run_map(survey, [answer])
+        held = self.held(survey, "main.pdf")
+        self.assertEqual("letter-dotted", held["outline"]["id_shape"])
+        self.assertEqual({"1": ["A1", "A2"], "2": ["B1", "B2"],
+                          "3": ["B3", "C1"]}, held["outline"]["ids_by_page"])
+        self.assertEqual({"state": "present", "pages": [2, 3],
+                          "source": "code"}, held["features"]["skip_rules"])
+        entry = use.slice_for(survey, documents(plan), "LS")["documents"][0]
+        self.assertEqual("2-3", entry["pages"])
+        self.assertEqual('p2: "B. Employment"', entry["anchor"])
+        self.assertEqual("2-3", entry["routing_pages"])
+        self.assertNotIn("no_routing", entry)
+        self.assertNotIn("no_coded_options", entry)
 
 
 class RecallTests(cases.MapperCase):

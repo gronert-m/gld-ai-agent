@@ -22,18 +22,20 @@ the map first, before the bookmarks, the page map and the log index:
    them in one request.
 2. A fact gives a page and a quote. Read that page before you use the fact.
    When the page does not answer, search the whole document as before.
-3. `not_printed`, and `questions` "none (hint)", are hints. Search one
-   time for such a topic before you write that the document does not print
-   it. A report or a manual can still print it. `map` "partial" means that
-   some pages of the document have no map.
+3. Every absence in the map is a hint: `not_printed`, `questions` "none
+   (hint)" and `no_routing`. Code and the model can miss a form that a
+   document prints. A hint never lets you skip a page or a document that
+   you read when there is no map. Search one time for such a topic before
+   you write that the document does not print it. A report or a manual can
+   still print it. `map` "partial" means that some pages of the document
+   have no map.
 4. `routing_pages` lists the pages of your section where code found a
    routing line. `no_routing` true means that code found no routing line
    and no question id outside a question start on any page of the
-   document. A document can still print routing in words with no id, such
-   as "end the interview". Search that document one time for a skip rule
-   before you write that it has none.
-   `no_coded_options` true means that code found no coded answer option on
-   any page of the document.
+   document. Code does not know every routing form. A document can print
+   routing in words with no id, such as "end the interview", or in a
+   column of codes. Search that document one time for a skip rule before
+   you write that it has none.
 5. Search a document in `not_mapped`, and a topic that the map does not
    give, as before.
 6. A map entry is not a page read. Cite a page only after you saw it.
