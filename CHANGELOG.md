@@ -17,7 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-07: the underemployment rule check reads two or more wish questions (hash: pending)
+## 2026-10-07: the entries of this push carry their hashes, and the minimum-age pages are pinned again (hash: pending)
+
+What changed: `schema-sources.json` pins `EDU/VAR-ed_mod_age.md` and
+`LAB/VAR-minlaborage.md` to 11d1b72, the commit of the two pages on
+harmonization-2. The catalog was built again. The contracts of ed_mod_age
+and minlaborage change only in the commit and the url of their source. The
+entries of the later-list results group carry the hashes of their commits.
+The eight entries of the cost, hygiene and archive groups, which said
+"pending", carry their hashes too, because this push is the next push
+after them.
+
+Why: the rebase onto harmonization-2 gave the page commit a new hash, so
+the old pin named a commit outside the history.
+
+What you will see: the tools do not change. The text of the two pages and
+the guidance of the two contracts do not change. The audit gives 51 of 51
+for each probe.
+
+---
+
+## 2026-10-07: the underemployment rule check reads two or more wish questions (hash: e7679a0)
 
 What changed: the role `wish` of the routes of `underemployment` can name a
 list of questions, for example a question about more hours and a question
@@ -37,7 +57,7 @@ push as the entry below, so the paid rebuild question for JOB comes once.
 The fill prompt asks for a list when the survey asks two or more wish
 questions.
 
-## 2026-10-07: code flags an underemployment code that breaks the owner's rule (hash: pending)
+## 2026-10-07: code flags an underemployment code that breaks the owner's rule (hash: a74ed18)
 
 What changed: the card of `underemployment` gets the **rule check**, as the
 cards of potential_lf and nlfreason have.
@@ -62,7 +82,7 @@ What you will see: the output schema of underemployment changes, so the
 next run on a survey with saved JOB work asks the paid rebuild question for
 JOB once. The fill prompt asks for the wish question.
 
-## 2026-10-07: firmsize_u gets a route for the open top band (hash: pending)
+## 2026-10-07: firmsize_u gets a route for the open top band (hash: ebeccfc)
 
 What changed: a route of `firmsize_u` can now give a blank.
 - A firm-size question often ends with an open band, for example "50 or
@@ -84,7 +104,7 @@ change, so the next run on a survey with saved JOB work asks the paid
 rebuild question for JOB once. On the card, the open band has its own
 route row.
 
-## 2026-10-07: the retry question lists LS after a questionnaire read with no question (hash: pending)
+## 2026-10-07: the retry question lists LS after a questionnaire read with no question (hash: 379bf87)
 
 What changed: the retry question at the start of a run now lists the labor
 agent (LS) when its questionnaire read found no question and its find then
@@ -103,7 +123,7 @@ What you will see: in that case, the start of the run asks "Type yes to run
 these finds again", and a yes runs one find and the fill of the LS cards.
 Other cases ask as before.
 
-## 2026-10-07: the classification and the key agent see the current label proposals (hash: pending)
+## 2026-10-07: the classification and the key agent see the current label proposals (hash: bb14c33)
 
 What changed: the labels that prep proposes from the questionnaire now reach
 the dataset classification and the key agent of harmonization-prep.
@@ -126,7 +146,7 @@ session, the classification and the key agent show the proposed and the
 reviewed labels of the variables with no label in the file. A survey with
 only the older reports shows no change.
 
-## 2026-10-07: code builds hhid and pid after the duplicate step (hash: pending)
+## 2026-10-07: code builds hhid and pid after the duplicate step (hash: c8a1c3c)
 
 What changed: when the duplicate step of prep fixed the key of the master
 dataset, the harmonization run now reads the **resolved key**.
@@ -152,7 +172,7 @@ once, so the run asks the rebuild question for SUR. On a survey with a
 period key in the master key, the wave check now gets that period key.
 Other surveys show no change.
 
-## 2026-10-07: the ed_mod_age card flags a column of the attainment question (hash: pending)
+## 2026-10-07: the ed_mod_age card flags a column of the attainment question (hash: 3b2f0d7)
 
 What changed: the card of `ed_mod_age` gets a flag when the column of its
 data minimum is the educational attainment question.
@@ -173,7 +193,7 @@ so. The owner wants the numbers with a flag, not a refusal.
 What you will see: on most surveys, nothing. No contract or payload
 changes.
 
-## 2026-10-07: the data minimum no longer depends on the exact words of the agent (hash: pending)
+## 2026-10-07: the data minimum no longer depends on the exact words of the agent (hash: f5cc2f9)
 
 What changed: code takes the minimum age from the data whenever the
 proposal of `minlaborage` or `ed_mod_age` is unresolved and gives no value.
@@ -195,7 +215,7 @@ What you will see: a documented age still wins. A run where the agent used
 the exact words gives the same cards as before. No contract or payload
 changes.
 
-## 2026-10-07: the minimum-age contracts state the data-minimum rule (hash: pending)
+## 2026-10-07: the minimum-age contracts state the data-minimum rule (hash: c9021f3; pages: 11d1b72)
 
 What changed: the contracts of `ed_mod_age` and `minlaborage` no longer
 hold sentences that forbid the data minimum.
@@ -220,7 +240,7 @@ once. The cards do not change.
 
 ---
 
-## 2026-10-07: a folder of many surveys with the name Data, Work or Archive asks too (hash: pending)
+## 2026-10-07: a folder of many surveys with the name Data, Work or Archive asks too (hash: 6ef3311)
 
 What changed: two fixes to the question back of a **folder of many
 surveys**.
@@ -249,7 +269,7 @@ question works as the answer.
 
 ---
 
-## 2026-10-07: a folder of many surveys never guesses the survey (hash: pending)
+## 2026-10-07: a folder of many surveys never guesses the survey (hash: e8bb2c6)
 
 What changed: the chat finds the surveys of its root folder by the **GLD
 layout**, `<country>/<survey>/<master>`. A chat rooted at a **folder of
@@ -289,7 +309,7 @@ makes it in the master folder of every survey and lists each one.
 
 ---
 
-## 2026-10-07: a name clash in an archive gets a number (hash: pending)
+## 2026-10-07: a name clash in an archive gets a number (hash: d511ba7)
 
 What changed: a file that moves into an archive folder that already holds a
 file of the same name takes a **numbered archive name**. `oldcopy.pdf`
@@ -317,7 +337,7 @@ file sits in the archive with a number before its extension.
 
 ---
 
-## 2026-10-06: an archive folder sits inside the folder of the files it holds (hash: pending)
+## 2026-10-06: an archive folder sits inside the folder of the files it holds (hash: 8a25282)
 
 What changed: the tools put an **archive folder** directly inside the
 folder of the files it holds. The four archives are
@@ -408,7 +428,7 @@ file count, and its files stay where they are.
 
 ---
 
-## 2026-10-07: the find prompt says that code sets minlaborage from the data (hash: pending)
+## 2026-10-07: the find prompt says that code sets minlaborage from the data (hash: d16f5f4)
 
 What changed: the LS passage of the find prompt (`section-find.md`) said
 that code "shows" on the card the youngest age with an answer in the
@@ -436,7 +456,7 @@ pass in one process, and 18 test lines lose their trailing spaces.
 
 ---
 
-## 2026-10-07: The request maximum counts the LS find after a read with no question (hash: pending)
+## 2026-10-07: The request maximum counts the LS find after a read with no question (hash: bd6da88)
 
 What changed: the most requests that a run can make now count one more
 find for the labor-status agent (LS). The page of the whole run says "at
@@ -459,7 +479,7 @@ payload or contract changes, and each session keeps its own limit of 10.
 
 ---
 
-## 2026-10-07: A survey with only codebooks gets no questionnaire read for LS (hash: pending)
+## 2026-10-07: A survey with only codebooks gets no questionnaire read for LS (hash: c8bc6d1)
 
 What changed: the labor-status agent (LS) reads its documents with a paid
 questionnaire read only when the document list holds a file that is not a
@@ -495,7 +515,7 @@ tiktoken (o200k_base) on invented surveys, first request of each session:
 
 ---
 
-## 2026-10-07: The token question of a change after questions names the size of a change (hash: pending)
+## 2026-10-07: The token question of a change after questions names the size of a change (hash: 8a113bd)
 
 What changed: in `[s]`, a message that asks to change the proposal and
 names a source (for example "Use the WDI definition of urban.") gets the

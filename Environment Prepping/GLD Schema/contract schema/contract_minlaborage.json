@@ -100,10 +100,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "ee3e5175bec1f289c526892c0d15b4b6563368b7",
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-minlaborage.md",
       "sha256": "2e99f1f6f9eb1a21b2622139ccea05294c90f2d6e8be1021fe870eebb66bb721",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/ee3e5175bec1f289c526892c0d15b4b6563368b7/Environment%20Prepping/GLD%20Schema/LAB/VAR-minlaborage.md"
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/11d1b723b35ec1c1312cdbb365940dda0feb4871/Environment%20Prepping/GLD%20Schema/LAB/VAR-minlaborage.md"
     },
     "canonical_label": "Labor module application age",
     "module": "MOD-LAB",
