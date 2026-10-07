@@ -254,6 +254,89 @@ class NoDocumentTests(lf.ParityCase):
         self.assertNotIn("from the data", card)
 
 
+class CodebookOnlyTests(lf.ParityCase):
+    """A survey whose only document is a codebook (Added 2026-10-07, cost).
+
+    Owner, 2026-10-04: "then if no quesitonnaire, it should just quickly
+    inspect the codebook to see if skip patterns are shown and if not, it
+    should start looking into the data". The LS run makes no questionnaire
+    read: the find works from the column index, and the fill gets the free
+    codebook check. The invented codebook PDF prints no skip word."""
+
+    BOOK = "TST_2024_LFS codebook.pdf"
+
+    def setUp(self):
+        super().setUp()
+        from test_document_access import make_pdf  # noqa: PLC0415
+
+        for pdf in (self.case.master / "Doc" / "Questionnaires").glob("*.pdf"):
+            pdf.unlink()
+        technical = self.case.master / "Doc" / "Technical"
+        technical.mkdir(parents=True, exist_ok=True)
+        self.book = make_pdf(technical / self.BOOK, [
+            {"lines": ["q_work Worked last week"]},
+            {"lines": ["q_search Looked for work"]}])
+        script = rf.RunScript()
+        script.find = lf.no_document_find
+        ask, lines, held = self.answers("a", "k", "k", "k", "k", "k")
+        code = section_run.run(self.survey, section="DEM", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+
+    def run_ls(self):
+        script = lf.no_document_script()
+        ask, lines, _held = self.answers()
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        return script, code, lines
+
+    def test_a_codebook_gets_no_read_and_the_fill_gets_the_free_check(self):
+        script, code, lines = self.run_ls()
+        self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
+        # (C) No questionnaire read: one find from the column index and one
+        # fill. Before, the kinds were questionnaire_read_task and
+        # section_fill_task.
+        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
+        find = script.sessions[0]["opening"]
+        self.assertIn("column_index", find)
+        self.assertEqual(LS, [entry["variable"] for entry in find["section_brief"]])
+        # The find can still read the codebook when it asks.
+        self.assertEqual([self.BOOK], [fact["file"] for fact in find["documents"]])
+        payload = payload_builder.load_current_payload(self.survey, section="LS")
+        self.assertFalse(qx.extract_path(self.work, payload.revision).exists())
+        # The retry question names a find, not a read, for this survey.
+        self.assertFalse(resume_scan._route_documents(self.survey, payload))
+        # (W) The fill gets the codebook check of code: one search of the
+        # PDF, no skip word, so every step comes from the data.
+        chain = script.sessions[1]["opening"]["runtime"]["route_chain"]
+        self.assertEqual("data", chain["source"])
+        self.assertEqual(self.BOOK, chain["codebook"])
+        self.assertEqual("the PDF codebook prints no skip word", chain["reason"])
+
+    def test_a_file_that_is_no_codebook_still_gets_the_read(self):
+        # The other direction: a Doc/Technical file whose name holds no
+        # codebook word may be a questionnaire, so the read runs (lstatus
+        # fix A2, F12).
+        self.book.rename(self.book.with_name("TST_2024_LFS form.pdf"))
+        script = lf.no_document_script()
+
+        def read(opening):
+            document = opening["documents"][0]["document_id"]
+            return [("read_questionnaire_pages", {"document_id": document,
+                                                  "pages": [1]}),
+                    ("submit_questionnaire_extract", rf.extract(document))]
+
+        script.read = read
+        ask, lines, _held = self.answers()
+        section_run.run(self.survey, section="LS", say=lines.append, ask=ask,
+                        runner_factory=script.factory)
+        self.assertEqual("questionnaire_read_task", script.kinds()[0],
+                         "\n".join(lines))
+        self.assertNotIn("section_find_task", script.kinds())
+        payload = payload_builder.load_current_payload(self.survey, section="LS")
+        self.assertTrue(resume_scan._route_documents(self.survey, payload))
+
+
 class SavedWorkTests(lf.ParityCase):
     """The saved LS work of 7a906b8 (the LAB payload of lstatus)."""
 

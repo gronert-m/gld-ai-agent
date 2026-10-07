@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: A survey with only codebooks gets no questionnaire read for LS (hash: pending)
+
+What changed: the labor-status agent (LS) reads its documents with a paid
+questionnaire read only when the document list holds a file that is not a
+codebook. A codebook is a file whose name holds a codebook word (codebook,
+dictionary, variable list and the like) or an .xml file, the rule of the
+decision order of the chain. When every document is a codebook, LS makes no
+read: its find is the model find from the column index, and its fill gets
+the free codebook check of code (the universe lines, the rule column, or
+one search of the PDF codebooks). A saved extract is still used, because it
+costs nothing. A questionnaire, or a file of Doc/Technical that is not a
+codebook, still gets the read. The retry question and the LS page say the
+same.
+
+Why: the owner's order is "reading off the file names in Doc/Questionnaires,
+not digging deep into the files", "then if no quesitonnaire, it should just
+quickly inspect the codebook to see if skip patterns are shown and if not,
+it should start looking into the data". Before, a survey with only a
+codebook paid one read of the codebook before the free check.
+
+What you will see: on such a survey the LS run shows the find, not
+"reading the questionnaire". The cost depends on the survey. Measured with
+tiktoken (o200k_base) on invented surveys, first request of each session:
+- 7 columns, a codebook PDF in Doc/Technical: read 4,887 and fill 23,185
+  (28,072) before; find 4,501 and fill 21,390 (25,891) now.
+- 307 columns: read 4,887 and fill 29,483 (34,370) before; find 10,801 and
+  fill 27,680 (38,481) now. The find holds the column index, so its first
+  request is larger than that of the read. A read of a codebook that is not
+  attached must read pages first, so it makes at least two requests: with
+  one page of about 510 tokens (2,040 characters, the mean GEO page) it
+  costs at least 39,767 before. A codebook PDF in Doc/Questionnaires that the read gets attached
+  can be read in one request, and then this change costs about 4,100
+  tokens more on a survey of 300 columns.
+
+---
+
 ## 2026-10-07: The token question of a change after questions names the size of a change (hash: pending)
 
 What changed: in `[s]`, a message that asks to change the proposal and

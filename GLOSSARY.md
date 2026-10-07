@@ -1096,7 +1096,9 @@ once: the universe lines of a DDI .xml codebook, the rule column of an Excel
 or CSV codebook (a column whose name holds universe, filter, skip, condition
 or "asked if"), or one search of the PDF codebooks for "skip", "go to", "if"
 and "universe". When the check finds no skip rule, every step comes from the
-data. No model request is made for the check.
+data. No model request is made for the check. A survey whose documents are
+all codebooks by their names gets no questionnaire read of LS (2026-10-07):
+this check, then the data.
 
 **Data minimum age.** The youngest approved age with an answer in the column
 that a minlaborage or ed_mod_age proposal names first (the school attendance
@@ -1408,10 +1410,11 @@ find and one fill. There are 9: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND
 (industry), OCC (occupation) and WAGE (wage). The labor-status agent (LS)
 runs on the normal path since 2026-10-05 (option B): one find and one fill
-of minlaborage, lstatus and icls_v. With a document, its find is the
-questionnaire read, and code builds the find from the extract (the
-**extract find**). With no document, its find is the model find from the
-**column index**, as for every other agent. Before option B, lstatus ran on
+of minlaborage, lstatus and icls_v. With a document that is not a
+codebook, its find is the questionnaire read, and code builds the find from
+the extract (the **extract find**). With only codebooks or no document, its
+find is the model find from the **column index**, as for every other agent
+(codebooks only since 2026-10-07). Before option B, lstatus ran on
 its own route path between the cards of `minlaborage` and `icls_v`.
 
 **Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
@@ -2183,13 +2186,14 @@ cannot hold. Under the split codes and the codes not in the table, at most
 named.
 
 **Extract find.** The find of the labor-status agent when the survey has
-a document. Code builds it from the saved lstatus questionnaire extract,
+a document that is not a codebook (since 2026-10-07). Code builds it from the saved lstatus questionnaire extract,
 with no second read of the PDFs. `minlaborage`, `lstatus` and `icls_v` get
 every question of the extract and no column, and the printed labor
 universe of the extract goes into the evidence of the fill. lstatus gets
 the classification "several questions"; the two others get "one question"
-(since 2026-10-05, option B). With no document, or an extract with no
-question, the LS find is the model find from the **column index**. Build
+(since 2026-10-05, option B). With only codebooks or no document, or an
+extract with no question, the LS find is the model find from the **column
+index**. Build
 B4a: the extract find also copies the **layout variables** of the extract,
 when it has some.
 

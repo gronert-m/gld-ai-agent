@@ -472,6 +472,27 @@ def codebook_name(name: str) -> bool:
         for word in CODEBOOK_WORDS)
 
 
+def needs_read(manifest: Any) -> bool:
+    """True when a document list (the manifest of document_access.
+    document_set) holds a file whose name is not a codebook name
+    (codebook_name). A file with no name counts as no codebook.
+
+    Added (2026-10-07, cost). The questionnaire read of LS runs only for
+    such a file. Owner, 2026-10-04: "it should just be reading off the file
+    names in Doc/Questionnaires, not digging deep into the files right? ...
+    then if no quesitonnaire, it should just quickly inspect the codebook to
+    see if skip patterns are shown and if not, it should start looking into
+    the data". So a list of codebooks only gets no paid read: code checks
+    the codebooks (chain_check), and the LS find works from the column
+    index. A file of Doc/Technical that is not a codebook still gets the
+    read (lstatus fix A2, F12)."""
+    if not isinstance(manifest, Mapping):
+        return False
+    items = [*(manifest.get("documents") or []), *(manifest.get("files") or [])]
+    return any(not codebook_name(Path(str(item.get("ref") or "")).name)
+               for item in items if isinstance(item, Mapping))
+
+
 def _files(survey: Path, folder: str, extensions: Iterable[str]) -> list[Path]:
     import progress  # noqa: PLC0415
 
@@ -698,7 +719,7 @@ __all__ = [
     "ANSWERED_ANYWAY_LIMIT", "CHAIN_SOURCES", "DATA", "KINDS", "ONE",
     "QUESTIONNAIRE", "SEVERAL", "SKIP_TOOL", "built_from", "chain_check",
     "chain_problems", "classification_of", "classification_problem",
-    "classification_record", "codebook_name", "route_problems",
+    "classification_record", "codebook_name", "needs_read", "route_problems",
     "route_value_columns",
     "runtime_facts", "search_pdfs", "skip_pattern", "step_counts",
     "step_problems", "tool_schema", "uses_flag",

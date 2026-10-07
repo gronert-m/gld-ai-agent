@@ -1999,6 +1999,16 @@ def read_or_load(
     with a codebook in Doc/Technical and no file in Doc/Questionnaires got
     no read and a false reason. The payload files open through the manifest
     check (_payload_records).
+
+    CHANGED (2026-10-07, cost): None also when every document is a codebook
+    by its name and no extract is saved (route_chain.needs_read). Such a
+    survey paid one read of the codebook before the free codebook check.
+    Owner, 2026-10-04: "then if no quesitonnaire, it should just quickly
+    inspect the codebook to see if skip patterns are shown and if not, it
+    should start looking into the data". The LS find is then the model find
+    from the column index, and the fill gets the codebook check
+    (route_chain.chain_check). A saved extract is still used, because it
+    costs nothing.
     """
     survey = Path(survey).resolve()
     shared, task = _payload_records(payload)
@@ -2007,6 +2017,9 @@ def read_or_load(
     saved = saved_extract(survey, payload, shared, task)
     if saved is not None:
         return saved
+    manifest = document_access.document_set(survey, shared).manifest
+    if not route_chain.needs_read(manifest):
+        return None
     root = _harmonization_root(survey)
     path = extract_path(root, payload.revision)
     log_path = root / "request-log" / (

@@ -409,13 +409,19 @@ def _route_documents(survey: Path, payload: Any) -> bool:
     rule of
     questionnaire_extract.has_documents, which this module cannot import.
     document_access makes no model call, so the plan page can still use
-    this module. A payload that does not load raises."""
+    this module. A payload that does not load raises.
+
+    CHANGED (2026-10-07, cost): True only when the list holds a document
+    that is not a codebook by its name (route_chain.needs_read), the rule of
+    questionnaire_extract.read_or_load. A list of codebooks only gets no
+    read, so its find is a model find. route_chain makes no model call."""
     import document_access  # noqa: PLC0415 - no model module
+    import route_chain  # noqa: PLC0415 - no model module
 
     shared, _tasks = payload_builder.load_verified_payload_records(
         payload, ("lstatus",))
     manifest = document_access.document_set(survey, shared).manifest
-    return bool(manifest.get("documents") or manifest.get("files"))
+    return route_chain.needs_read(manifest)
 
 
 def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...]:

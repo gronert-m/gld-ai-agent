@@ -1846,7 +1846,8 @@ def run_agent(
                 # CHANGED (2026-10-05, option B): the LS find follows the
                 # owner's order. The read takes the file names of
                 # Doc/Questionnaires and the files of Doc/Technical
-                # (read_or_load gives None with no document). With a
+                # (read_or_load gives None with no document, and since
+                # 2026-10-07 with codebooks only). With a
                 # document, code builds the find from the extract. With no
                 # document, or an extract with no question, the find is the
                 # model find from the column index, as for every other

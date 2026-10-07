@@ -148,9 +148,12 @@ TECHNICAL_ROW = "Doc/Technical"
 TECHNICAL_DETAIL = "{files}, read when an agent asks"
 FIND_ATTACHED = "One session, at most {limit} requests, the PDFs attached once."
 # CHANGED (2026-10-05, option B): the find row of the labor-status agent.
-LS_FIND = ("With a questionnaire or a codebook, one questionnaire read of at "
-           "most {limit} requests, and code builds the find from it. With no "
-           "document, one find from the column index.")
+# CHANGED (2026-10-07, cost): a survey with codebooks only gets no read
+# (route_chain.needs_read). The line said "With a questionnaire or a
+# codebook, one questionnaire read".
+LS_FIND = ("With a document that is not a codebook, one questionnaire read of "
+           "at most {limit} requests, and code builds the find from it. With "
+           "only codebooks or no document, one find from the column index.")
 LS_AGE_RULE = "The labor-age rule runs after age and minlaborage are approved."
 FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
                "pages that it needs.")

@@ -833,6 +833,26 @@ class DecisionOrderTests(unittest.TestCase):
                        "document prints their filter.",
                        "/construction/routes/1/data_steps"), problems)
 
+    def test_only_codebooks_need_no_read(self):
+        # Added (2026-10-07, cost): the questionnaire read of LS runs only for
+        # a document whose name is not a codebook name. The refs are invented.
+        books = {"documents": [{"ref": "Doc/Technical/LFS codebook.pdf"},
+                               {"ref": "Doc/Questionnaires/Data_Dictionary.pdf"}],
+                 "files": [{"ref": "Doc/Technical/INV_2024_LFS.xml"},
+                           {"ref": "Doc/Technical/variable list.xlsx"}]}
+        # (C) Codebooks only, or no document: no read.
+        self.assertFalse(route_chain.needs_read(books))
+        self.assertFalse(route_chain.needs_read({"documents": []}))
+        self.assertFalse(route_chain.needs_read(None))
+        # (W) A questionnaire, a file of Doc/Technical that is no codebook, or
+        # a file with no name needs the read.
+        for extra in ({"ref": "Doc/Questionnaires/LFS 2024 Questionnaire.pdf"},
+                      {"ref": "Doc/Technical/Methodology report.pdf"},
+                      {"id": "technical-x"}):
+            with self.subTest(extra=extra):
+                self.assertTrue(route_chain.needs_read(
+                    {**books, "documents": [*books["documents"], extra]}))
+
     def test_no_document_gives_data_steps(self):
         found = self.check()
         self.assertEqual({"source": "data", "codebook": None, "searches": 0,
