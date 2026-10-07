@@ -359,12 +359,13 @@ contains `the itsai package is not installed`.
 python Codes\remote\setup_shortcuts.py
 ```
 
-The script writes five launcher files into
+The script writes six launcher files into
 `C:\Users\<you>\AppData\Local\Microsoft\WindowsApps`: `harmonization.bat`,
-`harmonization-prep.bat`, `harmonization-readiness.bat`, `survey-board.bat`
-and `wba.bat`. Windows puts that folder on your PATH by default. Each launcher
-holds the full path of the Python that ran the script. So all the commands use
-the same Python and the same packages.
+`harmonization-prep.bat`, `harmonization-readiness.bat`,
+`harmonize-compare.bat`, `survey-board.bat` and `wba.bat`. Windows puts that
+folder on your PATH by default. Each launcher holds the full path of the
+Python that ran the script. So all the commands use the same Python and the
+same packages.
 
 The script ends with
 `Open a NEW window (PowerShell or cmd); the commands are on the PATH.` Close
@@ -400,6 +401,8 @@ repository folder: `Codes\readiness\harmonization-readiness.bat`,
 The two other commands are not part of the first run. `survey-board` shows
 where each survey stands, from the records that the tools wrote. `wba` is a
 helper agent for the files of any one folder.
+
+`harmonize-compare "<survey 1>" "<survey 2>"` is free: it compares a new year with a year that has a GLD do-file and writes a reuse plan in `Work\harmonization\reuse`.
 
 ### Step 9. Check the setup
 

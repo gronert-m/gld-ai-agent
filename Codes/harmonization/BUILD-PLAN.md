@@ -377,6 +377,7 @@ CARD-RULES.md sections 3 and 4:
 | S. subnatid1 as "<code> - <name>" | Landed (5699d55) | the code - name rule as a User decision of the subnatid1 contract (owner, 2026-10-05: "ok add it in the next things to do"); code writes the target of each row of a subnatid1 recode from the stored code and its label, with the documented width; a recode that groups codes and a row that maps a code to another code stay; a copy of a code column with a value label for every observed code is refused with a repair; GEO rebuilds once (paid); later: an operation that joins a code column and a separate name column |
 | M. The minimum ages from the data | Landed (024e274) | when the documents state no minimum age after one look, the agent names the column and code sets minlaborage to the youngest approved age with an answer to the first question of the labour module, and ed_mod_age to the youngest approved age with an answer to the school attendance question (never attainment); the code-only operation data_minimum computes it in Python and in Stata from the approved age; the card says "from the data" with the three youngest ages, [a] approves it and [s] can give a documented age; a documented age wins and the data minimum stays a cross-check with its flag; with no column or no approved age the card stays unresolved and says why; the labor-age rule and the education universe of the do-file read the approved value; the look_once and data_minimum statements of the two contracts (and the attendance_age statement of ed_mod_age) follow the decision, so LS and EDU rebuild once (owner, 2026-10-05: "we just look at the minimum value where the education or labor questona are non missing", and the choice "Use the data minimum") |
 | N. The number routes | Landed (ab23fc5) | the second step of "Two steps" after the hotfix of the strategy list (bb2b593): firmsize_l, firmsize_u and wage_no_compen are route variables (schema_catalog.NUMBER_ROUTE_VARIABLES); a route gives a fixed number or the value of a route column (assign.source_id, a raw_answer number column), and the expression form of their route assign is gone; they share the route walk, the classify-first rule, the chain from the data and the strategy list of the category variables; the executor, the Stata block (readable and compiled), the checker replay and the route card with the numbers of a number, the rows of a route column with blank values and the pair table of firmsize_u; a value outside the domain is a flag with its count, never a fail; the output schemas of the three changed, so JOB and WAGE rebuild once (paid) (owner, 2026-10-05: "we should dadd that fo rall variables taht allow multi_question_construction", and the choice "Two steps"); later: a route that gives a blank, for the open top band of firmsize_u (its people show as "no route fits" with a flag now) |
+| Y. harmonize-compare, part A | Built (hash pending) | the free command `harmonize-compare "<survey 1>" "<survey 2>"` (design steps 1 to 3, after the skeptic's review): the raw comparison with the match codes SS, SR, NS, NN and DR and the change codes C1 to C5, the datasets paired by name stem, the test for each code, E only for the expected pattern, the do-file reader (blocks, later lines, helpers, ranges, lookups), the reuse classes with their reasons, the partners, plan.json, comparison.json and report.md in Work/harmonization/reuse of the new year, and the launchers; every card source is agent or built_by_code (owner, 2026-10-06: "i also want to create a command called harmonize-compare [survey 1] [survey 2]... it only needs the one that are not recyclable") |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search; landed in D2a); calculations (hsize per household; landed in D2a); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card (the version pairs and the crosswalk step landed in D2b) |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
@@ -645,6 +646,23 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
 5. Code runs the usual cross-tabs before the fill.
 6. A request cap for the whole run, and a payload rebuild after a changed
    approval.
+
+### harmonize-compare, part B (after part A)
+
+Owner, 2026-10-06: "if nothing suspicious with the summary statistics form
+variable profile, it looks stable, nothing sharp, then nothing is flagged.
+if there are different variable names, but we can track what it was before
+in 2023, then we just suggest a new name... Then if there is a totally new
+variable and totally new logic, then we need to specify that... it only
+needs the one that are not recyclable, and it creates the variable cards
+built by the harmonization from there". Part A writes the plan. Part B
+builds a reused card only for a constant, a direct copy, or a recode or
+chain of one raw input whose scope reads only GLD variables, behind the
+fidelity gate of the skeptic's point 4. Any other form, and any variable
+that the reference leaves missing, goes to its agent. The person approves a
+reused card with [a], and [s], [k] and [c] work on it. The design and the
+review are in gld-designs/harmonize-compare-DESIGN.md and
+harmonize-compare-CHALLENGE.md.
 
 ### Later: the output
 

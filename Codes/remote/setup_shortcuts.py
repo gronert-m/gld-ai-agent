@@ -46,10 +46,17 @@ def local_commands() -> dict[str, list[str]]:
 
     wba is the other one (2026-09-28). Its launcher calls wba/wba.py
     with the full Python path, so wba "C:\\folder" works in any window.
+
+    harmonize-compare is the third (2026-10-07). Owner, 2026-10-06: "i
+    also want to create a command called harmonize-compare [survey 1]
+    [survey 2]". It is not a mailbox command either.
     """
     codes = REPO / "Codes"
     return {"harmonization":
             [sys.executable, str(codes / "harmonization" / "harmonize.py")],
+            "harmonize-compare":
+            [sys.executable,
+             str(codes / "harmonization" / "harmonize_compare.py")],
             "wba": [sys.executable, str(REPO / "wba" / "wba.py")]}
 
 
@@ -95,7 +102,8 @@ def write_launchers(target: Path) -> list[str]:
     for name, launcher in sorted(commands().items()):
         path = target / f"{name}.bat"
         path.write_text(bat_text(
-            launcher[0], launcher[1], copy_safe=name == "harmonization"
+            launcher[0], launcher[1],
+            copy_safe=name in ("harmonization", "harmonize-compare")
         ),
                         encoding="ascii")
         written.append(path.name)

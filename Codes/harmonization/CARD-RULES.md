@@ -368,6 +368,9 @@ pattern sends that variable to the SUR fill batch instead.
 
 ## 6. What is built
 
+- harmonize-compare part A (2026-10-07) changes no card. It writes the
+  reuse plan, and every card source in it is `agent` or `built_by_code`.
+  Part B adds the reused card, with [a], [s], [k] and [c].
 - Built on harmonization-2 (757909d): the lstatus card with the route
   table, the questionnaire chain, the data logic, the NSO comparison and
   the readable colored code under [c].

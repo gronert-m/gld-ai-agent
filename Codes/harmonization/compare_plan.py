@@ -1,0 +1,916 @@
+"""The reuse plan of harmonize-compare: one class for each GLD variable,
+and the files plan.json, comparison.json and report.md.
+
+Added (2026-10-07, harmonize-compare, part A). Owner, 2026-10-06: "if
+nothing suspicious with the summary statistics form variable profile, it
+looks stable, nothing sharp, then nothing is flagged. if there are different
+variable names, but we can track what it was before in 2023, then we just
+suggest a new name... Then if there is a totally new variable and totally
+new logic, then we need to specify that."
+
+The classes, in this order of precedence:
+
+| Class | Rule |
+|---|---|
+| redo | A raw input of the block is dropped (DR) or its name now holds a new question (NS). Or the reference has no block (X1). |
+| review | A value, condition or helper input has a flag (C1 to C4) or a changed label (C5). Or a literal-code test fails (L1, L2). Or the block has a name that the reader cannot place, or a macro (X2). Or the reference leaves the variable missing (X3). Or the block reads a converter name such as _v9 (X4). Or a helper comes from a redo block (H1). Or a partner variable is redo or review (P1). |
+| reuse_renamed | An input was renamed (SR). The plan holds the mapping. |
+| reuse | Else. |
+
+Only the raw inputs that the reference logic uses drive the classes. The
+comparison still covers every raw variable, for the report. A flag on a
+context input (a sort or group key) does not count. A GLD input never
+changes the class: the plan lists it in depends_on.
+
+The 13 variables that code builds in every run get the class
+built_by_code. The reuse question does not apply to them.
+
+Part A writes every card source as ``agent`` or ``built_by_code``. The run
+does not read the plan yet.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import compare_inventory as inventory
+import compare_logic
+import compare_typology as typology
+import schema_catalog
+
+PLAN_SCHEMA = "gld-reuse-plan/1"
+COMPARISON_SCHEMA = "gld-reuse-comparison/1"
+REUSE_DIRNAME = "reuse"
+CLASSES = ("reuse", "reuse_renamed", "review", "redo", "built_by_code")
+BUILT_BY_CODE = (tuple(schema_catalog.CODE_BUILT)
+                 + tuple(schema_catalog.CODE_COUNTED)
+                 + tuple(schema_catalog.CODE_DERIVED)
+                 + tuple(schema_catalog.CODE_INPUTS))
+# The partners that share a class (the skeptic's point 11): the pairs that
+# the checker checks together, and the version constant icls_v of lstatus.
+# The other two version constants are built by code.
+PARTNERS = tuple(schema_catalog.PAIRS.items()) + tuple(
+    (version, partner) for version, partner in
+    schema_catalog.VERSION_PARTNERS.items() if version not in BUILT_BY_CODE)
+LIMITS_TEXT = (
+    "Reuse copies the reference choices, faults included.",
+    "A swap of two codes that keeps the labels passes every test. A sex "
+    "variable at 52% and 48% gives a TVD of 0.04 when its codes swap.",
+)
+REPO = Path(__file__).resolve().parents[2]
+
+
+def agent_variables() -> list[tuple[str, str]]:
+    return [(variable, agent.code) for agent in schema_catalog.AGENTS
+            for variable in agent.variables]
+
+
+def gld_names() -> set[str]:
+    names = {variable for variable, _ in agent_variables()}
+    for children in schema_catalog.AUTOMATIC_AFTER.values():
+        names.update(children)
+    return names
+
+
+def code_revision() -> str:
+    try:
+        done = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def reuse_folder(survey: inventory.Survey) -> Path:
+    """<Work>/harmonization/reuse of the new year (question_index.
+    harmonization_folder). Nothing is created here."""
+    import plan_choices  # noqa: PLC0415
+
+    return Path(plan_choices.plan_file(survey.container)).parent / REUSE_DIRNAME
+
+
+# ---------------------------------------------------------------------------
+# the run of the comparison
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Result:
+    reference: inventory.Survey
+    new: inventory.Survey
+    gld: Path
+    do_file: Path
+    do_sha256: str
+    ref_master: Path
+    new_master: Path
+    compared: tuple[str, str]
+    comparison: typology.Comparison
+    logic: compare_logic.Logic
+    bridges: list[inventory.Bridge]
+    variables: list[dict[str, Any]]
+    assembly: list[dict[str, Any]]
+    questionnaires: dict[str, Any]
+    unloaded: list[str] = field(default_factory=list)
+
+    def counts(self) -> dict[str, int]:
+        held = {name: 0 for name in CLASSES}
+        for entry in self.variables:
+            held[entry["class"]] += 1
+        held["card_by_code"] = 0
+        held["card_by_agent"] = sum(1 for entry in self.variables
+                                    if entry["card"]["source"] == "agent")
+        return held
+
+
+def _compared_folder(ref: dict[str, list[Path]],
+                     new: dict[str, list[Path]]) -> tuple[str, str]:
+    """Data/Original when both years have it, else Data/Stata when both
+    have it, else what each year has."""
+    if ref["Original"] and new["Original"]:
+        return "Original", "Original"
+    if ref["Stata"] and new["Stata"]:
+        return "Stata", "Stata"
+    return ("Original" if ref["Original"] else "Stata",
+            "Original" if new["Original"] else "Stata")
+
+
+def _questionnaires(reference: inventory.Survey, new: inventory.Survey,
+                    ref_master: Path, new_master: Path) -> dict[str, Any]:
+    """The skeptic's point 2: the files are not evidence. The page warns
+    when the new year holds the same files as other years."""
+    def hashes(master: Path | None) -> frozenset[str]:
+        return frozenset(inventory.file_sha256(path)
+                         for path in inventory.questionnaire_files(master))
+
+    mine = hashes(new_master)
+    held: dict[str, Any] = {"files": len(mine), "same_as": []}
+    if not mine:
+        return held
+    years: list[tuple[int, str]] = []
+    if hashes(ref_master) == mine:
+        years.append((reference.year, reference.label))
+    try:
+        siblings = sorted(new.container.parent.iterdir())
+    except OSError:
+        siblings = []
+    for sibling in siblings:
+        if sibling in (new.container, reference.container) \
+                or not sibling.is_dir() or sibling.is_symlink():
+            continue
+        match = inventory.gld_folders.SURVEY_NAME.match(sibling.name)
+        if not match or match.group("country").upper() != new.country \
+                or match.group("survey") != new.survey:
+            continue
+        other = inventory.resolve_survey(sibling)
+        if other is None:
+            continue
+        if hashes(inventory.newest_master(other)) == mine:
+            years.append((other.year, other.label))
+    held["same_as"] = [label for _, label in sorted(years)]
+    return held
+
+
+def run(reference: inventory.Survey, new: inventory.Survey, *,
+        limits: typology.Thresholds | None = None) -> Result:
+    """Compare the two years and give each GLD variable a class. Nothing is
+    written here."""
+    gld = inventory.newest_gld(reference)
+    do_file = inventory.reference_do_file(gld) if gld else None
+    if gld is None or do_file is None:
+        raise inventory.CompareError(
+            f"{reference.label} has no GLD do-file. It cannot be a reference.")
+    ref_master = inventory.reference_master(reference, gld)
+    new_master = inventory.newest_master(new)
+    ref_files = inventory.raw_files(ref_master)
+    new_files = inventory.raw_files(new_master)
+    if not (new_files["Original"] or new_files["Stata"]):
+        raise inventory.CompareError(
+            f"{new.label} has no raw data in Data/Original or Data/Stata.")
+    if not (ref_files["Original"] or ref_files["Stata"]):
+        raise inventory.CompareError(
+            f"{reference.label} has no raw data in Data/Original or "
+            "Data/Stata.")
+    ref_kind, new_kind = _compared_folder(ref_files, new_files)
+    cache: dict[Path, inventory.Dataset] = {}
+
+    def open_dataset(path: Path) -> inventory.Dataset:
+        if path not in cache:
+            cache[path] = inventory.read_dataset(path, path.parent.name)
+        return cache[path]
+
+    def must_open(path: Path) -> inventory.Dataset:
+        try:
+            return open_dataset(path)
+        except Exception as error:  # noqa: BLE001 - one line for the person
+            raise inventory.CompareError(
+                f"Code cannot read {path.name}: {type(error).__name__}.") from None
+
+    ref_sets = [must_open(path) for path in ref_files[ref_kind]]
+    new_sets = [must_open(path) for path in new_files[new_kind]]
+    text = compare_logic.read_do_text(do_file)
+    logic = compare_logic.Logic(
+        text, do_file, ref_master, open_dataset, gld_names(),
+        fallback=[path for path in ref_files["Stata"]
+                  if path.suffix.lower() == ".dta"])
+    bridges = [inventory.bridge(dataset, ref_sets) for dataset in logic.datasets]
+    by_source = {item.source.path: item for item in bridges}
+
+    def to_compared(name: str) -> tuple[inventory.Dataset, str] | None:
+        dataset = logic.raw.get(name)
+        if dataset is None:
+            return None
+        held = by_source.get(dataset.path)
+        if held is None or held.target is None:
+            return None
+        target = held.target_name(name)
+        return (held.target, target) if target else None
+
+    classification = set()
+    for name in logic.classification_names():
+        mapped = to_compared(name)
+        if mapped:
+            classification.add(mapped[1])
+    expected = {}
+    for name, pattern in logic.expected_roles().items():
+        mapped = to_compared(name)
+        if mapped:
+            expected.setdefault(mapped[1], pattern)
+    facts = {}
+    for dataset in ref_sets + new_sets:
+        try:
+            facts[dataset.path] = inventory.read_facts(dataset)
+        except Exception as error:  # noqa: BLE001 - one line for the person
+            raise inventory.CompareError(
+                f"Code cannot read the data of {dataset.path.name}: "
+                f"{type(error).__name__}.") from None
+    comparison = typology.build(
+        ref_sets, new_sets, facts, classification=classification,
+        expected=expected, gap=new.year - reference.year,
+        roots=(reference.container.parent, new.container.parent), limits=limits)
+    for record in comparison.records:
+        if record.reference is None:
+            continue
+        for item in bridges:
+            if item.target is not None and item.target.path \
+                    == record.reference.dataset.path:
+                for source, target in item.names.items():
+                    if target == record.reference.name and source != target:
+                        record.stata_name = source
+    variables = _classes(logic, comparison, to_compared, reference, new)
+    assembly = _assembly(logic, comparison, to_compared, reference, new)
+    unloaded = [load.path_text for load in logic.loads
+                if load.path is None and not load.tempfile]
+    return Result(reference=reference, new=new, gld=gld, do_file=do_file,
+                  do_sha256=inventory.file_sha256(do_file),
+                  ref_master=ref_master, new_master=new_master,
+                  compared=(ref_kind, new_kind), comparison=comparison,
+                  logic=logic, bridges=bridges, variables=variables,
+                  assembly=assembly,
+                  questionnaires=_questionnaires(reference, new, ref_master,
+                                                 new_master),
+                  unloaded=unloaded)
+
+
+# ---------------------------------------------------------------------------
+# the classes
+# ---------------------------------------------------------------------------
+
+
+QUESTION_CODE = re.compile(r"^[A-Za-z]{1,3}\d+[A-Za-z]?$")
+
+
+def short(name: str) -> str:
+    """The question code at the start of a long raw name, for the page:
+    B26_Employed_at_local_unit gives B26, G3_1_Methods_used gives G3_1, and
+    A1_5 stays A1_5. A name with no question code stays as it is."""
+    parts = name.split("_")
+    if not QUESTION_CODE.match(parts[0]):
+        return name
+    kept = [parts[0]]
+    for part in parts[1:]:
+        if not part.isdigit():
+            break
+        kept.append(part)
+    return "_".join(kept)
+
+
+def _code_key(value: float) -> str:
+    return inventory.canonical_code(value) or str(value)
+
+
+def _literal_tests(variable: str, item: compare_logic.Input,
+                   record: typology.Record, limits: typology.Thresholds,
+                   new: inventory.Survey, reference: inventory.Survey
+                   ) -> list[dict[str, str]]:
+    """L1 and L2 on one input with literal codes."""
+    held: list[dict[str, str]] = []
+    one = record.reference.facts if record.reference else None
+    two = record.new.facts if record.new else None
+    if one is None or two is None or one.shares is None or two.shares is None:
+        return held
+    if not item.codes and not item.ranges:
+        return held
+    named = {_code_key(code) for code in item.codes}
+    for code in one.shares:
+        number = typology._number(code)
+        if number is not None and any(low <= number <= high
+                                      for low, high in item.ranges):
+            named.add(code)
+    label = record.new.name
+    vanished = sorted((code for code in named
+                       if one.shares.get(code, 0.0) >= limits.new_code_share
+                       and two.shares.get(code, 0.0) == 0.0),
+                      key=typology._sort_key)
+    if vanished:
+        held.append({"code": "L1", "input": label, "text": (
+            f"The {reference.year} logic tests {short(label)} "
+            f"{typology.codes_text(vanished)}, which {new.label} does not have.")})
+    if item.role == "value" and not item.every_code:
+        unmapped = sorted((code for code, share in two.shares.items()
+                           if share >= limits.new_code_share
+                           and code not in one.shares and code not in named
+                           and not _in_ranges(code, item.ranges)),
+                          key=typology._sort_key)
+        if unmapped:
+            held.append({"code": "L2", "input": label, "text": (
+                f"{short(label)} has new {typology.codes_text(unmapped)} ("
+                + typology._code_list(typology._pct(two.shares[code])
+                                      for code in unmapped)
+                + f"). The {reference.year} logic does not map "
+                + ("it." if len(unmapped) == 1 else "them."))})
+    return held
+
+
+def _in_ranges(code: str, ranges: list) -> bool:
+    number = typology._number(code)
+    return number is not None and any(low <= number <= high
+                                      for low, high in ranges)
+
+
+def _first_text(record: typology.Record) -> str:
+    return record.changes[0].text if record.changes else ""
+
+
+def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
+             to_compared, reference: inventory.Survey,
+             new: inventory.Survey) -> list[dict[str, Any]]:
+    limits = comparison.limits
+    entries: list[dict[str, Any]] = []
+    holds: dict[str, dict[str, Any]] = {}
+    for variable, agent in agent_variables():
+        logic_v = logic.variable(variable)
+        entry: dict[str, Any] = {
+            "variable": variable, "agent": agent, "class": "reuse",
+            "reasons": [], "inputs": [], "depends_on": list(logic_v.gld),
+            "renames": [], "lookups": list(logic_v.lookups),
+            "helpers": logic_v.helpers}
+        redo: list[dict[str, str]] = []
+        review: list[dict[str, str]] = []
+        for name, item in logic_v.inputs.items():
+            mapped = to_compared(name)
+            record = comparison.for_reference(mapped[0].path, mapped[1]) \
+                if mapped else None
+            source = mapped[1] if mapped else name
+            held = {"name": source, "reference_name": name,
+                    "new_name": None, "new_column": None, "role": item.role,
+                    "record": None, "match": None, "changes": [],
+                    "severity": None,
+                    "literal_codes": sorted(_code_key(code) for code in item.codes),
+                    "literal_ranges": [[low, high] for low, high in item.ranges]}
+            if item.via:
+                held["via"] = item.via
+            entry["inputs"].append(held)
+            if compare_logic.CONVERTER_NAME.match(name):
+                review.append({"code": "X4", "input": source, "text": (
+                    f"The block reads {name}, the converter name of {source}. "
+                    "Check that the reference used the right question.")})
+            if record is None:
+                review.append({"code": "X2", "input": name, "text": (
+                    f"The reader cannot find {name} in the compared "
+                    f"{reference.label} files.")})
+                continue
+            if variable not in record.used_by:
+                record.used_by.append(variable)
+            held.update(record=record.id, match=record.match,
+                        changes=record.flag_codes()
+                        + (["C5"] if record.label_changed() else []),
+                        severity=record.severity,
+                        new_name=record.new.name if record.new else None)
+            if record.match == "DR":
+                redo.append({"code": "DR", "input": source, "text": (
+                    f"{short(source)} is not in {new.label}.")})
+                continue
+            if record.match == "NS":
+                redo.append({"code": "NS", "input": source, "text": (
+                    f"{short(source)} holds a new question in {new.label}: "
+                    "its label and its codes or statistics changed.")})
+                continue
+            if record.match == "SR":
+                entry["renames"].append({"from": record.reference.name,
+                                         "to": record.new.name, "by": "nso"})
+            if item.role == "context":
+                continue
+            for finding in record.changes:
+                review.append({"code": finding.code, "input": source,
+                               "text": f"{short(source)}: {finding.text}"})
+            if record.label_changed():
+                review.append({"code": "C5", "input": source, "text": (
+                    f"The label of {short(source)} changed its words.")})
+            review.extend(_literal_tests(variable, item, record, limits, new,
+                                         reference))
+        if variable in BUILT_BY_CODE:
+            entry["class"] = "built_by_code"
+            entry["reasons"] = []
+        else:
+            if not logic_v.has_block:
+                redo.append({"code": "X1", "input": "", "text": (
+                    f"The {reference.year} do-file has no block for {variable}.")})
+            if logic_v.unknown or logic_v.macros:
+                shown = logic_v.unknown + [f"`{macro}'" for macro in logic_v.macros]
+                review.append({"code": "X2", "input": "", "text": (
+                    "The block has names that the reader cannot place: "
+                    + typology._code_list(shown[:6]) + ".")})
+            if logic_v.missing_only and logic_v.has_block:
+                review.append({"code": "X3", "input": "", "text": (
+                    f"The {reference.year} logic leaves {variable} missing. "
+                    "The reference has no source to reuse.")})
+            entry["reasons"] = redo + review
+            entry["class"] = ("redo" if redo else "review" if review
+                              else "reuse_renamed" if entry["renames"]
+                              else "reuse")
+        entry["helper_blocks"] = list(logic_v.helper_blocks)
+        entry["reference_logic"] = _logic_record(logic_v, logic, reference)
+        entries.append(entry)
+        holds[variable] = entry
+    _spread(holds)
+    for entry in entries:
+        entry.pop("helper_blocks", None)
+        entry["card"] = _card(entry)
+        body = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
+        entry["entry_sha256"] = hashlib.sha256(body).hexdigest()
+    return entries
+
+
+def _spread(holds: dict[str, dict[str, Any]]) -> None:
+    """A helper from a redo block makes the variable review (H1). A partner
+    that is redo or review makes the other partner review (P1). Repeat until
+    nothing changes."""
+    changed = True
+    while changed:
+        changed = False
+        for entry in holds.values():
+            if entry["class"] in ("redo", "built_by_code"):
+                continue
+            for block in entry.get("helper_blocks", []):
+                other = holds.get(block)
+                if other is None or other["class"] != "redo" or any(
+                        item["code"] == "H1" and block in item["text"]
+                        for item in entry["reasons"]):
+                    continue
+                entry["reasons"].append({"code": "H1", "input": "", "text": (
+                    f"It reads a helper of the {block} block, which is redo.")})
+                if entry["class"] in ("reuse", "reuse_renamed"):
+                    entry["class"] = "review"
+                changed = True
+        for one, two in PARTNERS:
+            for this, that in ((one, two), (two, one)):
+                first, second = holds.get(this), holds.get(that)
+                if first is None or second is None:
+                    continue
+                if first["class"] in ("redo", "review") \
+                        and second["class"] in ("reuse", "reuse_renamed"):
+                    second["reasons"].append({"code": "P1", "input": "", "text": (
+                        f"Its partner {this} is {first['class']}.")})
+                    second["class"] = "review"
+                    changed = True
+
+
+def _card(entry: dict[str, Any]) -> dict[str, Any]:
+    if entry["class"] == "built_by_code":
+        return {"source": "built_by_code",
+                "why": "Code builds this variable in every run.", "draft": None}
+    if entry["class"] in ("review", "redo"):
+        return {"source": "agent", "why": f"The class is {entry['class']}.",
+                "draft": None}
+    return {"source": "agent", "why": (
+        "Code does not build reused cards yet. The variable goes to its agent."),
+        "draft": None}
+
+
+def _logic_record(logic_v: compare_logic.VariableLogic,
+                  logic: compare_logic.Logic,
+                  reference: inventory.Survey) -> dict[str, Any]:
+    spans = logic_v.blocks
+    text = logic_v.text
+    return {"kind": "do_file_block",
+            "file": _relative(logic.path, reference.container.parent),
+            "lines": [spans[0][0], spans[-1][1]] if spans else None,
+            "later_lines": sorted({line.number for line in logic_v.later}),
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if text else None,
+            "text": text}
+
+
+def _relative(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _assembly(logic: compare_logic.Logic, comparison: typology.Comparison,
+              to_compared, reference: inventory.Survey,
+              new: inventory.Survey) -> list[dict[str, Any]]:
+    """The lines before the first block that read a dropped input."""
+    held = []
+    for number, code, names in logic.assembly_lines():
+        dropped = []
+        for name in names:
+            mapped = to_compared(name)
+            record = comparison.for_reference(mapped[0].path, mapped[1]) \
+                if mapped else None
+            if record is not None and record.match == "DR":
+                dropped.append(mapped[1])
+        if dropped:
+            held.append({"line": number, "reads": dropped, "code": "DR",
+                         "text": (
+                             f"Line {number} of the {reference.year} do-file, "
+                             f"`{code}`, reads {typology._code_list(dropped)}. "
+                             f"{new.label} has no "
+                             f"{typology._code_list(dropped)}. Check the "
+                             f"assembly of {new.label}.")})
+    return held
+
+
+# ---------------------------------------------------------------------------
+# the files
+# ---------------------------------------------------------------------------
+
+
+def comparison_document(result: Result, made: str) -> dict[str, Any]:
+    comparison = result.comparison
+    root_ref = result.reference.container.parent
+    root_new = result.new.container.parent
+    datasets = []
+    for one, two in comparison.pairs:
+        datasets.append({"family": one.family, "paired_by": "stem",
+                         "reference": _dataset(one, root_ref),
+                         "new": _dataset(two, root_new)})
+    for one in comparison.reference_only:
+        datasets.append({"family": one.family, "paired_by": None,
+                         "reference": _dataset(one, root_ref), "new": None})
+    for two in comparison.new_only:
+        datasets.append({"family": two.family, "paired_by": None,
+                         "reference": None, "new": _dataset(two, root_new)})
+    bridges = []
+    for item in result.bridges:
+        converter = {source: target for source, target in item.names.items()
+                     if compare_logic.CONVERTER_NAME.match(source)}
+        bridges.append({
+            "file": _relative(item.source.path, root_ref),
+            "target": _relative(item.target.path, root_ref) if item.target else None,
+            "method": item.method, "converter_names": converter})
+    return {
+        "schema": COMPARISON_SCHEMA, "made": made,
+        "reference": {"survey": result.reference.name,
+                      "logic": "gld_do_file",
+                      "version": inventory.gld_version(result.gld)},
+        "new": {"survey": result.new.name},
+        "compared_folders": {"reference": result.compared[0],
+                             "new": result.compared[1]},
+        "datasets": datasets, "bridges": bridges,
+        "questionnaires": result.questionnaires,
+        "thresholds": comparison.limits.as_dict(),
+        "calibration": typology.CALIBRATION,
+        "limits": list(LIMITS_TEXT),
+        "counts": comparison.counts(),
+        "records": [record.as_dict() for record in comparison.records],
+    }
+
+
+def _dataset(dataset: inventory.Dataset, root: Path) -> dict[str, Any]:
+    return {"path": _relative(dataset.path, root), "sha256": dataset.sha256,
+            "rows": dataset.rows, "variables": len(dataset.names)}
+
+
+def plan_document(result: Result, made: str,
+                  comparison_sha256: str) -> dict[str, Any]:
+    root_ref = result.reference.container.parent
+    root_new = result.new.container.parent
+    compared_new = [two for _, two in result.comparison.pairs] \
+        + list(result.comparison.new_only)
+    new_files = [{"path": _relative(two.path, root_new), "sha256": two.sha256,
+                  "rows": two.rows}
+                 for two in sorted(compared_new, key=lambda item: item.path.name)]
+    return {
+        "schema": PLAN_SCHEMA, "made": made, "code_revision": code_revision(),
+        "reference": {"survey": result.reference.name, "logic": "gld_do_file",
+                      "path": _relative(result.do_file, root_ref),
+                      "sha256": result.do_sha256,
+                      "version": inventory.gld_version(result.gld)},
+        "new": {"survey": result.new.name, "raw_files": new_files, "prep": None},
+        "comparison_sha256": comparison_sha256,
+        "counts": result.counts(),
+        "assembly_notes": result.assembly,
+        "variables": result.variables,
+    }
+
+
+def write(result: Result, folder: Path, *, made: str | None = None) -> list[Path]:
+    """Write the three files into ``folder``. Each file is written whole to a
+    temporary name and then moved into place."""
+    made = made or utc_now()
+    folder.mkdir(parents=True, exist_ok=True)
+    comparison = json.dumps(comparison_document(result, made), indent=1,
+                            ensure_ascii=False, default=str) + "\n"
+    comparison_bytes = comparison.encode("utf-8")
+    plan = json.dumps(plan_document(result, made,
+                                    hashlib.sha256(comparison_bytes).hexdigest()),
+                      indent=1, ensure_ascii=False, default=str) + "\n"
+    report = report_text(result, made)
+    written = []
+    for name, data in (("comparison.json", comparison_bytes),
+                       ("plan.json", plan.encode("utf-8")),
+                       ("report.md", report.encode("utf-8"))):
+        path = folder / name
+        temporary = folder / (name + ".tmp")
+        temporary.write_bytes(data)
+        temporary.replace(path)
+        written.append(path)
+    return written
+
+
+# ---------------------------------------------------------------------------
+# the report
+# ---------------------------------------------------------------------------
+
+
+def _cell(text: Any) -> str:
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def headline(result: Result) -> list[str]:
+    """The answer in two sentences, for the page and the report."""
+    counts = result.counts()
+    agents = sum(counts[name] for name in ("reuse", "reuse_renamed",
+                                           "review", "redo"))
+    reusable = counts["reuse"] + counts["reuse_renamed"]
+    lines = [f"{result.new.label} can reuse {reusable} of the {agents} agent "
+             f"variables of {result.reference.label}."]
+    look = counts["review"] + counts["redo"]
+    if look:
+        lines.append(f"{look} variable{'s' if look != 1 else ''} need"
+                     f"{'' if look != 1 else 's'} a look: {counts['redo']} redo "
+                     f"and {counts['review']} review.")
+    else:
+        lines.append("No variable needs a look.")
+    return lines
+
+
+def raw_line(result: Result) -> str:
+    counts = result.comparison.counts()
+    return (f"Raw variables: {counts['SS']} paired, {counts['SR']} renamed, "
+            f"{counts['NS']} names reused, {counts['DR']} dropped, "
+            f"{counts['NN']} added.")
+
+
+def questionnaire_line(result: Result) -> str | None:
+    held = result.questionnaires
+    if not held.get("same_as"):
+        return None
+    years = typology._code_list(held["same_as"])
+    count = held["files"]
+    return (f"The {result.new.label} folder holds the same questionnaire "
+            f"file{'s' if count != 1 else ''} as {years}. The files may be "
+            "old copies, so the command does not use them as evidence.")
+
+
+def report_text(result: Result, made: str) -> str:
+    ref, new = result.reference, result.new
+    version = inventory.gld_version(result.gld)
+    out: list[str] = []
+    out.append(f"# harmonize-compare: {ref.label} ({version} do-file) and "
+               f"{new.label}")
+    out.append("")
+    out.append(f"Made {made}. The command made no model call and no network "
+               "call. This report holds aggregates only.")
+    out.append("")
+    out.append("## 1. The answer")
+    out.append("")
+    out.extend(headline(result))
+    out.append("")
+    counts = result.counts()
+    out.append("| Class | Variables | Meaning |")
+    out.append("|---|---|---|")
+    meanings = {
+        "reuse": "The inputs are stable. The reference logic fits.",
+        "reuse_renamed": "The inputs are stable under new names.",
+        "review": "An input has a flag, or the logic needs a check.",
+        "redo": "An input is gone or holds a new question.",
+        "built_by_code": "Code builds it in every run.",
+    }
+    for name in CLASSES:
+        out.append(f"| {name} | {counts[name]} | {meanings[name]} |")
+    out.append("")
+    out.append("The harmonization run does not read this plan yet. Every "
+               "agent variable still goes to its agent.")
+    out.append("")
+    out.append("## 2. The variables to redo or review")
+    out.append("")
+    look = [entry for entry in result.variables
+            if entry["class"] in ("redo", "review")]
+    if look:
+        out.append("| Variable | Agent | Class | Reasons |")
+        out.append("|---|---|---|---|")
+        order = {variable: index for index, (variable, _)
+                 in enumerate(agent_variables())}
+        for entry in sorted(look, key=lambda item: (item["class"] != "redo",
+                                                     order[item["variable"]])):
+            reasons = "<br>".join(f"{item['code']}: {_cell(item['text'])}"
+                                  for item in entry["reasons"])
+            out.append(f"| {entry['variable']} | {entry['agent']} | "
+                       f"{entry['class']} | {reasons} |")
+    else:
+        out.append("None.")
+    out.append("")
+    out.append("## 3. The renames")
+    out.append("")
+    renames = [record for record in result.comparison.records
+               if record.match == "SR"]
+    if renames:
+        out.append("| Reference name | New name | Tests passed | Used by |")
+        out.append("|---|---|---|---|")
+        for record in renames:
+            out.append(f"| {record.reference.name} | {record.new.name} | "
+                       f"{', '.join(record.rename['tests'])} | "
+                       f"{', '.join(record.used_by) or '-'} |")
+    else:
+        out.append("None. Code accepts a rename only when the storage, the "
+                   "label, the value labels and the statistics agree.")
+    out.append("")
+    out.append("## 4. The flagged raw variables")
+    out.append("")
+    flagged = [record for record in result.comparison.records
+               if record.match in ("SS", "SR", "NS") and record.changes]
+    used = [record for record in flagged if record.used_by]
+    other = [record for record in flagged if not record.used_by]
+    out.append("### 4.1 The ones that the reference logic uses")
+    out.append("")
+    out.extend(_flag_rows(used) or ["None."])
+    out.append("")
+    out.append("### 4.2 The others")
+    out.append("")
+    out.append("These flags change no class, because no block reads them.")
+    out.append("")
+    out.extend(_flag_rows(other) or ["None."])
+    out.append("")
+    dropped = [record for record in result.comparison.records
+               if record.match == "DR"]
+    added = [record for record in result.comparison.records
+             if record.match == "NN"]
+    reused = [record for record in result.comparison.records
+              if record.match == "NS"]
+    out.append("### 4.3 Dropped, added and reused names")
+    out.append("")
+    out.append(f"Dropped ({len(dropped)}): "
+               + (", ".join(_with_users(record) for record in dropped) or "none")
+               + ".")
+    out.append("")
+    out.append(f"Added ({len(added)}): "
+               + (", ".join(record.new.name for record in added) or "none") + ".")
+    out.append("")
+    out.append(f"Names reused for a new question ({len(reused)}): "
+               + (", ".join(_with_users(record) for record in reused) or "none")
+               + ".")
+    out.append("")
+    out.append("## 5. The notes")
+    out.append("")
+    labels = [record for record in result.comparison.records
+              if record.label_changed()]
+    out.append(f"Labels that changed their words ({len(labels)}):")
+    out.append("")
+    if labels:
+        for record in labels:
+            note = next(item for item in record.notes if item.code == "C5")
+            out.append(f"- {record.id}: \"{_cell(note.values.get('reference'))}\" "
+                       f"became \"{_cell(note.values.get('new'))}\".")
+    else:
+        out.append("- None.")
+    out.append("")
+    expected = [record for record in result.comparison.records
+                if any(item.code == "E" for item in record.notes)]
+    out.append(f"Expected changes (E) of the ID, time and weight inputs "
+               f"({len(expected)}):")
+    out.append("")
+    for record in expected:
+        note = next(item for item in record.notes if item.code == "E")
+        excused = sorted({item.code for item in record.notes if item.excused})
+        tail = f" It excuses {', '.join(excused)}." if excused else ""
+        out.append(f"- {record.id}: {note.text}{tail}")
+    if not expected:
+        out.append("- None.")
+    out.append("")
+    converter = [(item, source, target) for item in result.bridges
+                 for source, target in item.names.items()
+                 if compare_logic.CONVERTER_NAME.match(source)
+                 and source in _used_names(result)]
+    out.append("The converter names that the logic reads:")
+    out.append("")
+    if converter:
+        for item, source, target in converter:
+            out.append(f"- `{source}` in {item.source.path.name} is `{target}`.")
+    else:
+        out.append("- None.")
+    out.append("")
+    out.append("## 6. The assembly notes")
+    out.append("")
+    if result.assembly:
+        for note in result.assembly:
+            out.append(f"- {note['text']}")
+    else:
+        out.append("None.")
+    if result.logic.fallback:
+        out.append("")
+        out.append("The do-file loads no file of the raw master, so the raw "
+                   "names come from the top-level .dta files of Data/Stata.")
+    if result.unloaded:
+        out.append("")
+        out.append("The do-file loads files that the raw master does not hold: "
+                   + ", ".join(f"`{item}`" for item in result.unloaded) + ".")
+    out.append("")
+    out.append("## 7. The limits")
+    out.append("")
+    for line in LIMITS_TEXT:
+        out.append(f"- {line}")
+    line = questionnaire_line(result)
+    if line:
+        out.append(f"- {line}")
+    out.append("- " + typology.CALIBRATION)
+    out.append("")
+    out.append("## 8. The method")
+    out.append("")
+    out.append(f"- The reference logic: `{_relative(result.do_file, ref.container.parent)}`, "
+               f"sha256 `{result.do_sha256}`.")
+    out.append(f"- The compared files: Data/{result.compared[0]} of "
+               f"{ref.label} and Data/{result.compared[1]} of {new.label}.")
+    for one, two in result.comparison.pairs:
+        out.append(f"- Pair `{one.path.name}` ({one.rows} rows) and "
+                   f"`{two.path.name}` ({two.rows} rows), by name stem.")
+    for one in result.comparison.reference_only:
+        out.append(f"- `{one.path.name}` ({one.rows} rows) has no partner in "
+                   f"{new.label}.")
+    for two in result.comparison.new_only:
+        out.append(f"- `{two.path.name}` ({two.rows} rows) has no partner in "
+                   f"{ref.label}.")
+    for item in result.bridges:
+        target = item.target.path.name if item.target else "no compared file"
+        out.append(f"- The do-file loads `{item.source.path.name}`. It maps to "
+                   f"`{target}` {item.method}.")
+    limits = result.comparison.limits
+    out.append(f"- The thresholds: missing share {limits.missing_pp:g} pp; "
+               f"TVD {limits.tvd:g}; SMD {limits.smd:g}; 2-digit TVD "
+               f"{limits.tvd_2digit:g}; a new code {100 * limits.new_code_share:g}% "
+               f"of the answers; a lost code {100 * limits.lost_code_share:g}%; "
+               f"the median by a factor of {limits.median_factor:g}; one code "
+               f"with {100 * limits.code_floor:g}% or more that moves "
+               f"{limits.code_pp:g} pp or by a factor of {limits.code_factor:g}; "
+               f"the total of the weights {100 * limits.weight_total:g}%.")
+    revision = code_revision()
+    if revision:
+        out.append(f"- The code revision: `{revision}`.")
+    out.append("")
+    return "\n".join(out)
+
+
+def _used_names(result: Result) -> set[str]:
+    return {item["reference_name"] for entry in result.variables
+            for item in entry["inputs"]}
+
+
+def _with_users(record: typology.Record) -> str:
+    name = record.name
+    return f"{name} (used by {', '.join(record.used_by)})" if record.used_by \
+        else name
+
+
+def _flag_rows(records: list[typology.Record]) -> list[str]:
+    if not records:
+        return []
+    rows = ["| Record | Match | Codes | What changed | Used by |",
+            "|---|---|---|---|---|"]
+    for record in records:
+        rows.append(f"| {record.id} | {record.match} | "
+                    f"{', '.join(record.flag_codes())} | "
+                    f"{_cell(' '.join(item.text for item in record.changes))} | "
+                    f"{', '.join(record.used_by) or '-'} |")
+    return rows

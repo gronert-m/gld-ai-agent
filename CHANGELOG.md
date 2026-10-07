@@ -17,6 +17,54 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: harmonize-compare compares two years of one survey (hash: pending)
+
+What changed: a new free command, `harmonize-compare "<survey 1>" "<survey 2>"`.
+
+- Survey 1 is the **reference year**. It has a GLD do-file. Survey 2 is the
+  **new year**. Each folder can be the survey container, the raw master or
+  a GLD folder.
+- The command compares every raw variable of the two years. Each raw
+  variable gets one **match code**: same question and same name (SS), a
+  rename (SR), a name that now holds a new question (NS), added (NN) or
+  dropped (DR). A kept question can carry **change codes**: the code list
+  (C1), the missing share (C2), the storage or the unit (C3), a sharp move
+  in the statistics (C4) and the label words (C5).
+- The command reads the do-file of survey 1 as text. It gives each GLD
+  variable one **reuse class**: reuse, reuse_renamed, review, redo or
+  built_by_code. Only the raw inputs that the do-file uses drive the
+  classes. Each class names its reasons.
+- It writes `plan.json`, `comparison.json` and `report.md` in
+  `Work/harmonization/reuse` of survey 2, and nothing anywhere else. The
+  files hold counts, shares and summary numbers only, never a data row.
+- It makes no model call and no network call. It asks nothing. A refusal
+  is one line, and nothing is written.
+- `bin/harmonize-compare`, `bin/harmonize-compare.bat` and
+  `setup_shortcuts.py` give the short command.
+
+Why: the owner asked for it on 2026-10-06: "lets say we already have
+harmonization for 2023, and we need to compare the variable profile, how
+much we can re-use the harmonization for 2023... the goal here is to make
+ahrmonization more efficinet". This is part A of the design: the
+comparison and the plan. The rules follow the skeptic's review. The
+datasets pair only by the name stem. The test for each code finds the
+B26 change that the total test missed. E excuses only the expected pattern
+of the ID, time and weight inputs. Partner variables share a class. A
+variable that the reference leaves missing, or that reads a converter name
+such as `_v9`, is review. The thresholds were checked on GEO 2021 against
+2022 and GEO 2022 against 2023.
+
+What you will see: on GEO 2023 (V03) and GEO 2024 the page says "GEO 2024
+can reuse 27 of the 38 agent variables of GEO 2023". lstatus and
+wage_no_compen are redo, because their A items, B24 and B25 are not in
+2024. Nine variables are review: wave (the quarter codes moved), empstat,
+firmsize_l and firmsize_u (B26 has new codes 7 and 8), school and
+underemployment (the 2023 logic leaves them missing), potential_lf (it
+reads `_v9`), icls_v and unitwage (their partners are redo). The page
+warns that the questionnaire files of 2024 are the same files as 2021,
+2022 and 2023. The harmonization run does not read the plan yet. Every
+agent variable still goes to its agent.
+
 ## 2026-10-07: a question in [s] sends a small first message (hash: pending)
 
 What changed: the **card conversation** of `[s]` has two modes.

@@ -1,0 +1,306 @@
+"""The command harmonize-compare (harmonize_compare.py): the page, the
+refusals, the files and where they go, the answer key that it never reads,
+the privacy gate, and the launchers.
+
+The whole module runs under a refusing socket. Every survey, name and
+number here is invented (compare_fixtures.py).
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import compare_fixtures as fx  # noqa: E402
+import compare_inventory  # noqa: E402
+import compare_logic  # noqa: E402
+import harmonize_compare  # noqa: E402
+
+MODEL_MODULES = ("anthropic", "openai", "proposal_transport", "section_session",
+                 "card_conversation")
+
+
+def _refuse(*args, **kwargs):
+    raise OSError("the network is closed in this test")
+
+
+class CommandCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        patcher = mock.patch.object(socket, "socket", _refuse)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def command(self, *argv):
+        lines: list[str] = []
+        code = harmonize_compare.run([str(item) for item in argv],
+                                     say=lines.append)
+        return code, lines
+
+    def files_under(self, folder: Path) -> set[str]:
+        return {path.relative_to(folder).as_posix()
+                for path in folder.rglob("*") if path.is_file()}
+
+
+class PageTests(CommandCase):
+
+    def test_the_page_and_the_three_files(self):
+        def change(frame, labels, values):
+            frame.loc[frame.index[:100], "Firm_size"] = 6.0
+            return frame.drop(columns=["Wage"])
+        pair = fx.make_pair(self.root, change)
+        before = self.files_under(self.root)
+        code, lines = self.command(pair.reference, pair.new)
+        self.assertEqual(0, code, lines)
+        page = "\n".join(lines)
+        self.assertIn("XYZ 2031 can reuse 33 of the 38 agent variables of "
+                      "XYZ 2030.", page)
+        self.assertIn("5 variables need a look: 1 redo and 4 review.", page)
+        self.assertIn("Redo    wage_no_compen   Wage is not in XYZ 2031.", page)
+        self.assertIn("Review  unitwage         Its partner wage_no_compen is "
+                      "redo.", page)
+        self.assertIn("Reuse copies the reference choices, faults included.",
+                      page)
+        self.assertIn("Raw variables: 27 paired, 0 renamed, 0 names reused, "
+                      "1 dropped, 0 added.", page)
+        self.assertIn("The harmonization run does not read the plan yet.", page)
+        self.assertIn("Wrote XYZ_2031_LFS_V01_M_V01_A_GLD/Work/harmonization/"
+                      "reuse/plan.json, comparison.json and report.md.", page)
+        after = self.files_under(self.root)
+        self.assertEqual({"XYZ_2031_LFS/XYZ_2031_LFS_V01_M_V01_A_GLD/Work/"
+                          "harmonization/reuse/" + name
+                          for name in ("plan.json", "comparison.json",
+                                       "report.md")}, after - before)
+        self.assertEqual(set(), before - after)
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        self.assertEqual("gld-reuse-plan/1", plan["schema"])
+        self.assertEqual(51, len(plan["variables"]))
+        self.assertEqual(
+            {"reuse": 33, "reuse_renamed": 0, "review": 4, "redo": 1,
+             "built_by_code": 13, "card_by_code": 0, "card_by_agent": 38},
+            plan["counts"])
+        comparison = json.loads((pair.reuse / "comparison.json").read_text())
+        self.assertEqual("gld-reuse-comparison/1", comparison["schema"])
+        self.assertEqual(28, len(comparison["records"]))
+        self.assertEqual(comparison["thresholds"]["tvd"], 0.10)
+        report = (pair.reuse / "report.md").read_text()
+        self.assertTrue(report.startswith("# harmonize-compare: XYZ 2030 "
+                                          "(V02 do-file) and XYZ 2031"))
+        self.assertIn("A swap of two codes that keeps the labels passes every "
+                      "test.", report)
+
+    def test_a_second_run_replaces_the_files(self):
+        pair = fx.make_pair(self.root)
+        self.assertEqual(0, self.command(pair.reference, pair.new)[0])
+        self.assertEqual(0, self.command(pair.reference, pair.new)[0])
+        self.assertEqual({"plan.json", "comparison.json", "report.md"},
+                         self.files_under(pair.reuse))
+
+    def test_each_folder_form_names_the_survey(self):
+        pair = fx.make_pair(self.root)
+        code, lines = self.command(pair.ref_master, pair.new_gld)
+        self.assertEqual(0, code, lines)
+
+    def test_a_later_reference_year_is_allowed_and_said(self):
+        pair = fx.make_pair(self.root)
+        # The new year as the reference needs a do-file: give it one.
+        gld = pair.new / "XYZ_2031_LFS_V01_M_V02_A_GLD" / "Programs"
+        gld.mkdir(parents=True)
+        (gld / "XYZ_2031_LFS_V01_M_V02_A_GLD_ALL.do").write_text(
+            fx.DO_FILE.replace("person_2030", "person_2031")
+            .replace("{extra_merge}", "").replace("{assembly}", ""))
+        code, lines = self.command(pair.new, pair.reference)
+        self.assertEqual(0, code, lines)
+        self.assertIn("The reference year 2031 is later than the new year 2030.",
+                      lines)
+
+    def test_no_model_module_is_imported(self):
+        """A fresh Python process runs the command with the network closed
+        and then lists the model modules that it imported. Other test files
+        import those modules, so the check needs its own process."""
+        import subprocess
+
+        pair = fx.make_pair(self.root)
+        script = "\n".join([
+            "import socket, sys",
+            "def refuse(*a, **k): raise OSError('closed')",
+            "socket.socket = refuse",
+            f"sys.path.insert(0, {str(HERE.parent)!r})",
+            "import harmonize_compare",
+            f"code = harmonize_compare.run([{str(pair.reference)!r}, "
+            f"{str(pair.new)!r}], say=lambda line: None)",
+            f"print(code, sorted(set({list(MODEL_MODULES)!r}) & set(sys.modules)))",
+        ])
+        done = subprocess.run([sys.executable, "-c", script],
+                              capture_output=True, text=True, timeout=300,
+                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual("0 []", done.stdout.strip(), done.stderr)
+
+
+class RefusalTests(CommandCase):
+
+    def assert_refused(self, argv, line, pair=None):
+        code, lines = self.command(*argv)
+        self.assertEqual(1, code)
+        self.assertEqual(1, len(lines), lines)
+        self.assertIn(line, lines[0])
+        if pair is not None:
+            self.assertFalse((pair.new_gld / "Work" / "harmonization").exists())
+
+    def test_a_folder_that_is_not_a_survey(self):
+        pair = fx.make_pair(self.root)
+        other = self.root / "not a survey"
+        other.mkdir()
+        self.assert_refused((other, pair.new),
+                            f"{other} is not a GLD survey folder.", pair)
+
+    def test_two_different_surveys(self):
+        pair = fx.make_pair(self.root)
+        other = self.root / "XYZ_2031_HIES" / "XYZ_2031_HIES_V01_M"
+        other.mkdir(parents=True)
+        self.assert_refused((pair.reference, other.parent),
+                            "XYZ LFS and XYZ HIES are not the same survey. "
+                            "Compare two years of one survey.", pair)
+
+    def test_the_same_year_twice(self):
+        pair = fx.make_pair(self.root)
+        self.assert_refused((pair.new, pair.new_master),
+                            "Both folders are XYZ 2031. Give two different "
+                            "years.", pair)
+
+    def test_a_reference_with_no_do_file(self):
+        pair = fx.make_pair(self.root)
+        for path in (pair.new_gld / "Programs").iterdir():
+            path.unlink()
+        self.assert_refused((pair.new, pair.reference),
+                            "XYZ 2031 has no GLD do-file. It cannot be a "
+                            "reference.")
+        self.assertFalse((pair.reference / "XYZ_2030_LFS_V01_M_V02_A_GLD"
+                          / "Work").exists())
+
+    def test_a_new_year_with_no_raw_data(self):
+        pair = fx.make_pair(self.root)
+        for path in (pair.new_master / "Data" / "Stata").iterdir():
+            path.unlink()
+        self.assert_refused((pair.reference, pair.new),
+                            "XYZ 2031 has no raw data in Data/Original or "
+                            "Data/Stata.", pair)
+
+    def test_an_unreadable_raw_file(self):
+        pair = fx.make_pair(self.root)
+        (pair.new_master / "Data" / "Stata" / "broken.dta").write_bytes(
+            b"not a dataset")
+        self.assert_refused((pair.reference, pair.new),
+                            "Code cannot read broken.dta", pair)
+
+    def test_one_argument_is_refused(self):
+        pair = fx.make_pair(self.root)
+        self.assert_refused((pair.reference,), "Give two survey folders", pair)
+
+
+class AnswerKeyTests(CommandCase):
+
+    def test_the_command_never_reads_the_new_years_gld_folder(self):
+        """The do-file and the harmonized file of the new year are the
+        answer key. No file under the new GLD folder is opened, except the
+        three files it writes. The older GLD version of the reference is
+        not read either."""
+        pair = fx.make_pair(self.root)
+        (pair.new_gld / "Data" / "Harmonized" / "answer.dta").write_bytes(b"")
+        opened: list[Path] = []
+        real_text = compare_logic.read_do_text
+        real_read = compare_inventory._read
+
+        def text(path):
+            opened.append(Path(path))
+            return real_text(path)
+
+        def read(path, **options):
+            opened.append(Path(path))
+            return real_read(path, **options)
+
+        with mock.patch.object(compare_logic, "read_do_text", text), \
+                mock.patch.object(compare_inventory, "_read", read):
+            code, lines = self.command(pair.reference, pair.new)
+        self.assertEqual(0, code, lines)
+        self.assertIn(pair.do_file, opened)
+        older = pair.reference / "XYZ_2030_LFS_V01_M_V01_A_GLD"
+        for path in opened:
+            for folder in (pair.new_gld, older):
+                self.assertFalse(path.is_relative_to(folder), path)
+
+    def test_an_archive_subfolder_is_not_read(self):
+        pair = fx.make_pair(self.root)
+        archive = pair.new_master / "Data" / "Stata" / "archive"
+        archive.mkdir()
+        (archive / "person_2031.dta").write_bytes(b"not a dataset")
+        code, lines = self.command(pair.reference, pair.new)
+        self.assertEqual(0, code, lines)
+
+
+class PrivacyTests(CommandCase):
+
+    def test_the_files_hold_no_data_row(self):
+        pair = fx.make_pair(self.root)
+        self.assertEqual(0, self.command(pair.reference, pair.new)[0])
+        frame = fx.base_frame()
+        texts = [(pair.reuse / name).read_text()
+                 for name in ("plan.json", "comparison.json", "report.md")]
+        joined = "\n".join(texts)
+        # No identifier value and no free text value.
+        for value in ("900123", "901999", "10333"):
+            self.assertNotIn(value, joined)
+        for value in frame["Name_text"].head(50):
+            self.assertNotIn(value, joined)
+        comparison = json.loads(texts[1])
+        by_name = {item["reference"]["name"]: item for item in
+                   comparison["records"] if item["reference"]}
+        for name in ("Person_ID", "HH_ID", "Name_text"):
+            stats = by_name[name]["reference"]["stats"]
+            self.assertEqual({"kind", "rows", "answers", "missing_share",
+                              "distinct"}, set(stats), name)
+        self.assertEqual({"1", "2"},
+                         set(by_name["Sex"]["reference"]["stats"]["shares"]))
+        self.assertNotIn("shares", by_name["Hours"]["reference"]["stats"])
+
+
+class LauncherTests(unittest.TestCase):
+
+    def test_the_sh_launcher_calls_this_command(self):
+        path = REPO / "bin" / "harmonize-compare"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("/Codes/harmonization/harmonize_compare.py", text)
+        self.assertIn('"$@"', text)
+        if os.name == "posix":
+            self.assertTrue(os.access(path, os.X_OK))
+
+    def test_the_bat_launcher_keeps_crlf_and_the_fallback(self):
+        data = (REPO / "bin" / "harmonize-compare.bat").read_bytes()
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""),
+                         "every line ends in CRLF")
+        text = data.decode("ascii")
+        self.assertIn(r"..\Codes\harmonization\harmonize_compare.py", text)
+        lines = [line.strip() for line in text.splitlines()]
+        for call in ('start "" /wait /b py -3 "%DOOR%" %*',
+                     'start "" /wait /b python3 "%DOOR%" %*',
+                     'start "" /wait /b python "%DOOR%" %*'):
+            self.assertIn(call, lines)
+            self.assertEqual("exit /b %ERRORLEVEL%",
+                             lines[lines.index(call) + 1], call)
+        self.assertLess(text.index("py -3"), text.index("python3 \""))
+
+
+if __name__ == "__main__":
+    unittest.main()

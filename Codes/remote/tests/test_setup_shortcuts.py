@@ -34,9 +34,14 @@ class ShortcutCase(unittest.TestCase):
         # CHANGED (2026-09-28, tool tiers): wba.bat joins the list,
         # because the owner asked that wba "directory" work in any
         # window. It is not a mailbox command either.
+        # CHANGED (2026-10-07, harmonize-compare): harmonize-compare.bat
+        # joins the list, because the owner asked for the command
+        # harmonize-compare [survey 1] [survey 2]. It is not a mailbox
+        # command. The list grows by one; no other launcher changes.
         self.assertEqual(["harmonization.bat",
                           "harmonization-prep.bat",
                           "harmonization-readiness.bat",
+                          "harmonize-compare.bat",
                           "survey-board.bat",
                           "wba.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()
@@ -68,6 +73,23 @@ class ShortcutCase(unittest.TestCase):
         self.assertEqual(f'@echo off\n"{sys.executable}" "{script}" %*\n',
                          text)
         self.assertTrue(Path(sys.executable).is_absolute())
+
+    def test_the_harmonize_compare_launcher_calls_its_command(self):
+        """The full Python and script paths, in copy-safe wait mode, as
+        harmonization.bat. It is not a mailbox command."""
+        import request_run
+        import watch_and_run
+
+        setup_shortcuts.write_launchers(self.target)
+        script = (setup_shortcuts.REPO / "Codes" / "harmonization"
+                  / "harmonize_compare.py")
+        self.assertTrue(script.is_file())
+        self.assertEqual(setup_shortcuts.bat_text(sys.executable,
+                                                  str(script),
+                                                  copy_safe=True),
+                         (self.target / "harmonize-compare.bat").read_text())
+        self.assertNotIn("harmonize-compare", watch_and_run._launchers())
+        self.assertNotIn("harmonize-compare", request_run.COMMANDS)
 
     def test_wba_is_not_a_mailbox_command(self):
         import request_run

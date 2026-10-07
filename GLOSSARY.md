@@ -3180,6 +3180,84 @@ it and types it out. `main` is refused unless a setting allows it.
 program sign in as a person or a service. A file that holds a secret is
 never shown to the chat agent, not even in part.
 
+## Comparing two years (harmonize-compare)
+
+**harmonize-compare.** The free command
+`harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
+variables of two years of one survey and says how much of the GLD
+harmonization of survey 1 the new year can reuse. It writes the **reuse
+plan** and its report. It makes no model call.
+
+**Reference year.** Survey 1 of harmonize-compare: the year whose GLD
+do-file gives the **reference logic**. The newest GLD folder gives it: the
+highest master version, then the highest A version.
+
+**New year.** Survey 2 of harmonize-compare: the year that needs a
+harmonization. The command never reads its GLD do-file or its harmonized
+file, because they are the answer key.
+
+**Reference logic.** The `*<_var_>` block of each GLD variable in the GLD
+do-file of the reference year, with the later lines that change the
+variable (a `replace` after the block, or a loop over a local list).
+
+**Raw input.** A column of a survey file that the do-file loads with
+`use`, `merge` or `append`, and that a block reads. Its **role** is
+`value` (its codes become the output), `condition` (an `if` test),
+`context` (a sort, group or merge key) or `helper` (it reaches the block
+through a helper that an earlier line makes).
+
+**Converter name.** The name `_v1`, `_v2` and so on that Stata's
+`import spss` gives to a name longer than 32 characters. The bridge maps it
+back to the source name by position.
+
+**Match code.** The kind of one raw variable across the two years: SS
+(same question, same name), SR (same question, new name: a rename), NS
+(new question, same name: the name was reused), NN (added) and DR
+(dropped). The owner's four cells are SS, SR, NS and the pair NN and DR.
+
+**Change code.** A change inside a kept question: C1 (the code list or the
+value labels), C2 (the missing share), C3 (the storage or the unit), C4 (a
+sharp move in the statistics, with the **test for each code**) and C5 (the
+label words). C1 to C4 are flags. C5 is a note, and the plan makes it a
+flag on a raw input that a block uses.
+
+**Test for each code.** A code with 2% or more of the answers in either
+year whose share moves by 5 percentage points or by a factor of 2 gives
+C4.
+
+**Expected change (E).** A change that the year itself explains, on an
+input of the ID, time or weight blocks. E excuses only the expected
+pattern: the year moves by the gap of the two years, the quarter code
+moves by one constant, the month keeps its codes, and a weight keeps its
+storage and its total checked.
+
+**Reuse class.** The class of one GLD variable: `reuse` (the inputs are
+stable), `reuse_renamed` (stable under new names), `review` (a flag or a
+check), `redo` (an input is gone or holds a new question) and
+`built_by_code` (code builds it in every run).
+
+**Reason code.** Why a variable is not `reuse`: the raw codes above, L1 (the
+logic tests a code that the new year does not have), L2 (a new code that
+the logic does not map), X1 (no block), X2 (a name or a macro that the
+reader cannot place), X3 (the reference leaves the variable missing), X4
+(the block reads a **converter name**), H1 (a helper from a redo block) and
+P1 (a **partner** is redo or review).
+
+**Partner.** A GLD variable that must keep the same logic as another one:
+firmsize_l and firmsize_u, unempldur_l and unempldur_u, wage_no_compen and
+unitwage, lstatus and icls_v.
+
+**Comparison record.** One raw variable of one year, or one pair of the
+two years, in `comparison.json`: its match code, its change codes and
+notes, the tests that ran, the aggregate facts of each side and the GLD
+variables that use it.
+
+**Reuse plan.** `plan.json` in `Work/harmonization/reuse` of the new year:
+one entry for each of the 51 GLD variables of the 9 agents, with its class,
+its reasons, its raw inputs, its block and a card source. Its companion
+`comparison.json` holds one **comparison record** for each raw variable,
+and `report.md` is the readable report.
+
 ## Industry and occupation codes
 
 **Code list.** The official list of the codes of one classification

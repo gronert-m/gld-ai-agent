@@ -17,6 +17,11 @@ The system is organized around two layers: a standing context that encodes the G
 
 ## Codes
 
+- `Codes/harmonization/harmonize_compare.py`: the free command
+  `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
+  variables of a new year with a year that has a GLD do-file, gives each GLD
+  variable a reuse class, and writes the reuse plan in
+  `Work/harmonization/reuse` of the new year.
 - `Codes/Summarized Data`: Stata and Python workflow for creating a
   harmonizer-facing raw metadata and category workbook from Stata-ready survey
   files. The workbook is descriptive and supports intake/mapping review; it
