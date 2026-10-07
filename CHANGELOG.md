@@ -63,6 +63,10 @@ folder of the files it holds. The four archives are
   `Doc/Archive` and `Data/Archive` in such a folder, and `create_folder`
   refused the four archives there. A folder named `Data` or `Doc` below
   `Data`, `Doc`, `Programs` or `Work` is not a top folder of the survey.
+  Only the folders inside the master or harmonized folder count. A chat
+  rooted at a folder of many surveys can find a survey below a folder
+  named `Work`, `Data`, `Programs` or `Doc`. That survey keeps its own
+  four archives, and the original of a conversion stays in the survey.
   The harmonized folder is the folder whose name ends in `_A_GLD`, as in
   the data check, so its `Data` gets no data archive.
 - The folder check counts each Doc archive on a line of its own. The

@@ -792,6 +792,47 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
 _NOT_SURVEY_TOP_HOLDERS = ("data", "doc", "programs", "work")
 
 
+def _names_survey_folder(name: str) -> bool:
+    """True when ``name`` is the name of a master or harmonized folder.
+
+    That is a name that matches _MASTER_OR_HARMONIZED, or a name that ends
+    in _M or _A_GLD in any capitals. The data check takes a folder whose
+    name ends in _M or _A_GLD (infer_folders). The capitals do not count
+    here, as in _HARMONIZED_SUFFIX. Added 2026-10-07 (archive rule, check
+    round 4).
+    """
+    return bool(_MASTER_OR_HARMONIZED.fullmatch(name)
+                or name.casefold().endswith(("_m", "_a_gld")))
+
+
+def _outer_survey_folder(root: Path, path: Path) -> Path | None:
+    """The outermost master or harmonized folder above ``path``, or None.
+
+    The search reads ``root`` and the folders between ``root`` and
+    ``path``, from ``root`` down, and the first one with the name of a
+    master or harmonized folder (_names_survey_folder) is the answer.
+    ``path`` itself does not count. A path outside ``root`` answers None.
+    The outermost folder is taken, because a copy of a survey nested in
+    Data/Stata of a master, such as Data/Stata/<master>/Doc, is part of
+    the outer survey. Added 2026-10-07 (archive rule, check round 4).
+    """
+    root = Path(root)
+    try:
+        rel = Path(path).relative_to(root)
+    except ValueError:
+        return None
+    if not rel.parts:
+        return None
+    if _names_survey_folder(root.name):
+        return root
+    current = root
+    for part in rel.parts[:-1]:
+        current = current / part
+        if _names_survey_folder(part):
+            return current
+    return None
+
+
 def _is_survey_top(root: Path, folder: Path) -> bool:
     """True when ``folder`` is a top folder of a survey, such as its Doc.
 
@@ -814,6 +855,16 @@ def _is_survey_top(root: Path, folder: Path) -> bool:
     Data or Doc top folders". The pipeline takes such a folder as the
     master too (find_doc_dir takes */Doc, and the data check takes any
     folder that ends in _M).
+
+    CHANGED (2026-10-07, archive rule, check round 4): every folder between
+    ``root`` and ``folder`` counted. In a chat rooted at a folder of many
+    surveys, a folder named Work, Data or Programs ABOVE the master, such
+    as many/Work/GEO/GEO_2024_LFS/GEO_2024_LFS_V01_M, made the Doc and Data
+    of that master fail the test. convert_document then made a new
+    Doc/Archive and Data/Archive there. Now only the folders below the
+    outermost master or harmonized folder count (_outer_survey_folder).
+    When no folder has such a name, every folder below ``root`` counts, as
+    before.
     """
     root = Path(root)
     folder = Path(folder)
@@ -821,7 +872,12 @@ def _is_survey_top(root: Path, folder: Path) -> bool:
         rel = folder.relative_to(root)
     except ValueError:
         return False
-    holders = rel.parts[:-1] if rel.parts else (root.parent.name,)
+    if not rel.parts:
+        holders = (root.parent.name,)
+    else:
+        outer = _outer_survey_folder(root, folder)
+        start = root if outer is None else outer
+        holders = folder.relative_to(start).parts[:-1]
     return not any(name.casefold() in _NOT_SURVEY_TOP_HOLDERS
                    for name in holders)
 
@@ -2611,8 +2667,9 @@ class SurveyTools:
         into Doc/Technical/Archive or Doc/Questionnaires/Archive. Any other
         document in Doc goes into Doc/Technical/Archive, because its folder
         is not known yet (the owner chose "Doc/Technical/Archive",
-        2026-10-04). The Doc folder is the top folder of the survey named
-        Doc (_is_survey_top), whatever the master folder is called. A
+        2026-10-04). The Doc folder is the top folder named Doc of the
+        source's own survey (_is_survey_top), whatever the master folder is
+        called. A Doc folder above the master folder does not count. A
         document outside it, such as one in Work/doc,
         keeps its original in an Archive folder beside it. A data file
         directly in the survey's Data folder is refused, because no tool
@@ -2656,8 +2713,19 @@ class SurveyTools:
         # folder Work/doc/Technical/Archive. A folder named doc outside the
         # survey's Doc, such as Work/doc or Data/Additional Data/Doc, is
         # not the Doc folder, and its file keeps the original beside it.
+        # CHANGED (2026-10-07, archive rule, check round 4): the search went
+        # up to the root. In a chat rooted at a folder of many surveys, a
+        # survey kept below a folder named Doc, such as
+        # many/Doc/GEO/GEO_2024_LFS/<master>, sent the originals of its Doc
+        # and of its Data into many/Doc/Technical/Archive, outside the
+        # survey. The search now stops at the outermost master or harmonized
+        # folder of the source (_outer_survey_folder), so only the Doc of
+        # the source's own survey counts.
         doc_dir = None
+        outer = _outer_survey_folder(self.root, source)
         for ancestor in source.parents:
+            if ancestor == outer:
+                break
             if (ancestor.name.casefold() == "doc"
                     and _is_survey_top(self.root, ancestor)):
                 doc_dir = ancestor

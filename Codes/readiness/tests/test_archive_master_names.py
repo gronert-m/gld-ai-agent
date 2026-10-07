@@ -379,6 +379,191 @@ class TestCreateFolderInAnyMaster(MasterNameCase):
                         self.assertEqual(before, tree(folders["base"]))
 
 
+class TestASurveyBelowAFolderNamedLikeASurveyFolder(MasterNameCase):
+    """Added 2026-10-07 (archive rule, check round 4).
+
+    A chat rooted at a folder of many surveys can find a survey below a
+    folder named Work, Data, Programs or Doc, such as
+    many/Work/GEO/GEO_2024_LFS/GEO_2024_LFS_V01_M. _is_survey_top counted
+    that folder, so convert_document made a new Doc/Archive and Data/Archive
+    in the master. Below a folder named Doc, the originals went into
+    many/Doc/Technical/Archive, outside the survey. Only the folders below
+    the master or harmonized folder count now.
+    """
+
+    LEVELS = ("Work", "Data", "Programs", "work", "DATA")
+    NAMES = (NORMAL, "GEO_2024_LFS_M")
+
+    def below(self, level: str, master: str):
+        """The survey below ``level`` in the folder of many surveys
+        base/many, the chat rooted at base/many, and the path prefix."""
+        folders = self.survey(master, parent=f"many/{level}/GEO")
+        root = folders["base"] / "many"
+        tools = SurveyTools(root, metadata_dir=folders["meta"],
+                            docs_dir=folders["docs"])
+        prefix = f"{level}/GEO/GEO_2024_LFS/{master}/"
+        return folders, root, tools, prefix
+
+    def convert(self, tools: SurveyTools, raw: Path, prefix: str,
+                rel: str) -> str:
+        source = raw / rel
+        source.parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix == ".xls":
+            source.write_bytes(b"an invented broken workbook")
+        else:
+            source.write_text(r"{\rtf1\ansi An invented report.}")
+        with stubbed_converter():
+            return tools.convert_document(f"{prefix}{rel}", confirm=self.yes)
+
+    def test_the_data_and_doc_of_the_master_are_top_folders(self) -> None:
+        top = survey_tools._is_survey_top
+        for level in self.LEVELS + ("Doc", "doc"):
+            for master in self.NAMES:
+                folders, root, _tools, _prefix = self.below(level, master)
+                raw = folders["master"]
+                with self.subTest(level=level, master=master):
+                    self.assertEqual(
+                        raw, survey_tools._outer_survey_folder(root,
+                                                               raw / "Doc"))
+                    self.assertTrue(top(root, raw / "Doc"))
+                    self.assertTrue(top(root, raw / "Data"))
+                    self.assertTrue(top(root, folders["harmonized"] / "Doc"))
+                for rel in ("Work/doc", "Work/Data", "Programs/doc",
+                            "Data/Additional Data/Doc", "Doc/Technical/doc",
+                            "Data/Stata/GEO_2024_LFS_V01_M/Data"):
+                    with self.subTest(level=level, master=master, rel=rel):
+                        self.assertFalse(top(root, raw / rel))
+
+    def test_a_doc_original_goes_to_the_archive_of_its_subfolder(self) -> None:
+        cases = (("Doc/report.rtf", "Doc/Technical/Archive"),
+                 ("Doc/Questionnaires/q.rtf", "Doc/Questionnaires/Archive"),
+                 ("Doc/Technical/doc/manual.rtf", "Doc/Technical/Archive"))
+        for level in self.LEVELS:
+            for master in self.NAMES:
+                folders, _root, tools, prefix = self.below(level, master)
+                raw = folders["master"]
+                for rel, archive in cases:
+                    with self.subTest(level=level, master=master, rel=rel):
+                        name = Path(rel).name
+                        out = self.convert(tools, raw, prefix, rel)
+                        self.assertEqual(
+                            f"converted: {prefix}{rel} became "
+                            f"{Path(name).with_suffix('.docx')}. The original "
+                            f"moved to {prefix}{archive}/{name}. Both "
+                            f"recorded in {survey_tools.CHANGES_FILENAME}.",
+                            out)
+                        self.assertTrue((raw / archive / name).is_file())
+                self.assertFalse((raw / "Doc" / "Archive").exists())
+                self.assertEqual([], top_archives(folders["base"]))
+
+    def test_a_file_directly_in_data_is_refused(self) -> None:
+        for level in self.LEVELS:
+            for master in self.NAMES:
+                folders, _root, tools, prefix = self.below(level, master)
+                raw = folders["master"]
+                with self.subTest(level=level, master=master):
+                    (raw / "Data" / "stray.xls").write_bytes(
+                        b"an invented broken workbook")
+                    before = tree(folders["base"])
+                    self.asked.clear()
+                    with stubbed_converter():
+                        out = tools.convert_document(
+                            f"{prefix}Data/stray.xls", confirm=self.yes)
+                    self.assertEqual(
+                        f"refusing: the original {prefix}Data/stray.xls "
+                        f"would land in the new folder {prefix}Data/Archive. "
+                        f"{RULE} {NO_TOP} Nothing changed.", out)
+                    self.assertEqual([], self.asked)
+                    self.assertEqual(before, tree(folders["base"]))
+                    self.assertEqual([], top_archives(folders["base"]))
+
+    def test_the_other_folders_keep_their_archives(self) -> None:
+        """The other direction: Data/Original keeps its own archive, and a
+        file in Work/doc keeps its original beside it."""
+        cases = (("Data/Original/x.xls", "Data/Original/Archive"),
+                 ("Work/doc/w.rtf", "Work/doc/Archive"))
+        for level in self.LEVELS:
+            for master in self.NAMES:
+                folders, _root, tools, prefix = self.below(level, master)
+                raw = folders["master"]
+                for rel, archive in cases:
+                    with self.subTest(level=level, master=master, rel=rel):
+                        name = Path(rel).name
+                        out = self.convert(tools, raw, prefix, rel)
+                        self.assertIn(f"The original moved to "
+                                      f"{prefix}{archive}/{name}.", out)
+                        self.assertTrue((raw / archive / name).is_file())
+                self.assertEqual([], top_archives(folders["base"]))
+
+    def test_a_survey_below_a_folder_named_doc_keeps_its_originals(self) -> None:
+        """The originals stay in the survey, and never go into the Doc
+        folder above the survey."""
+        for level in ("Doc", "doc"):
+            for master in self.NAMES:
+                folders, root, tools, prefix = self.below(level, master)
+                raw = folders["master"]
+                with self.subTest(level=level, master=master, rel="Doc"):
+                    out = self.convert(tools, raw, prefix, "Doc/report.rtf")
+                    self.assertEqual(
+                        f"converted: {prefix}Doc/report.rtf became "
+                        "report.docx. The original moved to "
+                        f"{prefix}Doc/Technical/Archive/report.rtf. Both "
+                        f"recorded in {survey_tools.CHANGES_FILENAME}.", out)
+                    self.assertTrue((raw / "Doc" / "Technical" / "Archive"
+                                     / "report.rtf").is_file())
+                    self.assertFalse((root / level / "Technical").exists())
+                with self.subTest(level=level, master=master, rel="Data"):
+                    (raw / "Data" / "stray.xls").write_bytes(
+                        b"an invented broken workbook")
+                    before = tree(folders["base"])
+                    self.asked.clear()
+                    with stubbed_converter():
+                        out = tools.convert_document(
+                            f"{prefix}Data/stray.xls", confirm=self.yes)
+                    self.assertEqual(
+                        f"refusing: the original {prefix}Data/stray.xls "
+                        f"would land in the new folder {prefix}Data/Archive. "
+                        f"{RULE} {NO_TOP} Nothing changed.", out)
+                    self.assertEqual([], self.asked)
+                    self.assertEqual(before, tree(folders["base"]))
+                    self.assertFalse((root / level / "Technical").exists())
+                self.assertEqual([], top_archives(folders["base"]))
+
+    def test_create_folder_refuses_a_new_top_archive(self) -> None:
+        for level in self.LEVELS + ("Doc",):
+            for master in self.NAMES:
+                folders, _root, tools, prefix = self.below(level, master)
+                for inner in ("Data/Archive", "Doc/Archive"):
+                    with self.subTest(level=level, master=master,
+                                      inner=inner):
+                        before = tree(folders["base"])
+                        self.asked.clear()
+                        out = tools.create_folder(f"{prefix}{inner}",
+                                                  confirm=self.yes)
+                        self.assertTrue(out.startswith(
+                            f"refusing: the folder {prefix}{inner} "), out)
+                        self.assertIn(f"{RULE} {NO_TOP} Nothing changed.",
+                                      out)
+                        self.assertEqual([], self.asked)
+                        self.assertEqual(before, tree(folders["base"]))
+
+    def test_create_folder_makes_the_four_archives(self) -> None:
+        """The other direction, for the normal master name below a folder
+        named Work or Programs."""
+        for level in ("Work", "Programs"):
+            folders, _root, tools, prefix = self.below(level, NORMAL)
+            for inner in FOUR:
+                with self.subTest(level=level, inner=inner):
+                    out = tools.create_folder(f"{prefix}{inner}",
+                                              confirm=self.yes)
+                    self.assertEqual(
+                        f"created: {prefix}{inner}. Recorded in "
+                        f"{survey_tools.CHANGES_FILENAME}. Nothing was "
+                        "moved into it.", out)
+                    self.assertTrue((folders["master"] / inner).is_dir())
+            self.assertEqual([], top_archives(folders["base"]))
+
+
 class TestTheFileVerbsInAnyMaster(MasterNameCase):
 
     def test_move_and_copy_reach_the_new_archives(self) -> None:
