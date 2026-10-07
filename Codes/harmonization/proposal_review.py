@@ -5787,7 +5787,10 @@ def number_route_words(route: Any, *, detail: bool = True) -> str:
     assign = route.get("assign") if isinstance(route, Mapping) else None
     assign = assign if isinstance(assign, Mapping) else {}
     column = assign.get("source_id")
+    # CHANGED (2026-10-07, the later list, item g): a route that gives a
+    # blank (the open top band of firmsize_u) says "blank", not "null".
     tail = (f"value of {_terminal_text(column).strip()}" if isinstance(column, str)
+            else "blank" if assign.get("value") is None
             else _scalar_text(assign.get("value")))
     label = route.get("label") if isinstance(route, Mapping) else None
     text = _terminal_text(label).strip() if isinstance(label, str) else ""

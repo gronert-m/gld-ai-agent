@@ -166,6 +166,13 @@ CATEGORY_VARIABLES = (
 # check_number_route_variables() compares the list with the policies and
 # the contracts.
 NUMBER_ROUTE_VARIABLES = ('firmsize_l', 'firmsize_u', 'wage_no_compen')
+# CHANGED (2026-10-07, the later list, item g): the number route variable
+# whose route may give a blank: firmsize_u, for the open top band of a
+# firm-size question (its contract: "Open top intervals have a missing upper
+# bound unless a real cap is documented"). firmsize_l gives the lower bound
+# of that band, and wage_no_compen gives the lower bound of its open top
+# band (B4b item 17), so they keep a number.
+BLANK_ROUTE_VARIABLES = ('firmsize_u',)
 # The route variables with the route card and the variable executor.
 # lstatus keeps its own card and its own executor (the labor-age rule and the
 # provided comparison by code).
@@ -847,7 +854,7 @@ def number_assignment(variable):
     head = {'variable': {'const': variable}}
     fixed = ('the midpoint of an earnings band' if variable == 'wage_no_compen'
              else 'a bound of a firm-size band')
-    return {'oneOf': [
+    forms = [
         obj({**head, 'value': {**ref('value'), 'description': (
             f'A fixed number, for example {fixed}.')}}),
         obj({**head, 'source_id': {**TEXT, 'description': (
@@ -856,7 +863,18 @@ def number_assignment(variable):
             'List it in sources with the kind raw_answer. A blank value or a '
             'declared missing code gives a blank, and no later route runs for '
             'that person.')}}),
-    ]}
+    ]
+    if variable in BLANK_ROUTE_VARIABLES:
+        # CHANGED (2026-10-07, the later list, item g): a route that gives a
+        # blank, for the open top band of a firm-size question. The contract
+        # of firmsize_u says "Open top intervals have a missing upper bound
+        # unless a real cap is documented", but no route form gave a blank,
+        # so the people of that band fell to "no route fits".
+        forms.append(obj({**head, 'value': {'type': 'null', 'description': (
+            'A blank, for the open top band of a firm-size question (for '
+            'example "50 or more") when no document states a cap. The people of '
+            'the band get no upper bound, and no later route runs for them.')}}))
+    return {'oneOf': forms}
 
 
 def definitions(variable, value):
@@ -1676,10 +1694,15 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     effective_metadata = {**metadata, **metadata_overrides}
     value = target_value(effective_metadata)
     value.update(policy.get('literal_constraints',{}).get('schema',{}))
+    # CHANGED (2026-10-07, the later list, item g): a route of firmsize_u may
+    # give a blank (BLANK_ROUTE_VARIABLES), so the contract lets its route
+    # value be null too. Every other value of the variable stays a number.
+    route_value = ({'anyOf': [ref('value'), {'type': 'null'}]}
+                   if variable in BLANK_ROUTE_VARIABLES else ref('value'))
     construction_guard = {'type':['object','null'],'required':['strategy'],'properties':{
         'strategy':{'enum':policy['allowed_strategies']}, 'value':ref('value'),
         'mapping':{'items':{'properties':{'target':ref('value')}}},
-        'routes':{'items':{'properties':{'assign':{'properties':{'variable':{'const':variable},'value':ref('value')}}}}}}}
+        'routes':{'items':{'properties':{'assign':{'properties':{'variable':{'const':variable},'value':route_value}}}}}}}
     contract = {'$schema':DRAFT,'$id':'urn:gld:contract:' + variable + ':1',
         'title':'GLD ' + variable + ' proposal contract','type':'object',
         'required':['variable','status','construction'],

@@ -1121,7 +1121,11 @@ then the **route table**. A value outside the domain, for example a wage
 below 0, is a flag with its count, never a fail. Before 2026-10-05 their
 routes got the **unresolved card** of a construction that a later build
 runs. Owner, 2026-10-05: "we should dadd that fo rall variables taht allow
-multi_question_construction", and the choice "Two steps".
+multi_question_construction", and the choice "Two steps". Since 2026-10-07,
+a route of firmsize_u may also give a **blank** (`value` null), for the open
+top band of a firm-size question with no documented cap
+(`schema_catalog.BLANK_ROUTE_VARIABLES`). Its people then get no upper bound,
+and the card counts them in that route.
 
 **Route column.** The number column whose value a **number route** gives,
 in the route's `assign.source_id`, for example the exact count of workers

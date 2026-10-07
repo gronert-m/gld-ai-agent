@@ -150,8 +150,16 @@ class TheSchemaTests(unittest.TestCase):
                 self.assertIn("data_step", schema["$defs"])
                 self.assertIn("questionnaire_condition", schema["$defs"])
                 forms = route["properties"]["assign"]["oneOf"]
-                self.assertEqual([{"variable", "value"}, {"variable", "source_id"}],
-                                 [set(form["required"]) for form in forms])
+                # CHANGED (2026-10-07, the later list, item g): firmsize_u has a
+                # third form, a blank (value null), for the open top band of a
+                # firm-size question. Its contract: "Open top intervals have a
+                # missing upper bound unless a real cap is documented". The
+                # other two variables keep the two forms.
+                expected = [{"variable", "value"}, {"variable", "source_id"}]
+                if name == "firmsize_u":
+                    expected.append({"variable", "value"})
+                    self.assertEqual("null", forms[2]["properties"]["value"]["type"])
+                self.assertEqual(expected, [set(form["required"]) for form in forms])
                 self.assertNotIn("expression", json.dumps(route["properties"]["assign"]))
         # The other direction: a number with no routes keeps the plain route
         # shape, and a category keeps one GLD code.

@@ -57,7 +57,14 @@
                     "const": "firmsize_u"
                   },
                   "value": {
-                    "$ref": "#/$defs/value"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/value"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }

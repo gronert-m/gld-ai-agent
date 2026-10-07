@@ -1625,6 +1625,23 @@
                 "source_id"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "const": "firmsize_u"
+                },
+                "value": {
+                  "type": "null",
+                  "description": "A blank, for the open top band of a firm-size question (for example \"50 or more\") when no document states a cap. The people of the band get no upper bound, and no later route runs for them."
+                }
+              },
+              "required": [
+                "variable",
+                "value"
+              ],
+              "additionalProperties": false
             }
           ]
         },
@@ -1765,7 +1782,14 @@
                         "const": "firmsize_u"
                       },
                       "value": {
-                        "$ref": "#/$defs/value"
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/value"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     }
                   }

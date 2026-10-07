@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: firmsize_u gets a route for the open top band (hash: pending)
+
+What changed: a route of `firmsize_u` can now give a blank.
+- A firm-size question often ends with an open band, for example "50 or
+  more". The contract of firmsize_u says that such a band has no upper
+  bound unless a document states a cap. Before, a route could give only a
+  number or the value of a column, so the people of that band fell to "no
+  route fits", and the card flagged them.
+- Now the agent can write a route whose value is null for that band. Its
+  people get a blank, the route table counts them in that route with the
+  word "blank", and the Stata code writes `replace firmsize_u = . if ...`.
+- firmsize_l keeps the lower bound of the band, and wage_no_compen keeps
+  its numbers. A blank route of these two is refused.
+
+Why: the later list: "Number routes: the open top band of firmsize_u has
+no route."
+
+What you will see: the output schema and the contract of firmsize_u
+change, so the next run on a survey with saved JOB work asks the paid
+rebuild question for JOB once. On the card, the open band has its own
+route row.
+
 ## 2026-10-07: the retry question lists LS after a questionnaire read with no question (hash: pending)
 
 What changed: the retry question at the start of a run now lists the labor

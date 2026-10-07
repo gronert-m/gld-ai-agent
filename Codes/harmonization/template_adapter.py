@@ -1699,6 +1699,13 @@ def _number_route_lines(compiler: "_Compiler") -> list[str] | None:
                 parts.append(readable.blank({"source_id": column}, False))
                 value, words = column, f"the value of {column}"
                 stops.append(condition)
+            elif assign.get("value") is None:
+                # CHANGED (2026-10-07, the later list, item g): a route that
+                # gives a blank (the open top band of firmsize_u). The result
+                # stays ".", so the later routes also test that this route
+                # is false, as after a route column.
+                value, words = ".", "a blank"
+                stops.append(condition)
             else:
                 fixed = assign["value"]
                 if isinstance(fixed, bool) or not isinstance(fixed, (int, float)):
