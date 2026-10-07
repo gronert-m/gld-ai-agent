@@ -567,6 +567,142 @@ class TheHookBlocks(_Base):
         self.assertEqual("ok", answer.status, answer.text)
         self.assertIn("Employed", answer.text)
 
+    def test_a_dir_fd_does_not_escape_the_scratch_rule(self):
+        """A dir_fd makes a path relative to another folder. The hook
+        blocks the directory file descriptor, and it blocks a change event
+        that carries a dir_fd (SPEC 6.2, guard gap 2)."""
+        target = ROOT / "Data" / "Stata" / "persons.dta"
+        stata = ROOT / "Data" / "Stata"
+        other = ROOT / "Data" / "Stata" / "persons.sav"
+        # The directory file descriptor itself is refused, so neither
+        # dir_fd form can even start.
+        for code in (
+                f"import os\nfd = os.open({str(stata)!r}, os.O_RDONLY)\n"
+                "os.remove('persons.sav', dir_fd=fd)\n'done'",
+                f"import os\nfd = os.open({str(stata)!r}, os.O_RDONLY)\n"
+                "os.close(os.open('persons.dta', os.O_WRONLY | os.O_TRUNC, "
+                "dir_fd=fd))\n'done'"):
+            with self.subTest(code=code):
+                answer = self.blocked(code)
+                self.assertIn("a directory file descriptor", answer.text)
+        # A dir_fd from a file descriptor is refused at the change event.
+        answer = self.blocked(
+            f"import os\nfd = os.open({str(target)!r}, os.O_RDONLY)\n"
+            "os.remove('persons.dta', dir_fd=fd)\n'done'")
+        self.assertIn("os.remove with a dir_fd", answer.text)
+        self.assertTrue(target.is_file())
+        self.assertTrue(other.is_file())
+
+    @unittest.skipIf(importlib.util.find_spec("pyarrow") is None,
+                     "pyarrow is not installed")
+    def test_the_pyarrow_writers_with_no_flag_are_blocked(self):
+        """Code reaches the pyarrow writers with no calculation flag
+        through import_optional_dependency or PyArrowImpl. The guard checks
+        their path (SPEC 6.2, guard gap 3)."""
+        leak = ROOT / "Data" / "leak"
+        cases = {
+            "pa = pd.io.parquet.import_optional_dependency('pyarrow')\n"
+            "pq = pd.io.parquet.import_optional_dependency('pyarrow.parquet')"
+            f"\npq.write_table(pa.Table.from_pandas(df), {str(leak) + '.parquet'!r})"
+            "\n'w'": "a write outside the scratch folder",
+            "impl = pd.io.parquet.PyArrowImpl()\n"
+            f"impl.api.feather.write_feather(df, {str(leak) + '.feather'!r})\n'w'":
+                "a write outside the scratch folder",
+        }
+        for code, reason in cases.items():
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                self.assertIn(reason, self.blocked(code, ask=False).text)
+        self.assertFalse((ROOT / "Data" / "leak.parquet").exists())
+        self.assertFalse((ROOT / "Data" / "leak.feather").exists())
+
+    @unittest.skipIf(importlib.util.find_spec("lxml") is None,
+                     "lxml is not installed")
+    def test_read_html_and_read_xml_alias_outside_are_blocked(self):
+        """read_html opens its file in C, so the hook sees no open event.
+        An alias read with no flag must still be blocked (SPEC 6.2, guard
+        gap 4)."""
+        html = OUTSIDE / "out.html"
+        html.write_text("<table><tr><th>z</th></tr><tr><td>42</td></tr>"
+                        "</table>", encoding="utf-8")
+        xml = OUTSIDE / "out.xml"
+        xml.write_text("<r><row><z>42</z></row></r>", encoding="utf-8")
+        # The attribute form keeps its flag.
+        self.assertEqual(1, len(calc.python_check(
+            f"pd.read_html({str(html)!r})")[1]))
+        # The alias form has no flag, so the hook must block the read.
+        for code in (f"r = pd.read_html\nr({str(html)!r})[0]",
+                     f"r = pd.read_xml\nr({str(xml)!r})"):
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                answer = self.blocked(code, ask=False)
+                self.assertIn("a read outside the data and the scratch "
+                              "folder", answer.text)
+                self.assertNotIn("42", answer.text)
+
+
+class TheChildEnvironment(_Base):
+    """SPEC 6.2, guard gap 1: the child gets a small environment, so
+    unflagged code cannot read a secret that the parent holds."""
+
+    def test_a_planted_secret_is_not_in_the_child_environment(self):
+        # An invented variable and value, not a real secret.
+        self.addCleanup(os.environ.pop, "GLD_CALC_PLANTED_SECRET", None)
+        os.environ["GLD_CALC_PLANTED_SECRET"] = "invented-token-9988"
+        tool = self.tool()
+        names = tool.run(DATASET, "sorted(k for k in pd.io.common.os.environ "
+                                  "if 'PLANTED' in k)")
+        self.assertEqual("ok", names.status, names.text)
+        self.assertNotIn("GLD_CALC_PLANTED_SECRET", names.text)
+        value = tool.run(DATASET, "pd.io.common.os.environ.get("
+                                  "'GLD_CALC_PLANTED_SECRET', 'absent')")
+        self.assertEqual("ok", value.status, value.text)
+        self.assertIn("absent", value.text)
+        self.assertNotIn("9988", value.text)
+
+    def test_the_small_environment_still_runs_the_calculation(self):
+        # The other direction: the allowed variables are enough to load the
+        # data and run. PATH stays, so the installation is found.
+        tool = self.tool()
+        answer = tool.run(DATASET, "df.age.mean().round(2)")
+        self.assertEqual("ok", answer.status, answer.text)
+        path = tool.run(DATASET, "'PATH' in pd.io.common.os.environ")
+        self.assertIn("True", path.text)
+
+
+class TheMaskedDataset(_Base):
+    """SPEC 6.2, guard gap 5: a masked mount hides the identifiers in df.
+    The code must not read the dataset file again to get the real ids,
+    whatever alias it uses."""
+
+    def test_an_alias_reread_of_the_masked_dataset_is_blocked(self):
+        tool = self.tool(dataset=ROOT / DATASET, mask=["hhid", "pid"],
+                         person=False)
+        abs_ds = str(ROOT / DATASET)
+        answer = tool.call(
+            {"code": f"r = pd.read_stata\nr({abs_ds!r}).hhid.tolist()"})
+        self.assertEqual("blocked", answer.status, answer.text)
+        self.assertIn("a reread of the masked dataset", answer.text)
+        self.assertNotIn("H000", answer.text)
+        self.assertEqual([], calc.python_check(
+            f"r = pd.read_stata\nr({abs_ds!r}).hhid.tolist()")[1])
+
+    def test_the_masked_frame_still_groups_by_household(self):
+        tool = self.tool(dataset=ROOT / DATASET, mask=["hhid", "pid"],
+                         person=False)
+        answer = tool.call(
+            {"code": "df.groupby('hhid').size().max() >= 1, df.hhid.min()"})
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertNotIn("H000", answer.text)
+        self.assertIn("True", answer.text)
+
+    def test_a_non_masked_chat_tool_may_reread_its_dataset(self):
+        tool = self.tool(ask=lambda lines: True)
+        abs_ds = str(ROOT / DATASET)
+        answer = tool.run(DATASET, f"r = pd.read_stata\nr({abs_ds!r}).shape")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("(2000, 9)", answer.text)
+
 
 def _gone(pid: int) -> bool:
     if os.name == "nt":

@@ -22,12 +22,21 @@ The hook raises PermissionError and records the reason for:
 - a write outside the scratch folder;
 - a delete, a rename, a link, a mode change, a new folder or a change of
   the working folder outside the scratch folder;
+- a directory file descriptor, and a delete, a rename or a write that
+  passes a dir_fd, because a dir_fd makes the path land outside the scratch
+  folder;
 - a read or a folder listing outside the read roots (the Python
   installation, the dataset, the scratch folder, and after a typed yes the
   survey folder);
+- a reread of the dataset file in a masked mount, because the file holds
+  the real identifiers;
 - the household list (household_guard), by its name and by its header line;
 - a new process, the network, ctypes and an SQLite database file outside
   the scratch folder.
+
+The parent gives the child a small environment, so the code cannot read a
+secret of the parent (a gateway token, an AZURE_* value) through
+os.environ.
 
 The hook is a guard against model mistakes and plain injections. It is not
 a sandbox: Python's documentation says so about audit hooks. Deliberate,
@@ -71,6 +80,15 @@ CHANGE_EVENTS = {
     "shutil.move": (0, 1), "shutil.copyfile": (1,), "shutil.copymode": (1,),
     "shutil.copystat": (1,), "shutil.copytree": (1,), "shutil.chown": (0,),
     "shutil.make_archive": (0,), "shutil.unpack_archive": (1,),
+}
+# A dir_fd argument makes a path relative to an open directory, so the path
+# rule of CHANGE_EVENTS (which reads the path string) does not see where the
+# call lands. For each event, these are the indices of the dir_fd arguments.
+# An absent dir_fd is -1, so only a value of 0 or more is a real descriptor.
+DIRFD_INDICES = {
+    "os.remove": (1,), "os.rmdir": (1,), "os.rename": (2, 3),
+    "os.link": (2, 3), "os.symlink": (2,), "os.mkdir": (2,),
+    "os.chmod": (2,), "os.chown": (3,), "os.utime": (3,),
 }
 LISTING_EVENTS = frozenset({"os.listdir", "os.scandir", "glob.glob",
                             "glob.glob/2"})
@@ -117,12 +135,18 @@ def _library_roots() -> list[str]:
 
 
 def make_guard(scratch: str, read_roots: list[str], dataset: str,
-               household, root: str = "") -> tuple:
+               household, root: str = "", masked: bool = False) -> tuple:
     """The audit hook, the list of what it blocked, and its state.
 
     A path in a refusal is shown relative to ``root`` (the survey folder or
     the workspace), or by its name when it lies outside, so no answer shows
-    the folders of the laptop."""
+    the folders of the laptop.
+
+    With ``masked`` true (the find, the fill and the [s] mounts) the code
+    must not read the dataset file again. ``load`` reads it once before the
+    hook is armed and replaces the row keys and the identifiers with the
+    numbers 1 to N. A reread of the file would return the real identifiers,
+    so the hook refuses it, whatever alias the code uses."""
     scratch_n = _norm(scratch)
     library = _library_roots()
     roots = [r for r in (_norm(p) for p in (scratch, *read_roots)) if r]
@@ -168,6 +192,8 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             if not _inside(target, scratch_n):
                 refuse("a write outside the scratch folder", target)
             return
+        if masked and target == dataset_n:
+            refuse("a reread of the masked dataset", target)
         if in_library(target):
             return
         if not readable(target):
@@ -194,12 +220,23 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
         try:
             if event == "open":
                 path, mode, flags = (tuple(args) + (None, None, None))[:3]
+                target = _norm(path)
+                if target is not None and os.path.isdir(target):
+                    # A directory file descriptor is the start of a dir_fd
+                    # escape. os.listdir, os.scandir and glob list a folder;
+                    # the code never needs os.open of one.
+                    refuse("a directory file descriptor", target)
                 writing = ((isinstance(mode, str)
                             and any(c in mode for c in "wax+"))
                            or bool(isinstance(flags, int)
                                    and flags & WRITE_FLAGS))
                 check_path(path, writing)
             elif event in CHANGE_EVENTS:
+                for index in DIRFD_INDICES.get(event, ()):
+                    if (index < len(args) and isinstance(args[index], int)
+                            and not isinstance(args[index], bool)
+                            and args[index] >= 0):
+                        refuse(f"{event} with a dir_fd", str(args[index]))
                 for index in CHANGE_EVENTS[event]:
                     if index < len(args):
                         target = _norm(args[index])
@@ -250,6 +287,20 @@ NATIVE_IO = (
     ("pandas.io.feather_format", "read_feather", 0, "path", False),
     ("pandas.io.orc", "read_orc", 0, "path", False),
     ("pandas.io.pytables", "read_hdf", 0, "path_or_buf", False),
+    # read_html opens its file in C (lxml), so the audit hook sees no open
+    # event; read_xml raises its event, but one rule covers both. An alias
+    # read reaches a file outside the survey with no open-event path.
+    ("pandas.io.html", "read_html", 0, "io", False),
+    ("pandas.io.xml", "read_xml", 0, "path_or_buffer", False),
+    # The pyarrow writers open the file in C. Code can reach them with no
+    # calculation flag through import_optional_dependency or PyArrowImpl,
+    # so the .to_parquet wrapper above is not enough.
+    ("pyarrow.parquet", "write_table", 1, "where", True),
+    ("pyarrow.parquet", "write_to_dataset", 1, "root_path", True),
+    ("pyarrow.feather", "write_feather", 1, "dest", True),
+    ("pyarrow.csv", "write_csv", 1, "output_file", True),
+    ("pyarrow.ipc", "new_file", 0, "sink", True),
+    ("pyarrow.ipc", "new_stream", 0, "sink", True),
     *(("pyreadstat", name, 1, "dst_path", True)
       for name in ("write_dta", "write_sav", "write_por", "write_xport")),
     *(("pyreadstat", name, 0, "filename_path", False)
@@ -265,11 +316,16 @@ def guard_native(state: dict) -> None:
 
     pyarrow, PyTables and ReadStat open a file in C, so a write by
     to_parquet, to_feather, to_orc, to_hdf or pyreadstat.write_dta, and a
-    read by their readers, raises no open event. Each function, in its own
-    module and wherever pandas or pyreadstat name it, gets a wrapper that
-    checks the path first. The HDFStore class checks its path and its mode.
-    A direct call of pyarrow, PyTables or h5py is not covered: the code must
-    import such a library, which is a calculation flag."""
+    read by their readers, raises no open event. The pyarrow writers
+    (write_table, write_to_dataset, write_feather, write_csv, new_file and
+    new_stream), which code can reach with no calculation flag through
+    import_optional_dependency or PyArrowImpl, and pandas read_html and
+    read_xml (read_html opens its file in C) are covered too. Each
+    function, in its own module and wherever pandas, pyreadstat or pyarrow
+    name it, gets a wrapper that checks the path first. The HDFStore class
+    checks its path and its mode. A direct call of PyTables or h5py is not
+    covered: the code must import such a library, which is a calculation
+    flag."""
     import importlib
 
     def path_of(args, kwargs, place, name):
@@ -296,6 +352,13 @@ def guard_native(state: dict) -> None:
         holders = [module, sys.modules.get("pandas"),
                    sys.modules.get("pyreadstat"),
                    sys.modules.get("pyreadstat.pyreadstat")]
+        if module_name.startswith("pyarrow"):
+            # pyarrow re-exports a writer from its core module into its
+            # public module (write_table lives in pyarrow.parquet.core and
+            # shows as pyarrow.parquet.write_table), so swap it everywhere
+            # pyarrow names it.
+            holders += [holder for name, holder in list(sys.modules.items())
+                        if name == "pyarrow" or name.startswith("pyarrow.")]
         for holder in holders:
             if holder is None:
                 continue
@@ -498,7 +561,8 @@ def main() -> None:
     hook, blocked, state = make_guard(job["scratch"],
                                       job.get("read_roots") or [],
                                       job["dataset"], household_guard,
-                                      job.get("root") or "")
+                                      job.get("root") or "",
+                                      masked=bool(job.get("masked")))
     stub_fork_exec(state)
     guard_native(state)
     sys.addaudithook(hook)

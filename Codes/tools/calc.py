@@ -78,6 +78,36 @@ STDOUT_CAP_BYTES = CHILD_OUTPUT_CAP * 4 + 4_096
 DATA_SUFFIXES = (".dta", ".sav", ".csv", ".txt", ".tsv", ".tab", ".xlsx",
                  ".xls")
 
+# The child gets a small environment, not the whole environment of the
+# parent. The parent environment can hold a gateway token or an AZURE_*
+# value, and unflagged code can read os.environ. These are the variables
+# that Python, pandas, pyreadstat and numpy need to start and run on macOS,
+# Linux and Windows. The two PYTHON* variables below are added after.
+ALLOWED_ENV_VARS = frozenset({
+    # the common ones
+    "PATH", "LANG", "LC_ALL", "LC_CTYPE", "LC_NUMERIC", "TZ",
+    # macOS and Linux
+    "HOME", "TMPDIR", "USER", "SHELL", "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH",
+    # Windows: the C runtime, the DLL search and the temp folder need these
+    "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "HOMEDRIVE", "HOMEPATH",
+    "USERPROFILE", "TEMP", "TMP", "PATHEXT", "COMSPEC",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROGRAMFILES",
+    "PROGRAMFILES(X86)", "PROGRAMDATA", "COMMONPROGRAMFILES", "APPDATA",
+    "LOCALAPPDATA",
+})
+
+
+def _child_env() -> dict[str, str]:
+    """A small environment for the child: only the variables of
+    ALLOWED_ENV_VARS, plus the two PYTHON* variables the run needs. A name
+    that holds a secret (a token, an AZURE_* value) is not in the list, so
+    the child never sees it."""
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in ALLOWED_ENV_VARS}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
 # --------------------------------------------------------------------------
 # the static check
 # --------------------------------------------------------------------------
@@ -321,6 +351,7 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                columns: list[str] | None = None,
                read_roots: list[str] | None = None,
                mask: list[str] | None = None,
+               masked: bool = False,
                root: Path | None = None,
                time_limit: float = TIME_LIMIT_SECONDS,
                cancelled: Callable[[], bool] | None = None) -> dict:
@@ -336,14 +367,12 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
     job_path = _job_path(scratch)
     job = {"dataset": str(dataset), "columns": columns or None, "code": code,
            "scratch": str(scratch), "read_roots": list(read_roots or []),
-           "mask": list(mask or []), "root": str(root or ""),
+           "mask": list(mask or []), "masked": bool(masked),
+           "root": str(root or ""),
            "readiness": str(READINESS), "output_cap": CHILD_OUTPUT_CAP}
     with open(job_path, "x", encoding="utf-8") as handle:
         json.dump(job, handle)
-    env = {key: value for key, value in os.environ.items()
-           if not key.upper().startswith("PYTHON")}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
+    env = _child_env()
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess,
@@ -628,8 +657,8 @@ class Calculator:
         result = run_python(
             target, code, self.scratch, columns=call["columns"],
             read_roots=[str(self.root)] if call["answer"] == "yes" else [],
-            mask=self.mask, root=self.root, time_limit=self.time_limit,
-            cancelled=cancelled)
+            mask=self.mask, masked=bool(self.mask), root=self.root,
+            time_limit=self.time_limit, cancelled=cancelled)
         return self._ran(call, result)
 
     def _target(self, path: Any) -> Path:
