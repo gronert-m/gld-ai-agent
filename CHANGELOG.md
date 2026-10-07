@@ -55,6 +55,16 @@ folder of the files it holds. The four archives are
   Archive folder beside it, as before. The refusal of a new top archive
   is only for the `Data` and `Doc` folders directly in the master or
   harmonized folder.
+- The tools find the `Data` and `Doc` folders of a survey by the folders
+  around them, not by the name of the master folder. A master folder with
+  another name, such as `GEO_2024_LFS_M` or `GEO_2024_LFS_HH_V01_M`, gets
+  the same four archives, also in a chat rooted at the survey folder, as
+  harmonization-readiness roots it. Before, `convert_document` made a new
+  `Doc/Archive` and `Data/Archive` in such a folder, and `create_folder`
+  refused the four archives there. A folder named `Data` or `Doc` below
+  `Data`, `Doc`, `Programs` or `Work` is not a top folder of the survey.
+  The harmonized folder is the folder whose name ends in `_A_GLD`, as in
+  the data check, so its `Data` gets no data archive.
 - The folder check counts each Doc archive on a line of its own. The
   promotion into `_A_GLD` leaves the archives of the two Doc subfolders
   behind and no longer reports them as held.

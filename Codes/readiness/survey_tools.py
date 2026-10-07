@@ -207,7 +207,12 @@ README_PROVENANCE_REFUSAL = (
 _MASTER_OR_HARMONIZED = re.compile(
     r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
 # The part a harmonized folder adds to its master folder's name.
-_HARMONIZED_SUFFIX = re.compile(r"_V\d+_A_GLD$")
+# CHANGED (2026-10-06, archive rule, check round 3): the whole name had to
+# match _MASTER_OR_HARMONIZED too, so a harmonized folder with another name,
+# such as GEO_2024_LFS_HH_V01_M_V01_A_GLD, got the data archives. The end of
+# the name decides now, in any capitals, as the data check decides
+# (infer_folders takes a folder that ends in _A_GLD).
+_HARMONIZED_SUFFIX = re.compile(r"(?:_V\d+)?_A_GLD$", re.IGNORECASE)
 
 # The folders GFFS names, relative to a master or harmonized folder.
 # create_folder makes these and refuses everything else: a survey folder
@@ -746,8 +751,8 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
     The owner, 2026-10-04: "It should not create the Archive in Data or Doc
     top folders". The path is read from left to right, and the first
     folder named archive in any capitals decides. When its parent is named
-    Data or Doc in any capitals, sits directly in a master or harmonized
-    folder (_is_survey_top) and the archive does not exist yet, the answer
+    Data or Doc in any capitals, is a top folder of the survey
+    (_is_survey_top) and the archive does not exist yet, the answer
     is that archive folder: the place itself, or a place below it, would
     make a new top archive. Work/data/Archive answers None. An old
     Data/Archive or Doc/Archive that exists is a valid archive, so a
@@ -780,21 +785,45 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
     return None
 
 
-def _is_survey_top(root: Path, folder: Path) -> bool:
-    """True when ``folder`` sits directly in a master or harmonized folder.
+# The folders of a survey that never hold the survey's own Data or Doc
+# folder, compared in any capitals. A folder named Data or Doc below one of
+# them, such as Work/doc, Data/Additional Data/Doc or Doc/Technical/doc, is
+# not a top folder of the survey.
+_NOT_SURVEY_TOP_HOLDERS = ("data", "doc", "programs", "work")
 
-    That is where the Data and Doc folders of a survey sit. The parent is
-    matched by its name (_MASTER_OR_HARMONIZED), because the chat can be
-    rooted at a master folder, at the survey folder, or at a folder of
-    many surveys. A folder directly in ``root`` counts too, because a chat
-    rooted at a master folder with another name still has its Data and Doc
-    there. A folder named Data or Doc at any other place, such as Work/Doc
-    or Data/Additional Data/Doc, is not a top folder of the survey. Added
-    2026-10-06 (archive rule, check round 2).
+
+def _is_survey_top(root: Path, folder: Path) -> bool:
+    """True when ``folder`` is a top folder of a survey, such as its Doc.
+
+    That is the Data or Doc folder of a master or harmonized folder. The
+    real folders decide, and the name of the master folder does not. The
+    answer is True when no folder between ``root`` and ``folder`` is named
+    Data, Doc, Programs or Work in any capitals. The name of ``root`` does
+    not count, because a folder of many surveys can have any name. For
+    ``root`` itself, the folder directly above ``root`` decides. So
+    GEO_2024_LFS_M/Doc and GEO_2024_LFS_HH_V01_M/Data are top folders in a
+    chat rooted at the survey folder, and Work/doc and Data/Additional
+    Data/Doc are not. Added 2026-10-06 (archive rule, check round 2).
+
+    CHANGED (2026-10-06, archive rule, check round 3): the parent had to
+    match _MASTER_OR_HARMONIZED or be ``root``. A master folder with
+    another name, such as GEO_2024_LFS_M or GEO_2024_LFS_HH_V01_M, failed
+    that test in a chat rooted at the survey folder, as run_readiness
+    roots it. convert_document then made a new Doc/Archive and Data/Archive
+    there. The owner, 2026-10-04: "It should not create the Archive in
+    Data or Doc top folders". The pipeline takes such a folder as the
+    master too (find_doc_dir takes */Doc, and the data check takes any
+    folder that ends in _M).
     """
-    parent = Path(folder).parent
-    return (bool(_MASTER_OR_HARMONIZED.fullmatch(parent.name))
-            or parent == Path(root))
+    root = Path(root)
+    folder = Path(folder)
+    try:
+        rel = folder.relative_to(root)
+    except ValueError:
+        return False
+    holders = rel.parts[:-1] if rel.parts else (root.parent.name,)
+    return not any(name.casefold() in _NOT_SURVEY_TOP_HOLDERS
+                   for name in holders)
 
 
 def _in_data_archive(under: str) -> bool:
@@ -858,7 +887,7 @@ def _data_archive_home(misplaced: Path, data: Path | None = None) -> str:
     sub = "Original" if below.casefold() == "original" else "Stata"
     holder = data.parent.name
     harmonized = _HARMONIZED_SUFFIX.search(holder)
-    if harmonized and _MASTER_OR_HARMONIZED.fullmatch(holder):
+    if harmonized:
         holder = holder[:harmonized.start()]
     home = f"Data/{sub}/Archive"
     return f"{holder}/{home}" if holder else home
@@ -2582,8 +2611,9 @@ class SurveyTools:
         into Doc/Technical/Archive or Doc/Questionnaires/Archive. Any other
         document in Doc goes into Doc/Technical/Archive, because its folder
         is not known yet (the owner chose "Doc/Technical/Archive",
-        2026-10-04). The Doc folder is the one directly in a master or
-        harmonized folder. A document outside it, such as one in Work/doc,
+        2026-10-04). The Doc folder is the top folder of the survey named
+        Doc (_is_survey_top), whatever the master folder is called. A
+        document outside it, such as one in Work/doc,
         keeps its original in an Archive folder beside it. A data file
         directly in the survey's Data folder is refused, because no tool
         creates a new Data/Archive. Nothing is deleted and nothing is
@@ -2616,8 +2646,8 @@ class SurveyTools:
         # source whose Doc subfolder is not known (the top of Doc, or
         # another subfolder) goes to Doc/Technical/Archive. The promotion
         # into _A_GLD leaves these archives behind.
-        # The Doc folder is the folder named doc, in any capitals, that sits
-        # directly in a master or harmonized folder (_is_survey_top). A
+        # The Doc folder is the folder named doc, in any capitals, that is a
+        # top folder of the survey (_is_survey_top). A
         # subfolder named doc below Doc/Technical, such as
         # Doc/Technical/doc/manual.doc, is not the Doc folder. The nearest
         # match put that original into Doc/Technical/doc/Technical/Archive.
@@ -2791,6 +2821,17 @@ class SurveyTools:
             if _MASTER_OR_HARMONIZED.fullmatch(part):
                 cut = i + 1
                 break
+        else:
+            # CHANGED (2026-10-06, archive rule, check round 3): a master
+            # folder with another name, such as GEO_2024_LFS_M, gave no cut,
+            # so the four archives were refused in it. The real folders
+            # decide then: the contract path starts at the first folder
+            # named Data, Doc, Programs or Work, the place _is_survey_top
+            # takes as a top folder.
+            for i, part in enumerate(parts):
+                if part.casefold() in _NOT_SURVEY_TOP_HOLDERS:
+                    cut = i
+                    break
         # A master or harmonized name below a Data or Doc folder is a copy
         # nested inside a survey folder, such as Data/Stata/<master>/Doc in
         # a chat rooted at the master folder. The contract check below reads
@@ -2824,11 +2865,11 @@ class SurveyTools:
                     f"names. This tool creates only: {allowed}.")
         if inner in DATA_ARCHIVE_FOLDERS:
             # The name that decides is the folder the contract path sits
-            # under. With no master or harmonized name in the path, the root
-            # itself is that folder.
+            # under. With no folder above the contract path, the root itself
+            # is that folder.
             base = parts[cut - 1] if cut else self.root.name
             harmonized = _HARMONIZED_SUFFIX.search(base)
-            if _MASTER_OR_HARMONIZED.fullmatch(base) and harmonized:
+            if harmonized:
                 master = base[:harmonized.start()]
                 return (f"refusing: {inner} belongs in the master folder "
                         "only, because the harmonized folder's Data holds "
@@ -3409,12 +3450,20 @@ class SurveyTools:
         """The survey's Doc folder: the one the run used when known.
 
         The master's Doc is preferred over a stray Doc at the container
-        top, matching run_readiness's own search order.
+        top, matching run_readiness's own search order
+        (readiness_rule.find_doc_dir).
+
+        CHANGED (2026-10-06, archive rule, check round 3): the search
+        stopped after *_M/Doc and Doc, so a chat with no doc_dir found no
+        Doc in a master folder with another name, such as
+        GEO_2024_LFS_V01_m. find_doc_dir also takes */Doc, and now this
+        search does too.
         """
         if self.doc_dir is not None and self.doc_dir.is_dir():
             return self.doc_dir
         candidates = sorted(self.root.glob("*_M/Doc"))
         candidates.append(self.root / "Doc")
+        candidates.extend(sorted(self.root.glob("*/Doc")))
         for candidate in candidates:
             if candidate.is_dir():
                 return candidate
