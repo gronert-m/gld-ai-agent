@@ -341,8 +341,15 @@ def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
         answer = typed(STOP_CHOICE.format(choices=choices))
         if not answer:
             return None
-        if answer.isdigit() and 1 <= int(answer) <= len(names):
-            return names[int(answer) - 1]
+        # CHANGED (2026-10-06, check round 1): a digit that int() does not
+        # read ("²", "①") or a number of more than 4,300 digits asks again.
+        # Before, its ValueError stopped the run.
+        try:
+            number = int(answer) if answer.isdecimal() else 0
+        except ValueError:
+            number = 0
+        if 1 <= number <= len(names):
+            return names[number - 1]
         screen.mark("fail", STOP_NUMBER.format(count=len(names)), whole=True)
 
 

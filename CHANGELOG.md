@@ -17,6 +17,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-06: two fixes to the variable stop (hash: pending)
+
+What changed: this entry fixes two faults of the **variable stop**.
+- At "Stop which variable?", a character that looks like a digit but is
+  not a number, such as "²" or "①", now asks again. A number of more than
+  4,300 digits also asks again. Before, such an answer stopped the whole
+  run, and each variable of the fill got a failed receipt.
+- The model sends all the calls of one request before it reads the replies.
+  A submission or repair of the stopped variable that the model sent before
+  a tool reply told it of the stop is refused, but it no longer counts as a
+  request with no progress. A later one counts, as before. When the gateway
+  loses the session, the fill sends its opening text again, and the next
+  refusal tells the model again and does not count. Before, such a refusal
+  could be the third request with no progress, and then the fill stopped
+  the other variables too.
+
+Why: the check of the variable stop, round 1, found both faults. The
+owner's design says that another answer asks again, and that the other
+variables go on.
+
+What you will see: "²" at the question gives "Type a number from 1 to 3,
+or press Enter to go back." and the question again. After a stop, the
+other variables go on also when the two requests before the stop had no
+progress.
+
+---
+
 ## 2026-10-06: Escape stops one variable of a fill (hash: pending)
 
 What changed: while the paid fill of an agent runs, Escape stops one

@@ -62,6 +62,9 @@ REPAIR = proposal_transport.REPAIR_TOOL_NAME
 REFUSAL = {"status": "refused", "reason": section_session.PERSON_STOP_REFUSAL}
 # The marker of a scripted request whose Escape comes while it is in flight.
 ESCAPE = "ESCAPE"
+# The marker of a scripted request that the gateway lost: the runner gets
+# the opening text again (retry_text, the _rehydrate of the session).
+RETRY = "RETRY"
 CTRL_C = talk_tests.CTRL_C
 CARD_KEYS = "[s] spawn agent (billable)   [k] skip"
 NOTE = "Use the region labels of the dataset."
@@ -133,6 +136,9 @@ class StopBatchRunner(geo.BatchRunner):
                 break
             self.requests += 1
             calls = list(step)
+            if calls and calls[0] == RETRY:
+                calls = calls[1:]
+                self.texts.append(retry_text())
             if calls and calls[0] == ESCAPE:
                 calls = calls[1:]
                 self.keys.press_and_wait()
@@ -280,6 +286,74 @@ class TheFillStopTests(FillCase):
         self.assertIn("subnatid1", result.accepted)
         self.assertNotIn("urban", result.accepted)
         self.assertFalse((self.attempt("urban") / "proposal.json").exists())
+
+    # Added (2026-10-06, check round 1, item 2). Requests 2 and 3 repeat a
+    # read, so they have no progress. The model sent the calls of request
+    # 4 before it knew of the stop.
+    STALLED = [[read()], [read()], [read()]]
+    REPAIR_SUBNATID1 = (REPAIR, {"variable": "subnatid1", "base_revision": 1,
+                                 "patch": []})
+
+    def test_a_refusal_before_the_model_knew_does_not_stop_the_others(self):
+        question, _seen = answering("subnatid1")
+        result, runner, _keys = self.run_fill(
+            [*self.STALLED,
+             [ESCAPE, geo.call("subnatid1", geo.subnatid1_recode()),
+              self.REPAIR_SUBNATID1],
+             [geo.call("survey", geo.survey_unresolved()),
+              geo.call("urban", geo.urban_recode())]], question)
+        # The two refusals of request 4 do not count, and the first one
+        # carries the notice.
+        self.assertEqual({**REFUSAL, "notice": notice("subnatid1")},
+                         runner.replies[3][0])
+        self.assertEqual(REFUSAL, runner.replies[3][1])
+        self.assertEqual(5, runner.requests)
+        self.assertIsNone(result.stop)
+        self.assertEqual({}, result.stopped)
+        self.assertEqual(["survey", "urban"], sorted(result.accepted))
+        self.assertEqual(("subnatid1",), result.by_person)
+
+    def test_a_refusal_after_the_model_knew_counts_as_no_progress(self):
+        # The other direction: the notice came in request 2. The
+        # submissions of requests 3 and 4 count, so request 4 is the third
+        # request with no progress, and the fill stops.
+        question, _seen = answering("subnatid1")
+        result, runner, _keys = self.run_fill(
+            [[read()], [ESCAPE, read()],
+             [geo.call("subnatid1", geo.subnatid1_recode())],
+             [geo.call("subnatid1", geo.subnatid1_recode())],
+             [geo.call("survey", geo.survey_unresolved()),
+              geo.call("urban", geo.urban_recode())]], question)
+        self.assertEqual(notice("subnatid1"), runner.replies[1][0]["notice"])
+        self.assertEqual([REFUSAL], runner.replies[2])
+        self.assertEqual([REFUSAL], runner.replies[3])
+        self.assertEqual(4, runner.requests)
+        self.assertEqual("no_progress", result.stop)
+        self.assertEqual([], sorted(result.accepted))
+        self.assertEqual(["survey", "urban"], sorted(result.stopped))
+
+    def test_a_lost_chain_tells_the_model_again(self):
+        # The notice came in request 2, and request 3 has no progress. The
+        # gateway lost the chain before request 4, so its refusal tells the
+        # model again and does not count. The others go on.
+        question, _seen = answering("subnatid1")
+        script = [[read()], [ESCAPE, read()], [read()],
+                  [RETRY, geo.call("subnatid1", geo.subnatid1_recode())],
+                  [geo.call("survey", geo.survey_unresolved()),
+                   geo.call("urban", geo.urban_recode())]]
+        result, runner, _keys = self.run_fill(script, question)
+        self.assertEqual(2, len(runner.texts))
+        self.assertEqual([REFUSAL], runner.replies[3])
+        self.assertEqual(5, runner.requests)
+        self.assertIsNone(result.stop)
+        self.assertEqual(["survey", "urban"], sorted(result.accepted))
+        # The other direction: with no lost chain, the same refusal is the
+        # third request with no progress.
+        script[3] = [geo.call("subnatid1", geo.subnatid1_recode())]
+        question, _seen = answering("subnatid1")
+        result, runner, _keys = self.run_fill(script, question, batch="b2")
+        self.assertEqual(4, runner.requests)
+        self.assertEqual("no_progress", result.stop)
 
     def test_a_variable_accepted_before_the_answer_is_not_stopped(self):
         # urban was accepted in request 1. The person stops it at the Escape
@@ -737,6 +811,24 @@ class TheStopQuestionTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertIsNone(self.ask(["urban"], answer)[0])
 
+    def test_a_digit_that_int_does_not_read_asks_again(self):
+        # Added (2026-10-06, check round 1, item 1). "²" (a key of the
+        # French AZERTY keyboard) and "①" pass str.isdigit(), but int()
+        # refuses them. int() also refuses more than 4,300 digits. Before,
+        # the ValueError stopped the run.
+        for answer in ("²", "①", "1" * 5000):
+            with self.subTest(answer=answer[:3]):
+                chosen, lines = self.ask(["age", "male"], answer, "2")
+                self.assertEqual("male", chosen)
+                self.assertEqual(2, sum(line.startswith("Stop which variable?")
+                                        for line in lines))
+                self.assertIn("FAIL  " + section_run.STOP_NUMBER.format(count=2),
+                              lines)
+        # The other direction: a decimal digit that int() reads is a number.
+        for answer in ("２", "٢"):
+            with self.subTest(answer=answer):
+                self.assertEqual("male", self.ask(["age", "male"], answer)[0])
+
     def test_a_ctrl_c_at_the_question_goes_up(self):
         screen = plan_page.Screen(say=[].append,
                                   ask=mock.Mock(side_effect=KeyboardInterrupt))
@@ -881,6 +973,19 @@ class TheGeoRunTests(StopRunCase):
         rows = self.fill_rows()
         self.assertEqual(["completed"], [row["status"] for row in rows])
         self.assertEqual(["urban"], rows[0]["variables"])
+
+    def test_a_digit_that_int_does_not_read_asks_again(self):
+        # Added (2026-10-06, check round 1, item 1). Before, "²" stopped the
+        # run with a ValueError, and each variable got a failed receipt.
+        script = StopRunScript()
+        code, lines, text = self.run_stop(script, "yes", "²", "1", "k", "a")
+        self.assertEqual(0, code, text)
+        self.assertIn(CHOICE + "²", lines)
+        self.assertIn("FAIL  " + section_run.STOP_NUMBER.format(count=2), lines)
+        self.assertIn(CHOICE + "1", lines)
+        self.assertIn("flag  subnatid1 stopped. The other variables go on.", lines)
+        self.assertIn("ok    urban approved", lines)
+        self.assertNotIn("ValueError", text)
 
     def test_the_lines_come_in_order(self):
         # The help line, the question, the stop line, the fill line, then

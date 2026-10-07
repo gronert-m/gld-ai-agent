@@ -4463,6 +4463,10 @@ class SectionFillSession(VariableAgentSession):
         self.stop_question = stop_question
         self._stop_lock = threading.RLock()
         self._stop_notices: list[str] = []
+        # CHANGED (2026-10-06, check round 1): each stopped variable and the
+        # request count when a tool reply first told the model of its stop
+        # (_stop_refusal).
+        self._stop_told: dict[str, int] = {}
         self._halted = False
         self._turn_running = False
         self.status = status
@@ -4756,6 +4760,22 @@ class SectionFillSession(VariableAgentSession):
         self._made_no_progress()
         return _canonical_json({"status": "refused", "reason": reason})
 
+    def _stop_refusal(self, variable: str) -> str:
+        """The refusal of a submission or repair of a stopped variable.
+
+        Added (2026-10-06, check round 1). It counts as no progress only
+        when a tool reply of an earlier request told the model of the stop
+        (the notice or this refusal). The model sent the other calls before
+        it knew, so they do not count. Before, such a call could be the
+        third request with no progress, and the fill stopped the other
+        variables."""
+        told = self._stop_told.get(variable)
+        if told is not None and self.observed_requests > told:
+            return self._refused(PERSON_STOP_REFUSAL)
+        self._stop_told.setdefault(variable, self.observed_requests)
+        return _canonical_json({"status": "refused",
+                                "reason": PERSON_STOP_REFUSAL})
+
     @contextlib.contextmanager
     def _slots_held(self) -> Iterator[None]:
         """The lock of the slots. The wait in the main thread stops at a
@@ -4794,6 +4814,8 @@ class SectionFillSession(VariableAgentSession):
             names, self._stop_notices = self._stop_notices, []
         if not names:
             return reply
+        for name in names:
+            self._stop_told.setdefault(name, self.observed_requests)
         notice = " ".join(PERSON_STOP_NOTICE.format(variable=name)
                           for name in names)
         text = str(reply)
@@ -4890,7 +4912,7 @@ class SectionFillSession(VariableAgentSession):
         if slot is None:
             return self._refused("This variable is not in this batch.")
         if getattr(slot, "stopped_by_person", False):
-            return self._refused(PERSON_STOP_REFUSAL)
+            return self._stop_refusal(variable)
         if slot.accepted_persisted or slot.proposal_persisted:
             return self._refused("This variable is already accepted.")
         if slot.no_valid_path_remaining:
@@ -5015,8 +5037,12 @@ class SectionFillSession(VariableAgentSession):
                     "turn now.")
         # CHANGED (2026-10-02, document access): the lost chain took its
         # reads with it, so the reads and the progress keys start again.
+        # CHANGED (2026-10-06, check round 1): the lost chain also took the
+        # notices of the stops, so the next refusal tells the model again
+        # and does not count.
         self.questionnaire_tools.forget_reads()
         self._evidence_reads.clear()
+        self._stop_told.clear()
         return self._initial_text
 
     @staticmethod
