@@ -773,18 +773,20 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
     """The new Data/Archive or Doc/Archive that ``folder`` needs, or None.
 
     The owner, 2026-10-04: "It should not create the Archive in Data or Doc
-    top folders". The path is read from left to right, and the first
-    folder named archive in any capitals decides. When its parent is named
+    top folders". The path is read from left to right, and each folder
+    named archive in any capitals is tested. When its parent is named
     Data or Doc in any capitals, is a top folder of the survey
     (_is_survey_top) and the archive does not exist yet, the answer
     is that archive folder: the place itself, or a place below it, would
-    make a new top archive. Work/data/Archive answers None. An old
-    Data/Archive or Doc/Archive that exists is a valid archive, so a
-    place in it or below it answers None. Any other
-    first archive answers None too; _find_misplaced_archive judges the
-    archives in Data/Original and Data/Stata. ``folder`` is the place that
-    receives a file, or the folder to create. A place outside ``root``
-    answers None; _inside refuses it first.
+    make a new top archive. An old Data/Archive or Doc/Archive that exists
+    is a valid archive, so a place in it or below it answers None. Any
+    other valid archive (_is_valid_archive) answers None too, because a
+    place below it keeps its own layout. A folder named archive that is
+    not valid, such as Work/data/Archive or <master>/Archive, does not
+    decide, and the scan goes on below it. _find_misplaced_archive judges
+    the archives in Data/Original and Data/Stata. ``folder`` is the place
+    that receives a file, or the folder to create. A place outside
+    ``root`` answers None; _inside refuses it first.
 
     CHANGED (2026-10-07, archive rule, check round 5): the path was read
     from ``root``. A folder named Archive above the master folder, such as
@@ -813,10 +815,18 @@ def _find_new_top_archive(root: Path, folder: Path) -> Path | None:
         # convert_document refused Work/data/y.rtf. The owner limited the
         # refusal to the top folders: "It should not create the Archive in
         # Data or Doc top folders".
-        if (names[i - 1].casefold() not in ("data", "doc")
-                or not _is_survey_top(root, archive.parent)):
+        if (names[i - 1].casefold() in ("data", "doc")
+                and _is_survey_top(root, archive.parent)):
+            return None if archive.is_dir() else archive
+        # CHANGED (2026-10-07, archive rule, check round 6): any other
+        # first archive answered None. An older master kept in a folder
+        # named Archive inside a newer master, such as
+        # <master>/Archive/<older master>, gave <master>/Archive first, so
+        # convert_document made a new Data/Archive in the older master.
+        # Now only a valid archive stops the scan, and a folder named
+        # archive that is not valid is passed.
+        if _is_valid_archive(root, archive):
             return None
-        return None if archive.is_dir() else archive
     return None
 
 

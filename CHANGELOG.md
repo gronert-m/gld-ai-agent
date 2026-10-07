@@ -70,8 +70,13 @@ folder of the files it holds. The four archives are
   A folder named `Archive` above the master or harmonized folder, such as
   `GEO_2024_LFS/Archive/<master>`, does not count either. Before,
   `convert_document` made a new `Data/Archive` in such a master and in its
-  harmonized folder. A place below a valid archive, such as a copy of an
-  older master in `Data/Original/Archive`, keeps its own layout.
+  harmonized folder. A folder named `Archive` inside a newer master or
+  harmonized folder that holds an older master, such as
+  `<master>/Archive/<older master>`, does not count either. The older
+  master gets no new `Data/Archive` or `Doc/Archive`, also through the
+  chat dispatch of `convert_nesstar_to_dta`. A place below a valid
+  archive, such as a copy of an older master in `Data/Original/Archive`,
+  keeps its own layout.
   The harmonized folder is the folder whose name ends in `_A_GLD`, as in
   the data check, so its `Data` gets no data archive.
 - The folder check counts each Doc archive on a line of its own. The

@@ -36,6 +36,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import readiness_chat  # noqa: E402
 import readiness_rule  # noqa: E402
 import survey_tools  # noqa: E402
 from survey_tools import SurveyTools  # noqa: E402
@@ -651,11 +652,33 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
     made a new Data/Archive in the master and in its harmonized folder. The
     scans now start at the outermost master or harmonized folder. A place
     below a valid archive keeps its exemption.
+
+    CHANGED (2026-10-07, archive rule, check round 6): the layouts
+    "master/..." and "harmonized/..." are new. They keep the older master
+    in a folder named archive INSIDE the current master GEO_2024_LFS_V02_M
+    or its harmonized folder. The scan starts at that outer folder, and
+    its folder named archive decided, so convert_document still made a
+    new Data/Archive in the older master. Now only a valid archive stops
+    the scan.
     """
 
     # The folder above the master, and the folder the chat is rooted at.
+    # A layout that ends in ", chat at master" roots the chat at the
+    # current master. The others root it as the first word says.
     LAYOUTS = ("container/Archive", "container/archive", "country/Archive",
-               "many/Archive")
+               "many/Archive", "master/Archive", "master/archive/old",
+               "harmonized/Archive", "master/Archive, chat at master")
+    # The layouts with the older master inside the current master or
+    # harmonized folder.
+    INSIDE = ("master/", "harmonized/")
+
+    def scan_start(self, layout: str, raw: Path) -> Path:
+        """The folder where the archive scans of ``raw`` start: the
+        outermost master or harmonized folder, a child of GEO_2024_LFS."""
+        if not layout.startswith(self.INSIDE):
+            return raw
+        return next(folder for folder in raw.parents
+                    if folder.parent.name == "GEO_2024_LFS")
 
     def above(self, layout: str, master: str):
         """An invented master below a folder named Archive, with a current
@@ -667,7 +690,16 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
         country = base / "many" / "GEO"
         container = country / "GEO_2024_LFS"
         make_master(container / "GEO_2024_LFS_V02_M")
-        if layout.startswith("container/"):
+        if layout.startswith(self.INSIDE):
+            path, _, at = layout.partition(", chat at ")
+            outer = container / "GEO_2024_LFS_V02_M"
+            if path.startswith("harmonized/"):
+                outer = container / "GEO_2024_LFS_V02_M_V01_A_GLD"
+                for sub in ("Doc/Technical", "Doc/Questionnaires", "Data"):
+                    (outer / sub).mkdir(parents=True)
+            holder = outer.joinpath(*path.split("/")[1:])
+            root = outer if at else container
+        elif layout.startswith("container/"):
             holder = container / layout.split("/")[1]
             root = container
         elif layout == "country/Archive":
@@ -707,8 +739,9 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
                 _base, raw, harmonized, tools, _prefix = self.above(layout,
                                                                     master)
                 with self.subTest(layout=layout, master=master):
-                    self.assertEqual(raw, start(tools.root,
-                                                raw / "Data" / "Archive"))
+                    self.assertEqual(self.scan_start(layout, raw),
+                                     start(tools.root,
+                                           raw / "Data" / "Archive"))
                     for folder in (raw, harmonized):
                         for top in ("Data", "Doc"):
                             self.assertEqual(
@@ -816,9 +849,46 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
                             self.assertEqual([], self.asked)
                             self.assertEqual(before, tree(base))
 
-    def test_create_folder_makes_the_four_archives(self) -> None:
-        """The other direction: the four archives are still made there."""
+    def test_the_pack_dispatch_refuses_a_new_top_archive(self) -> None:
+        """convert_nesstar_to_dta makes its output_directory after a yes.
+        The chat dispatch refuses a new Data/Archive or Doc/Archive before
+        it asks, and lets Data/Stata and Data/Original/Archive through.
+        Added 2026-10-07 (archive rule, check round 6). Only the refusal
+        check runs, so no converter is needed."""
+        refusal = readiness_chat._pack_archive_refusal
+        name = "convert_nesstar_to_dta"
         for layout in self.LAYOUTS:
+            for master in MASTERS:
+                _base, raw, _harmonized, tools, prefix = self.above(layout,
+                                                                    master)
+                for top in ("Data", "Doc"):
+                    output = f"{prefix}{master}/{top}/Archive"
+                    with self.subTest(layout=layout, master=master,
+                                      output=output):
+                        self.assertEqual(
+                            f"refusing: the .dta files of {name} would land "
+                            f"in the new folder {output}. {RULE} {NO_TOP} "
+                            "Nothing changed.",
+                            refusal(tools, name,
+                                    {"output_directory": output}))
+                        self.assertFalse((raw / top / "Archive").exists())
+                for inner in ("Data/Stata", "Data/Original/Archive"):
+                    output = f"{prefix}{master}/{inner}"
+                    with self.subTest(layout=layout, master=master,
+                                      output=output):
+                        self.assertIsNone(refusal(
+                            tools, name, {"output_directory": output}))
+
+    def test_create_folder_makes_the_four_archives(self) -> None:
+        """The other direction: the four archives are still made there.
+
+        The layouts in INSIDE are left out. create_folder reads the path of
+        the GLD contract below the outermost master, so it refuses every
+        folder in an older master kept in <master>/Archive as "not a folder
+        the GLD structure names". That refusal is the same at cd47996."""
+        for layout in self.LAYOUTS:
+            if layout.startswith(self.INSIDE):
+                continue
             for master in MASTERS:
                 _base, raw, _harmonized, tools, prefix = self.above(layout,
                                                                     master)

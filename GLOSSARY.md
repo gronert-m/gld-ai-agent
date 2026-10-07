@@ -90,7 +90,11 @@ folder is called. A folder named data or doc below `Data`, `Doc`,
 `Work/doc`, is not one of them, and a converted file there keeps its
 original in an archive folder beside it. A folder with such a name above
 the master or harmonized folder does not count, and a folder named
-archive above it does not count either.
+archive above it does not count either. A folder named archive that holds
+an older master inside a newer master or harmonized folder, such as
+`<master>/Archive/<older master>`, does not count. It is not one of the
+four archives or a legacy archive folder, and only those keep the place
+below them as it is.
 
 **Legacy archive folder.** An archive at the top of `Data` or `Doc`,
 `Data/Archive` or `Doc/Archive`, that a survey already has. Before
