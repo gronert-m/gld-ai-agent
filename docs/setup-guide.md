@@ -686,8 +686,24 @@ and does not stop the run. Many laptops have no Break key. On many of them,
 Ctrl+Fn+B sends Ctrl+Break. If Windows asks `Terminate batch job (Y/N)?`, type
 `y`. The run stops before this question, and it keeps its completed work.
 
-In an `s` conversation, Esc stops the current message. The gateway can still
-bill a message that you stopped.
+To stop one variable of `harmonization`, press Esc while the fill runs. Before
+each fill, the line `Esc stops one variable of this fill.` shows. With two or
+more open variables, the run asks
+`Stop which variable? <choices> (Enter goes back):`. The choices number the
+open variables, for example `1 subnatid1  2 urban`. Type the number of the
+variable. With one open variable, the run asks
+`Stop <variable>? Type yes to stop it (Enter goes back):`, and only `yes`
+stops it.
+
+Press Enter alone to go back, and nothing stops. After a stop, the other
+variables go on, and Ctrl+Break still stops the whole run. The gateway can
+still bill a request that you stopped. The card of the stopped variable says
+`stopped by you during the fill`. On that card, `s` asks for a note and runs
+one small fill, which the gateway bills. `k` skips the variable, and a resumed
+run also counts the stop as a skip.
+
+In an `s` conversation, Esc stops only the current message. The gateway can
+still bill a message that you stopped.
 
 To resume `harmonization`, type the same command again. The plan page asks
 `Continue where you left off at <variable>?`. Type `yes`. The run starts at
