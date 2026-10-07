@@ -424,6 +424,26 @@ def _route_documents(survey: Path, payload: Any) -> bool:
     return route_chain.needs_read(manifest)
 
 
+def _extract_has_questions(path: Path) -> bool:
+    """True when the saved extract holds a question with an id, the rule of
+    section_run.run_agent (has_questions) for a find built from the extract.
+    The saved record holds the extract under "extract"
+    (questionnaire_extract.saved_extract). A file that does not read as such
+    a record counts as holding questions, so the run meets it and stops on
+    it (SavedExtractError), as before.
+
+    Added (2026-10-07, the later list, item f)."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    extract = record.get("extract") if isinstance(record, dict) else None
+    if not isinstance(extract, dict):
+        return True
+    return any(isinstance(item, dict) and item.get("id")
+               for item in extract.get("questions") or [])
+
+
 def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...]:
     """The agents of the retry question, in run order (Added 2026-10-03,
     retry question).
@@ -440,7 +460,12 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
     CHANGED (2026-10-05, option B): LS with no document is listed too, with
     ``read`` False: its find is a model find from the column index, which
     can run. Before, LS with no document was never listed, because its read
-    could not run."""
+    could not run.
+
+    CHANGED (2026-10-07, the later list, item f): for LS, a saved extract
+    counts only when it holds a question (_extract_has_questions). An
+    extract with no question gives the model find, and when that find
+    fails, LS is listed with ``read`` False."""
     survey = Path(survey).resolve()
     try:
         work = _work(survey)
@@ -452,10 +477,18 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
         if own is None or own.state != "current" or not own.revision:
             continue
         agent = _agent(resumed.code)
+        # CHANGED (2026-10-07, the later list, item f): a saved extract with
+        # no question does not count as saved. The run builds no LS find
+        # from it: its find is the model find, which can fail. Before, such
+        # an extract left LS out of the list, and its cards had no retry.
+        empty_extract = False
         try:
             saved = find_path(work, agent.code, own.revision).is_file()
-            if agent.extract_find:
-                saved = saved or extract_path(work, own.revision).is_file()
+            if agent.extract_find and not saved:
+                path = extract_path(work, own.revision)
+                if path.is_file():
+                    empty_extract = not _extract_has_questions(path)
+                    saved = not empty_extract
         except Exception:  # noqa: BLE001 - an unknown state asks nothing
             continue
         if saved:
@@ -470,10 +503,13 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
         if not names:
             continue
         read = False
-        if agent.extract_find:
+        if agent.extract_find and not empty_extract:
             # CHANGED (2026-10-05, option B): with a document, the find of LS
             # is the questionnaire read; with none, a model find. An error of
             # the check asks nothing.
+            # CHANGED (2026-10-07, the later list, item f): with a saved
+            # extract that holds no question, the read does not run again;
+            # the retry is the model find, so ``read`` stays False.
             try:
                 read = _route_documents(survey, own.payload)
             except Exception:  # noqa: BLE001 - an unknown state asks nothing

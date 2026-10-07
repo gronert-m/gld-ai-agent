@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the retry question lists LS after a questionnaire read with no question (hash: pending)
+
+What changed: the retry question at the start of a run now lists the labor
+agent (LS) when its questionnaire read found no question and its find then
+failed.
+- Before, any saved questionnaire extract of LS counted as a saved find, so
+  LS was left out of the list. Its cards said "the find failed", and only
+  `--section LS --fresh` could run the find again.
+- Now an extract counts only when it holds a question. With an empty
+  extract, the retry runs the model find of LS (the billable line says "1
+  find"), not a second questionnaire read.
+
+Why: the later list: "The retry question misses LS when the read gives an
+extract with no question and the model find then fails."
+
+What you will see: in that case, the start of the run asks "Type yes to run
+these finds again", and a yes runs one find and the fill of the LS cards.
+Other cases ask as before.
+
 ## 2026-10-07: the classification and the key agent see the current label proposals (hash: pending)
 
 What changed: the labels that prep proposes from the questionnaire now reach
