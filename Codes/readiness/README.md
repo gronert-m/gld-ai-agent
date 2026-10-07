@@ -54,10 +54,17 @@ keeps the long screens of before.
    question, and one short question for each action (`File 1? (y/n):`).
    Each outcome prints on the spot. A folder whose documents are all filed
    runs doc-review free, with no question.
-5. **the verdict** of the readiness rule, over data and documents: READY or
+5. **DOC MAP** (2026-10-06): when doc-review ran this run, code saves the
+   free outline of each questionnaire PDF. When a document has no
+   **document map**, one billable box gives the estimate of the input and
+   output tokens, and `Type yes to run it (Enter skips):` asks once. A yes
+   maps the documents; Enter or no makes no call. A map is kept by file
+   hash, so the next run asks nothing for the same files. The step never
+   blocks readiness. `Codes/docmap/README.md` explains the map.
+6. **the verdict** of the readiness rule, over data and documents: READY or
    NOT READY for harmonization-prep, the numbered open items, `next` and
    `details`.
-6. **the chat**, over everything this run wrote. When the chat changed
+7. **the chat**, over everything this run wrote. When the chat changed
    something, data-check and the doc check run again after it, and a new
    verdict prints on the fresh records.
 

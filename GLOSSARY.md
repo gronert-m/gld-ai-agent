@@ -702,6 +702,62 @@ pages sent, the mode, the request size, the raw answer, and the number
 of retries. A dropped duplicate entry gets its own line. The receipts
 are the money trail of the encoding, and they survive a stopped run.
 
+## The document map
+
+**Document map.** One JSON file for one document,
+`Work/harmonization-readiness/docmap/<sha256>.json`. The key is the hash
+of the file bytes, so a renamed or copied file keeps its map. The map
+holds the **free outline**, a two-line summary of the document, and one
+entry for each agent whose questions the document prints: the page ranges,
+one anchor (the module heading or the first question id), the filter
+pages, and four facts with a page and a quote (skip rules, minimum age,
+reference period and universe). It also lists the topics that the
+document does not print, as **hints**. Code checks every page number and
+every quote before it saves the map. A claim that fails its check is
+marked "refuted", and no reader uses it. A map with model facts is valid
+only for the prompt that made it. `harmonization-readiness` makes the maps
+after the doc check (the DOC MAP block), with one typed yes. The code is in
+`Codes/docmap`.
+
+**Free outline.** The part of a **document map** that code builds from
+the PDF text for free: the pages with text and the pages that need their
+image, the first line of each page, the bookmarks, the printed question
+ids of each page, and the count of routing lines and coded option lines on
+each page. A routing line is an answer option that ends with a question
+id, "continue" or "end", or a line with an arrow or "go to". Code saves
+the outline before any model call, with the status "outline_only".
+
+**Call group.** The pages that one mapping call sends: the small documents
+of one survey together, or one chunk of a long document. One call group
+holds 40 pages, 60,000 characters and 10 image pages at most. Each file
+still gets its own map.
+
+**Map slice.** The `document_map` part of the first message of a section
+find or of the LS read. It holds the map entries of that agent for each
+mapped document. A survey with no stored map gets no slice, so its first
+message and its prompt stay as they were. The rule of the slice is "read
+first": the agent reads the mapped pages first, and it searches the whole
+document as before when the map says nothing or the page does not answer.
+A map entry is never a page read.
+
+**Hint.** An absence that the map gives but code cannot prove, such as
+"this document does not print own-use production". A reader searches one
+time before it accepts a hint. A report or a manual can still print the
+topic.
+
+**Structural absence.** One of the two absences that code proves for a
+whole document: no routing line on any page (the document has a question
+id shape and every page has text), and no coded option line on any page
+(every page has text). The slice shows them as `no_routing` and
+`no_coded_options`. Every other absence is a **hint**.
+
+**Recall check.** The free check after an accepted find or LS read. Code
+compares the pages and the facts that the find cited with the map, and
+writes one line to `docmap/recall.jsonl`: the cited pages, the pages
+outside the map, the recall, and each hint or structural absence that the
+find contradicts. The next slice of that agent leaves a contradicted claim
+out. `python3 Codes/docmap/docmap.py <survey> --recall` prints the recall.
+
 ## The variable card and the brief
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of

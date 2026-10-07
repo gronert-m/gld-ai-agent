@@ -252,13 +252,21 @@ def stata_exe() -> str | None:
 @contextlib.contextmanager
 def readiness_run(answers: Iterable[str], *, responses: dict | None,
                   root: Path, backend: str | None = "wb_gateway",
-                  stream: io.StringIO | None = None) -> Any:
+                  stream: io.StringIO | None = None,
+                  map_step: bool = False) -> Any:
     """harmonization-readiness on the vertical screen, in this process.
 
     The backend check says ``backend``, doc-review replays ``responses``
     with the fixture classifier, in this process, and the chat and the
     agents are refused, so no model is called. data-check and the
     converter run as the real commands. Yields (the stream, the script).
+
+    CHANGED (2026-10-06, document map): the DOC MAP block
+    (readiness_blocks.ask_map) runs only with ``map_step`` True. By default
+    it is left out, as the chat is, so the screens of the doc-review and
+    conversion tests keep their goldens and prompt lists. ``script.maps``
+    counts the runs that reached the block. The tests of the block
+    (TestTheDocumentMap) set ``map_step`` and give a scripted adapter.
     """
     import doc_check  # noqa: PLC0415
     import readiness_blocks  # noqa: PLC0415
@@ -305,6 +313,13 @@ def readiness_run(answers: Iterable[str], *, responses: dict | None,
                                               side_effect=run_here))
         stack.enter_context(mock.patch.object(
             readiness_blocks, "_open_chat", side_effect=no_chat))
+        script.maps = 0
+        if not map_step:
+            def no_map(*_args, **_kwargs):
+                script.maps += 1
+
+            stack.enter_context(mock.patch.object(
+                readiness_blocks, "ask_map", side_effect=no_map))
         stack.enter_context(mock.patch("builtins.input", side_effect=script))
         stack.enter_context(contextlib.redirect_stdout(out))
         script.refused = refused

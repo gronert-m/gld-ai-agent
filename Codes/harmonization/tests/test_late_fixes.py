@@ -155,12 +155,19 @@ class ThePromptToolTests(unittest.TestCase):
              "section-find.md", "lstatus-questionnaire-reader.md")
 
     def test_the_prompt_text_follows_the_offered_tools(self):
+        # CHANGED (2026-10-06, document map): the find and the read prompts
+        # hold the map passage between map marker lines, so each text first
+        # goes through qx.prompt_for_map, with and without a map, as in a
+        # session. The assertions are the same.
         offered = [{"name": FILE_TOOL}, {"name": "read_column_profiles"}]
-        for name, section in ((name, section) for name in self.NAMES
-                              for section in ("LS", "GEO")):
-            with self.subTest(prompt=name, section=section):
+        for name, section, has_map in (
+                (name, section, has_map) for name in self.NAMES
+                for section in ("LS", "GEO") for has_map in (False, True)):
+            with self.subTest(prompt=name, section=section, has_map=has_map):
                 text = section_session.prompt_for_section(
-                    (PROMPTS / name).read_text(encoding="utf-8"), section)
+                    qx.prompt_for_map(
+                        (PROMPTS / name).read_text(encoding="utf-8"), has_map),
+                    section)
                 self.assertIn("<!-- tool: read_questionnaire_file -->", text)
                 kept = section_session.prompt_for_tools(text, offered)
                 gone = section_session.prompt_for_tools(text, offered[1:])

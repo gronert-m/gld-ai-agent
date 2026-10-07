@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "document_map_answer.schema.json",
+  "title": "The answer of one mapping call",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["documents"],
+  "properties": {
+    "documents": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "summary", "sections"],
+        "properties": {
+          "file": {"type": "string", "minLength": 1, "maxLength": 300},
+          "summary": {"type": "string", "minLength": 1, "maxLength": 300},
+          "sections": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "SUR": {"$ref": "#/$defs/section"},
+              "DEM": {"$ref": "#/$defs/section"},
+              "GEO": {"$ref": "#/$defs/section"},
+              "EDU": {"$ref": "#/$defs/section"},
+              "LS": {"$ref": "#/$defs/section"},
+              "JOB": {"$ref": "#/$defs/section"},
+              "IND": {"$ref": "#/$defs/section"},
+              "OCC": {"$ref": "#/$defs/section"},
+              "WAGE": {"$ref": "#/$defs/section"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "quote"],
+      "properties": {
+        "page": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string", "minLength": 1, "maxLength": 160}
+      }
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "quote", "value"],
+      "properties": {
+        "page": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string", "minLength": 1, "maxLength": 160},
+        "value": {"type": ["string", "integer", "null"], "maxLength": 80}
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pages", "anchor", "filter", "skip_rules", "min_age",
+                   "reference_period", "universe", "not_printed"],
+      "properties": {
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {"type": "array", "minItems": 2, "maxItems": 2,
+                    "items": {"type": "integer", "minimum": 1}}
+        },
+        "anchor": {"$ref": "#/$defs/point"},
+        "filter": {"type": "array", "maxItems": 6,
+                   "items": {"$ref": "#/$defs/point"}},
+        "skip_rules": {"anyOf": [{"$ref": "#/$defs/point"}, {"type": "null"}]},
+        "min_age": {"anyOf": [{"$ref": "#/$defs/fact"}, {"type": "null"}]},
+        "reference_period": {"anyOf": [{"$ref": "#/$defs/fact"}, {"type": "null"}]},
+        "universe": {"anyOf": [{"$ref": "#/$defs/point"}, {"type": "null"}]},
+        "not_printed": {"type": "array", "maxItems": 12,
+                        "items": {"type": "string", "maxLength": 40}}
+      }
+    }
+  }
+}

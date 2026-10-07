@@ -89,6 +89,18 @@ questionnaire files and still passes its check (saved_extract,
 _legacy_extract). The lstatus review (2026-10-04), option B: "B must keep the
 extract as the LS find, the labor_universe key in the evidence, the prompt
 rule, and the skip at checker_layer._scope_printed".
+
+CHANGED (2026-10-06, document map): each find and the LS read get the map
+slice of their agent (map_slice, Codes/docmap/docmap_use.py) when the
+survey has a stored map with model facts. The opening then holds
+``document_map``, and the prompt keeps the passage between its map marker
+lines: read the map first, then open its pages, and search the whole
+document when the map says nothing or the page does not answer. A survey
+with no stored map adds no slice, so its opening and its prompt keep their
+bytes. After an accepted find or read, a free recall check compares the
+cited pages and facts with the map (docmap/recall.jsonl). Owner,
+2026-10-06: "each find agent can prioritize the information provided in
+that page map before scrolling elsewhere".
 """
 from __future__ import annotations
 
@@ -161,6 +173,53 @@ DROPPED_ENTRIES = ("The {section} find gave entries for {names}, which the "
 ITEM_LINE = "{words}: item {number:,} of {total:,}"
 ITEM_LINE_SECONDS = 1.0
 LOG_WORDS = "writing the questionnaire log"
+# CHANGED (2026-10-06, document map): the passage of the find and read
+# prompts between the map marker lines stays only in a session whose
+# opening holds ``document_map`` (prompt_for_map). A session with no map
+# keeps the prompt bytes of before. The marker lines never reach the model.
+_MAP_PASSAGE = re.compile(r"^<!-- map -->\n(?P<body>.*?)^<!-- end map -->\n",
+                          re.M | re.S)
+
+
+def prompt_for_map(text: str, has_map: bool) -> str:
+    """The prompt text with the map passage only when the opening holds a
+    map slice (Added 2026-10-06, document map)."""
+    return _MAP_PASSAGE.sub(lambda found: found["body"] if has_map else "",
+                            str(text))
+
+
+def _docmap_use() -> Any:
+    """The docmap_use module of Codes/docmap (Added 2026-10-06)."""
+    folder = str(HERE.parent / "docmap")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import docmap_use  # noqa: PLC0415
+
+    return docmap_use
+
+
+def map_slice(survey: Path | str, documents: Any,
+              agent: str) -> dict[str, Any] | None:
+    """The ``document_map`` part of the opening of ``agent``, or None when
+    no listed document has a stored map with model facts (Added 2026-10-06,
+    document map). A survey with no stored map gets None, so its opening
+    and its prompt keep their bytes. An error gives None."""
+    try:
+        return _docmap_use().slice_for(survey, documents, agent)
+    except Exception:  # noqa: BLE001 - a map never stops a session
+        return None
+
+
+def _recall_check(survey: Path | str, documents: Any, agent: str,
+                  result: Any, source: str) -> None:
+    """The free recall check of an accepted find or read (Added
+    2026-10-06, document map): code compares its cited pages and facts with
+    the stored maps and writes docmap/recall.jsonl. It never stops a run."""
+    try:
+        _docmap_use().recall_check(survey, documents, agent, result,
+                                   source=source)
+    except Exception:  # noqa: BLE001 - the check is free and optional
+        pass
 
 
 class SavedExtractError(SectionSessionError):
@@ -517,8 +576,14 @@ class QuestionnaireReadSession:
         documents: Any = None,
         log_entries: Sequence[Any] | None = None,
         on_accept: Callable[[dict[str, Any]], None] | None = None,
+        document_map: Mapping[str, Any] | None = None,
     ) -> None:
         self.status = status
+        # CHANGED (2026-10-06, document map): the map slice of the agent
+        # (map_slice). With a slice, the opening holds ``document_map`` and
+        # the prompt keeps its map passage. With None, both keep their
+        # bytes of before.
+        self.document_map = dict(document_map) if document_map else None
         # CHANGED (2026-10-03, hotfix): ``on_accept`` saves the accepted
         # result inside the tool call of the acceptance (_save_accepted).
         # ``saved`` is True after it returned.
@@ -585,10 +650,13 @@ class QuestionnaireReadSession:
         # CHANGED (2026-10-05, option B): a find of another section leaves
         # out the passages of the LS section (prompt_for_section). The read
         # has no section and its prompt has no such passage.
+        # CHANGED (2026-10-06, document map): the map passage stays only
+        # with a map slice (prompt_for_map).
         self.runner = build(
             "company", section_session.prompt_for_tools(
                 section_session.prompt_for_section(
-                    self.PROMPT_PATH.read_text(encoding="utf-8"),
+                    prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
+                                   self.document_map is not None),
                     getattr(self, "section", None)), self.tools),
             self.tools, self.dispatch, observer=self._observe_request,
         )
@@ -653,12 +721,19 @@ class QuestionnaireReadSession:
                         ) -> dict[str, Any]:
         """The document keys of an opening. With no new document, the key
         ``questionnaires`` of before. With a new document, ``documents``
-        (the facts of each document) and ``log_index`` when it has a row."""
+        (the facts of each document) and ``log_index`` when it has a row.
+
+        CHANGED (2026-10-06, document map): ``document_map`` in both forms
+        when the session has a map slice. With no slice, the keys of
+        before."""
         if not self.new_document:
-            return {"questionnaires": documents}
-        parts: dict[str, Any] = {"documents": list(self.documents.facts)}
-        if self.log_index:
-            parts["log_index"] = self.log_index
+            parts: dict[str, Any] = {"questionnaires": documents}
+        else:
+            parts = {"documents": list(self.documents.facts)}
+            if self.log_index:
+                parts["log_index"] = self.log_index
+        if self.document_map is not None:
+            parts["document_map"] = self.document_map
         return parts
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
@@ -1468,6 +1543,7 @@ class SectionFindSession(QuestionnaireReadSession):
         documents: Any = None,
         log_entries: Sequence[Any] | None = None,
         on_accept: Callable[[dict[str, Any]], None] | None = None,
+        document_map: Mapping[str, Any] | None = None,
     ) -> None:
         self.section = str(shared_payload.get("section"))
         self.variables = list(dict.fromkeys(str(item) for item in variables))
@@ -1499,6 +1575,7 @@ class SectionFindSession(QuestionnaireReadSession):
             documents=documents,
             log_entries=log_entries,
             on_accept=on_accept,
+            document_map=document_map,
         )
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1966,10 +2043,14 @@ def read_or_load(
         documents=documents,
         log_entries=entries,
         on_accept=save,
+        # CHANGED (2026-10-06, document map): the LS slice of the map.
+        document_map=map_slice(survey, documents, EXTRACT_FIND_SECTION),
     )
     extract = _kept_run(session, what="questionnaire extract", say=say)
     if not session.saved:
         save(extract)
+    _recall_check(survey, documents, EXTRACT_FIND_SECTION, extract,
+                  source=questionnaire_log.EXTRACT_SOURCE)
     _log_result(root, extract, documents, session,
                 source=questionnaire_log.EXTRACT_SOURCE,
                 revision=payload.revision,
@@ -2372,6 +2453,8 @@ def find_or_load(
         documents=documents,
         log_entries=entries,
         on_accept=save,
+        # CHANGED (2026-10-06, document map): the slice of this section.
+        document_map=map_slice(survey, documents, section),
     )
     if before_find is not None:
         before_find()
@@ -2380,6 +2463,8 @@ def find_or_load(
         _say_line(dim, dropped_line(section, session.dropped))
     if not session.saved:
         save(find)
+    _recall_check(survey, documents, section, find,
+                  source=questionnaire_log.FIND_SOURCE.format(section=section))
     _log_result(root, find, documents, session,
                 source=questionnaire_log.FIND_SOURCE.format(section=section),
                 revision=payload.revision,

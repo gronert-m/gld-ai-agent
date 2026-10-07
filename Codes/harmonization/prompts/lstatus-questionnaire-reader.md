@@ -12,6 +12,29 @@ rules) and the list of questionnaire documents. When the first message has
 tools read the others. Read a file of Doc/Technical when a variable needs a
 codebook, a data layout or a classification that the questionnaires do not
 give.
+<!-- map -->
+`document_map` in the first message maps the documents for your section. A
+model read each page of a mapped document one time. Code found each quote of
+the map on its page, and code counted the routing lines of each page. Use
+the map first, before the bookmarks, the page map and the log index:
+1. Read the pages of your section and the pages in `filter_pages` first. In
+   an attached document, look at these pages first. With the page tool, read
+   them in one request.
+2. A fact gives a page and a quote. Read that page before you use the fact.
+   When the page does not answer, search the whole document as before.
+3. `not_printed`, and `questions` "none (hint)", are hints. Search one
+   time for such a topic before you write that the document does not print
+   it. A report or a manual can still print it. `map` "partial" means that
+   some pages of the document have no map.
+4. `routing_pages` lists the pages of your section where code found a
+   routing line. `no_routing` true means that code found no routing line on
+   any page of the document. Do not search that document for skip rules.
+   `no_coded_options` true means that code found no coded answer option on
+   any page of the document.
+5. Search a document in `not_mapped`, and a topic that the map does not
+   give, as before.
+6. A map entry is not a page read. Cite a page only after you saw it.
+<!-- end map -->
 <!-- tool: read_questionnaire_pages -->
 You decide where to look. The document list gives each document of
 Doc/Questionnaires and Doc/Technical with facts that code read for free: the

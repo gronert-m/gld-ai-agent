@@ -22,6 +22,9 @@ The screen of one run, in order:
   file it sends, the subfolder files included (option F2). doc-review runs
   with GLD_SCREEN=blocks, so its result, its numbered actions (before the
   agent question, option B5) and its questions print inside the block;
+* DOC MAP (added 2026-10-06, document map): code saves the free
+  outline of each questionnaire, and one billable box asks a typed yes to
+  map the documents that have no map (ask_map). It never blocks readiness;
 * one verdict over data and documents from the readiness rule (option
   B4), the numbered open items, next and details;
 * the readiness chat, when it can open.
@@ -118,6 +121,7 @@ class Run:
     held_back: int = 0
     no_stata: str = ""
     conversion_failed: str = ""
+    map_line: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -780,6 +784,109 @@ def _doc_review(run: Run, doc_dir: Path, *, free: bool = False) -> int:
 
 
 # ---------------------------------------------------------------------------
+# the document map (Added 2026-10-06, document map)
+# ---------------------------------------------------------------------------
+
+
+def _docmap() -> Any:
+    """The mapper module of Codes/docmap."""
+    folder = str(CODES / "docmap")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import docmap_mapper  # noqa: PLC0415
+
+    return docmap_mapper
+
+
+def map_adapter(limit: int) -> Any:
+    """The live adapter of the map step, with a budget of ``limit`` sends.
+    The tests replace it with a scripted adapter."""
+    return _docmap().build_adapter(limit)
+
+
+def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
+    """The DOC MAP block, after the doc check and before the verdict.
+
+    Added (2026-10-06, document map). Owner, 2026-10-06: "maybe we should
+    have a step where we instead of reading and reading the document, we
+    have a schema that it populates and a description of what it is, what
+    it contains so the agent knows if it needs to go in there rather than
+    waste time". Code builds and saves the free outline of each document
+    (docmap_mapper.prepare). When a document has no map, the billable box
+    states the token estimate and asks one typed yes. The step runs only
+    when doc-review ran this run, so the files are in their final folders.
+    A map failure never blocks readiness: the block prints its line, and
+    the verdict does not read it."""
+    if doc_dir is None or not run.ran_docs:
+        return
+    view = run.view
+    try:
+        mapper = _docmap()
+        plan = mapper.prepare(run.survey)
+    except Exception as error:  # noqa: BLE001 - the map never stops readiness
+        run.map_line = f"the free outline failed ({type(error).__name__})"
+        view.label("DOC MAP", view.state_text(blocks.NOT_RUN))
+        view.line(run.map_line[0].upper() + run.map_line[1:] + ".")
+        return
+    mapped = [document for document in plan.documents if document.model]
+    if not mapped:
+        return
+    view.label("DOC MAP", f"{len(mapped):,} "
+               f"{'document' if len(mapped) == 1 else 'documents'}")
+    if not plan.groups:
+        run.map_line = mapper.summary_line(plan, None)
+        view.line(run.map_line[0].upper() + run.map_line[1:] + ".")
+        return
+    if backend is None or run.args.docs_live is False:
+        run.map_line = "only the free outline is kept"
+        view.line("Only the free outline is kept: "
+                  + ("no model connection." if backend is None
+                     else "you gave --no-docs."))
+        return
+    view.blank()
+    view.box(mapper.CONSENT_TITLE, mapper.consent_lines(plan))
+    view.dim(DOCS_KEPT)
+    view._last_question = "billable step: map the documents"
+    answer = view.prompt(prep_screen.BILLABLE_PROMPT, back=False,
+                         why_not="the documents are filed")
+    approved = answer is not None and blocks._is_yes(answer)
+    _consent(run, "billable model calls: document map", approved)
+    if not approved:
+        said = ("You said no." if (answer or "").strip() else
+                "You skipped it." if answer is not None else
+                "The run got no answer.")
+        view.dim(f"{said} No model call was made. The free outline is kept.")
+        run.map_line = "the documents were not mapped"
+        return
+    started = time.perf_counter()
+
+    def hear(event: str, *, number: int, total: int, files: list[str],
+             said: str) -> None:
+        if event == "start":
+            view.dim(f"call {number} of {total}: {', '.join(files)}")
+        elif event == "failed":
+            view.flag(f"call {number} of {total}: {said}")
+
+    try:
+        adapter = map_adapter(plan.max_calls * (1 + mapper.SERVER_RETRIES))
+        result = mapper.run_map(plan, adapter, survey_id=run.survey.name,
+                                on_group=hear)
+    except Exception as error:  # noqa: BLE001 - the map never stops readiness
+        run.map_line = f"the map step failed ({type(error).__name__})"
+        view.fail(run.map_line[0].upper() + run.map_line[1:] + ". The free "
+                  "outline is kept.")
+        return
+    run.map_line = mapper.summary_line(plan, result)
+    view.fact("map", run.map_line)
+    if result.refuted:
+        view.fact("refuted", f"{result.refuted:,} claim(s) failed the code "
+                             "check; readers treat them as unknown")
+    if result.stop_reason:
+        view.flag(f"The step stopped: {result.stop_reason}.")
+    view.fact("time", _took(time.perf_counter() - started))
+
+
+# ---------------------------------------------------------------------------
 # the verdict
 # ---------------------------------------------------------------------------
 
@@ -1107,6 +1214,7 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
             why_not_ask="the billable doc-review was declined this run")
         view.dim(rerun.said)
 
+    ask_map(run, doc_dir, backend)
     verdict(run, doc_dir)
     return _chat(run, doc_dir, backend)
 

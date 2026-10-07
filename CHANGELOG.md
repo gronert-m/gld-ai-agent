@@ -17,6 +17,56 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-06: the document map tells each find where to read first (hash: pending)
+
+What changed: readiness can now make a **document map** of each
+questionnaire, and each section find and the LS read get the **map slice**
+of their agent.
+
+- After the doc check, readiness shows a new block, DOC MAP. Code builds the
+  **free outline** of each questionnaire PDF and saves it at once. When a
+  document has no map, one billable box gives the estimate of the input
+  tokens and of the output tokens, and asks one typed yes. The model then
+  reads each page one time. The small documents of one survey share one
+  call, and each file gets its own map.
+- Code checks every page number and every quote of the answer. A wrong page
+  or a wrong quote goes back to the model with its page named, up to 2
+  times. After that, each failed claim is kept as "refuted", and no reader
+  uses it. The step stops after 2 call groups in a row fail, and at 60
+  calls. Each accepted call group is saved at once.
+- A map is kept by the hash of the file. The same file in another survey of
+  the same country folder gets its map copied for free.
+- A find and the LS read of a survey with a map get `document_map` in their
+  first message. The rule is "read first": read the mapped pages first, and
+  search the whole document as before when the map says nothing or the page
+  does not answer. Each absence is a **hint**, except the two **structural
+  absences** that code proves for a whole document.
+- After each accepted find and LS read, a free **recall check** compares the
+  cited pages with the map. `python3 Codes/docmap/docmap.py <survey>
+  --recall` prints it.
+
+Why: the owner asked for "a schema that it populates and a description of
+what it is, what it contains so the agent knows if it needs to go in there
+rather than waste time", and for each find agent to "prioritize the
+information provided in that page map before scrolling elsewhere". The
+build follows `document-map-DESIGN.md` steps 1 to 3 with the changes of
+the skeptic's review (`document-map-CHALLENGE.md`): a smaller schema, "read
+first" and not "read only", every absence a hint except the two that code
+proves, and the free recall check. The fill, the chain check, the [s]
+conversation, the attach rule and the prep label fill do not use the map
+yet.
+
+What you will see: readiness asks "map the documents" after the doc check
+when a questionnaire has no map. Enter or no makes no model call, and
+harmonization then runs as before. A survey with no map gets the same first
+message and the same prompt as before. With a map, the first message of
+the GEO 2024 SUR find is about 600 tokens longer (the slice and the prompt
+passage, measured offline). The map of the three GEO 2024 questionnaires is
+one call of about 13,600 input tokens (measured offline). Its output is
+not measured yet.
+
+---
+
 ## 2026-10-06: a variable stop counts from the answer (hash: pending)
 
 What changed: a **variable stop** now counts from the moment you answer the
