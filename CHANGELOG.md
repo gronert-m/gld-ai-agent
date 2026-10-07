@@ -33,7 +33,9 @@ files of the survey and write only into the **calculation scratch folder**,
 `<Work>/calc_scratch` (`.wba\calc_scratch` in wba). The **calculation
 guard** blocks every other write, a delete, another program, the network
 and native code, also after a yes. At most 5 calculations run in one
-message. Every call goes into the **calculation log**.
+message. Every call goes into the **calculation log**. Code with text in
+the shape of a password, a token or a key does not run, and the log keeps
+no code for that call, also when the call stops first for another reason.
 
 In the harmonization run the code reads the confirmed assembled dataset
 only, and the row keys and the identifiers hold the numbers 1 to N in place

@@ -548,8 +548,11 @@ class Calculator:
         """One call, from the turn cap to the record."""
         asker = self.ask if ask is _ASK else ask
         code = code if isinstance(code, str) else ""
+        # Look for a secret shape before the first refusal. Then no log
+        # entry keeps code that holds a secret.
+        kind = secret_kind(code)
         call = {"code": code, "columns": None, "flags": [],
-                "answer": "not asked", "secret": False, "target": None,
+                "answer": "not asked", "secret": bool(kind), "target": None,
                 "rel": (runlog.within(self.dataset, self.root)
                         if self.dataset is not None
                         else str(path)[:200] if isinstance(path, str)
@@ -593,9 +596,7 @@ class Calculator:
         if syntax is not None:
             return self._done(call, "syntax_error",
                               TEXTS["syntax_error"].format(**syntax))
-        kind = secret_kind(code)
         if kind:
-            call["secret"] = True
             return self._done(call, "refused",
                               TEXTS["secret"].format(kind=kind),
                               answer="refused")

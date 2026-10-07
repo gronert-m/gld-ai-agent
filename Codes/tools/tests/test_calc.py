@@ -388,6 +388,35 @@ class FlagsAndRefusals(_Base):
         self.assertNotIn("Zq7", json.dumps(entry))
         self.assertEqual([], self.job_files())
 
+    # An invented token shape, not a real token.
+    SECRET = "token = 'ghp_" + "Zq7" * 10 + "'\n"
+
+    def assert_no_code_in_the_log(self, status):
+        entry = self.entries()[-1]
+        self.assertEqual(status, entry["status"])
+        self.assertNotIn("code", entry)
+        self.assertNotIn("Zq7", json.dumps(entry))
+        self.assertEqual([], self.job_files())
+
+    def test_a_refused_path_keeps_no_secret_code_in_the_log(self):
+        answer = self.tool().run("../outside/secret.csv",
+                                 self.SECRET + "df.shape")
+        self.assertEqual("refused", answer.status)
+        self.assert_no_code_in_the_log("refused")
+
+    def test_a_syntax_error_keeps_no_secret_code_in_the_log(self):
+        answer = self.tool().run(DATASET, self.SECRET + "df.shape(")
+        self.assertEqual("syntax_error", answer.status)
+        self.assert_no_code_in_the_log("syntax_error")
+
+    def test_a_capped_call_keeps_no_secret_code_in_the_log(self):
+        tool = self.tool(per_turn=1)
+        self.assertEqual("ok", tool.run(DATASET, "1 + 1").status)
+        answer = tool.run(DATASET, self.SECRET + "df.shape")
+        self.assertEqual("capped", answer.status)
+        self.assert_no_code_in_the_log("capped")
+        self.assertEqual("1 + 1", self.entries()[0]["code"])
+
     def test_a_syntax_error_runs_nothing(self):
         answer = self.tool().run(DATASET, "df.shape\nfor x in")
         self.assertEqual("syntax_error", answer.status)
