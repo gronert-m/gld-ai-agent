@@ -1,0 +1,432 @@
+"""The child process of run_calculation. calc.py starts it:
+
+    python -B calc_child.py <job.json>
+
+The parent writes the job file into the calculation scratch folder. The
+child:
+
+1. reads the job, before the guard is armed;
+2. imports pandas, numpy and pyreadstat and loads one dataset into memory:
+   ``df`` holds the codes, ``labels`` the value labels and ``varlabels`` the
+   variable labels. With ``mask`` in the job, each named column (a row key
+   or an identifier) gets the numbers 1 to N in place of its values;
+3. replaces ``_posixsubprocess.fork_exec`` with a refusal, because a direct
+   call of it raises no audit event;
+4. arms the audit hook (sys.addaudithook);
+5. runs the code. A last bare expression prints, as in a notebook. stdout
+   and stderr go to a capped writer that writes through to the real stdout,
+   so a killed run keeps what it printed;
+6. writes one line, ``CALC_STATUS {json}``, on the real stderr.
+
+The hook raises PermissionError and records the reason for:
+- a write outside the scratch folder;
+- a delete, a rename, a link, a mode change, a new folder or a change of
+  the working folder outside the scratch folder;
+- a read or a folder listing outside the read roots (the Python
+  installation, the dataset, the scratch folder, and after a typed yes the
+  survey folder);
+- the household list (household_guard), by its name and by its header line;
+- a new process, the network, ctypes and an SQLite database file outside
+  the scratch folder.
+
+The hook is a guard against model mistakes and plain injections. It is not
+a sandbox: Python's documentation says so about audit hooks. Deliberate,
+obfuscated code can get past it. The calculation log keeps every code.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+
+# The script folder is the first entry of sys.path. The calculation never
+# imports a module of Codes/tools, so the entry goes.
+if sys.path and os.path.abspath(sys.path[0] or ".") == os.path.dirname(
+        os.path.abspath(__file__)):
+    del sys.path[0]
+
+PROCESS_EVENTS = frozenset({
+    "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn",
+    "os.spawn", "os.fork", "os.forkpty", "os.startfile", "os.kill",
+    "os.killpg", "pty.spawn", "_winapi.CreateProcess",
+})
+NETWORK_EVENTS = frozenset({
+    "urllib.Request", "http.client.connect", "ftplib.connect",
+    "smtplib.connect", "imaplib.open", "poplib.connect", "nntplib.connect",
+    "telnetlib.Telnet.open", "webbrowser.open",
+})
+# Events that change the file system. Each path argument at these places
+# must lie inside the scratch folder.
+CHANGE_EVENTS = {
+    "os.remove": (0,), "os.rmdir": (0,), "os.rename": (0, 1),
+    "os.link": (0, 1), "os.symlink": (0, 1), "os.truncate": (0,),
+    "os.chmod": (0,), "os.chown": (0,), "os.chflags": (0,),
+    "os.lchflags": (0,), "os.lchmod": (0,), "os.lchown": (0,),
+    "os.mkdir": (0,), "os.utime": (0,), "os.setxattr": (0,),
+    "os.removexattr": (0,), "os.chdir": (0,), "shutil.rmtree": (0,),
+    "shutil.move": (0, 1), "shutil.copyfile": (1,), "shutil.copymode": (1,),
+    "shutil.copystat": (1,), "shutil.copytree": (1,), "shutil.chown": (0,),
+    "shutil.make_archive": (0,), "shutil.unpack_archive": (1,),
+}
+LISTING_EVENTS = frozenset({"os.listdir", "os.scandir", "glob.glob",
+                            "glob.glob/2"})
+WRITE_FLAGS = (os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT
+               | os.O_TRUNC)
+MAX_EVENTS = 20
+MAX_TRACEBACK_LINES = 15
+
+
+def _norm(path) -> str | None:
+    """One spelling of a path for a containment check, or None."""
+    if path is None or isinstance(path, int):
+        return None
+    try:
+        text = os.fsdecode(path)
+    except TypeError:
+        return None
+    if text.startswith("\\\\?\\"):  # the Windows extended-length prefix
+        text = text[4:]
+    return os.path.normcase(os.path.realpath(text))
+
+
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _library_roots() -> list[str]:
+    """The folders of the Python installation: the reads of an import."""
+    import site
+    import sysconfig
+
+    found = {sys.prefix, sys.base_prefix, sys.exec_prefix,
+             *sysconfig.get_paths().values()}
+    try:
+        found.update(site.getsitepackages())
+    except AttributeError:
+        pass
+    try:
+        found.add(site.getusersitepackages())
+    except AttributeError:
+        pass
+    roots = [_norm(path) for path in found if path]
+    return [root for root in roots if root]
+
+
+def make_guard(scratch: str, read_roots: list[str], dataset: str,
+               household, root: str = "") -> tuple:
+    """The audit hook, the list of what it blocked, and its state.
+
+    A path in a refusal is shown relative to ``root`` (the survey folder or
+    the workspace), or by its name when it lies outside, so no answer shows
+    the folders of the laptop."""
+    scratch_n = _norm(scratch)
+    library = _library_roots()
+    roots = [r for r in (_norm(p) for p in (scratch, *read_roots)) if r]
+    dataset_n = _norm(dataset)
+    root_n = _norm(root) if root else None
+    blocked: list[dict] = []
+    local = threading.local()
+    state = {"armed": False}
+
+    def display(detail: str) -> str:
+        text = str(detail)
+        if not os.path.isabs(text):
+            return text[:200]
+        if root_n and _inside(text, root_n):
+            return os.path.relpath(text, root_n).replace(os.sep, "/")[:200]
+        return os.path.basename(text)[:200]
+
+    def refuse(reason: str, detail: str) -> None:
+        event = {"reason": reason, "detail": display(detail)}
+        if len(blocked) < MAX_EVENTS and event not in blocked:
+            blocked.append(event)
+        raise PermissionError(f"the calculation guard blocked this: {reason}"
+                              f" ({event['detail']})")
+
+    def in_library(path: str) -> bool:
+        return any(_inside(path, root) for root in library)
+
+    def readable(path: str) -> bool:
+        return path == dataset_n or any(_inside(path, r) for r in roots)
+
+    def household_named(raw, target) -> bool:
+        return household.named(raw) or household.named(target)
+
+    def hook(event: str, args: tuple) -> None:
+        if not state["armed"] or getattr(local, "busy", False):
+            return
+        local.busy = True
+        try:
+            if event == "open":
+                path, mode, flags = (tuple(args) + (None, None, None))[:3]
+                target = _norm(path)
+                if target is None:
+                    return
+                if household_named(path, target):
+                    refuse("the household list", target)
+                writing = ((isinstance(mode, str)
+                            and any(c in mode for c in "wax+"))
+                           or bool(isinstance(flags, int)
+                                   and flags & WRITE_FLAGS))
+                if writing:
+                    if not _inside(target, scratch_n):
+                        refuse("a write outside the scratch folder", target)
+                    return
+                if in_library(target):
+                    return
+                if not readable(target):
+                    refuse("a read outside the data and the scratch folder",
+                           target)
+                if household.refused(target):
+                    refuse("the household list", target)
+            elif event in CHANGE_EVENTS:
+                for index in CHANGE_EVENTS[event]:
+                    if index < len(args):
+                        target = _norm(args[index])
+                        if target is None:
+                            continue
+                        if household_named(args[index], target):
+                            refuse("the household list", target)
+                        if not _inside(target, scratch_n):
+                            refuse(f"{event} outside the scratch folder",
+                                   target)
+            elif event in LISTING_EVENTS:
+                target = _norm(args[0] if args and args[0] is not None
+                               else ".")
+                if target is not None and not in_library(target) \
+                        and not readable(target):
+                    refuse("a folder listing outside the data and the "
+                           "scratch folder", target)
+            elif event in PROCESS_EVENTS:
+                refuse("a new process", f"{event} {str(args)[:150]}")
+            elif event == "sqlite3.connect":
+                database = args[0] if args else None
+                if database not in (":memory:", "", b":memory:", b""):
+                    target = _norm(database)
+                    if target is None or not _inside(target, scratch_n):
+                        refuse("a database file outside the scratch folder",
+                               str(database))
+            elif event.startswith("socket.") or event in NETWORK_EVENTS:
+                refuse("a network connection", f"{event} {str(args)[:150]}")
+            elif event.startswith("ctypes."):
+                refuse("native code (ctypes)", event)
+        finally:
+            local.busy = False
+
+    state["refuse"] = refuse
+    return hook, blocked, state
+
+
+def stub_fork_exec(state: dict) -> None:
+    """Replace _posixsubprocess.fork_exec and each subprocess name that
+    points to it. A direct call raises no audit event, and pandas loads the
+    module, so the code needs no import to reach it. Windows has no such
+    module."""
+    try:
+        import subprocess
+        import _posixsubprocess
+    except ImportError:
+        return
+
+    def _no_process(*_args, **_kwargs):
+        state["refuse"]("a new process", "_posixsubprocess.fork_exec")
+
+    original = _posixsubprocess.fork_exec
+    for name in dir(subprocess):
+        if getattr(subprocess, name, None) is original:
+            setattr(subprocess, name, _no_process)
+    _posixsubprocess.fork_exec = _no_process
+
+
+class CappedWriter:
+    """Writes through to the real stdout until ``cap`` characters, then
+    counts the rest and drops it."""
+
+    def __init__(self, real, cap: int) -> None:
+        self.real = real
+        self.cap = cap
+        self.written = 0
+        self.total = 0
+
+    def write(self, text) -> int:
+        text = str(text)
+        self.total += len(text)
+        room = self.cap - self.written
+        if room > 0:
+            piece = text[:room]
+            self.real.write(piece)
+            self.real.flush()
+            self.written += len(piece)
+        return len(text)
+
+    def flush(self) -> None:
+        self.real.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+
+READERS = {".dta": "stata", ".sav": "spss", ".csv": "csv", ".txt": "csv",
+           ".tsv": "tsv", ".tab": "tsv", ".xlsx": "excel", ".xls": "excel"}
+
+
+def _names(path: str, kind: str) -> list[str]:
+    """The column names of the file, read from its header only."""
+    import pandas as pd
+    if kind in ("stata", "spss"):
+        import pyreadstat
+        reader = pyreadstat.read_dta if kind == "stata" else pyreadstat.read_sav
+        _, meta = reader(path, metadataonly=True)
+        return list(meta.column_names)
+    if kind == "excel":
+        return [str(c) for c in pd.read_excel(path, nrows=0).columns]
+    sep = "\t" if kind == "tsv" else ","
+    return [str(c) for c in pd.read_csv(path, sep=sep, nrows=0).columns]
+
+
+def load(job: dict):
+    """(df, labels, varlabels). Codes, not label text, in df."""
+    import pandas as pd
+    path = job["dataset"]
+    kind = READERS.get(os.path.splitext(path)[1].lower())
+    if kind is None:
+        raise ValueError("no reader for this file type")
+    columns = job.get("columns") or None
+    if columns:
+        names = _names(path, kind)
+        missing = [c for c in columns if c not in names]
+        if missing:
+            shown = ", ".join(names[:40])
+            more = f" and {len(names) - 40} more" if len(names) > 40 else ""
+            raise LookupError(f"no column named {missing[0]}. The columns "
+                              f"are: {shown}{more}")
+    labels: dict = {}
+    varlabels: dict = {}
+    if kind in ("stata", "spss"):
+        import pyreadstat
+        reader = pyreadstat.read_dta if kind == "stata" else pyreadstat.read_sav
+        df, meta = reader(path, usecols=columns, apply_value_formats=False)
+        labels = {k: dict(v) for k, v in meta.variable_value_labels.items()}
+        varlabels = dict(zip(meta.column_names, meta.column_labels))
+    elif kind == "excel":
+        df = pd.read_excel(path, usecols=columns)
+    else:
+        df = pd.read_csv(path, sep="\t" if kind == "tsv" else ",",
+                         usecols=columns)
+    return df, labels, varlabels
+
+
+def mask(df, labels: dict, names: list[str]) -> None:
+    """Give each named column the numbers 1 to N in place of its values.
+    Equal values get the same number, so a grouping still works. A missing
+    value stays missing."""
+    import pandas as pd
+    for name in names:
+        if name not in df.columns:
+            continue
+        codes, _ = pd.factorize(df[name], sort=False)
+        numbers = pd.Series(codes + 1, index=df.index, dtype="Int64")
+        df[name] = numbers.mask(codes < 0)
+        labels.pop(name, None)
+
+
+def run_code(code: str, namespace: dict) -> None:
+    """Run the code. A last bare expression prints, as in a notebook."""
+    import linecache
+    linecache.cache["<calculation>"] = (len(code), None,
+                                        code.splitlines(True), "<calculation>")
+    tree = ast.parse(code, filename="<calculation>", mode="exec")
+    last = None
+    if tree.body and isinstance(tree.body[-1], ast.Expr):
+        last = tree.body.pop()
+    exec(compile(tree, "<calculation>", "exec"), namespace)
+    if last is not None:
+        value = eval(compile(ast.Expression(last.value), "<calculation>",
+                             "eval"), namespace)
+        if value is not None:
+            print(value if hasattr(value, "to_string") else repr(value))
+
+
+def user_traceback(exc: BaseException) -> str:
+    """The traceback lines of the calculation itself, at most 15."""
+    frames = [f for f in traceback.extract_tb(exc.__traceback__)
+              if f.filename == "<calculation>"]
+    lines = [f"  line {f.lineno}: {(f.line or '').strip()}" for f in frames]
+    lines.append("".join(traceback.format_exception_only(type(exc), exc))
+                 .strip())
+    return "\n".join(lines[-MAX_TRACEBACK_LINES:])
+
+
+def _status(status: dict) -> None:
+    sys.__stderr__.write("CALC_STATUS " + json.dumps(status) + "\n")
+    sys.__stderr__.flush()
+
+
+def main() -> None:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        job = json.load(handle)
+    readiness = job.get("readiness")
+    if readiness and readiness not in sys.path:
+        sys.path.append(readiness)
+    import household_guard
+
+    status: dict = {"status": "ok"}
+    real_out = sys.stdout
+    started = time.monotonic()
+    try:
+        import numpy as np
+        import pandas as pd
+        pd.set_option("display.max_rows", 60)
+        pd.set_option("display.max_columns", 30)
+        pd.set_option("display.width", 200)
+        pd.set_option("display.max_colwidth", 40)
+        df, labels, varlabels = load(job)
+        mask(df, labels, list(job.get("mask") or []))
+    except Exception as exc:  # noqa: BLE001 - said to the parent
+        text = str(exc) if isinstance(exc, LookupError) and exc.args else (
+            f"{type(exc).__name__}: {str(exc)[:500]}")
+        _status({"status": "load_error", "error": text.strip("'\"")})
+        return
+    status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
+                  load_seconds=round(time.monotonic() - started, 3))
+    namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
+                 "np": np, "labels": labels, "varlabels": varlabels}
+    hook, blocked, state = make_guard(job["scratch"],
+                                      job.get("read_roots") or [],
+                                      job["dataset"], household_guard,
+                                      job.get("root") or "")
+    stub_fork_exec(state)
+    sys.addaudithook(hook)
+    writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
+    ran = time.monotonic()
+    state["armed"] = True
+    sys.stdout = writer
+    sys.stderr = writer
+    try:
+        run_code(job["code"], namespace)
+    except BaseException as exc:  # noqa: BLE001 - SystemExit included
+        # Disarm first: the traceback module reads source files, and those
+        # reads belong to the runner, not to the calculation.
+        state["armed"] = False
+        status["status"] = "error"
+        writer.write("\n" + user_traceback(exc) + "\n")
+    finally:
+        state["armed"] = False
+        sys.stdout = real_out
+        sys.stderr = sys.__stderr__
+    if blocked:
+        status["status"] = "blocked"
+    status.update(blocked=blocked,
+                  run_seconds=round(time.monotonic() - ran, 3),
+                  printed_chars=writer.total,
+                  cut=writer.total > writer.written)
+    real_out.flush()
+    _status(status)
+
+
+if __name__ == "__main__":
+    main()

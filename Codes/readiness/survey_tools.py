@@ -125,6 +125,8 @@ SHAPES_MIN_ROWS = 5
 SHAPES_RUN = 4
 SHAPES_MAX_CHARS = 60
 RERUN_TIMEOUT_SECONDS = 900
+# The logs that read_run_log reads (the enum of its schema).
+RUN_LOGS = ("data", "doc", "prep")
 # read_run_log's entry ceilings. The default keeps one answer short; the
 # maximum keeps one tool call from flooding the conversation with a whole
 # history, the same reason every other cap here exists.
@@ -4306,8 +4308,11 @@ class SurveyTools:
         read_entries skips a partial line.
         """
         which = str(which or "").strip().lower()
-        if which not in runlog.KINDS:
-            return "give one of: " + ", ".join(sorted(runlog.KINDS)) + "."
+        # CHANGED (2026-10-07, calculation tool): runlog.KINDS also holds the
+        # calculation log, which this tool does not read. The three logs
+        # below stay the ones it reads.
+        if which not in RUN_LOGS:
+            return "give one of: " + ", ".join(RUN_LOGS) + "."
         if which == "prep":
             folder = self._prep_folder()
         elif self.metadata_dir is None:

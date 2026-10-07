@@ -3,12 +3,15 @@
 A pack binds tools to a workspace and registers them. The GLD pack carries the
 three post-harmonization audit tools, all read-only, so they need no gate. The
 Nesstar pack carries the one tool that writes, so it is gated: the agent's own
-red confirmation box stands between the model and the disk.
+red confirmation box stands between the model and the disk. The calculation
+pack carries run_calculation. It is not gated: code that only reads asks
+nothing, and the tool asks its own typed yes for code with a calculation flag.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
+import calc
 import classifications
 import gld_audit
 import nesstar
@@ -202,3 +205,39 @@ def nesstar_pack(
         },
         gated=True,
     )
+
+
+def calc_pack(
+    registry: ToolRegistry,
+    workspace: Path | str,
+    *,
+    log_dir: Path | str,
+    scratch: Path | str,
+    ask=None,
+    show=None,
+    survey_id: str = "",
+    place: str = "survey",
+) -> calc.Calculator:
+    """Mount run_calculation, confined to ``workspace``. Returns the tool.
+
+    Added (2026-10-07, calculation tool). The tool is registered with
+    gated=False, because code that only reads asks nothing. It asks
+    ``ask(lines)`` itself for code with a calculation flag, and with no
+    ``ask`` such code does not run. ``scratch`` is the calculation scratch
+    folder and ``log_dir`` the folder of calc_log.jsonl; both are bound here
+    and not in the schema, so the model cannot move them. The registry's
+    new_turn() starts the cap of a turn again.
+    """
+    tool = calc.Calculator(workspace, scratch=scratch, log_dir=log_dir,
+                           survey_id=survey_id, ask=ask, show=show,
+                           place=place)
+    schema = tool.schema()
+    registry.register(
+        name=schema["name"],
+        function=tool,
+        description=schema["description"],
+        parameters=schema["input_schema"],
+        gated=False,
+        on_turn=tool.new_turn,
+    )
+    return tool

@@ -6,7 +6,7 @@ in its tool list next to its own.
 
 ```
 registry.py          the registry: name -> function -> schema, with a gate
-packs.py             gld_pack(registry, workspace)
+packs.py             gld_pack, nesstar_pack and calc_pack
 gld_folders.py       the GLD folder parser for these tools (CCC_YYYY_SURVEY,
                      _V##_M, _V##_M_V##_A_GLD), so the audit tools agree on
                      "which folder is this"
@@ -26,10 +26,35 @@ conversion_records.py what a conversion leaves behind: a re-runnable script,
                      the report, and the two receipts the pipeline reads
 safety.py            resolve_inside_workspace and is_inside_workspace, the
                      two confinement checks
+calc.py              run_calculation: a short read-only Python calculation
+                     on one dataset, with its check, its gate, its reply cap
+                     and its log
+calc_child.py        the child process of a calculation: the load, the audit
+                     hook and the run
 ```
 
-Two packs. `gld_pack` mounts the three read-only audits. `nesstar_pack`
-mounts the one conversion tool.
+Three packs. `gld_pack` mounts the three read-only audits. `nesstar_pack`
+mounts the one conversion tool. `calc_pack` mounts `run_calculation`.
+
+## The calculation tool
+
+`run_calculation` runs a short Python calculation on one dataset in a child
+process and sends what the code prints, at most 6,000 UTF-8 bytes per call.
+`df` holds the codes, `labels` the value labels and `varlabels` the
+variable labels. The child stops after 120 seconds, and at most 5
+calculations run in one turn. Code that only reads asks nothing and shows
+one dim line. Code with a **calculation flag** (a write, a read of another
+file, another program, the network or native code) shows the red box and
+asks for a typed yes; with no person it does not run. After a yes the code
+can read the other files of the survey and write into the **calculation
+scratch folder** only. The audit hook of the child blocks every other
+write, a delete, another program, the network, native code and the
+household list, also after a yes. Each call writes one line into
+calc_log.jsonl. The pack is not gated, because code that only reads asks
+nothing; the tool asks its own yes. `tests/test_calc.py` holds the correct
+work and the blocks, and `tests/test_calc_windows.py` holds the checks for a
+WB laptop. The guard stops model mistakes and plain injections. It is not a
+sandbox.
 
 The three GLD tools are read-only static audits. They were ported from the
 Codex-like agent scaffold and adapted: flat imports, the folder parser pulled

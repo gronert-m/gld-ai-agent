@@ -44,8 +44,12 @@ from typing import Any, Iterator
 
 SCHEMA = 1
 
-# The three logs. The value is what the Markdown calls itself.
-KINDS = {"data": "Data log", "doc": "Document log", "prep": "Prep log"}
+# The logs. The value is what the Markdown calls itself.
+# CHANGED (2026-10-07, calculation tool): the calculation log, calc_log.jsonl
+# and calc_log.md. A calculation is an observation, not a decision or a
+# change, so it gets its own log, and the other three stay as they are.
+KINDS = {"data": "Data log", "doc": "Document log", "prep": "Prep log",
+         "calc": "Calculation log"}
 
 
 def _durable(text: str) -> str:
@@ -404,6 +408,13 @@ def sentence(entry: dict[str, Any]) -> str:
         files = get("files") or []
         return (f"{get('count', len(files))} file(s) written: "
                 + ", ".join(str(name) for name in files) + ".")
+    if kind == "calculation":
+        # Added (2026-10-07, calculation tool): one call of run_calculation.
+        seconds = get("seconds")
+        tail = f" ({seconds:.1f} s)" if isinstance(seconds, (int, float)) else ""
+        return (f"Ran a {str(get('language') or 'Python').capitalize()} "
+                f"calculation on {get('path') or 'a dataset'}: "
+                f"{get('status', '?')}{tail}.")
     if kind == "conversion_failed":
         return (f"The Stata conversion failed"
                 + (f" (exit {get('returncode')})" if get("returncode") is not None else "")

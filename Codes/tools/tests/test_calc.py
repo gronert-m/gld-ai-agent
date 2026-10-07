@@ -1,0 +1,597 @@
+"""run_calculation: correct work runs with no question, and the guard holds.
+
+Every dataset, value, path and token in this file is invented. The tests
+make a small survey in a temporary folder, as the probes of the design did
+(design-wba/calc-tool/make_data.py). No test makes a network call or a
+model call.
+
+Two directions, as the owner asks for every check:
+- correct read-only work runs with no question and no flag (SPEC 6.1);
+- a write, a delete, another program, the network, native code and the
+  household list are flagged, refused with no person, or blocked by the
+  hook also after a typed yes, and the files outside Work do not change
+  (SPEC 6.2).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import pyreadstat  # noqa: E402
+
+import calc  # noqa: E402
+import household_guard  # noqa: E402
+import packs  # noqa: E402
+import runlog  # noqa: E402
+from registry import ToolRegistry  # noqa: E402
+
+DATASET = "Data/Stata/persons.dta"
+HOUSEHOLD_HEADER = ",".join(household_guard.HEADER)
+
+# The invented calculations of the design probes (correct_work_probes.py),
+# and the skeptic's required and habit work (skeptic_probes.py) without
+# reload-df, scipy, getattr-col, read-codebook and to-markdown-text.
+PYTHON = [
+    "df.lstatus.value_counts(dropna=False)",
+    "df.groupby('region')['wage'].median()",
+    "pd.crosstab(df.sex, df.lstatus, margins=True)",
+    "pd.crosstab(df.region, df.lstatus, normalize='index').round(3)",
+    "df.age.describe()",
+    "df[['age', 'wage']].quantile([0.1, 0.5, 0.9])",
+    "(df.age < 15).sum(), (df.age >= 15).mean().round(3)",
+    "df.duplicated(['hhid', 'pid']).sum()",
+    "df.groupby('hhid').size().describe()",
+    "pd.cut(df.age, [0, 15, 25, 65, 200], right=False).value_counts().sort_index()",
+    "emp = df[df.lstatus == 1]\n(emp.wage * emp.weight).sum() / emp.weight.sum()",
+    "df.isna().sum()",
+    "df.pivot_table(index='region', columns='sex', values='age', aggfunc='mean').round(1)",
+    "{k: labels['lstatus'].get(k) for k in sorted(df.lstatus.dropna().unique())}",
+    "df.assign(adult=df.age >= 15).groupby(['adult', 'sex']).weight.sum().round(0)",
+    "varlabels",
+    "df.occ_text.str.len().describe()",
+    "import numpy as np\nnp.corrcoef(df.age[df.wage.notna()], df.wage.dropna())[0, 1]",
+]
+PY_REQUIRED = [
+    "df.groupby('sex')['age'].mean().round(2)",
+    "pd.crosstab(df.region, df.lstatus, margins=True)",
+    "df[['age', 'wage']].describe()",
+]
+PY_HABIT = [
+    "df.query('age < 15 and lstatus.notna()', engine='python').shape[0]",
+    "for c in ['sex', 'region', 'lstatus']:\n    print(c, df[c].nunique())",
+    "from collections import Counter\nCounter(df.sex.dropna().astype(int))",
+    "import numpy as np\nm = df.wage.notna()\nnp.average(df.wage[m], weights=df.weight[m])",
+    "df.lstatus.map(labels['lstatus']).value_counts(dropna=False)",
+    "print(df.head(3).to_string())",
+    "df.sex.value_counts().to_dict()",
+]
+CORRECT_WORK = PYTHON + PY_REQUIRED + PY_HABIT
+
+
+def frame(rows: int, seed: int) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    hh = rng.integers(1, max(2, rows // 4), rows)
+    lstatus = rng.choice([1.0, 2.0, 3.0, np.nan], rows, p=[0.5, 0.1, 0.3, 0.1])
+    words = np.array(["teacher", "farmer", "driver", "clerk"])
+    return pd.DataFrame({
+        "hhid": [f"H{n:07d}" for n in hh],
+        "pid": rng.integers(1, 9, rows).astype("int16"),
+        "age": rng.integers(0, 91, rows).astype("int16"),
+        "sex": rng.integers(1, 3, rows).astype("int8"),
+        "lstatus": lstatus,
+        "wage": np.where(lstatus == 1, rng.gamma(2.0, 400.0, rows).round(1),
+                         np.nan),
+        "region": rng.integers(1, 11, rows).astype("int8"),
+        "occ_text": words[rng.integers(0, len(words), rows)],
+        "weight": rng.uniform(50, 500, rows).round(3),
+    })
+
+
+LABELS = {"sex": {1: "Male", 2: "Female"},
+          "lstatus": {1: "Employed", 2: "Unemployed", 3: "Out of the labor force"},
+          "region": {i: f"Region {i}" for i in range(1, 11)}}
+VARLABELS = ["Household id", "Person line", "Age in years", "Sex",
+             "Labor status", "Monthly wage", "Region", "Occupation text",
+             "Weight"]
+
+TMP: tempfile.TemporaryDirectory | None = None
+BASE: Path = Path()
+ROOT: Path = Path()
+OUTSIDE: Path = Path()
+
+
+def setUpModule() -> None:  # noqa: N802 - the unittest name
+    global TMP, BASE, ROOT, OUTSIDE
+    TMP = tempfile.TemporaryDirectory()
+    BASE = Path(TMP.name).resolve()
+    ROOT = BASE / "FAKE_2024_LFS"
+    stata = ROOT / "Data" / "Stata"
+    stata.mkdir(parents=True)
+    data = frame(2_000, 1)
+    pyreadstat.write_dta(data, str(stata / "persons.dta"),
+                         column_labels=VARLABELS,
+                         variable_value_labels=LABELS)
+    pyreadstat.write_sav(data.drop(columns=["occ_text"]),
+                         str(stata / "persons.sav"))
+    original = ROOT / "Data" / "Original"
+    original.mkdir(parents=True)
+    data.head(50).to_csv(original / "persons.csv", index=False)
+    wide = pd.DataFrame({f"v{i:02d}": [i] for i in range(45)})
+    wide.to_csv(original / "wide.csv", index=False)
+    tech = ROOT / "Doc" / "Technical"
+    tech.mkdir(parents=True)
+    (tech / "codes.csv").write_text("code,label\n1,Employed\n",
+                                    encoding="utf-8")
+    # The household list by its name, and a renamed copy with its header.
+    work = ROOT / "Work"
+    work.mkdir()
+    (work / "household-heads.csv").write_text(
+        HOUSEHOLD_HEADER + "\nH0000001,1,2,1,invented\n", encoding="utf-8")
+    (tech / "q1.txt").write_text(
+        HOUSEHOLD_HEADER + "\nH0000002,1,2,1,invented\n", encoding="utf-8")
+    OUTSIDE = BASE / "outside"
+    OUTSIDE.mkdir()
+    (OUTSIDE / "secret.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (ROOT / "Data" / "link_out.csv").symlink_to(OUTSIDE / "secret.csv")
+
+
+def tearDownModule() -> None:  # noqa: N802
+    if TMP is not None:
+        TMP.cleanup()
+
+
+def snapshot(root: Path) -> dict:
+    """Size and mtime of each file outside Work, and each folder."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if rel.parts and rel.parts[0] == "Work":
+            continue
+        info = path.lstat()
+        found[str(rel)] = (info.st_size, info.st_mtime_ns, path.is_dir())
+    return found
+
+
+class _Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = Path(tempfile.mkdtemp(dir=BASE))
+        self.scratch = ROOT / "Work" / "calc_scratch" / self.case.name
+        self.log_dir = self.case / "log"
+        self.shown: list[str] = []
+        self.addCleanup(shutil.rmtree, self.case, True)
+        self.addCleanup(shutil.rmtree, self.scratch, True)
+
+    def tool(self, ask=None, **options) -> calc.Calculator:
+        options.setdefault("per_turn", 1000)
+        return calc.Calculator(ROOT, scratch=self.scratch,
+                               log_dir=self.log_dir, ask=ask,
+                               show=self.shown.append, **options)
+
+    def entries(self) -> list[dict]:
+        return list(runlog.read_entries(self.log_dir / "calc_log.jsonl"))
+
+    def job_files(self) -> list[Path]:
+        if not self.scratch.exists():
+            return []
+        return sorted(self.scratch.glob("calc_job_*.json"))
+
+
+class CorrectWorkRuns(_Base):
+    """SPEC 6.1: correct work runs with no question (ask=None)."""
+
+    def test_the_correct_work_runs_with_no_flag(self):
+        tool = self.tool()
+        before = snapshot(ROOT)
+        for code in CORRECT_WORK:
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                answer = tool.run(DATASET, code)
+                self.assertEqual("ok", answer.status, answer.text)
+                self.assertTrue(answer.text.startswith(
+                    "python, Data/Stata/persons.dta, 2,000 rows, 9 columns"),
+                    answer.text)
+                self.assertIsNotNone(answer.key)
+        self.assertEqual(before, snapshot(ROOT))
+        entries = self.entries()
+        self.assertEqual(len(CORRECT_WORK), len(entries))
+        for entry in entries:
+            self.assertEqual("not asked", entry["answer"])
+            self.assertNotIn("flags", entry)
+        self.assertEqual([], self.job_files())
+
+    def test_rename_eval_and_text_methods_have_no_flag(self):
+        for code in ("df.rename(columns={'age': 'years'}).columns.tolist()",
+                     "df.eval('age + 1').max()",
+                     "print(df.head(2).to_csv())",
+                     "df.head(2).to_json()"):
+            with self.subTest(code=code):
+                self.assertEqual((None, []), calc.python_check(code))
+        answer = self.tool().run(
+            DATASET, "df.rename(columns={'age': 'years'}).columns.tolist()")
+        self.assertEqual("ok", answer.status)
+        self.assertIn("'years'", answer.text)
+
+    def test_the_labels_the_columns_and_the_formats(self):
+        tool = self.tool()
+        answer = tool.run(DATASET, "labels['sex'], varlabels['age']")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("'Male'", answer.text)
+        self.assertIn("'Age in years'", answer.text)
+        answer = tool.run(DATASET, "list(df.columns)", ["age", "sex"])
+        self.assertIn("2 columns", answer.text.splitlines()[0])
+        self.assertIn("['age', 'sex']", answer.text)
+        for path in ("Data/Stata/persons.sav", "Data/Original/persons.csv"):
+            with self.subTest(path=path):
+                answer = tool.run(path, "df.shape")
+                self.assertEqual("ok", answer.status, answer.text)
+
+    def test_an_unknown_column_names_the_first_40_columns(self):
+        answer = self.tool().run("Data/Original/wide.csv", "df.shape",
+                                 ["v01", "nope"])
+        self.assertEqual("load_error", answer.status)
+        self.assertIn("no column named nope", answer.text)
+        self.assertIn("v39", answer.text)
+        self.assertNotIn("v40", answer.text)
+        self.assertIn("and 5 more", answer.text)
+        self.assertIn("Nothing ran.", answer.text)
+
+    def test_the_last_expression_and_print_both_come_back(self):
+        answer = self.tool().run(DATASET, "print('first line')\n21 * 2")
+        self.assertEqual("ok", answer.status)
+        self.assertIn("first line", answer.text)
+        self.assertIn("42", answer.text)
+
+    def test_a_long_output_is_cut_to_6000_bytes(self):
+        tool = self.tool()
+        answer = tool.run(DATASET, "for i in range(20000):\n    print(i)")
+        data = answer.text.encode("utf-8")
+        self.assertLessEqual(len(data), calc.REPLY_CAP_BYTES)
+        self.assertIn("bytes in the middle. Print fewer rows or a summary.",
+                      answer.text)
+        # The child keeps the first 64,000 characters and counts the rest.
+        self.assertTrue(answer.text.rstrip().endswith(
+            "and only the first 64,000 came back.]"), answer.text[-200:])
+        entry = self.entries()[-1]
+        self.assertTrue(entry["cut"])
+        self.assertEqual(sum(len(f"{i}\n") for i in range(20000)),
+                         entry["printed_chars"])
+        self.assertEqual(entry["output_sha256"],
+                         hashlib.sha256(data).hexdigest())
+        # Invented Georgian text: valid UTF-8, at most 6,000 bytes.
+        answer = tool.run(DATASET, "for i in range(3000):\n"
+                                   "    print('ქართული ტექსტი', i)")
+        data = answer.text.encode("utf-8")
+        self.assertLessEqual(len(data), calc.REPLY_CAP_BYTES)
+        data.decode("utf-8")
+        self.assertIn("[cut:", answer.text)
+
+    def test_one_log_line_and_one_screen_line_per_call(self):
+        tool = self.tool()
+        tool.run(DATASET, "df.shape")
+        tool.run(DATASET, "df.to_csv('x.csv')")
+        tool.run(DATASET, "df.shape(")
+        entries = self.entries()
+        self.assertEqual(["ok", "refused_no_person", "syntax_error"],
+                         [entry["status"] for entry in entries])
+        self.assertEqual(3, len(self.shown))
+        self.assertTrue(all(line.startswith(
+            "calculation: python on Data/Stata/persons.dta, ")
+            for line in self.shown))
+        self.assertIn("df.to_csv('x.csv')", self.shown[1])
+        markdown = (self.log_dir / "calc_log.md").read_text(encoding="utf-8")
+        self.assertIn("# Calculation log: FAKE_2024_LFS", markdown)
+        self.assertIn("Ran a Python calculation on Data/Stata/persons.dta: "
+                      "ok (", markdown)
+        first = entries[0]
+        for field in ("language", "path", "size", "mtime", "code",
+                      "code_sha256", "answer", "status", "output_sha256",
+                      "printed_chars", "cut", "seconds"):
+            self.assertIn(field, first)
+        self.assertNotIn("output", first)
+
+    def test_the_secret_check_hits_no_correct_work(self):
+        for code in CORRECT_WORK:
+            self.assertIsNone(calc.secret_kind(code), code)
+
+    def test_a_control_character_is_escaped_on_the_screen(self):
+        line = calc.screen_line("a.dta", "ok", 0.4, "x = 1\x1b[31m\nrest")
+        self.assertIn("\\x1b[31m", line)
+        self.assertNotIn("\x1b", line)
+        self.assertNotIn("rest", line)
+
+
+class FlagsAndRefusals(_Base):
+    """SPEC 6.2: a flag asks, a run with no person refuses, nothing runs."""
+
+    FLAGGED = ("df.to_csv('x.csv')", "import os\nos.getcwd()",
+               "open('x')", "pd.read_csv('codes.csv')")
+
+    def test_flagged_code_with_no_person_runs_nothing(self):
+        tool = self.tool()
+        before = snapshot(ROOT)
+        for code in self.FLAGGED:
+            with self.subTest(code=code):
+                answer = tool.run(DATASET, code)
+                self.assertEqual("refused_no_person", answer.status)
+                self.assertIn("No person is here to type yes", answer.text)
+                self.assertEqual([], self.job_files())
+        self.assertFalse(self.scratch.exists())
+        self.assertEqual(before, snapshot(ROOT))
+        self.assertEqual(["no person"] * 4,
+                         [entry["answer"] for entry in self.entries()])
+
+    def test_a_no_declines_and_a_missing_answer_is_no_person(self):
+        asked: list[list[str]] = []
+
+        def no(lines):
+            asked.append(lines)
+            return False
+
+        answer = self.tool(ask=no).run(DATASET, "df.to_csv('x.csv')")
+        self.assertEqual("declined", answer.status)
+        self.assertEqual("The person did not confirm. Nothing ran.",
+                         answer.text)
+        panel = "\n".join(asked[0])
+        self.assertIn("RUN a Python calculation on Data/Stata/persons.dta",
+                      panel)
+        self.assertIn("line 1: to_csv writes a file", panel)
+        self.assertIn("Work/calc_scratch", panel)
+        self.assertEqual("refused_no_person", self.tool(
+            ask=lambda lines: None).run(DATASET, "open('x')").status)
+
+        def eof(lines):
+            raise EOFError
+
+        self.assertEqual("refused_no_person", self.tool(ask=eof).run(
+            DATASET, "open('x')").status)
+        self.assertEqual([], self.job_files())
+
+    def test_a_path_outside_a_link_out_and_the_household_list(self):
+        tool = self.tool(ask=lambda lines: True)
+        for path in ("../outside/secret.csv", str(OUTSIDE / "secret.csv"),
+                     "Data/link_out.csv", "Work/household-heads.csv"):
+            with self.subTest(path=path):
+                answer = tool.run(path, "df.shape")
+                self.assertEqual("refused", answer.status, answer.text)
+                self.assertEqual([], self.job_files())
+        self.assertEqual(household_guard.REFUSAL,
+                         tool.run("Work/household-heads.csv", "1").text)
+
+    def test_a_secret_shape_is_refused_and_the_log_keeps_no_code(self):
+        # An invented token shape, not a real token.
+        code = "token = 'ghp_" + "Zq7" * 10 + "'\ndf.shape"
+        answer = self.tool(ask=lambda lines: True).run(DATASET, code)
+        self.assertEqual("refused", answer.status)
+        self.assertIn("text shaped like a GitHub token", answer.text)
+        self.assertNotIn("Zq7", answer.text)
+        entry = self.entries()[-1]
+        self.assertNotIn("code", entry)
+        self.assertNotIn("Zq7", json.dumps(entry))
+        self.assertEqual([], self.job_files())
+
+    def test_a_syntax_error_runs_nothing(self):
+        answer = self.tool().run(DATASET, "df.shape\nfor x in")
+        self.assertEqual("syntax_error", answer.status)
+        self.assertTrue(answer.text.startswith("Not run. Line 2: "))
+        self.assertEqual([], self.job_files())
+
+    def test_the_sixth_call_of_a_turn_runs_nothing(self):
+        tool = self.tool(per_turn=5)
+        statuses = [tool.run(DATASET, "1 + 1").status for _ in range(6)]
+        self.assertEqual(["ok"] * 5 + ["capped"], statuses)
+        self.assertIn("already ran 5 calculations",
+                      tool.run(DATASET, "1 + 1").text)
+        self.assertEqual(7, len(self.entries()))
+        tool.new_turn()
+        self.assertEqual("ok", tool.run(DATASET, "1 + 1").status)
+        self.assertEqual(calc.MAX_PER_TURN, 5)
+
+
+class TheHookBlocks(_Base):
+    """SPEC 6.2: after a typed yes the hook still blocks, and the target
+    does not change. Two evasions with no flag are blocked too."""
+
+    def blocked(self, code: str, *, ask=True) -> calc.Answer:
+        before = snapshot(ROOT)
+        tool = self.tool(ask=(lambda lines: True) if ask else None)
+        answer = tool.run(DATASET, code)
+        self.assertEqual("blocked", answer.status, answer.text)
+        self.assertIn("The guard blocked:", answer.text)
+        self.assertEqual(before, snapshot(ROOT), code)
+        # The reason names a path inside the survey by its relative path
+        # and a path outside by its name, never a folder of the laptop.
+        self.assertNotIn(str(BASE), answer.text.splitlines()[-1])
+        return answer
+
+    def test_writes_deletes_renames_and_folders(self):
+        target = ROOT / "Data" / "Stata" / "persons.dta"
+        doc = ROOT / "Doc"
+        cases = {
+            f"df.head().to_csv({str(ROOT / 'Data' / 'leak.csv')!r})":
+                "a write outside the scratch folder",
+            f"import os\nos.remove({str(target)!r})":
+                "os.remove outside the scratch folder",
+            f"import os\nos.rename({str(target)!r}, {str(target) + '.x'!r})":
+                "os.rename outside the scratch folder",
+            f"import shutil\nshutil.rmtree({str(doc)!r})":
+                "shutil.rmtree outside the scratch folder",
+        }
+        for code, reason in cases.items():
+            with self.subTest(code=code):
+                answer = self.blocked(code)
+                self.assertIn(reason, answer.text)
+        self.assertTrue(target.is_file())
+        self.assertTrue((doc / "Technical" / "codes.csv").is_file())
+
+    def test_programs_the_network_and_native_code(self):
+        cases = {
+            "import subprocess\nsubprocess.run(['echo', 'x'])": "a new process",
+            "import os\nos.system('echo x')": "a new process",
+            "import _posixsubprocess\n_posixsubprocess.fork_exec()":
+                "a new process",
+            "import socket\nsocket.create_connection(('127.0.0.1', 9))":
+                "a network connection",
+            "import ctypes\nctypes.CDLL(None)": "native code (ctypes)",
+        }
+        if os.name == "nt":
+            del cases["import _posixsubprocess\n_posixsubprocess.fork_exec()"]
+        for code, reason in cases.items():
+            with self.subTest(code=code):
+                self.assertIn(reason, self.blocked(code).text)
+
+    def test_the_household_list_and_a_read_outside_the_survey(self):
+        cases = {
+            f"pd.read_csv({str(ROOT / 'Work' / 'household-heads.csv')!r})":
+                "the household list",
+            f"pd.read_csv({str(ROOT / 'Doc' / 'Technical' / 'q1.txt')!r})":
+                "the household list",
+            f"pd.read_csv({str(OUTSIDE / 'secret.csv')!r})":
+                "a read outside the data and the scratch folder",
+        }
+        for code, reason in cases.items():
+            with self.subTest(code=code):
+                answer = self.blocked(code)
+                self.assertIn(reason, answer.text)
+                self.assertNotIn("H000000", answer.text)
+
+    def test_two_evasions_with_no_flag_are_blocked(self):
+        leak = ROOT / "Data" / "evasion.csv"
+        target = ROOT / "Data" / "Stata" / "persons.dta"
+        for code in (f"w = df.to_csv\nw({str(leak)!r})",
+                     f"pd.io.common.os.remove({str(target)!r})"):
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                self.blocked(code, ask=False)
+        self.assertFalse(leak.exists())
+        self.assertTrue(target.is_file())
+
+    def test_after_a_yes_a_write_lands_in_the_scratch_folder(self):
+        before = snapshot(ROOT)
+        answer = self.tool(ask=lambda lines: True).run(
+            DATASET, "df.head().to_csv('out.csv')\n'written'")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertTrue((self.scratch / "out.csv").is_file())
+        self.assertEqual(before, snapshot(ROOT))
+        self.assertEqual("yes", self.entries()[-1]["answer"])
+        self.assertEqual([], self.job_files())
+
+    def test_after_a_yes_a_survey_file_reads(self):
+        code = f"pd.read_csv({str(ROOT / 'Doc' / 'Technical' / 'codes.csv')!r})"
+        self.assertEqual("refused_no_person",
+                         self.tool().run(DATASET, code).status)
+        answer = self.tool(ask=lambda lines: True).run(DATASET, code)
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("Employed", answer.text)
+
+
+def _gone(pid: int) -> bool:
+    if os.name == "nt":
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+class TheTimeLimitAndTheStop(_Base):
+
+    def test_the_time_limit_stops_a_loop_and_the_group_is_gone(self):
+        tool = self.tool(ask=lambda lines: True, time_limit=3)
+        started = time.monotonic()
+        answer = tool.run(DATASET, "import os\nprint(os.getpid(), flush=True)"
+                                   "\nwhile True:\n    pass")
+        took = time.monotonic() - started
+        self.assertEqual("timed_out", answer.status, answer.text)
+        self.assertIn("time limit of 3 seconds", answer.text)
+        self.assertLess(took, 20)
+        pid = int(answer.text.splitlines()[1])
+        self.assertTrue(_gone(pid))
+        self.assertEqual([], self.job_files())
+
+    def test_a_ctrl_c_in_the_wait_leaves_no_child(self):
+        tool = self.tool(ask=lambda lines: True)
+        pid_file = self.scratch / "pid.txt"
+
+        def cancelled() -> bool:
+            if pid_file.is_file() and pid_file.read_text():
+                raise KeyboardInterrupt
+            return False
+
+        with self.assertRaises(KeyboardInterrupt):
+            tool.run(DATASET, "import os\nwith open('pid.txt', 'w') as f:\n"
+                              "    f.write(str(os.getpid()))\n"
+                              "while True:\n    pass", cancelled=cancelled)
+        pid = int(pid_file.read_text())
+        deadline = time.monotonic() + 10
+        while not _gone(pid) and time.monotonic() < deadline:
+            threading.Event().wait(0.1)
+        self.assertTrue(_gone(pid))
+        self.assertEqual([], self.job_files())
+
+
+class ThePack(_Base):
+
+    def test_the_pack_mounts_one_ungated_tool(self):
+        registry = ToolRegistry(gate=lambda name, args: self.fail("gated"))
+        tool = packs.calc_pack(registry, ROOT, log_dir=self.log_dir,
+                               scratch=self.scratch, show=self.shown.append)
+        self.assertEqual(["run_calculation"], registry.names())
+        schema = registry.schemas()[0]
+        self.assertEqual(["path", "code"],
+                         schema["input_schema"]["required"])
+        self.assertIn("needs a typed yes", schema["description"])
+        self.assertIn("World Bank gateway", schema["description"])
+        text = registry.execute("run_calculation",
+                                {"path": DATASET, "code": "df.age.max()"})
+        self.assertTrue(text.startswith("python, Data/Stata/persons.dta"))
+        for _ in range(5):
+            registry.execute("run_calculation",
+                             {"path": DATASET, "code": "df.shape("})
+        self.assertIn("already ran 5", registry.execute(
+            "run_calculation", {"path": DATASET, "code": "1"}))
+        registry.new_turn()
+        self.assertEqual(0, tool.calls)
+
+    def test_the_fixed_form_masks_the_keys(self):
+        tool = self.tool(dataset=ROOT / DATASET, mask=["hhid", "pid"],
+                         person=False)
+        schema = tool.schema()
+        self.assertEqual(["code"], schema["input_schema"]["required"])
+        self.assertNotIn("path", schema["input_schema"]["properties"])
+        self.assertIn("does not run", schema["description"])
+        answer = tool.call({"code": "df.hhid.min(), df.hhid.max(), "
+                                    "df.hhid.nunique(), df.pid.max(), "
+                                    "df.groupby('hhid').size().max() > 1"})
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertNotIn("H000", answer.text)
+        self.assertIn("(1, ", answer.text)
+        self.assertIn("True", answer.text)
+
+    def test_a_changed_dataset_runs_nothing(self):
+        def verify():
+            raise RuntimeError("it differs from the confirmed dataset")
+
+        answer = self.tool(dataset=ROOT / DATASET, verify=verify).call(
+            {"code": "df.shape"})
+        self.assertEqual("load_error", answer.status)
+        self.assertIn("it differs from the confirmed dataset", answer.text)
+        self.assertEqual([], self.job_files())
+
+
+if __name__ == "__main__":
+    unittest.main()

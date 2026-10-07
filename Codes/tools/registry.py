@@ -64,6 +64,7 @@ class ToolRegistry:
     def __init__(self, gate: GateFn = plain_gate) -> None:
         self._tools: dict[str, Tool] = {}
         self._gate = gate
+        self._turn_hooks: list[Callable[[], Any]] = []
 
     def register(
         self,
@@ -72,10 +73,23 @@ class ToolRegistry:
         description: str,
         parameters: dict,
         gated: bool = False,
+        on_turn: Callable[[], Any] | None = None,
     ) -> None:
+        """Add one tool. ``on_turn`` runs at each new_turn().
+
+        CHANGED (2026-10-07, calculation tool): ``on_turn``, so a tool with
+        a cap per turn (run_calculation) starts its count again when the
+        person sends a message."""
         if name in self._tools:
             raise ValueError(f"tool already registered: {name}")
         self._tools[name] = Tool(name, function, description, parameters, gated)
+        if on_turn is not None:
+            self._turn_hooks.append(on_turn)
+
+    def new_turn(self) -> None:
+        """A new message of the person: each turn hook runs once."""
+        for hook in self._turn_hooks:
+            hook()
 
     def has(self, name: str) -> bool:
         return name in self._tools

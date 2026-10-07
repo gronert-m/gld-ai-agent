@@ -3218,6 +3218,54 @@ failed push. A quiet tick (a clean pull and nothing to run) is not
 copied. The file keeps the newest 2000 lines, and it arrives only
 with a push.
 
+## Calculations
+
+**Calculation.** A short Python program that an agent writes and
+`run_calculation` runs on one dataset, read only, in its own process, for
+at most 120 seconds. The agent gets what the program prints, at most 6,000
+bytes. The readiness chat (its readiness, prep and plan stages), wba, the
+**card conversation** and the **find session** and **fill session** of a
+**section run** have the tool. In the chats and wba the agent names a
+data file of the survey or the workspace. In the harmonization sessions
+the program always reads the confirmed assembled dataset, and the row keys
+and identifiers hold the numbers 1 to N in place of their values. At most
+5 calculations run in one turn: one message of the person, or one find or
+one fill. A sixth call in the turn runs nothing. Added on 2026-10-07 (owner:
+"We need that for sure and maybe we should prioritize that before the
+others").
+
+**Calculation guard.** The checks around a **calculation**. Before the
+run, a static check reads the code. During the run, an audit hook blocks
+a write outside the **calculation scratch folder**, a delete, another
+program, the network, native code and the household list, also after a
+typed yes. The guard stops model mistakes and plain injections from survey
+documents. It is not a sandbox: deliberate, obfuscated code can get past
+an audit hook, and the **calculation log** keeps every code.
+
+**Calculation flag.** A line that the **calculation guard** marks before
+the run: a write, a read of another file, another program, the network or
+native code. A person at the keyboard sees the code and the flags in the
+red box and can type yes to run it. After a yes the code can also read the
+other files of the survey. With no person (a find or a fill, or a chat with
+no keyboard), the code does not run, and the answer names the line. Code
+with no calculation flag runs with no question, and one dim screen line
+names it.
+
+**Calculation scratch folder.** `<Work>/calc_scratch` of a survey, where
+`<Work>` is the survey's Work folder (the Work folder of the newest
+`_A_GLD` folder, or `<survey>/Work`), and `.wba/calc_scratch` in wba. The
+only folder that a **calculation** can write in. It is not in
+`Work/harmonization-prep`, because a folder there makes the next readiness
+chat read the prep folder. The first run makes it.
+
+**Calculation log.** `calc_log.jsonl` and `calc_log.md`, beside the other
+logs: the readiness metadata folder in the readiness stage, the prep folder
+in the prep and plan stages and in the harmonization sessions, and `.wba`
+in wba. One line per call, refusals included: the code, the dataset, the
+**calculation flags**, the answer, the status and a checksum of the reply.
+It never holds the output, and it holds no code that has the shape of a
+password, a token or a key.
+
 ## Conversion
 
 **Upgrade.** Turning a file the pipeline cannot read into one it can:
@@ -3554,7 +3602,9 @@ dataset, and `read_document` sends the rows of an .asc dataset too.
 `inspect_file` sends the first bytes of a text file or a document outside
 a `Data` folder, so a .csv or .txt dataset kept outside `Data` sends its
 first rows (see Data rule). wba's `read_file` sends any file as raw text,
-and its `run_command` sends what a command prints. The reports the chats read hold
+and its `run_command` sends what a command prints. `run_calculation` sends
+what a **calculation** prints, at most 6,000 bytes per call, so it can send
+any value or row of one dataset. The reports the chats read hold
 values too. `describe_dataset` and `value_shapes` send no data value.
 
 **Data rule.** The rule on `inspect_file` that decides whether an answer
