@@ -57,7 +57,7 @@ This variable records the questionnaire universe that controls `school`, `litera
 
 ## Construction notes
 
-Read the printed filter ("asked if") of the school attendance question. Store its minimum age as one survey-level value. Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason "the questionnaire states no minimum age". Do not infer the rule from the youngest observed person with education data. The card shows the youngest age with an answer to the attendance question as a cross-check.
+Read the printed filter ("asked if") of the school attendance question. Store its minimum age as one survey-level value. Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason "the questionnaire states no minimum age", and it names the column of the attendance question. Code then sets ed_mod_age on every row to the youngest approved age with an answer in that column (the data minimum). The card says "from the data", and the person approves it. The proposal never holds that value. When a document states the minimum age, that age wins, and the card shows the data minimum as a cross-check.
 
 Template implementation:
 
@@ -67,7 +67,8 @@ label var ed_mod_age "Education module application age"
 ```
 
 Replace the missing initialization with the documented nonnegative integer in
-the survey-specific program.
+the survey-specific program. When no document states the minimum age, use the
+data minimum.
 
 ## Consistency checks
 
@@ -77,12 +78,12 @@ the survey-specific program.
 
 ## Escalation triggers
 
-- The questionnaire prints no age filter for the attendance question.
+- No column of the school attendance question has an answer, so code cannot take the data minimum.
 - Observed education responses appear below the documented threshold.
 
 ## Common mistakes
 
-- Using the minimum observed age as the rule without checking questionnaire routing.
+- Writing the youngest observed age into the proposal. Code sets the data minimum, and only when no document states the minimum age.
 - Using the school-entry age or labor-module age as the education-module age.
 - Applying the threshold to some education variables but not others.
 - Using the educational attainment question.
@@ -95,3 +96,4 @@ the survey-specific program.
 | 2026-09-24 | 0.2     | Added questionnaire-universe construction and age checks | GLADA knowledge audit |
 | 2026-10-01 | 0.3 | The minimum age of the school attendance question; with no attendance question, of the attainment question | Owner (Angelo), B4b |
 | 2026-10-04 | 0.4 | The school attendance question only; look once; the data minimum on the card | Owner (Angelo), routes build |
+| 2026-10-07 | 0.5 | The data minimum is the value when no document states the minimum age | Owner (Angelo), later list |

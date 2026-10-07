@@ -59,7 +59,7 @@ This variable standardizes labor module application age for comparable use acros
 
 Set `minlaborage` to the lowest age that the questionnaire routes into the labour module. Establish the threshold from an explicit eligibility instruction, questionnaire routing condition, or documented universe for the first labour-screen question. Store the same documented threshold for every record in the survey.
 
-Use the minimum observed age among people who answered the first labour-screen question only as a validation check. Do not use that observed minimum to construct `minlaborage`: eligible people may have missing answers, and routing errors or other exceptions may produce answers below the documented threshold.
+Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason "the questionnaire states no minimum age", and it names the column of the first question of the labour module. Code then sets `minlaborage` on every row to the youngest approved age with an answer in that column (the data minimum). The card says "from the data", and the person approves it. The proposal never holds that value. When a document states the threshold, that threshold wins, and the card shows the data minimum as a cross-check: eligible people may have missing answers, and routing errors may produce answers below the documented threshold.
 
 Template implementation:
 
@@ -71,16 +71,17 @@ label var minlaborage "Labor module application age"
 ## Consistency checks
 
 - Populated values must be numeric and must exclude source placeholder codes.
-- `minlaborage` must be a survey-constant whole-number age supported by the questionnaire's labour-module eligibility or routing.
+- `minlaborage` must be a survey-constant whole-number age. A documented labour-module eligibility or routing supports it, or the data minimum when no document states the age.
 - Count and flag people at or above `minlaborage` who are missing the first labour-screen response.
 - Count and flag people below `minlaborage` who have a nonmissing first labour-screen response.
-- Compare the documented threshold with the minimum observed respondent age as a validation check only.
-- `minlaborage` must remain populated with the same documented threshold for every observation, including people below that age.
+- When a document states the threshold, compare it with the data minimum as a cross-check.
+- `minlaborage` must remain populated with the same threshold for every observation, including people below that age.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire does not identify a defensible labour-module age threshold, or different instruments imply conflicting thresholds.
+- Different instruments imply conflicting thresholds.
+- No column of the first labour-screen question has an answer, so code cannot take the data minimum.
 - Missing first-screen responses among eligible people or first-screen responses below the threshold cannot be explained by documented routing.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
@@ -88,8 +89,8 @@ label var minlaborage "Labor module application age"
 
 - Treating source placeholder codes as valid harmonized values.
 - Leaving `minlaborage` missing for people outside the labour-module age universe.
-- Inferring `minlaborage` from the youngest observed respondent to the labour questions.
-- Varying `minlaborage` across records instead of storing the survey's documented threshold as a constant.
+- Writing the youngest observed age into the proposal. Code sets the data minimum, and only when no document states the threshold.
+- Varying `minlaborage` across records instead of storing the survey's threshold as a constant.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -98,3 +99,4 @@ label var minlaborage "Labor module application age"
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added questionnaire-threshold construction and routing validation checks | GLADA knowledge audit |
+| 2026-10-07 | 0.3 | Look once; the data minimum is the value when no document states the threshold | Owner (Angelo), later list |
