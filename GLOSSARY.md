@@ -140,7 +140,10 @@ typed yes. The GFFS contract lists the two in
 archive folder that already holds a file of the same name. The number goes
 before the extension: `oldcopy.pdf` becomes `oldcopy1.pdf`, then
 `oldcopy2.pdf`, and so on (the owner, 2026-10-07: "for an old copy just
-rename it to oldcopy.pdf to oldcopy1.pdf"). Every archive move uses it:
+rename it to oldcopy.pdf to oldcopy1.pdf"). When the name before the
+extension ends in a digit, the number goes after an underscore:
+`LFS_2023.pdf` becomes `LFS_2023_1.pdf`, then `LFS_2023_2.pdf` (the owner,
+2026-10-07: "Yes _1.pdf works"). Every archive move uses it:
 `move_file`, `convert_document` and `apply_proposed_action` in the chat,
 the archive question of harmonization-readiness, and the archive steps of
 the doc check. Nothing is overwritten, and the older file does not change.

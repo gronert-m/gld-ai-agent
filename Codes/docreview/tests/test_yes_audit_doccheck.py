@@ -222,6 +222,26 @@ class TestATakenNameGetsANumber(YesAuditCase):
         self.assertEqual("copy.pdf", entries[0]["file"])
         self.assertEqual("copy2.pdf", entries[0]["as_name"])
 
+    def test_a_final_digit_takes_an_underscore(self):
+        """Added 2026-10-07 (archive digit). The owner: "Yes _1.pdf works".
+        copy_2023.pdf moves as copy_2023_1.pdf, and the outcome and the
+        log entry name that name."""
+        (self.doc / "copy_2023.pdf").write_bytes(b"%PDF-1.4 twin")
+        (self.doc / "original.pdf").write_bytes(b"%PDF-1.4 twin")
+        self.archive.mkdir(parents=True)
+        (self.archive / "copy_2023.pdf").write_bytes(b"already there")
+        outcome, entries = self.run_one(
+            {"kind": "archive_duplicate", "file": "copy_2023.pdf",
+             "duplicate_of": "original.pdf", "sentence": "x"})
+        self.assertEqual([], outcome["failed"])
+        self.assertEqual({"copy_2023.pdf": "copy_2023_1.pdf"},
+                         outcome["archived_as"])
+        self.assertEqual(b"already there",
+                         (self.archive / "copy_2023.pdf").read_bytes())
+        self.assertEqual(b"%PDF-1.4 twin",
+                         (self.archive / "copy_2023_1.pdf").read_bytes())
+        self.assertEqual("copy_2023_1.pdf", entries[0]["as_name"])
+
     def test_a_free_name_keeps_its_name(self):
         """The other direction: no number and no as_name."""
         self.archive.mkdir(parents=True)

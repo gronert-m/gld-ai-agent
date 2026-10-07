@@ -1087,9 +1087,12 @@ yes.
 Nothing is deleted and nothing is overwritten. An original whose name is
 already taken in the archive takes a numbered archive name, such as
 `report1.doc`, then `report2.doc` (the owner, 2026-10-07: "for an old copy
-just rename it to oldcopy.pdf to oldcopy1.pdf"). The older file does not
-change. Every archive step of the plan does the same, the screen and the log
-name the new name, and `back` moves the file back under its own name.
+just rename it to oldcopy.pdf to oldcopy1.pdf"). A name that ends in a digit
+before the extension takes an underscore: `report_2023.doc` becomes
+`report_2023_1.doc` (the owner, 2026-10-07: "Yes _1.pdf works"). The older
+file does not change. Every archive step of the plan does the same, the
+screen and the log name the new name, and `back` moves the file back under
+its own name.
 
 **Where an archive move goes.** An Archive folder sits directly inside the
 folder of the files it holds (the owner, 2026-10-04: "It should be permitted to

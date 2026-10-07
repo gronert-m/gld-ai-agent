@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a numbered archive name after a final digit takes an underscore (hash: pending)
+
+What changed: the **numbered archive name** changes for a file whose name
+ends in a digit before the extension. The number now goes after an
+underscore.
+`LFS_2023.pdf` becomes `LFS_2023_1.pdf`, then `LFS_2023_2.pdf`. Before, it
+became `LFS_20231.pdf`. A name that does not end in a digit keeps the
+earlier rule: `oldcopy.pdf` becomes `oldcopy1.pdf`, then `oldcopy2.pdf`.
+Every archive move uses the new name: `move_file`, `convert_document` and
+`apply_proposed_action` in the chat, the archive question of
+harmonization-readiness, and the archive steps of the doc check. `back`
+still moves the file back under its own name. A taken name outside an
+archive folder is still refused.
+
+Why: `LFS_20231.pdf` reads like a year. The owner, 2026-10-07: "Yes _1.pdf
+works".
+
+What you will see: an archive move of `LFS_2023.pdf` with a taken name says
+`LFS_2023_1.pdf`, in the panel, the answer, the screen and the log.
+
+---
+
 ## 2026-10-07: the entries of this push carry their hashes, and the minimum-age pages are pinned again (hash: pending)
 
 What changed: `schema-sources.json` pins `EDU/VAR-ed_mod_age.md` and

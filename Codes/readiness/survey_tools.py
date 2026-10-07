@@ -5695,7 +5695,9 @@ def tool_schemas() -> list[dict]:
                            "Doc/Archive that exists still takes files. A "
                            "name already taken in an archive folder gets a "
                            "number: oldcopy.pdf moves as oldcopy1.pdf, then "
-                           "oldcopy2.pdf. Use "
+                           "oldcopy2.pdf. A name that ends in a digit takes "
+                           "an underscore: report_2023.pdf moves as "
+                           "report_2023_1.pdf. Use "
                            "only when the user explicitly asked for the "
                            "move.",
             "input_schema": {

@@ -94,6 +94,11 @@ def free_archive_name(folder: Path | str, name: str) -> str | None:
     "Number on a name clash": "for an old copy just rename it to oldcopy.pdf
     to oldcopy1.pdf". Before, every archive move refused a taken name.
 
+    CHANGED (2026-10-07, archive digit): a stem that ends in a digit takes
+    the number after an underscore, <stem>_1<suffix>, <stem>_2<suffix>, so
+    LFS_2023.pdf becomes LFS_2023_1.pdf. Before, it became LFS_20231.pdf,
+    which reads like a year. The owner: "Yes _1.pdf works".
+
     Every archive move uses this rule: move_file, convert_document and
     apply_proposed_action in the chat, the archive question of
     harmonization-readiness, and the archive steps of the doc check.
@@ -102,8 +107,9 @@ def free_archive_name(folder: Path | str, name: str) -> str | None:
     if not os.path.lexists(folder / name):
         return name
     stem, suffix = Path(name).stem, Path(name).suffix
+    joint = "_" if stem[-1:].isdigit() else ""
     for number in range(1, 10000):
-        candidate = f"{stem}{number}{suffix}"
+        candidate = f"{stem}{joint}{number}{suffix}"
         if not os.path.lexists(folder / candidate):
             return candidate
     return None

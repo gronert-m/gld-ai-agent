@@ -243,6 +243,33 @@ class TestTheOriginalOfAConversion(DocCase):
         self.assertEqual(["Doc/Technical/Archive"],
                          [e["path"] for e in created])
 
+    def test_archive_originals_puts_an_underscore_after_a_digit(self) -> None:
+        """Added 2026-10-07 (archive digit). The owner: "Yes _1.pdf works".
+        codes_2023.doc moves as codes_2023_1.doc. codes.doc still moves
+        as codes1.doc."""
+        archive = self.doc / "Technical" / "Archive"
+        for name in ("codes_2023.doc", "codes.doc"):
+            self.put(f"Technical/Archive/{name}", b"an older copy")
+        sources = [self.put(name, b"\xd0\xcf\x11\xe0 an invented file")
+                   for name in ("codes_2023.doc", "codes.doc")]
+        with redirect_stdout(io.StringIO()) as buf:
+            result = doc_check.archive_originals(
+                self.doc, sources, confirm=lambda _: "yes", log=self.log)
+        self.assertEqual(["codes_2023.doc", "codes.doc"], result["archived"])
+        text = buf.getvalue()
+        self.assertIn("moved as codes_2023_1.doc", text)
+        self.assertIn("moved as codes1.doc", text)
+        self.assertTrue((archive / "codes_2023_1.doc").is_file())
+        self.assertTrue((archive / "codes1.doc").is_file())
+        self.assertFalse((archive / "codes_20231.doc").exists())
+        self.assertFalse((archive / "codes_1.doc").exists())
+        self.assertEqual(b"an older copy",
+                         (archive / "codes_2023.doc").read_bytes())
+        named = {e["file"]: e.get("as_name") for e in self.log.entries()
+                 if e["kind"] == "archived"}
+        self.assertEqual({"codes_2023.doc": "codes_2023_1.doc",
+                          "codes.doc": "codes1.doc"}, named)
+
 
 class TestATamperedStep(DocCase):
     """A step from proposed_actions.json that names another archive."""
@@ -624,6 +651,48 @@ class TestASessionArchivesACopyInTechnical(SessionCase):
         self.assertIn(f"undone: {self.ONE} is back in Doc/Technical", text)
         self.assertTrue((doc / "Technical" / self.ONE).is_file())
         self.assertFalse((archive / "annual report1.pdf").exists())
+        self.assertEqual(b"%PDF-1.4 an invented older one",
+                         (archive / self.ONE).read_bytes())
+
+    def test_back_after_an_underscore_name_moves_the_right_file(self) -> None:
+        """Added 2026-10-07 (archive digit). The name of the copy ends in a
+        digit, so it moves as "annual report 2023_1.pdf". Back moves that
+        file back under its own name and leaves the older file."""
+        self.ONE = "annual report 2023.pdf"
+        self.TWO = "annual report 2023 (1).pdf"
+        numbered = "annual report 2023_1.pdf"
+        doc, answers = self.survey_with_twins()
+        archive = doc / "Technical" / "Archive"
+        archive.mkdir()
+        (archive / self.ONE).write_bytes(b"%PDF-1.4 an invented older one")
+        provider, _, config = self.live_stack(answers)
+        doc_check._BLOCKS.clear()
+        self.addCleanup(doc_check._BLOCKS.clear)
+        script = ["no", "yes", "back"]
+        seen: list[str] = []
+
+        def typed(shown: str = "") -> str:
+            seen.append(shown)
+            return script.pop(0) if script else "no"
+
+        out = io.StringIO()
+        with redirect_stdout(out), \
+             mock.patch.dict("os.environ", {doc_check.ENV_SCREEN: "blocks"}), \
+             mock.patch("builtins.input", side_effect=typed):
+            run_full.run_full(
+                doc, None, self.contracts, "SEQ", "1970-01-01T00:00:00Z",
+                live=False, config=config, provider=provider,
+                decide_live=lambda result: run_full.screen_and_ask(
+                    result, self.contracts, doc, ask=True, default=False,
+                    out_dir=self.out, metadata_dir=self.metadata),
+                out_dir=self.out, confirm_fn=typed,
+                metadata_dir=self.metadata)
+        text = out.getvalue()
+        self.assertEqual([], script, seen)
+        self.assertIn(f"archived {self.ONE} as {numbered}", text)
+        self.assertIn(f"undone: {self.ONE} is back in Doc/Technical", text)
+        self.assertTrue((doc / "Technical" / self.ONE).is_file())
+        self.assertFalse((archive / numbered).exists())
         self.assertEqual(b"%PDF-1.4 an invented older one",
                          (archive / self.ONE).read_bytes())
 

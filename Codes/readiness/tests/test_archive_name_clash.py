@@ -58,6 +58,36 @@ class TestFreeArchiveName(unittest.TestCase):
                          survey_paths.free_archive_name(self.folder,
                                                         "oldcopy.pdf"))
 
+    def test_a_stem_with_a_final_digit_takes_an_underscore(self) -> None:
+        """Added 2026-10-07 (archive digit). The owner: "Yes _1.pdf works".
+        LFS_20231.pdf read like a year."""
+        (self.folder / "LFS_2023.pdf").write_bytes(b"an older copy")
+        self.assertEqual("LFS_2023_1.pdf",
+                         survey_paths.free_archive_name(self.folder,
+                                                        "LFS_2023.pdf"))
+        (self.folder / "LFS_2023_1.pdf").write_bytes(b"a second older copy")
+        self.assertEqual("LFS_2023_2.pdf",
+                         survey_paths.free_archive_name(self.folder,
+                                                        "LFS_2023.pdf"))
+        self.assertFalse((self.folder / "LFS_20231.pdf").exists())
+
+    def test_a_stem_with_a_final_digit_and_no_suffix(self) -> None:
+        (self.folder / "wave2").mkdir()
+        self.assertEqual("wave2_1",
+                         survey_paths.free_archive_name(self.folder, "wave2"))
+
+    def test_a_digit_inside_the_stem_takes_no_underscore(self) -> None:
+        """The other direction: only the last character of the stem counts.
+        A digit in the suffix or inside the stem changes nothing."""
+        for name, numbered in (("LFS_2023_final.pdf", "LFS_2023_final1.pdf"),
+                               ("data.dta2", "data1.dta2"),
+                               ("LFS_2023_.pdf", "LFS_2023_1.pdf")):
+            with self.subTest(name=name):
+                (self.folder / name).write_bytes(b"an older copy")
+                self.assertEqual(numbered,
+                                 survey_paths.free_archive_name(self.folder,
+                                                                name))
+
     def test_a_name_without_a_suffix_and_a_folder_of_that_name(self) -> None:
         (self.folder / "notes").mkdir()
         self.assertEqual("notes1",
@@ -135,6 +165,51 @@ class TestMoveFileIntoAnArchive(ClashCase):
         self.assertEqual(b"%PDF-1.4 the newest copy",
                          (archive / "oldcopy2.pdf").read_bytes())
 
+    def test_a_final_digit_takes_an_underscore_in_the_panel(self) -> None:
+        """Added 2026-10-07 (archive digit): the panel, the answer and the
+        file on disk use report_2023_1.pdf, then report_2023_2.pdf."""
+        archive = self.master / "Doc" / "Technical" / "Archive"
+        (archive / "report_2023.pdf").write_bytes(b"%PDF-1.4 the older copy")
+        source = self.master / "Doc" / "Technical" / "report_2023.pdf"
+        source.write_bytes(b"%PDF-1.4 the newer copy")
+        out = self.tools.move_file("Doc/Technical/report_2023.pdf",
+                                   "Doc/Technical/Archive", confirm=self.yes)
+        self.assertEqual("moved: Doc/Technical/report_2023.pdf -> "
+                         "Doc/Technical/Archive/report_2023_1.pdf. Recorded "
+                         f"in {survey_tools.CHANGES_FILENAME}.", out)
+        self.assertIn("report_2023.pdf already exists in "
+                      "Doc/Technical/Archive. Nothing is overwritten: the "
+                      "file takes the name report_2023_1.pdf.",
+                      self.panels[-1])
+        self.assertEqual(b"%PDF-1.4 the older copy",
+                         (archive / "report_2023.pdf").read_bytes())
+        self.assertEqual(b"%PDF-1.4 the newer copy",
+                         (archive / "report_2023_1.pdf").read_bytes())
+        self.assertFalse((archive / "report_20231.pdf").exists())
+        source.write_bytes(b"%PDF-1.4 the newest copy")
+        out = self.tools.move_file("Doc/Technical/report_2023.pdf",
+                                   "Doc/Technical/Archive", confirm=self.yes)
+        self.assertIn("Doc/Technical/Archive/report_2023_2.pdf", out)
+        self.assertEqual(b"%PDF-1.4 the newest copy",
+                         (archive / "report_2023_2.pdf").read_bytes())
+
+    def test_a_taken_final_digit_name_outside_an_archive_is_refused(self) -> None:
+        """The other direction: the underscore rule never opens a move
+        outside an archive."""
+        (self.master / "Doc" / "Questionnaires" / "q_2023.pdf").write_bytes(
+            b"%PDF-1.4 the filed one")
+        (self.master / "Doc" / "Technical" / "q_2023.pdf").write_bytes(
+            b"%PDF-1.4 another one")
+        out = self.tools.move_file("Doc/Technical/q_2023.pdf",
+                                   "Doc/Questionnaires", confirm=self.yes)
+        self.assertEqual("refusing: 'Doc/Questionnaires/q_2023.pdf' already "
+                         "exists, and nothing is ever overwritten.", out)
+        self.assertEqual([], self.asked)
+        self.assertEqual(["q_2023.pdf"],
+                         sorted(p.name for p in (self.master / "Doc"
+                                                 / "Questionnaires")
+                                .iterdir()))
+
     def test_a_data_archive_takes_a_number_too(self) -> None:
         archive = self.master / "Data" / "Original" / "Archive"
         (archive / "income.csv").write_text("an older delivery\n")
@@ -205,6 +280,30 @@ class TestApplyProposedActionNamesTheNumber(ClashCase):
                          (technical / "Archive" / "copy.pdf").read_bytes())
         self.assertTrue((technical / "Archive" / "copy1.pdf").is_file())
 
+    def test_a_final_digit_takes_an_underscore_in_the_answer(self) -> None:
+        """Added 2026-10-07 (archive digit)."""
+        technical = self.master / "Doc" / "Technical"
+        filed = technical / "GEO_2024_LFS_AR-Main.pdf"
+        filed.write_bytes(b"%PDF-1.4 an invented report")
+        (self.master / "Doc" / "copy_2023.pdf").write_bytes(filed.read_bytes())
+        (technical / "Archive" / "copy_2023.pdf").write_bytes(b"an older copy")
+        (self.docs / "proposed_actions.json").write_text(json.dumps({
+            "survey": "GEO_2024_LFS", "state": "REVIEW",
+            "actions": [{"n": 1, "kind": "archive_duplicate",
+                         "file": "copy_2023.pdf",
+                         "duplicate_of": "Technical/GEO_2024_LFS_AR-Main.pdf",
+                         "archive_folder": "Technical",
+                         "sentence": "copy_2023.pdf moves to "
+                                     "Doc/Technical/Archive."}]}))
+        out = self.tools.apply_proposed_action(1, confirm=self.yes)
+        self.assertEqual("done: copy_2023.pdf. copy_2023.pdf was already in "
+                         "the archive, so it moved as copy_2023_1.pdf. Run "
+                         "doc-check again to refresh the screen and the "
+                         "list.", out)
+        self.assertEqual(b"an older copy",
+                         (technical / "Archive" / "copy_2023.pdf").read_bytes())
+        self.assertTrue((technical / "Archive" / "copy_2023_1.pdf").is_file())
+
     def test_a_free_name_says_nothing_more(self) -> None:
         technical = self.master / "Doc" / "Technical"
         filed = technical / "GEO_2024_LFS_AR-Main.pdf"
@@ -254,6 +353,29 @@ class TestTheReadinessArchiveQuestion(ClashCase):
         self.assertEqual("an older delivery\n",
                          (archive / "income.csv").read_text())
 
+    def test_a_final_digit_takes_an_underscore_and_back_restores_it(self) -> None:
+        """Added 2026-10-07 (archive digit): the question flow says
+        income_2023_1.csv, and back returns the file as income_2023.csv."""
+        archive = self.master / "Data" / "Original" / "Archive"
+        (archive / "income_2023.csv").write_text("an older delivery\n")
+        source = self.master / "Data" / "Original" / "income_2023.csv"
+        source.write_text("a newer delivery\n")
+        run = self.run_for(source)
+        view = mock.Mock()
+        view.prompt.return_value = "yes"
+        run.view = view
+        readiness_blocks.ask_archive(run, "income_2023.csv")
+        view.done.assert_called_once_with(
+            "moved to Data/Original/Archive/income_2023_1.csv")
+        self.assertEqual("a newer delivery\n",
+                         (archive / "income_2023_1.csv").read_text())
+        self.assertEqual("undone: income_2023.csv is back in Data/Original",
+                         run.answered[-1].undo())
+        self.assertEqual("a newer delivery\n", source.read_text())
+        self.assertFalse((archive / "income_2023_1.csv").exists())
+        self.assertEqual("an older delivery\n",
+                         (archive / "income_2023.csv").read_text())
+
     def test_a_free_name_keeps_its_name(self) -> None:
         source = self.master / "Data" / "Original" / "income.csv"
         source.write_text("a delivery\n")
@@ -279,6 +401,55 @@ class TestTheReadinessArchiveQuestion(ClashCase):
         self.assertEqual("undone: income.csv is back in Data/Original",
                          run.answered[-1].undo())
         self.assertEqual("a newer delivery\n", source.read_text())
+
+
+class TestConvertDocumentWithAFinalDigit(ClashCase):
+    """Added 2026-10-07 (archive digit): the original of a conversion takes
+    report_2023_1.rtf in the archive, and the log names that name. The
+    converter is a stub."""
+
+    def convert(self, rel: str) -> str:
+        dc = survey_tools._load_doc_check()
+
+        def stub(source, target, converter):  # noqa: ARG001
+            target.write_text("an invented converted copy")
+            return ""
+
+        with mock.patch.object(dc, "converter_for",
+                               return_value=("stubconv", None)), \
+             mock.patch.object(dc, "convert_one", new=stub):
+            return self.tools.convert_document(rel, confirm=self.yes)
+
+    def test_the_original_takes_an_underscore(self) -> None:
+        technical = self.master / "Doc" / "Technical"
+        (technical / "Archive" / "report_2023.rtf").write_text("an older one")
+        source = technical / "report_2023.rtf"
+        source.write_text(r"{\rtf1\ansi An invented report.}")
+        out = self.convert("Doc/Technical/report_2023.rtf")
+        self.assertIn("The original moved to Doc/Technical/Archive/"
+                      "report_2023_1.rtf.", out)
+        self.assertEqual("an older one",
+                         (technical / "Archive" / "report_2023.rtf")
+                         .read_text())
+        self.assertTrue((technical / "Archive" / "report_2023_1.rtf")
+                        .is_file())
+        self.assertFalse(source.exists())
+        logs = list(self.meta.rglob("doc_log.md"))
+        self.assertEqual(1, len(logs))
+        self.assertIn("Moved report_2023.rtf into "
+                      "Doc/Technical/Archive as report_2023_1.rtf",
+                      logs[0].read_text())
+
+    def test_a_stem_without_a_final_digit_takes_no_underscore(self) -> None:
+        """The other direction: report.rtf still moves as report1.rtf."""
+        technical = self.master / "Doc" / "Technical"
+        (technical / "Archive" / "report.rtf").write_text("an older one")
+        (technical / "report.rtf").write_text(
+            r"{\rtf1\ansi An invented report.}")
+        out = self.convert("Doc/Technical/report.rtf")
+        self.assertIn("The original moved to Doc/Technical/Archive/"
+                      "report1.rtf.", out)
+        self.assertFalse((technical / "Archive" / "report_1.rtf").exists())
 
 
 class TestTheLogSentence(unittest.TestCase):

@@ -323,7 +323,8 @@ folder. In a chat rooted at a folder of many surveys, never guess the
 survey: when create_folder or another file tool answers "which survey?",
 ask the person which survey or country, or whether they mean all surveys,
 and call create_folder again with surveys. A name already taken in an
-archive folder gets a number: oldcopy.pdf moves as oldcopy1.pdf.
+archive folder gets a number: oldcopy.pdf moves as oldcopy1.pdf, and
+report_2023.pdf moves as report_2023_1.pdf.
 convert_document turns a .doc, .rtf or .odt into .docx, a
 corrupted .xls into .xlsx, and a .ppt into a PDF, and moves the
 original into the Archive of its Doc subfolder: Doc/Technical/Archive or
