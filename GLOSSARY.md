@@ -1632,11 +1632,13 @@ first message holds the card facts, the column names of the assembled
 dataset (one list), the document list and the person's message. The prompt
 is the short `prompts/card-question.md`. The tools are the data tools, the
 look-up tools that the message asks for, `write_readme` and
-`request_change`. It holds no output schema, no contract and no fill
-evidence, so it cannot change the proposal. Code picks the mode from the
-words of the message: a comparison request (a word of compare or
-benchmark) and a message with no change word are questions, and in doubt
-the mode is question mode.
+`request_change`. A message that asks about an **earlier year** also gets
+`earlier_harmonization`, and the first look-up (`earlier_year`) ends the
+message, as in **change mode** (2026-10-07). Question mode holds no output
+schema, no contract and no fill evidence, so it cannot change the
+proposal. Code picks the mode from the words of the message: a
+comparison request (a word of compare or benchmark) and a message with no
+change word are questions, and in doubt the mode is question mode.
 
 **Change mode.** The full form of a **card conversation**, for a message
 that asks to change the proposal, for example "set code 9 to missing" or
