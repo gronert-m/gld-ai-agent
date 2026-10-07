@@ -312,6 +312,160 @@ class TestCreateFolderInTheNamedSurveys(ManyCase):
         self.assertEqual("", tool.call_args_list[1].kwargs["surveys"])
 
 
+class TestNamesCopiedFromTheList(ManyCase):
+    """Added 2026-10-07 (archive rule, check round 1). The question back
+    names each survey by its path from the root. That name, copied from
+    the list, selects the survey."""
+
+    def test_a_listed_path_selects_its_survey(self) -> None:
+        for given in ("GEO/GEO_2024_LFS", "geo\\geo_2024_lfs",
+                      "/GEO/GEO_2024_LFS/"):
+            with self.subTest(given=given):
+                selected = self.tools._select_surveys(
+                    survey_tools._layout_surveys(self.many), given)
+                self.assertEqual([self.masters["GEO_2024_LFS"].parent],
+                                 selected)
+
+    def test_two_listed_paths_make_two_folders(self) -> None:
+        out = self.tools.create_folder(
+            "Doc/Technical/Archive", confirm=self.yes,
+            surveys="ARM/ARM_2020_LFS, GEO/GEO_2024_LFS")
+        self.assertIn("created: ARM/ARM_2020_LFS/ARM_2020_LFS_V01_M/Doc/"
+                      "Technical/Archive.", out)
+        self.assertIn("created: GEO/GEO_2024_LFS/GEO_2024_LFS_V01_M/Doc/"
+                      "Technical/Archive.", out)
+        self.assertFalse((self.masters["GEO_2019_HIES"] / "Doc" / "Technical"
+                          / "Archive").exists())
+        self.assertEqual(1, len(self.asked))
+
+    def test_a_path_of_no_survey_still_asks(self) -> None:
+        """The other direction: a path that the list does not hold."""
+        before = tree(self.base)
+        for given in ("GEO/GEO_2099_LFS", "ARM/GEO_2024_LFS",
+                      "GEO/GEO_2024_LFS/GEO_2024_LFS_V01_M/Doc"):
+            with self.subTest(given=given):
+                out = self.tools.create_folder("Doc/Technical/Archive",
+                                               confirm=self.yes,
+                                               surveys=given)
+                self.assertTrue(out.startswith(
+                    f"which survey? No survey of this folder matches "
+                    f"{given}."), out)
+        self.assertEqual([], self.asked)
+        self.assertEqual(before, tree(self.base))
+
+
+class TestAFolderOfManySurveysWithAnInsideName(unittest.TestCase):
+    """Added 2026-10-07 (archive rule, check round 1). A folder of many
+    surveys can have the name of a folder from inside a master, such as
+    Data, Work or Archive. That name does not make it a folder inside one
+    survey."""
+
+    NAMES = ("Data", "Work", "Archive", "Doc")
+
+    def make(self, name: str) -> tuple[Path, Path, SurveyTools]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        root = base / name
+        for country, survey, master in SURVEYS:
+            make_master(root / country / survey / master)
+        meta = base / "meta"
+        meta.mkdir()
+        docs = base / "docreview"
+        docs.mkdir()
+        return base, root, SurveyTools(root, metadata_dir=meta,
+                                       docs_dir=docs)
+
+    def setUp(self) -> None:
+        panel = mock.patch.object(survey_tools.ui, "confirm_panel")
+        panel.start()
+        self.addCleanup(panel.stop)
+        self.asked: list[str] = []
+
+    def yes(self, prompt: str) -> str:
+        self.asked.append(prompt)
+        return "yes"
+
+    def test_the_kind_is_many(self) -> None:
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                _base, root, _tools = self.make(name)
+                self.assertEqual("many", survey_tools._root_kind(root))
+
+    def test_a_folder_inside_a_master_stays_inside(self) -> None:
+        """The other direction: a folder inside a master keeps its kind,
+        also when an old copy of a survey sits below it."""
+        _base, root, _tools = self.make("many")
+        master = root / "GEO" / "GEO_2024_LFS" / "GEO_2024_LFS_V01_M"
+        make_master(master / "Data" / "Original" / "Archive" / "GEO_2010_LFS"
+                    / "GEO_2010_LFS_V01_M")
+        make_master(master / "Work" / "GEO" / "GEO_2011_LFS"
+                    / "GEO_2011_LFS_V01_M")
+        for inside in (master / "Data", master / "Work",
+                       master / "Data" / "Original" / "Archive",
+                       master / "Doc" / "Technical"):
+            with self.subTest(inside=inside.name):
+                self.assertEqual("inside", survey_tools._root_kind(inside))
+        # A folder with such a name that holds no survey stays inside too.
+        self.assertEqual("inside", survey_tools._root_kind(
+            root / "GEO" / "GEO_2024_LFS" / "GEO_2024_LFS_V01_M" / "Doc"))
+
+    def test_a_path_that_names_no_survey_gets_a_question(self) -> None:
+        for name in self.NAMES:
+            for path in ("Doc/Technical/Archive", "Data/Original/Archive"):
+                with self.subTest(name=name, path=path):
+                    base, _root, tools = self.make(name)
+                    before = tree(base)
+                    out = tools.create_folder(path, confirm=self.yes)
+                    self.assertTrue(out.startswith(
+                        "which survey? This folder holds many surveys"), out)
+                    self.assertEqual([], self.asked)
+                    self.assertEqual(before, tree(base))
+
+    def test_all_surveys_get_the_folder_in_the_master(self) -> None:
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                _base, root, tools = self.make(name)
+                out = tools.create_folder("Doc/Questionnaires/Archive",
+                                          confirm=self.yes, surveys="all")
+                for country, survey, master in SURVEYS:
+                    made = (f"{country}/{survey}/{master}/Doc/"
+                            "Questionnaires/Archive")
+                    self.assertIn(f"created: {made}.", out)
+                    self.assertTrue((root / made).is_dir())
+                self.assertFalse((root / "Doc" / "Questionnaires").exists())
+
+    def test_a_loose_document_at_the_root_gets_a_question(self) -> None:
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                base, root, tools = self.make(name)
+                (root / "loose.rtf").write_text(r"{\rtf1\ansi Invented.}")
+                before = tree(base)
+                with stubbed_converter():
+                    out = tools.convert_document("loose.rtf",
+                                                 confirm=self.yes)
+                self.assertTrue(out.startswith(
+                    "which survey? The original loose.rtf would land in the "
+                    "new folder Archive, and that place is in no survey of "
+                    "this folder by the GLD layout."), out)
+                self.assertEqual(before, tree(base))
+
+    def test_a_survey_of_the_folder_still_converts(self) -> None:
+        """The other direction: a document inside a master of the layout
+        converts, and its original goes to the archive of its folder."""
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                _base, root, tools = self.make(name)
+                rel = "GEO/GEO_2024_LFS/GEO_2024_LFS_V01_M"
+                (root / rel / "Doc" / "report.rtf").write_text(
+                    r"{\rtf1\ansi Invented.}")
+                with stubbed_converter():
+                    out = tools.convert_document(f"{rel}/Doc/report.rtf",
+                                                 confirm=self.yes)
+                self.assertIn(f"The original moved to {rel}/Doc/Technical/"
+                              "Archive/report.rtf.", out)
+
+
 class TestCreateFolderInOneSurvey(unittest.TestCase):
     """A chat rooted at a survey folder knows its one survey."""
 

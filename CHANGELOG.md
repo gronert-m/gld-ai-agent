@@ -17,6 +17,35 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: a folder of many surveys with the name Data, Work or Archive asks too (hash: pending)
+
+What changed: two fixes to the question back of a **folder of many
+surveys**.
+- A folder of many surveys can have the name of a folder inside a master,
+  such as `Data`, `Work` or `Archive`. Before, that name alone made the
+  tools read the root as a folder inside one survey. So `create_folder`
+  made `Doc/Technical/Archive` at the root, outside every survey, and a
+  conversion made a new `Archive` at the root. "All surveys" was refused.
+  Now such a root is a folder of many surveys when it holds surveys by the
+  **GLD layout** and no master or harmonized folder sits above it. It asks
+  "which survey?" and works with "all surveys", as a root with any other
+  name does. A folder inside a master keeps the old rule.
+- The question back lists each survey by its path from the root, such as
+  `GEO/GEO_2024_LFS`. Before, that name, copied from the list, got the
+  question again. Now it selects its survey, in any capitals and with `/`
+  or `\` between the folders. Two names with a comma between them select
+  two surveys.
+
+Why: the owner, 2026-10-07: "If many surveys then we need to specify
+where... If not all surbeys, it should ask back". The check of round 1
+found both gaps.
+
+What you will see: a folder of surveys named `Data`, `Work` or `Archive`
+asks "which survey?" like any other. A survey name copied from the
+question works as the answer.
+
+---
+
 ## 2026-10-07: a folder of many surveys never guesses the survey (hash: pending)
 
 What changed: the chat finds the surveys of its root folder by the **GLD

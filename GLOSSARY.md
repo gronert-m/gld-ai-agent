@@ -17,7 +17,10 @@ countries. The tools find its surveys by the **GLD layout**:
 `<country>/<survey>/<master>`, at most three levels below the root, as the
 survey board finds them. A **survey folder** is a folder that holds a
 master folder (a name that ends in `_M`) or a harmonized folder (a name
-that ends in `_A_GLD`). A chat rooted at a folder of many surveys never
+that ends in `_A_GLD`). A root can have the name of a folder inside a
+master, such as `Data`, `Work` or `Archive`. It is a folder of many surveys
+when it holds surveys by the GLD layout and no master or harmonized folder
+sits above it. A chat rooted at a folder of many surveys never
 guesses the survey (the owner, 2026-10-07: "If many surveys then we need to
 specify where... If not all surbeys, it should ask back, what country do
 you want me to add it").
@@ -25,10 +28,11 @@ you want me to add it").
   `Doc/Technical/Archive`, answers with a **question back**: "which
   survey?", with the list of surveys. Nothing changes. The person then
   names the survey, the master folder, the country folder or the country
-  code, or says "all surveys". The folder is made inside the master folder
-  of each named survey, behind one typed yes, and the answer has one line
-  for each. "All surveys" leaves out an old copy kept below a folder named
-  Archive.
+  code, or says "all surveys". A name copied from the list, such as
+  `GEO/GEO_2024_LFS`, also names its survey. The folder is made inside the
+  master folder of each named survey, behind one typed yes, and the answer
+  has one line for each. "All surveys" leaves out an old copy kept below a
+  folder named Archive.
 - An archive move or a conversion is judged inside the survey that holds
   the place, as in a chat rooted at that survey folder. A place in no
   survey of the layout never gets a new archive folder: the tool answers

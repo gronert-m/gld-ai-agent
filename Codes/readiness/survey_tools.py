@@ -969,9 +969,22 @@ def _root_kind(root: Path) -> str:
     folder of one survey. "many": any other folder, a folder of many
     surveys (or of none). Only the names decide, as the data check takes a
     master folder by the end of its name. Added 2026-10-07 (archive rule).
+
+    CHANGED (2026-10-07, archive rule, check round 1): a root with a name
+    of _INSIDE_SURVEY_NAMES was "inside" by that name only. So a folder of
+    many surveys named Data, Work or Archive got the old rule, and
+    create_folder made Doc/Technical/Archive outside every survey. Now
+    such a name says "inside" only when a folder above the root is a master
+    or harmonized folder, or when the root holds no survey of the GLD
+    layout (_layout_surveys).
     """
-    name = Path(root).name
-    if _names_survey_folder(name) or name.casefold() in _INSIDE_SURVEY_NAMES:
+    root = Path(root)
+    name = root.name
+    if _names_survey_folder(name):
+        return "inside"
+    if name.casefold() in _INSIDE_SURVEY_NAMES and (
+            any(_names_survey_folder(parent.name) for parent in root.parents)
+            or not _layout_surveys(root)):
         return "inside"
     if _survey_folders_in(root):
         return "survey"
@@ -1061,6 +1074,11 @@ def _is_survey_top(root: Path, folder: Path) -> bool:
     outermost master or harmonized folder count (_outer_survey_folder).
     When no folder has such a name, every folder below ``root`` counts, as
     before.
+
+    CHANGED (2026-10-07, archive rule, check round 1): a folder of many
+    surveys (_root_kind) is not a top folder of a survey, whatever its
+    name. A loose file at such a root named Data got the refusal of a new
+    Data/Archive in place of the question back (which survey).
     """
     root = Path(root)
     folder = Path(folder)
@@ -1069,6 +1087,8 @@ def _is_survey_top(root: Path, folder: Path) -> bool:
     except ValueError:
         return False
     if not rel.parts:
+        if _root_kind(root) == "many":
+            return False
         holders = (root.parent.name,)
     else:
         outer = _outer_survey_folder(root, folder)
@@ -3426,6 +3446,12 @@ class SurveyTools:
         and it (the country folder), one of its master or harmonized
         folders, or the country code before the first underscore of the
         survey folder. A name that matches nothing gets the question back.
+
+        CHANGED (2026-10-07, archive rule, check round 1): the question
+        back names each survey by its path from the root, such as
+        GEO/GEO_2024_LFS, but only single folder names matched. A name
+        copied from that list got the question again. Now that path
+        matches too, in any capitals and with / or \\ between the folders.
         """
         if surveys.casefold() in ("all", "all surveys", "every survey"):
             return [survey for survey in layout
@@ -3436,8 +3462,9 @@ class SurveyTools:
         for name in (part.strip() for part in re.split(r"[,;]", surveys)):
             if not name:
                 continue
+            wanted = name.replace("\\", "/").strip("/").casefold()
             hits = [survey for survey in layout
-                    if name.casefold() in self._survey_names(survey)]
+                    if wanted in self._survey_names(survey)]
             if not hits:
                 unknown.append(name)
             selected += [survey for survey in hits if survey not in selected]
@@ -3453,6 +3480,7 @@ class SurveyTools:
         names = {survey.name, survey.name.split("_")[0]}
         if survey != self.root:
             names.update(survey.relative_to(self.root).parts)
+            names.add(survey.relative_to(self.root).as_posix())
         names.update(folder.name for folder in _survey_folders_in(survey))
         return {name.casefold() for name in names}
 
