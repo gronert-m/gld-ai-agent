@@ -143,6 +143,10 @@ count. Before the approval, the card says that it is not weighted yet.
   the first true route wins when the column is blank. Owner, 2026-10-05:
   "we should dadd that fo rall variables taht allow
   multi_question_construction", and the choice "Two steps".
+  CHANGED (2026-10-07, the later list): a route of firmsize_u may give a
+  blank for the open top band of a firm-size question. LOGIC concludes it
+  with "blank", for example "50 or more workers (blank)", the GLD map says
+  "firmsize_u == .", and the route table counts its people in its row.
 - The route table after the template lines (2026-10-04, the D2a check).
   Each route row of every route card counts its people after the fixed
   template lines. The lstatus card is included. Each line that cleared
@@ -212,6 +216,9 @@ count. Before the approval, the card says that it is not weighted yet.
   question". A correct card has no line, and every line is a flag, so the
   card stays "Ready for your decision". Owner, 2026-10-02: "It should just
   show me the numbers rather than deny the coding proposal".
+  CHANGED (2026-10-07, the later list): underemployment too, with the role
+  wish: "rule check: 1 of 6 people with lstatus 1 has a code that differs
+  from the rule", then "underemployment 0 where the rule gives 1: 1 person".
 - hsize (build D2a): code counts it from the approved hhid, with no model
   call. SOURCE names hhid as an approved GLD column. LOGIC gives
   "household_count: hsize = the people with the same approved hhid" and
@@ -300,6 +307,14 @@ count. Before the approval, the card says that it is not weighted yet.
   age values? like if its not in the quesitonnaire in one go, we just look
   at the minimum value where the education or labor questona are non
   missing", and the choice "Use the data minimum".
+- CHANGED (2026-10-07, the later list): code takes the value from the data
+  for every unresolved minimum age with no value, whatever the words of its
+  reason. Other words give the LOGIC line and the basis "the proposal gives
+  no minimum age". On the ed_mod_age card, a flag shows when the column is
+  one that the proposal of educat7 or educat_orig lists and the proposal of
+  school does not: "e3 is a column of educat7 (the educational attainment
+  question), not of school; the rule needs the school attendance question".
+  The value does not change.
 - A text result (for example wave, hhid, subnatid1 as a copy): with at most
   12 distinct values, each of at most 30 characters, NUMBERS gives one row
   for each value with its count and share, as a categorical variable has
