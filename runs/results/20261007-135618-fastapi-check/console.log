@@ -5,3 +5,8 @@
 [PASS] outbound HTTPS: https://pypi.org/simple/fastapi/ answered 200; certificate issued by GlobalSign nv-sa
 [PASS] outbound HTTPS: https://management.azure.com/ answered 400; certificate issued by Microsoft Corporation
 [PASS] install: fastapi, uvicorn, websockets installed into a temporary environment
+[PASS] local server: GET /health gave {"ok":true} (fastapi 0.142.2, uvicorn 0.54.0)
+[PASS] local server: POST /echo gave {"got":{"x":1}}
+[PASS] local websocket: the server answered 'echo: hello'
+[INFO] install: the temporary environment is deleted
+0 check(s) failed.
