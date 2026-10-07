@@ -341,7 +341,7 @@ class RepairStateTests(unittest.TestCase):
             gateway, system, tools, dispatch, observer=observer)
 
     def test_a_repair_before_any_submit_is_refused_by_the_session(self):
-        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={'labor-form': self.pdf},

@@ -165,7 +165,7 @@ class TheOpeningTests(IndexCase):
                          json.loads(revision_text)["shared_payload"])
 
     def test_the_automatic_revision_with_a_prior_attempt_gets_the_index(self):
-        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared, task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
             categorical_profiles=self.categories,

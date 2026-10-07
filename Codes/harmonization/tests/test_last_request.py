@@ -272,7 +272,7 @@ class TheLstatusNoticeTests(unittest.TestCase):
         requests = searches(LSTATUS_LIMIT - 1) + [[(
             "submit_variable_proposal",
             {"variable": "lstatus", "proposal": {"status": "partial"}})]]
-        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
+        built = section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS,
             shared_payload=self.case.shared, task_payload=self.case.task,
             questionnaire_paths={"labor-form": self.case.pdf},
             categorical_profiles=self.case.categories,

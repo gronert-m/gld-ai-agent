@@ -262,7 +262,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
         def runner_factory(_provider, _system, _tools, dispatch, *, observer=None):
             return _InertRunner(dispatch, observer)
 
-        return section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
+        return section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},

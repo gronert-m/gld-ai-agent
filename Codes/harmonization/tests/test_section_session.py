@@ -260,7 +260,7 @@ class SectionSessionCase(unittest.TestCase):
         stale_task["shared_payload"]["sha256"] = "d" * 64
         with self.assertRaisesRegex(
                 session.SectionSessionError, "identify this shared payload"):
-            session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+            session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
                 shared_payload=self.shared,
                 task_payload=stale_task,
                 questionnaire_paths={"labor-form": self.pdf},
@@ -306,7 +306,7 @@ class SectionSessionCase(unittest.TestCase):
         task_payload = self.task if task_payload is None else task_payload
         categorical_profiles = (self.categories if categorical_profiles is None
                                 else categorical_profiles)
-        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
             shared_payload=shared_payload,
             task_payload=task_payload,
             questionnaire_paths={"labor-form": self.pdf},
@@ -532,7 +532,7 @@ class SectionSessionCase(unittest.TestCase):
             )
             return holder["runner"]
 
-        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
             shared_payload=shared,
             task_payload=task,
             questionnaire_paths={},
@@ -627,7 +627,7 @@ class SectionSessionCase(unittest.TestCase):
         def factory(_provider, _system, tools, dispatch, *, observer=None):
             return SubmitThenObserve(dispatch, observer, action)
 
-        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -839,7 +839,7 @@ class SectionSessionCase(unittest.TestCase):
                 gateway, system, tools, dispatch, observer=observer
             )
 
-        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -868,7 +868,7 @@ class SectionSessionCase(unittest.TestCase):
         def factory(_provider, _system, _tools, dispatch, *, observer=None):
             return LimitAwareRunner(dispatch, observer, lambda _dispatch: None)
 
-        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
@@ -897,7 +897,7 @@ class SectionSessionCase(unittest.TestCase):
         with self.assertRaisesRegex(
             session.SectionSessionError, "required request limit"
         ):
-            session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+            session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
                 shared_payload=self.shared,
                 task_payload=self.task,
                 questionnaire_paths={"labor-form": self.pdf},
@@ -922,7 +922,7 @@ class SectionSessionCase(unittest.TestCase):
         def factory(_provider, _system, _tools, dispatch, *, observer=None):
             return OverBudgetRunner(dispatch, observer, lambda _dispatch: None)
 
-        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS, 
+        built = session.VariableAgentSession(allowed_row_units=session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared,
             task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},

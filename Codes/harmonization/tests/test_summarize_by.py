@@ -634,7 +634,7 @@ class TheSessionTests(unittest.TestCase):
                                                 lambda _dispatch: None)
 
         work = self.root / "Work" / "harmonization"
-        section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS, 
+        section_session.VariableAgentSession(allowed_row_units=section_session.LSTATUS_ROW_UNITS,
             shared_payload=self.shared, task_payload=self.task,
             questionnaire_paths={"labor-form": self.pdf},
             categorical_profiles=self.categories,
