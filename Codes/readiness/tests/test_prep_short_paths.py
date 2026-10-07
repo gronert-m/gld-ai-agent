@@ -11,6 +11,51 @@ import run_harmonization_prep as prep
 import stata_exec
 from survey_tools import SurveyTools
 
+# The modules that the tests of this file replace with a SimpleNamespace.
+STUBBED = ("workbook_labels", "build_profiles", "completeness",
+           "propose_from_documents")
+# The Codes folder of the repository. Only its modules are removed again.
+CODES = Path(__file__).resolve().parents[2]
+
+
+def _from_the_repository(module) -> bool:
+    """True for a module whose file is in the Codes folder."""
+    path = getattr(module, "__file__", None)
+    if not path:
+        return False
+    try:
+        return Path(path).resolve().is_relative_to(CODES)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _restore_the_module_table():
+    """Put the modules of the repository back as they were before each test.
+
+    The tests below put SimpleNamespace stubs into sys.modules.
+    monkeypatch restores the stubbed names, but a module of the repository
+    that a test imports for the first time can bind a stub:
+    workbook_metadata and reviewed_labels did, with ``import
+    workbook_labels``. That module then stayed in sys.modules with the
+    stub, and 19 later prep tests of the same process failed.
+
+    After each test, this fixture removes each module of the Codes folder
+    that the test imported first, and each stub that is left. It puts back
+    each module that the test replaced. A package from outside the
+    repository stays loaded: some of them (rpds, under jsonschema) cannot
+    load two times in one process. The fixture never clears the table.
+    """
+    before = dict(sys.modules)
+    yield
+    for name, module in list(sys.modules.items()):
+        if name not in before and (isinstance(module, SimpleNamespace)
+                                   or _from_the_repository(module)):
+            sys.modules.pop(name, None)
+    for name, module in before.items():
+        if sys.modules.get(name) is not module:
+            sys.modules[name] = module
+
 
 @pytest.mark.parametrize("failure", [False, True])
 def test_prep_keeps_alias_alive_until_pipeline_returns(tmp_path, monkeypatch, capsys, failure):
@@ -273,3 +318,25 @@ def test_completeness_error_in_saved_summary_uses_permanent_location(tmp_path, m
     assert "PermissionError" in saved
     assert str(durable) in saved
     assert str(alias) not in saved
+
+
+def test_no_stub_outlives_the_tests_of_this_file():
+    """The last test of the file: no loaded module holds a stub.
+
+    The tests above put stubs into sys.modules. Without the fixture
+    _restore_the_module_table, workbook_metadata and reviewed_labels kept
+    the stub of workbook_labels here, and 19 later prep tests failed.
+    """
+    from types import ModuleType  # noqa: PLC0415
+
+    held = []
+    for name, module in list(sys.modules.items()):
+        if isinstance(module, SimpleNamespace):
+            held.append(name)
+            continue
+        if not isinstance(module, ModuleType):
+            continue
+        for attribute in STUBBED:
+            if isinstance(vars(module).get(attribute), SimpleNamespace):
+                held.append(f"{name}.{attribute}")
+    assert held == []
