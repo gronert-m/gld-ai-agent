@@ -1,4 +1,5 @@
-"""The data-minimum step reads the state of the proposal (2026-10-07).
+"""The data minimum reads the state of the proposal and flags an attainment
+column (2026-10-07).
 
 Added (2026-10-07, the later list, results group, item c). The data-minimum
 step of the run started only when a limitation issue of the unresolved
@@ -8,6 +9,13 @@ from the data, and its card said "the agent found no construction that runs
 today". The owner chose "Use the data minimum" on 2026-10-05. The step now
 reads the state of the proposal: a minlaborage or ed_mod_age proposal that
 is unresolved and holds no value. A documented age still wins.
+
+Added (2026-10-07, the later list, results group, item b). The rule "never
+the educational attainment question" of ed_mod_age was only in the prompt
+and the contract. Code now flags the data-minimum column when a proposal of
+educat7 or educat_orig lists it and the school proposal does not. It is a
+flag, not a refusal: the value does not change. Owner, 2026-10-02: "It
+should just show me the numbers rather than deny the coding proposal".
 
 Each rule is tested in both directions. Every column, code, label and value
 is invented. No model call and no network call happen.
@@ -25,11 +33,13 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import run_fixtures  # noqa: E402
 import section_run  # noqa: E402
 from test_minimum_ages import (  # noqa: E402
-    FromTheDataCase, fixed_age, no_stated_age, unresolved_minimum)
+    FromTheDataCase, fixed_age, no_stated_age, rows, unresolved_minimum,
+    with_missing_code)
 
 OTHER_WORDS = "The labour module prints no age filter"
 
@@ -128,6 +138,131 @@ class OtherWordsRunTests(FromTheDataCase):
         self.assertIn("data minimum: age is not approved, so code cannot take the "
                       "youngest age with an answer to q_work", " ".join(card.split()))
         self.assertEqual([], self.code_attempts("minlaborage"))
+
+
+
+def listing(variable, columns):
+    """An unresolved proposal of ``variable`` that lists ``columns``."""
+    proposal = unresolved_minimum(variable, columns)
+    proposal["limitations"] = [{"affected_refs": [], "issue": "Invented: not built.",
+                                "needed_evidence": "None."}]
+    return proposal
+
+
+ATTAINMENT_FLAG = ("e3 is a column of educat7 (the educational attainment "
+                   "question), not of school; the rule needs the school attendance "
+                   "question")
+
+
+class TheAttainmentSourceTests(unittest.TestCase):
+
+    def test_a_column_of_an_attainment_proposal_only(self):
+        proposal = no_stated_age("ed_mod_age", sources=("e3",))
+        others = {"educat7": listing("educat7", ["e3"]),
+                  "school": listing("school", ["s1"])}
+        self.assertEqual("educat7", executor.attainment_source(proposal, others))
+        others = {"educat_orig": listing("educat_orig", ["e3"])}
+        self.assertEqual("educat_orig", executor.attainment_source(proposal, others))
+
+    def test_code_cannot_tell_in_the_other_cases(self):
+        # The other direction: school lists the column too, no attainment
+        # proposal lists it, the variable is minlaborage, or no proposal is
+        # known. Then code cannot tell, and nothing is flagged.
+        proposal = no_stated_age("ed_mod_age", sources=("e3",))
+        both = {"educat7": listing("educat7", ["e3", "s1"]),
+                "school": listing("school", ["e3"])}
+        self.assertIsNone(executor.attainment_source(proposal, both))
+        attendance = no_stated_age("ed_mod_age", sources=("s1",))
+        others = {"educat7": listing("educat7", ["e3"]),
+                  "school": listing("school", ["s1"])}
+        self.assertIsNone(executor.attainment_source(attendance, others))
+        labor = no_stated_age("minlaborage", sources=("e3",))
+        self.assertIsNone(executor.attainment_source(labor, others))
+        self.assertIsNone(executor.attainment_source(proposal, None))
+        self.assertIsNone(executor.attainment_source(proposal, {}))
+
+    def test_the_record_names_the_attainment_variable(self):
+        proposal = no_stated_age("ed_mod_age", sources=("e3",))
+        columns = rows()
+        age = columns["age"]
+        others = {"educat7": listing("educat7", ["e3"])}
+        found = executor.data_minimum(proposal, columns, age, others=others)
+        self.assertEqual(("counted", "e3", "educat7"),
+                         (found["status"], found["column"], found["attainment"]))
+        # The value does not change: the youngest age with an answer to e3
+        # (2 in the invented rows).
+        self.assertEqual(2, found["youngest"][0]["age"])
+        self.assertEqual(found["youngest"], executor.data_minimum(
+            proposal, columns, age)["youngest"])
+        # Without the other proposals, the record has its old shape.
+        self.assertNotIn("attainment", executor.data_minimum(proposal, columns, age))
+        attendance = with_missing_code(no_stated_age("ed_mod_age"))
+        self.assertNotIn("attainment", executor.data_minimum(attendance, columns, age,
+                                                             others=others))
+
+    def test_the_review_checks_the_field(self):
+        held = {"status": "no_age", "column": "e3", "question": None,
+                "attainment": "educat7"}
+        review._check_data_minimum({"data_minimum": held}, "ed_mod_age")
+        for variable, bad in (("minlaborage", held),
+                              ("ed_mod_age", {**held, "attainment": "school"}),
+                              ("ed_mod_age", {**held, "column": None,
+                                              "status": "no_column"})):
+            with self.subTest(variable=variable, bad=bad):
+                with self.assertRaises(review.ProposalReviewError):
+                    review._check_data_minimum({"data_minimum": bad}, variable)
+        self.assertEqual(executor.ATTAINMENT_VARIABLES, review.ATTAINMENT_VARIABLES)
+
+
+class AttainmentRunTests(FromTheDataCase):
+    """ed_mod_age in the EDU run, as in EducationRunTests: the invented ages
+    are 4, 6, 9 and 40. s1 (attending school now) has the declared missing
+    code 9 at age 4. e3 (the highest level attained) has an answer at every
+    age. The proposal of educat7 lists e3, and the proposal of school lists
+    s1."""
+
+    EXTRA = {"age": [4, 6, 9, 40], "s1": [9, 1, 2, 1], "e3": [1, 1, 2, 3]}
+    LABELS = {"s1": "Attending school now", "e3": "Highest level attained"}
+    VALUE_LABELS = {"s1": {1: "Yes", 2: "No", 9: "Don't know"}}
+    TITLE = "Education (EDU) 1/"
+
+    def run_education(self, proposal, *, school=("s1",)):
+        run_fixtures.approve_age(self)
+        script = run_fixtures.RunScript()
+        script.find_columns = {"age": ["age"], "ed_mod_age": ["s1", "e3"],
+                               "educat7": ["e3"], "school": list(school)}
+        script.proposals["ed_mod_age"] = lambda _opening: copy.deepcopy(proposal)
+        script.proposals["educat7"] = lambda _opening: listing("educat7", ["e3"])
+        script.proposals["school"] = lambda _opening: listing("school", list(school))
+        code, text, _held = self.run_section("EDU", script, "a", *["k"] * 8)
+        self.assertEqual(0, code, text)
+        return text
+
+    def test_an_attainment_column_gets_a_flag(self):
+        text = self.run_education(unresolved_minimum("ed_mod_age", ["e3", "s1"],
+                                                     missing={"s1": [9]}))
+        card = " ".join(self.card(text, self.TITLE, "ed_mod_age").split())
+        self.assertIn("youngest age with an answer to e3: 4", card)
+        self.assertIn(ATTAINMENT_FLAG, card)
+        result = json.loads((self.current("ed_mod_age") / review.RESULT_RECORD)
+                            .read_text())
+        self.assertEqual("educat7",
+                         result["diagnostics"]["data_minimum"]["attainment"])
+
+    def test_the_attendance_column_gets_no_flag(self):
+        # The other direction: the column of school gives no flag.
+        text = self.run_education(unresolved_minimum("ed_mod_age", ["s1", "e3"],
+                                                     missing={"s1": [9]}))
+        card = " ".join(self.card(text, self.TITLE, "ed_mod_age").split())
+        self.assertIn("youngest age with an answer to s1: 6", card)
+        self.assertNotIn("educational attainment question), not of school", card)
+
+    def test_a_column_that_school_lists_too_gets_no_flag(self):
+        text = self.run_education(unresolved_minimum("ed_mod_age", ["e3"]),
+                                  school=("e3",))
+        card = " ".join(self.card(text, self.TITLE, "ed_mod_age").split())
+        self.assertIn("youngest age with an answer to e3: 4", card)
+        self.assertNotIn("educational attainment question), not of school", card)
 
 
 if __name__ == "__main__":

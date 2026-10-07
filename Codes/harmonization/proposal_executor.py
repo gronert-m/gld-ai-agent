@@ -1389,9 +1389,49 @@ def data_minimum_source(proposal: Mapping[str, Any]) -> Mapping[str, Any] | None
     return None
 
 
+# CHANGED (2026-10-07, the later list, item b): the GLD variables of the
+# educational attainment question, and the GLD variable of the school
+# attendance question. The contract of ed_mod_age says "Never use the
+# educational attainment question"; code flags a data-minimum column that
+# only these proposals name (attainment_source).
+ATTAINMENT_VARIABLES = ("educat7", "educat_orig")
+ATTENDANCE_VARIABLE = "school"
+
+
+def attainment_source(proposal: Mapping[str, Any],
+                      others: Mapping[str, Any] | None) -> str | None:
+    """The attainment variable whose proposal lists the data-minimum column
+    of an ed_mod_age proposal, or None.
+
+    Added (2026-10-07, the later list, item b). The rule "never the
+    educational attainment question" was only in the prompt and the
+    contract. ``others`` maps a variable of the same payload to its current
+    proposal. Code can tell only when a proposal of educat7 or educat_orig
+    lists the column as a source and the school proposal does not: then the
+    column is the attainment question. Else (no such proposal, or school
+    lists it too) the result is None. Names only."""
+    if proposal.get("variable") != "ed_mod_age" or not isinstance(others, Mapping):
+        return None
+    source = data_minimum_source(proposal)
+    if source is None:
+        return None
+    column = source["id"]
+
+    def lists(name: str) -> bool:
+        held = others.get(name)
+        return isinstance(held, Mapping) and any(
+            isinstance(item, Mapping) and item.get("id") == column
+            for item in held.get("sources") or [])
+
+    if lists(ATTENDANCE_VARIABLE):
+        return None
+    return next((name for name in ATTAINMENT_VARIABLES if lists(name)), None)
+
+
 def data_minimum(proposal: Mapping[str, Any],
                  before: Mapping[str, Sequence[Any]],
-                 age: Sequence[Any] | None) -> dict[str, Any]:
+                 age: Sequence[Any] | None,
+                 others: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The youngest approved age with an answer in the column that the
     proposal names, with the rows of the YOUNGEST_AGES youngest ages.
 
@@ -1407,7 +1447,14 @@ def data_minimum(proposal: Mapping[str, Any],
     CHANGED (2026-10-05, the minimum ages from the data): the count uses
     constructions.answer_ages, the rule of the operation data_minimum, so
     the card and the value agree. Before, a declared missing code also
-    matched a value of the other type (a text code and a number)."""
+    matched a value of the other type (a text code and a number).
+
+    CHANGED (2026-10-07, the later list, item b): with ``others`` (the
+    current proposals of the payload), the record of ed_mod_age holds
+    "attainment", the attainment variable, when the column is the
+    attainment question (attainment_source). The card flags it. The value
+    does not change: the owner wants the numbers with a flag, not a
+    refusal."""
     source = data_minimum_source(proposal)
     if source is None:
         return {"status": "no_column", "column": None, "question": None}
@@ -1422,6 +1469,9 @@ def data_minimum(proposal: Mapping[str, Any],
             question = str(found.get("printed_id") or binding.get("question_id"))
             break
     record: dict[str, Any] = {"column": name, "question": question}
+    attainment = attainment_source(proposal, others)
+    if attainment is not None:
+        record["attainment"] = attainment
     if age is None:
         return {"status": "no_age", **record}
     column = before.get(name)

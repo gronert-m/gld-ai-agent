@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the ed_mod_age card flags a column of the attainment question (hash: pending)
+
+What changed: the card of `ed_mod_age` gets a flag when the column of its
+data minimum is the educational attainment question.
+- Code can tell when the proposal of `educat7` or `educat_orig` lists the
+  column as a source and the proposal of `school` does not. The card then
+  says, for example, "e3 is a column of educat7 (the educational attainment
+  question), not of school; the rule needs the school attendance question".
+- It is a flag. The value does not change, and you can still approve it,
+  skip it or ask the agent with [s].
+- When school lists the column too, or no attainment proposal lists it,
+  code cannot tell, and no flag shows.
+
+Why: the rule "never the educational attainment question" was only in the
+prompt and the contract. An agent that named the attainment column first
+gave a data minimum from the wrong question, and nothing on the card said
+so. The owner wants the numbers with a flag, not a refusal.
+
+What you will see: on most surveys, nothing. No contract or payload
+changes.
+
 ## 2026-10-07: the data minimum no longer depends on the exact words of the agent (hash: pending)
 
 What changed: code takes the minimum age from the data whenever the

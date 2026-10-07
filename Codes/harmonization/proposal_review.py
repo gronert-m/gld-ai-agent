@@ -1163,6 +1163,13 @@ def _check_data_minimum(diagnostics: Mapping[str, Any], variable: str) -> None:
     if variable not in MINIMUM_AGE_VARIABLES or not isinstance(held, Mapping) \
             or held.get("status") not in _DATA_MINIMUM_STATUSES:
         raise problem
+    # CHANGED (2026-10-07, the later list, item b): an ed_mod_age record may
+    # name the attainment variable whose proposal lists the column.
+    if "attainment" in held:
+        if variable != "ed_mod_age" or held["column"] is None \
+                or held["attainment"] not in ATTAINMENT_VARIABLES:
+            raise problem
+        names = names | {"attainment"}
     counted = held["status"] == "counted"
     if set(held) != (names | {"youngest"} if counted else names) \
             or not (held.get("column") is None or isinstance(held["column"], str)) \
@@ -1254,6 +1261,11 @@ def _check_chain_steps(diagnostics: Mapping[str, Any], proposal: Mapping[str, An
 
 # The variables whose card shows the data minimum (the module minimum ages).
 MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
+# CHANGED (2026-10-07, the later list, item b): the attainment variables of
+# proposal_executor.ATTAINMENT_VARIABLES (a test keeps the two equal; this
+# module does not import the executor). A data minimum of ed_mod_age may
+# name one of them.
+ATTAINMENT_VARIABLES = ("educat7", "educat_orig")
 # The reason of an unresolved minimum age that the fill prompt and the
 # contracts ask for. Owner, 2026-10-04: "it should still show unresolved".
 NO_MINIMUM_AGE = "the questionnaire states no minimum age"
@@ -6408,6 +6420,34 @@ def route_note_line(proposal: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                       result: Mapping[str, Any] | None, *,
+                       unresolved: bool = False) -> list[str]:
+    """The lines of _data_minimum_body, then the flag of an attainment
+    column.
+
+    Added (2026-10-07, the later list, item b). The contract of ed_mod_age
+    says "Never use the educational attainment question", but only the
+    prompt and the contract held the rule. When the record names the
+    attainment variable whose proposal lists the column (and the school
+    proposal does not), the card flags it. A flag, never a refusal. Owner,
+    2026-10-02: "It should just show me the numbers rather than deny the
+    coding proposal"."""
+    lines = _data_minimum_body(screen, proposal, result, unresolved=unresolved)
+    diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
+    held = diagnostics.get(_DATA_MINIMUM) if isinstance(diagnostics, Mapping) else None
+    attainment = held.get("attainment") if isinstance(held, Mapping) else None
+    if lines and isinstance(attainment, str) and attainment:
+        column = _terminal_text(held.get("column")).strip()
+        text = (f"{column} is a column of {_terminal_text(attainment).strip()} (the "
+                "educational attainment question), not of school; the rule needs the "
+                "school attendance question")
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
+def _data_minimum_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
                        result: Mapping[str, Any] | None, *,
                        unresolved: bool = False) -> list[str]:
     """The data minimum of minlaborage or ed_mod_age, for a resolved and an

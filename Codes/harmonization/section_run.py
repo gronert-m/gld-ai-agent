@@ -752,6 +752,32 @@ def _origin(attempt: Path | None) -> str | None:
     return origin if isinstance(origin, str) else None
 
 
+def _current_proposals(survey: Path, payload: payload_builder.PayloadBuild,
+                       variable: str, names: Sequence[str]
+                       ) -> dict[str, Mapping[str, Any]]:
+    """The proposals of the current attempts of ``names`` under the same
+    payload, for the data minimum of ed_mod_age, else {}.
+
+    Added (2026-10-07, the later list, item b). A variable with no current
+    attempt of this payload, or with no readable proposal, is left out. The
+    read never stops the run: the record only adds a flag."""
+    if variable != "ed_mod_age":
+        return {}
+    found: dict[str, Mapping[str, Any]] = {}
+    for name in names:
+        try:
+            attempt = run_common._current_attempt(survey, payload, variable=name)
+            if attempt is None or not (attempt / "proposal.json").is_file():
+                continue
+            proposal = run_common._read_json(attempt / "proposal.json",
+                                             f"{name} proposal")
+        except (run_common.RunError, OSError, ValueError):
+            continue
+        if isinstance(proposal, Mapping) and proposal.get("variable") == name:
+            found[name] = proposal
+    return found
+
+
 def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[str, Any]:
     """The person keys and the period keys of the assembled dataset, for
     the key checks of wave. Names only.
@@ -1118,10 +1144,18 @@ def _execute_and_persist(
         # should show the minimum age with non-missing values". It is a
         # display only: the result and its pins do not change, and a
         # skipped age gives no "waits for age" card.
+        # CHANGED (2026-10-07, the later list, item b): the current
+        # proposals of school, educat7 and educat_orig too, so the record
+        # names the attainment variable when the column of ed_mod_age is the
+        # attainment question.
         display = {**display, proposal_executor.DATA_MINIMUM:
                    proposal_executor.data_minimum(
                        proposal, inputs["before"],
-                       approved.column("age") if approved is not None else None)}
+                       approved.column("age") if approved is not None else None,
+                       others=_current_proposals(
+                           survey, payload, variable,
+                           (proposal_executor.ATTENDANCE_VARIABLE,
+                            *proposal_executor.ATTAINMENT_VARIABLES)))}
     if variable in schema_catalog.ROUTE_VARIABLES:
         # CHANGED (2026-10-04, routes build, addition C): the classification
         # of the saved find ("one question" or "several questions"), read
