@@ -600,6 +600,65 @@ class TheHookBlocks(_Base):
         self.assertTrue(target.is_file())
         self.assertTrue(other.is_file())
 
+    def test_a_change_by_a_file_descriptor_is_blocked(self):
+        """A check probe: os.fchmod and os.utime of a read-only file
+        descriptor changed the mode and the mtime of the dataset with no
+        flag and no person, and of another survey file after a yes. The
+        change events carry the descriptor in the path place, where the
+        scratch rule saw no path."""
+        target = ROOT / "Data" / "Stata" / "persons.dta"
+        other = ROOT / "Data" / "Stata" / "persons.sav"
+        for path in (target, other):
+            info = path.stat()
+            self.addCleanup(os.utime, path,
+                            ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.addCleanup(os.chmod, path, info.st_mode & 0o7777)
+        modes = {path: path.stat().st_mode for path in (target, other)}
+        unflagged = {
+            "o = pd.io.common.os\n"
+            f"fd = o.open({str(target)!r}, o.O_RDONLY)\n"
+            "o.fchmod(fd, 0o444)\no.utime(fd, (1, 1))\n'done'":
+                "os.chmod of a file descriptor",
+            "o = pd.io.common.os\n"
+            f"fd = o.open({str(target)!r}, o.O_RDONLY)\n"
+            "o.utime(fd, (1, 1))\n'done'":
+                "os.utime of a file descriptor",
+        }
+        for code, reason in unflagged.items():
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                self.assertIn(reason, self.blocked(code, ask=False).text)
+        after_yes = {
+            f"import os\nfd = os.open({str(other)!r}, os.O_RDONLY)\n"
+            "os.chmod(fd, 0o400)\n'done'": "os.chmod of a file descriptor",
+            f"import os\nfd = os.open({str(other)!r}, os.O_RDONLY)\n"
+            "os.fchown(fd, os.getuid(), os.getgid())\n'done'":
+                "os.chown of a file descriptor",
+            "import os\nos.ftruncate(2, 0)\n'done'":
+                "os.truncate of a file descriptor",
+        }
+        if os.name == "nt":
+            after_yes = {code: reason for code, reason in after_yes.items()
+                         if "fchown" not in code}
+        for code, reason in after_yes.items():
+            with self.subTest(code=code):
+                self.assertIn(reason, self.blocked(code).text)
+        for path, mode in modes.items():
+            self.assertEqual(mode, path.stat().st_mode, path.name)
+
+    def test_after_a_yes_a_scratch_file_changes_by_its_path(self):
+        # The other direction: a mode change, a time change and a truncate
+        # of a scratch file by its path still run after a yes.
+        answer = self.tool(ask=lambda lines: True).run(
+            DATASET, "import os, pathlib\nopen('a.txt', 'w').write('abc')\n"
+                     "with open('a.txt', 'r+') as h:\n    h.truncate(1)\n"
+                     "os.chmod('a.txt', 0o600)\npathlib.Path('a.txt').touch()\n"
+                     "os.utime('a.txt', (1, 1))\n"
+                     "print('size', os.path.getsize('a.txt'))")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("size 1", answer.text)
+        self.assertEqual(1, (self.scratch / "a.txt").stat().st_mtime)
+
     @unittest.skipIf(importlib.util.find_spec("pyarrow") is None,
                      "pyarrow is not installed")
     def test_pyarrow_and_lxml_do_not_load_in_the_child(self):
@@ -765,6 +824,31 @@ class TheImportRule(_Base):
                 self.assertFalse(leak.exists(), answer.text)
                 self.assertEqual(before, snapshot(ROOT))
 
+    def test_a_native_module_loaded_by_its_spec_does_not_load(self):
+        """A check probe: importlib.util reached with no flag through
+        sys.modules can load a module by its spec, with no import
+        statement. A native module outside the allowed set still stops,
+        also after a yes, and an allowed module still loads."""
+        spec = ("u = pd.compat.sys.modules['importlib.util']\n"
+                "spec = u.find_spec({name!r})\nm = u.module_from_spec(spec)\n"
+                "spec.loader.exec_module(m)\n")
+        for name in ("readline", "_sqlite3", "mmap"):
+            if importlib.util.find_spec(name) is None:
+                continue
+            code = spec.format(name=name) + "print('loaded', m)"
+            self.assertEqual([], calc.python_check(code)[1])
+            for ask in (None, lambda lines: True):
+                with self.subTest(name=name, ask=ask is not None):
+                    # "import os" is a flag, so the yes is asked.
+                    answer = self.tool(ask=ask).run(
+                        DATASET, ("import os\n" if ask else "") + code)
+                    self.assertEqual("error", answer.status, answer.text)
+                    self.assertIn(f"does not load {name}", answer.text)
+        answer = self.tool().run(
+            DATASET, spec.format(name="statistics")
+            + "m.median(df.age.dropna().tolist())")
+        self.assertEqual("ok", answer.status, answer.text)
+
     def test_the_allowed_modules_still_load(self):
         # The other direction: modules of the standard library and of
         # pandas that load on demand still work with no question.
@@ -926,6 +1010,45 @@ class TheMaskedDataset(_Base):
         self.assertEqual("blocked", answer.status, answer.text)
         self.assertIn("a reread of the masked dataset", answer.text)
         self.assertNotIn("H000", answer.text)
+
+    def test_a_link_to_the_masked_dataset_is_blocked_after_a_yes(self):
+        """A check probe: after a yes, the code may make a link in the
+        scratch folder. A hard link to the dataset is refused, and a
+        symlink with a relative target (made from a deeper working folder,
+        so its text lands inside the scratch folder) reads as the dataset,
+        so its reread is refused."""
+        card = self.tool(ask=lambda lines: True, dataset=ROOT / DATASET,
+                         mask=["hhid", "pid"])
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        rel = os.path.relpath(ROOT / DATASET, self.scratch)
+        depth = rel.split(os.sep).count("..")
+        deep = "/".join(f"d{i}" for i in range(depth))
+        up = "/".join([".."] * depth)
+        cases = {
+            f"import os\nos.link({str(ROOT / DATASET)!r}, 'hard.dta')\n"
+            "pd.read_stata('hard.dta').hhid.tolist()":
+                "os.link outside the scratch folder",
+            f"import os\nos.makedirs({deep!r}, exist_ok=True)\n"
+            f"os.chdir({deep!r})\nos.symlink({rel!r}, {up + '/link.dta'!r})\n"
+            f"os.chdir({up!r})\nprint('made', os.path.islink('link.dta'))\n"
+            "pd.read_stata('link.dta').hhid.tolist()":
+                "a reread of the masked dataset",
+        }
+        for code, reason in cases.items():
+            with self.subTest(code=code):
+                answer = card.call({"code": code})
+                self.assertEqual("blocked", answer.status, answer.text)
+                self.assertIn(reason, answer.text)
+                self.assertNotIn("H000", answer.text)
+        self.assertIn("made True", answer.text)
+        # The other direction: in the chat tool, a symlink to a scratch
+        # file reads after a yes.
+        chat = self.tool(ask=lambda lines: True).run(
+            DATASET, "import os\nopen('a.csv', 'w').write('x\\n7\\n')\n"
+                     "os.symlink('a.csv', 'b.csv')\n"
+                     "pd.read_csv('b.csv').x.tolist()")
+        self.assertEqual("ok", chat.status, chat.text)
+        self.assertIn("[7]", chat.text)
 
     def test_a_non_masked_chat_tool_may_reread_its_dataset(self):
         tool = self.tool(ask=lambda lines: True)

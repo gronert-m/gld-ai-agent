@@ -27,6 +27,10 @@ The hook raises PermissionError and records the reason for:
 - a write outside the scratch folder;
 - a delete, a rename, a link, a mode change, a new folder or a change of
   the working folder outside the scratch folder;
+- a mode change, an owner change, a time change, a truncate or a change of
+  the working folder that names its file by a file descriptor (os.fchmod,
+  os.fchown, os.utime of an fd, os.ftruncate, os.fchdir), because the
+  descriptor names no path for the scratch rule;
 - a directory file descriptor, and a delete, a rename or a write that
   passes a dir_fd, because a dir_fd makes the path land outside the scratch
   folder;
@@ -46,7 +50,10 @@ The hook raises PermissionError and records the reason for:
 - an import, after the guard is armed, of a module outside the standard
   library, the loaded packages and EXTRA_IMPORTS, or of a module of
   DENIED_IMPORTS. It stops with ModuleNotFoundError, so pandas reads an
-  optional package as not installed.
+  optional package as not installed. A native module loaded by its spec
+  (importlib.util) stops too. A pure-Python module can still load by its
+  spec with no import event, but each file, process and network action
+  of that module meets the hook.
 
 In a masked mount, the frame is copied after the mask, so no column
 stays a view on the block that held the real identifiers.
@@ -374,6 +381,14 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
                         refuse(f"{event} with a dir_fd", str(args[index]))
                 for index in CHANGE_EVENTS[event]:
                     if index < len(args):
+                        if isinstance(args[index], int):
+                            # A file descriptor in the path place (os.fchmod,
+                            # os.fchown, os.ftruncate, os.fchdir, os.utime of
+                            # an fd) names no path, so the scratch rule
+                            # cannot place it. A read-only descriptor of a
+                            # survey file changed its mode and its mtime.
+                            refuse(f"{event} of a file descriptor",
+                                   str(args[index]))
                         target = _norm(args[index])
                         if target is None:
                             continue

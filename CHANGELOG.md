@@ -54,12 +54,18 @@ subprocess, mmap and sqlite3. `pd.set_option('plotting.backend', <name>)`
 imported any module with no flag, and readline then wrote a survey file in
 C. Seventh, the guard refuses every SQLite connection, an in-memory one
 too, because an in-memory database can ATTACH a file and SQLite creates it
-in C.
+in C. Eighth, the guard refuses a mode change, an owner change, a time
+change, a truncate or a change of the working folder that names its file
+by a file descriptor (`os.fchmod`, `os.fchown`, `os.utime` of a
+descriptor, `os.ftruncate`, `os.fchdir`). A descriptor names no path, so
+the scratch folder rule did not see it. Code with no flag opened the
+dataset for a read and changed its mode and its modification time.
 
 Why: the checkers of the calculation tool found these five escapes after
 it landed, and then found that the first fix of the third, the fourth and
 the fifth missed some routes. The last checks found the import by name,
-the memory views and the SQLite ATTACH. The threat is a model mistake or an
+the memory views and the SQLite ATTACH, and then the change by a file
+descriptor. The threat is a model mistake or an
 injection from a survey document, not a person who writes deliberate,
 obfuscated code. The guard still is not a sandbox.
 
