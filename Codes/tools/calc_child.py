@@ -5,7 +5,12 @@
 The parent writes the job file into the calculation scratch folder. The
 child:
 
-1. reads the job, before the guard is armed;
+1. stops the libraries of NATIVE_LIBRARIES (pyarrow, lxml and others) from
+   loading, so pandas reads them as not installed. They open a file in
+   their own native code, where the audit hook sees nothing, and code
+   reaches them with no import statement through
+   import_optional_dependency. Then it reads the job, before the guard is
+   armed;
 2. imports pandas, numpy and pyreadstat and loads one dataset into memory:
    ``df`` holds the codes, ``labels`` the value labels and ``varlabels`` the
    variable labels. With ``mask`` in the job, each named column (a row key
@@ -28,8 +33,13 @@ The hook raises PermissionError and records the reason for:
 - a read or a folder listing outside the read roots (the Python
   installation, the dataset, the scratch folder, and after a typed yes the
   survey folder);
-- a reread of the dataset file in a masked mount, because the file holds
-  the real identifiers;
+- in a masked mount, a read of any file other than the Python
+  installation, and after a typed yes the survey folder. A reread of the
+  dataset file is refused also after a yes, because the file holds the
+  real identifiers. The scratch folder is not a read root, because the
+  readiness chat shares it and a file there can hold the real identifiers;
+- a read in the folder of a library of NATIVE_LIBRARIES, so code that
+  removes the block from sys.modules still cannot load the library;
 - the household list (household_guard), by its name and by its header line;
 - a new process, the network, ctypes and an SQLite database file outside
   the scratch folder.
@@ -92,6 +102,15 @@ DIRFD_INDICES = {
 }
 LISTING_EVENTS = frozenset({"os.listdir", "os.scandir", "glob.glob",
                             "glob.glob/2"})
+# The libraries that open a file in their own native code, so the audit
+# hook sees no open event, and that a calculation does not need. pandas
+# loads pyarrow when it is installed, and code reaches any library with no
+# import statement through pd.io.parquet.import_optional_dependency. A
+# path rule on a few functions cannot cover pyarrow: OSFile, memory_map,
+# pyarrow.fs and each writer class open files in C. So the child does not
+# load these libraries at all. PyTables is not in the list: the ctypes rule
+# of the hook stops it, and HDFStore checks its path.
+NATIVE_LIBRARIES = ("pyarrow", "lxml", "h5py", "polars", "duckdb")
 WRITE_FLAGS = (os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT
                | os.O_TRUNC)
 MAX_EVENTS = 20
@@ -134,8 +153,32 @@ def _library_roots() -> list[str]:
     return [root for root in roots if root]
 
 
+def block_native_libraries() -> list[tuple[str, str]]:
+    """Stop each library of NATIVE_LIBRARIES from loading. Call it before
+    pandas loads. A None entry in sys.modules makes each import of the
+    library fail with ModuleNotFoundError, so pandas reads it as not
+    installed. Return (name, folder) for each installed library: the hook
+    refuses a read in that folder, so code that removes the None entry
+    still cannot load the library."""
+    from importlib.machinery import PathFinder
+
+    found = []
+    for name in NATIVE_LIBRARIES:
+        spec = PathFinder.find_spec(name)
+        sys.modules[name] = None
+        if spec is None:
+            continue
+        for place in list(spec.submodule_search_locations or ()) or [
+                spec.origin]:
+            folder = _norm(place)
+            if folder:
+                found.append((name, folder))
+    return found
+
+
 def make_guard(scratch: str, read_roots: list[str], dataset: str,
-               household, root: str = "", masked: bool = False) -> tuple:
+               household, root: str = "", masked: bool = False,
+               native: list[tuple[str, str]] | tuple = ()) -> tuple:
     """The audit hook, the list of what it blocked, and its state.
 
     A path in a refusal is shown relative to ``root`` (the survey folder or
@@ -146,10 +189,17 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
     must not read the dataset file again. ``load`` reads it once before the
     hook is armed and replaces the row keys and the identifiers with the
     numbers 1 to N. A reread of the file would return the real identifiers,
-    so the hook refuses it, whatever alias the code uses."""
+    so the hook refuses it, whatever alias the code uses. A masked mount
+    reads only the Python installation, and after a typed yes the survey
+    (``read_roots``). The scratch folder is not a read root there, because
+    the readiness chat writes in it too. ``native`` is the (name, folder)
+    list of block_native_libraries."""
     scratch_n = _norm(scratch)
     library = _library_roots()
-    roots = [r for r in (_norm(p) for p in (scratch, *read_roots)) if r]
+    places = list(read_roots) if masked else [scratch, *read_roots]
+    roots = [r for r in (_norm(p) for p in places) if r]
+    outside = ("the masked data" if masked
+               else "the data and the scratch folder")
     dataset_n = _norm(dataset)
     root_n = _norm(root) if root else None
     blocked: list[dict] = []
@@ -194,10 +244,13 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             return
         if masked and target == dataset_n:
             refuse("a reread of the masked dataset", target)
+        for name, folder in native:
+            if _inside(target, folder):
+                refuse("a library that opens files in native code", name)
         if in_library(target):
             return
         if not readable(target):
-            refuse("a read outside the data and the scratch folder", target)
+            refuse(f"a read outside {outside}", target)
         if household.refused(target):
             refuse("the household list", target)
 
@@ -252,8 +305,7 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
                                else ".")
                 if target is not None and not in_library(target) \
                         and not readable(target):
-                    refuse("a folder listing outside the data and the "
-                           "scratch folder", target)
+                    refuse(f"a folder listing outside {outside}", target)
             elif event in PROCESS_EVENTS:
                 refuse("a new process", f"{event} {str(args)[:150]}")
             elif event == "sqlite3.connect":
@@ -292,15 +344,6 @@ NATIVE_IO = (
     # read reaches a file outside the survey with no open-event path.
     ("pandas.io.html", "read_html", 0, "io", False),
     ("pandas.io.xml", "read_xml", 0, "path_or_buffer", False),
-    # The pyarrow writers open the file in C. Code can reach them with no
-    # calculation flag through import_optional_dependency or PyArrowImpl,
-    # so the .to_parquet wrapper above is not enough.
-    ("pyarrow.parquet", "write_table", 1, "where", True),
-    ("pyarrow.parquet", "write_to_dataset", 1, "root_path", True),
-    ("pyarrow.feather", "write_feather", 1, "dest", True),
-    ("pyarrow.csv", "write_csv", 1, "output_file", True),
-    ("pyarrow.ipc", "new_file", 0, "sink", True),
-    ("pyarrow.ipc", "new_stream", 0, "sink", True),
     *(("pyreadstat", name, 1, "dst_path", True)
       for name in ("write_dta", "write_sav", "write_por", "write_xport")),
     *(("pyreadstat", name, 0, "filename_path", False)
@@ -314,18 +357,18 @@ NATIVE_IO = (
 def guard_native(state: dict) -> None:
     """Give the readers and writers of NATIVE_IO the rule of the hook.
 
-    pyarrow, PyTables and ReadStat open a file in C, so a write by
-    to_parquet, to_feather, to_orc, to_hdf or pyreadstat.write_dta, and a
-    read by their readers, raises no open event. The pyarrow writers
-    (write_table, write_to_dataset, write_feather, write_csv, new_file and
-    new_stream), which code can reach with no calculation flag through
-    import_optional_dependency or PyArrowImpl, and pandas read_html and
-    read_xml (read_html opens its file in C) are covered too. Each
-    function, in its own module and wherever pandas, pyreadstat or pyarrow
-    name it, gets a wrapper that checks the path first. The HDFStore class
-    checks its path and its mode. A direct call of PyTables or h5py is not
-    covered: the code must import such a library, which is a calculation
-    flag."""
+    PyTables and ReadStat open a file in C, so a write by to_hdf or
+    pyreadstat.write_dta, and a read by their readers, raises no open
+    event. pandas read_html and read_xml are covered too (read_html opens
+    its file in C when lxml is installed). to_parquet, to_feather and
+    to_orc need pyarrow, which the child does not load, so their wrappers
+    only give the refusal a clear reason. Each function gets a wrapper that
+    checks the path first, wherever a loaded module names it: pd.read_html,
+    pd.io.api.read_html and pd.io.html.read_html are one function, and an
+    alias of any of them reaches the wrapper. The HDFStore class checks
+    its path and its mode. A direct call of PyTables is not covered: the
+    code must import it, which is a calculation flag, and the ctypes rule
+    stops it."""
     import importlib
 
     def path_of(args, kwargs, place, name):
@@ -333,6 +376,7 @@ def guard_native(state: dict) -> None:
             args[place] if len(args) > place else None)
         return value if isinstance(value, (str, bytes, os.PathLike)) else None
 
+    swaps: dict[int, tuple] = {}
     for module_name, name, place, keyword, writes in NATIVE_IO:
         try:
             module = importlib.import_module(module_name)
@@ -349,23 +393,19 @@ def guard_native(state: dict) -> None:
                 state["check"](target, _writes)
             return _original(*args, **kwargs)
 
-        holders = [module, sys.modules.get("pandas"),
-                   sys.modules.get("pyreadstat"),
-                   sys.modules.get("pyreadstat.pyreadstat")]
-        if module_name.startswith("pyarrow"):
-            # pyarrow re-exports a writer from its core module into its
-            # public module (write_table lives in pyarrow.parquet.core and
-            # shows as pyarrow.parquet.write_table), so swap it everywhere
-            # pyarrow names it.
-            holders += [holder for name, holder in list(sys.modules.items())
-                        if name == "pyarrow" or name.startswith("pyarrow.")]
-        for holder in holders:
-            if holder is None:
-                continue
-            for attr in dir(holder):
+        swaps[id(original)] = (original, guarded)
+    # One pass over every loaded module. vars() reads the names with no
+    # module __getattr__, so no deprecation warning prints.
+    for holder in list(sys.modules.values()):
+        try:
+            names = list(vars(holder).items())
+        except TypeError:  # a None entry of block_native_libraries
+            continue
+        for attr, value in names:
+            pair = swaps.get(id(value))
+            if pair is not None and pair[0] is value:
                 try:
-                    if getattr(holder, attr) is original:
-                        setattr(holder, attr, guarded)
+                    setattr(holder, attr, pair[1])
                 except Exception:  # noqa: BLE001 - a read-only attribute
                     continue
     try:
@@ -530,6 +570,7 @@ def _status(status: dict) -> None:
 
 
 def main() -> None:
+    native = block_native_libraries()
     with open(sys.argv[1], encoding="utf-8") as handle:
         job = json.load(handle)
     readiness = job.get("readiness")
@@ -562,7 +603,8 @@ def main() -> None:
                                       job.get("read_roots") or [],
                                       job["dataset"], household_guard,
                                       job.get("root") or "",
-                                      masked=bool(job.get("masked")))
+                                      masked=bool(job.get("masked")),
+                                      native=native)
     stub_fork_exec(state)
     guard_native(state)
     sys.addaudithook(hook)

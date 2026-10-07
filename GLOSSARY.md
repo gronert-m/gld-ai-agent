@@ -3245,19 +3245,27 @@ hook refuses a directory file descriptor and any delete, rename or write
 that passes a `dir_fd`, because a `dir_fd` makes a path land outside the
 scratch folder. The readers and writers that open a file in C, where the
 hook sees nothing (`to_parquet`, `to_feather`, `to_orc`, `to_hdf`,
-`HDFStore`, the pyarrow writers `write_table`, `write_feather`,
-`write_csv`, `new_file` and `new_stream`, `read_html`, `read_xml` and the
-readers and writers of pyreadstat), check their path by the same rule. In
-a masked mount (the find, the fill and the [s] card conversation) the hook
-refuses a reread of the dataset file, because the file holds the real
-identifiers and the loaded frame holds the numbers 1 to N. The guard stops
+`HDFStore`, `read_html`, `read_xml` and the readers and writers of
+pyreadstat), check their path by the same rule, under each name that
+pandas gives them (`pd.read_html` and `pd.io.api.read_html` are one
+function). The child does not load pyarrow, lxml, h5py, polars or duckdb
+at all, because they open files in C through many entry points
+(`OSFile`, `memory_map`, `pyarrow.fs` and each writer class). So a
+calculation cannot write or read a parquet, feather or ORC file. In a
+masked mount (the find, the fill and the [s] card conversation) the code
+reads only the Python installation, and after a typed yes the survey. The
+hook refuses a reread of the dataset file there also after a yes, because
+the file holds the real identifiers and the loaded frame holds the
+numbers 1 to N. The scratch folder is not readable there, because the
+readiness chat writes in it too. The guard stops
 model mistakes and plain injections from survey documents. It is not a
 sandbox: deliberate, obfuscated code can get past an audit hook, and the
 **calculation log** keeps every code.
 
 **Calculation flag.** A line that the **calculation guard** marks before
-the run: a write, a read of another file, another program, the network or
-native code. A person at the keyboard sees the code and the flags in the
+the run: a write, a read of another file, another program, the network,
+native code, or an import of a module by its name
+(`import_optional_dependency`, `import_module`). A person at the keyboard sees the code and the flags in the
 red box and can type yes to run it. After a yes the code can also read the
 other files of the survey. With no person (a find or a fill, or a chat with
 no keyboard), the code does not run, and the answer names the line. Code

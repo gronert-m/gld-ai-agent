@@ -27,24 +27,34 @@ only reads could print a gateway token or an AZURE_* value through
 pyreadstat and numpy need. Second, the guard refuses a directory file
 descriptor and any delete, rename or write that passes a `dir_fd`. A
 `dir_fd` made a path land outside the **calculation scratch folder** after
-a typed yes. Third, the guard checks the pyarrow writers (`write_table`,
-`write_to_dataset`, `write_feather`, `write_csv`, `new_file` and
-`new_stream`). Code could reach them with no **calculation flag** and write
-a file in C. Fourth, the guard checks `read_html` and `read_xml`, which
-open their file in C, so an alias read could reach a file outside the
-survey. Fifth, in the find, the fill and the [s] card conversation, where
-the row keys and the identifiers hold the numbers 1 to N in the loaded
-frame, the guard refuses a reread of the dataset file. An alias read
-(`r = pd.read_stata`) returned the real identifiers before.
+a typed yes. Third, the calculation does not load pyarrow, lxml, h5py,
+polars or duckdb. These libraries open files in C, where the guard sees
+nothing, and code reached pyarrow and lxml with no **calculation flag**
+through `pd.io.parquet.import_optional_dependency`. Then the code wrote,
+deleted, moved and read survey files, and read a file outside the survey.
+Also, `import_optional_dependency` and `import_module` are now a
+calculation flag, because they import a module by its name. Fourth, the
+guard checks `read_html` and `read_xml` under each name that pandas gives
+them (`pd.read_html`, `pd.io.api.read_html`). An alias read could reach a
+file outside the survey. Fifth, in the find, the fill and the [s] card
+conversation, where the row keys and the identifiers hold the numbers 1 to
+N in the loaded frame, the code reads only the Python installation, and
+after a typed yes the survey. The guard refuses a reread of the dataset
+file there. An alias read (`r = pd.read_stata`) returned the real
+identifiers before. The scratch folder is not readable there either,
+because the readiness chat writes in it too.
 
 Why: the checkers of the calculation tool found these five escapes after
-it landed. The threat is a model mistake or an injection from a survey
-document, not a person who writes deliberate, obfuscated code. The guard
-still is not a sandbox.
+it landed, and then found that the first fix of the third, the fourth and
+the fifth missed some routes. The threat is a model mistake or an
+injection from a survey document, not a person who writes deliberate,
+obfuscated code. The guard still is not a sandbox.
 
 What you will see: the same tool, with no change to a correct read-only
-calculation. Each of the five actions above is now blocked. The guard
-names the reason, and nothing outside the scratch folder changes.
+calculation. Each of the five actions above is now blocked or stops with
+an error. The guard names the reason. A calculation can no longer write or
+read a parquet, feather or ORC file, because pyarrow does not load. A CSV
+or a Stata file still lands in the scratch folder after a yes.
 
 ---
 

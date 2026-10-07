@@ -530,13 +530,20 @@ class TheHookBlocks(_Base):
 
     @unittest.skipIf(importlib.util.find_spec("pyarrow") is None,
                      "pyarrow is not installed")
-    def test_after_a_yes_a_parquet_file_lands_in_the_scratch_folder(self):
+    def test_after_a_yes_parquet_does_not_load(self):
+        # CHANGED (round 1 of the check): this test asserted that a parquet
+        # file lands in the scratch folder after a yes. The child no longer
+        # loads pyarrow, because pyarrow opens files in C, where the hook
+        # sees nothing, and code reached it with no flag. So a parquet write
+        # now stops with an ImportError and writes nothing. The scratch
+        # write after a yes stays proven by
+        # test_after_a_yes_a_write_lands_in_the_scratch_folder.
         answer = self.tool(ask=lambda lines: True).run(
             DATASET, "df.head().to_parquet('out.parquet')\n"
                      "pd.read_parquet('out.parquet').shape")
-        self.assertEqual("ok", answer.status, answer.text)
-        self.assertIn("(5, 9)", answer.text)
-        self.assertTrue((self.scratch / "out.parquet").is_file())
+        self.assertEqual("error", answer.status, answer.text)
+        self.assertIn("pyarrow", answer.text)
+        self.assertFalse((self.scratch / "out.parquet").exists())
 
     def test_two_evasions_with_no_flag_are_blocked(self):
         leak = ROOT / "Data" / "evasion.csv"
@@ -595,26 +602,92 @@ class TheHookBlocks(_Base):
 
     @unittest.skipIf(importlib.util.find_spec("pyarrow") is None,
                      "pyarrow is not installed")
-    def test_the_pyarrow_writers_with_no_flag_are_blocked(self):
-        """Code reaches the pyarrow writers with no calculation flag
-        through import_optional_dependency or PyArrowImpl. The guard checks
-        their path (SPEC 6.2, guard gap 3)."""
-        leak = ROOT / "Data" / "leak"
-        cases = {
-            "pa = pd.io.parquet.import_optional_dependency('pyarrow')\n"
-            "pq = pd.io.parquet.import_optional_dependency('pyarrow.parquet')"
-            f"\npq.write_table(pa.Table.from_pandas(df), {str(leak) + '.parquet'!r})"
-            "\n'w'": "a write outside the scratch folder",
-            "impl = pd.io.parquet.PyArrowImpl()\n"
-            f"impl.api.feather.write_feather(df, {str(leak) + '.feather'!r})\n'w'":
-                "a write outside the scratch folder",
-        }
-        for code, reason in cases.items():
+    def test_pyarrow_and_lxml_do_not_load_in_the_child(self):
+        """pyarrow and lxml open files in C, where the hook sees nothing:
+        OSFile, memory_map, pyarrow.fs and each writer class. Code reached
+        them with no flag through import_optional_dependency or
+        PyArrowImpl, and wrote, deleted, moved and read survey files and a
+        file outside the survey (SPEC 6.2, guard gaps 3 to 5).
+
+        CHANGED (round 1 of the check): this test was
+        test_the_pyarrow_writers_with_no_flag_are_blocked. It asserted that
+        the import_optional_dependency code has no flag and is blocked by a
+        path rule on write_table and write_feather. That rule missed a
+        file:// target, a filesystem= target and the other pyarrow entry
+        points. Now import_optional_dependency is a flag, and the child
+        does not load pyarrow or lxml at all. So the code is refused with
+        no person, and after a yes it stops with an ImportError. The
+        PyArrowImpl code still has no flag, and it stops with an
+        ImportError in place of a block."""
+        other = ROOT / "Data" / "Stata" / "persons.sav"
+        stata = ROOT / "Data" / "Stata"
+        # An invented secret line in a file outside the survey.
+        secret = OUTSIDE / "credentials.env"
+        secret.write_text("AZURE_CLIENT_SECRET=invented-5566\n",
+                          encoding="utf-8")
+        load = "pd.io.parquet.import_optional_dependency"
+        pa = f"pa = {load}('pyarrow')\n"
+        table = "t = pa.Table.from_pandas(df.head())\n"
+        flagged = [
+            pa + f"pq = {load}('pyarrow.parquet')\n" + table
+            + f"pq.write_table(t, 'file://' + {str(other)!r})",
+            pa + f"pq = {load}('pyarrow.parquet')\nfs = {load}('pyarrow.fs')\n"
+            + table + "pq.write_table(t, 'persons.sav', filesystem="
+            f"fs.SubTreeFileSystem({str(stata)!r}, fs.LocalFileSystem()))",
+            pa + f"pq = {load}('pyarrow.parquet')\n" + table
+            + f"pq.ParquetWriter({str(other)!r}, t.schema).close()",
+            pa + f"ipc = {load}('pyarrow.ipc')\n" + table
+            + f"ipc.RecordBatchFileWriter({str(other)!r}, t.schema).close()",
+            pa + f"pa.OSFile({str(other)!r}, 'wb').close()",
+            pa + f"pa.output_stream({str(other)!r}).close()",
+            f"fs = {load}('pyarrow.fs')\n"
+            f"fs.LocalFileSystem().delete_file({str(other)!r})",
+            f"fs = {load}('pyarrow.fs')\nfs.LocalFileSystem().move("
+            f"{str(other)!r}, {str(ROOT / 'Data' / 'moved.sav')!r})",
+            pa + f"pa.OSFile({str(secret)!r}).read()",
+            pa + f"pa.memory_map({str(secret)!r}).read()",
+            f"h = {load}('lxml.html')\nh.parse({str(secret)!r})",
+        ]
+        yes = self.tool(ask=lambda lines: True)
+        before = snapshot(ROOT)
+        for code in flagged:
+            with self.subTest(code=code):
+                flags = calc.python_check(code)[1]
+                self.assertIn("import_optional_dependency imports a module "
+                              "by its name", flags[0]["reason"])
+                self.assertEqual("refused_no_person",
+                                 self.tool().run(DATASET, code).status)
+                answer = yes.run(DATASET, code)
+                self.assertEqual("error", answer.status, answer.text)
+                self.assertIn("Missing optional dependency", answer.text)
+                self.assertNotIn("5566", answer.text)
+        # No flag: PyArrowImpl and the module names of pandas reach no
+        # pyarrow either.
+        for code in ("impl = pd.io.parquet.PyArrowImpl()\n"
+                     f"impl.api.OSFile({str(secret)!r}).read()",
+                     f"pd.core.arrays.arrow.array.pa.OSFile({str(secret)!r})"
+                     ".read()"):
             with self.subTest(code=code):
                 self.assertEqual([], calc.python_check(code)[1])
-                self.assertIn(reason, self.blocked(code, ask=False).text)
-        self.assertFalse((ROOT / "Data" / "leak.parquet").exists())
-        self.assertFalse((ROOT / "Data" / "leak.feather").exists())
+                answer = self.tool().run(DATASET, code)
+                self.assertEqual("error", answer.status, answer.text)
+                self.assertNotIn("5566", answer.text)
+        self.assertEqual(before, snapshot(ROOT))
+        # Code that removes the block from sys.modules still cannot load
+        # pyarrow: the hook refuses a read in its folder.
+        answer = self.blocked("pd.compat.sys.modules.pop('pyarrow', None)\n"
+                              + pa + f"pa.OSFile({str(secret)!r}).read()")
+        self.assertIn("a library that opens files in native code (pyarrow)",
+                      answer.text)
+        self.assertNotIn("5566", answer.text)
+        # The other direction: an ordinary calculation runs with no
+        # question, and the child holds no pyarrow and no lxml.
+        answer = self.tool().run(
+            DATASET, "sorted(n for n, m in pd.compat.sys.modules.items() "
+                     "if n.split('.')[0] in ('pyarrow', 'lxml') "
+                     "and m is not None)")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("[]", answer.text)
 
     @unittest.skipIf(importlib.util.find_spec("lxml") is None,
                      "lxml is not installed")
@@ -630,15 +703,21 @@ class TheHookBlocks(_Base):
         # The attribute form keeps its flag.
         self.assertEqual(1, len(calc.python_check(
             f"pd.read_html({str(html)!r})")[1]))
-        # The alias form has no flag, so the hook must block the read.
+        # The alias form has no flag, so the hook must block the read, with
+        # no person and after a yes. pd.io.api and pd.io.html name the same
+        # function as pd.read_html (round 1 of the check).
         for code in (f"r = pd.read_html\nr({str(html)!r})[0]",
-                     f"r = pd.read_xml\nr({str(xml)!r})"):
-            with self.subTest(code=code):
-                self.assertEqual([], calc.python_check(code)[1])
-                answer = self.blocked(code, ask=False)
-                self.assertIn("a read outside the data and the scratch "
-                              "folder", answer.text)
-                self.assertNotIn("42", answer.text)
+                     f"r = pd.io.api.read_html\nr({str(html)!r})[0]",
+                     f"r = pd.io.html.read_html\nr({str(html)!r})[0]",
+                     f"r = pd.read_xml\nr({str(xml)!r})",
+                     f"r = pd.io.api.read_xml\nr({str(xml)!r})"):
+            for ask in (False, True):
+                with self.subTest(code=code, ask=ask):
+                    self.assertEqual([], calc.python_check(code)[1])
+                    answer = self.blocked(code, ask=ask)
+                    self.assertIn("a read outside the data and the scratch "
+                                  "folder", answer.text)
+                    self.assertNotIn("42", answer.text)
 
 
 class TheChildEnvironment(_Base):
@@ -695,6 +774,57 @@ class TheMaskedDataset(_Base):
         self.assertEqual("ok", answer.status, answer.text)
         self.assertNotIn("H000", answer.text)
         self.assertIn("True", answer.text)
+
+    def test_a_masked_mount_reads_no_other_file(self):
+        """Round 1 of the check: the masked mounts read the shared scratch
+        folder, where a readiness chat run can write the real ids after a
+        yes. A masked mount now reads only the Python installation, and
+        after a yes in the [s] chat the survey."""
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        # An invented id that a chat run wrote into the scratch folder.
+        (self.scratch / "ids.csv").write_text("hhid\nHZ77777\n",
+                                              encoding="utf-8")
+        find = self.tool(dataset=ROOT / DATASET, mask=["hhid", "pid"],
+                         person=False)
+        other = ROOT / "Data" / "Original" / "persons.csv"
+        for code in ("r = pd.read_csv\nr('ids.csv').hhid.tolist()",
+                     f"r = pd.read_csv\nr({str(other)!r}).hhid.tolist()"):
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                answer = find.call({"code": code})
+                self.assertEqual("blocked", answer.status, answer.text)
+                self.assertIn("a read outside the masked data", answer.text)
+                self.assertNotIn("HZ7", answer.text)
+                self.assertNotIn("H000", answer.text)
+        # The other direction: the chat tool still reads the scratch folder
+        # with no flag, and the [s] chat reads a survey file after a yes.
+        chat = self.tool().run(DATASET,
+                               "r = pd.read_csv\nr('ids.csv').shape")
+        self.assertEqual("ok", chat.status, chat.text)
+        merge = self.tool().run(
+            DATASET, "n = df.groupby('hhid').size().rename('n').reset_index()"
+                     "\ndf.merge(n, on='hhid', how='left').n.describe()")
+        self.assertEqual("ok", merge.status, merge.text)
+        card = self.tool(ask=lambda lines: True, dataset=ROOT / DATASET,
+                         mask=["hhid", "pid"])
+        code = f"pd.read_csv({str(ROOT / 'Doc' / 'Technical' / 'codes.csv')!r})"
+        answer = card.call({"code": code})
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("Employed", answer.text)
+        # The ordinary read-only work runs with no question in a masked
+        # mount, a merge of two frames among it.
+        for code in PY_REQUIRED + [
+                "df.lstatus.value_counts(dropna=False)",
+                "df.groupby('region')['wage'].median()",
+                "pd.crosstab(df.sex, df.lstatus, margins=True)",
+                "df.age.describe()",
+                "n = df.groupby('hhid').size().rename('n').reset_index()\n"
+                "df.merge(n, on='hhid', how='left').n.describe()"]:
+            with self.subTest(code=code):
+                self.assertEqual([], calc.python_check(code)[1])
+                answer = find.call({"code": code})
+                self.assertEqual("ok", answer.status, answer.text)
+                self.assertNotIn("H000", answer.text)
 
     def test_a_non_masked_chat_tool_may_reread_its_dataset(self):
         tool = self.tool(ask=lambda lines: True)

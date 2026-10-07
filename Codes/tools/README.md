@@ -50,9 +50,14 @@ can read the other files of the survey and write into the **calculation
 scratch folder** only. The audit hook of the child blocks every other
 write, a delete, another program, the network, native code and the
 household list, also after a yes. The readers and writers that open a file
-in C (pyarrow, PyTables and ReadStat, through pandas and pyreadstat) check
-their path by the same rule, because the hook sees no open event of
-theirs. Each call writes one line into
+in C (PyTables and ReadStat, through pandas and pyreadstat, and
+`read_html`) check their path by the same rule, because the hook sees no
+open event of theirs. The child does not load pyarrow, lxml, h5py, polars
+or duckdb at all, because they open files in C through many entry points.
+So a calculation cannot write or read a parquet, feather or ORC file. In
+a masked mount (the find, the fill and the [s] card conversation) the code
+reads only the Python installation, and after a yes the survey. Each call
+writes one line into
 calc_log.jsonl. The pack is not gated, because code that only reads asks
 nothing; the tool asks its own yes. `tests/test_calc.py` holds the correct
 work and the blocks, and `tests/test_calc_windows.py` holds the checks for a

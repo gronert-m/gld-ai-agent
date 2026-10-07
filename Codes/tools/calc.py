@@ -154,6 +154,10 @@ READ_METHODS = frozenset({
 TEXT_WHEN_EMPTY = frozenset({"to_csv", "to_json", "to_html", "to_latex",
                              "to_markdown", "to_xml"})
 TARGET_KEYWORDS = frozenset({"path_or_buf", "buf", "path_or_buffer", "path"})
+# The functions that import a module by its name, with no import statement
+# for the check to read. pandas names one in many public modules
+# (pd.io.parquet.import_optional_dependency).
+IMPORT_BY_NAME = frozenset({"import_optional_dependency", "import_module"})
 # The attributes of a frame or a traceback. They reach the runner's own
 # names, the hook among them.
 FRAME_ATTRIBUTES = frozenset({
@@ -197,6 +201,9 @@ def python_check(code: str) -> tuple[dict | None, list[dict]]:
                 add(node, FLAGGED_NAMES[node.id])
             elif node.id.startswith("__"):
                 add(node, f"{node.id} reaches the runner's own names")
+            elif node.id in IMPORT_BY_NAME:
+                add(node, f"{node.id} imports a module by its name, which "
+                          "can reach files, programs or the network")
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("__") and node.attr.endswith("__"):
                 add(node, f"{node.attr} reaches the inside of an object")
@@ -204,6 +211,9 @@ def python_check(code: str) -> tuple[dict | None, list[dict]]:
                 add(node, f"{node.attr} reaches a private part of a module")
             elif node.attr in FRAME_ATTRIBUTES:
                 add(node, f"{node.attr} reaches the runner's own frames")
+            elif node.attr in IMPORT_BY_NAME:
+                add(node, f"{node.attr} imports a module by its name, which "
+                          "can reach files, programs or the network")
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             name = node.func.attr
             empty = not node.args and not any(
