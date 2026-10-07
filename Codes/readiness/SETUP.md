@@ -1,6 +1,8 @@
 # Setting up the harmonization readiness pipeline
 
-The setup guide for a new Windows user is [docs/setup-guide.md](../../docs/setup-guide.md). Where the two differ, follow the setup guide.
+For the full setup, follow [docs/setup-guide.md](../../docs/setup-guide.md).
+This file is the older, shorter guide. Where the two differ, follow the
+setup guide.
 
 This guide takes a fresh Windows work machine from nothing to a working run.
 Follow the steps in order. Each step says how to check it worked. The
@@ -13,13 +15,13 @@ With Git installed:
 ```
 git clone https://github.com/gronert-m/gld-ai-agent
 cd gld-ai-agent
-git checkout harmonization-readiness
+git checkout harmonization-2
 ```
 
 Without Git (bank machines often lack it):
 
 1. Open `https://github.com/gronert-m/gld-ai-agent` in a browser.
-2. Click the branch dropdown (it says `main`) and pick **harmonization-readiness**.
+2. Click the branch dropdown (it says `main`) and pick **harmonization-2**.
 3. Click the green **Code** button, then **Download ZIP**.
 4. Unzip to a permanent folder, for example `C:\Users\<you>\gld-ai-agent`.
    Keep it out of Downloads. To update later, download a fresh zip.
@@ -44,7 +46,7 @@ You should see `Codes` in the list.
 python --version
 ```
 
-Any version starting with 3 works. If `python` is not recognized, try
+Python 3.9 or later works. If `python` is not recognized, try
 `py --version` and use `py` wherever this guide says `python`. If neither
 works, install Python from the bank's software center.
 
@@ -337,7 +339,7 @@ harmonization-readiness "C:\path\to\GEO_2024_LFS" --convert --docs-live
 ```
 
 That is the whole command. Every step runs by default, so there are no flags
-to remember. If you skipped the fourth setup question, type the folder in
+to remember. If you said no to the last setup question, type the folder in
 front of it:
 `Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"`.
 
@@ -367,9 +369,9 @@ Two steps cost something, so both are gated:
 - The conversion runs Stata and writes `.dta` files. It shows the plan and
   waits for you to type yes. It does not ask at all when the plan says
   nothing is left to convert.
-- Doc-review and the label proposals send data to the model, and those calls
-  are billable. They share one question, asked once, which lists what will be
-  sent. Answer anything but `yes` and no call is made.
+- Doc-review sends the documents to the model, and those calls are
+  billable. It asks its own question first, which says what will be sent.
+  If you skip the question, no call is made.
 
 Pass `--docs-live` when you already know you want the model calls and do not
 want the question, for example in a script. A run whose input is closed, as a
@@ -385,22 +387,17 @@ pass `--no-docs` (or `--docs-live`) so it never has to ask.
    `yes` converts nothing.
 3. **conversion** runs Stata, saves the do-file record in `Programs`, and
    then **data-check re-runs** to verify each fresh .dta against its source.
-4. **variable completeness** finds every variable with no label and closes
-   what it can from exact sources (the survey's own do-files, dictionaries,
-   and the .sav twin). Free, local, report-only; it writes a proposed
-   do-file that nothing runs.
-5. **the one billable question** lists what the model steps would send and
-   waits for `yes`. `--docs-live` answers it; anything else skips both.
-6. **label proposals** hands the still-unresolved variables and the survey's
-   ranked documents to the model, one or more calls per dataset, and writes
-   the proposals plus a second do-file of the `sure` ones, again never run.
-7. **unfile** pulls mis-named files out of `Doc\Questionnaires` and
-   `Doc\Technical` back to the top of `Doc`. Correctly named files and the
-   provenance ReadMe never move. Every move is recorded.
-8. **doc-review** classifies the documents through the bank gateway
+4. **doc-review** classifies the documents through the bank gateway
    (billable calls, one or more per document) and writes the review table.
-9. **the status board** prints one line per step, then the verdict box.
-10. **the chat** opens. Ask it things:
+   It asks first, in a box titled `classify the documents`. `--docs-live`
+   answers that question. If you skip the question, no call is made.
+   It takes the new files at the top of `Doc`, and the files in
+   `Doc\Questionnaires` and `Doc\Technical` whose names break the naming
+   rule, where they are. It proposes a name and a folder for each file,
+   and nothing moves before you answer yes. Correctly named files and the
+   provenance ReadMe never move.
+5. **the status board** prints one line per step, then the verdict box.
+6. **the chat** opens. Ask it things:
 
 ```
 you> what are the problems?
@@ -420,14 +417,12 @@ touch the provenance ReadMe.
 ```
 <survey>\<*_A_GLD>\Work\harmonization-readiness\
   metadata\     data-check reports, waivers, chat proposals, the readiness
-                verdict, and the variable completeness files:
-                variable_completeness.json/.md/.csv, apply_labels_PROPOSED.do,
-                document_label_proposals.json/.md,
-                apply_labels_FROM_DOCS_PROPOSED.do (one folder per dataset
-                under metadata\variable_completeness\ when a survey has
-                several)
-  docreview\    review tables, the unfiling record, doc-review audit log
+                verdict
+  docreview\    review tables, doc-review audit log
 ```
+
+The variable completeness check and the label proposals run in
+`harmonization-prep`. Their files are in `Work\harmonization-prep`.
 
 Nothing is ever written into `Data` or `Doc` except what you confirmed:
 conversions after a typed yes, and file moves after a typed yes.
@@ -451,7 +446,7 @@ Every entry below is an error someone actually hit.
 | `The App sign-in cannot start: ... is missing` | App was chosen and a value is not set | Step 5c: put the value in your `.env` file or run `--configure`; or answer `d` for Desktop |
 | `the azure-identity package is not installed (pip install azure-identity)` | App was chosen on a machine without the package | `pip install azure-identity` |
 | `the App sign-in failed (ClientAuthenticationError)` or another class name | The bank refused the application credential, or the machine is not on the World Bank network | App works only on the World Bank network, not on the VPN. Check the three `AZURE_` values and `WB_AUTH_SCOPE`, or answer `d` for Desktop |
-| `Intake files: 0` in doc-review | No files sit at the top of `Doc` | Correctly filed files stay in the subfolders; mis-named ones are unfiled by the doc-review step once you answer `yes` to the billable-calls question, or pass `--docs-live` |
+| `Intake files: 0` in doc-review | No new file sits at the top of `Doc`, and every file in `Doc\Questionnaires` and `Doc\Technical` follows the naming rule | Nothing to do. Correctly filed files stay in the subfolders. Doc-review takes a mis-named file in a subfolder where it is |
 
 ## Environment variables, complete list
 
