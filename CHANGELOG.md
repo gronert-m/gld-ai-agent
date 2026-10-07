@@ -17,6 +17,44 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-06: Escape stops one variable of a fill (hash: pending)
+
+What changed: while the paid fill of an agent runs, Escape stops one
+variable (a **variable stop**). With two or more open variables, one line
+numbers them, and you type the number: "Stop which variable? 1 subnatid1
+2 urban (Enter goes back): ". With one open variable, only a typed yes
+stops it. Enter alone goes back, and nothing stops.
+- The slot of the stopped variable closes. It refuses a later submission
+  or repair, the next tool reply tells the model, and the other variables
+  go on. A request that is in flight ends, and its request-log row stays.
+  A stop never starts a request.
+- The stopped variable gets an **unresolved card**: LOGIC says "stopped by
+  you during the fill". [s] asks for a note and runs one small fill
+  (billable), and [k] skips.
+- A rerun treats that card as a skipped card: no card shows, no fill runs
+  for it, and the counts give it as unresolved. Its receipt keeps the stop
+  (status "failed", "stopped_by": "person"), also after a Ctrl-C.
+- Ctrl-C (Ctrl-Break on Windows) still stops the whole run. On a terminal,
+  the request in flight at that Ctrl-C gets one request-log row
+  "interrupted", as in the [s] conversation, and its late reply changes
+  nothing. Escape in the [s] conversation still stops one message. The find
+  stays as it was: it has no slot for each variable, so Escape does nothing
+  there.
+
+Why: the owner asked on 2026-10-05: "so lets say the model is running for a
+variabel and i want this to stop. how do i do taht". Before, only the whole
+run could stop. The owner, 2026-10-06: "Yes, create a key to stop one
+variable".
+
+What you will see: the dim line "Esc stops one variable of this fill."
+before each fill on a terminal, and the section page says "Esc stops one
+variable while the fill runs." After a stop: "subnatid1 stopped. The other
+variables go on." and "GEO proposals received: 1 of 2, 1 stopped by you".
+The fill runs in a second thread while the program watches the keys, as the
+[s] conversation does. With no terminal, nothing changes.
+
+---
+
 ## 2026-10-06: a Windows setup guide from nothing to the first run (hash: pending)
 
 What changed: `docs/setup-guide.md` is new. It takes a Windows work
@@ -35,6 +73,8 @@ What you will see: the tools do not change. Two independent readers, one
 with App access only and one with Desktop access only, followed the guide
 step by step and checked each command, path and screen text against the
 code.
+
+---
 
 ## 2026-10-06: the entries of this push carry their hashes (hash: pending)
 

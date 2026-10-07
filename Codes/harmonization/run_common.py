@@ -27,6 +27,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 from typing import Any, Callable, Mapping
 
@@ -634,6 +635,31 @@ class _LiveLine:
         # it started, or None. Owner, 2026-10-03: "its been checking the
         # find result for 10 minutes now.. whsts goin gon".
         self.waiting: tuple[int, float] | None = None
+        # CHANGED (2026-10-06, Escape stops one variable): True while the
+        # person answers the stop question of a fill (hold). The fill goes
+        # on in its worker thread: its replies still count, and the line
+        # shows again at release. The lock keeps the worker and the main
+        # thread from drawing at the same time.
+        self.held = False
+        self._lock = threading.RLock()
+
+    def hold(self) -> None:
+        """Take the line away for a question while the work goes on. The
+        counts go on; release() shows the line again. Added (2026-10-06,
+        Escape stops one variable)."""
+        with self._lock:
+            if self.block is not None:
+                self.block.finish(None)
+            self.block = self.screen.block = None
+            self.held = True
+
+    def release(self) -> None:
+        """Show the line again after hold(). Added (2026-10-06, Escape
+        stops one variable)."""
+        with self._lock:
+            self.held = False
+            if self.active:
+                self.tell()
 
     def step(self, name: str, action: str) -> None:
         if not self.active:
@@ -660,6 +686,14 @@ class _LiveLine:
         styled line updates the time each second. The plain line prints it
         once, with no time.
         """
+        with self._lock:
+            self._tell(action=action, tokens=tokens, cached=cached,
+                       waiting=waiting)
+
+    def _tell(self, *, action: str | None, tokens: int | None,
+              cached: int | None, waiting: int | None) -> None:
+        """The body of tell, under the lock. CHANGED (2026-10-06, Escape
+        stops one variable): a held line counts and does not draw."""
         if tokens is not None:
             self.requests += 1
             self.tokens += max(int(tokens), 0)
@@ -670,6 +704,8 @@ class _LiveLine:
         if waiting is not None:
             self.waiting = ((int(waiting), time.monotonic())
                             if int(waiting) > 0 else None)
+        if self.held:
+            return
         if self.screen.styled:
             if self.block is None:
                 block = progress.LiveBlock(1).start(
@@ -710,12 +746,16 @@ class _LiveLine:
 
     def close(self) -> None:
         """End the line and stop its timer. After a Ctrl-C the line stays."""
-        if self.block is not None:
-            self.block.finish(None)
-        self.block = self.screen.block = None
-        self.active = False
-        self.printed = None
-        self.waiting = None
+        with self._lock:
+            if self.block is not None:
+                self.block.finish(None)
+            self.block = self.screen.block = None
+            self.active = False
+            self.printed = None
+            self.waiting = None
+            # CHANGED (2026-10-06, Escape stops one variable): a closed line
+            # is not held.
+            self.held = False
 
     def done(self) -> None:
         """At the review card: replace the line once with the done line."""

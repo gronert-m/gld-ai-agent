@@ -6605,7 +6605,17 @@ _UNRESOLVED_LOGIC = {
     # default. Owner, 2026-10-01: "we need to know if the variable is
     # missing because its not looked at."
     "fill_stopped": "not looked at: the fill stopped",
+    # CHANGED (2026-10-06, Escape stops one variable): a variable that the
+    # person stopped with Escape during the fill. Owner, 2026-10-06: "Yes,
+    # create a key to stop one variable".
+    "person_stopped": "stopped by you during the fill",
 }
+# CHANGED (2026-10-06, Escape stops one variable): the origin of the card of
+# a variable that the person stopped during the fill (section_run writes
+# it). [s] asks for a note and runs one small fill (billable), and [k]
+# skips. A rerun treats the card with no decision as a skipped card
+# (stopped_by_person).
+PERSON_STOPPED = "person_stopped"
 _NO_CONSTRUCTION = "the agent found no construction that runs today"
 UNRESOLVED_FLAG = "Unresolved: approval is unavailable"
 CODES_FLAG = "A plausible source, but the codes cannot be read"
@@ -6644,6 +6654,17 @@ def _task_record(root: Path) -> dict[str, Any]:
         return _read_json(_artifact_path(root, "task.json"))
     except (ProposalReviewError, OSError, ValueError):
         return {}
+
+
+def stopped_by_person(attempt_root: Path | str) -> bool:
+    """True when the attempt is the card of a variable that the person
+    stopped during the fill (task.json origin PERSON_STOPPED). Any read
+    error gives False. Added (2026-10-06, Escape stops one variable)."""
+    try:
+        return _task_record(_attempt_root(attempt_root)).get("origin") \
+            == PERSON_STOPPED
+    except (ProposalReviewError, OSError, ValueError):
+        return False
 
 
 def _unresolved_proposal(root: Path) -> bool:
@@ -6792,6 +6813,11 @@ def outcome(attempt_root: Path | str) -> str:
         if state.failure_stage is not None or _unresolved_proposal(root):
             return "unresolved"
         return "skipped"
+    # CHANGED (2026-10-06, Escape stops one variable): the card of a
+    # variable that the person stopped counts as a skipped unresolved card
+    # while it has no decision.
+    if state.decision is None and stopped_by_person(root):
+        return "unresolved"
     return "open"
 
 

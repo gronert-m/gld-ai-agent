@@ -174,6 +174,7 @@ import code_cards  # noqa: E402
 import constructions  # noqa: E402
 import data_checks  # noqa: E402
 import document_access  # noqa: E402
+import escape_keys  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
@@ -226,6 +227,10 @@ _NEEDED = {
     # variable. Owner, 2026-10-01: "we need to know if the variable is
     # missing because its not looked at."
     "fill_stopped": "A fill that reaches this variable ([s] on the card).",
+    # CHANGED (2026-10-06, Escape stops one variable): a variable that the
+    # person stopped with Escape during the fill. Owner, 2026-10-06: "Yes,
+    # create a key to stop one variable".
+    "person_stopped": "A new fill with your note ([s] on the card).",
 }
 # CHANGED (2026-10-01, B2 new constructions): the variables whose checker
 # context takes the keys of the B2 key plan (decision B2-D32).
@@ -282,6 +287,76 @@ NOT_IN_FIND = ("The {agent} find does not cover {variable}, so the agent gets "
                "no question of the find for it.")
 GATEWAY_STOP_NO_STEP = ("The run stopped: the gateway gave {fault}. Run the "
                         "command again to retry it.")
+# CHANGED (2026-10-06, Escape stops one variable). Owner, 2026-10-05: "so
+# lets say the model is running for a variabel and i want this to stop. how
+# do i do taht", and 2026-10-06: "Yes, create a key to stop one variable".
+# While a fill runs, Escape asks which variable to stop (ask_stop). KEYS
+# gives the key source of each fill (None when stdin is not a terminal), as
+# card_conversation.KEYS does for the [s] conversation. A stopped variable
+# gets the unresolved card of the origin person_stopped: [s] asks for a note
+# and runs one small fill (billable), and [k] skips. A rerun treats that
+# card as a skipped card. Ctrl-C (Ctrl-Break on Windows) still stops the run.
+KEYS: Callable[[], Any] = escape_keys.terminal_keys
+PERSON_STOPPED = proposal_review.PERSON_STOPPED
+STOP_HELP = "Esc stops one variable of this fill."
+STOP_CHOICE = "Stop which variable? {choices} (Enter goes back): "
+STOP_ONE = "Stop {variable}? Type yes to stop it (Enter goes back): "
+STOP_NUMBER = "Type a number from 1 to {count}, or press Enter to go back."
+STOP_NONE = "Nothing was stopped."
+STOPPED_GO_ON = "{variable} stopped. The other variables go on."
+STOPPED_LAST = "{variable} stopped. No variable is left, so the fill stops."
+STOP_TOO_LATE = "{variable} is not open now. Nothing was stopped."
+PERSON_STOP_ISSUE = "You stopped this variable during the fill."
+NO_REVISED_STOPPED = "No revised {variable} proposal: you stopped it."
+
+
+def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
+    """The stop question of Escape during a fill: the variable to stop, or
+    None.
+
+    Added (2026-10-06, Escape stops one variable). With two or more open
+    variables, one line numbers them, and the person types a number. Enter
+    alone, a line with no printable character (an Escape and Enter) and the
+    end of input go back. Another answer gives one line and asks again. With
+    one open variable, only a typed yes stops it, and any other answer goes
+    back. A Ctrl-C at the question goes up and stops the run."""
+    names = [str(name) for name in names]
+    if not names:
+        return None
+
+    def typed(prompt: str) -> str | None:
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            return None
+        return proposal_review._terminal_text(answer).strip()
+
+    if len(names) == 1:
+        answer = typed(STOP_ONE.format(variable=names[0]))
+        return names[0] if answer is not None \
+            and answer.casefold() == "yes" else None
+    choices = "  ".join(f"{number} {name}"
+                        for number, name in enumerate(names, 1))
+    while True:
+        answer = typed(STOP_CHOICE.format(choices=choices))
+        if not answer:
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(names):
+            return names[int(answer) - 1]
+        screen.mark("fail", STOP_NUMBER.format(count=len(names)), whole=True)
+
+
+def _takes_stop(fill: Callable) -> bool:
+    """True when the fill takes the key source and the stop question (the
+    default fill does; a fill of a test may not). Added (2026-10-06, Escape
+    stops one variable)."""
+    try:
+        parameters = inspect.signature(fill).parameters
+    except (TypeError, ValueError):
+        return False
+    return "keys" in parameters and "stop_question" in parameters
+
+
 # Decision D4: the error types of a receipt written before B4a that a
 # gateway error caused. Such a receipt counts as an interruption, so the
 # rerun repeats its fill.
@@ -1537,6 +1612,9 @@ def run_agent(
     data_checks.bind_run(survey, store)
     held: dict[str, Any] = {}
     payload: Any = None
+    # CHANGED (2026-10-06, Escape stops one variable): the attempt names of
+    # the cards of the variables that the person stopped in this run.
+    fresh: set[str] = set()
 
     def tell(**fields: Any) -> None:
         tokens = fields.get("tokens")
@@ -1629,6 +1707,14 @@ def run_agent(
                 and state_record.next_action == "complete":
             return "approve"
         if state_record.decision == "skip":
+            return "skip"
+        # CHANGED (2026-10-06, Escape stops one variable): the card of a
+        # variable that the person stopped, with no decision, counts as a
+        # skipped card. The card of a stop of this run shows once (fresh).
+        root = getattr(state_record, "attempt_root", None)
+        if state_record.decision is None and root is not None \
+                and Path(root).name not in fresh \
+                and proposal_review.stopped_by_person(root):
             return "skip"
         return None
 
@@ -1954,10 +2040,12 @@ def run_agent(
         return built[0] if built is not None else None
 
     def unresolved(variable: str, origin: str, reason: str | None,
-                   **fields: Any) -> None:
-        _unresolved_attempt(survey, payload_of(variable), variable,
-                            section=section_of(variable), origin=origin,
-                            reason=reason, **fields)
+                   **fields: Any) -> Path:
+        # CHANGED (2026-10-06, Escape stops one variable): it returns the
+        # attempt.
+        return _unresolved_attempt(survey, payload_of(variable), variable,
+                                   section=section_of(variable), origin=origin,
+                                   reason=reason, **fields)
 
     def waits(variable: str, names: Sequence[str],
               attempt: Path | None = None) -> None:
@@ -2048,12 +2136,53 @@ def run_agent(
         after a stop between the receipt and the card) gives the card
         fill_stopped, "not looked at" or "not finished". Another failed
         receipt gives fill_failed, as before."""
+        # CHANGED (2026-10-06, Escape stops one variable): a receipt of a
+        # variable that the person stopped gives its card, which a rerun
+        # treats as a skipped card.
+        if failure.get("stopped_by") == section_session.STOPPED_BY_PERSON:
+            person_card(variable, fresh_card=False)
+            return
         stop = failure.get("stop")
         if isinstance(stop, str) and stop in section_session.FILL_STOPS:
             stopped_card(variable, section_session.fill_stop_logic(
                 stop, bool(failure.get("looked_at"))))
             return
         unresolved(variable, "fill_failed", failure.get("reason"))
+
+    def person_card(variable: str, *, fresh_card: bool) -> None:
+        """The unresolved card of a variable that the person stopped with
+        Escape during the fill (origin person_stopped). A card of a stop of
+        this run shows once (``fresh_card``); a rerun treats the card with
+        no decision as a skipped card. Added (2026-10-06, Escape stops one
+        variable)."""
+        attempt = unresolved(variable, PERSON_STOPPED, PERSON_STOP_ISSUE)
+        if fresh_card:
+            fresh.add(attempt.name)
+
+    def stopped_by_person(variable: str) -> bool:
+        """True when the failure receipt of the current attempt says that
+        the person stopped the variable (Added 2026-10-06)."""
+        attempt = state_of(variable)[0]
+        failure = _failure_record(attempt) if attempt is not None else None
+        return isinstance(failure, Mapping) \
+            and failure.get("stopped_by") == section_session.STOPPED_BY_PERSON
+
+    def stop_question(names: list[str], stop: Callable[[str], bool]) -> None:
+        """Escape during the fill, in the main thread (ask_stop). The live
+        line holds while the person answers, and the fill goes on. A
+        Ctrl-C at the question goes up and stops the run. Added
+        (2026-10-06, Escape stops one variable)."""
+        live.hold()
+        name = ask_stop(screen, names)
+        if name is None:
+            screen.dim(STOP_NONE)
+        elif not stop(name):
+            screen.mark("flag", STOP_TOO_LATE.format(variable=name), whole=True)
+        else:
+            screen.mark("flag", (STOPPED_GO_ON if len(names) > 1
+                                 else STOPPED_LAST).format(variable=name),
+                        whole=True)
+        live.release()
 
     def stopped_card(variable: str, logic: str) -> None:
         """B4a item 5: the unresolved card of a variable that a stopped fill
@@ -2079,10 +2208,17 @@ def run_agent(
         ``given`` for every fill, after covering, so each variable of the
         batch has an entry."""
         found = the_find() if given is None else given
+        # CHANGED (2026-10-06, Escape stops one variable): the key source of
+        # the fill and its help line, when the fill takes them and stdin is
+        # a terminal.
+        options: dict[str, Any] = {}
+        keys = KEYS() if _takes_stop(fill) else None
+        if keys is not None:
+            options.update(keys=keys, stop_question=stop_question)
+            screen.dim(STOP_HELP)
         live.label = section
         live.step("fill", child_screen.WAITING)
         before = {name: state_of(name)[0] for name in names}
-        options: dict[str, Any] = {}
         if extract_agent:
             universe = labor_universe()
             if universe is not None:
@@ -2127,26 +2263,39 @@ def run_agent(
             # card loop starts. Before, every variable was in the find.
             given = covering(found, names)
         failed, stop, stopped = the_fill(names, note, given)
+        # CHANGED (2026-10-06, Escape stops one variable): the variables that
+        # the person stopped, from their receipts.
+        by_person = [name for name in failed
+                     if name not in stopped and stopped_by_person(name)]
         for name, reason in failed.items():
             # CHANGED (2026-10-01, B4a item 5): a variable that the stop left
             # open gets the card fill_stopped ("not looked at" or "not
             # finished"). Another failed variable gets fill_failed as before.
             if name in stopped:
                 stopped_card(name, stopped[name])
+            elif name in by_person:
+                person_card(name, fresh_card=True)
             else:
                 unresolved(name, "fill_failed", reason)
         # CHANGED (2026-10-01, B4a item 5): with a stop, the end line of the
         # fill is a flag that says which limit stopped it.
         limit = (section_session.FILL_STOPS[stop] if stop is not None else None)
+        # CHANGED (2026-10-06, Escape stops one variable): the line counts
+        # the variables that the person stopped, when there are any.
+        mine = f", {len(by_person)} stopped by you" if by_person else ""
         if note is None and limit is not None:
             screen.mark("flag", f"{section} proposals received: "
-                        f"{len(names) - len(failed)} of {len(names)}. "
+                        f"{len(names) - len(failed)} of {len(names)}{mine}. "
                         f"{limit[:1].upper()}{limit[1:]}.", whole=True)
         elif note is None:
             screen.mark("done", f"{section} proposals received: "
-                        f"{len(names) - len(failed)} of {len(names)}", whole=True)
+                        f"{len(names) - len(failed)} of {len(names)}{mine}",
+                        whole=True)
         elif limit is not None:
             screen.mark("flag", f"No revised {names[0]} proposal: {limit}.",
+                        whole=True)
+        elif by_person:
+            screen.mark("flag", NO_REVISED_STOPPED.format(variable=names[0]),
                         whole=True)
         elif not failed:
             screen.mark("done", f"Revised {names[0]} proposal received", whole=True)

@@ -27,6 +27,14 @@ No key shows on the screen, and no key is saved.
 A tool of the agent that needs a typed answer (write_readme asks for a
 typed yes) runs in the main thread (MainCalls). The watcher stops for it
 and starts again after it, so the answer goes to the question.
+
+CHANGED (2026-10-06, Escape stops one variable). Owner, 2026-10-06: "Yes,
+create a key to stop one variable". The fill of an agent uses the same
+watcher with ``on_escape``. Escape then asks the stop question of the run
+in the main thread and does not end the watch: the key source stops for
+the question and starts again after it, and the work goes on. With no
+``on_escape``, Escape raises Escaped as before, so Escape in the [s]
+conversation still stops one message.
 """
 from __future__ import annotations
 
@@ -318,14 +326,23 @@ def _stop(keys: Any) -> None:
 
 def watch(work: Callable[[], Any], keys: Any, *,
           calls: MainCalls | None = None,
-          poll: float = POLL_SECONDS) -> Any:
+          poll: float = POLL_SECONDS,
+          on_escape: Callable[[], None] | None = None,
+          name: str = "card-conversation-turn") -> Any:
     """Run ``work`` in a worker thread while the main thread watches
     ``keys``, and return its result or raise its error.
 
     Raises Escaped when the person presses Escape first. The worker can
     still run then. A KeyboardInterrupt (Ctrl-C) in the main thread goes
     up. ``calls`` holds the functions that the work asks the main thread to
-    run (MainCalls). The key source stops in every case."""
+    run (MainCalls). The key source stops in every case.
+
+    CHANGED (2026-10-06, Escape stops one variable): with ``on_escape``,
+    Escape does not raise. The key source stops, ``on_escape()`` runs in
+    the main thread (it can ask the person), the key source starts again,
+    and the watch goes on until the work ends. An error of ``on_escape``
+    (a Ctrl-C at its question) goes up. ``name`` is the name of the
+    worker thread."""
     box: dict[str, Any] = {}
     done = threading.Event()
 
@@ -337,8 +354,7 @@ def watch(work: Callable[[], Any], keys: Any, *,
         finally:
             done.set()
 
-    worker = threading.Thread(target=run, name="card-conversation-turn",
-                              daemon=True)
+    worker = threading.Thread(target=run, name=name, daemon=True)
     watching = False
     try:
         watching = _start(keys)
@@ -350,7 +366,14 @@ def watch(work: Callable[[], Any], keys: Any, *,
                 continue
             if watching:
                 if keys.escape(poll):
-                    raise Escaped(worker)
+                    if on_escape is None:
+                        raise Escaped(worker)
+                    # The question reads the typed line in the normal
+                    # terminal mode. An error here goes up, and the
+                    # finally below stops the key source.
+                    _stop(keys)
+                    on_escape()
+                    watching = _start(keys)
             else:
                 done.wait(poll)
     finally:

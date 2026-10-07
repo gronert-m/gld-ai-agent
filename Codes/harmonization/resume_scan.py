@@ -301,7 +301,11 @@ def decided(survey: Path | str, variable: str, revision: str | None) -> str | No
 
     The checks are those of run_common._current_attempt (_current_attempt)
     and of the decision rule of section_run: the attempt is approved with
-    nothing left to do, or skipped. Any read error means not decided."""
+    nothing left to do, or skipped. Any read error means not decided.
+
+    CHANGED (2026-10-06, Escape stops one variable): the card of a variable
+    that the person stopped during the fill, with no decision, is "skip": a
+    rerun treats it as a skipped card (proposal_review.stopped_by_person)."""
     if not revision:
         return None
     try:
@@ -314,6 +318,8 @@ def decided(survey: Path | str, variable: str, revision: str | None) -> str | No
     if state.decision == "approve" and state.next_action == "complete":
         return "approve"
     if state.decision == "skip":
+        return "skip"
+    if state.decision is None and proposal_review.stopped_by_person(attempt):
         return "skip"
     return None
 

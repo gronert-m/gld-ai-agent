@@ -1398,7 +1398,9 @@ prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
 problem), and an approved result that changed. The counts keep unresolved
 apart from skipped. Build B4a adds one reason: a fill that stopped before
 it finished the variable ("not looked at" or "not finished", see **Not
-looked at**).
+looked at**). Since 2026-10-06 one more reason exists: the person stopped
+the variable during the fill ("stopped by you during the fill", see
+**Variable stop**).
 
 **Not looked at.** The reason on the **unresolved card** of a variable that
 a **fill session** did not finish, because the fill stopped at its request
@@ -1522,7 +1524,30 @@ ends." Ctrl-C stops the run, at the question and while the agent works,
 and the completed work is kept (on Windows, Ctrl-C copies text, and
 Ctrl-Break stops the run). Since 2026-10-02 (owner: "can we not use
 control C to stop one message can we use escape?"); before, a Ctrl-C cut
-the message, and a second Ctrl-C within 2 seconds stopped the run.
+the message, and a second Ctrl-C within 2 seconds stopped the run. During a
+**fill session**, Escape is a **variable stop** instead.
+
+**Variable stop.** The stop of one variable with the Escape key while the
+paid fill of an agent runs. The fill has one slot for each variable of its
+batch. With two or more open
+variables, one line numbers them ("Stop which variable? 1 age  2 male
+(Enter goes back): "), and the person types the number. With one open
+variable, only a typed yes stops it. Enter alone goes back, and nothing
+stops. The slot of the stopped variable closes: it refuses a later
+submission or repair, the next tool reply tells the model, and the other
+variables go on. A request in flight ends, and its request-log row stays.
+A stop starts no request. The line "<variable> stopped. The other variables
+go on." follows, and the fill line counts "1 stopped by you". The variable
+gets an **unresolved card** with the origin `person_stopped`: its LOGIC
+line is "stopped by you during the fill", [s] asks for a note and runs one
+small fill (billable), and [k] skips. Its receipt has the status "failed"
+and "stopped_by": "person", also after a Ctrl-C, so a rerun never fills it
+again by itself. A rerun treats that card with no decision as a skipped
+card: no card shows, and the counts give it as unresolved. Ctrl-C
+(Ctrl-Break on Windows) still stops the whole run. Escape in a **card
+conversation** is still a **cut message**. The find has no slot for each
+variable, so Escape does nothing there. Since 2026-10-06 (owner: "Yes,
+create a key to stop one variable").
 
 **Short text table.** The NUMBERS rows of a text result with at most 12
 distinct values, each of at most 30 characters (for example `wave`): one

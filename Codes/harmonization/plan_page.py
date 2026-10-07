@@ -154,6 +154,9 @@ LS_FIND = ("With a questionnaire or a codebook, one questionnaire read of at "
 LS_AGE_RULE = "The labor-age rule runs after age and minlaborage are approved."
 FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
                "pages that it needs.")
+# CHANGED (2026-10-06, Escape stops one variable): the line under the fill
+# row of the section page (section_run.STOP_HELP is the line of the fill).
+FILL_ESCAPE = "Esc stops one variable while the fill runs."
 # CHANGED (2026-10-01, B4a item 1): the saved run on the page of the whole
 # run, and the resume prompt. Owner, 2026-10-01: "it should ask: continue
 # where you left off at [variable]. If no previous run, no need to mention
@@ -966,6 +969,10 @@ class PlanPage:
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
         s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} requests. "
               "[s] on a card opens a conversation with the agent.", 4)
+        # CHANGED (2026-10-06, Escape stops one variable): one more line
+        # names the key that stops one variable of the fill. Owner,
+        # 2026-10-06: "Yes, create a key to stop one variable".
+        s.dim(FILL_ESCAPE, 4)
         self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
         self.row(6, "show one card per variable", s.c("dim", "free"))
         s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")

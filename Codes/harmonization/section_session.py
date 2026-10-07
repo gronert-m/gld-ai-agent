@@ -85,6 +85,7 @@ variable by 0 - 14, 15 - 19 and 20 and above, but it cannot do that".
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import hashlib
 import io
@@ -94,11 +95,12 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -111,6 +113,7 @@ import benchmark_tools  # noqa: E402
 import code_name  # noqa: E402
 import data_checks  # noqa: E402
 import document_text  # noqa: E402
+import escape_keys  # noqa: E402
 import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -166,6 +169,19 @@ LAST_REQUEST_NOTICE = (
 # tool that the session does not offer (owner addition, 2026-10-02). It
 # counts as no progress, as the failed call of before did.
 UNKNOWN_TOOL = "This session does not offer that tool. Its tools are: {names}."
+# CHANGED (2026-10-06, Escape stops one variable): the texts of a variable
+# that the person stopped during the fill. Owner, 2026-10-06: "Yes, create a
+# key to stop one variable". The model gets PERSON_STOP_NOTICE in the next
+# tool reply (the key "notice" of the JSON reply) and PERSON_STOP_REFUSAL for
+# a later submission or repair of that variable. PERSON_STOP_REASON is the
+# reason of its failure receipt.
+PERSON_STOP_NOTICE = ("The person stopped {variable}. Send no submission or "
+                      "repair for {variable}. Go on with the other variables.")
+PERSON_STOP_REFUSAL = ("The person stopped this variable. Send no submission "
+                       "or repair for it.")
+PERSON_STOP_REASON = "The person stopped this variable during the fill."
+# The receipt value of "stopped_by" for that variable.
+STOPPED_BY_PERSON = "person"
 
 
 def unknown_tool_reply(tools: Sequence[Mapping[str, Any]]) -> str:
@@ -3169,6 +3185,10 @@ class VariableAgentSession:
         self.accepted_persisted = False
         self._accepted_proposal: dict[str, Any] | None = None
         self._accepted_validation: dict[str, Any] | None = None
+        # CHANGED (2026-10-06, Escape stops one variable): True when the
+        # person stopped this variable during the fill (a fill slot only,
+        # SectionFillSession.stop_variable). The slot is then closed.
+        self.stopped_by_person = False
         # CHANGED (2026-10-01, B4b items 27 and 28): the variables that the
         # current request submitted or repaired, the number of the request
         # that carries the last-request notice, and (on a fill slot) whether
@@ -4338,7 +4358,12 @@ class SectionFillResult:
     the fill stopped with a variable still open, else None. ``stopped`` maps
     each variable that the stop left open to its LOGIC text
     (fill_stop_logic). Each of them is in ``failed`` too, with its reason as
-    before."""
+    before.
+
+    CHANGED (2026-10-06, Escape stops one variable): ``by_person`` names
+    the variables that the person stopped with Escape, in batch order. Each
+    of them is in ``failed`` too, with PERSON_STOP_REASON, and none is in
+    ``stopped``."""
 
     accepted: dict[str, SessionResult]
     failed: dict[str, str]
@@ -4346,6 +4371,7 @@ class SectionFillResult:
     attempts: dict[str, Path] = field(default_factory=dict)
     stop: str | None = None
     stopped: dict[str, str] = field(default_factory=dict)
+    by_person: tuple[str, ...] = ()
 
 
 class SectionFillSession(VariableAgentSession):
@@ -4361,6 +4387,17 @@ class SectionFillSession(VariableAgentSession):
     The class does not call the VariableAgentSession ``__init__``. It sets
     the attributes that the inherited evidence, stall and request-log
     methods read.
+
+    CHANGED (2026-10-06, Escape stops one variable). Owner, 2026-10-06:
+    "Yes, create a key to stop one variable". With ``keys`` (a key source of
+    escape_keys) and ``stop_question``, the turn runs in a worker thread,
+    and the main thread watches the keys. Escape calls
+    ``stop_question(open_variables, stop_variable)`` in the main thread.
+    stop_variable closes the slot of one open variable: the slot refuses a
+    later submission or repair, the next tool reply tells the model, and the
+    other slots go on. A request in flight ends, and its log row stays. A
+    stop never starts a request. A Ctrl-C during the worker turn fences the
+    worker (_halt), as the [s] conversation does.
     """
 
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
@@ -4413,7 +4450,21 @@ class SectionFillSession(VariableAgentSession):
         documents: Any = None,
         chain_check: Mapping[str, Any] | None = None,
         column_index: bool = False,
+        keys: Any = None,
+        stop_question: Callable[[list[str], Callable[[str], bool]], None]
+        | None = None,
     ) -> None:
+        # CHANGED (2026-10-06, Escape stops one variable): the key source and
+        # the stop question of the run (None: no key is watched), the lock of
+        # the slots, the stop notices that wait for the next tool reply, and
+        # the fence of a Ctrl-C. They exist first, because the slots get
+        # _tell below.
+        self.keys = keys
+        self.stop_question = stop_question
+        self._stop_lock = threading.RLock()
+        self._stop_notices: list[str] = []
+        self._halted = False
+        self._turn_running = False
         self.status = status
         self.documents = documents
         # CHANGED (2026-10-04, routes build, addition D): the result of
@@ -4677,17 +4728,24 @@ class SectionFillSession(VariableAgentSession):
         return parts
 
     def _slot_open(self, slot: VariableAgentSession) -> bool:
+        # CHANGED (2026-10-06, Escape stops one variable): a slot that the
+        # person stopped is closed.
         return not (slot.accepted_persisted or slot.proposal_persisted
-                    or slot.no_valid_path_remaining)
+                    or slot.no_valid_path_remaining
+                    or getattr(slot, "stopped_by_person", False))
 
     def should_stop(self) -> bool:
         """Stop when every slot is closed, at the audit failure, after three
-        stalled requests, or at the request limit."""
+        stalled requests, or at the request limit.
+
+        CHANGED (2026-10-06, Escape stops one variable): and after a Ctrl-C
+        during the worker turn (the fence of _halt)."""
         return (
             not any(self._slot_open(slot) for slot in self.slots.values())
             or self.request_audit_failed
             or self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS
             or self.observed_requests >= self.REQUEST_LIMIT
+            or getattr(self, "_halted", False)
         )
 
     def _open_variables(self) -> list[str]:
@@ -4698,7 +4756,67 @@ class SectionFillSession(VariableAgentSession):
         self._made_no_progress()
         return _canonical_json({"status": "refused", "reason": reason})
 
+    @contextlib.contextmanager
+    def _slots_held(self) -> Iterator[None]:
+        """The lock of the slots. The wait in the main thread stops at a
+        Ctrl-C (Added 2026-10-06, Escape stops one variable)."""
+        while not self._stop_lock.acquire(timeout=escape_keys.POLL_SECONDS):
+            pass
+        try:
+            yield
+        finally:
+            self._stop_lock.release()
+
+    def stop_variable(self, variable: str) -> bool:
+        """Close the slot of one open variable that the person stopped, and
+        queue its notice for the next tool reply. False when the variable is
+        not an open variable of the batch (for example, its proposal was
+        accepted while the person answered). A submit or repair call that
+        runs ends first (the lock). Nothing here starts a request.
+
+        Added (2026-10-06, Escape stops one variable). Owner, 2026-10-06:
+        "Yes, create a key to stop one variable"."""
+        with self._slots_held():
+            slot = self.slots.get(variable)
+            if slot is None or not self._slot_open(slot) or self._halted:
+                return False
+            slot.stopped_by_person = True
+            self._stop_notices.append(variable)
+            return True
+
+    def _with_stop_notices(self, reply: Any) -> Any:
+        """The reply with the notices of the variables that the person
+        stopped since the last tool reply (PERSON_STOP_NOTICE). A JSON object
+        reply gets the key "notice"; another reply gets the notice as its
+        first line. A ToolResult keeps its documents. Added (2026-10-06,
+        Escape stops one variable)."""
+        with self._stop_lock:
+            names, self._stop_notices = self._stop_notices, []
+        if not names:
+            return reply
+        notice = " ".join(PERSON_STOP_NOTICE.format(variable=name)
+                          for name in names)
+        text = str(reply)
+        try:
+            value = json.loads(text)
+        except ValueError:
+            value = None
+        if isinstance(value, dict):
+            text = _canonical_json({**value, "notice": notice})
+        else:
+            text = notice + "\n" + text
+        if isinstance(reply, ToolResult):
+            return ToolResult(text, reply.documents)
+        return text
+
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> str | ToolResult:
+        """One tool call of the fill, with the stop notices of the person
+        (CHANGED 2026-10-06, Escape stops one variable: _with_stop_notices).
+        The rules of each tool are in _fill_dispatch."""
+        return self._with_stop_notices(self._fill_dispatch(name, arguments))
+
+    def _fill_dispatch(self, name: str,
+                       arguments: Mapping[str, Any]) -> str | ToolResult:
         if self.should_stop():
             return self._stopped_reply()
         if name == "read_column_profiles":
@@ -4749,37 +4867,52 @@ class SectionFillSession(VariableAgentSession):
         if name in {proposal_transport.TOOL_NAME,
                     getattr(proposal_transport, "REPAIR_TOOL_NAME",
                             "repair_variable_proposal")}:
-            variable = arguments.get("variable") \
-                if isinstance(arguments, Mapping) else None
-            slot = self.slots.get(variable) if isinstance(variable, str) else None
-            if slot is None:
-                return self._refused("This variable is not in this batch.")
-            if slot.accepted_persisted or slot.proposal_persisted:
-                return self._refused("This variable is already accepted.")
-            if slot.no_valid_path_remaining:
-                return self._refused(
-                    "This variable has no submission or repair left.")
-            # CHANGED (2026-10-01, B4b item 27): the call reached the slot, so
-            # the request log names its variable. A call that the batch
-            # refused above adds no name (decision B4b-D18).
-            self._note_request_variable(variable)
-            # CHANGED (2026-10-01, B4b item 28): the slot records the notice
-            # in its receipt when this call runs during the notice request.
-            slot._last_request = self._during_notice_request()
-            slot._request_made_progress = False
-            slot._request_stalled = False
-            try:
-                return slot.dispatch(name, arguments)
-            finally:
-                # A slot that raises has already refreshed its own state.
-                if slot._request_made_progress:
-                    self._request_made_progress = True
-                if slot._request_stalled:
-                    self._request_stalled = True
+            # CHANGED (2026-10-06, Escape stops one variable): the call runs
+            # under the lock of the slots, so a stop of the person comes
+            # before it (and the call is refused) or after it (and the stop
+            # finds the slot closed when the call saved the proposal).
+            with self._stop_lock:
+                return self._slot_call(name, arguments)
         # CHANGED (2026-10-02, document access): one refusal that names the
         # tools of the session, and no progress.
         return self._refused(UNKNOWN_TOOL.format(names=", ".join(
             str(tool.get("name")) for tool in self.tools)))
+
+    def _slot_call(self, name: str, arguments: Mapping[str, Any]) -> str | ToolResult:
+        """One submit or repair call, sent to the slot of its variable.
+        CHANGED (2026-10-06, Escape stops one variable): moved here from
+        dispatch with no change, except the refusal of a stopped slot."""
+        if self._halted:
+            return self._stopped_reply()
+        variable = arguments.get("variable") \
+            if isinstance(arguments, Mapping) else None
+        slot = self.slots.get(variable) if isinstance(variable, str) else None
+        if slot is None:
+            return self._refused("This variable is not in this batch.")
+        if getattr(slot, "stopped_by_person", False):
+            return self._refused(PERSON_STOP_REFUSAL)
+        if slot.accepted_persisted or slot.proposal_persisted:
+            return self._refused("This variable is already accepted.")
+        if slot.no_valid_path_remaining:
+            return self._refused(
+                "This variable has no submission or repair left.")
+        # CHANGED (2026-10-01, B4b item 27): the call reached the slot, so
+        # the request log names its variable. A call that the batch
+        # refused above adds no name (decision B4b-D18).
+        self._note_request_variable(variable)
+        # CHANGED (2026-10-01, B4b item 28): the slot records the notice
+        # in its receipt when this call runs during the notice request.
+        slot._last_request = self._during_notice_request()
+        slot._request_made_progress = False
+        slot._request_stalled = False
+        try:
+            return slot.dispatch(name, arguments)
+        finally:
+            # A slot that raises has already refreshed its own state.
+            if slot._request_made_progress:
+                self._request_made_progress = True
+            if slot._request_stalled:
+                self._request_stalled = True
 
     def _chain_facts(self) -> dict[str, Any] | None:
         """The runtime part route_chain of a batch with route variables
@@ -4888,6 +5021,10 @@ class SectionFillSession(VariableAgentSession):
 
     @staticmethod
     def _failure_reason(slot: VariableAgentSession) -> str:
+        # CHANGED (2026-10-06, Escape stops one variable): the reason of a
+        # variable that the person stopped.
+        if getattr(slot, "stopped_by_person", False):
+            return PERSON_STOP_REASON
         if slot.proposal_persisted and not slot.accepted_persisted:
             return (f"The {slot.variable} proposal was saved, but its "
                     "acceptance receipt could not be completed.")
@@ -4897,9 +5034,95 @@ class SectionFillSession(VariableAgentSession):
             return "The agent sent no valid proposal for this variable."
         return "The agent sent no proposal for this variable."
 
+    def _observe_request(self, record: Mapping[str, Any]) -> None:
+        """The audit row of one request, under the lock of the slots.
+        After a Ctrl-C during the worker turn, the row of the request in
+        flight exists (_halt), so a late record is dropped. Added
+        (2026-10-06, Escape stops one variable)."""
+        with self._stop_lock:
+            if self._halted:
+                return
+            super()._observe_request(record)
+
+    def _tell(self, **fields: Any) -> None:
+        """The live line. After a Ctrl-C during the worker turn, the worker
+        does not change it. Added (2026-10-06, Escape stops one
+        variable)."""
+        if getattr(self, "_halted", False) \
+                and threading.current_thread() is not threading.main_thread():
+            return
+        super()._tell(**fields)
+
+    def _escape(self) -> None:
+        """Escape during the worker turn, in the main thread: the stop
+        question of the run with the open variables. With no open variable,
+        nothing is asked. Added (2026-10-06, Escape stops one variable)."""
+        names = self._open_variables()
+        if not names or self._halted or self.stop_question is None:
+            return
+        self.stop_question(names, self.stop_variable)
+
+    def _run_turn(self) -> None:
+        """The turn of the fill. With a key source and a stop question, the
+        turn runs in a worker thread and Escape asks the stop question
+        (escape_keys.watch with on_escape). Without them, the turn runs in
+        this thread as before.
+
+        A Ctrl-C (or another error of the watch or of the question) while
+        the worker still runs fences the worker (_halt) and goes up. An
+        error of the turn itself goes up as before. Added (2026-10-06,
+        Escape stops one variable)."""
+        def work() -> Any:
+            self._turn_running = True
+            try:
+                return self.runner.run_turn(self._initial_text,
+                                            retry_text=self._rehydrate)
+            finally:
+                self._turn_running = False
+
+        if self.keys is None or self.stop_question is None:
+            work()
+            return
+        try:
+            escape_keys.watch(work, self.keys, on_escape=self._escape,
+                              name="section-fill-turn")
+        except BaseException:
+            if self._turn_running:
+                self._halt()
+            raise
+
+    def _halt(self) -> None:
+        """A Ctrl-C stopped the run while the worker turn ran. The fence
+        acts at once: the worker starts no tool and no request. A submit or
+        repair call that runs ends first (the lock), because it can save a
+        proposal. Then each request that the runner counted and the log did
+        not get gets one row with the status "interrupted", as in the [s]
+        conversation (card_conversation._stop_run). A second Ctrl-C during
+        the wait goes up at once. Added (2026-10-06, Escape stops one
+        variable)."""
+        self._halted = True
+        with self._slots_held():
+            try:
+                requests = int(dict(self.runner.usage()).get("requests", 0))
+            except (TypeError, ValueError):
+                return
+            names = frozenset(str(tool.get("name")) for tool in self.tools)
+            while requests > self.request_logger.records \
+                    and not self.request_audit_failed:
+                VariableAgentSession._observe_request(
+                    self, readiness_chat.request_record(
+                        request_no=self.request_logger.records + 1,
+                        status="interrupted", tool_names=names))
+
     def run(self) -> SectionFillResult:
-        """Run the batch turn. Each accepted proposal is already saved."""
-        self.runner.run_turn(self._initial_text, retry_text=self._rehydrate)
+        """Run the batch turn. Each accepted proposal is already saved.
+
+        CHANGED (2026-10-06, Escape stops one variable): the turn is
+        _run_turn, and the result names the variables that the person
+        stopped (``by_person``). A fill whose every variable the person
+        stopped before its first request has no request, and that is no
+        audit fault."""
+        self._run_turn()
         usage = dict(self.runner.usage())
         try:
             requests = int(usage.get("requests", 0))
@@ -4911,7 +5134,10 @@ class SectionFillSession(VariableAgentSession):
                 f"The model runner exceeded the {self.REQUEST_LIMIT}-request "
                 "batch limit."
             )
-        if (self.request_audit_failed or requests < 1
+        by_person = tuple(name for name, slot in self.slots.items()
+                          if getattr(slot, "stopped_by_person", False))
+        nothing_left = bool(by_person) and not self._open_variables()
+        if (self.request_audit_failed or (requests < 1 and not nothing_left)
                 or self.request_logger.records != requests):
             raise SectionSessionError(
                 "The value-free request audit is incomplete."
@@ -4946,7 +5172,7 @@ class SectionFillSession(VariableAgentSession):
                         stop, bool(slot.submission_attempted))
         return SectionFillResult(accepted=accepted, failed=failed, usage=usage,
                                  stop=stop if stopped else None,
-                                 stopped=stopped)
+                                 stopped=stopped, by_person=by_person)
 
 
 def _load_json(path: Path) -> Any:
@@ -5298,7 +5524,8 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
                      stop: str | None = None,
                      looked_at: bool | None = None,
                      interruption: str | None = None,
-                     gateway_status: str | None = None) -> None:
+                     gateway_status: str | None = None,
+                     stopped_by: str | None = None) -> None:
     """The value-free failure receipt of one variable of a batch.
 
     It has the fields of the run_variable_agent receipt. ``reason`` is
@@ -5313,6 +5540,10 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
     CHANGED (2026-10-01, B4a item 2): a gateway error also gives
     ``interruption`` ("gateway") and ``gateway_status`` (for example "HTTP
     500"), with the status "interrupted".
+
+    CHANGED (2026-10-06, Escape stops one variable): a variable that the
+    person stopped gets ``stopped_by`` ("person", STOPPED_BY_PERSON) with
+    the status "failed", so a rerun never fills it again by itself.
     """
     proposal_path = attempt_root / "proposal.json"
     acceptance_path = attempt_root / ACCEPTANCE_RECEIPT
@@ -5329,6 +5560,7 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
         **({"stop": stop, "looked_at": bool(looked_at)} if stop else {}),
         **({"interruption": interruption, "gateway_status": gateway_status}
            if interruption else {}),
+        **({"stopped_by": stopped_by} if stopped_by else {}),
         "failed_at_utc": datetime.now(timezone.utc).isoformat(),
         "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
     }
@@ -5536,8 +5768,16 @@ def run_section_fill(
     status: Callable[..., None] | None = None,
     labor_universe: Mapping[str, Any] | None = None,
     column_index: bool = False,
+    keys: Any = None,
+    stop_question: Callable[[list[str], Callable[[str], bool]], None]
+    | None = None,
 ) -> SectionFillResult:
     """Run one fill batch of a section from a ``payload_builder.PayloadBuild``.
+
+    CHANGED (2026-10-06, Escape stops one variable): ``keys`` (a key source
+    of escape_keys) and ``stop_question`` let the person stop one variable
+    with Escape (SectionFillSession). The receipt of a stopped variable has
+    the status "failed" and "stopped_by": "person", also after a Ctrl-C.
 
     CHANGED (2026-10-05, option B): ``column_index`` puts the column index of
     the assembled dataset into the evidence (the LS fill, which fills
@@ -5648,6 +5888,8 @@ def run_section_fill(
             documents=inputs.documents,
             chain_check=chain_check_of(survey, find, names),
             column_index=column_index,
+            keys=keys,
+            stop_question=stop_question,
         )
         result = session.run()
     except BaseException as error:
@@ -5655,6 +5897,15 @@ def run_section_fill(
         # writes for its one variable. It excludes model text and drafts.
         for name, attempt_root in roots.items():
             slot = session.slots.get(name) if session is not None else None
+            # CHANGED (2026-10-06, Escape stops one variable): a variable
+            # that the person stopped keeps its stop, also after a Ctrl-C.
+            if slot is not None and getattr(slot, "stopped_by_person", False):
+                _section_failure(
+                    attempt_root, harmonization_root,
+                    attempt_id=attempt_root.name, variable=name,
+                    status="failed", error_type="SectionSessionError",
+                    reason=PERSON_STOP_REASON, stopped_by=STOPPED_BY_PERSON)
+                continue
             reason = (slot.last_check_message if slot is not None
                       and slot.last_check_message else None)
             if reason is None and isinstance(error, SectionSessionError):
@@ -5678,10 +5929,14 @@ def run_section_fill(
             error_type="SectionSessionError", reason=reason,
             stop=result.stop if stopped else None,
             looked_at=(bool(session.slots[name].submission_attempted)
-                       if stopped else None))
+                       if stopped else None),
+            # CHANGED (2026-10-06, Escape stops one variable).
+            stopped_by=(STOPPED_BY_PERSON if name in result.by_person
+                        else None))
     return SectionFillResult(accepted=result.accepted, failed=result.failed,
                              usage=result.usage, attempts=dict(roots),
-                             stop=result.stop, stopped=dict(result.stopped))
+                             stop=result.stop, stopped=dict(result.stopped),
+                             by_person=tuple(result.by_person))
 
 
 def restore_current_attempt(

@@ -421,6 +421,13 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on harmonization-2 (build B4a, hash bf9f718): the unresolved card
   of a variable that the fill did not reach ("not looked at" or "not
   finished").
+- Built on feat/stop-one-variable (hash pending): the unresolved card of a
+  variable that the person stopped with Escape during the fill (origin
+  person_stopped). LOGIC says "stopped by you during the fill", NOTES says
+  "needed: A new fill with your note ([s] on the card)." and "limit: You
+  stopped this variable during the fill.", and the keys are [s] and [k]. A
+  rerun treats this card with no decision as a skipped card. Owner,
+  2026-10-06: "Yes, create a key to stop one variable".
 - Built on harmonization-2 (build B4b, hash e5c90ee): items 13 to 28 of
   SPEC.md part B4b. A card has no CHECKER block, magenta block labels and
   a thin rule between its blocks. A fail or blocked result gives one check
@@ -611,7 +618,9 @@ unless the rule names a card.
      conversation stopped: ..."), and the card stays.
    - [s] keeps the note ("What should the agent change? ") on the
      local-failure card, every "waits for" card, a card whose parent has no
-     approval, the keys_unclear card, and the cards that code rules decide:
+     approval, the keys_unclear card, the person_stopped card (CHANGED
+     2026-10-06, Escape stops one variable: [s] there runs one small fill
+     with the note, billable), and the cards that code rules decide:
      `isic_version`, `isco_version`, and `industrycat10` and `occup` when
      the detailed variable is approved. A card that code built has no [s].
      On the version pair card (build D2b), [s] is the [s] of the detailed
