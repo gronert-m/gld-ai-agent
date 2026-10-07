@@ -399,7 +399,14 @@ class TheKeysCardTests(KeysRunCase):
         self.assertTrue(context("pid")["unique_pid"])
         self.assertNotIn("unique_pid", context("hhid"))
         self.assertNotIn("household_keys", context("weight"))
-        self.assertEqual([], context("wave")["period_keys"])
+        # CHANGED (2026-10-07, the later list, item d): wave gets the period
+        # part of the key too. This assertion said [] for wave, because the
+        # B1 keys of wave took the shared_period_column "" of the assembly
+        # plan, while the payload scope and the key plan read the prep role
+        # period. The period key was read two ways; now every reader uses
+        # payload_builder.period_key_columns. wave still gets no
+        # household_keys.
+        self.assertEqual(["quarter"], context("wave")["period_keys"])
         self.assertNotIn("household_keys", context("wave"))
         # With no clear key every variable keeps the B1 keys.
         self.findings(master(KEY, {**ROLES, "quarter": "visit"}))

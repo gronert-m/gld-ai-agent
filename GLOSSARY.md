@@ -248,7 +248,10 @@ dataset is used.
 
 **Resolved key.** The key of a dataset after its duplicate rules: the
 best key, with the columns `add_to_key` adds and with `dup_seq`. The
-joins and the plan read it.
+joins and the plan read it. Since 2026-10-07, the harmonization run reads
+the resolved key of the master too: code builds hhid and pid from it, with
+the role of the rule for each added column. `dup_seq` has no role, so hhid
+and pid then get the unresolved card.
 
 **dup_seq.** The variable `add_sequence` makes: 1 for a row whose key is
 unique, and 1, 2, 3 inside a group of rows that share a key, in the order
@@ -1183,7 +1186,12 @@ with a flag when the two differ. With no column named, no approved age, a
 column that is not in the data, or nobody with an answer, the card stays
 unresolved and says why. Until 2026-10-05 the data minimum was never the
 value. Owner, 2026-10-05: "we just look at the minimum value where the
-education or labor questona are non missing".
+education or labor questona are non missing". Since 2026-10-07, code reads
+the state of the proposal (unresolved, with no value), not the words of its
+reason. Other words give the reason "the proposal gives no minimum age". On
+the card of ed_mod_age, a flag shows when the column is one that a proposal
+of educat7 or educat_orig lists and the proposal of school does not (the
+educational attainment question). The value does not change.
 
 **Value from the data.** The value of minlaborage or ed_mod_age that code
 takes from the data when no document states the minimum age: the **data
@@ -2186,7 +2194,8 @@ and its numbers, and the cross-tab tool accepts it, so the agent can code
 `wave`. The other columns of the row key (the household and the person
 line) stay hidden. The scope of the payload lists the period keys in
 `period_keys`. A payload that assigns `wave` becomes stale when the period
-keys of prep change. Owner, 2026-10-01: "Yes".
+keys of prep change. Owner, 2026-10-01: "Yes". Since 2026-10-07, the key
+checks of wave read the period keys by the same rule.
 
 **Broad fallback.** The contract rule `broad_fallback`: the model codes
 `industrycat10` or `occup` from a broad column (for example an NSO section)

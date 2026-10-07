@@ -787,7 +787,16 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
     keys are the confirmed unique key of the master dataset, when each key
     is an assembled column. The period keys hold the shared period column of
     the assembly plan when it is in that key. With no file, no key goes in,
-    and the check stays blocked."""
+    and the check stays blocked.
+
+    CHANGED (2026-10-07, the later list, item d): the period keys are the
+    parts of the person keys whose prep role is period
+    (payload_builder.period_key_columns), the rule of the payload scope and
+    of the key plan of hhid and pid. They were the shared period column of
+    the assembly plan, so the wave check and the payload could name two
+    different period keys. The master record is the one of
+    payload_builder.prep_master_records, so a key that the duplicate step
+    resolved counts too."""
     # CHANGED (2026-10-01, B2 new constructions): the trusted file read is
     # code_built.findings_masters, which the B2 key plan also reads (B2 plan,
     # R5). The rule here does not change: the first master record.
@@ -804,24 +813,7 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
         keys = list(key)
     if keys is None:
         return {}
-    period: list[str] = []
-    try:
-        import prep_paths  # noqa: PLC0415
-
-        survey = Path(survey)
-        prep = payload_builder._harmonization_output_root(survey).parent \
-            / prep_paths.PREP_DIRNAME
-        plan_path = payload_builder._assert_trusted_input_file(
-            prep / "assembly-plan.json", survey, direct_parent=prep)
-        content = plan_path.read_bytes()
-        expected = payload.input_revision["assembly_manifest"]["sha256"]
-        if hashlib.sha256(content).hexdigest() == expected:
-            column = json.loads(content.decode("utf-8")).get("shared_period_column")
-            if isinstance(column, str) and column in keys:
-                period = [column]
-    except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError,
-            payload_builder.PayloadBuildError):
-        period = []
+    period = payload_builder.period_key_columns(masters, keys)
     return {"person_keys": keys, "period_keys": period}
 
 

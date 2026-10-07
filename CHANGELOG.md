@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: code builds hhid and pid after the duplicate step (hash: pending)
+
+What changed: when the duplicate step of prep fixed the key of the master
+dataset, the harmonization run now reads the **resolved key**.
+- Before, `unique-id-findings.json` still said "not unique" for that
+  master, so hhid and pid got the unresolved card "prep found no confirmed
+  unique key for the master dataset", although the assembled data had a
+  unique key.
+- Now code builds hhid and pid from the resolved key of the assembly plan.
+  A column that the duplicate step added (for example a quarter column of
+  `add_to_key`) takes the role of its rule. `dup_seq` has no role, so hhid
+  and pid then keep the unresolved card, with the reason.
+- The key checks of `wave` now read the period keys by the same rule as the
+  payload and as hhid and pid. Before, they read the shared period column
+  of the plan, so the two could name different period keys.
+
+Why: the code review found that a master fixed by the duplicate step read
+as "keys unclear", and that the period key was read two ways.
+
+What you will see: on a survey whose master key the duplicate step fixed,
+the keys card shows hhid and pid built by code. On a survey with a period
+key in the master key, the wave check now gets that period key. Other
+surveys show no change.
+
 ## 2026-10-07: the ed_mod_age card flags a column of the attainment question (hash: pending)
 
 What changed: the card of `ed_mod_age` gets a flag when the column of its

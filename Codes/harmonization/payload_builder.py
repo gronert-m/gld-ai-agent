@@ -506,7 +506,15 @@ def prep_master_records(survey: Path | str) -> list[Mapping[str, Any]] | None:
     Added (2026-10-01, B3, R4). The read moved here from
     code_built.findings_masters, which now returns it, so the run keeps one
     trusted read: the file must be a regular file directly in the prep
-    folder of the survey."""
+    folder of the survey.
+
+    CHANGED (2026-10-07, the later list, item d): a master record whose key
+    the duplicate step fixed reads with the resolved key of the assembly
+    plan (resolved_master). unique-id-findings.json keeps the best key with
+    its duplicates, but the plan and the assembled dataset use the resolved
+    key. So the key plan of hhid and pid (code_built.key_plan), the period
+    keys of the payload and the keys of the checks all read the key of the
+    assembled data."""
     try:
         import prep_paths  # noqa: PLC0415
 
@@ -518,8 +526,79 @@ def prep_master_records(survey: Path | str) -> list[Mapping[str, Any]] | None:
     except (ImportError, OSError, ValueError, PayloadBuildError):
         return None
     datasets = findings.get("datasets") if isinstance(findings, Mapping) else None
-    return [record for record in (datasets if isinstance(datasets, list) else [])
-            if isinstance(record, Mapping) and record.get("position") == "M"]
+    masters = [record for record in (datasets if isinstance(datasets, list) else [])
+               if isinstance(record, Mapping) and record.get("position") == "M"]
+    if all(record.get("status") == PREP_UNIQUE_KEY for record in masters):
+        return masters
+    try:
+        plan_path = _assert_trusted_input_file(prep / PREP_PLAN, survey,
+                                               direct_parent=prep)
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, PayloadBuildError):
+        return masters
+    return [resolved_master(record, plan) for record in masters]
+
+
+# CHANGED (2026-10-07, the later list, item d): the assembly plan of prep,
+# which holds the rules of the duplicate step and the resolved key.
+PREP_PLAN = "assembly-plan.json"
+# The mark of a master record that resolved_master changed.
+RESOLVED_BY_DUPLICATE_STEP = "resolved_by_duplicate_step"
+
+
+def resolved_master(record: Mapping[str, Any], plan: Any) -> Mapping[str, Any]:
+    """The master record with the key that the duplicate step resolved, or
+    the record as it is.
+
+    Added (2026-10-07, the later list, item d). The duplicate step of prep
+    accepts its rules only when no duplicate of the resolved key remains,
+    and the assembly plan then uses the resolved key
+    (Codes/assembly/key_agent.effective_record). unique-id-findings.json
+    keeps the best key with its duplicates, so it says "not unique", and
+    code built no hhid and pid. The record reads as a confirmed key when
+    the plan names this dataset as its master, the master key of the plan
+    is the resolved key of the plan entry of this dataset, and the entry
+    left no duplicate. A column that the rules added to the key takes the
+    role of its rule (the visit, period or interview column of add_to_key).
+    A column with no role (dup_seq of add_sequence) gets none, so the key
+    plan says why the key is not clear. Names only."""
+    if record.get("status") == PREP_UNIQUE_KEY or not isinstance(plan, Mapping):
+        return record
+    dataset = record.get("dataset")
+    entry = next((item for item in plan.get("duplicate_rules") or []
+                  if isinstance(item, Mapping) and item.get("dataset") == dataset),
+                 None)
+    if entry is None:
+        return record
+    key = entry.get("resolved_key")
+    if not isinstance(key, list) or not key \
+            or not all(isinstance(name, str) and name for name in key) \
+            or len(set(key)) != len(key):
+        return record
+    left = entry.get("duplicates_after")
+    if plan.get("master") != dataset or list(plan.get("master_key") or []) != key \
+            or (left is not None and left != 0):
+        return record
+    roles: dict[str, str] = {}
+    for rule in entry.get("rules") or []:
+        if not isinstance(rule, Mapping) or not isinstance(rule.get("role"), str):
+            continue
+        for column in rule.get("columns") or []:
+            if isinstance(column, str):
+                roles.setdefault(column, rule["role"])
+    variables = [dict(item) for item in record.get("variables") or []
+                 if isinstance(item, Mapping)]
+    named = {item.get("variable") for item in variables}
+    variables += [{"variable": column, "role": roles[column]}
+                  for column in key if column not in named and column in roles]
+    combinations = [{**dict(item), "selected": False}
+                    for item in record.get("candidate_combinations") or []
+                    if isinstance(item, Mapping)
+                    and list(item.get("key") or []) != key]
+    return {**record, "status": PREP_UNIQUE_KEY, "candidate_key": list(key),
+            "candidate_combinations": combinations + [{"key": list(key),
+                                                       "selected": True}],
+            "variables": variables, RESOLVED_BY_DUPLICATE_STEP: True}
 
 
 def period_key_columns(masters: Sequence[Mapping[str, Any]] | None,
