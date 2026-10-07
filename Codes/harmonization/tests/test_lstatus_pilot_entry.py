@@ -495,6 +495,41 @@ class LstatusPilotEntryTests(unittest.TestCase):
         persist.assert_not_called()
         review_failure.assert_not_called()
 
+    def test_a_checked_attempt_goes_to_its_review_and_no_revision_step_exists(self):
+        """Added (2026-10-07, later list): the parameter ``revise`` of
+        _execute_then_review is gone, because no caller passed it after
+        option B. The checked attempt goes to its review once, and the old
+        keyword is refused."""
+        attempt = Path("/survey/Work/harmonization/attempt")
+        screen = harmonize.plan_page.Screen(say=lambda _line: None)
+        payload = object()
+        decision = proposal_review.ReviewDecision("approve", attempt / "a.json")
+        execute = mock.Mock()
+        review = mock.Mock(return_value=decision)
+        persist = mock.Mock()
+        review_failure = mock.Mock()
+        steps = {"execute_and_persist": execute, "review_attempt": review,
+                 "persist_failed_attempt": persist,
+                 "review_failed_attempt": review_failure}
+
+        self.assertIs(decision, run_common._execute_then_review(
+            Path("/survey"), payload, attempt, screen=screen, **steps))
+        execute.assert_called_once_with(Path("/survey"), payload, attempt)
+        review.assert_called_once_with(attempt, screen=screen)
+        persist.assert_not_called()
+        review_failure.assert_not_called()
+
+        execute.reset_mock()
+        review.reset_mock()
+        revise = mock.Mock(return_value=attempt.with_name("attempt-2"))
+        with self.assertRaises(TypeError):
+            run_common._execute_then_review(
+                Path("/survey"), payload, attempt, screen=screen,
+                revise=revise, **steps)
+        revise.assert_not_called()
+        execute.assert_not_called()
+        review.assert_not_called()
+
     def test_partial_acceptance_is_recovered_before_construction_failure_review(self):
         """A saved paid proposal cannot become an unrecoverable restart loop."""
         with tempfile.TemporaryDirectory() as temporary:

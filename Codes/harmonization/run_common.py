@@ -563,12 +563,12 @@ def _execute_then_review(
     review_attempt: Callable,
     persist_failed_attempt: Callable,
     review_failed_attempt: Callable,
-    revise: Callable[[Path], Path | None] | None = None,
 ) -> proposal_review.ReviewDecision:
     """Run the free local stages and open the matching human review.
 
-    ``revise`` may start the one automatic revision after the check. It
-    returns the revised attempt, or None when no revision ran.
+    CHANGED (2026-10-07, later list): the parameter ``revise`` is gone. It
+    started the one automatic revision of the old lstatus pilot, and no
+    caller passed it after option B (899e49d).
 
     A proposal/runtime incompatibility needs a different proposal, so it gets a
     durable, value-free failure screen.  Infrastructure and persistence errors
@@ -583,18 +583,6 @@ def _execute_then_review(
             attempt, stage="execution", error=error
         )
         return review_failed_attempt(attempt, screen=screen)
-    if revise is not None:
-        # One revision per attempt: the revised attempt gets no revise step.
-        revised = revise(attempt)
-        if revised is not None:
-            return _execute_then_review(
-                survey, payload, revised,
-                screen=screen,
-                execute_and_persist=execute_and_persist,
-                review_attempt=review_attempt,
-                persist_failed_attempt=persist_failed_attempt,
-                review_failed_attempt=review_failed_attempt,
-            )
     return review_attempt(attempt, screen=screen)
 
 
