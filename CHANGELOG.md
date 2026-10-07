@@ -39,7 +39,9 @@ folder of the files it holds. The four archives are
   archive step names its folder in `proposed_actions.json`
   (`archive_folder`), and a step that names any other folder is refused.
 - `convert_document` in the chat keeps the original in the Archive of its
-  Doc subfolder, and refuses a file directly in `Data`.
+  Doc subfolder, and refuses a file directly in `Data`. The Doc folder is
+  the outermost folder named Doc. A document in a deeper folder named doc,
+  such as `Doc/Technical/doc/manual.doc`, goes to `Doc/Technical/Archive`.
 - The folder check counts each Doc archive on a line of its own. The
   promotion into `_A_GLD` leaves the archives of the two Doc subfolders
   behind and no longer reports them as held.

@@ -2586,11 +2586,15 @@ class SurveyTools:
         # source whose Doc subfolder is not known (the top of Doc, or
         # another subfolder) goes to Doc/Technical/Archive. The promotion
         # into _A_GLD leaves these archives behind.
+        # The Doc folder is the outermost folder named doc, in any capitals.
+        # That is the Doc folder of the master or harmonized folder. A
+        # subfolder named doc below Doc/Technical, such as
+        # Doc/Technical/doc/manual.doc, is not the Doc folder. The nearest
+        # match put that original into Doc/Technical/doc/Technical/Archive.
         doc_dir = None
         for ancestor in source.parents:
             if ancestor.name.casefold() == "doc":
                 doc_dir = ancestor
-                break
             if ancestor == self.root:
                 break
         if doc_dir is not None:

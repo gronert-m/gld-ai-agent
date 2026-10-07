@@ -276,6 +276,31 @@ class TestConvertDocumentKeepsTheOriginalInItsFolder(SurveyCase):
                          / "notes.rtf").is_file())
         self.assertEqual([], archive_like(self.doc / "Technical" / "annex"))
 
+    def test_a_subfolder_named_doc_is_not_the_doc_folder(self) -> None:
+        """A folder named doc below a Doc subfolder, in any capitals.
+
+        The nearest folder named doc put Doc/Technical/doc/manual.doc into
+        the new folder Doc/Technical/doc/Technical/Archive. The outermost
+        Doc folder of the master folder decides the archive.
+        """
+        cases = (("Doc/Technical/doc/manual.doc", "Doc/Technical/Archive",
+                  "Doc/Technical/doc"),
+                 ("Doc/Questionnaires/doc/q.rtf",
+                  "Doc/Questionnaires/Archive", "Doc/Questionnaires/doc"),
+                 ("Doc/Technical/Doc/r.rtf", "Doc/Technical/Archive",
+                  "Doc/Technical/Doc"))
+        for rel, archive, inner in cases:
+            with self.subTest(rel=rel):
+                out = self.convert(rel)
+                name = Path(rel).name
+                self.assertIn(f"{MASTER}/{archive}/{name}", out)
+                self.assertTrue((self.master / archive / name).is_file())
+                self.assertTrue((self.master / inner / Path(name).with_suffix(
+                    ".docx")).is_file())
+                self.assertEqual([], sorted(
+                    child for child in os.listdir(self.master / inner)
+                    if (self.master / inner / child).is_dir()))
+
     def test_a_harmonized_doc_original_stays_in_the_harmonized_folder(self) -> None:
         source = self.harmonized / "Doc" / "q.rtf"
         source.write_text(r"{\rtf1\ansi An invented copy.}")
