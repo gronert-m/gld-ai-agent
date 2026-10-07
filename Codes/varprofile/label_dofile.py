@@ -266,6 +266,16 @@ def proposed_labels(folder: Path | str) -> dict[str, dict[str, str]]:
     label check found with no label, or an exact recovery from a source
     file. The callers show each one marked
     category_labels.PROPOSED_MARK. Nothing is written.
+
+    CHANGED (2026-10-07, the later list, item e): the current label files
+    of the labels folder too. Prep now proposes labels in one questionnaire
+    session (labels/questionnaire-label-proposals.json), and a person
+    reviews them into labels/reviewed-labels.json. This function read only
+    the older reports, so those labels never reached the classification
+    and the key agent. Now a pending proposal of the current file replaces
+    an older one, and a reviewed label replaces both: an accepted or edited
+    label is the label, and a rejected label removes the proposal. A label
+    of the file itself (provenance source_data) is not a proposal.
     """
     folder = Path(folder)
     if not folder.is_dir():
@@ -276,4 +286,75 @@ def proposed_labels(folder: Path | str) -> dict[str, dict[str, str]]:
     for item in items:
         dataset, variable = item["key"]
         found.setdefault(str(dataset), {})[str(variable)] = str(item["label"])
+    labels = folder / LABELS_FOLDER
+    for dataset, variable, label in (
+            *_questionnaire_proposals(labels / QUESTIONNAIRE_PROPOSALS),
+            *_reviewed_labels(labels / REVIEWED_LABELS)):
+        if label is None:
+            found.get(dataset, {}).pop(variable, None)
+        else:
+            found.setdefault(dataset, {})[variable] = label
+    return {dataset: held for dataset, held in found.items() if held}
+
+
+# CHANGED (2026-10-07, the later list, item e): the current label files of
+# prep, in its labels folder (Codes/readiness/prep_paths.LABELS_FOLDER,
+# questionnaire_label_session.ARTIFACT_NAME and reviewed_labels.ARTIFACT_NAME;
+# a test keeps the names equal).
+LABELS_FOLDER = "labels"
+QUESTIONNAIRE_PROPOSALS = "questionnaire-label-proposals.json"
+REVIEWED_LABELS = "reviewed-labels.json"
+# The provenance of a label that the dataset file itself carries.
+SOURCE_DATA = "source_data"
+
+
+def _read_object(path: Path) -> dict:
+    """One JSON object, or {} when the file is missing or unreadable."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _questionnaire_proposals(path: Path) -> list[tuple[str, str, str]]:
+    """(dataset, variable, label) of each variable label that the current
+    questionnaire proposal file holds. Added (2026-10-07, item e)."""
+    found = []
+    for proposal in _read_object(path).get("proposals") or []:
+        if not isinstance(proposal, dict):
+            continue
+        dataset = _dataset_name(proposal.get("source_dataset"))
+        variable = proposal.get("source_variable")
+        candidate = proposal.get("proposed_variable_label")
+        text = candidate.get("text") if isinstance(candidate, dict) else None
+        if dataset and isinstance(variable, str) and variable \
+                and isinstance(text, str) and text.strip():
+            found.append((dataset, variable, text))
+    return found
+
+
+def _reviewed_labels(path: Path) -> list[tuple[str, str, str | None]]:
+    """(dataset, variable, label) of each reviewed variable label that the
+    file does not carry, and (dataset, variable, None) of each rejected
+    label. Added (2026-10-07, item e)."""
+    document = _read_object(path)
+    if document.get("status") != "ready":
+        return []
+    found: list[tuple[str, str, str | None]] = []
+    for entry in document.get("variables") or []:
+        if not isinstance(entry, dict):
+            continue
+        dataset = _dataset_name(entry.get("source_dataset"))
+        variable = entry.get("source_variable")
+        if not dataset or not isinstance(variable, str) or not variable:
+            continue
+        if entry.get("variable_label_rejected") is True:
+            found.append((dataset, variable, None))
+            continue
+        label = entry.get("variable_label")
+        text = label.get("text") if isinstance(label, dict) else None
+        if isinstance(text, str) and text.strip() \
+                and label.get("provenance") != SOURCE_DATA:
+            found.append((dataset, variable, text))
     return found

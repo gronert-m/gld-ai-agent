@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the classification and the key agent see the current label proposals (hash: pending)
+
+What changed: the labels that prep proposes from the questionnaire now reach
+the dataset classification and the key agent of harmonization-prep.
+- Before, these two steps read only the older label reports. The current
+  questionnaire proposals (`labels/questionnaire-label-proposals.json`)
+  and the labels a person reviewed (`labels/reviewed-labels.json`) never
+  reached them, so a variable with no label in the file stayed with no
+  label there.
+- Now a pending questionnaire proposal is shown, marked "proposed from the
+  questionnaire, not in the file", as the older proposals were. A reviewed
+  label replaces a proposal. An accepted or edited label is shown, and a
+  rejected label removes the proposal. A label that the file carries is
+  never shown twice.
+
+Why: the code review found that the current label proposals never reached
+the classification or the key agent.
+
+What you will see: on a survey whose labels ran with the questionnaire
+session, the classification and the key agent show the proposed and the
+reviewed labels of the variables with no label in the file. A survey with
+only the older reports shows no change.
+
 ## 2026-10-07: code builds hhid and pid after the duplicate step (hash: pending)
 
 What changed: when the duplicate step of prep fixed the key of the master
