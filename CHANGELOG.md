@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-07: the calculation guard closes five gaps the checks found (hash: pending)
+## 2026-10-07: the calculation guard closes the gaps the checks found (hash: pending)
 
 What changed: the **calculation guard** now stops five ways that code could
 get past it. First, the calculation runs with a small environment. Before,
@@ -42,18 +42,33 @@ N in the loaded frame, the code reads only the Python installation, and
 after a typed yes the survey. The guard refuses a reread of the dataset
 file there. An alias read (`r = pd.read_stata`) returned the real
 identifiers before. The scratch folder is not readable there either,
-because the readiness chat writes in it too.
+because the readiness chat writes in it too. The frame there is copied
+after the mask, because the other columns stayed views on the loaded block,
+and `df[c].to_numpy().base` gave the real identifiers with no flag. A reread
+of the dataset under another spelling (other capitals) is refused too.
+Sixth, once the guard is armed, the calculation imports only the standard
+library, the packages that are already loaded, and a short list (pandas,
+numpy, pyreadstat, scipy, statsmodels and the helpers that pandas loads).
+Some standard modules stay out, for example readline, ctypes, socket,
+subprocess, mmap and sqlite3. `pd.set_option('plotting.backend', <name>)`
+imported any module with no flag, and readline then wrote a survey file in
+C. Seventh, the guard refuses every SQLite connection, an in-memory one
+too, because an in-memory database can ATTACH a file and SQLite creates it
+in C.
 
 Why: the checkers of the calculation tool found these five escapes after
 it landed, and then found that the first fix of the third, the fourth and
-the fifth missed some routes. The threat is a model mistake or an
+the fifth missed some routes. The last checks found the import by name,
+the memory views and the SQLite ATTACH. The threat is a model mistake or an
 injection from a survey document, not a person who writes deliberate,
 obfuscated code. The guard still is not a sandbox.
 
 What you will see: the same tool, with no change to a correct read-only
 calculation. Each of the five actions above is now blocked or stops with
 an error. The guard names the reason. A calculation can no longer write or
-read a parquet, feather or ORC file, because pyarrow does not load. A CSV
+read a parquet, feather or ORC file, because pyarrow does not load. It can
+no longer use SQLite, and a module outside the allowed set stops with
+ModuleNotFoundError. A CSV
 or a Stata file still lands in the scratch folder after a yes.
 
 ---

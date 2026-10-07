@@ -41,8 +41,15 @@ The hook raises PermissionError and records the reason for:
 - a read in the folder of a library of NATIVE_LIBRARIES, so code that
   removes the block from sys.modules still cannot load the library;
 - the household list (household_guard), by its name and by its header line;
-- a new process, the network, ctypes and an SQLite database file outside
-  the scratch folder.
+- a new process, the network, ctypes and any SQLite database (an
+  in-memory database can ATTACH a file);
+- an import, after the guard is armed, of a module outside the standard
+  library, the loaded packages and EXTRA_IMPORTS, or of a module of
+  DENIED_IMPORTS. It stops with ModuleNotFoundError, so pandas reads an
+  optional package as not installed.
+
+In a masked mount, the frame is copied after the mask, so no column
+stays a view on the block that held the real identifiers.
 
 The parent gives the child a small environment, so the code cannot read a
 secret of the parent (a gateway token, an AZURE_* value) through
@@ -55,6 +62,7 @@ obfuscated code can get past it. The calculation log keeps every code.
 from __future__ import annotations
 
 import ast
+import gc
 import json
 import os
 import sys
@@ -111,6 +119,33 @@ LISTING_EVENTS = frozenset({"os.listdir", "os.scandir", "glob.glob",
 # load these libraries at all. PyTables is not in the list: the ctypes rule
 # of the hook stops it, and HDFStore checks its path.
 NATIVE_LIBRARIES = ("pyarrow", "lxml", "h5py", "polars", "duckdb")
+# After the guard is armed, a calculation loads only the standard library,
+# the packages that are already loaded, and these packages. pandas imports
+# any module by its name through an option (plotting.backend), and a native
+# module such as readline writes files where the hook sees nothing. So an
+# import of any other module stops with ModuleNotFoundError, and pandas
+# reads an optional package as not installed.
+EXTRA_IMPORTS = frozenset({
+    "pandas", "numpy", "pyreadstat", "dateutil", "pytz", "tzdata", "six",
+    "scipy", "statsmodels", "patsy", "tabulate", "jinja2", "markupsafe",
+    "openpyxl", "et_xmlfile", "xlrd", "odf", "pyxlsb", "bottleneck",
+    "numexpr", "packaging",
+})
+# Standard modules that a calculation never needs. They open files, start
+# programs, use the network or run native code outside the audit events.
+DENIED_IMPORTS = frozenset({
+    "readline", "rlcompleter", "ctypes", "_ctypes", "socket", "_socket",
+    "ssl", "_ssl", "subprocess", "_posixsubprocess", "multiprocessing",
+    "_multiprocessing", "mmap", "pty", "tty", "termios", "fcntl", "msvcrt",
+    "winreg", "_winreg", "_winapi", "winsound", "_overlapped", "asyncio",
+    "_asyncio", "http", "ftplib", "smtplib", "imaplib", "poplib", "nntplib",
+    "telnetlib", "xmlrpc", "webbrowser", "dbm", "_dbm", "_gdbm", "shelve",
+    "curses", "_curses", "_curses_panel", "tkinter", "_tkinter", "turtle",
+    "faulthandler", "resource", "signal", "syslog", "runpy", "venv",
+    "ensurepip", "idlelib", "pydoc", "code", "codeop", "pdb", "_lsprof",
+    "cProfile", "profile", "trace", "tracemalloc", "_tracemalloc",
+    "sqlite3", "_sqlite3",
+})
 WRITE_FLAGS = (os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT
                | os.O_TRUNC)
 MAX_EVENTS = 20
@@ -151,6 +186,34 @@ def _library_roots() -> list[str]:
         pass
     roots = [_norm(path) for path in found if path]
     return [root for root in roots if root]
+
+
+def _standard_modules() -> frozenset:
+    """The top-level names of the standard library."""
+    names = getattr(sys, "stdlib_module_names", None)
+    if names:
+        return frozenset(names)
+    import sysconfig
+    found = set(sys.builtin_module_names)
+    stdlib = sysconfig.get_paths().get("stdlib") or ""
+    for folder in (stdlib, os.path.join(stdlib, "lib-dynload")):
+        if not os.path.isdir(folder):
+            continue
+        for entry in os.listdir(folder):
+            if entry in ("site-packages", "dist-packages"):
+                continue
+            found.add(entry.split(".")[0])
+    return frozenset(found)
+
+
+def importable_modules() -> frozenset:
+    """The top-level names that a calculation may import once the guard is
+    armed: the loaded packages and the standard library, minus
+    DENIED_IMPORTS, plus EXTRA_IMPORTS."""
+    loaded = {name.split(".")[0] for name, module in list(sys.modules.items())
+              if module is not None}
+    return frozenset(((loaded | _standard_modules()) - DENIED_IMPORTS)
+                     | EXTRA_IMPORTS)
 
 
 def block_native_libraries() -> list[tuple[str, str]]:
@@ -196,6 +259,7 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
     list of block_native_libraries."""
     scratch_n = _norm(scratch)
     library = _library_roots()
+    importable = importable_modules()
     places = list(read_roots) if masked else [scratch, *read_roots]
     roots = [r for r in (_norm(p) for p in places) if r]
     outside = ("the masked data" if masked
@@ -221,6 +285,14 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
         raise PermissionError(f"the calculation guard blocked this: {reason}"
                               f" ({event['detail']})")
 
+    def same_file(path: str) -> bool:
+        """True when ``path`` names the dataset file by another spelling,
+        for example other capitals on a file system that ignores case."""
+        try:
+            return bool(dataset_n) and os.path.samefile(path, dataset_n)
+        except OSError:
+            return False
+
     def in_library(path: str) -> bool:
         return any(_inside(path, root) for root in library)
 
@@ -242,7 +314,7 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             if not _inside(target, scratch_n):
                 refuse("a write outside the scratch folder", target)
             return
-        if masked and target == dataset_n:
+        if masked and (target == dataset_n or same_file(target)):
             refuse("a reread of the masked dataset", target)
         for name, folder in native:
             if _inside(target, folder):
@@ -271,7 +343,17 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             return
         local.busy = True
         try:
-            if event == "open":
+            if event == "import":
+                name = str(args[0]) if args else ""
+                top = name.split(".")[0]
+                if top and top not in importable:
+                    # ModuleNotFoundError, not a block: pandas then reads an
+                    # optional package as not installed, and correct work
+                    # goes on.
+                    raise ModuleNotFoundError(
+                        f"the calculation guard does not load {top}",
+                        name=name)
+            elif event == "open":
                 path, mode, flags = (tuple(args) + (None, None, None))[:3]
                 target = _norm(path)
                 if target is not None and os.path.isdir(target):
@@ -309,12 +391,12 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             elif event in PROCESS_EVENTS:
                 refuse("a new process", f"{event} {str(args)[:150]}")
             elif event == "sqlite3.connect":
-                database = args[0] if args else None
-                if database not in (":memory:", "", b":memory:", b""):
-                    target = _norm(database)
-                    if target is None or not _inside(target, scratch_n):
-                        refuse("a database file outside the scratch folder",
-                               str(database))
+                # Every connection is refused, ":memory:" too: an in-memory
+                # database can ATTACH a file, and SQLite then creates it in
+                # C, where the hook sees nothing. A calculation needs no
+                # database.
+                refuse("an SQLite database",
+                       str(args[0] if args else "")[:150])
             elif event.startswith("socket.") or event in NETWORK_EVENTS:
                 refuse("a network connection", f"{event} {str(args)[:150]}")
             elif event.startswith("ctypes."):
@@ -589,7 +671,15 @@ def main() -> None:
         pd.set_option("display.width", 200)
         pd.set_option("display.max_colwidth", 40)
         df, labels, varlabels = load(job)
-        mask(df, labels, list(job.get("mask") or []))
+        masked_names = list(job.get("mask") or [])
+        mask(df, labels, masked_names)
+        if masked_names:
+            # mask() replaces the named columns, but the other columns of the
+            # loaded block stay views on the array that holds the real
+            # identifiers (df[c].to_numpy().base). A deep copy gives each
+            # column a new array, and the old block goes.
+            df = df.copy(deep=True)
+            gc.collect()
     except Exception as exc:  # noqa: BLE001 - said to the parent
         text = str(exc) if isinstance(exc, LookupError) and exc.args else (
             f"{type(exc).__name__}: {str(exc)[:500]}")

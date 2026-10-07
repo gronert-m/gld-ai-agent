@@ -3234,33 +3234,37 @@ one fill. A sixth call in the turn runs nothing. Added on 2026-10-07 (owner:
 "We need that for sure and maybe we should prioritize that before the
 others").
 
-**Calculation guard.** The checks around a **calculation**. Before the
-run, a static check reads the code. The child process gets a small
-environment, only the variables that Python, pandas, pyreadstat and numpy
-need, so the code cannot read a token or an AZURE_* value that the parent
-holds. During the run, an audit hook blocks a write outside the
-**calculation scratch folder**, a delete, a rename, another program, the
-network, native code and the household list, also after a typed yes. The
-hook refuses a directory file descriptor and any delete, rename or write
-that passes a `dir_fd`, because a `dir_fd` makes a path land outside the
-scratch folder. The readers and writers that open a file in C, where the
-hook sees nothing (`to_parquet`, `to_feather`, `to_orc`, `to_hdf`,
-`HDFStore`, `read_html`, `read_xml` and the readers and writers of
-pyreadstat), check their path by the same rule, under each name that
-pandas gives them (`pd.read_html` and `pd.io.api.read_html` are one
-function). The child does not load pyarrow, lxml, h5py, polars or duckdb
-at all, because they open files in C through many entry points
-(`OSFile`, `memory_map`, `pyarrow.fs` and each writer class). So a
-calculation cannot write or read a parquet, feather or ORC file. In a
-masked mount (the find, the fill and the [s] card conversation) the code
-reads only the Python installation, and after a typed yes the survey. The
-hook refuses a reread of the dataset file there also after a yes, because
-the file holds the real identifiers and the loaded frame holds the
-numbers 1 to N. The scratch folder is not readable there, because the
-readiness chat writes in it too. The guard stops
-model mistakes and plain injections from survey documents. It is not a
-sandbox: deliberate, obfuscated code can get past an audit hook, and the
-**calculation log** keeps every code.
+**Calculation guard.** The checks around a **calculation**. Before the run,
+a static check reads the code. The child process gets a small environment,
+only the variables that Python, pandas, pyreadstat and numpy need, so the
+code cannot read a token or an AZURE_* value that the parent holds. During
+the run, an audit hook blocks a write outside the **calculation scratch
+folder**, a delete, a rename, another program, the network, native code and
+the household list, also after a typed yes. The hook refuses a directory
+file descriptor and any delete, rename or write that passes a `dir_fd`,
+because a `dir_fd` makes a path land outside the scratch folder. The readers
+and writers that open a file in C, where the hook sees nothing
+(`to_parquet`, `to_feather`, `to_orc`, `to_hdf`, `HDFStore`, `read_html`,
+`read_xml` and the readers and writers of pyreadstat), check their path by
+the same rule, under each name that pandas gives them (`pd.read_html` and
+`pd.io.api.read_html` are one function). The child does not load pyarrow,
+lxml, h5py, polars or duckdb at all, because they open files in C through
+many entry points (`OSFile`, `memory_map`, `pyarrow.fs` and each writer
+class). So a calculation cannot write or read a parquet, feather or ORC
+file. In a masked mount (the find, the fill and the [s] card conversation)
+the code reads only the Python installation, and after a typed yes the
+survey. The hook refuses a reread of the dataset file there also after a
+yes, because the file holds the real identifiers and the loaded frame holds
+the numbers 1 to N. The scratch folder is not readable there, because the
+readiness chat writes in it too. The guard stops model mistakes and plain
+injections from survey documents. It is not a sandbox: deliberate,
+obfuscated code can get past an audit hook, and the **calculation log**
+keeps every code. Once the guard is armed, the calculation imports only the
+standard library (minus modules such as readline, ctypes, socket, mmap and
+sqlite3), the packages that are already loaded, and a short list that pandas
+uses; any other module stops with ModuleNotFoundError. Every SQLite
+connection is refused. In a masked mount, the frame is copied after the
+mask, so no column holds the real identifiers in memory.
 
 **Calculation flag.** A line that the **calculation guard** marks before
 the run: a write, a read of another file, another program, the network,

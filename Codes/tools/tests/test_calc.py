@@ -720,6 +720,65 @@ class TheHookBlocks(_Base):
                     self.assertNotIn("42", answer.text)
 
 
+class TheImportRule(_Base):
+    """Round 2 of the check: pd.set_option('plotting.backend', <name>)
+    imports any module by its name with no flag, and a native module such
+    as readline then writes a survey file where the hook sees nothing. Once
+    the guard is armed, a module outside the allowed set does not load."""
+
+    @unittest.skipIf(importlib.util.find_spec("readline") is None,
+                     "readline is not part of this Python")
+    def test_a_module_named_through_a_pandas_option_does_not_load(self):
+        target = ROOT / "Data" / "Stata" / "persons.dta"
+        code = ("try:\n    pd.set_option('plotting.backend', 'readline')\n"
+                "except Exception:\n    print('the option failed')\n"
+                "rl = pd.compat.sys.modules.get('readline')\n"
+                "print('loaded', rl is not None)\n"
+                "if rl is not None:\n"
+                f"    rl.write_history_file({str(target)!r})")
+        for ask in (None, lambda lines: True):
+            with self.subTest(ask=ask is not None):
+                before = snapshot(ROOT)
+                answer = self.tool(ask=ask).run(DATASET, code)
+                self.assertIn("loaded False", answer.text)
+                self.assertEqual(before, snapshot(ROOT))
+
+    def test_an_sqlite_attach_creates_no_file(self):
+        """A check probe: an in-memory SQLite database ATTACHed a file in
+        Data/Stata, and SQLite created it in C. Every SQLite connection is
+        refused now, and the module does not load once the guard is
+        armed."""
+        leak = ROOT / "Data" / "Stata" / "leak.db"
+        self.addCleanup(lambda: leak.unlink(missing_ok=True))
+        code = ("try:\n    pd.set_option('plotting.backend', 'sqlite3')\n"
+                "except Exception:\n    print('the option failed')\n"
+                "s = pd.compat.sys.modules.get('sqlite3')\n"
+                "print('loaded', s is not None)\n"
+                "if s is not None:\n"
+                "    c = s.connect(':memory:')\n"
+                f"    c.execute(\"ATTACH DATABASE {str(leak)!r} AS x\")\n"
+                "    c.execute('CREATE TABLE x.t (a)')")
+        for ask in (None, lambda lines: True):
+            with self.subTest(ask=ask is not None):
+                before = snapshot(ROOT)
+                answer = self.tool(ask=ask).run(DATASET, code)
+                self.assertFalse(leak.exists(), answer.text)
+                self.assertEqual(before, snapshot(ROOT))
+
+    def test_the_allowed_modules_still_load(self):
+        # The other direction: modules of the standard library and of
+        # pandas that load on demand still work with no question.
+        for code in ("import statistics\nstatistics.median(df.age)",
+                     "import fractions\nfractions.Fraction(1, 3)",
+                     "pd.to_datetime(['2024-01-02']).year.tolist()",
+                     "print(df.head(3).to_csv(index=False))",
+                     "df.pivot_table(index='sex', values='age', "
+                     "aggfunc='mean')"):
+            with self.subTest(code=code):
+                answer = self.tool().run(DATASET, code)
+                self.assertEqual("ok", answer.status, answer.text)
+
+
 class TheChildEnvironment(_Base):
     """SPEC 6.2, guard gap 1: the child gets a small environment, so
     unflagged code cannot read a secret that the parent holds."""
@@ -825,6 +884,48 @@ class TheMaskedDataset(_Base):
                 answer = find.call({"code": code})
                 self.assertEqual("ok", answer.status, answer.text)
                 self.assertNotIn("H000", answer.text)
+
+    def test_the_masked_frame_holds_no_real_id_in_memory(self):
+        """Round 2 of the check: mask() replaced hhid, but the other
+        numeric columns stayed views on the loaded block, so
+        df[c].to_numpy().base gave the real ids with no flag. A deep copy
+        after the mask breaks the views."""
+        path = ROOT / "Data" / "Stata" / "numeric_ids.dta"
+        self.addCleanup(lambda: path.unlink(missing_ok=True))
+        # Invented ids and values, all of one numeric type, so pyreadstat
+        # loads them into one block.
+        ids = [7700101.0 + 101 * (i // 3) for i in range(30)]
+        pd.DataFrame({"hhid": ids, "age": [20.0 + i for i in range(30)],
+                      "wage": [100.0 + i for i in range(30)]}).to_stata(
+            path, write_index=False)
+        find = self.tool(dataset=path, mask=["hhid"], person=False)
+        code = ("print(sorted({float(v) for c in df.columns "
+                "for v in (df[c].to_numpy().base.ravel().tolist() "
+                "if df[c].to_numpy().base is not None else [])}))")
+        self.assertEqual([], calc.python_check(code)[1])
+        answer = find.call({"code": code})
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertNotIn("7700", answer.text)
+        # The other direction: the masked frame still groups by household.
+        answer = find.call({"code": "df.groupby('hhid').size().tolist()"})
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("[3, 3, 3", answer.text)
+        self.assertNotIn("7700", answer.text)
+
+    def test_a_reread_by_another_spelling_is_blocked_after_a_yes(self):
+        """A check probe: on a file system that ignores case, a reread of
+        the masked dataset by its name in capitals returned the real ids
+        after a yes. The guard compares the files, not only the names."""
+        upper = ROOT / "Data" / "Stata" / "PERSONS.DTA"
+        if not upper.exists():
+            self.skipTest("this file system tells capitals apart")
+        card = self.tool(ask=lambda lines: True, dataset=ROOT / DATASET,
+                         mask=["hhid", "pid"])
+        answer = card.call(
+            {"code": f"pd.read_stata({str(upper)!r}).hhid.tolist()"})
+        self.assertEqual("blocked", answer.status, answer.text)
+        self.assertIn("a reread of the masked dataset", answer.text)
+        self.assertNotIn("H000", answer.text)
 
     def test_a_non_masked_chat_tool_may_reread_its_dataset(self):
         tool = self.tool(ask=lambda lines: True)
