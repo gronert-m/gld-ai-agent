@@ -2959,14 +2959,21 @@ def run_agent(
         stays, and its data minimum line says why (no column named, age not
         approved, the column not in the data, or nobody with an answer). A
         proposal with a documented age is not read: a documented age wins.
-        No model call."""
+        No model call.
+
+        CHANGED (2026-10-07, the later list, item c): the step reads the
+        state of the proposal (proposal_review.minimum_age_unstated: the
+        proposal is unresolved and holds no value), not the words of its
+        limitation. An agent that wrote other words got no value from the
+        data. The basis keeps the words when they match, else it says
+        NO_STATED_AGE."""
         if variable not in proposal_executor.MINIMUM_AGE_VARIABLES \
                 or _origin(attempt) is not None \
                 or state_record.failure_stage is not None:
             return False
         proposal = proposal_of(attempt)
-        if not isinstance(proposal, Mapping) or proposal.get("status") != "unresolved" \
-                or proposal_review.minimum_age_reason(proposal) is None:
+        if not isinstance(proposal, Mapping) \
+                or not proposal_review.minimum_age_unstated(proposal):
             return False
         age = store.column(schema_catalog.DATA_MINIMUM_AGE)
         if age is None:
@@ -2991,7 +2998,8 @@ def run_agent(
                 survey, payload, variable, built, section=section,
                 basis=code_built.data_minimum_basis(
                     str(found["column"]), found.get("question"),
-                    proposal_review.minimum_age_reason(proposal)),
+                    proposal_review.minimum_age_reason(proposal)
+                    or proposal_review.NO_STATED_AGE),
                 fields={"model_attempt": attempt.name})
         except (ValueError, run_common.RunError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "

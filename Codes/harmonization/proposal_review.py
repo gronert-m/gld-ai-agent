@@ -1262,6 +1262,29 @@ NO_MINIMUM_AGE = "the questionnaire states no minimum age"
 # 2026-10-05: "if there is no questionnaire and no codebook, it will just go
 # tabulate the minimum age or get the summary from the non-missing response".
 NO_DOCUMENT_AGE = "no document states a minimum age"
+# CHANGED (2026-10-07, the later list, item c): the reason of an unresolved
+# minimum age whose limitation has other words. The run takes the data
+# minimum from the state of the proposal (minimum_age_unstated), not from
+# the words, so the card and the basis need a reason for every case.
+NO_STATED_AGE = "the proposal gives no minimum age"
+
+
+def minimum_age_unstated(proposal: Mapping[str, Any]) -> bool:
+    """True for a minlaborage or ed_mod_age proposal that gives no minimum
+    age: its status is unresolved, and its construction holds no value.
+
+    Added (2026-10-07, the later list, item c). The data-minimum step of the
+    run started only when a limitation issue started with NO_MINIMUM_AGE or
+    NO_DOCUMENT_AGE. An agent that wrote other words got no value from the
+    data. The state of the proposal decides now. A proposal with a
+    documented age is not unresolved, so a documented age still wins.
+    Owner, 2026-10-05: "Use the data minimum"."""
+    if proposal.get("variable") not in MINIMUM_AGE_VARIABLES \
+            or proposal.get("status") != "unresolved":
+        return False
+    construction = proposal.get("construction")
+    return not (isinstance(construction, Mapping)
+                and construction.get("value") is not None)
 
 
 def minimum_age_reason(proposal: Mapping[str, Any]) -> str | None:
@@ -6785,7 +6808,12 @@ def unresolved_logic(proposal: Mapping[str, Any],
     # document (NO_DOCUMENT_AGE).
     # CHANGED (2026-10-05, the minimum ages from the data): the rule is
     # minimum_age_reason, which the run reads too.
+    # CHANGED (2026-10-07, the later list, item c): an unresolved minimum age
+    # with other words gives NO_STATED_AGE, because the run reads the state
+    # (minimum_age_unstated). It gave the line of no construction.
     reason = minimum_age_reason(proposal) if origin is None else None
+    if reason is None and origin is None and minimum_age_unstated(proposal):
+        reason = NO_STATED_AGE
     if reason is not None:
         return reason, False
     if origin is None:

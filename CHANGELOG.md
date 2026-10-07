@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-07: the data minimum no longer depends on the exact words of the agent (hash: pending)
+
+What changed: code takes the minimum age from the data whenever the
+proposal of `minlaborage` or `ed_mod_age` is unresolved and gives no value.
+- Before, the step started only when the agent's limitation began with "the
+  questionnaire states no minimum age" or "no document states a minimum
+  age". Other words left the card unresolved with "the agent found no
+  construction that runs today", and no value came from the data.
+- With other words, the card of code says "basis: the proposal gives no
+  minimum age, so code took the youngest approved age with an answer to
+  ...". The words of the agent stay in the proposal.
+- When code cannot take the value (for example, age is not approved), the
+  LOGIC line says "the proposal gives no minimum age", and the data-minimum
+  line says why.
+
+Why: the owner chose "Use the data minimum" on 2026-10-05. A rule that
+hangs on a few exact words fails when the agent writes them another way.
+
+What you will see: a documented age still wins. A run where the agent used
+the exact words gives the same cards as before. No contract or payload
+changes.
+
 ## 2026-10-07: the minimum-age contracts state the data-minimum rule (hash: pending)
 
 What changed: the contracts of `ed_mod_age` and `minlaborage` no longer
