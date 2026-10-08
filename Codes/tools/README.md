@@ -70,12 +70,14 @@ Ctrl-C, the program kills a calculation that still runs and reads the files
 once more. When a signal ends the program with no clean-up (a closed
 terminal window, a kill), the child ends by itself because its stdin pipe
 closes, and nothing reads the files once more. The child also keeps its own
-limit, `CHILD_GRACE_SECONDS` (10) after the time limit. For each file
+limit, `CHILD_GRACE_SECONDS` (10) after the time limit. One long step in C
+code delays both ends until that limit. For each file
 it compares the size, the modification time, the mode, the inode and (on
 macOS and Linux) the change time. A change shows a WARNING, goes into the
 log, and turns the tool off for the session. In a harmonization run the
 tool is off for the rest of the run (`calc.bind_run`). The check reports a
-change also after a Ctrl-C and after a false status line. It has limits: it
+change also after a Ctrl-C and after a false status line, but a Ctrl-C in
+the moment of the after scan can lose the report. It has limits: it
 does not undo a change, it does not see a change outside the folder, above
 `MAX_WATCHED` (100,000) entries it reads only the folder of the dataset, and
 it does not see a change that a process left behind by the code makes after

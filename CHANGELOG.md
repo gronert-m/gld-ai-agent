@@ -76,12 +76,12 @@ when the code writes a false status line. When the program ends while a
 calculation still runs, for example after a Ctrl-C in the fill or in an [s]
 card conversation, the program kills the calculation and reads the files
 once more. It also waits for a report that a worker thread already writes.
-A change then goes into the log, and the WARNING goes to the error stream.
-A signal can end the program with no clean-up (a closed terminal window, a
-kill). Then the calculation ends by itself, because its pipe from the
-program closes. The calculation also ends by itself 10 seconds after its
-time limit, for example when the program is stopped. On Windows a timer
-thread does this, and one long step in C code can delay it.
+A change then goes into the log, and the WARNING goes to the screen of the
+run or to the error stream. A signal can end the program with no clean-up
+(a closed terminal window, a kill). Then the calculation ends by itself,
+because its pipe from the program closes. The calculation also ends by
+itself 10 seconds after its time limit, for example when the program is
+stopped. One long step in C code delays both ends (limit 9).
 
 Why: a guard inside the Python process is not a sandbox, as the Python
 documentation says. The checks found code that switches the guard off
@@ -115,6 +115,12 @@ These limits of the change check stay:
 7. When a signal ends the program with no clean-up (a closed terminal
    window, a kill), nothing reads the files once more. A change during
    that run gets no report.
+8. A Ctrl-C in the moment when the main program reads the files after the
+   run (about 1 to 100 milliseconds, longer in a large folder) can lose the
+   report and the log entry of that run.
+9. A calculation inside one long step in C code (for example one large sum)
+   does not see that its pipe closed. After a signal end it runs on until
+   its own limit, the time limit plus 10 seconds (about 130 seconds).
 
 ---
 
