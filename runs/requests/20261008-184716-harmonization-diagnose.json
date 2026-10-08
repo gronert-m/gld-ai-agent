@@ -1,0 +1,11 @@
+{
+  "id": "20261008-184716-harmonization-diagnose",
+  "command": "harmonization-diagnose",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\GHA\\GHA_2025_QLFS",
+  "args": [],
+  "note": "SUR rerun takes over 10 minutes (about 5 before); read the request log timings (owner asked in chat on 2026-10-08)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-10-08T18:47:16.619514+00:00"
+}
