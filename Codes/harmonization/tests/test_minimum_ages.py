@@ -739,15 +739,27 @@ class FromTheDataRunTests(FromTheDataCase):
         self.assertEqual("approved", review.outcome(self.current("minlaborage")))
 
     def test_no_column_named_gives_an_unresolved_card_that_says_why(self):
+        # CHANGED (2026-10-08, the data-minimum candidates): this test
+        # asserted the unresolved card "no column of the first question of
+        # the labour module is named, so code cannot take the youngest age
+        # with an answer", and no code attempt. Owner, 2026-10-08: "it needs
+        # to identfiy out of all the candidates it addressed during the
+        # fill, it will check the minimum age, it should just present that",
+        # and "Yes, both" (minlaborage too). The lstatus proposal of the
+        # fixture names q_work, with no declared missing code, so code now
+        # takes 12 from it. The direction with no candidate at all is
+        # test_minimum_age_candidates.py,
+        # test_no_candidate_keeps_the_card_unresolved_and_says_why.
         run_fixtures.approve_age(self)
         script = self.script(unresolved_minimum("minlaborage", []))
         code, text, _held = self.run_section("LS", script, "k", "k", "k", "k")
         card = self.card(text, self.TITLE, "minlaborage")
-        self.assertIn("data minimum: no column of the first question of the labour "
-                      "module is named, so code cannot take the youngest age with an "
-                      "answer", " ".join(card.split()))
-        self.assertIn("Unresolved: approval is unavailable", card)
-        self.assertEqual([], self.code_attempts("minlaborage"))
+        flat = " ".join(card.split())
+        self.assertIn("youngest age with an answer to q_work (from the lstatus "
+                      "proposal): 12", flat)
+        self.assertIn("a column from the lstatus proposal", flat)
+        self.assertNotIn("Unresolved: approval is unavailable", card)
+        self.assertEqual(1, len(self.code_attempts("minlaborage")))
 
 
 class EducationRunTests(FromTheDataCase):

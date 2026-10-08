@@ -278,6 +278,12 @@ _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED)
+# CHANGED (2026-10-08, the data-minimum candidates): the origins of a
+# minimum-age attempt that the data-minimum step reads (minimum_step): a model
+# proposal (None) and the no-source card of code, whose proposal names no
+# column. Owner, 2026-10-08: "it will check the minimum age, it should just
+# present that".
+_MINIMUM_FROM = (None, "no_source")
 # CHANGED (2026-10-04, lstatus fix A1, F8): the line of [s] on the lstatus
 # card that waits for a parent. No agent runs and no note is saved. Before,
 # [s] asked for a note, said "Agent revision requested", and wrote the same
@@ -760,12 +766,16 @@ def _current_proposals(survey: Path, payload: payload_builder.PayloadBuild,
                        variable: str, names: Sequence[str]
                        ) -> dict[str, Mapping[str, Any]]:
     """The proposals of the current attempts of ``names`` under the same
-    payload, for the data minimum of ed_mod_age, else {}.
+    payload, for the data minimum of ed_mod_age or minlaborage, else {}.
 
     Added (2026-10-07, the later list, item b). A variable with no current
     attempt of this payload, or with no readable proposal, is left out. The
-    read never stops the run: the record only adds a flag."""
-    if variable != "ed_mod_age":
+    read never stops the run: the record only adds a flag.
+
+    CHANGED (2026-10-08, the data-minimum candidates): minlaborage reads
+    the lstatus proposal too, for the candidates of its data minimum
+    (proposal_executor.DATA_MINIMUM_PROPOSALS). It was ed_mod_age only."""
+    if variable not in proposal_executor.MINIMUM_AGE_VARIABLES:
         return {}
     found: dict[str, Mapping[str, Any]] = {}
     for name in names:
@@ -780,6 +790,45 @@ def _current_proposals(survey: Path, payload: payload_builder.PayloadBuild,
         if isinstance(proposal, Mapping) and proposal.get("variable") == name:
             found[name] = proposal
     return found
+
+
+def _data_minimum_inputs(survey: Path, payload: payload_builder.PayloadBuild,
+                         section: str, variable: str
+                         ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, Any]]]:
+    """The current proposals that the data minimum of ``variable`` reads, and
+    its candidate columns (proposal_executor.data_minimum_candidates).
+
+    Added (2026-10-08, the data-minimum candidates). Owner, 2026-10-08: "it
+    needs to identfiy out of all the candidates it addressed during the
+    fill, it will check the minimum age, it should just present that". The
+    candidates come from the current proposals and from the shortlist of the
+    saved find. A find that does not load gives no shortlist. The read never
+    stops the run and never starts a model request. Names only."""
+    others = _current_proposals(
+        survey, payload, variable,
+        proposal_executor.DATA_MINIMUM_PROPOSALS.get(variable, ()))
+    try:
+        saved = questionnaire_extract.load_saved_find(survey, payload,
+                                                      section=section)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        saved = None
+    shortlist = saved.get("shortlist") if isinstance(saved, Mapping) else None
+    return others, proposal_executor.data_minimum_candidates(variable, others,
+                                                             shortlist)
+
+
+def _data_minimum_origin(attempt: Path) -> str | None:
+    """The place of the column of a code attempt of a minimum age that code
+    picked from the candidates (task.json data_minimum_origin), else None
+    (Added 2026-10-08, the data-minimum candidates)."""
+    try:
+        task = run_common._read_json(attempt / "task.json", "attempt task")
+    except run_common.RunError:
+        return None
+    found = task.get("data_minimum_origin")
+    return found if task.get("origin") == code_built.CODE_BUILT \
+        and isinstance(found, str) and found else None
 
 
 def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[str, Any]:
@@ -1144,14 +1193,23 @@ def _execute_and_persist(
         # proposals of school, educat7 and educat_orig too, so the record
         # names the attainment variable when the column of ed_mod_age is the
         # attainment question.
+        # CHANGED (2026-10-08, the data-minimum candidates): a proposal that
+        # names no column gets the candidates that code picks, and so does
+        # a code attempt whose column code picked (task.json
+        # data_minimum_origin). So a resolved card keeps its cross-check.
+        # A proposal that names its own column keeps the record of before.
+        others, candidates = _data_minimum_inputs(survey, payload, section,
+                                                  variable)
+        origin = _data_minimum_origin(attempt)
+        named = proposal_executor.data_minimum_source(proposal) is not None
         display = {**display, proposal_executor.DATA_MINIMUM:
                    proposal_executor.data_minimum(
                        proposal, inputs["before"],
                        approved.column("age") if approved is not None else None,
-                       others=_current_proposals(
-                           survey, payload, variable,
-                           (proposal_executor.ATTENDANCE_VARIABLE,
-                            *proposal_executor.ATTAINMENT_VARIABLES)))}
+                       others=others,
+                       candidates=candidates if origin is not None or not named
+                       else None,
+                       origin=origin)}
     if variable in schema_catalog.ROUTE_VARIABLES:
         # CHANGED (2026-10-04, routes build, addition C): the classification
         # of the saved find ("one question" or "several questions"), read
@@ -3018,9 +3076,21 @@ def run_agent(
         proposal is unresolved and holds no value), not the words of its
         limitation. An agent that wrote other words got no value from the
         data. The basis keeps the words when they match, else it says
-        NO_STATED_AGE."""
+        NO_STATED_AGE.
+
+        CHANGED (2026-10-08, the data-minimum candidates): a proposal that
+        names no column gets the column of the first candidate with an
+        answer: for ed_mod_age the school proposal, the find shortlist of
+        school, then the find shortlist of ed_mod_age; for minlaborage the
+        find shortlist of minlaborage, then the lstatus proposal. The basis
+        and task.json (data_minimum_origin) name the place of the column.
+        With no candidate with an answer, the model card stays and names the
+        candidates. Before, the card stayed with "no column ... is named".
+        The no-source card of code (the find named no column for the
+        variable, so no fill ran) names no column either, so it gets the
+        same step; its card showed the same "no column ... is named" line."""
         if variable not in proposal_executor.MINIMUM_AGE_VARIABLES \
-                or _origin(attempt) is not None \
+                or _origin(attempt) not in _MINIMUM_FROM \
                 or state_record.failure_stage is not None:
             return False
         proposal = proposal_of(attempt)
@@ -3030,13 +3100,25 @@ def run_agent(
         age = store.column(schema_catalog.DATA_MINIMUM_AGE)
         if age is None:
             return False
-        found = proposal_executor.data_minimum(proposal, loader_of(variable)(), age)
+        # CHANGED (2026-10-08, the data-minimum candidates): a proposal that
+        # names no column gets the column of the first candidate with an
+        # answer (_data_minimum_inputs). Owner, 2026-10-08: "it will check
+        # the minimum age, it should just present that". A proposal that
+        # names its own column keeps it.
+        candidates = None
+        if proposal_executor.data_minimum_source(proposal) is None:
+            candidates = _data_minimum_inputs(survey, payload, section, variable)[1]
+        found = proposal_executor.data_minimum(proposal, loader_of(variable)(), age,
+                                               candidates=candidates)
         if found.get("status") != "counted":
             return False
+        origin = found.get("origin")
+        candidate = next((item for item in candidates or []
+                          if origin and item["column"] == found["column"]), None)
         try:
             built = code_built.data_minimum_proposal(
                 payload, variable, proposal, section=section,
-                columns=set(payload.available_columns))
+                columns=set(payload.available_columns), candidate=candidate)
         except run_common.RunError as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})", attempt)
@@ -3051,8 +3133,9 @@ def run_agent(
                 basis=code_built.data_minimum_basis(
                     str(found["column"]), found.get("question"),
                     proposal_review.minimum_age_reason(proposal)
-                    or proposal_review.NO_STATED_AGE),
-                fields={"model_attempt": attempt.name})
+                    or proposal_review.NO_STATED_AGE, origin=origin),
+                fields={"model_attempt": attempt.name,
+                        **({"data_minimum_origin": origin} if origin else {})})
         except (ValueError, run_common.RunError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})", attempt)

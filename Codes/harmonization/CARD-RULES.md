@@ -315,6 +315,29 @@ count. Before the approval, the card says that it is not weighted yet.
   school does not: "e3 is a column of educat7 (the educational attainment
   question), not of school; the rule needs the school attendance question".
   The value does not change.
+- CHANGED (2026-10-08, the data-minimum candidates): when the proposal
+  names no column, code picks the **data-minimum candidates** itself, at
+  most five, in this order. ed_mod_age: the raw_answer sources of the
+  school proposal, the find shortlist of school, then the find shortlist of
+  ed_mod_age, without a column that only an educat7 or educat_orig proposal
+  lists. minlaborage: the find shortlist of minlaborage, then the first
+  raw_answer source of the lstatus proposal. The first candidate with an
+  answer gives the value. The no-source card of code gets the same step.
+  The data minimum line names the place: "youngest age with an answer to
+  s1 (from the school proposal): 6". The next line lists the other
+  candidates with their youngest ages ("other candidates: s5 (the find
+  shortlist of school): 4"). A candidate with another youngest age gives the
+  flag "The candidates give other youngest ages: s1 6, s5 4". The basis
+  ends with ", a column from the school proposal". With no candidate with
+  an answer, or with no approved age, the card stays unresolved: "data
+  minimum: no candidate column has an answer, so code cannot take the
+  youngest age with an answer" (or "age is not approved, ..."), then
+  "candidates tried: ...". With no candidate at all, the no-column line
+  adds the places that code read. A resolved card with no column gets the
+  same lines as its cross-check. A proposal that names its own column
+  keeps the rules above. Owner, 2026-10-08: "it needs to identfiy out of
+  all the candidates it addressed during the fill, it will check the
+  minimum age, it should just present that".
 - A text result (for example wave, hhid, subnatid1 as a copy): with at most
   12 distinct values, each of at most 30 characters, NUMBERS gives one row
   for each value with its count and share, as a categorical variable has

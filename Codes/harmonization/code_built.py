@@ -1074,17 +1074,24 @@ def count_proposal(payload: Any, variable: str, *, section: str,
 DATA_MINIMUM_EVIDENCE = "e-data-minimum"
 
 
-def data_minimum_basis(column: str, question: str | None, reason: str) -> str:
+def data_minimum_basis(column: str, question: str | None, reason: str,
+                       origin: str | None = None) -> str:
     """The one-line basis of a minimum age from the data, for example "no
     document states a minimum age, so code took the youngest approved age
-    with an answer to q_work". Names only, never a value."""
+    with an answer to q_work". Names only, never a value.
+
+    CHANGED (2026-10-08, the data-minimum candidates): ``origin`` names the
+    place of a column that code picked, for example "..., a column from the
+    school proposal"."""
     named = f"{column} ({question})" if question else column
+    place = f", a column from {origin}" if origin else ""
     return (f"{reason}, so code took the youngest approved age with an answer "
-            f"to {named}")
+            f"to {named}{place}")
 
 
 def data_minimum_proposal(payload: Any, variable: str, model: Mapping[str, Any],
-                          *, section: str, columns: Sequence[str] | set[str]
+                          *, section: str, columns: Sequence[str] | set[str],
+                          candidate: Mapping[str, Any] | None = None
                           ) -> dict[str, Any] | None:
     """The code-built proposal of minlaborage or ed_mod_age from the data:
     the operation data_minimum on the column that the model proposal names.
@@ -1102,19 +1109,37 @@ def data_minimum_proposal(payload: Any, variable: str, model: Mapping[str, Any],
     minimum age is the same on every row. It reads the approved age as an
     approved column (schema_catalog.OPERATION_INPUTS), so it needs no
     dependency on age. None when code must build nothing (decision B2-D24:
-    <name>_src is also an assembled column)."""
+    <name>_src is also an assembled column).
+
+    CHANGED (2026-10-08, the data-minimum candidates): when the model names
+    no column, ``candidate`` (proposal_executor.data_minimum_candidates)
+    gives it: the column goes first in sources, of the kind raw_answer, with
+    the missing codes of its place, and the explanation names the place. A
+    model that names its own column keeps its column. Owner, 2026-10-08:
+    "it will check the minimum age, it should just present that"."""
     operation = schema_catalog.OPERATIONS["data_minimum"]
     if variable not in operation.variables or model.get("variable") != variable:
         raise CodeBuiltError(f"Code takes no {variable} from the data.")
     source = proposal_executor.data_minimum_source(model)
-    if source is None:
+    picked = source is None and isinstance(candidate, Mapping) \
+        and isinstance(candidate.get("column"), str) and bool(candidate["column"])
+    if source is None and not picked:
         raise CodeBuiltError(f"The {variable} proposal names no column of the question.")
-    column = str(source["id"])
+    column = str(candidate["column"]) if picked else str(source["id"])
     proposal = proposal_frame(payload, variable, section=section)
     for name in ("dependencies", "sources", "questions", "bindings", "evidence",
                  "limitations"):
         held = model.get(name)
         proposal[name] = copy.deepcopy(list(held)) if isinstance(held, list) else []
+    place = ""
+    if picked:
+        proposal["sources"] = [
+            {"id": column, "kind": "raw_answer",
+             "missing_codes": copy.deepcopy(list(candidate.get("missing_codes") or []))},
+            *(item for item in proposal["sources"]
+              if not (isinstance(item, Mapping) and item.get("id") == column))]
+        place = f" (a column from {candidate.get('origin')})" \
+            if candidate.get("origin") else ""
     held = model.get("dependency_revisions")
     proposal["dependency_revisions"] = copy.deepcopy(dict(held)) \
         if isinstance(held, Mapping) else {}
@@ -1129,8 +1154,8 @@ def data_minimum_proposal(payload: Any, variable: str, model: Mapping[str, Any],
         "source_id": column, "age_variable": schema_catalog.DATA_MINIMUM_AGE,
         "evidence_refs": [DATA_MINIMUM_EVIDENCE],
         "explanation": ("Code gives every row the youngest approved age with an "
-                        f"answer to {column}, because no document states the "
-                        "minimum age."),
+                        f"answer to {column}{place}, because no document states "
+                        "the minimum age."),
     }
     return keep_assembled(proposal, columns)
 

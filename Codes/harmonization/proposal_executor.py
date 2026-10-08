@@ -1428,10 +1428,156 @@ def attainment_source(proposal: Mapping[str, Any],
     return next((name for name in ATTAINMENT_VARIABLES if lists(name)), None)
 
 
+# CHANGED (2026-10-08, the data-minimum candidates): when the proposal names
+# no column, code picks the candidate columns itself. Owner, 2026-10-08: "it
+# needs to identfiy out of all the candidates it addressed during the fill,
+# it will check the minimum age, it should just present that", with the
+# choices "School's question first" and "Yes, both" (minlaborage too). The
+# places of each variable, in priority order: ("proposal", name) is the
+# current proposal of name (every raw_answer source of school, the first one
+# of lstatus), and ("shortlist", name) is the saved find shortlist of name.
+LABOR_STATUS_VARIABLE = "lstatus"
+CANDIDATE_PLACES = {
+    "ed_mod_age": (("proposal", ATTENDANCE_VARIABLE),
+                   ("shortlist", ATTENDANCE_VARIABLE),
+                   ("shortlist", "ed_mod_age")),
+    "minlaborage": (("shortlist", "minlaborage"),
+                    ("proposal", LABOR_STATUS_VARIABLE)),
+}
+# The current proposals that the data minimum of each variable reads: the
+# candidate proposals, and for ed_mod_age the attainment proposals.
+DATA_MINIMUM_PROPOSALS = {
+    "ed_mod_age": (ATTENDANCE_VARIABLE, *ATTAINMENT_VARIABLES),
+    "minlaborage": (LABOR_STATUS_VARIABLE,),
+}
+# The most candidates of one record: the chosen column and four others.
+CANDIDATE_LIMIT = 5
+# The statuses of a candidate that is not the chosen column.
+CANDIDATE_STATUSES = ("counted", "no_age", "absent", "no_answer")
+
+
+def candidate_origin(kind: str, name: str) -> str:
+    """The words of a place, for example "the school proposal" or "the find
+    shortlist of school" (Added 2026-10-08, the data-minimum candidates)."""
+    return f"the {name} proposal" if kind == "proposal" \
+        else f"the find shortlist of {name}"
+
+
+def candidate_origins(variable: str) -> tuple[str, ...]:
+    """The words of the places of ``variable``, in priority order."""
+    return tuple(candidate_origin(kind, name)
+                 for kind, name in CANDIDATE_PLACES.get(variable, ()))
+
+
+def _listed(proposal: Any) -> set[str]:
+    """The source ids that a proposal lists, of any kind."""
+    if not isinstance(proposal, Mapping):
+        return set()
+    return {item["id"] for item in proposal.get("sources") or []
+            if isinstance(item, Mapping) and isinstance(item.get("id"), str)}
+
+
+def data_minimum_candidates(variable: str, others: Mapping[str, Any] | None,
+                            shortlist: Mapping[str, Any] | None
+                            ) -> list[dict[str, Any]]:
+    """The candidate columns of the data minimum of a proposal that names no
+    column, in priority order, at most CANDIDATE_LIMIT: [{"column",
+    "origin", "missing_codes"}].
+
+    Added (2026-10-08, the data-minimum candidates). ``others`` maps a
+    variable of the payload to its current proposal, and ``shortlist`` is
+    the shortlist of the saved find. A column keeps its first place. The
+    missing codes come from the proposal that lists the column; a shortlist
+    holds none. Left out: the variable itself and age (they hold the age
+    limit and the age), and for ed_mod_age a column that an educat7 or
+    educat_orig proposal lists and the school proposal does not (the rule of
+    attainment_source: never the attainment question). Names only."""
+    others = others if isinstance(others, Mapping) else {}
+    shortlist = shortlist if isinstance(shortlist, Mapping) else {}
+    left_out = {variable, schema_catalog.DATA_MINIMUM_AGE}
+    if variable == "ed_mod_age":
+        school = _listed(others.get(ATTENDANCE_VARIABLE))
+        for name in ATTAINMENT_VARIABLES:
+            left_out |= _listed(others.get(name)) - school
+    found: list[dict[str, Any]] = []
+    for kind, name in CANDIDATE_PLACES.get(variable, ()):
+        pairs: list[tuple[Any, list[Any]]] = []
+        if kind == "proposal":
+            held = others.get(name)
+            items = [item for item in (held.get("sources") or []
+                                       if isinstance(held, Mapping) else [])
+                     if isinstance(item, Mapping) and item.get("kind") == "raw_answer"]
+            if name == LABOR_STATUS_VARIABLE:
+                items = items[:1]
+            pairs = [(item.get("id"), list(item.get("missing_codes") or []))
+                     for item in items]
+        else:
+            entry = shortlist.get(name)
+            if isinstance(entry, Mapping) and not entry.get("no_source"):
+                pairs = [(column, []) for column in entry.get("columns") or []]
+        for column, codes in pairs:
+            if not isinstance(column, str) or not column or column in left_out \
+                    or any(item["column"] == column for item in found):
+                continue
+            found.append({"column": column, "origin": candidate_origin(kind, name),
+                          "missing_codes": codes})
+            if len(found) == CANDIDATE_LIMIT:
+                return found
+    return found
+
+
+def _answer_ages(before: Mapping[str, Sequence[Any]], age: Sequence[Any] | None,
+                 name: str, missing_codes: Sequence[Any]
+                 ) -> tuple[str, list[dict[str, Any]] | None]:
+    """The status of one column and the rows of its YOUNGEST_AGES youngest
+    ages with an answer (Added 2026-10-08, from data_minimum)."""
+    if age is None:
+        return "no_age", None
+    column = before.get(name)
+    if column is None:
+        return "absent", None
+    counts = constructions.answer_ages(column, age, missing_codes)
+    if not counts:
+        return "no_answer", None
+    return "counted", [{"age": _plain(years), "rows": counts[years]}
+                       for years in sorted(counts)[:YOUNGEST_AGES]]
+
+
+def _candidate_summary(item: Mapping[str, Any], status: str,
+                       youngest: list[dict[str, Any]] | None) -> dict[str, Any]:
+    return {"column": item["column"], "origin": item["origin"], "status": status,
+            "age": youngest[0]["age"] if youngest else None}
+
+
+def _from_candidates(before: Mapping[str, Sequence[Any]], age: Sequence[Any] | None,
+                     candidates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The record of a proposal that names no column: the first candidate
+    with an answer, else the first candidate, with the others under
+    "candidates". With no candidate, the record no_column with an empty
+    "candidates" list (Added 2026-10-08, the data-minimum candidates)."""
+    tried = [(item, *_answer_ages(before, age, item["column"],
+                                  item.get("missing_codes") or []))
+             for item in list(candidates)[:CANDIDATE_LIMIT]]
+    if not tried:
+        return {"status": "no_column", "column": None, "question": None,
+                "candidates": []}
+    chosen = next((entry for entry in tried if entry[1] == "counted"), tried[0])
+    item, status, youngest = chosen
+    record: dict[str, Any] = {"status": status, "column": item["column"],
+                              "question": None, "origin": item["origin"]}
+    if youngest:
+        record["youngest"] = youngest
+    record["candidates"] = [_candidate_summary(*entry) for entry in tried
+                            if entry is not chosen]
+    return record
+
+
 def data_minimum(proposal: Mapping[str, Any],
                  before: Mapping[str, Sequence[Any]],
                  age: Sequence[Any] | None,
-                 others: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                 others: Mapping[str, Any] | None = None, *,
+                 candidates: Sequence[Mapping[str, Any]] | None = None,
+                 origin: str | None = None) -> dict[str, Any]:
     """The youngest approved age with an answer in the column that the
     proposal names, with the rows of the YOUNGEST_AGES youngest ages.
 
@@ -1454,10 +1600,24 @@ def data_minimum(proposal: Mapping[str, Any],
     "attainment", the attainment variable, when the column is the
     attainment question (attainment_source). The card flags it. The value
     does not change: the owner wants the numbers with a flag, not a
-    refusal."""
+    refusal.
+
+    CHANGED (2026-10-08, the data-minimum candidates): ``candidates``
+    (data_minimum_candidates) is for a proposal that names no column. The
+    record is then the one of the first candidate with an answer, with its
+    "origin" (for example "the school proposal") and the other candidates
+    (column, origin, status and youngest age). With no candidate the status
+    stays no_column, and "candidates" is empty. ``origin`` is for a code
+    attempt whose column came from a candidate: the record keeps the column
+    of the proposal and lists the other candidates. A proposal that names
+    its own column and has no ``origin`` keeps the record of before. Owner,
+    2026-10-08: "it will check the minimum age, it should just present
+    that"."""
     source = data_minimum_source(proposal)
     if source is None:
-        return {"status": "no_column", "column": None, "question": None}
+        if candidates is None:
+            return {"status": "no_column", "column": None, "question": None}
+        return _from_candidates(before, age, candidates)
     name = source["id"]
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
@@ -1472,18 +1632,20 @@ def data_minimum(proposal: Mapping[str, Any],
     attainment = attainment_source(proposal, others)
     if attainment is not None:
         record["attainment"] = attainment
-    if age is None:
-        return {"status": "no_age", **record}
-    column = before.get(name)
-    if column is None:
-        return {"status": "absent", **record}
-    counts = constructions.answer_ages(column, age, source.get("missing_codes") or [])
-    if not counts:
-        return {"status": "no_answer", **record}
-    youngest = sorted(counts)[:YOUNGEST_AGES]
-    return {"status": "counted", **record,
-            "youngest": [{"age": _plain(years), "rows": counts[years]}
-                         for years in youngest]}
+    status, youngest = _answer_ages(before, age, name,
+                                    source.get("missing_codes") or [])
+    record = {"status": status, **record}
+    if youngest:
+        record["youngest"] = youngest
+    if origin in candidate_origins(str(proposal.get("variable"))) \
+            and candidates is not None:
+        record["origin"] = origin
+        record["candidates"] = [
+            _candidate_summary(item, *_answer_ages(
+                before, age, item["column"], item.get("missing_codes") or []))
+            for item in candidates if item["column"] != name
+        ][:CANDIDATE_LIMIT - 1]
+    return record
 
 
 def _percent_of(count: int, total: int) -> float:

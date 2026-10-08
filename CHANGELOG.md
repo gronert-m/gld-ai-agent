@@ -17,6 +17,43 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: code finds the column of the data minimum when the agent names none (hash: pending)
+
+What changed: when the proposal of `ed_mod_age` or `minlaborage` names no
+column, code now picks the **data-minimum candidates** itself and takes the
+youngest approved age with an answer from the first one that has answers.
+- For `ed_mod_age`, code tries the columns of the current `school` proposal
+  (the school attendance question) first, then the find shortlist of
+  `school`, then the find shortlist of `ed_mod_age`. A column that only the
+  `educat7` or `educat_orig` proposal lists is left out, because it is the
+  educational attainment question.
+- For `minlaborage`, code tries the find shortlist of `minlaborage` first,
+  then the first column of the current `lstatus` proposal.
+- The card says "from the data" and names the column and its place, for
+  example "youngest age with an answer to s1 (from the school proposal):
+  6". It lists the youngest age of each other candidate (at most five
+  candidates in all), and a flag shows when they differ.
+- The no-source card (the find named no column for the variable) gets the
+  same step.
+- When no candidate has answers, or age is not approved, the card stays
+  unresolved, says why, and names the candidates that code tried.
+
+Why: the owner asked why `ed_mod_age` was still missing on a run. The card
+said "no column of the school attendance question is named", because the
+agent named no column, and code took the column only from the agent. The
+owner: "it needs to identfiy out of all the candidates it addressed during
+the fill, it will check the minimum age, it should just present that". The
+owner chose the school question first, and the same rule for `minlaborage`.
+
+What you will see: an `ed_mod_age` or `minlaborage` card from the data
+where the card was unresolved before. A documented age still wins, and its
+card shows the candidate as the cross-check. A proposal that names its own
+column works as before. A column of a find shortlist has no declared
+missing codes, so a "don't know" code in it counts as an answer. Check the
+candidates on the card before you approve. No contract or payload changes.
+
+---
+
 ## 2026-10-08: the find and the fill have no calculation tool (hash: pending)
 
 What changed: the find session and the fill session of each harmonization

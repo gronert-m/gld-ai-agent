@@ -1170,6 +1170,13 @@ def _check_data_minimum(diagnostics: Mapping[str, Any], variable: str) -> None:
                 or held["attainment"] not in ATTAINMENT_VARIABLES:
             raise problem
         names = names | {"attainment"}
+    # CHANGED (2026-10-08, the data-minimum candidates): a record of a
+    # column that code picked names its place ("origin") and the other
+    # candidates; a record with no candidate has an empty "candidates" list
+    # and the status no_column.
+    if "candidates" in held:
+        _check_candidates(held, variable, problem)
+        names = names | {"candidates"} | ({"origin"} if "origin" in held else set())
     counted = held["status"] == "counted"
     if set(held) != (names | {"youngest"} if counted else names) \
             or not (held.get("column") is None or isinstance(held["column"], str)) \
@@ -1188,6 +1195,35 @@ def _check_data_minimum(diagnostics: Mapping[str, Any], variable: str) -> None:
             raise problem
     if [item["age"] for item in ages] != sorted({item["age"] for item in ages}):
         raise problem
+
+
+def _check_candidates(held: Mapping[str, Any], variable: str,
+                      problem: ProposalReviewError) -> None:
+    """The fields "origin" and "candidates" of a data minimum: an origin of
+    the variable (DATA_MINIMUM_ORIGINS) with a column, and at most four other
+    candidates, each a column, an origin, a status and the youngest age of
+    a counted column (else None). Names, ages and statuses only (Added
+    2026-10-08, the data-minimum candidates)."""
+    origins = DATA_MINIMUM_ORIGINS.get(variable, ())
+    others = held.get("candidates")
+    if not isinstance(others, list) or len(others) > DATA_MINIMUM_CANDIDATES - 1:
+        raise problem
+    if "origin" in held:
+        if held["origin"] not in origins or not isinstance(held.get("column"), str):
+            raise problem
+    elif held.get("status") != "no_column" or others:
+        raise problem
+    seen = {held.get("column")}
+    for item in others:
+        if not isinstance(item, Mapping) \
+                or set(item) != {"column", "origin", "status", "age"} \
+                or not isinstance(item["column"], str) or not item["column"] \
+                or item["column"] in seen or item["origin"] not in origins \
+                or item["status"] not in ("counted", "no_age", "absent", "no_answer") \
+                or (item["status"] == "counted") != (item["age"] is not None) \
+                or not (item["age"] is None or checker_layer.numeric(item["age"])):
+            raise problem
+        seen.add(item["column"])
 
 
 def _check_classification(diagnostics: Mapping[str, Any], variable: str) -> None:
@@ -1266,6 +1302,17 @@ MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
 # module does not import the executor). A data minimum of ed_mod_age may
 # name one of them.
 ATTAINMENT_VARIABLES = ("educat7", "educat_orig")
+# CHANGED (2026-10-08, the data-minimum candidates): the places of the
+# candidate columns of each minimum age, in priority order, and the most
+# candidates of one record. They are proposal_executor.candidate_origins and
+# CANDIDATE_LIMIT (a test keeps them equal; this module does not import the
+# executor).
+DATA_MINIMUM_ORIGINS = {
+    "ed_mod_age": ("the school proposal", "the find shortlist of school",
+                   "the find shortlist of ed_mod_age"),
+    "minlaborage": ("the find shortlist of minlaborage", "the lstatus proposal"),
+}
+DATA_MINIMUM_CANDIDATES = 5
 # The reason of an unresolved minimum age that the fill prompt and the
 # contracts ask for. Owner, 2026-10-04: "it should still show unresolved".
 NO_MINIMUM_AGE = "the questionnaire states no minimum age"
@@ -6453,6 +6500,33 @@ def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+def _and_list(parts: Sequence[str]) -> str:
+    """"a", "a and b" or "a, b and c" (Added 2026-10-08)."""
+    parts = list(parts)
+    if len(parts) < 2:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+# The words of the status of a data-minimum candidate that has no age.
+_CANDIDATE_WORDS = {"no_age": "no approved age", "absent": "not in the data",
+                    "no_answer": "nobody has an answer"}
+
+
+def _candidate_text(item: Mapping[str, Any], *, status: bool = True) -> str:
+    """One data-minimum candidate, for example "s2 (the find shortlist of
+    school): 6", or with no ``status`` "s2 (the find shortlist of school)"
+    (Added 2026-10-08, the data-minimum candidates)."""
+    column = _terminal_text(item.get("column")).strip()
+    origin = _terminal_text(item.get("origin")).strip()
+    if not status:
+        return f"{column} ({origin})"
+    found = item.get("status")
+    value = _scalar_text(item.get("age")) if found == "counted" \
+        else _CANDIDATE_WORDS.get(found, "unknown")
+    return f"{column} ({origin}): {value}"
+
+
 def _data_minimum_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
                        result: Mapping[str, Any] | None, *,
                        unresolved: bool = False) -> list[str]:
@@ -6471,7 +6545,17 @@ def _data_minimum_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
     age that is not approved says that code cannot take the value: "so code
     cannot take the youngest age with an answer". A card of the operation
     data_minimum has no flag, because its value is the data minimum. Owner,
-    2026-10-05: "Use the data minimum"."""
+    2026-10-05: "Use the data minimum".
+
+    CHANGED (2026-10-08, the data-minimum candidates): a column that code
+    picked from the candidates names its place ("s1 (from the school
+    proposal)"). The card lists the youngest age of each other candidate and
+    flags the candidates that give another youngest age. When no candidate
+    has an answer, or age is not approved, the line says why and lists the
+    candidates tried. With no candidate at all, the no-column line names the
+    places that code read. Owner, 2026-10-08: "it needs to identfiy out of
+    all the candidates it addressed during the fill, it will check the
+    minimum age, it should just present that"."""
     diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
     held = diagnostics.get(_DATA_MINIMUM) if isinstance(diagnostics, Mapping) else None
     if not isinstance(held, Mapping):
@@ -6479,15 +6563,41 @@ def _data_minimum_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
     variable = str(proposal.get("variable"))
     column = _terminal_text(held.get("column")).strip()
     question = _terminal_text(held.get("question")).strip()
-    named = f"{column} ({question})" if question else column
+    # CHANGED (2026-10-08, the data-minimum candidates): a column that code
+    # picked names its place, for example "s1 (from the school proposal)".
+    origin = _terminal_text(held.get("origin")).strip()
+    place = ", ".join(part for part in (question, f"from {origin}" if origin else "")
+                      if part)
+    named = f"{column} ({place})" if place else column
     status = held.get("status")
     room = LINE_LIMIT - CARD_LABEL - 4
     verb = "take" if unresolved else "show"
+    others = [item for item in held.get("candidates") or []
+              if isinstance(item, Mapping)]
     if status == "no_column":
         what = ("the school attendance question" if variable == "ed_mod_age"
                 else "the first question of the labour module")
-        return _fold(f"data minimum: no column of {what} is named, so code "
-                     f"cannot {verb} the youngest age with an answer", room)
+        # CHANGED (2026-10-08, the data-minimum candidates): with no
+        # candidate either, the line names the places that code read.
+        searched = ""
+        if "candidates" in held:
+            searched = (f", and {_and_list(DATA_MINIMUM_ORIGINS.get(variable, ()))} "
+                        "name no other column")
+        return _fold(f"data minimum: no column of {what} is named{searched}, so "
+                     f"code cannot {verb} the youngest age with an answer", room)
+    if status != "counted" and origin:
+        # CHANGED (2026-10-08, the data-minimum candidates): no candidate
+        # has an answer, or age is not approved. The line says why and names
+        # each candidate that code tried.
+        tried = [{"column": held.get("column"), "origin": held.get("origin"),
+                  "status": status, "age": None}, *others]
+        why = ("age is not approved" if status == "no_age"
+               else "no candidate column has an answer")
+        return (_fold(f"data minimum: {why}, so code cannot {verb} the youngest age "
+                      "with an answer", room)
+                + _fold("candidates tried: " + "; ".join(
+                    _candidate_text(item, status=status != "no_age")
+                    for item in tried), room))
     if status == "no_age":
         return _fold(f"data minimum: age is not approved, so code cannot {verb} "
                      f"the youngest age with an answer to {named}", room)
@@ -6502,6 +6612,23 @@ def _data_minimum_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
     lines += _fold("three youngest ages: " + ", ".join(
         f"{_scalar_text(item['age'])} ({_people(_count(item['rows']), proposal)})"
         for item in ages), room)
+    # CHANGED (2026-10-08, the data-minimum candidates): the youngest age of
+    # each other candidate, and a flag when one differs. A flag, never a
+    # refusal. Owner, 2026-10-02: "It should just show me the numbers rather
+    # than deny the coding proposal".
+    if others:
+        lines += _fold("other candidates: " + "; ".join(
+            _candidate_text(item) for item in others), room)
+    differ = [item for item in others if item.get("status") == "counted"
+              and not checker_layer.equal(item.get("age"), youngest)]
+    if differ:
+        text = ("The candidates give other youngest ages: "
+                f"{column} {_scalar_text(youngest)}, " + ", ".join(
+                    f"{_terminal_text(item.get('column')).strip()} "
+                    f"{_scalar_text(item.get('age'))}" for item in differ))
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
     construction = proposal.get("construction")
     value = construction.get("value") if isinstance(construction, Mapping) else None
     if isinstance(construction, Mapping) \

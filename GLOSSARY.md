@@ -1198,7 +1198,27 @@ the state of the proposal (unresolved, with no value), not the words of its
 reason. Other words give the reason "the proposal gives no minimum age". On
 the card of ed_mod_age, a flag shows when the column is one that a proposal
 of educat7 or educat_orig lists and the proposal of school does not (the
-educational attainment question). The value does not change.
+educational attainment question). The value does not change. Since
+2026-10-08, a proposal that names no column gets the column of a
+**data-minimum candidate**.
+
+**Data-minimum candidate.** A column that code tries for the **data
+minimum age** when the proposal of minlaborage or ed_mod_age names no
+column. Code picks at most five, in this order. For ed_mod_age: the
+raw_answer sources of the current proposal of school (the school attendance
+question), the columns of the find shortlist of school, then the columns of
+the find shortlist of ed_mod_age. A column that a proposal of educat7 or
+educat_orig lists and the proposal of school does not is left out (never
+the educational attainment question). For minlaborage: the columns of the
+find shortlist of minlaborage, then the first raw_answer source of the
+current proposal of lstatus. The column age and a column with the name of
+the variable are never candidates. The first candidate with an answer gives the
+value. The card names its place (for example "from the school proposal"),
+lists the youngest age of each other candidate, and flags a different
+youngest age. A column of a find shortlist has no declared missing codes,
+so every value that is not blank counts as an answer. Owner, 2026-10-08:
+"it needs to identfiy out of all the candidates it addressed during the
+fill, it will check the minimum age, it should just present that".
 
 **Value from the data.** The value of minlaborage or ed_mod_age that code
 takes from the data when no document states the minimum age: the **data
