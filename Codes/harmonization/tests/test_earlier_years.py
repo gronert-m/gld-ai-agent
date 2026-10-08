@@ -1264,14 +1264,17 @@ class ConversationGateTests(unittest.TestCase):
         self.assertNotIn(card_conversation.CHANGE_TOOL, offered)
         self.assertEqual(1, text.count(LINE))
 
-    def test_a_typed_yes_keeps_the_look_up_in_the_change_session(self):
+    def test_a_change_request_keeps_the_look_up_in_the_change_session(self):
         # Added (2026-10-07, earlier years in both modes). (W) The agent of
-        # question mode asks for a change, and the typed yes sends the same
-        # message in change mode. Both sessions get the tool and the
-        # look-up, and each reply gets its source line.
+        # question mode asks for a change, and code sends the same message
+        # in change mode. Both sessions get the tool and the look-up, and
+        # each reply gets its source line.
+        # CHANGED (2026-10-08): no typed yes ("just send it!!!"). The test
+        # typed "yes" and asserted CHANGE_YES + "yes"; it now types nothing
+        # and asserts the CHANGE_SENT line.
         script = SpyScript([[(card_conversation.CHANGE_TOOL,
                               {"reason": "set the region codes"})], []])
-        code, lines, text, talks = self.run_talk(script, ASKED, "yes")
+        code, lines, text, talks = self.run_talk(script, ASKED)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(talks))
         question, change = (talk["opening"] for talk in talks)
@@ -1280,7 +1283,7 @@ class ConversationGateTests(unittest.TestCase):
         self.assertEqual(ASKED, change["person_message"])
         for opening in (question, change):
             self.assertEqual(2022, opening[ey.PART]["source"]["year"])
-        self.assertIn(card_conversation.CHANGE_YES + "yes", lines)
+        self.assertIn(card_conversation.CHANGE_SENT, text)
         self.assertEqual([True, True], [ey.TOOL in names for names in script.offered])
         self.assertIn(card_conversation.CHANGE_TOOL, script.offered[0])
         self.assertIn("submit_variable_proposal", script.offered[1])

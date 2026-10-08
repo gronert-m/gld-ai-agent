@@ -1741,11 +1741,10 @@ change mode until the talk ends.
 
 **Change request.** The call `request_change` of the agent in **question
 mode**: the message asks to change the proposal, and the session cannot
-(2026-10-07). The screen then says "The agent says that this message asks
-to change the proposal.", names the tokens of one request of a **change
-mode** session, and asks "Type yes to send the message as a change (Enter
-skips): ". Only a typed yes sends the message again, in change mode. Enter
-sends nothing, and the question of the talk comes again.
+(2026-10-07). The screen shows one dim line, "The message asks for a change:
+the agent now works with the full card.", and the same message goes into a
+**change mode** session at once (CHANGED 2026-10-08: no typed yes and no
+token estimate; owner: "just send it!!!").
 
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**

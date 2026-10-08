@@ -160,9 +160,8 @@ look-up tools with request_change. It holds no output schema, no contract
 and no fill evidence. A message that asks to change the proposal opens
 **change mode**: the full context of the fill, as before. When in doubt,
 the mode is question mode. When the agent in question mode calls
-request_change, the run asks the person to type yes, with the token
-estimate of a change session, and only a yes sends the message again in
-change mode. A change session stays in change mode. The stored comparison,
+request_change, the run sends the message again in change mode at once
+(CHANGED 2026-10-08: no typed yes; owner: "just send it!!!"). A change session stays in change mode. The stored comparison,
 the token question, write_readme, Escape and the lstatus conversation work
 in both modes.
 
@@ -354,17 +353,13 @@ _QUESTION_START = re.compile(
     r"\s*(?:what|why|how|which|who|whom|whose|where|when|is|are|was|were|"
     r"does|do|did|has|have|should|could|would|can|will|may|might|shall)\b",
     re.IGNORECASE)
-# The typed yes after request_change (the token estimate of a change).
-CHANGE_LINE = "The agent says that this message asks to change the proposal."
-CHANGE_TOKENS = ("A change sends the full context of the card: about "
-                 "{each:,} tokens a request, and this message allows up to "
-                 "{limit} requests.")
-CHANGE_TOKENS_UNKNOWN = ("A change sends the full context of the card. The "
-                         "size of a request is not known, and this message "
-                         "allows up to {limit} requests.")
-CHANGE_YES = "Type yes to send the message as a change (Enter skips): "
-CHANGE_NOTED = ("Noted. Code asks the person to type yes before a session "
-                "that can change the proposal starts. End your turn now.")
+# CHANGED (2026-10-08): no typed yes after request_change. Owner,
+# 2026-10-08, on the token question of a change: "what the hell is taht?
+# just send it!!!". The same message goes into a change session at once,
+# and one dim line says so.
+CHANGE_SENT = "The message asks for a change: the agent now works with the full card."
+CHANGE_NOTED = ("Noted. Code now sends the same message to a session that "
+                "can change the proposal. End your turn now.")
 QUESTION_ONLY = ("This session answers questions and cannot change the "
                  "proposal. When the message asks for a change, call "
                  "request_change.")
@@ -750,7 +745,7 @@ class CardConversation(section_session.SectionFillSession):
 
     def _change_call(self, arguments: Any) -> str:
         """One request_change call: keep the reason line and stop the turn.
-        talk() then asks the person for a typed yes. The reason holds the
+        talk() then sends the same message to a change session. The reason holds the
         words of the agent only; the screen does not show it. Added
         (2026-10-07, small [s] context)."""
         if self.should_stop():
@@ -1240,8 +1235,8 @@ def change_schema() -> dict[str, Any]:
         "name": CHANGE_TOOL,
         "description": (
             "Say that the person's message asks to change the proposal. This "
-            "session cannot change it. Code then asks the person to type yes "
-            "before a session with the full context of the card starts. Give "
+            "session cannot change it. Code then sends the same message to a "
+            "session with the full context of the card. Give "
             "one line that names the change. Call it once, then end your "
             "turn. Never call it for a question."),
         "input_schema": {
@@ -1511,8 +1506,8 @@ def talk(
     screen.dim(TALK_HELP)
     while True:
         if again is not None:
-            # The typed yes after request_change: the same message, in a
-            # change session, with no second question.
+            # After request_change: the same message, in a change
+            # session, with no second question.
             message, again = again, None
             mode = CHANGE_MODE
         else:
@@ -1622,19 +1617,13 @@ def talk(
             return True
         if session.mode == QUESTION_MODE:
             if session.change_requested is not None:
-                # CHANGED (2026-10-07, small [s] context): the typed yes,
-                # with the token estimate of a change session. After a yes
-                # the message goes into the opening of the change session,
-                # so the earlier messages do not repeat it.
-                try:
-                    tokens = dry_tokens(message, CHANGE_MODE)
-                except Exception as error:  # noqa: BLE001 - one line, and the card stays
-                    screen.mark("fail", STOPPED.format(reason=_stop_reason(error)),
-                                whole=True)
-                    return False
-                if change_question(screen, tokens):
-                    again = message
-                    continue
+                # CHANGED (2026-10-08): the message goes into the opening of
+                # a change session at once, with no typed yes, so the
+                # earlier messages do not repeat it. Owner, 2026-10-08:
+                # "just send it!!!".
+                screen.dim(CHANGE_SENT)
+                again = message
+                continue
             shown = "" if str(reply).strip() == FINISHED else str(reply)
             earlier.append({"person_message": message, "reply": shown})
             if session.change_requested is not None:
@@ -1645,30 +1634,6 @@ def talk(
         elif session.limit_reached:
             screen.mark("flag", LIMIT_LINE.format(limit=MAX_TALK_REQUESTS),
                         whole=True)
-
-
-def change_question(screen: Any, tokens: int | None) -> bool:
-    """The typed yes after request_change (Added 2026-10-07, small [s]
-    context). It names the tokens of one request of a change session. True
-    only after a typed yes; Enter, any other answer and the end of input
-    send nothing and say so (stored_compare.SKIPPED)."""
-    screen.line(CHANGE_LINE)
-    if tokens is not None and tokens > 0:
-        each = max(1000, int(round(tokens / 1000.0)) * 1000)
-        text = CHANGE_TOKENS.format(each=each, limit=MAX_TALK_REQUESTS)
-    else:
-        text = CHANGE_TOKENS_UNKNOWN.format(limit=MAX_TALK_REQUESTS)
-    for piece in textwrap.wrap(text, width=78):
-        screen.line(piece)
-    answer = screen.ask(CHANGE_YES)
-    if answer is None:
-        screen.end_prompt_line()
-        screen.dim(stored_compare.SKIPPED)
-        return False
-    if answer.strip().casefold() in {"y", "yes"}:
-        return True
-    screen.dim(stored_compare.SKIPPED)
-    return False
 
 
 def conversation_tokens(session: CardConversation) -> int:

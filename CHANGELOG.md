@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: [s] sends a change at once, with no typed yes (hash: pending)
+
+What changed: when the agent in question mode finds that your message asks
+to change the proposal, [s] now sends the same message to a change session
+at once. One dim line says so: "The message asks for a change: the agent
+now works with the full card." Before, the screen named the tokens of a
+change request ("about 21,000 tokens a request") and asked you to type yes.
+
+Why: the owner, 2026-10-08, on that question: "what the hell is taht? just
+send it!!!".
+
+What you will see: no token question before a change in [s]. A change
+session still uses the full context of the card (about 19,000 to 21,000
+tokens a request on invented data), and a message still allows up to 10
+requests. A question that asks for no change stays in the small question
+session. The token question of a comparison with the stored series is not
+changed.
+
+---
+
 ## 2026-10-07: the calculation guard closes the gaps the checks found, and a change check reports the rest (hash: pending)
 
 What changed: the **calculation guard** closes the ways past it that the

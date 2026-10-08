@@ -218,20 +218,25 @@ class TheChangeRequestTests(ModeCase):
         script.talk_with = turns
         return script
 
-    def test_yes_opens_change_mode_with_the_same_message(self):
+    def test_a_change_request_opens_change_mode_at_once(self):
+        # CHANGED (2026-10-08): this test was
+        # test_yes_opens_change_mode_with_the_same_message. It typed "yes"
+        # after the token question and asserted the question lines
+        # (CHANGE_LINE, the "about N tokens a request" line, CHANGE_YES).
+        # The owner removed the question ("just send it!!!"), so the change
+        # session starts with no typed yes, and the test asserts that no
+        # question is shown. The rest of the test is the same.
         script = self.script()
-        code, lines, text = self.run_geo(script, "yes", "s", HIDDEN, "yes",
+        code, lines, text = self.run_geo(script, "yes", "s", HIDDEN,
                                          "a", "a")
         self.assertEqual(0, code, text)
         question, change = self.talks(script)
         self.assertEqual("question", question["opening"]["mode"])
         self.assertEqual(1, question["requests"])
         self.assertEqual("noted", question["replies"][0]["status"])
-        self.assertIn(card_conversation.CHANGE_LINE, lines)
-        token_line = next(line for line in lines
-                          if line.startswith("A change sends the full context"))
-        self.assertRegex(token_line, r"about [\d,]+ tokens a request")
-        self.assertIn(card_conversation.CHANGE_YES + "yes", lines)
+        self.assertIn(card_conversation.CHANGE_SENT, text)
+        self.assertNotIn("A change sends the full context", text)
+        self.assertNotIn("Type yes to send the message as a change", text)
         # The change session: the full context and the same message once.
         opening = change["opening"]
         self.assertEqual(FULL_KEYS, list(opening))
@@ -240,24 +245,14 @@ class TheChangeRequestTests(ModeCase):
         self.assertIn("Revised subnatid1 proposal received", text)
         task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
         self.assertEqual(HIDDEN, task["human_review_feedback"])
-        # The message was asked once: the yes sends it again by itself.
+        # The message was asked once: code sends it again by itself.
         self.assertEqual(1, sum(line == ASK + HIDDEN for line in lines))
 
-    def test_enter_sends_nothing_and_the_question_comes_again(self):
-        script = self.script()
-        code, lines, text = self.run_geo(script, "yes", "s", HIDDEN, "", "",
-                                         "a", "a")
-        self.assertEqual(0, code, text)
-        talks = self.talks(script)
-        self.assertEqual(1, len(talks))
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertIn(card_conversation.CHANGE_YES, lines)
-        self.assertIn("No request was sent.", text)
-        self.assertNotIn("Revised subnatid1 proposal received", text)
-        self.assertEqual(1, len(self.attempts("subnatid1")))
-        # The talk question came again, and the empty line ended the talk.
-        self.assertEqual([ASK + HIDDEN, ASK],
-                         [line for line in lines if line.startswith(ASK)])
+    # CHANGED (2026-10-08): test_enter_sends_nothing_and_the_question_comes_again
+    # is gone. It typed Enter at the token question of a change and asserted
+    # that nothing was sent. The owner removed that question ("just send
+    # it!!!"), so there is no Enter to type; the test above asserts that the
+    # change session starts at once.
 
     def test_a_question_with_no_change_request_asks_no_yes(self):
         script = Script()
@@ -265,8 +260,10 @@ class TheChangeRequestTests(ModeCase):
         script.talk_reply = REPLY
         code, lines, text = self.run_geo(script, "yes", "s", HIDDEN, "", "a", "a")
         self.assertEqual(0, code, text)
-        self.assertNotIn(card_conversation.CHANGE_LINE, lines)
-        self.assertFalse(any(card_conversation.CHANGE_YES in line for line in lines))
+        # CHANGED (2026-10-08): CHANGE_LINE and CHANGE_YES are gone with the
+        # token question; a message with no change request shows no
+        # CHANGE_SENT line and starts no second session.
+        self.assertFalse(any(card_conversation.CHANGE_SENT in line for line in lines))
         self.assertEqual(1, len(self.talks(script)))
 
     def test_each_mode_offers_its_own_change_tools(self):

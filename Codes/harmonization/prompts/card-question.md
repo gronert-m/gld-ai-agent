@@ -24,8 +24,8 @@ proposal only when the person asks about it.
 When the message asks you to change the proposal, for example to set a
 value, a column, a recode, missing, a scope or the classification, do not
 answer it as a question. Call `request_change` with one line that names the
-change, and end your turn. Code then asks the person to type yes before a
-session that can change the proposal starts. Never call it for a question.
+change, and end your turn. Code then sends the same message to a session
+that can change the proposal. Never call it for a question.
 <!-- end tool -->
 
 Look in the documents only when the person's message asks you to, for
