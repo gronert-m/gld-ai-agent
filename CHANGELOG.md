@@ -17,6 +17,47 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the route card of potential_lf, nlfreason and the job variables takes its universe from lstatus (hash: pending)
+
+What changed: a route card of a variable whose template block has the line
+"lstatus != k" now shows the group of that line as its universe, when the
+run has the approved `lstatus`. This group is the **template universe**.
+- The universe of potential_lf, underemployment and nlfreason says, for
+  example, "outside the labor force (lstatus = 3)". The universe of empstat,
+  ocusec, contract, industrycat10, occup, firmsize_l, firmsize_u and
+  wage_no_compen says "employed (lstatus = 1)". UNIVERSE and the universe
+  line of NUMBERS show the same words. A narrower scope of the proposal
+  follows with "and", for example "outside the labor force (lstatus = 3)
+  and column zone = 1".
+- "people asked" counts only the people of the group. The others count
+  with "not asked (outside the universe)", and in the route table in the
+  row "outside the universe (lstatus != 3)". Before, they were the row
+  "template line: lstatus is not 3", and the people asked were everyone.
+- No route runs for a person outside the group. So the route rows, "no
+  route fits" and the flags of the people whom no route fits count the
+  people of the group only, and the route rows add up to the people asked.
+- When `lstatus` is not approved yet, the card keeps its lines, and
+  UNIVERSE adds one line: "universe pending: lstatus not approved yet".
+- result.json of such a route result holds `template_universe`: the
+  template line and the count of the people outside the group. The review
+  refuses a record with another line or a count that does not fit.
+
+Why: the owner: "the universe for potential_lf and nlfreason should be the
+out of labor force". The VAR pages and the template already set these
+variables missing when lstatus is not 3, but the card took its universe
+from the scope of the proposal, so a proposal with no scope said "universe
+everyone".
+
+What you will see: on these route cards, the universe names the labor
+status group, the people asked are fewer, and "not asked" is larger. The
+route table has no "template line: lstatus is not ..." row. Only the
+display and the counts change. The values, the do-file, the contracts and
+the prompts stay the same. A result saved before this change keeps its
+card. "Of which answered anyway" still counts only the people outside the
+scope of the proposal.
+
+---
+
 ## 2026-10-08: production mainly for own use is not employment, also with some for sale (hash: pending)
 
 What changed: the contract of `lstatus` now states the **own-use rule**.

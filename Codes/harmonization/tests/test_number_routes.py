@@ -445,32 +445,53 @@ class TheCardTests(NumberCardCase):
         self.assertRegex(text, r"otherwise\s+no firm size")
         self.assertRegex(text, r"1  f1 == 1\s+firmsize_l == f2")
         self.assertRegex(text, r"4  f1 == 2 & f3 == 3\s+firmsize_l == 10")
-        self.assertIn("people asked   40", text)
-        self.assertRegex(text, r"\n {11}-2 +2 +5\.0%\n")
-        self.assertRegex(text, r"Blank +24 +60\.0%")
         # CHANGED (2026-10-08, the GLD column of the route table): each row of
         # the route table shows the GLD value after the result: "value of f2"
         # for the route column and ". missing" for the rows with no value. The
         # header names "GLD firmsize_l". Owner, 2026-10-08: "tehre is the route
         # in numbers, but we need to also show how this maps to the GLD
         # variable", and "Yes".
+        # CHANGED (2026-10-08, the lstatus universe): the universe is the
+        # employed (lstatus = 1), so the 12 invented people with lstatus 2
+        # are outside the universe. Before, 9 of them were the row
+        # "template line: lstatus is not 1" and 3 were in "no route fits"
+        # (10, now 7), and the people asked were 40 (now 28). The flag of
+        # the people with no answer to F3 counts the employed only (5, now
+        # 3). The shares follow the people asked. Owner, 2026-10-08: "the
+        # universe for potential_lf and nlfreason should be the out of
+        # labor force", and the brief applies it to each variable with
+        # "replace <var> = . if lstatus != 1".
+        self.assertIn("universe       employed (lstatus = 1)", text)
+        self.assertIn("people asked   28", text)
+        self.assertRegex(text, r"\n {11}-2 +2 +7\.1%\n")
+        self.assertRegex(text, r"Blank +12 +42\.9%")
+        self.assertRegex(text, r"not asked \(outside the universe\) +12\n")
         self.assertRegex(text, r"route\s+result\s+GLD firmsize_l\s+people")
         self.assertRegex(text, r"1      exact count +value of f2 +9\n")
-        self.assertRegex(text, r"-      template line: lstatus is not 1 +\. missing +9\n")
+        self.assertRegex(text, r"-      outside the universe \(lstatus != 1\) +\. missing +12\n")
+        self.assertNotIn("template line: lstatus is not 1", text)
         self.assertRegex(text, r"-      route 1: no value in f2 +\. missing +5\n")
-        self.assertRegex(text, r"-      no route fits +\. missing +10\n")
-        self.assertIn("5 people said No to F1 but have no answer to F3", text)
+        self.assertRegex(text, r"-      no route fits +\. missing +7\n")
+        self.assertIn("3 people said No to F1 but have no answer to F3", text)
         # A count below 0 is a flag with its count, never a fail.
         self.assertIn("flag below 0: 2 people", text)
         self.assertIn("NOTES      routes: 5 from 2 questions (F1, F3)", text)
         self.assertIn("Ready for your decision", text)
-        # The route rows, the template line, the blank rows and the people
-        # whom no route fits add up to the people asked.
+        # The route rows, the blank rows and the people whom no route fits
+        # add up to the people asked.
+        # CHANGED (2026-10-08, the lstatus universe): the people asked are
+        # the 28 employed people. No template line clears a person, and the
+        # 12 people outside the group are in template_universe and in
+        # out_of_scope_rows. The assertion was 40 with the template line
+        # rows.
         diagnostics = json.loads((root / "result.json").read_text())["diagnostics"]
-        self.assertEqual(40, sum(item["rows"] for item in diagnostics["route_counts"])
-                         + sum(item["rows"] for item in diagnostics["template_cleared"])
+        self.assertNotIn("template_cleared", diagnostics)
+        self.assertEqual(28, sum(item["rows"] for item in diagnostics["route_counts"])
                          + sum(item["rows"] for item in diagnostics["route_blank_rows"])
                          + diagnostics["no_true_route_rows"])
+        self.assertEqual({"rule": ["ne", "lstatus", 1], "rows": 12},
+                         diagnostics["template_universe"])
+        self.assertEqual(12, diagnostics["out_of_scope_rows"])
 
     def test_the_firmsize_u_card_has_the_pairs(self):
         rows = nf.firm_rows(40)
@@ -503,7 +524,14 @@ class TheCardTests(NumberCardCase):
         # the rows with no value. The header names "GLD wage_no_compen". Owner,
         # 2026-10-08: "tehre is the route in numbers, but we need to also show
         # how this maps to the GLD variable", and "Yes".
-        self.assertRegex(text, r"-      outside the universe \(emp != 1\) +\. missing +5\n")
+        # CHANGED (2026-10-08, the lstatus universe): the universe is the
+        # employed and the scope, so the row of the people outside it names
+        # both. Everyone has lstatus 1 here, so the count stays 5. The
+        # assertion was "outside the universe (emp != 1)". With the GLD
+        # column, the row wraps after "lstatus == 1".
+        self.assertIn("universe       employed (lstatus = 1) and column emp = 1", text)
+        self.assertRegex(text, r"-      outside the universe \(not \(lstatus == 1 +"
+                               r"\. missing +5\n +& emp == 1\)\)\n")
         self.assertRegex(text, r"-      route 1: no value in w_month +\. missing +4\n")
         self.assertRegex(text, r"-      route 2: no value in w_week +\. missing +1\n")
         self.assertIn("flag below 0: 1 person", text)

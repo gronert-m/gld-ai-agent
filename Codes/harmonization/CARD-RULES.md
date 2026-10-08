@@ -182,6 +182,34 @@ count. Before the approval, the card says that it is not weighted yet.
   code, and the rows inside the universe add up to the people asked. A
   line that clears nobody has no row. Owner, 2026-09-29: "I want to see
   that route result and people table".
+  CHANGED (2026-10-08, the lstatus universe): with the approved lstatus,
+  the line "lstatus != k" has no row. Its people are outside the universe
+  (the next item).
+- The universe of a route variable with the template line "lstatus !=
+  k" (2026-10-08, the lstatus universe): potential_lf, underemployment
+  and nlfreason, and the job variables with `if lstatus != 1` (empstat,
+  ocusec, contract, industrycat10, occup, firmsize_l, firmsize_u and
+  wage_no_compen). On the route card, with the approved lstatus, the
+  universe is the **template universe** (GLOSSARY.md). UNIVERSE and the
+  universe line of NUMBERS name the group with the lstatus label of the
+  card and the code: "outside the labor force (lstatus = 3)" or
+  "employed (lstatus = 1)". A narrower scope of the proposal follows
+  with "and", for example "outside the labor force (lstatus = 3) and
+  column zone = 1". The people asked are
+  the people of the group and the scope. The others count with "not
+  asked", and in the route table in the row "outside the universe
+  (lstatus != 3)", not in a template row. No route runs for them, so the
+  route rows, the people whom no route fits and their flags count the
+  people of the group only, and the route rows add up to the people
+  asked. "Of which answered anyway" still counts only the people outside
+  the scope of the proposal, because an unemployed person can answer a
+  job search question. When the run had no approved lstatus, the card
+  keeps its lines and UNIVERSE adds "universe pending: lstatus not
+  approved yet". A result saved before 2026-10-08 keeps its lines. Only
+  the display and the counts change: the values, the do-file, the
+  contracts and the prompts stay the same. Owner, 2026-10-08: "the
+  universe for potential_lf and nlfreason should be the out of labor
+  force".
 - The route table after the head rule (2026-10-04, the D2a check, round
   1). On the relationharm route card, each route row counts its people
   after the head rule. The people whose code the rule changed get the

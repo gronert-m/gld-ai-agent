@@ -1208,6 +1208,39 @@ ANSWERED = "answered"
 # each route that takes a column whose value is blank
 # (route_chain.route_value_columns).
 ROUTE_BLANK = "route_blank_rows"
+# CHANGED (2026-10-08, the lstatus universe): the display key of the people
+# outside the template universe of a route result (_outside_group).
+TEMPLATE_UNIVERSE = "template_universe"
+
+
+def _outside_group(variable: str, columns: Mapping[str, Sequence[Any]],
+                   ) -> tuple[Optional[tuple], Optional[list[bool]]]:
+    """The fixed template line "lstatus != k" of one variable and, for each
+    row, True when that line clears the row (lstatus is not k, or blank).
+
+    Added (2026-10-08, the lstatus universe). Owner, 2026-10-08: "the
+    universe for potential_lf and nlfreason should be the out of labor
+    force". The test is the test of the template line
+    (checker_layer.apply_fixed_rules), so the line clears each row that is
+    True here. (None, None) when the block has no such line, or when
+    ``columns`` holds no approved lstatus, because the line is then
+    pending."""
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        rules = template_adapter.fixed_rules(variable)
+    except ValueError:
+        # _apply_fixed_rules gives the error of a block that cannot run.
+        return None, None
+    rule = next((rule for rule in rules
+                 if rule[0] == "ne" and rule[1] == "lstatus"), None)
+    if rule is None or rule[1] not in columns:
+        return None, None
+    return rule, [checker_layer.missing(value)
+                  or not checker_layer.equal(value, rule[2])
+                  for value in columns[rule[1]]]
 
 
 class RouteMisses:
@@ -2302,6 +2335,17 @@ def execute_variable(
     age_rule, below = _education_age_rows(
         variable, row_count, {**dependency_values, **approved_values})
     age_rule_rows = 0
+    # CHANGED (2026-10-08, the lstatus universe): on a route result with the
+    # template line "lstatus != k" and the approved lstatus, a person outside
+    # the group is outside the universe of the card. The person counts with
+    # "not asked" (out_of_scope_rows), and in ``group_rows``. No route walks
+    # for the person, because the line clears the value in every case, so
+    # the values do not change. The person does not count as answered
+    # anyway: an unemployed person can answer a job search question.
+    group_rule, outside_group = (_outside_group(
+        variable, {**dependency_values, **approved_values})
+        if routed else (None, None))
+    group_rows = 0
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
@@ -2312,6 +2356,10 @@ def execute_variable(
             out_of_scope_rows += 1
             answered_anyway_rows += _answered(counted, base_columns, row)
             age_rule_rows += 1
+            continue
+        if outside_group is not None and outside_group[row]:
+            out_of_scope_rows += 1
+            group_rows += 1
             continue
         if applicable is None:
             scope_unknown_rows += 1
@@ -2485,6 +2533,12 @@ def execute_variable(
                                     for index in sorted(route_columns)]
         if template_cleared:
             display["template_cleared"] = template_cleared
+        # CHANGED (2026-10-08, the lstatus universe): the template line of
+        # the group and the people outside the group whose scope is true
+        # or unknown. They are among the people outside the universe.
+        if group_rule is not None:
+            display[TEMPLATE_UNIVERSE] = {"rule": list(group_rule),
+                                          "rows": group_rows}
         if head_rows is not None:
             display["head_rule_rows"] = head_rows
         for name in _ROUTE_STATE_DISPLAY:

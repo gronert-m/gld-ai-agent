@@ -1986,6 +1986,22 @@ executor applies the same line with the **approved columns**, so Python and
 Stata give the same rows. A line whose input has no approval stays
 pending, and the values do not change.
 
+**Template universe.** The group of people that the fixed template line
+"lstatus != k" of a variable keeps, for example `replace potential_lf = .
+if lstatus != 3`. For potential_lf and nlfreason it is the people outside
+the labor force (lstatus = 3). For the job variables with `if lstatus !=
+1` it is the employed (lstatus = 1). From 2026-10-08 the route card of
+such a variable takes its universe from this group when the run has the
+approved `lstatus`: the universe line says "outside the labor force
+(lstatus = 3)" or "employed (lstatus = 1)", the people asked are the
+people of the group, and the other people count with "not asked". A
+narrower scope of the proposal follows the group words. Before the
+approval of `lstatus`, the card says "universe pending: lstatus not
+approved yet". result.json keeps the line and the count of the people
+outside the group as `template_universe`. Owner, 2026-10-08: "the
+universe for potential_lf and nlfreason should be the out of labor
+force".
+
 **Labor-age rule.** The GLD rule that `lstatus` is missing when `age` is
 below `minlaborage` or blank. After `age` and `minlaborage` are approved,
 the run applies it to `lstatus` in Python and in the Stata block, and the

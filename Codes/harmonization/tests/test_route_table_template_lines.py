@@ -10,6 +10,13 @@ cleared people gets a row of its own that says why, for example "template
 line: lstatus is not 3". The rows of each code add up to its NUMBERS row,
 and the rows inside the universe add up to the people asked.
 
+CHANGED (2026-10-08, the lstatus universe): with the approved lstatus, the
+people outside the group of the line "lstatus != k" are outside the universe
+(test_lstatus_universe.py). So that line has no row any more, and its people
+are in the row of the people outside the universe. The labor-age line keeps
+its row. Owner, 2026-10-08: "the universe for potential_lf and nlfreason
+should be the out of labor force".
+
 The tests go in both directions. Template lines that clear people give
 the rows, and the totals agree. Lines that clear nobody, or that wait for
 an approval, give no row and leave the route counts as the walk gives them.
@@ -161,34 +168,55 @@ class TheExecutorTests(unittest.TestCase):
         # keeps 0 of 1, and route 4 keeps its 1.
         self.assertEqual([1, 1, 0, 1],
                          [item["count"] for item in run.display["route_counts"]])
-        self.assertEqual([{"rule": ["labor_age_known"], "rows": 1},
-                          {"rule": ["ne", "lstatus", 3], "rows": 3}],
+        # CHANGED (2026-10-08, the lstatus universe): the two employed people
+        # and the unemployed person are outside the template universe
+        # (lstatus is not 3). No route walks for them, so the line "lstatus
+        # != 3" clears nobody, and their count 3 is in template_universe and
+        # in out_of_scope_rows. The assertion was [labor_age_known 1, ne
+        # lstatus 3: 3]. The labor-age row and the route counts stay.
+        # Owner, 2026-10-08: "the universe for potential_lf and nlfreason
+        # should be the out of labor force".
+        self.assertEqual([{"rule": ["labor_age_known"], "rows": 1}],
                          run.display["template_cleared"])
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 3},
+                         run.display["template_universe"])
+        self.assertEqual(3, run.display["out_of_scope_rows"])
         self.assertEqual(1, run.display["no_true_route_rows"])
 
     def test_the_hand_rows_of_the_three_labor_variables(self):
-        # The rows of labor_fixtures, each code by hand. A person who is
-        # below the labor age and outside lstatus counts under the first
-        # line that clears the person, in template order.
+        # The rows of labor_fixtures, each code by hand.
+        # CHANGED (2026-10-08, the lstatus universe): a person outside the
+        # lstatus group of the variable is outside the template universe, so
+        # no template line clears the person. The assertions were
+        # potential_lf [labor_age_known 2, ne lstatus 3: 2], underemployment
+        # [labor_age_known 1, ne lstatus 1: 2] and nlfreason [ne lstatus 3:
+        # 2]. By hand: potential_lf has three people outside lstatus 3 (one
+        # employed, one unemployed, one with no lstatus) and one person with
+        # lstatus 3 below the labor age; underemployment has two people
+        # outside lstatus 1 and one employed person below the labor age;
+        # nlfreason has two people outside lstatus 3. The route counts and
+        # the values stay. Owner, 2026-10-08: "the universe for potential_lf
+        # and nlfreason should be the out of labor force".
         cases = {
             "potential_lf": (lf.potential_lf_routes(), lf.potential_lf_rows(),
-                             [1, 1, 1, 1], [{"rule": ["labor_age_known"], "rows": 2},
-                                            {"rule": ["ne", "lstatus", 3], "rows": 2}]),
+                             [1, 1, 1, 1], [{"rule": ["labor_age_known"], "rows": 1}],
+                             {"rule": ["ne", "lstatus", 3], "rows": 3}),
             "underemployment": (lf.underemployment_routes(), lf.underemployment_rows(),
-                                [2, 1], [{"rule": ["labor_age_known"], "rows": 1},
-                                         {"rule": ["ne", "lstatus", 1], "rows": 2}]),
+                                [2, 1], [{"rule": ["labor_age_known"], "rows": 1}],
+                                {"rule": ["ne", "lstatus", 1], "rows": 2}),
             "nlfreason": (lf.nlfreason_routes(), lf.nlfreason_rows(),
-                          [1, 0, 0, 1, 0, 0, 1, 1, 0, 2],
-                          [{"rule": ["ne", "lstatus", 3], "rows": 2}]),
+                          [1, 0, 0, 1, 0, 0, 1, 1, 0, 2], [],
+                          {"rule": ["ne", "lstatus", 3], "rows": 2}),
         }
-        for variable, (proposal, rows, counts, cleared) in cases.items():
+        for variable, (proposal, rows, counts, cleared, group) in cases.items():
             with self.subTest(variable=variable):
                 run = execute(proposal, rows)
                 values = run.result.after[variable]
                 self.assertEqual(rows[2], values)
                 self.assertEqual(counts, [item["count"]
                                           for item in run.display["route_counts"]])
-                self.assertEqual(cleared, run.display["template_cleared"])
+                self.assertEqual(cleared, run.display.get("template_cleared", []))
+                self.assertEqual(group, run.display["template_universe"])
                 # Each code of the result is the sum of its route counts.
                 for code in {value for value in values if value is not None}:
                     self.assertEqual(
@@ -248,40 +276,56 @@ class TheRouteCardTests(Agreement, LaborCase):
         proposal = lf.potential_lf_routes()
         lines = self.card(self.labor_attempt(proposal, verifier_rows()))
         table = self.assert_agree(lines, proposal, gld_code)
+        # CHANGED (2026-10-08, the lstatus universe): the three people
+        # outside lstatus 3 are in the row of the people outside the
+        # universe, with the group in the words, and not in the row
+        # "template line: lstatus is not 3". So the people asked are 5, and
+        # "No status" has 2 people, not 5. Owner, 2026-10-08: "the universe
+        # for potential_lf and nlfreason should be the out of labor force".
         self.assertEqual([
             ("1", "searched, not available", 1),
             ("2", "available, did not search", 1),
             ("3", "searched and available", 0),
             ("4", "neither", 1),
+            ("-", "outside the universe (lstatus != 3)", 3),
             ("-", "template line: age < minlaborage", 1),
-            ("-", "template line: lstatus is not 3", 3),
             ("-", "no route fits", 1)], table)
         _asked, numbers = numbers_rows(lines)
-        self.assertEqual({"0 No": 1, "1 Yes": 2, "No status": 5}, numbers)
+        self.assertEqual({"0 No": 1, "1 Yes": 2, "No status": 2}, numbers)
 
     def test_the_three_labor_cards_agree(self):
+        # CHANGED (2026-10-08, the lstatus universe): the people outside the
+        # lstatus group are in the row of the people outside the universe,
+        # not in a template row. The template rows were potential_lf [age 2,
+        # lstatus is not 3: 2], underemployment [age 1, lstatus is not 1: 2]
+        # and nlfreason [lstatus is not 3: 2]. The counts by hand are in
+        # TheExecutorTests.test_the_hand_rows_of_the_three_labor_variables.
+        # Owner, 2026-10-08: "the universe for potential_lf and nlfreason
+        # should be the out of labor force".
         cases = {
             "potential_lf": (lf.potential_lf_routes(), lf.potential_lf_rows(),
-                             [("template line: age < minlaborage", 2),
-                              ("template line: lstatus is not 3", 2)]),
+                             [("template line: age < minlaborage", 1)],
+                             ("outside the universe (lstatus != 3)", 3)),
             "underemployment": (lf.underemployment_routes(), lf.underemployment_rows(),
-                                [("template line: age < minlaborage", 1),
-                                 ("template line: lstatus is not 1", 2)]),
-            "nlfreason": (lf.nlfreason_routes(), lf.nlfreason_rows(),
-                          [("template line: lstatus is not 3", 2)]),
+                                [("template line: age < minlaborage", 1)],
+                                ("outside the universe (lstatus != 1)", 2)),
+            "nlfreason": (lf.nlfreason_routes(), lf.nlfreason_rows(), [],
+                          ("outside the universe (lstatus != 3)", 2)),
         }
-        for variable, (proposal, rows, cleared) in cases.items():
+        for variable, (proposal, rows, cleared, outside) in cases.items():
             with self.subTest(variable=variable):
                 lines = self.card(self.labor_attempt(proposal, rows))
                 table = self.assert_agree(lines, proposal, gld_code)
                 self.assertEqual(cleared, [(words, people)
                                            for number, words, people in table
                                            if words.startswith("template line")])
+                self.assertIn(("-", *outside), table)
                 # The template rows come before the row "no route fits".
                 words = [item[1] for item in table]
-                self.assertLess(max(index for index, text in enumerate(words)
-                                    if text.startswith("template line")),
-                                words.index("no route fits"))
+                if cleared:
+                    self.assertLess(max(index for index, text in enumerate(words)
+                                        if text.startswith("template line")),
+                                    words.index("no route fits"))
 
     def test_a_card_whose_lines_clear_nobody_has_no_template_row(self):
         # The other direction: everyone has lstatus 3 and the labor age, so
@@ -297,11 +341,17 @@ class TheRouteCardTests(Agreement, LaborCase):
         proposal = lf.potential_lf_routes()
         lines = self.card(self.labor_attempt(proposal, rows))
         table = self.assert_agree(lines, proposal, gld_code)
+        # CHANGED (2026-10-08, the lstatus universe): the universe is the
+        # group lstatus 3 now, not everyone, so the row of the people
+        # outside the universe shows with 0. Owner, 2026-10-08: "the
+        # universe for potential_lf and nlfreason should be the out of labor
+        # force".
         self.assertEqual([
             ("1", "searched, not available", 1),
             ("2", "available, did not search", 1),
             ("3", "searched and available", 0),
             ("4", "neither", 1),
+            ("-", "outside the universe (lstatus != 3)", 0),
             ("-", "no route fits", 1)], table)
         result = json.loads((self.harmonization / "variables" / "potential_lf"
                              / "attempts" / "a-1" / review.RESULT_RECORD).read_text())
@@ -311,7 +361,12 @@ class TheRouteCardTests(Agreement, LaborCase):
         root = self.labor_attempt(lf.potential_lf_routes(), verifier_rows())
         path = root / review.RESULT_RECORD
         good = json.loads(path.read_text())
-        self.assertEqual(2, len(good["diagnostics"]["template_cleared"]))
+        # CHANGED (2026-10-08, the lstatus universe): one template line
+        # clears people now (the labor-age line). The people outside lstatus
+        # 3 are outside the universe, so the line "lstatus != 3" clears
+        # nobody. The assertion was 2, and the case "a rule of the wrong
+        # length" changes the first rule in place of the second one.
+        self.assertEqual(1, len(good["diagnostics"]["template_cleared"]))
 
         def broken(change):
             result = copy.deepcopy(good)
@@ -323,7 +378,7 @@ class TheRouteCardTests(Agreement, LaborCase):
             "an unknown rule": broken(
                 lambda d: d["template_cleared"][0].update(rule=["drop_all"])),
             "a rule of the wrong length": broken(
-                lambda d: d["template_cleared"][1].update(rule=["ne", "lstatus"])),
+                lambda d: d["template_cleared"][0].update(rule=["ne", "lstatus"])),
             "a rule twice": broken(lambda d: d["template_cleared"].append(
                 copy.deepcopy(d["template_cleared"][0]))),
             "an extra key": broken(

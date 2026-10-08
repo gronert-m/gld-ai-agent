@@ -283,6 +283,12 @@ _ROUTE_BLANK = "route_blank_rows"
 # when a line cleared people, and its route counts are then counted after
 # the lines. The arity of each kind of rule of template_adapter.fixed_rules.
 _TEMPLATE_CLEARED = "template_cleared"
+# CHANGED (2026-10-08, the lstatus universe): the template line "lstatus !=
+# k" of a route result and the people outside its group whose scope is true
+# or unknown (proposal_executor.TEMPLATE_UNIVERSE). They count among the
+# people outside the universe (out_of_scope_rows). The run walks no route
+# for them, so the route counts hold only the people of the group.
+_TEMPLATE_UNIVERSE = "template_universe"
 # CHANGED (2026-10-04, the route table after the head rule): the counts of
 # the people whose code the head rule changed, on a relationharm route
 # result (proposal_executor._head_rule_rows, checker_layer.HEAD_RULE_ROWS).
@@ -1031,6 +1037,43 @@ def _template_cleared_rows(value: Any) -> int:
     return total
 
 
+def group_rule(variable: str) -> tuple | None:
+    """The fixed template line ("ne", "lstatus", k) of one variable, for
+    example ``replace empstat = . if lstatus != 1``, or None.
+
+    Added (2026-10-08, the lstatus universe)."""
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        rules = template_adapter.fixed_rules(variable)
+    except (ImportError, ValueError, OSError):
+        return None
+    return next((tuple(rule) for rule in rules
+                 if rule[0] == "ne" and rule[1] == "lstatus"), None)
+
+
+def _check_template_universe(diagnostics: Mapping[str, Any],
+                             proposal: Mapping[str, Any]) -> None:
+    """The template universe of a route result: the template line "lstatus
+    != k" of the variable, and the people outside its group, who are among
+    the people outside the universe.
+
+    Added (2026-10-08, the lstatus universe)."""
+    held = diagnostics[_TEMPLATE_UNIVERSE]
+    rule = group_rule(str(proposal.get("variable")))
+    if rule is None or not isinstance(held, Mapping) \
+            or set(held) != {"rule", "rows"} \
+            or not isinstance(held.get("rule"), list) \
+            or any(isinstance(part, bool) for part in held["rule"]) \
+            or held["rule"] != list(rule) \
+            or not _summary_count(held.get("rows")) \
+            or held["rows"] > _count(diagnostics.get("out_of_scope_rows")):
+        raise ProposalReviewError(
+            "result.json does not contain a valid template universe")
+
+
 def _check_route_diagnostics(diagnostics: Mapping[str, Any],
                              proposal: Mapping[str, Any], *,
                              required: bool = False) -> None:
@@ -1060,7 +1103,9 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
             *([_ROUTE_BLANK] if number else [])}
     held = keys & set(diagnostics)
     problem = ProposalReviewError("result.json does not contain valid route counts")
-    extra = {_TEMPLATE_CLEARED, _HEAD_RULE_ROWS} & set(diagnostics)
+    # CHANGED (2026-10-08, the lstatus universe): and the template universe.
+    extra = {_TEMPLATE_CLEARED, _HEAD_RULE_ROWS, _TEMPLATE_UNIVERSE} \
+        & set(diagnostics)
     if not number and _ROUTE_BLANK in diagnostics:
         raise problem
     if not route_card(proposal):
@@ -1085,6 +1130,8 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
                 raise problem
     if _TEMPLATE_CLEARED in diagnostics:
         _template_cleared_rows(diagnostics[_TEMPLATE_CLEARED])
+    if _TEMPLATE_UNIVERSE in diagnostics:
+        _check_template_universe(diagnostics, proposal)
     routes = proposal["construction"].get("routes") or []
     counts = diagnostics[_ROUTE_COUNTS]
     if not isinstance(counts, list) or len(counts) != len(routes):
@@ -1542,7 +1589,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
                                    _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
                                    _HEAD_RULE_ROWS, _ROUTE_BLANK,
-                                   _EDUCATION_AGE_GATE, _ARITHMETIC} \
+                                   _EDUCATION_AGE_GATE, _ARITHMETIC,
+                                   _TEMPLATE_UNIVERSE} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -2136,6 +2184,11 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         # CHANGED (2026-10-04, the route table after the head rule).
         if isinstance(display.get(_HEAD_RULE_ROWS), Mapping):
             counts[_HEAD_RULE_ROWS] = copy.deepcopy(dict(display[_HEAD_RULE_ROWS]))
+        # CHANGED (2026-10-08, the lstatus universe): the template line of
+        # the group and the people outside it. _check_template_universe
+        # checks them.
+        if isinstance(display.get(_TEMPLATE_UNIVERSE), Mapping):
+            counts[_TEMPLATE_UNIVERSE] = copy.deepcopy(dict(display[_TEMPLATE_UNIVERSE]))
         # CHANGED (2026-10-05, the number routes): the blank rows of each
         # route that takes a column.
         if isinstance(display.get(_ROUTE_BLANK), list):
@@ -5840,11 +5893,15 @@ def _stats_lines(stats: Mapping[str, Any]) -> list[str]:
 def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                           summary: Mapping[str, Any],
                           diagnostics: Mapping[str, Any],
-                          checker: Mapping[str, Any] | None = None) -> list[str]:
+                          checker: Mapping[str, Any] | None = None, *,
+                          universe: str | None = None) -> list[str]:
     """The NUMBERS block of a number (spec S6): the universe block with one
     row for each value (12 values or fewer, decision E2), or with the band
     rows and the flag rows; then one marked line for each flag with rows;
     then the statistics (owner: "Yes, move the whole number card to B2.").
+
+    CHANGED (2026-10-08, the lstatus universe): ``universe`` gives the words
+    of the universe line (_universe_numbers). None keeps the scope words.
     """
     values = summary.get("values")
     flags = summary.get("flags") or []
@@ -5864,7 +5921,8 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=0, missing=summary["missing_rows"],
         blank_label="Blank", between=_fill_number_lines(screen, diagnostics)
-        + _arithmetic_number_lines(screen, proposal, diagnostics))
+        + _arithmetic_number_lines(screen, proposal, diagnostics),
+        universe=universe)
     for item in flags:
         # CHANGED (2026-10-02, domain flag): a row outside the GLD domain
         # gets no line here. The type_domain flag line gives its count.
@@ -6910,6 +6968,61 @@ def _miss_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+# CHANGED (2026-10-08, the lstatus universe): the line of a route card whose
+# variable has the template line "lstatus != k" when the run had no
+# approved lstatus.
+UNIVERSE_PENDING = "universe pending: lstatus not approved yet"
+
+
+def lstatus_universe(proposal: Mapping[str, Any], result: Mapping[str, Any] | None,
+                     ) -> tuple[str, str, Mapping[str, Any]]:
+    """The universe of a route card whose variable has the template line
+    "lstatus != k" (group_rule): (status, words, the proposal to show).
+
+    Added (2026-10-08, the lstatus universe). Owner, 2026-10-08: "the
+    universe for potential_lf and nlfreason should be the out of labor
+    force". The status is "applied" when the result holds the template
+    universe: the words name the group with the lstatus label of the card
+    and the code, for example "outside the labor force (lstatus = 3)" or
+    "employed (lstatus = 1)", and then the words of a narrower scope. The
+    proposal to show has the group and the scope as its scope, so the row
+    of the people outside the universe of the route table names the group.
+    The status is "pending" when the run had no approved lstatus. Else the
+    status is "" (no such line, or a result saved before 2026-10-08), and
+    the card keeps its lines. The proposal itself does not change."""
+    rule = group_rule(str(proposal.get("variable")))
+    if rule is None or not route_card(proposal) or not isinstance(result, Mapping):
+        return "", "", proposal
+    diagnostics = result.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+    if not isinstance(diagnostics.get(_TEMPLATE_UNIVERSE), Mapping):
+        pins = result.get(APPROVED_INPUTS)
+        cleared = [item.get("rule") for item in diagnostics.get(_TEMPLATE_CLEARED) or []
+                   if isinstance(item, Mapping)]
+        old = (isinstance(pins, Mapping) and "lstatus" in pins) or list(rule) in cleared
+        return ("" if old else "pending"), "", proposal
+    code = rule[2]
+    label = _LABELS.get(code)
+    words = f"{label.lower()} (lstatus = {code})" if label else f"lstatus = {code}"
+    test = {"input": {"gld_variable": "lstatus"}, "operator": "eq", "value": code}
+    scope = proposal.get("scope")
+    scope = scope if isinstance(scope, Mapping) else {}
+    condition = scope.get("applies_if", {"always": True})
+    if not isinstance(condition, Mapping) or condition.get("always") is True \
+            or condition == test:
+        rest: list[Any] = []
+    elif isinstance(condition.get("all"), list) and test in condition["all"]:
+        rest = [item for item in condition["all"] if item != test]
+    else:
+        rest = [condition]
+    if rest:
+        words += " and " + _condition_text(rest[0] if len(rest) == 1
+                                           else {"all": rest})
+    shown = {**proposal, "scope": {**scope, "applies_if": (
+        {"all": [test, *rest]} if rest else test)}}
+    return "applied", words, shown
+
+
 def number_route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                        result: Mapping[str, Any],
                        checker: Mapping[str, Any] | None = None) -> list[str]:
@@ -6921,13 +7034,19 @@ def number_route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should dadd
     that fo rall variables taht allow multi_question_construction". A value
     outside the domain (for example a wage below 0) is a flag with its
-    count, never a fail."""
+    count, never a fail.
+
+    CHANGED (2026-10-08, the lstatus universe): the universe of a variable
+    with the template line "lstatus != 1" names the group
+    (lstatus_universe)."""
     variable = str(proposal.get("variable"))
     summary = result["summary"]
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
-    lines = _numbers_number_lines(screen, proposal, summary, diagnostics, checker)
-    lines += _route_table(proposal, diagnostics, describe=lambda route, _value:
+    status, words, shown = lstatus_universe(proposal, result)
+    lines = _numbers_number_lines(screen, shown, summary, diagnostics, checker,
+                                  universe=words if status == "applied" else None)
+    lines += _route_table(shown, diagnostics, describe=lambda route, _value:
                           number_route_words(route, detail=False))
     lines += _miss_lines(screen, proposal, diagnostics)
     lines += _reach_lines(screen, proposal, checker)
@@ -6949,7 +7068,15 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     and the people whom no route fits, the route table, then the flags.
 
     CHANGED (2026-10-05, the number routes): a number result (the numbers
-    form) gets number_route_lines."""
+    form) gets number_route_lines.
+
+    CHANGED (2026-10-08, the lstatus universe): the universe of a variable
+    with the template line "lstatus != k" names the group, for example
+    "outside the labor force (lstatus = 3)" (lstatus_universe). The people
+    asked are the people of the group, and the people outside it count with
+    "not asked" and in the row of the route table of the people outside the
+    universe. Owner, 2026-10-08: "the universe for potential_lf and
+    nlfreason should be the out of labor force"."""
     variable = str(proposal.get("variable"))
     summary = result["summary"]
     if summary.get("form") == "numbers":
@@ -6975,11 +7102,13 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     scope = proposal.get("scope")
     applies = scope.get("applies_if") if isinstance(scope, Mapping) else None
     words = "everyone" if _everyone(proposal) else _condition_text(applies)
+    status, group, shown = lstatus_universe(proposal, result)
     lines = _universe_numbers(
-        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
+        screen, shown, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=_count(summary["unexpected_rows"]),
-        missing=missing, blank_label=blank_label, universe=words)
-    lines += _route_table(proposal, diagnostics, describe=lambda route, value:
+        missing=missing, blank_label=blank_label,
+        universe=group if status == "applied" else words)
+    lines += _route_table(shown, diagnostics, describe=lambda route, value:
                           _route_result_words(variable, route, value))
     lines += _miss_lines(screen, proposal, diagnostics)
     if summary["unexpected_rows"]:
@@ -7005,13 +7134,23 @@ def route_universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     and the flag of a scope that no printed filter tests.
 
     CHANGED (2026-10-08, the education-age rule): ``result`` gives the
-    rule; when it applies, a line after the scope says who is left."""
+    rule; when it applies, a line after the scope says who is left.
+
+    CHANGED (2026-10-08, the lstatus universe): ``result`` gives the
+    template universe. When it applies, the words name the group, as the
+    universe line of NUMBERS does (lstatus_universe). When the run had no
+    approved lstatus, the scope keeps its words and UNIVERSE_PENDING
+    follows."""
     scope = proposal.get("scope")
     scope = scope if isinstance(scope, Mapping) else {}
-    lines = _fold("everyone" if _everyone(proposal)
+    status, group, _shown = lstatus_universe(proposal, result)
+    lines = _fold(group if status == "applied"
+                  else "everyone" if _everyone(proposal)
                   else _condition_text(scope.get("applies_if")))
     if _education_age_applied((result or {}).get("diagnostics")):
         lines += _fold("education-age rule: " + EDUCATION_AGE_UNIVERSE)
+    if status == "pending":
+        lines += _fold(UNIVERSE_PENDING)
     period = _terminal_text(scope.get("reference_period")).strip()
     if period:
         lines += _fold(f"recall period: {period}")
