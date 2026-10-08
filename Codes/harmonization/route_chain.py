@@ -38,11 +38,22 @@ With a questionnaire, nothing more happens. With none, one quick codebook
 check: the universe lines of a DDI .xml codebook, the rule column of an
 Excel or CSV codebook, or one search of the PDF codebooks for the skip
 words. When the check finds no skip rule, every step is "data".
+
+CHANGED (2026-10-08, chain check once): chain_check writes one file, the
+saved chain check Work/harmonization/chain-check.json (SAVED_NAME). Owner,
+2026-10-08: "yes, i mean, we should not signin all the time... and it
+should do this once per survey". Before, the check read the codebooks again
+at each fill batch and each [s] start, and the one PDF search extracted
+every page. The file holds the document key, the answers and the PDF
+pages, and no data value. No other function here writes a file.
 """
 from __future__ import annotations
 
+import contextlib
 import csv
+import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -86,6 +97,11 @@ RULE_CHARS = 160
 REASON_CHARS = 200
 SKIP_TOOL = "skip_pattern"
 TALK_MARK = "-talk-"
+# The saved chain check in Work/harmonization, its shape version, and the
+# answers it keeps (one for each column list, the newest last).
+SAVED_NAME = "chain-check.json"
+SAVED_VERSION = 1
+MAX_SAVED = 32
 
 
 # ---------------------------------------------------------------------------
@@ -583,10 +599,19 @@ def _sheet_rules(path: Path, columns: set[str]) -> list[dict[str, str]]:
     return found
 
 
-def search_pdfs(paths: Sequence[Path], words: Sequence[str] = SKIP_WORDS
-                ) -> list[dict[str, Any]]:
+def search_pdfs(paths: Sequence[Path], words: Sequence[str] = SKIP_WORDS,
+                limit: int | None = MAX_PAGES) -> list[dict[str, Any]]:
     """The one search of the PDF codebooks: the pages whose text holds one
-    of ``words``, as {"file", "page"}. It reads the text by code."""
+    of ``words``, as {"file", "page"}, in the order of the files and pages.
+    It reads the text by code.
+
+    CHANGED (2026-10-08, chain check once): the search stops when it holds
+    ``limit`` hit pages, and it extracts no more page. chain_check keeps
+    only the first MAX_PAGES pages, so its answer is the same. Before, the
+    search extracted every page of every PDF codebook: a 369-page PDF took
+    6.9 s and 12.45 s in two measurements on a Mac, and the check ran at
+    each fill batch and each [s] start. ``limit`` None searches every
+    page."""
     from pypdf import PdfReader  # noqa: PLC0415
 
     patterns = [re.compile(r"(?<!\w)" + re.escape(document_text.fold(word))
@@ -604,6 +629,8 @@ def search_pdfs(paths: Sequence[Path], words: Sequence[str] = SKIP_WORDS
                 continue
             if any(pattern.search(text) for pattern in patterns):
                 found.append({"file": path.name, "page": number})
+                if limit is not None and len(found) >= limit:
+                    return found
     return found
 
 
@@ -623,7 +650,20 @@ def chain_check(survey: Path | str, *, columns: Iterable[str] = (),
     3. With no rule yet, one search of the PDF codebooks for SKIP_WORDS.
     4. With no rule, {"source": "data"}: every step comes from the data.
 
-    ``searches`` counts the searches (0 or 1)."""
+    ``searches`` counts the searches (0 or 1) that the answer needs.
+
+    CHANGED (2026-10-08, chain check once): steps 2 to 4 run once for each
+    set of documents and columns, and the PDF search runs once for each set
+    of documents. Owner, 2026-10-08: "it should do this once per survey". The answer is saved in Work/harmonization/chain-check.json
+    (SAVED_NAME), keyed by the files of Doc/Questionnaires and
+    Doc/Technical (the path, the size and the modification time of each)
+    and by the sorted column list. A later call with the same key gets the
+    saved answer and reads no document. The PDF search does not depend on
+    the columns, so its pages are saved by the files only: an [s] card of
+    another variable reads the codebooks again but searches no PDF again. A
+    changed, added or removed file drops every saved answer. Step 1 reads
+    file names only, so it is not saved. With no Work/harmonization folder,
+    or a file that does not read or write, the check runs as before."""
     root = Path(survey)
     names = {document_text.fold(name) for name in columns}
     listed = sorted(_files(root, "Questionnaires", _ALL), key=lambda path: path.name)
@@ -631,9 +671,36 @@ def chain_check(survey: Path | str, *, columns: Iterable[str] = (),
     if questionnaires:
         return {"source": QUESTIONNAIRE, "questionnaires": questionnaires,
                 "searches": 0}
+    technical = sorted(_files(root, "Technical", _ALL), key=lambda path: path.name)
+    wanted = sorted(names)
+    place, held = None, {}
+    try:
+        place = _saved_place(root, [*listed, *technical])
+        if place is not None:
+            held = _read_saved(*place)
+    except Exception:  # noqa: BLE001 - the saved check never stops a fill
+        held = {}
+    for entry in held.get("answers", []):
+        if entry["columns"] == wanted:
+            return entry["answer"]
+    kept: dict[str, Any] = {}
+    answer = _codebook_answer(listed, technical, names,
+                              _saved_search(search, held, kept))
+    if place is not None and _answer_ok(answer):
+        try:
+            _write_saved(place[0], place[1], held, wanted, answer, kept)
+        except Exception:  # noqa: BLE001 - the saved check never stops a fill
+            pass
+    return answer
+
+
+def _codebook_answer(listed: Sequence[Path], technical: Sequence[Path],
+                     names: set[str],
+                     search: Callable[[Sequence[Path]], list[dict[str, Any]]]
+                     ) -> dict[str, Any]:
+    """Steps 2 to 4 of chain_check, for a survey with no questionnaire."""
     books = [path for path in listed if codebook_name(path.name)]
-    books += sorted((path for path in _files(root, "Technical", _ALL)
-                     if codebook_name(path.name)), key=lambda path: path.name)
+    books += [path for path in technical if codebook_name(path.name)]
     for path in books:
         if path.suffix.casefold() == ".xml":
             rules = _ddi_rules(path, names)
@@ -659,6 +726,131 @@ def chain_check(survey: Path | str, *, columns: Iterable[str] = (),
             "searches": 0,
             "reason": ("the codebook prints no skip rule" if books
                        else "the survey has no questionnaire and no codebook")}
+
+
+# ---------------------------------------------------------------------------
+# The saved chain check (2026-10-08, chain check once)
+# ---------------------------------------------------------------------------
+
+# The keys of a saved answer. A questionnaire answer is never saved.
+_SAVED_KEYS = frozenset({"source", "kind", "codebook", "rules", "pages",
+                         "searches", "reason"})
+
+
+def _saved_place(survey: Path, documents: Sequence[Path]
+                 ) -> tuple[Path, list[list[Any]]] | None:
+    """The saved file and the document key: [path, size, modification time
+    in ns] of each document, or None when the survey has no
+    Work/harmonization folder. No folder is made."""
+    import questionnaire_log  # noqa: PLC0415
+
+    home = questionnaire_log.harmonization_root(survey)
+    if home is None or home.is_symlink() or not home.is_dir():
+        return None
+    rows: list[list[Any]] = []
+    for path in documents:
+        stat = path.stat()
+        try:
+            name = path.relative_to(survey).as_posix()
+        except ValueError:
+            name = path.name
+        rows.append([name, int(stat.st_size), int(stat.st_mtime_ns)])
+    return home / SAVED_NAME, rows
+
+
+def _read_saved(path: Path, documents: list[list[Any]]) -> dict[str, Any]:
+    """The saved answers and the saved PDF search of the file, when the file
+    holds this document key, else {}. A link, a file that does not parse,
+    another version and a part of a wrong shape are left out."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return {}
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(held, dict) or held.get("version") != SAVED_VERSION \
+            or held.get("documents") != documents:
+        return {}
+    answers = held.get("answers")
+    clean: dict[str, Any] = {"answers": [
+        entry for entry in (answers if isinstance(answers, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("columns"), list)
+        and _answer_ok(entry.get("answer"))]}
+    search = held.get("search")
+    if isinstance(search, dict) and isinstance(search.get("files"), list) \
+            and _pages_ok(search.get("pages")):
+        clean["search"] = {"files": search["files"], "pages": search["pages"]}
+    return clean
+
+
+def _pages_ok(pages: Any) -> bool:
+    return isinstance(pages, list) and len(pages) <= MAX_PAGES and all(
+        isinstance(item, dict) and set(item) == {"file", "page"}
+        and isinstance(item["file"], str) and type(item["page"]) is int
+        for item in pages)
+
+
+def _answer_ok(answer: Any) -> bool:
+    """True when ``answer`` has the shape of a codebook or data answer of
+    chain_check, so a saved answer of another shape is not used."""
+    if not isinstance(answer, dict) or answer.get("source") not in (CODEBOOK, DATA) \
+            or not set(answer) <= _SAVED_KEYS \
+            or type(answer.get("searches")) is not int \
+            or answer["searches"] not in (0, 1) \
+            or not isinstance(answer.get("codebook"), (str, type(None))) \
+            or not isinstance(answer.get("reason", ""), str) \
+            or answer.get("kind", "pdf") not in ("ddi", "sheet", "pdf"):
+        return False
+    rules = answer.get("rules", [])
+    if not (isinstance(rules, list) and len(rules) <= MAX_RULES and all(
+            isinstance(item, dict) and set(item) == {"column", "rule"}
+            and all(isinstance(value, str) for value in item.values())
+            for item in rules)):
+        return False
+    return _pages_ok(answer.get("pages", []))
+
+
+def _saved_search(search: Callable[[Sequence[Path]], list[dict[str, Any]]],
+                  held: Mapping[str, Any], kept: dict[str, Any]
+                  ) -> Callable[[Sequence[Path]], list[dict[str, Any]]]:
+    """``search``, or the saved pages of the same PDF files. A new search
+    puts its first MAX_PAGES pages in ``kept``."""
+    def run(pdfs: Sequence[Path]) -> list[dict[str, Any]]:
+        files = [path.name for path in pdfs]
+        saved = held.get("search")
+        if saved is not None and saved["files"] == files:
+            return [dict(item) for item in saved["pages"]]
+        pages = search(pdfs)
+        kept["search"] = {"files": files,
+                          "pages": [dict(item) for item in pages[:MAX_PAGES]]}
+        return pages
+    return run
+
+
+def _write_saved(path: Path, documents: list[list[Any]], held: Mapping[str, Any],
+                 columns: list[str], answer: Mapping[str, Any],
+                 kept: Mapping[str, Any]) -> None:
+    """Write the saved file: the document key, the answers (this one last,
+    at most MAX_SAVED) and the pages of the PDF search. ``held`` is the
+    clean part of the file (_read_saved). The write goes to a part file
+    first, so a reader never sees half a file."""
+    answers = [entry for entry in held.get("answers", [])
+               if entry["columns"] != columns]
+    answers.append({"columns": list(columns), "answer": dict(answer)})
+    data: dict[str, Any] = {"version": SAVED_VERSION, "documents": documents,
+                            "answers": answers[-MAX_SAVED:]}
+    search = kept.get("search", held.get("search"))
+    if search is not None and _pages_ok(search["pages"]):
+        data["search"] = search
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    try:
+        part.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+                        encoding="utf-8")
+        os.replace(part, path)
+    finally:
+        with contextlib.suppress(OSError):
+            if part.exists():
+                part.unlink()
 
 
 def runtime_facts(chain: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -717,7 +909,8 @@ def tool_schema(names: Sequence[str]) -> dict[str, Any]:
 
 __all__ = [
     "ANSWERED_ANYWAY_LIMIT", "CHAIN_SOURCES", "DATA", "KINDS", "ONE",
-    "QUESTIONNAIRE", "SEVERAL", "SKIP_TOOL", "built_from", "chain_check",
+    "QUESTIONNAIRE", "SAVED_NAME", "SEVERAL", "SKIP_TOOL", "built_from",
+    "chain_check",
     "chain_problems", "classification_of", "classification_problem",
     "classification_record", "codebook_name", "needs_read", "route_problems",
     "route_value_columns",

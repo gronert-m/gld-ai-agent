@@ -22,9 +22,12 @@ work gets through.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
+import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -50,7 +53,7 @@ import test_category_routes as routes_tests  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
 from test_document_access import make_pdf  # noqa: E402
-from test_questionnaire_log import ddi_xml  # noqa: E402
+from test_questionnaire_log import DDI_SENTINEL, ddi_xml  # noqa: E402
 from test_schema_catalog import base, source  # noqa: E402
 from test_template_adapter import output_schema  # noqa: E402
 
@@ -859,6 +862,20 @@ class DecisionOrderTests(unittest.TestCase):
                           "reason": "the survey has no questionnaire and no codebook"},
                          found)
 
+    def test_a_pdf_codebook_with_many_hits_gives_the_first_pages(self):
+        # Added (2026-10-08, chain check once): the search stops early, and
+        # the answer is the one of a full search. The PDF is invented.
+        make_pdf(self.survey / "Doc" / "Technical" / "LFS codebook.pdf",
+                 [{"lines": [f"q{number} Universe: invented persons"]}
+                  for number in range(1, route_chain.MAX_PAGES + 6)])
+        full = route_chain.chain_check(
+            self.survey, search=lambda paths: route_chain.search_pdfs(
+                paths, limit=None))
+        found = self.check()
+        self.assertEqual(full, found)
+        self.assertEqual(route_chain.MAX_PAGES, len(found["pages"]))
+        self.assertEqual(1, self.searches)
+
     def test_the_fill_opening_carries_the_chain_with_no_questionnaire(self):
         case = unittest.TestCase()
         session_tests.SectionSessionCase.setUp(case)
@@ -880,6 +897,275 @@ class DecisionOrderTests(unittest.TestCase):
                              opening["runtime"]["route_chain"])
         finally:
             case.doCleanups()
+
+
+class SavedChainCheckTests(unittest.TestCase):
+    """Added (2026-10-08, chain check once). Owner, 2026-10-08: "yes, i
+    mean, we should not signin all the time... and it should do this once
+    per survey". chain_check saves its answer in
+    Work/harmonization/chain-check.json, keyed by the documents and the
+    column list. Every survey, file, page and column is invented."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.survey = Path(self.folder.name) / "INV_2024_LFS"
+        self.home = self.survey / "Work" / "harmonization"
+        self.home.mkdir(parents=True)
+        self.saved = self.home / route_chain.SAVED_NAME
+        self.searches = 0
+
+    def counted_search(self, paths):
+        self.searches += 1
+        return route_chain.search_pdfs(paths)
+
+    def check(self, survey=None, **options):
+        return route_chain.chain_check(survey or self.survey,
+                                       search=self.counted_search, **options)
+
+    def pdf(self, name="LFS codebook.pdf", hits=2, folder="Technical"):
+        """An invented PDF codebook: page 1 has no skip word, and each of the
+        next ``hits`` pages has one."""
+        return make_pdf(self.survey / "Doc" / folder / name, [
+            {"lines": ["e1 Ever attended school"]},
+            *({"lines": [f"e{number} Universe: persons with e1 = 1"]}
+              for number in range(2, hits + 2))])
+
+    def pages(self, *numbers, name="LFS codebook.pdf"):
+        return {"source": "codebook", "kind": "pdf", "codebook": name,
+                "pages": [{"file": name, "page": number} for number in numbers],
+                "searches": 1}
+
+    def no_read(self):
+        """Patches that fail on any read of a codebook or a PDF."""
+        stack = contextlib.ExitStack()
+        for name in ("_ddi_rules", "_sheet_rules"):
+            stack.enter_context(mock.patch.object(
+                route_chain, name, side_effect=AssertionError("read")))
+        stack.enter_context(mock.patch("pypdf.PdfReader",
+                                       side_effect=AssertionError("read")))
+        return stack
+
+    def test_the_same_documents_read_no_pdf_and_give_the_same_answer(self):
+        self.pdf()
+        first = self.check(columns=["e3", "e2"])
+        self.assertEqual(self.pages(2, 3), first)
+        self.assertEqual(1, self.searches)
+        self.assertTrue(self.saved.is_file())
+        # The column order and case do not change the key.
+        with self.no_read():
+            second = self.check(columns=["E2", "e3"])
+        self.assertEqual(first, second)
+        self.assertEqual(1, self.searches)
+
+    def test_a_changed_added_or_removed_document_runs_the_search_again(self):
+        path = self.pdf()
+        self.check()
+        self.assertEqual(1, self.searches)
+        held = path.stat()
+        # (1) A changed date, same size.
+        os.utime(path, ns=(held.st_atime_ns, held.st_mtime_ns + 5_000_000_000))
+        self.assertEqual(self.pages(2, 3), self.check())
+        self.assertEqual(2, self.searches)
+        # (2) A changed size, same date: the new page is in the answer.
+        dated = path.stat()
+        self.pdf(hits=3)
+        os.utime(path, ns=(dated.st_atime_ns, dated.st_mtime_ns))
+        self.assertEqual(self.pages(2, 3, 4), self.check())
+        self.assertEqual(3, self.searches)
+        # (3) A new document.
+        other = self.pdf(name="Codebook part 2.pdf", folder="Questionnaires")
+        found = self.check()
+        self.assertEqual(4, self.searches)
+        self.assertEqual("Codebook part 2.pdf", found["codebook"])
+        # (4) A removed document.
+        other.unlink()
+        self.assertEqual(self.pages(2, 3, 4), self.check())
+        self.assertEqual(5, self.searches)
+        # (5) The other direction: with no change, no search.
+        self.assertEqual(self.pages(2, 3, 4), self.check())
+        self.assertEqual(5, self.searches)
+
+    def test_another_column_list_runs_the_check_again(self):
+        ddi_xml(self.survey / "Doc" / "Questionnaires" / "INV_2024_LFS.xml",
+                names=("e1", "e2", "e3"))
+        rule = "Invented persons aged 15 and older"
+        read = mock.Mock(wraps=route_chain._ddi_rules)
+        with mock.patch.object(route_chain, "_ddi_rules", read):
+            first = self.check(columns=["e2"])
+            second = self.check(columns=["e3"])
+        self.assertEqual(2, read.call_count)
+        self.assertEqual([{"column": "e2", "rule": rule}], first["rules"])
+        self.assertEqual([{"column": "e3", "rule": rule}], second["rules"])
+        # Both answers stay saved, so each list reads nothing again.
+        with self.no_read():
+            self.assertEqual(first, self.check(columns=["e2"]))
+            self.assertEqual(second, self.check(columns=["e3"]))
+        saved = json.loads(self.saved.read_text(encoding="utf-8"))
+        self.assertEqual([["e2"], ["e3"]],
+                         [entry["columns"] for entry in saved["answers"]])
+        # The file holds no data value of the codebook.
+        self.assertNotIn(DDI_SENTINEL, self.saved.read_text(encoding="utf-8"))
+
+    def test_another_column_list_searches_no_pdf_again(self):
+        # The PDF search does not depend on the columns: an [s] card of
+        # another variable gets the saved pages.
+        self.pdf()
+        first = self.check(columns=["e2", "e3"])
+        with mock.patch("pypdf.PdfReader", side_effect=AssertionError("read")):
+            second = self.check(columns=["e3"])
+        self.assertEqual(first, second)
+        self.assertEqual(1, self.searches)
+        # A new document drops the saved pages too.
+        self.pdf(name="Codebook part 2.pdf")
+        self.check(columns=["e3"])
+        self.assertEqual(2, self.searches)
+
+    def test_a_broken_saved_file_is_ignored(self):
+        self.pdf()
+        expected = self.check()
+        good = self.saved.read_text(encoding="utf-8")
+        held = json.loads(good)
+        wrong_answer = copy.deepcopy(held)
+        wrong_answer["answers"][0]["answer"]["values"] = [1, 2]
+        wrong_pages = copy.deepcopy(held)
+        wrong_pages["answers"] = []
+        wrong_pages["search"]["pages"] = "every page"
+        # Each case, and whether the check searches the PDF again. A wrong
+        # answer next to good saved pages runs the check on those pages.
+        cases = {"not json": ("{not json", True), "a list": ("[]", True),
+                 "another version": (json.dumps({**held, "version": 99}), True),
+                 "answers not a list": (json.dumps({**held, "answers": 5,
+                                                    "search": 5}), True),
+                 "a wrong answer": (json.dumps(wrong_answer), False),
+                 "wrong pages": (json.dumps(wrong_pages), True)}
+        for name, (text, searched) in cases.items():
+            with self.subTest(name=name):
+                before = self.searches
+                self.saved.write_text(text, encoding="utf-8")
+                self.assertEqual(expected, self.check())
+                self.assertEqual(before + searched, self.searches)
+                # The check writes a good file again.
+                with self.no_read():
+                    self.assertEqual(expected, self.check())
+
+    def test_no_harmonization_folder_saves_nothing(self):
+        # The other direction: the check makes no folder and works as before.
+        survey = Path(self.folder.name) / "INV_2025_LFS"
+        make_pdf(survey / "Doc" / "Technical" / "LFS codebook.pdf",
+                 [{"lines": ["e2 Universe: persons with e1 = 1"]}])
+        self.assertEqual(self.pages(1), self.check(survey))
+        self.assertEqual(self.pages(1), self.check(survey))
+        self.assertEqual(2, self.searches)
+        self.assertEqual([], list(survey.rglob(route_chain.SAVED_NAME)))
+        self.assertFalse((survey / "Work").exists())
+
+    def test_a_write_failure_gives_the_answer(self):
+        self.pdf()
+        with mock.patch.object(route_chain.os, "replace",
+                               side_effect=PermissionError("locked")):
+            self.assertEqual(self.pages(2, 3), self.check())
+        self.assertFalse(self.saved.exists())
+        self.assertEqual([], [path.name for path in self.home.iterdir()])
+        with mock.patch.object(route_chain, "_saved_place",
+                               side_effect=OSError("gone")):
+            self.assertEqual(self.pages(2, 3), self.check())
+        self.assertEqual(2, self.searches)
+
+    def test_a_questionnaire_survey_saves_nothing(self):
+        path = self.survey / "Doc" / "Questionnaires" / "LFS 2024 Questionnaire.pdf"
+        path.parent.mkdir(parents=True)
+        path.write_text("invented", encoding="utf-8")
+        self.pdf()
+        self.assertEqual({"source": "questionnaire",
+                          "questionnaires": ["LFS 2024 Questionnaire.pdf"],
+                          "searches": 0}, self.check())
+        self.assertFalse(self.saved.exists())
+        self.assertEqual(0, self.searches)
+
+    def test_the_fill_and_s_get_the_same_chain_facts(self):
+        # The fill batch and an [s] card call chain_check_of. Each gets the
+        # facts of a check with no saved file, and the PDF is searched once.
+        self.pdf()
+        fresh = Path(self.folder.name) / "copy" / "INV_2024_LFS"
+        shutil.copytree(self.survey / "Doc", fresh / "Doc")
+        find = {"shortlist": {"school": {"columns": ["e2"]},
+                              "literacy": {"columns": ["e3"]}}}
+        from pypdf import PdfReader
+
+        with mock.patch("pypdf.PdfReader", wraps=PdfReader) as reader:
+            batch = section_session.chain_check_of(self.survey, find,
+                                                   ["school", "literacy"])
+            card = section_session.chain_check_of(self.survey, find, ["literacy"])
+            again = section_session.chain_check_of(self.survey, find, ["school"])
+            opened = reader.call_count
+            expected = section_session.chain_check_of(fresh, find, ["literacy"])
+        self.assertEqual(1, opened)
+        self.assertEqual(self.pages(2, 3), batch)
+        for found in (card, again):
+            self.assertEqual(route_chain.runtime_facts(expected),
+                             route_chain.runtime_facts(found))
+        self.assertFalse((fresh / "Work").exists())
+
+
+class PdfSearchStopTests(unittest.TestCase):
+    """Added (2026-10-08, chain check once). Owner, 2026-10-08: "yes, i
+    mean, we should not signin all the time... and it should do this once
+    per survey". The one search of the PDF codebooks stops when it holds
+    MAX_PAGES hit pages. Every PDF, page and line is invented."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        root = Path(self.folder.name)
+        # Two PDFs. In the first, every third page holds a skip word (8
+        # hits in 24 pages). In the second, every page holds one (30 hits).
+        self.first = make_pdf(root / "A codebook.pdf", [
+            {"lines": [f"a{number} Universe: invented persons" if number % 3 == 0
+                       else f"a{number} Invented label"]}
+            for number in range(1, 25)])
+        self.second = make_pdf(root / "B codebook.pdf", [
+            {"lines": [f"b{number} Skip to b{number + 2}"]}
+            for number in range(1, 31)])
+        self.paths = [self.first, self.second]
+
+    def counted(self, **options):
+        """The search, and the number of pages whose text it extracted."""
+        from pypdf import PageObject
+
+        original = PageObject.extract_text
+        reads: list[int] = []
+
+        def extract(page, *args, **kwargs):
+            reads.append(1)
+            return original(page, *args, **kwargs)
+
+        with mock.patch.object(PageObject, "extract_text", extract):
+            found = route_chain.search_pdfs(self.paths, **options)
+        return found, len(reads)
+
+    def test_the_early_stop_gives_the_first_pages_of_a_full_search(self):
+        full, full_reads = self.counted(limit=None)
+        self.assertEqual(8 + 30, len(full))
+        self.assertEqual(24 + 30, full_reads)
+        found, reads = self.counted()
+        self.assertEqual(full[:route_chain.MAX_PAGES], found)
+        # The order of the files and pages stays.
+        self.assertEqual([{"file": "A codebook.pdf", "page": number}
+                          for number in range(3, 25, 3)], found[:8])
+        self.assertEqual({"file": "B codebook.pdf", "page": 12}, found[-1])
+        # 24 pages of the first PDF, and 12 of the second: no page after the
+        # last kept hit is read.
+        self.assertEqual(24 + 12, reads)
+
+    def test_fewer_hits_than_the_limit_give_every_hit(self):
+        # The other direction: the stop does not drop a hit below the limit.
+        full, _reads = self.counted(limit=None)
+        found, reads = self.counted(limit=len(full) + 1)
+        self.assertEqual(full, found)
+        self.assertEqual(24 + 30, reads)
+        # A limit of one keeps the first hit only.
+        self.assertEqual(full[:1], route_chain.search_pdfs(self.paths, limit=1))
 
 
 if __name__ == "__main__":

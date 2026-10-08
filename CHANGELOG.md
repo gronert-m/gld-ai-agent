@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the chain check runs once per survey (hash: pending)
+
+What changed: the chain check of a survey with no questionnaire (the
+**decision order of the chain**) now saves its answer in
+`Work/harmonization/chain-check.json`, the **saved chain check**.
+- A later fill batch or [s] start with the same documents and the same
+  columns reads the saved answer. It reads no codebook and no PDF.
+- The pages of the PDF search do not depend on the columns. So an [s] card
+  of another variable reads its DDI or Excel codebook again, but it does
+  not search the PDF again.
+- A changed, added or removed file of Doc/Questionnaires or Doc/Technical
+  (another size or modification time) makes the check run and save again.
+- The PDF search stops when it has 20 hit pages. The fill gets only the
+  first 20 pages, so the answer is the same.
+- A survey with a questionnaire file name works as before and saves
+  nothing. A saved file that does not read, or a write that fails, is
+  ignored, and the check runs as before.
+
+Why: the owner saw about 5 minutes between Enter in [s] and the first
+request. With no questionnaire file name, the check read the text of every
+page of every PDF codebook, at each fill batch and at each [s] start. The
+owner, 2026-10-08: "it should do this once per survey". On the Mac, on a
+copy of a 369-page PDF of GEO: the full search took 12.45 s, the first
+check with the stop took 4.63 s, and the second check took 0.005 s.
+
+What you will see: the first [s] start or fill batch of a survey with
+codebooks only is as slow as before or faster. Later starts begin at once.
+The file keeps file names, sizes, dates, column names, rule lines and page
+numbers, and no data value. The sign-in is not changed.
+
+---
+
 ## 2026-10-08: "codes used" of the lstatus card shows every code up to 50 (hash: pending)
 
 What changed: "codes used" on the lstatus card keeps its form of one code a

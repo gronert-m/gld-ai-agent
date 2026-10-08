@@ -1176,6 +1176,20 @@ data. No model request is made for the check. A survey whose documents are
 all codebooks by their names gets no questionnaire read of LS (2026-10-07):
 this check, then the data.
 
+**Saved chain check.** The file `Work/harmonization/chain-check.json`. It
+keeps the answer of the **decision order of the chain** for a survey with no
+questionnaire. The key is the list of the files of Doc/Questionnaires and
+Doc/Technical (the path, the size and the modification time of each) and
+the sorted list of the shortlisted columns. A later fill batch or [s] start
+with the same key reads no document. The pages of the one PDF search do not
+depend on the columns, so an [s] card of another variable reads its DDI or
+Excel codebook again but searches no PDF again. A changed, added or removed
+file makes the check run and save again. A saved file that does not read
+is ignored, and the check runs as before. The file keeps file names, page
+numbers and rule lines, and no data value. The PDF search also stops at 20
+hit pages, the pages that the fill gets. Owner, 2026-10-08: "it should do
+this once per survey".
+
 **Data minimum age.** The youngest approved age with an answer in the column
 that a minlaborage or ed_mod_age proposal names first (the school attendance
 question for ed_mod_age, the first question of the labour module for
