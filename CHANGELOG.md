@@ -17,6 +17,19 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: [s] shows the whole reply of the agent (hash: pending)
+
+What changed: the reply of the agent in [s] shows every line. Before, it
+showed the first 40 lines and then "(N more lines not shown)".
+
+Why: the owner, 2026-10-08: "why is there a limit on wahts shown". The
+owner's rule for the screens is no cut ("we don't like trunctation").
+
+What you will see: a long reply shows to its end, in the panel or with the
+bar before each line, as before. No count line comes after it.
+
+---
+
 ## 2026-10-08: code finds the column of the data minimum when the agent names none (hash: pending)
 
 What changed: when the proposal of `ed_mod_age` or `minlaborage` names no

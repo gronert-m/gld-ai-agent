@@ -225,20 +225,24 @@ class GeoConversationTests(unittest.TestCase):
         self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
                       "3 requests", text)
 
-    def test_a_long_reply_shows_its_first_40_lines(self):
+    def test_a_long_reply_shows_every_line(self):
+        # CHANGED (2026-10-08): this test was
+        # test_a_long_reply_shows_its_first_40_lines. It asserted the cap
+        # REPLY_LINES == 40, no line 41 and "(5 more lines not shown)". The
+        # owner asked "why is there a limit on wahts shown", so every line
+        # of a reply shows and no count line comes.
         script = run_tests.Script()
         script.talk_with = lambda opening, first: []
         script.talk_reply = "\n".join(f"Invented line {number}."
                                       for number in range(1, 46))
         code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
         self.assertEqual(0, code, text)
-        self.assertEqual(card_conversation.REPLY_LINES, 40)
         # CHANGED (2026-10-02, the [s] conversation screen): each reply line
         # starts with the bar "│ " (owner: "i mix that up with the
-        # response"). The 40-line cut and its line do not change.
+        # response").
         self.assertIn("  │ Invented line 40.", lines)
-        self.assertNotIn("  │ Invented line 41.", lines)
-        self.assertIn("  (5 more lines not shown)", lines)
+        self.assertIn("  │ Invented line 45.", lines)
+        self.assertFalse(any("more lines not shown" in line for line in lines))
         # The other direction: a reply of 40 lines shows every line.
         case = run_tests.SectionRunTests(
             methodName="test_yes_runs_find_fill_and_two_cards")

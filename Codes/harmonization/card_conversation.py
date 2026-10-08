@@ -217,13 +217,11 @@ LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
 MAX_MESSAGE_CHARS = 4000
-REPLY_LINES = 40
 TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
                  "ends the talk): ")
 TOO_LONG = f"A message holds at most {MAX_MESSAGE_CHARS:,} characters."
 LIMIT_LINE = "The agent used the {limit} requests of this message."
 STALL_LINE = "The agent stopped after {stalls} requests with no progress."
-MORE_LINES = "({count} more lines not shown)"
 REVISED = "Revised {variable} proposal received"
 STOPPED = "The conversation stopped: {reason}."
 # The transport text of a turn that the session stopped. It is not shown.
@@ -1395,8 +1393,12 @@ def _show_reply(screen: Any, reply: str) -> None:
     """The reply under the dim label "agent". CHANGED (2026-10-02, the [s]
     conversation screen): the styled screen with the unicode glyphs shows
     the markdown panel of ui.chat_reply. Another screen shows the bar
-    REPLY_BAR (dim when styled) before each folded line. Both keep
-    REPLY_LINES lines and say how many more there are."""
+    REPLY_BAR (dim when styled) before each folded line.
+
+    CHANGED (2026-10-08): both show every line of the reply. They kept 40
+    lines and said "(N more lines not shown)". Owner, 2026-10-08: "why is
+    there a limit on wahts shown"; the owner's rule is no cut on the
+    screens ("we don't like trunctation")."""
     lines = reply_lines(reply)
     if not lines:
         return
@@ -1406,16 +1408,12 @@ def _show_reply(screen: Any, reply: str) -> None:
              else None)
     if panel is not None and len(panel) > 2:
         body = panel[1:-1]
-        for line in [panel[0], *body[:REPLY_LINES], panel[-1]]:
+        for line in [panel[0], *body, panel[-1]]:
             screen.line(line, 4)
-        hidden = len(body) - REPLY_LINES
     else:
         bar = screen.c("dim", REPLY_BAR.rstrip())
-        for line in lines[:REPLY_LINES]:
+        for line in lines:
             screen.line(f"{bar} {line}" if line else bar, 4)
-        hidden = len(lines) - REPLY_LINES
-    if hidden > 0:
-        screen.dim(MORE_LINES.format(count=hidden), 4)
 
 
 def _stop_reason(error: BaseException) -> str:

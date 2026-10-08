@@ -319,19 +319,23 @@ class TheQuestionAndReplyScreenTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "used"):
                 card_conversation.panel_lines(MARKDOWN, 60)
 
-    def test_the_styled_reply_keeps_40_lines(self):
+    def test_the_styled_reply_shows_every_line(self):
+        # CHANGED (2026-10-08): this test was
+        # test_the_styled_reply_keeps_40_lines. It asserted 44 lines (40
+        # reply lines and a count line). Now every reply line shows and no
+        # count line comes (owner: "why is there a limit on wahts shown").
         many = "\n\n".join(f"Invented line {number}." for number in range(1, 46))
         screen, stream = screen_for("styled")
         with mock.patch.dict(os.environ, theme_env(), clear=True):
             card_conversation._show_reply(screen, many)
         lines = [ESCAPE.sub("", line) for line in stream.getvalue().splitlines()]
-        # The label, the top border, 40 lines, the bottom border, the count.
-        self.assertEqual(44, len(lines))
+        # The label, the top border, every line, the bottom border.
+        body = len(card_conversation.panel_lines(many, review.LINE_LIMIT - 4)) - 2
+        self.assertEqual(body + 3, len(lines))
         self.assertTrue(lines[1].startswith("    ╭"))
-        self.assertTrue(lines[42].startswith("    ╰"))
-        hidden = len(card_conversation.panel_lines(
-            many, review.LINE_LIMIT - 4)) - 2 - card_conversation.REPLY_LINES
-        self.assertEqual(f"    ({hidden} more lines not shown)", lines[43])
+        self.assertTrue(lines[-1].startswith("    ╰"))
+        self.assertIn("Invented line 45.", stream.getvalue())
+        self.assertNotIn("more lines not shown", stream.getvalue())
         # The other direction: a short reply shows every line and no count.
         screen, stream = screen_for("styled")
         with mock.patch.dict(os.environ, theme_env(), clear=True):
