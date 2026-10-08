@@ -114,7 +114,27 @@ WDI = {"SP.POP.TOTL": [(2024, 1_000_000.0)], "SP.POP.1564.TO": [(2024, 600_000.0
        "SE.SEC.CUAT.UP.ZS": [(2022, 40.0)], "SL.AGR.EMPL.ZS": [(2024, 30.0)],
        "SL.IND.EMPL.ZS": [(2024, 20.0)], "SL.SRV.EMPL.ZS": [(2024, 50.0)],
        "SL.EMP.WORK.ZS": [(2024, 45.0)], "SP.URB.TOTL.IN.ZS": [(2024, 58.0)],
-       "SP.POP.TOTL.FE.ZS": [(2024, 50.5)]}
+       "SP.POP.TOTL.FE.ZS": [(2024, 50.5)], "SL.FAM.WORK.ZS": [(2024, 8.0)],
+       "SL.EMP.MPYR.ZS": [(2024, 3.0)]}
+AGG = "Status in employment (Aggregate): "
+# The invented status answer of the empstat tests: every ICSE-93 status of
+# the labour force survey (total 1,000), the aggregate rows of the same
+# answer, and census rows of the same year.
+STATUSES = [row("SEX_T", f"STE_ICSE93_{code}", 2024, value, label1=STE + label)
+            for code, label, value in (
+                ("TOTAL", "Total", 1000.0), ("1", "1. Employees", 450.0),
+                ("2", "2. Employers", 30.0), ("3", "3. Own-account workers", 380.0),
+                ("4", "4. Members of producers' cooperatives", 10.0),
+                ("5", "5. Contributing family workers", 100.0),
+                ("6", "6. Workers not classifiable by status", 30.0))] \
+    + [row("SEX_T", f"STE_AGGREGATE_{code}", 2024, value, label1=AGG + label)
+       for code, label, value in (("TOTAL", "Total", 1000.0), ("EES", "Employees", 450.0),
+                                  ("SLF", "Self-employed", 520.0),
+                                  ("X", "Workers not classifiable by status", 30.0))] \
+    + [row("SEX_T", "STE_ICSE93_TOTAL", 2024, 2000.0, label1=STE + "Total",
+           source="PHC - Census"),
+       row("SEX_T", "STE_ICSE93_3", 2024, 1500.0, label1=STE + "3. Own-account workers",
+           source="PHC - Census")]
 EDUCATION = [row("SEX_T", AGE25, 2024, value, classif2=f"EDU_ISCED11_{level}")
              for level, value in (("TOTAL", 1000.0), ("X", 100.0), ("1", 200.0),
                                   ("2", 200.0), ("3", 250.0), ("6", 150.0),
@@ -184,19 +204,31 @@ class TheFetchTests(unittest.TestCase):
                          values(series(cache, "ILOSTAT UNE_DEAP_SEX_AGE_RT_A")))
         self.assertEqual({"agriculture": 30.0, "industry": 20.0, "services": 50.0},
                          values(series(cache, "ILOSTAT EMP_TEMP_SEX_ECO_NB_A")))
-        self.assertEqual({"wage": 45.0},
+        # CHANGED (2026-10-08, empstat benchmark): the empstat series of
+        # ILOSTAT is in the counts form with a row for each GLD code. It was
+        # {"wage": 45.0} from the row share_paid_employee. The wage value
+        # stays 45.0 (180 of 400); the answer holds no other status, so the
+        # other rows have no value. Owner, 2026-10-08: "why ILOStat estimates
+        # only showing paid employee, how about self-employed, etc???".
+        self.assertEqual({"wage": 45.0, "non_paid": None, "employer": None,
+                          "self_employed": None, "other": None},
                          values(series(cache, "ILOSTAT EMP_TEMP_SEX_STE_NB_A")))
         # (W) Four requests of their own, after the others, in the form with
         # the codes, with the fixed filters and no survey data.
+        # CHANGED (2026-10-08, empstat benchmark): five requests of their own,
+        # not four: the empstat series of ILOSTAT is the fifth. The total was
+        # 1 + 6 + 4.
         own = [url for url in opener.urls if "type=both" in url]
-        self.assertEqual(4, len(own))
-        self.assertEqual(own, opener.urls[-4:])
-        self.assertEqual(1 + 6 + 4, result["requests"])
+        self.assertEqual(5, len(own))
+        self.assertEqual(own, opener.urls[-5:])
+        self.assertEqual(1 + 6 + 5, result["requests"])
         self.assertEqual(0, result["failed_requests"])
         self.assertIn("id=POP_XWAP_SEX_AGE_EDU_NB_A&ref_area=TST&timefrom=2019"
                       "&timeto=2029&type=both&format=.csv&sex=SEX_T"
                       "&classif1=AGE_YTHADULT_YGE25", own[2])
         self.assertTrue(own[3].endswith("type=both&format=.csv&sex=SEX_T"))
+        self.assertIn("id=EMP_TEMP_SEX_STE_NB_A&", own[4])
+        self.assertTrue(own[4].endswith("type=both&format=.csv&sex=SEX_T"))
         # (W) The rates of their own; the year fallback gives 2023.
         self.assertEqual(({"employment_to_population": 58.0}, 2024),
                          (values(series(cache, "ILOSTAT EMP_DWAP_SEX_AGE_RT_A")),
@@ -238,6 +270,103 @@ class TheFetchTests(unittest.TestCase):
         # (C) The census rows of the same year are not mixed in (900, 300).
         self.assertEqual("LFS - Labour Force Survey", entry["data_source"])
         self.assertEqual(10, len(shares))
+
+    def test_empstat_gives_each_gld_code_its_ilostat_share(self):
+        # Added (2026-10-08, empstat benchmark). Owner, 2026-10-08: "why
+        # ILOStat estimates only showing paid employee, how about
+        # self-employed, etc???".
+        opener = Opener(wdi=WDI, ilostat={**ILOSTAT, "EMP_TEMP_SEX_STE_NB_A": STATUSES})
+        cache = fetch(self.root, opener)["cache"]
+        entry = series(cache, "ILOSTAT EMP_TEMP_SEX_STE_NB_A")
+        # (W) By hand, over STE_ICSE93_TOTAL 1,000 of the labour force
+        # survey: ICSE 1 employees 450 is 1 Paid employee; ICSE 5 family
+        # workers 100 is 2 Non-paid employee; ICSE 2 employers 30 is 3
+        # Employer; ICSE 3 own-account 380 is 4 Self-employed; ICSE 4
+        # cooperatives 10 and ICSE 6 not classifiable 30 are 5 Other.
+        self.assertEqual({"wage": 45.0, "non_paid": 10.0, "employer": 3.0,
+                          "self_employed": 38.0, "other": 4.0}, values(entry))
+        self.assertEqual(("found", 2024, "LFS - Labour Force Survey"),
+                         (entry["status"], entry["year"], entry["data_source"]))
+        # (C) The aggregate rows are not mixed in: with STE_AGGREGATE_SLF the
+        # self-employed share would be 52.0. Code 5 holds ICSE 6 too: without
+        # it, it would be 1.0. The census rows of the same year are not used:
+        # 1500 of 2000 would be 75.0.
+        self.assertNotEqual(52.0, values(entry)["self_employed"])
+        self.assertNotEqual(1.0, values(entry)["other"])
+        self.assertNotEqual(75.0, values(entry)["self_employed"])
+        # (W) One request of the series, with sex=SEX_T and no classif1 filter.
+        asked = [url for url in opener.urls if "id=EMP_TEMP_SEX_STE_NB_A&" in url
+                 and "type=both" in url]
+        self.assertEqual(1, len(asked))
+        self.assertNotIn("classif1=", asked[0])
+        # (W) The two WDI series of the same statuses come from the one WDI
+        # request.
+        self.assertEqual({"non_paid": 8.0}, values(series(cache, "WDI SL.FAM.WORK.ZS")))
+        self.assertEqual({"employer": 3.0}, values(series(cache, "WDI SL.EMP.MPYR.ZS")))
+        self.assertEqual({"wage": 45.0}, values(series(cache, "WDI SL.EMP.WORK.ZS")))
+        wdi = [url for url in opener.urls if "api.worldbank.org" in url]
+        self.assertEqual(1, len(wdi))
+        self.assertIn("SL.FAM.WORK.ZS", wdi[0])
+        self.assertIn("SL.EMP.MPYR.ZS", wdi[0])
+        # (W) stored() reads the five rows back.
+        read = {item["id"]: item for item in shortlist.stored(
+            benchmarks.read_cache(benchmarks.cache_path(self.root)), "empstat")}
+        self.assertEqual(38.0, read["EMP_TEMP_SEX_STE_NB_A"]["rows"]["self_employed"]["value"])
+
+    def test_a_status_that_ilostat_does_not_publish_has_no_value(self):
+        # Added (2026-10-08, empstat benchmark). The answer has no employers
+        # (ICSE 2) and no cooperatives or unclassified workers (ICSE 4 and 6).
+        held = [item for item in STATUSES
+                if item["classif1"] not in {"STE_ICSE93_2", "STE_ICSE93_4", "STE_ICSE93_6"}]
+        cache = fetch(self.root, Opener(wdi=WDI, ilostat={
+            **ILOSTAT, "EMP_TEMP_SEX_STE_NB_A": held}))["cache"]
+        entry = series(cache, "ILOSTAT EMP_TEMP_SEX_STE_NB_A")
+        # (C) No count gives no value, never a zero.
+        self.assertIsNone(entry["rows"]["employer"])
+        self.assertIsNone(entry["rows"]["other"])
+        # (W) The published statuses keep their shares over the same total.
+        self.assertEqual({"wage": 45.0, "non_paid": 10.0, "employer": None,
+                          "self_employed": 38.0, "other": None}, values(entry))
+        self.assertEqual("found", entry["status"])
+        # (C) An answer with no status row and a total has no value at all.
+        cache = fetch(self.root, Opener(wdi=WDI, ilostat={
+            **ILOSTAT, "EMP_TEMP_SEX_STE_NB_A": [STATUSES[0]]}))["cache"]
+        self.assertEqual("none", series(cache, "ILOSTAT EMP_TEMP_SEX_STE_NB_A")["status"])
+
+    def test_a_benchmarks_json_with_one_empstat_row_still_loads(self):
+        # Added (2026-10-08, empstat benchmark). A block of before this change:
+        # the ILOSTAT empstat entry has the row "wage" only, and the two new
+        # WDI series are not in it. The values are invented.
+        old = {"year": 2024, "sources": {}, shortlist.BLOCK: {"urls": [], "series": {
+            "WDI SL.EMP.WORK.ZS": {"status": "found", "year": 2024,
+                                   "rows": {"wage": {"value": 45.0, "year": 2024}}},
+            "ILOSTAT EMP_TEMP_SEX_STE_NB_A": {
+                "status": "found", "year": 2023,
+                "rows": {"wage": {"value": 44.0, "year": 2023}}}}}}
+        found = {item["id"]: item for item in shortlist.stored(old, "empstat")}
+        # (W) The old values still read, with their years.
+        self.assertEqual(({"value": 45.0, "year": 2024}, "found"),
+                         (found["SL.EMP.WORK.ZS"]["rows"]["wage"],
+                          found["SL.EMP.WORK.ZS"]["status"]))
+        ilo = found["EMP_TEMP_SEX_STE_NB_A"]
+        self.assertEqual(("found", {"value": 44.0, "year": 2023}),
+                         (ilo["status"], ilo["rows"]["wage"]))
+        # (C) The rows that the old fetch did not keep have no value, and the
+        # new WDI series that it did not ask for have none.
+        self.assertEqual([None] * 4, [ilo["rows"][name] for name in
+                                      ("non_paid", "employer", "self_employed", "other")])
+        self.assertEqual("none", found["SL.FAM.WORK.ZS"]["status"])
+        self.assertEqual("none", found["SL.EMP.MPYR.ZS"]["status"])
+        # (W) The next fetch writes the new rows over the old file.
+        path = benchmarks.cache_path(self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(old), encoding="utf-8")
+        fetch(self.root, Opener(wdi=WDI, ilostat={**ILOSTAT,
+                                                  "EMP_TEMP_SEX_STE_NB_A": STATUSES}))
+        saved = benchmarks.read_cache(path)
+        found = {item["id"]: item for item in shortlist.stored(saved, "empstat")}
+        self.assertEqual(38.0, found["EMP_TEMP_SEX_STE_NB_A"]["rows"]["self_employed"]["value"])
+        self.assertEqual(3.0, found["SL.EMP.MPYR.ZS"]["rows"]["employer"]["value"])
 
     def test_a_failed_request_of_a_stored_series_counts(self):
         ilostat = {**ILOSTAT, "EMP_TEMP_SEX_OCU_NB_A": OSError("HTTP Error 502"),
@@ -337,6 +466,57 @@ class TheTableTests(unittest.TestCase):
         self.assertEqual(("OCU_ISCO08_1",), occupations["occup_1"])
         # weight is not in the shortlist: its card keeps the populations.
         self.assertNotIn("weight", shortlist.VARIABLES)
+
+    def test_the_empstat_pairing_is_every_gld_code(self):
+        # Added (2026-10-08, empstat benchmark). The labels of
+        # contract_empstat.json, and the pairing of the GLD validation code
+        # (external.py ICSE_TO_EMPSTAT).
+        rows = shortlist.measure_rows("empstat")
+        self.assertEqual(["1 Paid employee", "2 Non-paid employee", "3 Employer",
+                          "4 Self-employed", "5 Other"], [label for _k, label, _s in rows])
+        self.assertEqual([[1], [2], [3], [4], [5]], [spec["codes"] for _k, _l, spec in rows])
+        self.assertTrue(all(spec["among"] is None and spec["age_min"] == 15
+                            for _k, _l, spec in rows))
+        self.assertEqual([("WDI", "SL.EMP.WORK.ZS"), ("WDI", "SL.FAM.WORK.ZS"),
+                          ("WDI", "SL.EMP.MPYR.ZS"), ("ILOSTAT", "EMP_TEMP_SEX_STE_NB_A")],
+                         [(item["source"], item["id"])
+                          for item in shortlist.series_of("empstat")])
+        ilo = shortlist.series_of("empstat")[3]
+        self.assertEqual(("counts", "classif1", "STE_ICSE93_TOTAL", ()),
+                         (ilo["fetch"], ilo["dimension"], ilo["total"], ilo["unstated"]))
+        self.assertEqual({"wage": ("STE_ICSE93_1",), "non_paid": ("STE_ICSE93_5",),
+                          "employer": ("STE_ICSE93_2",), "self_employed": ("STE_ICSE93_3",),
+                          "other": ("STE_ICSE93_4", "STE_ICSE93_6")}, ilo["rows"])
+        self.assertIn(ilo, shortlist.own_requests())
+        # (C) WDI SL.EMP.SELF.ZS holds employers and family workers too, so it
+        # is not code 4.
+        self.assertNotIn("SL.EMP.SELF.ZS", [item["id"] for item in shortlist.SERIES])
+        # (C) Only the empstat series of ILOSTAT leaves out a row with no value.
+        self.assertEqual([("empstat", "EMP_TEMP_SEX_STE_NB_A")],
+                         [(item["variable"], item["id"]) for item in shortlist.SERIES
+                          if item.get("skip_empty")])
+
+    def test_the_other_variables_do_not_change(self):
+        # Added (2026-10-08, empstat benchmark): the keys of the measures and
+        # the series of every other variable, as on harmonization-2 at 8269f5b.
+        keys = {variable: [key for key, _label, _spec in shortlist.measure_rows(variable)]
+                for variable in shortlist.VARIABLES if variable != "empstat"}
+        self.assertEqual({
+            "lstatus": ["unemployment_rate", "employment_to_population",
+                        "labor_force_participation"],
+            "educat7": ["at_least_3", "at_least_5"],
+            "industrycat10": ["agriculture", "industry", "services"],
+            "occup": [f"occup_{code}" for code in range(1, 11)],
+            "urban": ["urban"], "male": ["female"]}, keys)
+        self.assertEqual(
+            ["WDI SL.UEM.TOTL.ZS", "WDI SL.EMP.TOTL.SP.ZS", "ILOSTAT UNE_DEAP_SEX_AGE_RT_A",
+             "ILOSTAT EMP_DWAP_SEX_AGE_RT_A", "ILOSTAT EAP_DWAP_SEX_AGE_RT_A",
+             "WDI SE.PRM.CUAT.ZS", "WDI SE.SEC.CUAT.UP.ZS",
+             "ILOSTAT POP_XWAP_SEX_AGE_EDU_NB_A", "WDI SL.AGR.EMPL.ZS", "WDI SL.IND.EMPL.ZS",
+             "WDI SL.SRV.EMPL.ZS", "ILOSTAT EMP_TEMP_SEX_ECO_NB_A",
+             "ILOSTAT EMP_TEMP_SEX_OCU_NB_A", "WDI SP.URB.TOTL.IN.ZS",
+             "WDI SP.POP.TOTL.FE.ZS"],
+            [shortlist.key(item) for item in shortlist.SERIES if item["variable"] != "empstat"])
 
 
 if __name__ == "__main__":

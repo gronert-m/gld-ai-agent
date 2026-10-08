@@ -80,6 +80,12 @@ get one request each (shortlist.own_requests: 4 requests). The year fallback
 applies to each. A failed request of a stored series counts as a failed
 request of the fetch, so the next run asks the fetch question again.
 
+CHANGED (2026-10-08, empstat benchmark): the empstat series of ILOSTAT
+(EMP_TEMP_SEX_STE_NB_A) gets a request of its own in the "counts" form, so
+shortlist.own_requests gives 5 requests. Owner, 2026-10-08: "why ILOStat
+estimates only showing paid employee, how about self-employed, etc???".
+The rows of ROW_DEFINITIONS do not change.
+
     python3 benchmarks.py <survey_dir> [--yes]
 """
 from __future__ import annotations
@@ -1097,7 +1103,9 @@ def build_cache(survey_root: Path | str, *, country: str,
     rates of ROW_DEFINITIONS only. The 4 ILOSTAT series of
     shortlist.own_requests get one request each, after the other requests,
     so ``requests`` grows by 4, and a failed one counts as a failed request.
-    A fetch that names its rows keeps no block ``shortlist``.
+    A fetch that names its rows keeps no block ``shortlist``. CHANGED
+    (2026-10-08, empstat benchmark): 5 ILOSTAT series, so ``requests`` grows
+    by 5.
 
     CHANGED (2026-10-03, ilopop): after the WDI request, a missing total
     population or population aged 15 and over comes from ILOSTAT. Owner,

@@ -110,17 +110,22 @@ class TestTheBenchmarkScreens(unittest.TestCase):
         # the other requests, so each total grows by 4: 9 is 13 and 7 is 11.
         # The words of each request do not change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
-        self.assertEqual(13, len(heard))
-        self.assertEqual((2, 13, "ILOSTAT population aged 15+ (UN estimates)"),
+        # CHANGED (2026-10-08, empstat benchmark): the empstat series of
+        # ILOSTAT gets a request of its own, so each total grows by 1: 13 is
+        # 14 and 11 is 12. The words do not change. Owner, 2026-10-08: "why
+        # ILOStat estimates only showing paid employee, how about
+        # self-employed, etc???".
+        self.assertEqual(14, len(heard))
+        self.assertEqual((2, 14, "ILOSTAT population aged 15+ (UN estimates)"),
                          heard[1])
-        self.assertEqual((3, 13, "ILOSTAT population aged 0 to 14 (UN estimates)"),
+        self.assertEqual((3, 14, "ILOSTAT population aged 0 to 14 (UN estimates)"),
                          heard[2])
         # CHANGED (2026-10-01, B2 new constructions): the one WDI request also
         # fetches the total population (spec S5: "The benchmark step also
         # fetches the WDI total population (SP.POP.TOTL)"). The words were
         # "WDI, 9 rates". The request count stays 7, and the rate counts stay
         # over the 9 rates.
-        self.assertEqual((1, 11, "WDI, 9 rates and the population"), heard[0])
+        self.assertEqual((1, 12, "WDI, 9 rates and the population"), heard[0])
         self.assertIn("ILOSTAT unemployment rate", [row[2] for row in heard])
         self.assertEqual({"wdi": (1, 9), "ilostat": (0, 11)},
                          result["counts"])

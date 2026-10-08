@@ -174,6 +174,12 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
             if name not in item["rows"]:
                 continue
             cell = item["rows"][name]
+            # Added (2026-10-08, empstat benchmark): a row with no value of a
+            # series with skip_empty (a status that ILOSTAT does not publish
+            # for the country) shows no row. Owner, 2026-10-08: "how about
+            # self-employed, etc???".
+            if cell is None and item.get("skip_empty"):
+                continue
             used = cell["year"] if cell else item.get("year")
             group = next((entry for entry in groups
                           if (entry["source"], entry["year"]) == (item["source"], used)),

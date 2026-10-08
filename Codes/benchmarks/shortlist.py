@@ -39,9 +39,20 @@ The pairings:
   the same number. ISCO group 0 (armed forces) is GLD occup 10, "Armed
   forces occupations" in contract_occup.json. ILOSTAT EMP_TEMP_SEX_OCU_NB_A
   (counts, sex=SEX_T): each group over OCU_ISCO08_TOTAL.
-* empstat, the employed aged 15+: the wage worker share is empstat 1 among
-  every code (WDI SL.EMP.WORK.ZS; ILOSTAT EMP_TEMP_SEX_STE_NB_A, the
-  employees over the total, the row share_paid_employee of ROW_DEFINITIONS).
+* empstat, the employed aged 15+: each status in employment is one GLD code
+  among every code. CHANGED (2026-10-08, empstat benchmark): it was the wage
+  worker share only. Owner, 2026-10-08: "why ILOStat estimates only showing
+  paid employee, how about self-employed, etc???". ILOSTAT
+  EMP_TEMP_SEX_STE_NB_A (counts, sex=SEX_T): each ICSE-93 status over
+  STE_ICSE93_TOTAL, paired as the GLD validation code pairs them (external.py
+  ICSE_TO_EMPSTAT): ICSE 1 employees is 1 Paid employee, 5 contributing
+  family workers is 2 Non-paid employee, 2 employers is 3 Employer, 3
+  own-account workers is 4 Self-employed, and 4 members of producers'
+  cooperatives and 6 workers not classifiable by status are 5 Other. A
+  status with no published count gives no row. WDI: SL.EMP.WORK.ZS is 1,
+  SL.FAM.WORK.ZS is 2 and SL.EMP.MPYR.ZS is 3. WDI SL.EMP.SELF.ZS is not
+  used: it holds employers, own-account workers, cooperative members and
+  contributing family workers, so it is not code 4.
 * urban: urban 1 among every code (WDI SP.URB.TOTL.IN.ZS).
 * male: the female share, male 0 among every code (WDI SP.POP.TOTL.FE.ZS).
 * weight: the populations, as before (the weight card).
@@ -81,6 +92,15 @@ _OCCUPATIONS = (
     (6, "Skilled agricultural workers"), (7, "Craft and trades workers"),
     (8, "Plant and machine operators"), (9, "Elementary occupations"),
     (10, "Armed forces"))
+# The GLD empstat codes (contract_empstat.json), their keys and labels, and
+# the ILOSTAT ICSE-93 codes of each (Added 2026-10-08, empstat benchmark).
+_STATUSES = (
+    (1, "wage", "Paid employee"), (2, "non_paid", "Non-paid employee"),
+    (3, "employer", "Employer"), (4, "self_employed", "Self-employed"),
+    (5, "other", "Other"))
+_ICSE93 = {"wage": ("STE_ICSE93_1",), "non_paid": ("STE_ICSE93_5",),
+           "employer": ("STE_ICSE93_2",), "self_employed": ("STE_ICSE93_3",),
+           "other": ("STE_ICSE93_4", "STE_ICSE93_6")}
 MEASURES: dict[str, dict[str, Any]] = {
     "lstatus": {"base": "aged 15+", "unit": "row", "rows": (
         ("unemployment_rate", "unemployment rate",
@@ -105,8 +125,12 @@ MEASURES: dict[str, dict[str, Any]] = {
         (f"occup_{code}", f"{code} {label}",
          {"codes": [code], "among": None, "age_min": 15})
         for code, label in _OCCUPATIONS)},
-    "empstat": {"base": _EMPLOYED, "unit": "row", "rows": (
-        ("wage", "1 Paid employee", {"codes": [1], "among": None, "age_min": 15}),)},
+    # CHANGED (2026-10-08, empstat benchmark): every code, not code 1 only.
+    # The key of code 1 stays "wage", so a benchmarks.json of before still
+    # gives its value.
+    "empstat": {"base": _EMPLOYED, "unit": "row", "rows": tuple(
+        (name, f"{code} {label}", {"codes": [code], "among": None, "age_min": 15})
+        for code, name, label in _STATUSES)},
     "urban": {"base": "share of the population", "unit": "row", "rows": (
         ("urban", "1 Urban", {"codes": [1], "among": None}),)},
     "male": {"base": "share of the population", "unit": "row", "rows": (
@@ -171,10 +195,18 @@ SERIES: tuple[dict[str, Any], ...] = (
               for code, _label in _OCCUPATIONS}},
     {"variable": "empstat", "source": "WDI", "id": "SL.EMP.WORK.ZS", "fetch": "wdi",
      "title": "wage and salaried workers", "rows": {"wage": None}},
+    # CHANGED (2026-10-08, empstat benchmark): two WDI series of the same
+    # statuses, and the ILOSTAT series in the "counts" form (it was the row
+    # share_paid_employee). ``skip_empty``: a row with no value shows no row.
+    {"variable": "empstat", "source": "WDI", "id": "SL.FAM.WORK.ZS", "fetch": "wdi",
+     "title": "contributing family workers", "rows": {"non_paid": None}},
+    {"variable": "empstat", "source": "WDI", "id": "SL.EMP.MPYR.ZS", "fetch": "wdi",
+     "title": "employers", "rows": {"employer": None}},
     {"variable": "empstat", "source": "ILOSTAT", "id": "EMP_TEMP_SEX_STE_NB_A",
-     "fetch": "row", "words": "employees over the total",
-     "title": "employment by sex and status in employment",
-     "rows": {"wage": "share_paid_employee"}},
+     "fetch": "counts", "filters": {"sex": "SEX_T"}, "dimension": "classif1",
+     "total": "STE_ICSE93_TOTAL", "unstated": (), "words": "ICSE-93 statuses",
+     "skip_empty": True, "title": "employment by sex and status in employment",
+     "rows": dict(_ICSE93)},
     {"variable": "urban", "source": "WDI", "id": "SP.URB.TOTL.IN.ZS", "fetch": "wdi",
      "title": "urban population", "rows": {"urban": None}},
     {"variable": "male", "source": "WDI", "id": "SP.POP.TOTL.FE.ZS", "fetch": "wdi",

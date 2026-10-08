@@ -314,8 +314,13 @@ class TheStartTests(unittest.TestCase):
         # requests of the stored series, which answer, so the line counts 11
         # web requests. It said "3 of 7". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
+        # CHANGED (2026-10-08, empstat benchmark): the empstat series of
+        # ILOSTAT gets a request of its own, which answers, so the line counts
+        # 12 web requests. It said "3 of 11". Owner, 2026-10-08: "why ILOStat
+        # estimates only showing paid employee, how about self-employed,
+        # etc???".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 0 of 11, 3 of 11 web requests failed"],
+                          "ILOSTAT 0 of 11, 3 of 12 web requests failed"],
                          held.lines[answered + 1:])
 
     # Added (2026-10-03, benchmarks finish, item 2). When every request of the
@@ -364,8 +369,12 @@ class TheStartTests(unittest.TestCase):
         # requests of the stored series, which answer with no row, so the line
         # counts 13 web requests. It said "1 of 9". Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
+        # CHANGED (2026-10-08, empstat benchmark): the empstat series of
+        # ILOSTAT gets a request of its own, which answers with no row, so the
+        # line counts 14 web requests. It said "1 of 13". Owner, 2026-10-08:
+        # "how about self-employed, etc???".
         self.assertEqual("flag  benchmark fetch: no WDI population within 5 years of "
-                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 13 web requests "
+                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 14 web requests "
                          "failed. The weight card shows no population.",
                          held.lines[answered + 1])
 

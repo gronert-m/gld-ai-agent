@@ -17,6 +17,39 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the empstat card compares every status in employment (hash: pending)
+
+What changed: the stored comparison on the `empstat` card now has one row
+for each GLD code, each as the share of the employed aged 15+. Before, it
+had one row, 1 Paid employee.
+- ILOSTAT: the fetch reads EMP_TEMP_SEX_STE_NB_A in one request of its own,
+  with the code of each status, and divides each status by the total of
+  ICSE-93 (see **Stored series** in the glossary). Employees are 1 Paid
+  employee, contributing family workers 2 Non-paid employee, employers 3
+  Employer, own-account workers 4 Self-employed, and members of producers'
+  cooperatives with workers not classifiable by status 5 Other. This is the
+  pairing of the GLD validation code.
+- A status that ILOSTAT does not publish for the country gives no row. It
+  is never a zero.
+- WDI: the wage row stays (SL.EMP.WORK.ZS). Two WDI rows come in the one
+  WDI request: contributing family workers, code 2 (SL.FAM.WORK.ZS), and
+  employers, code 3 (SL.EMP.MPYR.ZS). WDI SL.EMP.SELF.ZS is not used,
+  because it holds employers and family workers too, so it is not code 4.
+
+Why: the owner, 2026-10-08: "why ILOStat estimates only showing paid
+employee, how about self-employed, etc???". The shortlist of 2026-10-04
+kept one empstat row only.
+
+What you will see: up to five rows under ILOSTAT and three under WDI on the
+`empstat` card. The full fetch sends one more ILOSTAT request. A
+benchmarks.json from before this change still works: the card shows the
+wage rows as before, and one "no value" line for each new WDI series. The
+new rows come at the next fetch, for example a whole `--fresh` run or
+`python3 Codes/benchmarks/benchmarks.py <survey folder> --yes`. The other
+variables do not change.
+
+---
+
 ## 2026-10-08: whours, unempldur_l, unempldur_u and wage_no_compen can use a formula (hash: pending)
 
 What changed: a new operation of the closed set, **arithmetic**, computes

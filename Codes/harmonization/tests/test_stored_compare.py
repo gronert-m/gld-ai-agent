@@ -299,6 +299,59 @@ class TheOursTests(unittest.TestCase):
         # By hand: 22 women of 40 = 55.0. (C) The share of men would be 45.0.
         self.assertEqual((55.0, 50.5, 4.5), rows_of(record)[("WDI", 2024, "female")])
 
+    def test_empstat_has_a_row_for_each_status_that_is_published(self):
+        # Added (2026-10-08, empstat benchmark). Owner, 2026-10-08: "why
+        # ILOStat estimates only showing paid employee, how about
+        # self-employed, etc???". The published values are invented; ILOSTAT
+        # gives no value for code 5 (no count of ICSE 4 or 6).
+        record = self.compute("empstat", EMPSTAT, block(**{
+            "WDI__SL.EMP.WORK.ZS": ("found", 2024, {"wage": 40.0}),
+            "WDI__SL.FAM.WORK.ZS": ("found", 2024, {"non_paid": 4.0}),
+            "WDI__SL.EMP.MPYR.ZS": ("found", 2024, {"employer": 6.0}),
+            "ILOSTAT__EMP_TEMP_SEX_STE_NB_A": ("found", 2024, {
+                "wage": 44.0, "non_paid": 6.0, "employer": 4.0, "self_employed": 36.0,
+                "other": None})}),
+            weight=EMP_WEIGHT, age=EMP_AGE)
+        found = rows_of(record)
+        # (W) By hand, aged 15+ among the 40 people with a code: 18 paid
+        # employees 45.0, 2 non-paid 5.0, 2 employers 5.0, 14 self-employed
+        # 35.0 and 4 other 10.0.
+        ilo = [row["key"] for group in record["groups"] if group["source"] == "ILOSTAT"
+               for row in group["rows"]]
+        self.assertEqual(["wage", "non_paid", "employer", "self_employed"], ilo)
+        self.assertEqual((45.0, 44.0, 1.0), found[("ILOSTAT", 2024, "wage")])
+        self.assertEqual((5.0, 6.0, -1.0), found[("ILOSTAT", 2024, "non_paid")])
+        self.assertEqual((5.0, 4.0, 1.0), found[("ILOSTAT", 2024, "employer")])
+        self.assertEqual((35.0, 36.0, -1.0), found[("ILOSTAT", 2024, "self_employed")])
+        # (C) A status that ILOSTAT does not publish shows no row, and no line.
+        self.assertNotIn(("ILOSTAT", 2024, "other"), found)
+        self.assertEqual([], record["missing"])
+        # (W) The WDI rows of the same statuses, in the order of the codes.
+        wdi = [row["key"] for group in record["groups"] if group["source"] == "WDI"
+               for row in group["rows"]]
+        self.assertEqual(["wage", "non_paid", "employer"], wdi)
+        self.assertEqual((5.0, 4.0, 1.0), found[("WDI", 2024, "non_paid")])
+        self.assertEqual((5.0, 6.0, -1.0), found[("WDI", 2024, "employer")])
+        # (C) Code 1 is not code 2: with the non-paid employees the wage share
+        # would be 20 / 40 = 50.0.
+        self.assertNotEqual(50.0, found[("WDI", 2024, "wage")][0])
+        self.assertEqual("aged 15+", record["universe"])
+
+    def test_an_old_benchmarks_json_with_one_empstat_row_still_works(self):
+        # Added (2026-10-08, empstat benchmark). A block of before this change:
+        # the ILOSTAT entry has the row "wage" only, and the two new WDI
+        # series are not in it. The values are invented.
+        old = block(**{"WDI__SL.EMP.WORK.ZS": ("found", 2024, {"wage": 40.0}),
+                       "ILOSTAT__EMP_TEMP_SEX_STE_NB_A": ("found", 2023, {"wage": 44.0})})
+        record = self.compute("empstat", EMPSTAT, old, weight=EMP_WEIGHT, age=EMP_AGE)
+        # (W) The card shows the wage row of each source, as before.
+        self.assertEqual({("WDI", 2024, "wage"): (45.0, 40.0, 5.0),
+                          ("ILOSTAT", 2023, "wage"): (45.0, 44.0, 1.0)}, rows_of(record))
+        # A series that the cache does not hold is no value, as for an edit.
+        self.assertEqual(["WDI SL.FAM.WORK.ZS: no value within 5 years of 2024",
+                          "WDI SL.EMP.MPYR.ZS: no value within 5 years of 2024"],
+                         record["missing"])
+
     def test_no_approved_weight_gives_no_ours_and_one_line(self):
         record = self.compute("urban", URBAN, block(**{
             "WDI__SP.URB.TOTL.IN.ZS": ("found", 2024, {"urban": 58.0})}))
@@ -403,6 +456,35 @@ class TheBlockTests(unittest.TestCase):
         text = "\n".join(self.block_lines(root, "urban"))
         self.assertIn("flag 2021, 3 years before the survey", text)
         self.assertIn("WDI 2021", text)
+
+    def test_the_empstat_card_shows_the_codes_of_ilostat(self):
+        # Added (2026-10-08, empstat benchmark). Invented published values;
+        # ILOSTAT has no value for code 3 (no employers in the answer).
+        root = self.card("empstat", EMPSTAT, block(**{
+            "WDI__SL.EMP.WORK.ZS": ("found", 2024, {"wage": 40.0}),
+            "ILOSTAT__EMP_TEMP_SEX_STE_NB_A": ("found", 2024, {
+                "wage": 44.0, "non_paid": 6.0, "employer": None, "self_employed": 36.0,
+                "other": 9.0})}),
+            weight=EMP_WEIGHT, age=EMP_AGE)
+        self.assertTrue(self.refresh(root))
+        lines = self.block_lines(root, "empstat")
+        for line in lines:
+            self.assertLessEqual(len(line), proposal_review.LINE_LIMIT)
+        label = " " * proposal_review.CARD_LABEL
+        start = lines.index(next(line for line in lines if "ILOSTAT 2024" in line))
+        # (W) One line for each status with a value, in the order of the codes.
+        self.assertRegex(lines[start + 1], r"^ {11}1 Paid employee +45\.0 +44\.0 +1\.0$")
+        self.assertRegex(lines[start + 2], r"^ {11}2 Non-paid employee +5\.0 +6\.0 +-1\.0$")
+        self.assertRegex(lines[start + 3], r"^ {11}4 Self-employed +35\.0 +36\.0 +-1\.0$")
+        self.assertRegex(lines[start + 4], r"^ {11}5 Other +10\.0 +9\.0 +1\.0$")
+        self.assertEqual(label + "source  ILOSTAT EMP_TEMP_SEX_STE_NB_A, ICSE-93 statuses",
+                         lines[start + 5])
+        # (C) No row for the status that ILOSTAT does not publish.
+        self.assertFalse(any("3 Employer" in line for line in lines))
+        # (W) [s] reads the rows: the self-employed share is covered.
+        record = bt.read_record(root)
+        self.assertEqual("ILOSTAT 2024, 4 rows", sc.covers(
+            record[sc.STORED], "Compare the self-employed share with ILOSTAT."))
 
     def test_the_tables_of_one_card_line_up(self):
         root = self.card("lstatus", LSTATUS, block(**{

@@ -458,15 +458,21 @@ class TheAnswerThatIsNotTheCsvTests(unittest.TestCase):
         # The counts were 9, 9 and 8; they are 13, 13 and 12. In the other
         # direction they were (9, 0); they are (13, 0). Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
-        self.assertEqual(13, result["requests"])
-        self.assertEqual(13, result["failed_requests"])
-        self.assertEqual(12, sum("not the expected CSV" in sentence
+        # CHANGED (2026-10-08, empstat benchmark): the empstat series of
+        # ILOSTAT gets a request of its own (5 requests of the stored series,
+        # not 4), and it gets the page too. The counts were 13, 13 and 12;
+        # they are 14, 14 and 13. In the other direction they were (13, 0);
+        # they are (14, 0). Owner, 2026-10-08: "why ILOStat estimates only
+        # showing paid employee, how about self-employed, etc???".
+        self.assertEqual(14, result["requests"])
+        self.assertEqual(14, result["failed_requests"])
+        self.assertEqual(13, sum("not the expected CSV" in sentence
                                  for sentence in result["sentences"]))
         self.assertIsNone(result["population_note"])
         # The other direction: real answers with no value fail no request.
         result = self.build(Opener({"worldbank": wdi_body([]),
                                     "rplumber": ilostat_body([])}))
-        self.assertEqual((13, 0), (result["requests"], result["failed_requests"]))
+        self.assertEqual((14, 0), (result["requests"], result["failed_requests"]))
         self.assertEqual({"wdi": (0, 9), "ilostat": (0, 11)}, result["counts"])
 
 

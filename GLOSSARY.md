@@ -2196,9 +2196,16 @@ with the GLD codes: the unemployment rate, the employment to population
 ratio and the participation rate for `lstatus` (aged 15+); educat7 3 or more
 and 5 or more for `educat7` (aged 25+, ISCED-11 levels 1 to 8 and 3 to 8);
 the agriculture, industry and services shares for `industrycat10`; the
-ISCO-08 major groups for `occup` (ISCO 0 is occup 10); the wage worker share
-for `empstat`; the urban share for `urban`; and the female share for
-`male`. The year fallback applies.
+ISCO-08 major groups for `occup` (ISCO 0 is occup 10); the share of each
+`empstat` code 1 to 5 (since 2026-10-08; it was the wage worker share only);
+the urban share for `urban`; and the female share for `male`. The year
+fallback applies. For `empstat`, ILOSTAT counts the employed by ICSE-93 (the
+ILO classification of status in employment of 1993). Employees are code 1,
+contributing family workers code 2, employers code 3, own-account workers
+code 4, and members of producers' cooperatives and workers not classifiable
+by status code 5, as the GLD validation code pairs them. A status that
+ILOSTAT does not publish for the country gives no row. WDI gives codes 1, 2
+and 3 (SL.EMP.WORK.ZS, SL.FAM.WORK.ZS, SL.EMP.MPYR.ZS).
 
 **Stored comparison.** The part "stored" of comparison.json of a card of a
 variable of the stored series (2026-10-04, owner: "its just code you can

@@ -151,7 +151,10 @@ class TheFetchTests(unittest.TestCase):
         # CHANGED (2026-10-04, code compare): 4 more requests, those of the
         # stored series (shortlist.own_requests). It was 7. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
-        self.assertEqual(11, result["requests"])
+        # CHANGED (2026-10-08, empstat benchmark): one more request, the
+        # empstat series of ILOSTAT in the counts form. It was 11. Owner,
+        # 2026-10-08: "how about self-employed, etc???".
+        self.assertEqual(12, result["requests"])
         self.assertIsNone(result["population_note"])
         cache = self.cache(result)
         self.assertEqual(3_700_000.0, benchmarks.population(cache))
@@ -193,7 +196,10 @@ class TheFetchTests(unittest.TestCase):
         # CHANGED (2026-10-04, code compare): 4 more requests, those of the
         # stored series. It was 9. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
-        self.assertEqual(13, result["requests"])
+        # CHANGED (2026-10-08, empstat benchmark): one more request, the
+        # empstat series of ILOSTAT in the counts form. It was 13. Owner,
+        # 2026-10-08: "how about self-employed, etc???".
+        self.assertEqual(14, result["requests"])
         self.assertEqual(1, result["failed_requests"])
         self.assertEqual(1, benchmarks.failed_requests(cache))
 
@@ -216,7 +222,10 @@ class TheFetchTests(unittest.TestCase):
         # CHANGED (2026-10-04, code compare): 4 more requests, those of the
         # stored series. It was (8, 0). Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
-        self.assertEqual((12, 0), (result["requests"], result["failed_requests"]))
+        # CHANGED (2026-10-08, empstat benchmark): one more request, the
+        # empstat series of ILOSTAT in the counts form. It was (12, 0). Owner,
+        # 2026-10-08: "how about self-employed, etc???".
+        self.assertEqual((13, 0), (result["requests"], result["failed_requests"]))
 
     def test_wdi_with_no_value_in_the_window_gives_both_from_ilostat(self):
         # (W) WDI answers, but its populations are more than 5 years away.
@@ -313,11 +322,15 @@ class TheFetchTests(unittest.TestCase):
         # requests of the stored series: 7 is 11 and 9 is 13. The words do not
         # change. Owner, 2026-10-04: "so it shoudl shortlist the relevant indicators
         # already in our series" and "yes, do that shortlist, include occupation".
-        self.assertEqual([(1, 11, "WDI, 9 rates and the population"),
-                          (2, 13, "ILOSTAT population aged 15+ (UN estimates)"),
-                          (3, 13, "ILOSTAT population aged 0 to 14 (UN estimates)")],
+        # CHANGED (2026-10-08, empstat benchmark): the totals grow by one more
+        # request, the empstat series of ILOSTAT: 11 is 12 and 13 is 14. The
+        # words do not change. Owner, 2026-10-08: "how about self-employed,
+        # etc???".
+        self.assertEqual([(1, 12, "WDI, 9 rates and the population"),
+                          (2, 14, "ILOSTAT population aged 15+ (UN estimates)"),
+                          (3, 14, "ILOSTAT population aged 0 to 14 (UN estimates)")],
                          heard[:3])
-        self.assertEqual(13, len(heard))
+        self.assertEqual(14, len(heard))
 
 
 class TheCacheTests(unittest.TestCase):
