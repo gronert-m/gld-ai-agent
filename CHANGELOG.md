@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the JOB fill gets 20 requests (hash: pending)
+
+What changed: the **fill session** of the JOB agent can make 20 requests.
+Every other session keeps its limit of 10: the fills of the other agents,
+every find and questionnaire read, and [s] on a card, also on a JOB card.
+The stop after 3 requests with no progress stays.
+
+Why: the owner, 2026-10-08: "how many variables do we have for JOB? I
+think we should also incrase the request there", and the answer "20 for
+JOB only". JOB has 11 model variables in one fill, and 10 requests were
+few for 11 variables.
+
+What you will see: the plan page of the whole run says "at most 200
+requests in all" (it said 190). A resumed run counts 30 for JOB when JOB
+has no saved find (it counted 20). The JOB page says "One session, at most
+20 requests." for the fill. A JOB fill that stops at its limit says "the
+fill reached its 20-request limit" on its cards and on its end line.
+
+---
+
 ## 2026-10-08: a paid apprentice is a paid employee in empstat (hash: 0fbf4eb; pages: bd9baeb)
 
 What changed: the rule for an apprentice, a trainee or an intern in

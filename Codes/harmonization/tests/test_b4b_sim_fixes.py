@@ -479,7 +479,12 @@ class ThePageTests(rebuild.PausedRunCase):
         # CHANGED (2026-10-07, cost): LS counts 30 (its read, one model find
         # after a read with no question, and its fill), so the sum is
         # 10 + 5 * 20 + 30 = 140. It was 130.
-        self.assertIn("at most 140 requests in this run", self.stripped(lines))
+        # CHANGED (2026-10-08, JOB fill of 20): JOB counts 30 (its find and
+        # its fill of 20), so the sum is 10 + 4 * 20 + 30 + 30 = 150. It was
+        # 140. Owner, 2026-10-08: "how many variables do we have for JOB? I think
+        # we should also incrase the request there", and the answer "20 for
+        # JOB only".
+        self.assertIn("at most 150 requests in this run", self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
 
     def test_every_variable_decided_makes_no_request(self):
@@ -501,7 +506,11 @@ class ThePageTests(rebuild.PausedRunCase):
         # It was 200 with the lstatus session (2 x 10).
         # CHANGED (2026-10-07, cost): 9 x 20 + 10 = 190, with the LS find
         # after a read with no question. It was 180.
-        self.assertIn("at most 190 requests in this run", self.stripped(lines))
+        # CHANGED (2026-10-08, JOB fill of 20): 190 + 10 = 200, with the JOB
+        # fill of 20. It was 190. Owner, 2026-10-08: "how many variables do we have for JOB? I think
+        # we should also incrase the request there", and the answer "20 for
+        # JOB only".
+        self.assertIn("at most 200 requests in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

@@ -1621,7 +1621,8 @@ a **fill session** did not finish, because the fill stopped at its request
 limit or after 3 requests with no progress. "not looked at" means that the
 agent sent no proposal for the variable. "not finished" means that it sent
 one that did not pass and had repairs left. The LOGIC line names the stop,
-for example "not looked at: the fill reached its 10-request limit", and
+for example "not looked at: the fill reached its 10-request limit" (20
+for the JOB fill since 2026-10-08), and
 NOTES says "needed: A fill that reaches this variable ([s] on the card)."
 The card origin is `fill_stopped`. The receipt status stays "failed", so a
 rerun does not repeat the fill by itself; `s` on the card opens a **card
@@ -2515,7 +2516,9 @@ output schemas that are the same for every variable go once, with the
 rule to rebuild each schema. One submit call is one variable, and each
 variable has its own repair budget and its own attempt folder
 (`variables/<variable>/attempts/<id>`). The session has at most 10
-requests (build B4b; it was 4) and stops after 3 requests with no progress. A variable with no
+requests (build B4b; it was 4) and stops after 3 requests with no progress.
+Since 2026-10-08 the fill of JOB, with its 11 model variables, has at most
+20 requests (owner: "20 for JOB only"). A variable with no
 accepted proposal gets an unresolved card with its last check message.
 Build B4a: when the session stops at its limit or after the 3 requests
 with no progress, each variable that it did not finish gets the card **Not

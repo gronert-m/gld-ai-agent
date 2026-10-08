@@ -66,6 +66,14 @@ model find, so LS counts one more find: 9 x (10 + 10) + 10 = 190. The new
 goldens were made with write_golden_files() and checked by diff: only "at
 most 180" becomes "at most 190" (line 12 of the plain file and line 14 of
 the styled file), and the fold does not change.
+
+CHANGED (2026-10-08, JOB fill of 20): the two goldens changed once more.
+Owner, 2026-10-08: "how many variables do we have for JOB? I think we
+should also incrase the request there", and the answer "20 for JOB only".
+The JOB fill counts 20 requests, so the maximum of the run is 190 + 10 =
+200. The new goldens were made with write_golden_files() and checked by
+diff: only "at most 190" becomes "at most 200" (line 12 of the plain file
+and line 14 of the styled file), and the fold does not change.
 """
 from __future__ import annotations
 
@@ -235,11 +243,21 @@ class RunPlanPageTests(unittest.TestCase):
         # of every session, so the test computes them from max_requests():
         # one more fill request gives 9 more. Owner, 2026-10-01: "I think
         # request calls limits are problematic, we should limit it all to 10."
+        # CHANGED (2026-10-08, JOB fill of 20): one more fill request gives 8
+        # more, because the JOB fill reads JOB_FILL_REQUESTS (20), not
+        # MAX_FILL_REQUESTS. The assertion was before + 9. One more JOB fill
+        # request gives 1 more. Owner, 2026-10-08: "how many variables do we have for JOB? I think
+        # we should also incrase the request there", and the answer "20 for
+        # JOB only".
         before = session_limits.max_requests()
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
             text = self.text()
-        self.assertIn(f"at most {before + 9}", text)
+        self.assertIn(f"at most {before + 8}", text)
+        with mock.patch.object(session_limits, "JOB_FILL_REQUESTS",
+                               session_limits.JOB_FILL_REQUESTS + 1):
+            text = self.text()
+        self.assertIn(f"at most {before + 1}", text)
         agents = tuple(agent for agent in schema_catalog.AGENTS
                        if agent.code != "WAGE")
         with mock.patch.object(schema_catalog, "AGENTS", agents):

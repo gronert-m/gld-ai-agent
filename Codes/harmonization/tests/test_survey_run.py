@@ -995,27 +995,38 @@ class EntryTests(unittest.TestCase):
         # the lstatus session and its revision (2 x
         # MAX_MODEL_REQUESTS_PER_ATTEMPT). Both are gone, so LS counts its
         # read and its fill, as every agent counts its find and its fill.
+        # CHANGED (2026-10-08, JOB fill of 20): the fill of each agent counts
+        # session_limits.fill_requests(code), 20 for JOB. The sum used
+        # section_session.MAX_FILL_REQUESTS for every agent. Owner, 2026-10-08: "how many variables do we have for JOB? I think
+        # we should also incrase the request there", and the answer "20 for
+        # JOB only".
         expected = 0
         for agent in schema_catalog.AGENTS:
+            fill = session_limits.fill_requests(agent.code)
             if not agent.extract_find:
                 expected += (questionnaire_extract.SectionFindSession.MAX_REQUESTS
-                             + section_session.MAX_FILL_REQUESTS)
+                             + fill)
             else:
                 # CHANGED (2026-10-07, cost): LS also counts the model find
                 # that follows a read with no question. It counted the read
                 # and the fill only.
                 expected += (questionnaire_extract.QuestionnaireReadSession.MAX_REQUESTS
                              + questionnaire_extract.SectionFindSession.MAX_REQUESTS
-                             + section_session.MAX_FILL_REQUESTS)
+                             + fill)
+        self.assertEqual(section_session.MAX_FILL_REQUESTS + 10,
+                         session_limits.fill_requests("JOB"))
         self.assertEqual(expected, survey_run.max_requests())
         # The sessions take their ceilings from session_limits.
         self.assertEqual(session_limits.MAX_READ_REQUESTS,
                          questionnaire_extract.SectionFindSession.MAX_REQUESTS)
         self.assertEqual(session_limits.MAX_FILL_REQUESTS,
                          section_session.MAX_FILL_REQUESTS)
+        # CHANGED (2026-10-08, JOB fill of 20): one more fill request adds
+        # one per agent except JOB, whose fill reads JOB_FILL_REQUESTS. The
+        # assertion was expected + len(schema_catalog.AGENTS).
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
-            self.assertEqual(expected + len(schema_catalog.AGENTS),
+            self.assertEqual(expected + len(schema_catalog.AGENTS) - 1,
                              survey_run.max_requests())
 
 

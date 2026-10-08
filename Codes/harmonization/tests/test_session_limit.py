@@ -12,6 +12,12 @@ the new limits."
 The run tests use the invented survey of the whole run, and one scripted
 runner answers every session, so no model call and no network call happen.
 Each rule is tested in both directions.
+
+CHANGED (2026-10-08, JOB fill of 20): the fill of the JOB agent gets 20
+requests (session_limits.JOB_FILL_REQUESTS). Every other session keeps the
+limit of 10. Owner, 2026-10-08: "how many variables do we have for JOB? I
+think we should also incrase the request there", and the answer "20 for
+JOB only". test_job_fill_limit.py tests the JOB limit.
 """
 from __future__ import annotations
 
@@ -68,8 +74,14 @@ class TheConstantTests(unittest.TestCase):
         # whose extract holds no question is followed by a model find. The
         # maximum is 9 x (10 + 10) + 10 = 190. The assertions were 180 and
         # 9 x 2 x LIMIT, which were 10 too low for that path.
-        self.assertEqual(190, session_limits.max_requests())
-        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT + LIMIT,
+        # CHANGED (2026-10-08, JOB fill of 20): the JOB fill counts
+        # JOB_FILL_REQUESTS (20), so the maximum is 190 + 10 = 200. The
+        # assertions were 190 and 9 x 2 x LIMIT + LIMIT. Owner, 2026-10-08: "how many variables do we have for JOB? I think
+        # we should also incrase the request there", and the answer "20 for
+        # JOB only".
+        self.assertEqual(200, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT + LIMIT
+                         + session_limits.JOB_FILL_REQUESTS - LIMIT,
                          session_limits.max_requests())
 
     def test_no_code_file_or_prompt_names_an_old_limit(self):
@@ -165,9 +177,22 @@ class TheRunnerTests(tac.JobRunCase):
         # lstatus. The set held it.
         self.assertEqual({"section_find_task", "section_fill_task",
                           "questionnaire_read_task"}, kinds)
+        # CHANGED (2026-10-08, JOB fill of 20): the JOB fill gets
+        # JOB_FILL_REQUESTS (20); every other session, the JOB find too, keeps
+        # LIMIT. The loop asserted LIMIT for every runner. Owner, 2026-10-08: "how many variables do we have for JOB? I think
+        # we should also incrase the request there", and the answer "20 for
+        # JOB only".
+        sessions = {(runner.record.get("kind"), runner.record.get("section"))
+                    for runner in runners}
+        self.assertIn(("section_fill_task", "JOB"), sessions)
+        self.assertIn(("section_find_task", "JOB"), sessions)
         for runner in runners:
-            with self.subTest(kind=runner.record.get("kind")):
-                self.assertEqual(LIMIT, runner.max_requests)
+            kind, section = runner.record.get("kind"), runner.record.get("section")
+            with self.subTest(kind=kind, section=section):
+                expected = (session_limits.JOB_FILL_REQUESTS
+                            if (kind, section) == ("section_fill_task", "JOB")
+                            else LIMIT)
+                self.assertEqual(expected, runner.max_requests)
 
 
 class TheStallTests(unittest.TestCase):

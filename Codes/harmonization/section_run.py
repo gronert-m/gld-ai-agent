@@ -2285,8 +2285,11 @@ def run_agent(
             return
         stop = failure.get("stop")
         if isinstance(stop, str) and stop in section_session.FILL_STOPS:
+            # CHANGED (2026-10-08, JOB fill of 20): the text names the fill
+            # limit of the agent.
             stopped_card(variable, section_session.fill_stop_logic(
-                stop, bool(failure.get("looked_at"))))
+                stop, bool(failure.get("looked_at")),
+                session_limits.fill_requests(section)))
             return
         unresolved(variable, "fill_failed", failure.get("reason"))
 
@@ -2420,7 +2423,11 @@ def run_agent(
                 unresolved(name, "fill_failed", reason)
         # CHANGED (2026-10-01, B4a item 5): with a stop, the end line of the
         # fill is a flag that says which limit stopped it.
-        limit = (section_session.FILL_STOPS[stop] if stop is not None else None)
+        # CHANGED (2026-10-08, JOB fill of 20): the text names the fill
+        # limit of the agent, 20 for JOB.
+        limit = (section_session.fill_stop_text(
+            stop, session_limits.fill_requests(section))
+                 if stop is not None else None)
         # CHANGED (2026-10-06, Escape stops one variable): the line counts
         # the variables that the person stopped, when there are any.
         mine = f", {len(by_person)} stopped by you" if by_person else ""

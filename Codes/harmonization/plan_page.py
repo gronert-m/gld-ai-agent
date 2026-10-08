@@ -973,8 +973,10 @@ class PlanPage:
             s.dim((FIND_LISTED if self.documents_listed() else FIND_ATTACHED)
                   .format(limit=session_limits.MAX_READ_REQUESTS), 4)
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
-        s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} requests. "
-              "[s] on a card opens a conversation with the agent.", 4)
+        # CHANGED (2026-10-08, JOB fill of 20): the fill limit of the agent,
+        # 20 for JOB. Owner, 2026-10-08: "20 for JOB only".
+        s.dim(f"One session, at most {session_limits.fill_requests(name)} "
+              "requests. [s] on a card opens a conversation with the agent.", 4)
         # CHANGED (2026-10-06, Escape stops one variable): one more line
         # names the key that stops one variable of the fill. Owner,
         # 2026-10-06: "Yes, create a key to stop one variable".

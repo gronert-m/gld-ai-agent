@@ -151,8 +151,13 @@ MAX_FILL_REQUESTS = session_limits.MAX_FILL_REQUESTS
 # Owner, 2026-10-01: "we need to know if the variable is missing because its
 # not looked at." A variable whose slot is still open when the fill stops
 # gets "not looked at" (no submission) or "not finished" (a submission).
+# CHANGED (2026-10-08, JOB fill of 20): the text of the request limit is a
+# template, so the stop of a JOB fill names its limit of 20
+# (fill_stop_text). FILL_STOPS keeps its keys and the text of
+# MAX_FILL_REQUESTS.
+FILL_LIMIT_TEXT = "the fill reached its {limit}-request limit"
 FILL_STOPS = {
-    "request_limit": f"the fill reached its {MAX_FILL_REQUESTS}-request limit",
+    "request_limit": FILL_LIMIT_TEXT.format(limit=MAX_FILL_REQUESTS),
     "no_progress": (f"the fill stopped after {MAX_CONSECUTIVE_NO_PROGRESS} "
                     "requests with no progress"),
 }
@@ -203,12 +208,24 @@ def unknown_tool_reply(tools: Sequence[Mapping[str, Any]]) -> str:
                             "reason": UNKNOWN_TOOL.format(names=names)})
 
 
-def fill_stop_logic(stop: str, looked_at: bool) -> str:
+def fill_stop_text(stop: str, limit: int | None = None) -> str:
+    """The text of the stop ``stop`` of a fill. ``limit`` is the request
+    limit of the fill (session_limits.fill_requests), so the stop of a JOB
+    fill names 20. With None, the text is FILL_STOPS[stop]. Added
+    (2026-10-08, JOB fill of 20)."""
+    if stop == "request_limit" and limit is not None:
+        return FILL_LIMIT_TEXT.format(limit=limit)
+    return FILL_STOPS[stop]
+
+
+def fill_stop_logic(stop: str, looked_at: bool, limit: int | None = None) -> str:
     """The LOGIC text of a variable that a stopped fill left open, for
     example "not looked at: the fill reached its request limit".
 
-    Added (2026-10-01, B4a item 5)."""
-    return ("not finished: " if looked_at else "not looked at: ") + FILL_STOPS[stop]
+    Added (2026-10-01, B4a item 5). CHANGED (2026-10-08, JOB fill of 20):
+    ``limit`` is the request limit of the fill (fill_stop_text)."""
+    return (("not finished: " if looked_at else "not looked at: ")
+            + fill_stop_text(stop, limit))
 
 
 # The strategies that the local runtime runs for a section variable.
@@ -4553,12 +4570,23 @@ class SectionFillSession(VariableAgentSession):
     CALC_MOUNTED = False
 
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
-    # name the limit read it.
+    # name the limit read it. CHANGED (2026-10-08, JOB fill of 20): __init__
+    # sets the limit of each session from _request_limit(), 20 for JOB.
     REQUEST_LIMIT = MAX_FILL_REQUESTS
     # CHANGED (2026-10-01, B4b item 13): the agent name of the session, its
     # slots and its request log. A card conversation (card_conversation.py)
     # sets its own name and limit. No behavior of the fill changes.
     AGENT_NAME = FILL_AGENT_NAME
+
+    def _request_limit(self) -> int:
+        """The request limit of the fill: the fill limit of its agent
+        (session_limits.fill_requests), 20 for JOB and MAX_FILL_REQUESTS
+        for every other agent. Added (2026-10-08, JOB fill of 20). Owner,
+        2026-10-08: "how many variables do we have for JOB? I think we
+        should also incrase the request there", and the answer "20 for JOB
+        only". A card conversation keeps its own limit
+        (CardConversation._request_limit)."""
+        return session_limits.fill_requests(self.section)
 
     def _prompt_text(self) -> str:
         """The system prompt text, read when the session is built.
@@ -4713,6 +4741,9 @@ class SectionFillSession(VariableAgentSession):
                                     person=self._calc_person())
                      if self.CALC_MOUNTED else None)
         self.section = str(self.shared_payload.get("section"))
+        # CHANGED (2026-10-08, JOB fill of 20): the limit of this session,
+        # before the runner and the opening read it (_request_limit).
+        self.REQUEST_LIMIT = self._request_limit()
         self.task_payloads = {name: self.slots[name].task_payload
                               for name in names}
         self.profiles = first.profiles
@@ -5411,8 +5442,11 @@ class SectionFillSession(VariableAgentSession):
             else:
                 failed[name] = self._failure_reason(slot)
                 if stop is not None and self._slot_open(slot):
+                    # CHANGED (2026-10-08, JOB fill of 20): the text names
+                    # the limit of this fill.
                     stopped[name] = fill_stop_logic(
-                        stop, bool(slot.submission_attempted))
+                        stop, bool(slot.submission_attempted),
+                        self.REQUEST_LIMIT)
         return SectionFillResult(accepted=accepted, failed=failed, usage=usage,
                                  stop=stop if stopped else None,
                                  stopped=stopped, by_person=by_person)

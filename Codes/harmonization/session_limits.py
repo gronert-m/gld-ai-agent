@@ -34,6 +34,14 @@ MAX_MODEL_REQUESTS_PER_ATTEMPT = MAX_SESSION_REQUESTS
 # allows this many requests (decision B4b-D22), and it is the same constant as
 # every other session (item 26).
 MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
+# CHANGED (2026-10-08, JOB fill of 20): the fill of the JOB agent gets 20
+# requests, because JOB has 11 model variables in one fill batch. Owner,
+# 2026-10-08: "how many variables do we have for JOB? I think we should also
+# incrase the request there", and the answer "20 for JOB only". Every other
+# session keeps MAX_SESSION_REQUESTS: the fills of the other agents, every
+# find and questionnaire read, and [s] also on a JOB card. fill_requests()
+# gives the fill limit of an agent.
+JOB_FILL_REQUESTS = 20
 # CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
 # The approved default: "retry a server error once at once, inside the
 # request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
@@ -84,6 +92,14 @@ def attach_max_pages() -> int:
     return int(text)
 
 
+def fill_requests(code: object) -> int:
+    """The request limit of one fill of the agent with this code: 20 for
+    JOB (JOB_FILL_REQUESTS), MAX_FILL_REQUESTS for every other agent.
+    Added (2026-10-08, JOB fill of 20). The card conversation of [s] does
+    not use it: each message keeps MAX_TALK_REQUESTS."""
+    return JOB_FILL_REQUESTS if str(code) == "JOB" else MAX_FILL_REQUESTS
+
+
 def max_requests(agents: Iterable | None = None) -> int:
     """The most requests that one first run of the agents can make.
 
@@ -108,14 +124,18 @@ def max_requests(agents: Iterable | None = None) -> int:
     CHANGED (2026-10-07, cost): the agent of the extract find (LS) counts
     one more find. A read whose extract holds no question is followed by a
     model find from the column index (section_run.the_find), so LS can make
-    a read, a find and a fill. The maximum of the run was 10 too low."""
+    a read, a find and a fill. The maximum of the run was 10 too low.
+
+    CHANGED (2026-10-08, JOB fill of 20): the fill of each agent counts
+    fill_requests(code), so the JOB fill counts 20 and the maximum of the
+    first run grows by 10."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 
         agents = schema_catalog.AGENTS
     total = 0
     for agent in agents:
-        total += MAX_READ_REQUESTS + MAX_FILL_REQUESTS
+        total += MAX_READ_REQUESTS + fill_requests(getattr(agent, "code", None))
         if getattr(agent, "extract_find", False):
             total += MAX_READ_REQUESTS
     return total
@@ -138,7 +158,10 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
     now, so LS counts as every agent counts; its find is the read.
 
     CHANGED (2026-10-07, cost): LS with no saved find counts its read and
-    one model find, as in max_requests."""
+    one model find, as in max_requests.
+
+    CHANGED (2026-10-08, JOB fill of 20): the fill counts
+    fill_requests(code), 20 for JOB, as in max_requests."""
     finds = set(saved_finds)
     total = 0
     for agent in agents:
@@ -149,5 +172,5 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
             total += MAX_READ_REQUESTS
             if getattr(agent, "extract_find", False):
                 total += MAX_READ_REQUESTS
-        total += MAX_FILL_REQUESTS
+        total += fill_requests(agent.code)
     return total

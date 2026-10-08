@@ -350,6 +350,12 @@ class CardConversation(section_session.SectionFillSession):
     LAST_REQUEST_NOTICE = False
     AGENT_NAME = TALK_AGENT_NAME
 
+    def _request_limit(self) -> int:
+        """Each message keeps MAX_TALK_REQUESTS, also on a JOB card. Added
+        (2026-10-08, JOB fill of 20): the JOB fill gets 20, but [s] does
+        not (owner: "20 for JOB only")."""
+        return MAX_TALK_REQUESTS
+
     def __init__(self, *, card_facts: Mapping[str, Any], card_attempt: str,
                  message: str,
                  readme: Callable[[Mapping[str, Any]], str] | None = None,
