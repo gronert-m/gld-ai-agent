@@ -3272,24 +3272,28 @@ entry names.
 
 **Calculation change check.** The check of the main program around each
 **calculation**. Before and after the run, it reads the files of the survey
-folder (or of the wba workspace), except the **calculation scratch folder**.
-For each file it reads the size, the modification time, the mode and the
-inode, and on macOS and Linux also the change time, which a process cannot
-set. The code of the calculation runs in another process and cannot reach
-it. When a file is new, gone or changed, the reply and the screen show a
-WARNING with the files. The calculation log records them, and the tool is
-off for the rest of the session. In a harmonization run, the WARNING is a
-flag line, and the tool is off for the rest of the run (the find, the fill
-and each [s] card conversation). A Ctrl-C during the run and a false status
-line from the code do not stop the report. After a Ctrl-C the model gets no
-reply, but the screen line and the log entry stay. The check has these
-limits. It does not undo a change. It does not see a change outside that
-folder. Above 100,000 entries in the folder, it reads only the folder of
-the dataset, and a large wba workspace can pass this limit. It reads the
-files when the run ends, so it does not see a later change by a process
-that the code left behind. On Windows the change time is the creation time,
-so it does not see a rewrite with the same size that puts the old
-modification time back.
+folder (or of the wba workspace), except the **calculation scratch folder**
+and the folders named Work, where the program writes its own logs and cards.
+The dataset file of the calculation counts, also in Work. For each file it
+reads the size, the modification time, the mode and the inode, and on macOS
+and Linux also the change time, which a process cannot set. The code of the
+calculation runs in another process and cannot reach it. When a file is new,
+gone or changed, the reply and the screen show a WARNING with the files. The
+calculation log records them, and the tool is off for the rest of the
+session. In a harmonization run, the WARNING is a flag line, and the tool is
+off for the rest of the run (the find, the fill and each [s] card
+conversation). A Ctrl-C during the run and a false status line from the code
+do not stop the report. After a Ctrl-C the model gets no reply, but the
+screen line and the log entry stay. When the program ends while a
+calculation runs, it kills the calculation and reads the files once more.
+The check has these limits. It does not undo a change. It does not see a
+change outside that folder. Above 100,000 entries in the folder, it reads
+only the folder of the dataset, and a large wba workspace can pass this
+limit. It reads the files when the run ends, so it does not see a later
+change by a process that the code left behind. On Windows the change time is
+the creation time, so it does not see a rewrite with the same size that puts
+the old modification time back. Another program that writes in the folder
+outside Work during a calculation also gives the WARNING.
 
 **Calculation flag.** A line that the **calculation guard** marks before
 the run: a write, a read of another file, another program, the network,

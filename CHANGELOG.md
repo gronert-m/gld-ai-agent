@@ -61,7 +61,10 @@ The change check: before and after each run, the main program compares the
 files of the survey folder (or of the wba workspace). For each file it
 compares the size, the modification time, the mode and the inode, and on
 macOS and Linux also the change time, which a process cannot set. The
-scratch folder does not count. The code of the calculation runs in another
+folders named Work do not count, because the program writes its own request
+logs, cards and reports there during a run. The dataset file of the
+calculation counts, also when it is in Work. The code of the calculation
+runs in another
 process and cannot reach this check. When a file is new, gone or changed,
 the reply and the screen show a WARNING with the files. The calculation log
 records them, and the tool is off for the rest of the session. In a
@@ -69,7 +72,11 @@ harmonization run, the WARNING is a flag line, and the tool is off for the
 rest of the run: the find, the fill and each [s] card conversation. The
 check also reports a change when the person presses Ctrl-C during the run
 (then the reply is lost, but the screen line and the log entry stay), and
-when the code writes a false status line.
+when the code writes a false status line. When the program ends while a
+calculation still runs, for example after a Ctrl-C in the fill or in an [s]
+card conversation, the program kills the calculation and reads the files
+once more. A change then goes into the log, and the WARNING goes to the
+error stream.
 
 Why: a guard inside the Python process is not a sandbox, as the Python
 documentation says. The checks found code that switches the guard off
@@ -89,13 +96,17 @@ These limits of the change check stay:
 
 1. It reports a change, but it does not undo the change.
 2. It does not see a change outside the survey folder (or the wba
-   workspace).
+   workspace), and it does not see a change in a Work folder, except in
+   the dataset file of the calculation.
 3. Above 100,000 entries in that folder, it reads only the folder of the
    dataset. A large wba workspace can pass this limit.
 4. It reads the files when the run ends. A process that the code leaves
    behind can change a file after that, and nothing reports the change.
 5. On Windows, the change time is the creation time. So a rewrite with the
    same size that puts the old modification time back is not seen there.
+6. Another program that writes in the survey folder outside Work during a
+   calculation (a sync client, or the person who saves a file) also gives
+   the WARNING, and the tool goes off.
 
 ---
 

@@ -64,7 +64,9 @@ work and the blocks, and `tests/test_calc_windows.py` holds the checks for a
 WB laptop. The guard stops model mistakes and plain injections. It is not a
 sandbox: code that attacks the guard itself can get past it. So `calc.py`
 compares the survey folder before and after each run, in the main program
-where the code cannot reach (the calculation change check). For each file
+where the code cannot reach (the calculation change check). Folders named
+Work do not count, but the dataset file does. At exit, the program kills a
+calculation that still runs and reads the files once more. For each file
 it compares the size, the modification time, the mode, the inode and (on
 macOS and Linux) the change time. A change shows a WARNING, goes into the
 log, and turns the tool off for the session. In a harmonization run the
