@@ -4547,6 +4547,11 @@ class SectionFillSession(VariableAgentSession):
     worker (_halt), as the [s] conversation does.
     """
 
+    # CHANGED (2026-10-08): the fill has no run_calculation. Owner,
+    # 2026-10-08: "ok yes please remove that tool out of find and fill". The
+    # card conversation of [s] keeps it (CardConversation.CALC_MOUNTED).
+    CALC_MOUNTED = False
+
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
     # name the limit read it.
     REQUEST_LIMIT = MAX_FILL_REQUESTS
@@ -4704,8 +4709,9 @@ class SectionFillSession(VariableAgentSession):
         # column loader carries its payload (run_common._column_loader). A
         # fill has no person, so flagged code does not run; a card
         # conversation with a calc_ask asks the person (_calc_person).
-        self.calc = calculator_for(column_loader, self.shared_payload,
-                                   person=self._calc_person())
+        self.calc = (calculator_for(column_loader, self.shared_payload,
+                                    person=self._calc_person())
+                     if self.CALC_MOUNTED else None)
         self.section = str(self.shared_payload.get("section"))
         self.task_payloads = {name: self.slots[name].task_payload
                               for name in names}

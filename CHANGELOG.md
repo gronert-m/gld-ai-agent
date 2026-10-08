@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the find and the fill have no calculation tool (hash: pending)
+
+What changed: the find session and the fill session of each harmonization
+agent no longer get `run_calculation`. The tool stays in the readiness chat
+(readiness, prep and plan), in wba and in the [s] card conversation. The
+find and the fill have the same tools as on 2026-10-06 again, except that
+the column names are listed once in the first message of the fill.
+
+Why: after the tool came into the find and the fill on 2026-10-07, a SUR
+run took about twice as long and gave a different weight. Each calculation
+costs one more model request, and the tool added about 220 tokens to each
+request. Owner, 2026-10-08: "ok yes please remove that tool out of find and
+fill".
+
+What you will see: no "calculation: python on ..." lines during a find or
+a fill, and about 220 fewer tokens in each of their requests. [s] still
+runs calculations, and a change of a survey file there still turns the
+tool off for the rest of the run.
+
+---
+
 ## 2026-10-08: [s] sends a change at once, with no typed yes (hash: pending)
 
 What changed: when the agent in question mode finds that your message asks

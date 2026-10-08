@@ -466,6 +466,10 @@ class CardConversation(section_session.SectionFillSession):
     answer in text, and the slot refuses a submission. The conversation
     gets no last-request notice (decision B4b-D19)."""
 
+    # CHANGED (2026-10-08): [s] keeps run_calculation; the find and the fill
+    # do not (section_session.SectionFillSession.CALC_MOUNTED).
+    CALC_MOUNTED = True
+
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
     AGENT_NAME = TALK_AGENT_NAME

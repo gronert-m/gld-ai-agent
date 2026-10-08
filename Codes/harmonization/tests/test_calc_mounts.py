@@ -14,6 +14,15 @@ Each rule is tested in both directions:
 - the row keys and the identifiers reach the code as the numbers 1 to N;
 - a changed assembled dataset runs nothing;
 - the request limits of the sessions stay as they were.
+
+CHANGED (2026-10-08): the find and the fill have no run_calculation. Owner,
+2026-10-08: "ok yes please remove that tool out of find and fill". Their
+tests now assert that the tool and its prompt passage are absent, also with
+a confirmed dataset, and that a call of the tool runs nothing. The tests of
+the calculation rules in a session (a refusal is no progress, the sixth call
+is capped) are gone with the mount; the same rules stay tested in the [s]
+conversation below and in Codes/tools/tests/test_calc.py. The run binding is
+tested with two [s] conversations of one run.
 """
 from __future__ import annotations
 
@@ -235,39 +244,18 @@ class TheFillTests(_SessionCase):
             column_loader=loader)
         return runners[0]
 
-    def test_the_fill_runs_read_only_code_and_keeps_its_limit(self):
+    def test_the_fill_has_no_calculation_tool(self):
+        # CHANGED (2026-10-08): this test and three others ran calculations
+        # in the fill. The fill has no tool now, also with a confirmed
+        # dataset, so a call of it runs nothing and makes no scratch folder.
         runner = self.fill([[(CALC, {"code": "int(df.age.sum())"})]])
-        self.assertIn(CALC, [tool["name"] for tool in runner.tools])
-        self.assertIn("`run_calculation`", runner.system)
-        self.assertIn("does not run", next(
-            t for t in runner.tools if t["name"] == CALC)["description"])
+        self.assertNotIn(CALC, [tool["name"] for tool in runner.tools])
+        self.assertNotIn("run_calculation", runner.system)
         reply = runner.replies[0][0]
-        self.assertEqual("ok", reply["status"], reply)
-        self.assertIn("\n144", reply["result"])
+        self.assertNotEqual("ok", reply.get("status"), reply)
+        self.assertFalse(self.scratch.exists())
         self.assertEqual(session_limits.MAX_FILL_REQUESTS, runner.max_requests)
         self.assertEqual(10, runner.max_requests)
-
-    def test_flagged_code_is_refused_with_its_flag(self):
-        runner = self.fill([[(CALC, {"code": "df.to_csv('out.csv')"})]])
-        reply = runner.replies[0][0]
-        self.assertEqual("refused_no_person", reply["status"])
-        self.assertIn("line 1: to_csv writes a file", reply["result"])
-        self.assertFalse(self.scratch.exists())
-
-    def test_a_refusal_is_no_progress_and_a_new_calculation_is(self):
-        flagged = [[(CALC, {"code": f"open('x{n}')"})] for n in range(5)]
-        runner = self.fill(flagged)
-        self.assertEqual(3, runner.requests)
-        fresh = [[(CALC, {"code": f"{n} + 1"})] for n in range(4)]
-        runner = self.fill(fresh)
-        self.assertEqual(4, runner.requests)
-        self.assertTrue(all(r[0]["status"] == "ok" for r in runner.replies))
-
-    def test_the_sixth_calculation_of_a_fill_runs_nothing(self):
-        calls = [(CALC, {"code": f"{n} * 2"}) for n in range(6)]
-        runner = self.fill([calls])
-        statuses = [reply["status"] for reply in runner.replies[0]]
-        self.assertEqual(["ok"] * 5 + ["capped"], statuses)
 
     def test_a_fill_with_no_confirmed_dataset_has_no_tool(self):
         runner = self.fill([[("read_column_profiles",
@@ -279,6 +267,8 @@ class TheFillTests(_SessionCase):
 class TheFindTests(_SessionCase):
 
     def find(self, requests, *, calc=True):
+        # CHANGED (2026-10-08): the find no longer asks calculator_for, so
+        # the helper asserts that nobody calls it.
         runners: list = []
         seen: list = []
         real = section_session.calculator_for
@@ -292,20 +282,19 @@ class TheFindTests(_SessionCase):
                                side_effect=mounted):
             qx.find_or_load(self.root, build, section="GEO",
                             runner_factory=geo.factory(runners, requests))
-        self.assertEqual([build], seen)
+        self.assertEqual([], seen)
         return runners[0]
 
-    def test_the_find_runs_read_only_code_and_refuses_a_flag(self):
+    def test_the_find_has_no_calculation_tool(self):
+        # CHANGED (2026-10-08): this test was
+        # test_the_find_runs_read_only_code_and_refuses_a_flag. The find has
+        # no tool now, so a call of it runs nothing.
         runner = self.find([
-            [(CALC, {"code": "df.Region.nunique()"}),
-             (CALC, {"code": "df.to_csv('out.csv')"})],
+            [(CALC, {"code": "df.Region.nunique()"})],
             [(qx.FIND_TOOL, geo.good_find())]])
-        self.assertIn(CALC, [tool["name"] for tool in runner.tools])
-        self.assertIn("`run_calculation`", runner.system)
-        first, second = runner.replies[0]
-        self.assertEqual("ok", first["status"], first)
-        self.assertIn("\n3", first["result"])
-        self.assertEqual("refused_no_person", second["status"])
+        self.assertNotIn(CALC, [tool["name"] for tool in runner.tools])
+        self.assertNotIn("run_calculation", runner.system)
+        self.assertNotEqual("ok", runner.replies[0][0].get("status"))
         self.assertEqual(qx.MAX_READ_REQUESTS, runner.max_requests)
         self.assertFalse((self.scratch / "out.csv").exists())
 
@@ -374,9 +363,12 @@ class TheConversationTests(unittest.TestCase):
 
 class TheChangeCheckOfARun(unittest.TestCase):
     """Added (2026-10-07, final guard check, B4). Through the front door
-    with scripted runners: a change in the find shows one flag WARNING line,
-    and the fill and the [s] conversation of the run get "off". Read-only
-    code in the find, the fill and [s] gives "ok" and no WARNING."""
+    with scripted runners.
+
+    CHANGED (2026-10-08): the find and the fill have no tool, so the run
+    binding is tested with two [s] conversations of one run: a change in
+    the first shows one flag WARNING line, and the second gets "off".
+    Read-only code in both gives "ok" and no WARNING."""
 
     def setUp(self):
         self.case = run_tests.SectionRunTests(
@@ -384,50 +376,37 @@ class TheChangeCheckOfARun(unittest.TestCase):
         self.case.setUp()
         self.addCleanup(self.case.doCleanups)
 
-    def run_with(self, find_code):
+    def run_with(self, first_code):
         script = run_tests.Script()
-
-        def find_calls(opening):
-            document = opening["questionnaires"][0]["document_id"]
-            return [(CALC, {"code": find_code}), (CALC, {"code": "df.shape"}),
-                    (qx.FIND_TOOL, geo.good_find(document))]
-
-        real_fill = script.fill
-        script.find_calls = find_calls
-        script.fill = lambda opening: [(CALC, {"code": "df.shape"}),
-                                       *real_fill(opening)]
-        script.talk_with = lambda opening, first: [(CALC, {"code": "df.shape"})]
+        codes = [first_code, "df.shape"]
+        script.talk_with = lambda opening, first: [
+            (CALC, {"code": codes.pop(0) if codes else "df.shape"})]
         script.talk_reply = "Done."
         with mock.patch.object(card_conversation, "KEYS", lambda: None):
             code, lines = self.case.front_door(script, "yes", "s", QUESTION,
-                                               "", "a", "a")
+                                               "", "s", QUESTION, "", "a",
+                                               "a")
         replies = [(session.get("kind"), reply.get("status"))
                    for session in script.sessions
                    for reply in session["replies"] if reply.get("tool") == CALC]
         return code, lines, replies
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "no os.mkfifo here")
-    def test_a_change_in_the_find_turns_the_tool_off_for_the_run(self):
+    def test_a_change_in_s_turns_the_tool_off_for_the_run(self):
         fifo = self.case.survey / "pipe"
         code, lines, replies = self.run_with(
             f"pd.io.common.os.mkfifo({str(fifo)!r})")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual([("section_find_task", "changed"),
-                          ("section_find_task", "off"),
-                          ("section_fill_task", "off"),
+        self.assertEqual([("card_conversation_task", "changed"),
                           ("card_conversation_task", "off")], replies)
         warnings = [line for line in lines if "WARNING" in line]
         self.assertEqual(1, len(warnings), lines)
-        self.assertTrue(warnings[0].startswith("flag  WARNING: 1 file(s)"),
-                        warnings)
         self.assertIn("new pipe", warnings[0])
 
-    def test_read_only_code_in_every_session_keeps_the_tool_on(self):
+    def test_read_only_code_in_each_conversation_keeps_the_tool_on(self):
         code, lines, replies = self.run_with("df.shape")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual([("section_find_task", "ok"),
-                          ("section_find_task", "ok"),
-                          ("section_fill_task", "ok"),
+        self.assertEqual([("card_conversation_task", "ok"),
                           ("card_conversation_task", "ok")], replies)
         self.assertFalse(any("WARNING" in line for line in lines), lines)
 

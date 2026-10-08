@@ -2485,9 +2485,9 @@ def find_or_load(
         on_accept=save,
         # CHANGED (2026-10-06, document map): the slice of this section.
         document_map=map_slice(survey, documents, section),
-        # CHANGED (2026-10-07, calculation tool): run_calculation on the
-        # confirmed assembled dataset, with no person.
-        calc=section_session.calculator_for(payload, shared),
+        # CHANGED (2026-10-08): the find has no run_calculation. Owner,
+        # 2026-10-08: "ok yes please remove that tool out of find and
+        # fill". It was added on 2026-10-07 (calculation tool).
     )
     if before_find is not None:
         before_find()

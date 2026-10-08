@@ -3220,18 +3220,19 @@ with a push.
 ## Calculations
 
 **Calculation.** A short Python program that an agent writes and
-`run_calculation` runs on one dataset, read only, in its own process, for
-at most 120 seconds. The agent gets what the program prints, at most 6,000
-bytes. The readiness chat (its readiness, prep and plan stages), wba, the
-**card conversation** and the **find session** and **fill session** of a
-**section run** have the tool. In the chats and wba the agent names a
-data file of the survey or the workspace. In the harmonization sessions
-the program always reads the confirmed assembled dataset, and the row keys
-and identifiers hold the numbers 1 to N in place of their values. At most
-5 calculations run in one turn: one message of the person, or one find or
-one fill. A sixth call in the turn runs nothing. Added on 2026-10-07 (owner:
-"We need that for sure and maybe we should prioritize that before the
-others").
+`run_calculation` runs on one dataset, read only, in its own process, for at
+most 120 seconds. The agent gets what the program prints, at most 6,000
+bytes. The readiness chat (its readiness, prep and plan stages), wba and the
+**card conversation** have the tool. The **find session** and the **fill
+session** of a **section run** do not (CHANGED 2026-10-08; owner: "ok yes
+please remove that tool out of find and fill"). In the chats and wba the
+agent names a data file of the survey or the workspace. In the harmonization
+sessions the program always reads the confirmed assembled dataset, and the
+row keys and identifiers hold the numbers 1 to N in place of their values.
+At most 5 calculations run in one turn: one message of the person, or one
+find or one fill. A sixth call in the turn runs nothing. Added on 2026-10-07
+(owner: "We need that for sure and maybe we should prioritize that before
+the others").
 
 **Calculation guard.** The checks around a **calculation**. Before the run,
 a static check reads the code. The child process gets a small environment,
