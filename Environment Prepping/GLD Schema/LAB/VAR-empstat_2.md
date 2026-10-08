@@ -76,7 +76,9 @@ secondary job (7-day ref period) for comparable use across GLD surveys while pre
 
 Map the source survey's secondary-job status-in-employment categories to the five GLD codes. Require an explicit secondary-job trigger and evidence tied to that job; do not copy the primary-job status.
 
-Map every apprentice to code 2, "Non-Paid Employee," as required by the GLD Labor manual. Do not merge apprentices into a broader intern or trainee rule. Interns and trainees who are not documented as apprentices remain evidence-dependent: classify them from the questionnaire's employment relationship and payment evidence rather than their title alone.
+Use the payment evidence for the same job to code an apprentice, a trainee, or an intern. Payment evidence is the questionnaire's payment or wage question, a pay category, or an answer option that says paid or unpaid. A paid apprentice, trainee, or intern is code 1, "Paid Employee." An unpaid apprentice, trainee, or intern is code 2, "Non-Paid Employee." When the source says only apprentice, trainee, or intern and gives no payment evidence, leave `empstat_2` missing. Do not use code 2 or code 5 for that case.
+
+This rule is the owner's approved decision of 2026-10-08. It overrides the apprentice rule of the GLD Labor manual, which maps every apprentice to code 2. Approved decisions rank above the official manuals (see "Where the rules come from" in the README.md of the GLD Schema). Owner, 2026-10-08: "paid apprentices and trainees should be paid employees" and "unpaid is code 2 obviously. If just saying apprentice, then we should leave that missing".
 
 Use code 5 only for a genuine populated work arrangement that cannot be classified as codes 1 through 4. Keep unknown, refused, not-applicable, and nonresponse values missing.
 
@@ -96,13 +98,13 @@ label values empstat_2 lblempstat
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus = 1.
 - Require an observed secondary job and status evidence tied to that job.
-- Every documented apprentice must map to code 2; interns and trainees who are not apprentices require separate employment-relationship evidence.
+- An apprentice, trainee, or intern is code 1 with evidence of pay, code 2 with evidence of no pay, and missing with no payment evidence.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The source combines apprentices with interns or trainees and provides no evidence that separates the required apprentice mapping.
+- An apprentice, trainee, or intern category has no payment evidence, so its values stay missing.
 - A secondary job exists but its status cannot be distinguished from primary-job or annual-period status.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
@@ -111,8 +113,9 @@ label values empstat_2 lblempstat
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Mapping an apprentice to paid employee or other instead of code 2.
-- Treating every intern or trainee as an apprentice without documentary evidence.
+- Mapping every apprentice to code 2 from the title alone, without payment evidence.
+- Mapping a paid apprentice, trainee, or intern to code 2, or an unpaid one to code 1.
+- Giving code 2 or code 5 to an apprentice, trainee, or intern with no payment evidence, in place of a missing value.
 - Using code 5 for unknown, refused, not-applicable, or missing responses.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
@@ -122,3 +125,4 @@ label values empstat_2 lblempstat
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-28 | 0.1     | Added the official apprentice-to-non-paid-employee rule and secondary-job safeguards | GLD Team |
+| 2026-10-08 | 0.1     | Replaced the apprentice rule of the GLD Labor manual (every apprentice to code 2, added on 2026-09-28) with the owner's payment rule: a paid apprentice, trainee, or intern is code 1, an unpaid one is code 2, and one with no payment evidence is missing | Owner decision |

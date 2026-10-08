@@ -87,13 +87,17 @@ Resolve the annual primary job using the survey's own main-job definition. Confi
 
 Map the source categories to these five codes:
 
-- 1 `Paid employee`: a source category that identifies a paid employee or another employee relationship that is consistent with the target definition. Map interns and trainees only when the questionnaire or source labels establish that relationship.
+- 1 `Paid employee`: a source category that identifies a paid employee or another employee relationship that is consistent with the target definition. An apprentice, a trainee, or an intern follows the payment rule below.
 - 2 `Non-paid employee`: a documented non-paid employee arrangement. This can include contributing family workers when the questionnaire or source labels treat them as part of that category.
 - 3 `Employer`: a self-employed person who employs at least one other worker, when the source evidence identifies hired employees.
 - 4 `Self-employed`: an own-account worker who does not employ other workers.
 - 5 `Other, workers not classifiable by status`: a genuine populated work arrangement that cannot be assigned to codes 1 through 4.
 
-Apply a conditional correction only when the supporting variable covers the same annual primary job. Use a job-specific count of hired employees to distinguish code 3 from code 4. Do not treat establishment size, household workers, partners, or people supervised as hired employees without source support. Use incorporation status only when the questionnaire or codebook explains how it changes status. Use payment and family-worker evidence according to the questionnaire and source status labels. A paid, unpaid, unknown-pay, or family-worker response does not establish code 1 or code 2 by itself.
+Use the payment evidence for the same job to code an apprentice, a trainee, or an intern. Payment evidence is the questionnaire's payment or wage question, a pay category, or an answer option that says paid or unpaid. A paid apprentice, trainee, or intern is code 1, "Paid employee." An unpaid apprentice, trainee, or intern is code 2, "Non-paid employee." When the source says only apprentice, trainee, or intern and gives no payment evidence, leave `empstat_year` missing. Do not use code 2 or code 5 for that case.
+
+This rule is the owner's approved decision of 2026-10-08. It overrides the apprentice rule of the GLD Labor manual, which maps every apprentice to code 2. Approved decisions rank above the official manuals (see "Where the rules come from" in the README.md of the GLD Schema). Owner, 2026-10-08: "paid apprentices and trainees should be paid employees" and "unpaid is code 2 obviously. If just saying apprentice, then we should leave that missing".
+
+Apply a conditional correction only when the supporting variable covers the same annual primary job. Use a job-specific count of hired employees to distinguish code 3 from code 4. Do not treat establishment size, household workers, partners, or people supervised as hired employees without source support. Use incorporation status only when the questionnaire or codebook explains how it changes status. Use payment and family-worker evidence according to the questionnaire and source status labels. A paid, unpaid, unknown-pay, or family-worker response does not establish code 1 or code 2 by itself. The payment rule above is the exception for an apprentice, a trainee, or an intern.
 
 When the source category needs a correction but the supporting evidence is absent, keep the mapping best supported by the status question and flag the decision for review. Do not invent a correction. Do not use a secondary job or a seven-day job to fill the annual primary-job value.
 
@@ -116,6 +120,7 @@ label values empstat_year lblempstat_year
 - The population and missingness must follow the annual primary-job questionnaire universe and skip pattern.
 - Conditional evidence must refer to the same annual primary job.
 - Each observed source category must have a documented mapping or a documented reason for remaining missing.
+- An apprentice, trainee, or intern is code 1 with evidence of pay, code 2 with evidence of no pay, and missing with no payment evidence.
 
 ## Escalation triggers
 
@@ -124,6 +129,7 @@ label values empstat_year lblempstat_year
 - Raw labels, value labels, and questionnaire wording conflict.
 - The source does not distinguish the annual family from the seven-day family.
 - An employer, self-employed, paid-employee, or family-worker correction depends on evidence that is absent or has a different job scope.
+- An apprentice, trainee, or intern category has no payment evidence, so its values stay missing.
 
 ## Common mistakes
 
@@ -133,6 +139,9 @@ label values empstat_year lblempstat_year
 - Inferring category meanings from raw numeric codes.
 - Using incorporation, payment, family-worker, or worker-count evidence from another job or reference period.
 - Using code 5 for unknown, refused, or not-applicable responses.
+- Mapping every apprentice to code 2 from the title alone, without payment evidence.
+- Mapping a paid apprentice, trainee, or intern to code 2, or an unpaid one to code 1.
+- Giving code 2 or code 5 to an apprentice, trainee, or intern with no payment evidence, in place of a missing value.
 
 ## Change log
 
@@ -140,3 +149,4 @@ label values empstat_year lblempstat_year
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added annual-question evidence, mapping, correction, and missing-value rules | GLADA knowledge audit |
+| 2026-10-08 | 0.2     | Added the owner's payment rule for apprentices, trainees, and interns (code 1 when paid, code 2 when unpaid, missing with no payment evidence). It overrides the apprentice rule of the GLD Labor manual (every apprentice to code 2) | Owner decision |
