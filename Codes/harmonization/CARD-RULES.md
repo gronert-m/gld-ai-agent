@@ -771,11 +771,20 @@ unless the rule names a card.
     UNIVERSE block), the comparison with the provided variables
     (the names, agree, disagree and each group) and the statistics of a
     number (mean, median, min, max, SD) each take one line a fact.
-12. No cut with "..." in SOURCE (2026-10-08, card no cuts). Owner,
-    2026-10-08, on the mockup: "Yes tahts perfect!", and "we don't like
-    trunctation.... dont put ...".
+12. No cut with "..." in SOURCE and "codes used" (2026-10-08, card no
+    cuts). Owner, 2026-10-08, on the mockup: "Yes tahts perfect!", and "we
+    don't like trunctation.... dont put ...".
     - SOURCE: each cell wraps at its words inside its column (source
       variable 15, kind 15, question 35, each with a gap of 1). The next
       lines of the question start under the question, 32 spaces in. The page
       stays on the first line of the row. A name longer than its column
       folds after an underscore. A short row keeps its one line.
+    - "codes used" of a route card stays horizontal, one line for each
+      column (`e1   1 = Yes, 2 = No`). It shows every code of a column up
+      to 50 (`CODES_USED_LIMIT`); above 50 the line ends with "and N more
+      codes". A line wraps between two codes, never inside "code = label";
+      a pair longer than a whole line wraps at its words. One blank line
+      separates two columns. A column name longer than 20 characters has
+      its own line. Owner: "i like it that way like horizontal because that
+      saves space... but we don't like trunctation.... dont put ..." and
+      "so up the limit is up to 50 codes".

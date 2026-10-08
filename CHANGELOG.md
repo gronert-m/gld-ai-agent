@@ -17,6 +17,32 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: "codes used" of a route card shows every code up to 50 (hash: pending)
+
+What changed: "codes used" on a route card keeps its form of one line for
+each column, for example `e1   1 = Yes, 2 = No`, but nothing in it is cut
+any more.
+- A column shows all its codes up to 50. Before, it showed 12. Above 50,
+  the line ends with "and N more codes" (for one code: "and 1 more code";
+  before, it said "and 1 code more").
+- No code, label or column name is cut with "...". A long list wraps
+  between two codes, never inside "1 = Yes". A pair that is longer than a
+  whole line starts a new line and wraps at its words.
+- One blank line separates two columns.
+- A column name longer than 20 characters has its own line, and its codes
+  start on the next line.
+
+Why: the owner likes the horizontal form, but not the cuts: "i like it that
+way like horizontal because that saves space... but we don't like
+trunctation.... dont put ...", and "lets show all the codes per variable
+and maybe we should add whites space. so up the limit is up to 50 codes".
+
+What you will see: longer "codes used" lists with a blank line between two
+columns. A column that the privacy gate of the profile withholds still says
+"codes not listed (...)" with its reason. Only the display changes.
+
+---
+
 ## 2026-10-08: the SOURCE question of a card shows whole (hash: pending)
 
 What changed: the SOURCE block of a card no longer cuts a long question

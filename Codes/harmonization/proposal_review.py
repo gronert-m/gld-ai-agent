@@ -5893,14 +5893,61 @@ def _route_questions(proposal: Mapping[str, Any]) -> list[str]:
     return found
 
 
+# CHANGED (2026-10-08, card no cuts): the most codes of one column in "codes
+# used". It was LEGEND_CODE_LIMIT, 12. Owner, 2026-10-08: "lets show all the
+# codes per variable and maybe we should add whites space. so up the limit
+# is up to 50 codes".
+CODES_USED_LIMIT = 50
+# The widest column name that keeps the codes on the line of the name.
+_CODES_NAME_WIDTH = 20
+
+
+def _more_codes(count: int) -> str:
+    """"1 more code" or "3 more codes"."""
+    return f"{count:,} more {'code' if count == 1 else 'codes'}"
+
+
+def _code_pieces_lines(pieces: Sequence[str], room: int) -> list[str]:
+    """The pieces "1 = Yes" of one column, joined with ", " on lines of at
+    most ``room`` characters. A line breaks between two pieces, never inside
+    "5 = University". A piece longer than a whole line starts a new line and
+    wraps at its words.
+
+    Added (2026-10-08, card no cuts). Before, textwrap cut a piece longer
+    than the line in the middle of a word."""
+    lines: list[str] = []
+    current = ""
+    for index, piece in enumerate(pieces):
+        piece += "," if index < len(pieces) - 1 else ""
+        if current and len(current) + 1 + len(piece) <= room:
+            current += " " + piece
+            continue
+        if current:
+            lines.append(current)
+        folded = [piece] if len(piece) <= room else textwrap.wrap(piece, room)
+        lines += folded[:-1]
+        current = folded[-1]
+    return lines + [current] if current else lines or [""]
+
+
 def _compact_codes_lines(proposal: Mapping[str, Any],
                          used: Sequence[tuple[str, Any]],
                          root: Path | None) -> list[str]:
     """The codes used, one line for each source variable as the mockup
     shows: "e1   1 = Yes, 2 = No". The labels come from the dataset, then
     from the questionnaire answer of the code map. At most
-    LEGEND_CODE_LIMIT codes of a column; a longer list ends with "and N
-    more codes". A withheld column names its reason."""
+    CODES_USED_LIMIT codes of a column; a longer list ends with "and N
+    more codes". A withheld column names its reason.
+
+    CHANGED (2026-10-08, card no cuts): the form stays horizontal, but no
+    code, label or column name is cut with "...". A column shows up to 50
+    codes (it was 12), the line wraps between two codes, and one blank line
+    separates two columns. A column name longer than 20 characters has its
+    own line, and its codes start on the next line. Owner, 2026-10-08: "i
+    like it that way like horizontal because that saves space... but we
+    don't like trunctation.... dont put ..." and "lets show all the codes
+    per variable and maybe we should add whites space. so up the limit is
+    up to 50 codes"."""
     profile = {str(column.get("variable")): column for column in
                (_profile_columns(root) if root is not None else None) or []}
     kinds = {name: column.get("kind") for name, column in profile.items()}
@@ -5924,9 +5971,12 @@ def _compact_codes_lines(proposal: Mapping[str, Any],
             held[_stored_key(code, kinds.get(name))] = code
     if not groups:
         return []
-    width = max(len(_cut(name, 20)) for name in groups) + 3
+    names = {name: _terminal_text(name).strip() for name in groups}
+    width = min(max(len(shown) for shown in names.values()),
+                _CODES_NAME_WIDTH) + 3
     lines = ["codes used"]
-    for name, held in groups.items():
+    for index, (name, held) in enumerate(groups.items()):
+        lines += [""] if index else []
         column = profile.get(name)
         labels: dict[str, str] = {}
         if column is not None and column.get("status") == "withheld":
@@ -5944,18 +5994,20 @@ def _compact_codes_lines(proposal: Mapping[str, Any],
                           for value in values}
             order = sorted(held, key=_key_order)
             pieces = []
-            for key in order[:LEGEND_CODE_LIMIT]:
+            for key in order[:CODES_USED_LIMIT]:
                 label = labels.get(key) or answers.get((name, key)) or "no label"
-                pieces.append(f"{_cut(key, 20)} = {label}")
-            if len(order) > LEGEND_CODE_LIMIT:
-                pieces.append(f"and {_codes(len(order) - LEGEND_CODE_LIMIT)} more")
+                pieces.append(f"{_terminal_text(key).strip()} = {label}")
+            if len(order) > CODES_USED_LIMIT:
+                pieces.append(f"and {_more_codes(len(order) - CODES_USED_LIMIT)}")
             if not pieces:
                 pieces = ["values not listed (used in a comparison such as >= or <)"]
-        # A line breaks between two codes, never inside "5 = University".
-        text = ", ".join(piece.replace(" ", "\x00") for piece in pieces)
-        folded = [line.replace("\x00", " ") for line in textwrap.wrap(
-            text, LINE_LIMIT - CARD_LABEL - 4 - width) or [""]]
-        lines.append(f"{_cut(name, 20):<{width}}{folded[0]}")
+        folded = _code_pieces_lines(pieces, LINE_LIMIT - CARD_LABEL - 4 - width)
+        shown = names[name]
+        if len(shown) > _CODES_NAME_WIDTH:
+            lines.append(shown)
+            lines += [" " * width + piece for piece in folded]
+            continue
+        lines.append(f"{shown:<{width}}{folded[0]}")
         lines += [" " * width + piece for piece in folded[1:]]
     return lines
 

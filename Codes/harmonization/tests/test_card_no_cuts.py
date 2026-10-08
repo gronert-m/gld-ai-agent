@@ -10,6 +10,12 @@ maybe we should add whites space. so up the limit is up to 50 codes".
   wide, the next lines 32 spaces in), with no "...". The page stays on the
   first line. A short question keeps one line. The source variable and kind
   columns keep their width and wrap the same way.
+* "codes used" in its horizontal form (the route cards): one line for each
+  column, "e1   1 = Yes, 2 = No". It shows every code of a column up to 50
+  (CODES_USED_LIMIT); above 50 the line ends with "and N more codes". No
+  code, label or column name is cut with "...". The line wraps between two
+  codes, never inside "code = label"; a pair longer than the line wraps at
+  its words. One blank line separates two columns.
 
 Every column, question and label in here is invented. No model call and no
 network call happen. Each rule is tested in both directions.
@@ -17,8 +23,11 @@ network call happen. Each rule is tested in both directions.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
+import textwrap
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
@@ -105,6 +114,121 @@ class TheSourceTests(unittest.TestCase):
         self.assertEqual([f"{'educat7':<16}{'approved GLD':<16}{'-':<36}-",
                           f"{'hhid':<16}{'approved GLD':<16}{'-':<36}-"],
                          lines[2:])
+
+
+def column(name, labels, kind="numeric"):
+    """An invented enumerated column of the saved profile."""
+    return {"variable": name, "kind": kind, "status": "enumerated",
+            "withheld_reason": None,
+            "values": [{"raw_value": code, "effective_value_label": label}
+                       for code, label in labels.items()]}
+
+
+def numbered(count):
+    return {code: f"Label {code}" for code in range(1, count + 1)}
+
+
+class TheHorizontalCodesTests(unittest.TestCase):
+    """"codes used" of a route card: horizontal, whole, up to 50 codes."""
+
+    def compact(self, profile, used):
+        with mock.patch.object(review, "_profile_columns", return_value=profile):
+            return review._compact_codes_lines({}, used, Path("profile"))
+
+    def joined(self, lines):
+        return " ".join(line.strip() for line in lines)
+
+    def assert_every_pair_on_one_line(self, lines, labels):
+        for code, label in labels.items():
+            pair = re.compile(rf"(^| ){code} = {re.escape(label)}(,|$)")
+            self.assertTrue(any(pair.search(line.strip()) for line in lines),
+                            (code, lines))
+
+    def test_13_to_50_codes_all_show_with_no_more(self):
+        for count in (13, 30, 50):
+            with self.subTest(count=count):
+                lines = self.compact([column("e3", numbered(count))], [("e3", 1)])
+                self.assert_every_pair_on_one_line(lines, numbered(count))
+                text = self.joined(lines)
+                self.assertNotIn("more", text)
+                self.assertNotIn("...", text)
+                self.assertTrue(lines[1].startswith("e3   1 = Label 1, 2 = Label 2,"),
+                                lines)
+                self.assertTrue(text.endswith(f"{count} = Label {count}"), text)
+        self.assertEqual(50, review.CODES_USED_LIMIT)
+
+    def test_51_codes_show_50_and_one_more_code(self):
+        lines = self.compact([column("e3", numbered(51))], [("e3", 1)])
+        self.assert_every_pair_on_one_line(lines, numbered(50))
+        text = self.joined(lines)
+        self.assertTrue(text.endswith("50 = Label 50, and 1 more code"), text)
+        self.assertNotIn("51 = Label 51", text)
+        # The other direction: more than one code left gives "codes".
+        lines = self.compact([column("e3", numbered(53))], [("e3", 1)])
+        self.assertTrue(self.joined(lines).endswith("and 3 more codes"), lines)
+
+    def test_no_code_or_label_is_cut(self):
+        long_label = ("An invented answer with many words that is longer than "
+                      "one whole line of the card on its own")
+        labels = {1: "Yes", 2: long_label, 3: "No"}
+        lines = self.compact([column("e1", labels)], [("e1", 1)])
+        text = "\n".join(lines)
+        self.assertNotIn("...", text)
+        # The long pair starts a new line and wraps at its words. The next
+        # pair follows on its last line, because it fits there.
+        room = review.LINE_LIMIT - review.CARD_LABEL - 4 - len("e1   ")
+        pieces = textwrap.wrap(f"2 = {long_label},", room)
+        self.assertGreater(len(pieces), 1, pieces)
+        self.assertEqual(["codes used", "e1   1 = Yes,",
+                          *["     " + piece for piece in pieces[:-1]],
+                          "     " + pieces[-1] + " 3 = No"], lines)
+        self.assertIn(f"2 = {long_label}, 3 = No", self.joined(lines))
+        # A long string code shows whole too.
+        code = "AN_INVENTED_LONG_STRING_CODE"
+        lines = self.compact([column("e1", {code: "Other"}, kind="string")],
+                             [("e1", code)])
+        self.assertIn(f'"{code}" = Other', "\n".join(lines))
+        self.assertNotIn("...", "\n".join(lines))
+
+    def test_a_line_breaks_between_two_codes(self):
+        labels = {code: f"An invented answer {code}" for code in range(1, 13)}
+        lines = self.compact([column("e2", labels)], [("e2", 1)])
+        self.assertGreater(len(lines), 2, lines)
+        self.assert_every_pair_on_one_line(lines, labels)
+        room = review.LINE_LIMIT - review.CARD_LABEL - 4 - len("e2   ")
+        for line in lines[1:]:
+            self.assertLessEqual(len(line), len("e2   ") + room, line)
+            # Each line holds whole pairs: it starts with a code and ends
+            # with a label and its comma.
+            self.assertRegex(line[5:], r"^\d+ = .*\d,?$")
+
+    def test_a_blank_line_separates_two_columns(self):
+        profile = [column("e1", {1: "Yes", 2: "No"}),
+                   column("e22", {1: "Primary", 2: "Secondary"})]
+        lines = self.compact(profile, [("e1", 1), ("e22", 2)])
+        self.assertEqual(["codes used", "e1    1 = Yes, 2 = No", "",
+                          "e22   1 = Primary, 2 = Secondary"], lines)
+        # The other direction: one column has no blank line.
+        lines = self.compact(profile, [("e1", 1)])
+        self.assertEqual(["codes used", "e1   1 = Yes, 2 = No"], lines)
+
+    def test_a_long_column_name_shows_whole(self):
+        name = "G5_Type_of_employment_sought"
+        profile = [column(name, {1: "Yes", 2: "No"}),
+                   column("e1", {1: "Yes", 2: "No"})]
+        lines = self.compact(profile, [(name, 1), ("e1", 1)])
+        self.assertEqual(["codes used", name, " " * 23 + "1 = Yes, 2 = No", "",
+                          "e1" + " " * 21 + "1 = Yes, 2 = No"], lines)
+        self.assertNotIn("...", "\n".join(lines))
+
+    def test_a_withheld_column_keeps_its_reason(self):
+        # The privacy gate does not change.
+        profile = [{"variable": "e9", "status": "withheld",
+                    "withheld_reason": "more_than_40_distinct_values",
+                    "values": []}]
+        self.assertEqual(["codes used",
+                          "e9   codes not listed (more than 40 distinct values)"],
+                         self.compact(profile, [("e9", 1)]))
 
 
 if __name__ == "__main__":
