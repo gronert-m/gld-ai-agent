@@ -84,13 +84,15 @@ Prefer constructing `lstatus` from the questionnaire elements that define employ
 
 Apply the following sequence within the eligible questionnaire universe:
 
-1. Identify employed people first. Build ordered, mutually exclusive evidence blocks that follow the questionnaire route. Each later block must exclude people already assigned by an earlier block. Inspect all retained routes for direct work for pay or profit, work in a household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production. Include each route only when its wording and skip pattern support employment under the applicable ICLS standard.
+1. Identify employed people first. Build ordered, mutually exclusive evidence blocks that follow the questionnaire route. Each later block must exclude people already assigned by an earlier block. Inspect all retained routes for direct work for pay or profit, work in a household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production. Include each route only when its wording and skip pattern support employment under the applicable ICLS standard. For agriculture, fishing, livestock and other goods production, apply the own-use rule of the ICLS paragraph below.
 2. Among people not classified as employed, assign code 2 when the source establishes active job search and availability to start work. When availability was not collected, active search may be used according to the survey design and documented ICLS implementation. A future starter qualifies when the job starts within three months and the person is available.
 3. Assign code 3 to the remaining eligible people after the employment and unemployment tests have been exhausted. Outside the labour force is commonly the residual category and should not be assigned before testing the other two states.
 
 Count the records in each employment evidence block and the records in the component-built employed total. The block counts must add to that total. Resolve every overlap and every record that the component logic marks as employed but no block explains.
 
 Use the ICLS resolution declared in `icls_v`. Under ICLS-19, employment is work for pay or profit; subsistence production and own-house construction are excluded. Earlier standards may classify qualifying own-use production differently. For temporary absence, inspect the questionnaire route, absence reason, continued pay or profit, expected return, duration, and other evidence of job attachment. Apply the questionnaire flow and documented standard. Do not impose one duration cutoff on every survey.
+
+Under ICLS-19, an employment route from agricultural, fishing, livestock or other goods production must require that the production is mainly for sale or exchange. Production mainly for own final use is own-use production work, also when some or part of it is sold, and it does not support employment. If the questionnaire offers "mainly for own use" and "some for sale" or "partly for sale" as separate answers, map each answer by its main intention. Only an answer whose main intention is sale or exchange supports employment. An answer that does not show the main intention does not support employment by itself. Name such an answer in the own-use treatment of the proposal, so the card shows it.
 
 Treat an official summary labour-status variable as a diagnostic first. Map it independently to the same three codes and cross-tabulate it against the component-built result, including missing values. Inspect off-diagonal cells with the raw work, absence, job-search, availability, and job-module variables. Use the official summary variable as a fallback only when the retained components cannot reconstruct the questionnaire route. Document the missing component and reason for each fallback, and retain the disagreement cross-tabulation. For each harmonized group, count records assigned differently by the two methods; escalate if any group has more than 10 disagreements.
 
@@ -115,6 +117,7 @@ label values lstatus lbllstatus
 - Employment evidence blocks must follow questionnaire order and must be mutually exclusive.
 - Employment evidence block counts must add to the component-built employed total.
 - Review retained routes for household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production.
+- Under ICLS-19, every employment route from agricultural, fishing, livestock or other goods production requires production mainly for sale or exchange. An answer of mainly for own use, with some or part for sale, is in no employment route.
 - Document how route, reason, pay or profit, expected return, duration, and job attachment affect temporary-absence cases.
 - When an official summary labour-status variable exists, cross-tabulate it against the component-built result, including missing values, before using any fallback. Escalate if any harmonized group has more than 10 disagreements.
 - Employment and job variables apply to code 1; unemployment-duration variables apply to code 2; `nlfreason` and `potential_lf` apply to code 3.
@@ -138,6 +141,7 @@ label values lstatus lbllstatus
 - Copying a direct labour-status variable without reconstructing and documenting the underlying employment and unemployment logic.
 - Letting employment evidence blocks overlap or failing to test that their counts add to the employed total.
 - Overlooking household business, agriculture, fishing, livestock, unpaid family work, or the distinction between own-use and market-oriented production.
+- Under ICLS-19, counting a person as employed because some or part of the production is sold, when the production is mainly for own final use.
 - Applying one temporary-absence duration cutoff to every survey instead of using the route and job-attachment evidence.
 - Using an official summary status as the starting point when retained components can reconstruct the questionnaire route.
 - Assigning outside the labour force before exhausting the employment and unemployment tests.
@@ -152,3 +156,4 @@ label values lstatus lbllstatus
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Added component-first construction, ICLS, and direct-status comparison rules | GLD Team |
 | 2026-09-24 | 0.2     | Added employment-route, temporary-absence, and summary-status guardrails | GLADA knowledge audit |
+| 2026-10-08 | 0.3     | Under ICLS-19, goods production supports employment only when it is mainly for sale or exchange; mainly for own use, with some for sale, is own-use production | Owner (Angelo), own-use rule |
