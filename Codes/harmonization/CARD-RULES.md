@@ -788,3 +788,11 @@ unless the rule names a card.
       its own line. Owner: "i like it that way like horizontal because that
       saves space... but we don't like trunctation.... dont put ..." and
       "so up the limit is up to 50 codes".
+    - "codes used" of the lstatus card stays vertical, one code a line
+      (`  1 = Yes`). It has the same limit of 50 codes; above 50 the last
+      line says "(N more codes in the profile)". A long code label wraps
+      onto the next lines, under the label. The variable label after the
+      column name (rule 4) wraps inside its parentheses, under the label.
+    - The privacy gate of the profile does not change: a withheld column
+      says "codes not listed" with its reason. MAP keeps its limit of 15
+      rows.

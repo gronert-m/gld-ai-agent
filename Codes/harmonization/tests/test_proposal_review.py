@@ -801,10 +801,15 @@ class ProposalReviewTests(unittest.TestCase):
         with mock.patch.object(review, "_profile_columns", return_value=profile):
             legend = review._codes_lines(screen, self.proposal,
                                          [("q1", 1), ("q2", 1)], self.root)
+        # CHANGED (2026-10-08, card no cuts): the 14 codes of q1 all show.
+        # Before, the legend showed 12 and "(2 more codes in the profile)".
+        # The limit is 50 now (test_card_no_cuts.py tests 51 codes). Owner,
+        # 2026-10-08: "lets show all the codes per variable and maybe we
+        # should add whites space. so up the limit is up to 50 codes".
         self.assertEqual(["codes used", "q1", "  1 = Yes",
                           "  2 = No (questionnaire)",
-                          *[f"  {code} = no label" for code in range(3, 13)],
-                          "  (2 more codes in the profile)", "",
+                          *[f"  {code} = no label" for code in range(3, 15)],
+                          "",
                           "q2", "  codes not listed (more than 40 distinct values)"],
                          legend)
         self.assertIn("The dataset labels could not be read. The full map is in "

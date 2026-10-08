@@ -297,12 +297,25 @@ class TheWholeLogicTests(unittest.TestCase):
         self.assertIn("q2", lines)
         self.assertFalse(any("(" in line and line.startswith("q") for line in lines))
 
-    def test_a_long_label_is_cut_inside_the_parentheses(self):
-        long_label = "An invented variable label " * 5
-        lines = self.legend([{"variable": "q1", "variable_label": long_label[:120]}])
-        line = next(line for line in lines if line.startswith("q1 ("))
-        self.assertTrue(line.endswith("...)"), line)
-        self.assertLessEqual(len(line), 75)
+    def test_a_long_label_wraps_inside_the_parentheses(self):
+        # CHANGED (2026-10-08, card no cuts): the test was
+        # test_a_long_label_is_cut_inside_the_parentheses, and it asserted
+        # that the line ends with "...)". Now the label wraps at its words
+        # and its next lines start under the label. Owner, 2026-10-08: "we
+        # don't like trunctation.... dont put ...".
+        long_label = ("An invented variable label " * 5)[:120].strip()
+        lines = self.legend([{"variable": "q1", "variable_label": long_label}])
+        start = next(index for index, line in enumerate(lines)
+                     if line.startswith("q1 ("))
+        end = next(index for index in range(start, len(lines))
+                   if lines[index].endswith(")"))
+        self.assertGreater(end, start)
+        head = lines[start:end + 1]
+        self.assertEqual(f"q1 ({long_label})",
+                         " ".join(line.strip() for line in head))
+        self.assertTrue(all(line.startswith(" " * 4) for line in head[1:]), head)
+        self.assertFalse(any("..." in line for line in lines), lines)
+        self.assertTrue(all(len(line) <= 75 for line in head), head)
         # The other direction: a short label is whole.
         lines = self.legend([{"variable": "q1", "variable_label": "Short label"}])
         self.assertIn("q1 (Short label)", lines)

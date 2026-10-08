@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: "codes used" of the lstatus card shows every code up to 50 (hash: pending)
+
+What changed: "codes used" on the lstatus card keeps its form of one code a
+line, for example `  1 = Yes`, but nothing in it is cut any more.
+- A column shows all its codes up to 50, the same limit as the route cards.
+  Before, it showed 12. Above 50, the last line says "(N more codes in the
+  profile)" (for one code: "(1 more code in the profile)").
+- A long code label wraps onto the next lines, under the label. Before, it
+  was cut with "...". A long code shows whole.
+- A long variable label in parentheses after the column name wraps at its
+  words, under the label. Before, it was cut with "...)".
+
+Why: the owner on the cards: "we don't like trunctation.... dont put ...",
+and "so up the limit is up to 50 codes".
+
+What you will see: longer "codes used" lists on the lstatus card when a
+column has more than 12 codes, and long labels on two or more lines. A
+column that the privacy gate of the profile withholds still says "codes not
+listed (...)" with its reason. Only the display changes.
+
+---
+
 ## 2026-10-08: "codes used" of a route card shows every code up to 50 (hash: pending)
 
 What changed: "codes used" on a route card keeps its form of one line for

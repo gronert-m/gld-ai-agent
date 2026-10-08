@@ -538,7 +538,9 @@ class TheColumnNameTests(layout.TheWholeLogicTests):
 
     # The tests of TheWholeLogicTests run once, in test_card_layout.py.
     test_the_column_line_names_its_variable_label = None
-    test_a_long_label_is_cut_inside_the_parentheses = None
+    # CHANGED (2026-10-08, card no cuts): the name of the test of the long
+    # label changed in test_card_layout.py.
+    test_a_long_label_wraps_inside_the_parentheses = None
     test_the_interpretation_shows_whole = None
     test_a_short_interpretation_keeps_its_lines = None
     test_a_long_chain_shows_whole = None

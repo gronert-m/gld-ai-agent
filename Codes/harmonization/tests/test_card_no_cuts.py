@@ -16,6 +16,11 @@ maybe we should add whites space. so up the limit is up to 50 codes".
   code, label or column name is cut with "...". The line wraps between two
   codes, never inside "code = label"; a pair longer than the line wraps at
   its words. One blank line separates two columns.
+* "codes used" in its vertical form (the lstatus card): one code a line,
+  "  1 = Yes". The same limit of 50 codes; above 50, "(N more codes in the
+  profile)". A long label wraps onto the next lines, under the label, and
+  a long variable label wraps inside its parentheses. Nothing is cut with
+  "...".
 
 Every column, question and label in here is invented. No model call and no
 network call happen. Each rule is tested in both directions.
@@ -35,6 +40,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import plan_page  # noqa: E402
 import proposal_review as review  # noqa: E402
 
 LONG_QUESTION = ("Is [NAME] currently attending school, college or any other "
@@ -229,6 +235,79 @@ class TheHorizontalCodesTests(unittest.TestCase):
         self.assertEqual(["codes used",
                           "e9   codes not listed (more than 40 distinct values)"],
                          self.compact(profile, [("e9", 1)]))
+
+
+class TheVerticalCodesTests(unittest.TestCase):
+    """"codes used" of the lstatus card: one code a line, up to 50 codes."""
+
+    def legend(self, profile, used, payload_columns=None):
+        screen = plan_page.Screen(say=lambda _line: None, ask=lambda _prompt: None)
+        held = None if payload_columns is None else (
+            {"columns": payload_columns}, Path("shared-section.json"))
+        with mock.patch.object(review, "_profile_columns", return_value=profile), \
+                mock.patch.object(review, "_shared_payload", return_value=held):
+            return review._codes_lines(screen, {}, used, Path("profile"))
+
+    def test_13_to_50_codes_all_show_with_no_more(self):
+        for count in (13, 50):
+            with self.subTest(count=count):
+                lines = self.legend([column("q1", numbered(count))], [("q1", 1)])
+                self.assertEqual(["codes used", "q1",
+                                  *[f"  {code} = Label {code}"
+                                    for code in range(1, count + 1)]], lines)
+
+    def test_51_codes_show_50_and_one_more_code(self):
+        lines = self.legend([column("q1", numbered(51))], [("q1", 1)])
+        self.assertEqual(["codes used", "q1",
+                          *[f"  {code} = Label {code}" for code in range(1, 51)],
+                          "  (1 more code in the profile)"], lines)
+        # The other direction: more than one code left gives "codes".
+        lines = self.legend([column("q1", numbered(53))], [("q1", 1)])
+        self.assertEqual("  (3 more codes in the profile)", lines[-1])
+        self.assertEqual(2 + 50 + 1, len(lines))
+
+    def test_a_long_label_wraps_under_the_label(self):
+        long_label = ("An invented answer with many words that is longer than "
+                      "one whole line of the card on its own")
+        lines = self.legend([column("q1", {1: "Yes", 7: long_label})], [("q1", 1)])
+        self.assertEqual("  1 = Yes", lines[2])
+        pair = lines[3:]
+        self.assertGreater(len(pair), 1, pair)
+        self.assertTrue(pair[0].startswith("  7 = An invented answer"), pair)
+        # The next lines start under the label, after "  7 = ".
+        self.assertTrue(all(line.startswith(" " * 6) and line[6] != " "
+                            for line in pair[1:]), pair)
+        self.assertEqual(f"7 = {long_label}", " ".join(line.strip() for line in pair))
+        self.assertTrue(all(len(line) <= review.COLUMN_LINE_ROOM for line in lines))
+        self.assertFalse(any("..." in line for line in lines), lines)
+
+    def test_a_long_code_shows_whole(self):
+        code = "AN_INVENTED_LONG_STRING_CODE"
+        lines = self.legend([column("q1", {code: "Other"}, kind="string")],
+                            [("q1", code)])
+        self.assertEqual(f'  "{code}" = Other', lines[2])
+        self.assertFalse(any("..." in line for line in lines), lines)
+
+    def test_a_long_variable_label_below_the_name_wraps(self):
+        name = "A_very_long_invented_column_name_" * 2
+        label = "An invented variable label that goes on and on " * 3
+        lines = self.legend([column(name, {1: "Yes"})], [(name, 1)],
+                            [{"variable": name, "variable_label": label.strip()}])
+        start = lines.index(name) + 1
+        end = next(index for index in range(start, len(lines))
+                   if lines[index].endswith(")"))
+        head = lines[start:end + 1]
+        self.assertGreater(len(head), 1, head)
+        self.assertTrue(head[0].startswith("  ("), head)
+        self.assertTrue(all(line.startswith("   ") and line[3] != " "
+                            for line in head[1:]), head)
+        self.assertEqual(f"({label.strip()})", " ".join(line.strip() for line in head))
+        self.assertFalse(any("..." in line for line in lines), lines)
+        self.assertTrue(all(len(line) <= review.COLUMN_LINE_ROOM for line in lines))
+        # The other direction: a short label stays on the line of the name.
+        lines = self.legend([column("q1", {1: "Yes"})], [("q1", 1)],
+                            [{"variable": "q1", "variable_label": "Worked"}])
+        self.assertEqual(["codes used", "q1 (Worked)", "  1 = Yes"], lines)
 
 
 if __name__ == "__main__":

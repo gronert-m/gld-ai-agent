@@ -2664,23 +2664,31 @@ def _column_head(screen: plan_page.Screen, name: str, label: str) -> list[str]:
     Added (2026-10-01, B4b item 20). Owner, 2026-10-01: "we are seeing the
     variables in logic and what their category labels mean but we dont see
     what the variable label is... maybe here we could put the label in
-    parentheses like wklw (label)". The name keeps its cyan color. A long
-    label is cut inside the parentheses, so the line stays within
-    COLUMN_LINE_ROOM characters and keeps its closing parenthesis.
+    parentheses like wklw (label)". The name keeps its cyan color. A line
+    stays within COLUMN_LINE_ROOM characters.
 
     CHANGED (2026-10-01, B4b simulation fix F4): the whole column name
     shows. Before, a name longer than 20 characters was cut, for example
     "G5_Type_of_employ...", against the owner's "no cut" items 20, 21 and
     24. When the name leaves less than COLUMN_LABEL_ROOM characters for the
-    label, the label goes on the next line."""
+    label, the label goes on the next line.
+
+    CHANGED (2026-10-08, card no cuts): a long label wraps at its words
+    inside the parentheses, and its next lines start under the label. It
+    was cut with "...)". Owner, 2026-10-08: "we don't like
+    trunctation.... dont put ..."."""
     shown = _terminal_text(name).strip()
     if not label:
         return [screen.c("c", shown)]
     room = COLUMN_LINE_ROOM - len(shown) - len(" ()")
     if room < COLUMN_LABEL_ROOM:
-        room = COLUMN_LINE_ROOM - len("  ()")
-        return [screen.c("c", shown), f"  ({_cut(label, room)})"]
-    return [screen.c("c", shown) + f" ({_cut(label, room)})"]
+        pieces = textwrap.wrap(f"{label})", COLUMN_LINE_ROOM - len("  ("))
+        return [screen.c("c", shown), "  (" + pieces[0],
+                *["   " + piece for piece in pieces[1:]]]
+    pieces = textwrap.wrap(f"{label})", room + len(")"))
+    indent = " " * (len(shown) + len(" ("))
+    return [screen.c("c", shown) + " (" + pieces[0],
+            *[indent + piece for piece in pieces[1:]]]
 
 
 def _label_key(text: str) -> str:
@@ -3082,7 +3090,32 @@ _WITHHELD_WORDS = {
     "non_integer_numeric_values_not_enumerated": "values that are not whole numbers",
     "free_text_values_not_enumerated": "free text",
 }
-LEGEND_CODE_LIMIT = 12
+# CHANGED (2026-10-08, card no cuts): the most codes of one column in "codes
+# used", in the vertical form (_codes_lines) and in the horizontal form
+# (_compact_codes_lines). It was LEGEND_CODE_LIMIT, 12. Owner, 2026-10-08:
+# "lets show all the codes per variable and maybe we should add whites
+# space. so up the limit is up to 50 codes".
+CODES_USED_LIMIT = 50
+# The widest column name that keeps the codes on the line of the name.
+_CODES_NAME_WIDTH = 20
+
+
+def _more_codes(count: int) -> str:
+    """"1 more code" or "3 more codes"."""
+    return f"{count:,} more {'code' if count == 1 else 'codes'}"
+
+
+def _legend_pair(code: str, label: str) -> list[str]:
+    """One code of the vertical legend, "  1 = Yes". A long label wraps at
+    its words onto the next lines, under the label.
+
+    Added (2026-10-08, card no cuts). Before, a long label was cut with
+    "...". Owner, 2026-10-08: "we don't like trunctation.... dont put
+    ...". A code longer than 20 characters puts the next lines under the
+    place of a label after a code of 20."""
+    indent = 2 + min(len(code), _CODES_NAME_WIDTH) + len(" = ")
+    return textwrap.wrap(_terminal_text(f"{code} = {label}"), COLUMN_LINE_ROOM,
+                         initial_indent="  ", subsequent_indent=" " * indent)
 
 
 # The legend marker for a variable that a condition compares with >, >=,
@@ -3097,11 +3130,17 @@ def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     only compared with >, >=, < or <=.
 
     CHANGED (2026-09-29, card keys): each block lists all the codes of the
-    variable in the saved categorical profile, at most LEGEND_CODE_LIMIT.
+    variable in the saved categorical profile, at most CODES_USED_LIMIT.
     The meaning is the dataset's own label, then the questionnaire answer
     that the code map pairs with the code. A variable that is not in the
     profile lists the codes that the conditions use. Labels and codes only,
-    never a data value."""
+    never a data value.
+
+    CHANGED (2026-10-08, card no cuts): a block lists up to 50 codes (it was
+    12), and no code or label is cut with "...". A long label wraps under
+    the label (_legend_pair). Owner, 2026-10-08: "we don't like
+    trunctation.... dont put ..." and "so up the limit is up to 50
+    codes"."""
     profile = {str(column.get("variable")): column for column in
                (_profile_columns(root) if root is not None else None) or []}
     # CHANGED (2026-09-29, data logic): both sides key a stored code with
@@ -3150,15 +3189,13 @@ def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             lines.append("  values not listed (used in a comparison such as >= or <)")
             continue
         order = sorted(held, key=_key_order)
-        for key in order[:LEGEND_CODE_LIMIT]:
+        for key in order[:CODES_USED_LIMIT]:
             answer = answers.get((name, key))
             label = labels.get(key) or (f"{answer} (questionnaire)" if answer
                                         else "no label")
-            code = _cut(key, 20)
-            room = 88 - 2 - CARD_LABEL - 2 - len(code) - 3
-            lines.append(f"  {code} = {_cut(label, room)}")
-        if len(order) > LEGEND_CODE_LIMIT:
-            lines.append(f"  ({len(order) - LEGEND_CODE_LIMIT} more codes in "
+            lines += _legend_pair(_terminal_text(key).strip(), label)
+        if len(order) > CODES_USED_LIMIT:
+            lines.append(f"  ({_more_codes(len(order) - CODES_USED_LIMIT)} in "
                          "the profile)")
     return lines
 
@@ -5891,20 +5928,6 @@ def _route_questions(proposal: Mapping[str, Any]) -> list[str]:
             if number not in found:
                 found.append(number)
     return found
-
-
-# CHANGED (2026-10-08, card no cuts): the most codes of one column in "codes
-# used". It was LEGEND_CODE_LIMIT, 12. Owner, 2026-10-08: "lets show all the
-# codes per variable and maybe we should add whites space. so up the limit
-# is up to 50 codes".
-CODES_USED_LIMIT = 50
-# The widest column name that keeps the codes on the line of the name.
-_CODES_NAME_WIDTH = 20
-
-
-def _more_codes(count: int) -> str:
-    """"1 more code" or "3 more codes"."""
-    return f"{count:,} more {'code' if count == 1 else 'codes'}"
 
 
 def _code_pieces_lines(pieces: Sequence[str], room: int) -> list[str]:
