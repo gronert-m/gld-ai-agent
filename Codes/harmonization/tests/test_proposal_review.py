@@ -208,10 +208,16 @@ class ProposalReviewTests(unittest.TestCase):
         # C2: NUMBERS shows the route table in place of the route-rows line
         # and the outside line. The row unit is person, so the count column
         # is "people".
+        # CHANGED (2026-10-08, the GLD column of the route table): each row
+        # shows the GLD value after the result, and the header names "GLD
+        # lstatus". The rows whose people get no value show ". missing". Owner,
+        # 2026-10-08: "tehre is the route in numbers, but we need to also show
+        # how this maps to the GLD variable", and "Yes".
         flat = [" ".join(line.split()) for line in lines]
-        for row in ("route result people", "1 employed 2", "2 unemployed 1",
-                    "- outside the universe 3", "- no route fits 0",
-                    "- could not be decided 1"):
+        for row in ("route result GLD lstatus people", "1 employed 1 Employed 2",
+                    "2 unemployed 2 Unemployed 1",
+                    "- outside the universe . missing 3", "- no route fits . missing 0",
+                    "- could not be decided . missing 1"):
             self.assertIn(row, flat)
         self.assertNotIn("route rows", rendered)
         self.assertNotIn("outside the labor universe", rendered)
@@ -257,8 +263,13 @@ class ProposalReviewTests(unittest.TestCase):
         # route result and people table in the powershell console, along
         # with the exact do file code that you had there".
         # C2: the table row replaces the undecided flag.
+        # CHANGED (2026-10-08, the GLD column of the route table): each row
+        # shows the GLD value after the result, and the header names "GLD
+        # lstatus". The rows whose people get no value show ". missing". Owner,
+        # 2026-10-08: "tehre is the route in numbers, but we need to also show
+        # how this maps to the GLD variable", and "Yes".
         flat = [" ".join(line.split()) for line in lines]
-        self.assertIn("- could not be decided 1", flat)
+        self.assertIn("- could not be decided . missing 1", flat)
         self.assertNotIn("got no labor status", rendered)
         for removed in ("a blank answer to a question",
                         "could not be placed by a skip rule",
@@ -517,7 +528,13 @@ class ProposalReviewTests(unittest.TestCase):
         # route result and people table in the powershell console, along
         # with the exact do file code that you had there".
         # C2: the table row replaces the no-route flag.
-        self.assertIn("- no route fits 4", [" ".join(line.split()) for line in lines])
+        # CHANGED (2026-10-08, the GLD column of the route table): each row
+        # shows the GLD value after the result, and the header names "GLD
+        # lstatus". The rows whose people get no value show ". missing". Owner,
+        # 2026-10-08: "tehre is the route in numbers, but we need to also show
+        # how this maps to the GLD variable", and "Yes".
+        self.assertIn("- no route fits . missing 4",
+                      [" ".join(line.split()) for line in lines])
         self.assertNotIn("got no labor status", rendered)
         self.assertNotIn("probably the same", rendered)
         self.assertNotIn("Check that UNIVERSE states who was asked", rendered)

@@ -80,18 +80,44 @@ def numbers_rows(lines):
     return asked, rows
 
 
-def route_rows(lines):
-    """(number, words, people) of each row of the route table."""
+def route_cells(lines):
+    """(number, words, GLD cell, people) of each row of the route table.
+
+    Added (2026-10-08, the GLD column of the route table). The columns
+    start where the header names them. A continuation line of a wrapped
+    row starts with spaces in the route column, and its words join the
+    words of the row with one space."""
     start = next(index for index, line in enumerate(lines)
                  if line.startswith(PAD + "route  result"))
+    header = lines[start][len(PAD):]
+    cell_at = header.index("GLD ")
     rows = []
     for line in lines[start + 1:]:
-        found = (re.fullmatch(r"(\d+|-)\s+(.+?)\s+([\d,]+)", line[len(PAD):])
-                 if line.startswith(PAD) else None)
-        if found is None:
+        text = line[len(PAD):] if line.startswith(PAD) else ""
+        found = re.fullmatch(r"(\d+|-) +(.*?) +([\d,]+)", text)
+        if found is not None:
+            rows.append([found[1], text[7:cell_at].strip(),
+                         text[cell_at:found.start(3)].strip(),
+                         int(found[3].replace(",", ""))])
+        elif rows and text.startswith(" " * 7) and text.strip():
+            for index, piece in ((1, text[7:cell_at]), (2, text[cell_at:])):
+                if piece.strip():
+                    rows[-1][index] = f"{rows[-1][index]} {piece.strip()}".strip()
+        else:
             break
-        rows.append((found[1], found[2], int(found[3].replace(",", ""))))
-    return rows
+    return [tuple(row) for row in rows]
+
+
+def route_rows(lines):
+    """(number, words, people) of each row of the route table.
+
+    CHANGED (2026-10-08, the GLD column of the route table): the rows come
+    from route_cells, which reads the GLD column and the wrapped lines. The
+    words and the people of each row are the same as before. Owner,
+    2026-10-08: "tehre is the route in numbers, but we need to also show
+    how this maps to the GLD variable"."""
+    return [(number, words, people) for number, words, _cell, people
+            in route_cells(lines)]
 
 
 class Agreement:

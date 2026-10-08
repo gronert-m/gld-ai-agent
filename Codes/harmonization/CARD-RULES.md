@@ -167,6 +167,18 @@ count. Before the approval, the card says that it is not weighted yet.
   route fits" or "could not be decided". The route rows of each code add
   up to the NUMBERS row of that code here too. A rule that changes nobody
   has no row.
+- The GLD column of the route table (2026-10-08). Every route table has
+  the column "GLD <variable>" between the result and the count. A route
+  row gives the GLD code of its route with the contract label, for example
+  "2 primary incomplete", and two routes with the same code both give it.
+  A number route gives its number or "value of f2". A blank route and each
+  row whose people get no value give ". missing". The head rule rows give
+  "1 head" and "5 other relatives". No text is cut with "...": the result
+  and the GLD cell wrap at words inside their columns, and the count stays
+  on the first line of the row, right-aligned. The table keeps the width of
+  the card. Owner, 2026-10-08: "tehre is the route in numbers, but we need
+  to also show how this maps to the GLD variable", "Yes" to the mockup, and
+  "we don't like trunctation.... dont put ...".
 - The classification (2026-10-04, addition C): a "several questions"
   variable has the WHAT line "built from 3 questions (E1, E2, E3)". A copy
   or a recode of it has the WHAT flag "the find named 3 questions (E1, E2,

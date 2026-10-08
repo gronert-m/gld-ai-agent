@@ -42,6 +42,17 @@ and the page stays on the first line. A diff of the old and the new file
 holds only these lines. The card is still the card of 7a906b8 in every
 other line, and the rendered block and the counts did not change.
 
+CHANGED (2026-10-08, the GLD column of the route table): the golden file
+lstatus-parity-card.txt was made again once from the card of this run. The
+route table got the column "GLD lstatus" between the result and the count:
+"1 Employed", "2 Unemployed", "3 Not-in-labor force" (on two lines, at the
+space) and ". missing" for the rows whose people get no value. A diff of
+the old and the new file holds only the seven lines of the route table and
+the new continuation line "force". The words and the counts of the rows,
+the rendered block and the counts file did not change. Owner, 2026-10-08:
+"tehre is the route in numbers, but we need to also show how this maps to
+the GLD variable", and "Yes".
+
 Every column, code, label and value is invented (ls_fixtures.py). A
 scripted runner answers every session. No model call and no network call
 happen. Each rule is tested in both directions.
@@ -245,7 +256,13 @@ class NoDocumentTests(lf.ParityCase):
         self.assertIn("Q3 is asked if q_search = 1 (from the data; route 2)", card)
         self.assertIn("Check the chain before you approve: 2 steps come from the "
                       "data, not from a", card)
-        self.assertIn("labor-age rule: age < minlaborage or blank       2", card)
+        # CHANGED (2026-10-08, the GLD column of the route table): the row of
+        # the labor-age rule shows ". missing" in the GLD column before its
+        # count 2. It was "labor-age rule: age < minlaborage or blank       2".
+        # Owner, 2026-10-08: "tehre is the route in numbers, but we need to
+        # also show how this maps to the GLD variable", and "Yes".
+        self.assertRegex(card, r"labor-age rule: age < minlaborage or blank +"
+                               r"\. missing +2\n")
         attempt = lf.current_attempt(self, "lstatus")
         result = json.loads((attempt / review.RESULT_RECORD).read_text(
             encoding="utf-8"))

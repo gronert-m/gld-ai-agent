@@ -161,13 +161,21 @@ class RouteTableTests(CardFixture, unittest.TestCase):
         screen, lines = self.screen()
         review.render_review(screen, self.root)
         pad = ' ' * review.CARD_LABEL
+        # CHANGED (2026-10-08, the GLD column of the route table): each row
+        # has the GLD cell between the result and the count, in a column of
+        # 12 and a gap of 2: the code and the contract label of the route,
+        # or ". missing". The rows were 'route  result' + ' ' * 35 +
+        # 'people' and so on. The words and the counts did not change.
+        # Owner, 2026-10-08: "tehre is the route in numbers, but we need to
+        # also show how this maps to the GLD variable", and "Yes".
         self.assertEqual([pad + row for row in (
-            'route  result' + ' ' * 35 + 'people',
-            '1      worked on the farm' + ' ' * 28 + '2',
-            '2      unemployed' + ' ' * 36 + '1',
-            '-      outside the universe (q1 < 15 or blank)       3',
-            '-      no route fits' + ' ' * 33 + '0',
-            '-      could not be decided' + ' ' * 26 + '1')], self.table(lines))
+            'route  result' + ' ' * 35 + 'GLD lstatus   people',
+            '1      worked on the farm' + ' ' * 23 + '1 Employed' + ' ' * 9 + '2',
+            '2      unemployed' + ' ' * 31 + '2 Unemployed' + ' ' * 7 + '1',
+            '-      outside the universe (q1 < 15 or blank)  . missing' + ' ' * 10 + '3',
+            '-      no route fits' + ' ' * 28 + '. missing' + ' ' * 10 + '0',
+            '-      could not be decided' + ' ' * 21 + '. missing' + ' ' * 10 + '1')],
+            self.table(lines))
         text = '\n'.join(lines)
         self.assertNotIn('route rows', text)
         self.assertNotIn('outside the labor universe', text)
@@ -183,9 +191,17 @@ class RouteTableTests(CardFixture, unittest.TestCase):
         self.assertNotIn('could not be decided', '\n'.join(lines))
         self.assertIn('no route fits', '\n'.join(lines))
 
-    def test_a_long_label_and_long_universe_words_are_cut(self):
+    def test_a_long_label_and_long_universe_words_wrap(self):
         # The label is longer than the schema allows. The card reads the
         # saved proposal and must still keep its width.
+        # CHANGED (2026-10-08, the GLD column of the route table): the label
+        # and the universe words wrap at words inside the result column. They
+        # were cut with "...". The test asserted the cut; it now asserts that
+        # the whole text comes back across the lines of the row, with no
+        # "...", inside the same width, and the count on the first line of the
+        # row. Owner, 2026-10-08: "we don't like trunctation.... dont put ...".
+        # The table rows of self.table end at the first continuation line, so
+        # this test reads the lines itself.
         self.proposal['construction']['routes'][0]['label'] = 'x' * 60
         self.proposal['scope']['applies_if'] = {
             'input': {'source_id': 'q1'}, 'operator': 'in', 'value': list(range(1, 40))}
@@ -195,16 +211,36 @@ class RouteTableTests(CardFixture, unittest.TestCase):
             execution_display=self.display(out_of_scope_rows=123_456_789))
         screen, lines = self.screen()
         review.render_review(screen, self.root)
-        rows = self.table(lines)
-        self.assertTrue(rows[1].rstrip(' 0123456789,').endswith('xxx...'), rows[1])
-        universe = next(row for row in rows if 'outside the universe' in row)
-        self.assertEqual(1, universe.count('('))
-        self.assertEqual(1, universe.count(')'))
-        self.assertIn('...) ', universe)
-        self.assertTrue(universe.endswith('123,456,789'))
+        pad = ' ' * review.CARD_LABEL
+        start = next(index for index, line in enumerate(lines)
+                     if line.startswith(pad + 'route  result'))
+        rows = []
+        for line in lines[start:]:
+            text = line[len(pad):] if line.startswith(pad) else ''
+            if not text.strip() or not (text[0] in '0123456789-r'
+                                        or text.startswith(' ' * 7)):
+                break
+            rows.append(line)
+        self.assertFalse(any('...' in row for row in rows), rows)
+        cell_at = rows[0].index('GLD lstatus')
+        whole = {}
+        for row in rows[1:]:
+            if row[len(pad)] != ' ':
+                key = row[len(pad):len(pad) + 7].strip() + str(len(whole))
+                whole[key] = []
+                # The count stays on the first line of each row.
+                self.assertRegex(row, r'\S {2,}[\d,]+$')
+            whole[key].append(row[len(pad) + 7:cell_at].strip())
+        texts = [' '.join(parts) for parts in whole.values()]
+        self.assertIn('x' * 60, [text.replace(' ', '') for text in texts])
+        universe = next(text for text in texts if 'outside the universe' in text)
+        self.assertEqual('outside the universe ('
+                         + ' & '.join(f'q1 != {code}' for code in range(1, 40)) + ')',
+                         universe)
+        universe_row = next(row for row in rows if 'outside the universe' in row)
+        self.assertTrue(universe_row.endswith('123,456,789'))
         for row in rows:
             self.assertLessEqual(len(row) + 2, 88, row)
-            self.assertRegex(row, r'\S {2,}(?:[\d,]+|people)$')
 
 
 class ReadableFormTests(unittest.TestCase):

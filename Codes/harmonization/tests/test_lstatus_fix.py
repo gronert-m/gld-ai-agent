@@ -1028,12 +1028,17 @@ class TheCardTests(CardCase):
                          run.display["labor_age_gate"])
         numbers = [" ".join(line.split()) for line in self.block(lines, "NUMBERS")]
         self.assertIn("Employed 2 40.0%", numbers)
-        self.assertIn("1 employed 2", numbers)
-        self.assertIn("- " + review.LABOR_AGE_ROW + " 2", numbers)
+        # CHANGED (2026-10-08, the GLD column of the route table): each row
+        # shows the GLD value after the result ("1 Employed", ". missing"), and
+        # the header names "GLD lstatus". Owner, 2026-10-08: "tehre is the
+        # route in numbers, but we need to also show how this maps to the GLD
+        # variable", and "Yes".
+        self.assertIn("1 employed 1 Employed 2", numbers)
+        self.assertIn("- " + review.LABOR_AGE_ROW + " . missing 2", numbers)
         self.assertIn("labor-age rule missing when approved age < minlaborage or "
                       "blank: 2 people", numbers)
         # The rows of the table add up to the total of 6 rows.
-        table = numbers[numbers.index("route result people") + 1:]
+        table = numbers[numbers.index("route result GLD lstatus people") + 1:]
         counts = [int(row.rsplit(" ", 1)[1].replace(",", "")) for row in table
                   if row and row.split(" ", 1)[0] in {"1", "2", "-"}]
         self.assertEqual(6, sum(counts))
@@ -1052,7 +1057,12 @@ class TheCardTests(CardCase):
         self.assertFalse(any(review.LABOR_AGE_ROW in line for line in old))
         new = [" ".join(line.split()) for line in review._route_table(
             proposal, {**diagnostics, review._AFTER_RULE: True})]
-        self.assertIn("- " + review.LABOR_AGE_ROW + " 2", new)
+        # CHANGED (2026-10-08, the GLD column of the route table): each row
+        # shows the GLD value after the result ("1 Employed", ". missing"), and
+        # the header names "GLD lstatus". Owner, 2026-10-08: "tehre is the
+        # route in numbers, but we need to also show how this maps to the GLD
+        # variable", and "Yes".
+        self.assertIn("- " + review.LABOR_AGE_ROW + " . missing 2", new)
 
     def comparison_proposal(self, alignment=True):
         proposal = with_age_scope(routed_proposal(), 15)

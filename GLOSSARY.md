@@ -1075,6 +1075,12 @@ the **head rule rows** follow the row of the people outside the universe.
 From 2026-10-05 the route table of a **number route** also has one row for
 each **route column** whose value is blank, for example "route 1: no value
 in f2", before the row of the people that no route fits.
+From 2026-10-08 the route table has a GLD column, "GLD <variable>",
+between the result and the count. It shows the value that each row gives:
+the GLD code with its contract label ("2 primary incomplete"), the number
+or "value of f2" of a number route, or ". missing" when the people of the
+row get no value. A long text wraps at words inside its column. No text is
+cut.
 
 **Category variable.** A GLD variable with a closed list of codes and
 labels in its contract that a fill can recode. There are 17: urban, male,

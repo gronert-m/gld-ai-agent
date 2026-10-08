@@ -299,6 +299,16 @@ cut, because the change is about SOURCE and "codes used" only.
 lstatus-parity-card.txt changed in the same way (test_ls_normal_path.py).
 No other golden changed.
 
+CHANGED (2026-10-08, the GLD column of the route table): six files were
+made again once from build_texts(): lstatus-card-pass, -card-review and
+-card-fail (plain and styled). Owner, 2026-10-08: "tehre is the route in
+numbers, but we need to also show how this maps to the GLD variable", and
+"Yes" to the mockup. In each file two lines of the route table changed:
+the header gets "GLD lstatus" between "result" and "people", and the row
+"no route fits" gets ". missing" before its count 0. A diff of the old and
+the new files holds only these two lines. lstatus-card-failure and
+lstatus-reader did not change.
+
 The texts are the reader session and the cards with their keys. Each
 temporary path, time stamp and hash becomes a fixed word before the save and
 before the comparison. The fixtures give no model call and no network call.

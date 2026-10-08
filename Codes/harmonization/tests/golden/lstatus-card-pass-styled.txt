@@ -51,8 +51,8 @@
   [36m           [0mnot asked (outside the universe)       0
   [36m           [0m  of which answered anyway   not counted
   [36m           [0m
-  [36m           [0mroute  result         people
-  [36m           [0m-      no route fits       0
+  [36m           [0mroute  result         GLD lstatus  people
+  [36m           [0m-      no route fits  . missing         0
   [36m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports them
   [36m           [0mA person must review a partial result. It is never approved automatically.
   [2m──────────────────────────────────────────────────────────────────[0m

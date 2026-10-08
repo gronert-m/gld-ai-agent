@@ -448,11 +448,17 @@ class TheCardTests(NumberCardCase):
         self.assertIn("people asked   40", text)
         self.assertRegex(text, r"\n {11}-2 +2 +5\.0%\n")
         self.assertRegex(text, r"Blank +24 +60\.0%")
-        self.assertRegex(text, r"route\s+result\s+people")
-        self.assertRegex(text, r"1      exact count +9\n")
-        self.assertRegex(text, r"-      template line: lstatus is not 1 +9\n")
-        self.assertRegex(text, r"-      route 1: no value in f2 +5\n")
-        self.assertRegex(text, r"-      no route fits +10\n")
+        # CHANGED (2026-10-08, the GLD column of the route table): each row of
+        # the route table shows the GLD value after the result: "value of f2"
+        # for the route column and ". missing" for the rows with no value. The
+        # header names "GLD firmsize_l". Owner, 2026-10-08: "tehre is the route
+        # in numbers, but we need to also show how this maps to the GLD
+        # variable", and "Yes".
+        self.assertRegex(text, r"route\s+result\s+GLD firmsize_l\s+people")
+        self.assertRegex(text, r"1      exact count +value of f2 +9\n")
+        self.assertRegex(text, r"-      template line: lstatus is not 1 +\. missing +9\n")
+        self.assertRegex(text, r"-      route 1: no value in f2 +\. missing +5\n")
+        self.assertRegex(text, r"-      no route fits +\. missing +10\n")
         self.assertIn("5 people said No to F1 but have no answer to F3", text)
         # A count below 0 is a flag with its count, never a fail.
         self.assertIn("flag below 0: 2 people", text)
@@ -492,9 +498,14 @@ class TheCardTests(NumberCardCase):
         self.assertRegex(text, r"4  W1 = Cannot say -> W4 = 1,000 to 1,999\s+"
                                r"band 1,000 to 1,999 \(1500\)")
         self.assertRegex(text, r"1  w1 == 1\s+wage_no_compen == w_month")
-        self.assertRegex(text, r"-      outside the universe \(emp != 1\) +5\n")
-        self.assertRegex(text, r"-      route 1: no value in w_month +4\n")
-        self.assertRegex(text, r"-      route 2: no value in w_week +1\n")
+        # CHANGED (2026-10-08, the GLD column of the route table): each row of
+        # the route table shows the GLD value after the result: ". missing" for
+        # the rows with no value. The header names "GLD wage_no_compen". Owner,
+        # 2026-10-08: "tehre is the route in numbers, but we need to also show
+        # how this maps to the GLD variable", and "Yes".
+        self.assertRegex(text, r"-      outside the universe \(emp != 1\) +\. missing +5\n")
+        self.assertRegex(text, r"-      route 1: no value in w_month +\. missing +4\n")
+        self.assertRegex(text, r"-      route 2: no value in w_week +\. missing +1\n")
         self.assertIn("flag below 0: 1 person", text)
         self.assertIn("Ready for your decision", text)
         block = (root / "rendered-block.do").read_text()
@@ -512,7 +523,12 @@ class TheCardTests(NumberCardCase):
         self.assertRegex(text, r"0 or above +14")
         self.assertRegex(text, r"flag below 0 \(impossible\): 1 row")
         self.assertRegex(text, r"median +600")
-        self.assertRegex(text, r"1      monthly amount +15\n")
+        # CHANGED (2026-10-08, the GLD column of the route table): each row of
+        # the route table shows the GLD value after the result: "value of
+        # w_month" for the route column. The header names "GLD wage_no_compen".
+        # Owner, 2026-10-08: "tehre is the route in numbers, but we need to
+        # also show how this maps to the GLD variable", and "Yes".
+        self.assertRegex(text, r"1      monthly amount +value of w_month +15\n")
         self.assertIn("Ready for your decision", text)
 
     def test_the_card_names_the_questions_of_the_find(self):

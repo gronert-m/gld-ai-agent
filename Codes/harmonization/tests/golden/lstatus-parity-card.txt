@@ -63,13 +63,14 @@ NUMBERS    universe       column age >= 10
            not asked (outside the universe)       1
            flag of which answered anyway             1
            
-           route  result                                      people
-           1      employed                                         1
-           2      unemployed, searched                             1
-           3      outside, no search                               0
-           -      outside the universe (age < 10 or blank)         1
-           -      labor-age rule: age < minlaborage or blank       1
-           -      no route fits                                    0
+           route  result                                        GLD lstatus     people
+           1      employed                                      1 Employed           1
+           2      unemployed, searched                          2 Unemployed         1
+           3      outside, no search                            3 Not-in-labor       0
+                                                                force
+           -      outside the universe (age < 10 or blank)      . missing            1
+           -      labor-age rule: age < minlaborage or blank    . missing            1
+           -      no route fits                                 . missing            0
            compared with  nso_status
            agree          2
            disagree       1

@@ -3994,6 +3994,62 @@ def _template_words(rule: Any) -> str:
 # NOTES line of the head rule ("no head -> spouse, ...; extras -> 5").
 HEAD_RULE_WORDS = (("new_heads", "head rule: no head -> head (1)"),
                    ("heads_to_other", "head rule: extra head -> other relatives (5)"))
+# The code that each head rule row gives, for the GLD column (2026-10-08).
+_HEAD_RULE_CODES = {"new_heads": 1, "heads_to_other": 5}
+# CHANGED (2026-10-08, the GLD column of the route table): the GLD cell of
+# a row whose people get no value. Owner, 2026-10-08: "tehre is the route
+# in numbers, but we need to also show how this maps to the GLD variable".
+MISSING_CELL = ". missing"
+
+
+def _gld_cell(variable: str, route: Any, value: Any) -> str:
+    """The GLD cell of one route table row: the code and its contract label
+    ("2 primary incomplete"), the number alone when the contract has no
+    label (a number route), "value of f2" for a route that takes a column,
+    MISSING_CELL for no value, and "" for a value that is not one code.
+
+    Added (2026-10-08, the GLD column of the route table)."""
+    assign = route.get("assign") if isinstance(route, Mapping) else None
+    column = assign.get("source_id") if isinstance(assign, Mapping) else None
+    if isinstance(column, str):
+        return f"value of {_terminal_text(column).strip()}"
+    if value is None:
+        return MISSING_CELL
+    if isinstance(value, (bool, Mapping, list)):
+        return ""
+    label = _contract_label(variable, value)
+    return f"{_scalar_text(value)} {label}" if label else _scalar_text(value)
+
+
+def _cell_lines(text: str, width: int) -> list[str]:
+    """One text of the route table on lines of at most ``width``. A line
+    breaks at a space, so "Not-in-labor" stays whole. Only a word longer
+    than the column breaks inside, and no text is cut.
+    Added (2026-10-08, the GLD column of the route table)."""
+    return textwrap.wrap(text, width=width, break_on_hyphens=False) or [""]
+
+
+def _table_widths(texts: Sequence[str], cells: Sequence[str], header: str,
+                  space: int) -> tuple[int, int]:
+    """The widths of the result column and the GLD column. Both fit when
+    they can. Else the split of ``space`` gives the fewest lines, and the
+    widest result column of those. Added (2026-10-08, the GLD column)."""
+    result_need = max(len("result"), *(len(text) for text in texts))
+    cell_need = max(len(header), *(len(cell) for cell in cells))
+    if result_need + cell_need <= space:
+        return result_need, cell_need
+
+    def height(cell_width: int) -> int:
+        return sum(max(len(_cell_lines(text, space - cell_width)),
+                       len(_cell_lines(cell, cell_width)))
+                   for text, cell in zip(texts, cells))
+
+    # The GLD column holds at least its header, and the result column at
+    # least the word "result".
+    most = max(1, min(cell_need, space - len("result")))
+    least = min(len(header), most)
+    cell_width = min(range(least, most + 1), key=lambda width: (height(width), width))
+    return space - cell_width, cell_width
 
 
 def _route_table(proposal: Mapping[str, Any],
@@ -4021,7 +4077,20 @@ def _route_table(proposal: Mapping[str, Any],
     head who had no value before the rule leaves the row "no route fits"
     or "could not be decided". The rows of each code then add up to its
     NUMBERS row, and the rows inside the universe add up to the people
-    asked."""
+    asked.
+
+    CHANGED (2026-10-08, the GLD column of the route table): a GLD column
+    "GLD <variable>" comes between the result and the count. It gives the
+    value of each row (_gld_cell): the code and its contract label, the
+    number or the column of a number route, or ". missing" for the rows
+    whose people get no value. The head rule rows give their codes.
+    Owner, 2026-10-08: "tehre is the route in numbers, but we need to also
+    show how this maps to the GLD variable", and after the mockup: "Yes".
+    CHANGED (2026-10-08, the same build): no text is cut with "...". The
+    result and the GLD cell wrap at words inside their columns, and the
+    count stays on the first line of the row. Owner: "we don't like
+    trunctation.... dont put ...", on the cards."""
+    variable = _terminal_text(proposal.get("variable") or VARIABLE).strip()
     construction = proposal.get("construction")
     routes = construction.get("routes") if isinstance(construction, Mapping) else None
     routes = routes if isinstance(routes, list) else []
@@ -4029,28 +4098,29 @@ def _route_table(proposal: Mapping[str, Any],
               if isinstance(item, Mapping)]
     if not routes and not counts:
         return []
-    rows: list[tuple[str, str | None, int]] = []
+    rows: list[tuple[str, str, str, int]] = []
     for item in counts:
         number = item.get("route")
         route = (routes[number - 1] if isinstance(number, int)
                  and not isinstance(number, bool) and 0 < number <= len(routes)
                  else None)
-        rows.append((str(number), (describe or _route_words)(
-            route, item.get("assigned_value")), _count(item.get("rows"))))
+        value = item.get("assigned_value")
+        rows.append((str(number), (describe or _route_words)(route, value),
+                     _gld_cell(variable, route, value), _count(item.get("rows"))))
     outside = _count(diagnostics.get("out_of_scope_rows"))
     words = _outside_words(proposal)
-    universe = None
     if words is not None or outside:
-        universe = len(rows)
-        rows.append(("-", words, outside))
+        rows.append(("-", _UNIVERSE_WORDS if words is None
+                     else f"{_UNIVERSE_WORDS} ({words})", MISSING_CELL, outside))
     head = _head_rule_counts(diagnostics)
     for name, text in HEAD_RULE_WORDS:
         if head[name]:
-            rows.append(("-", text, head[name]))
+            rows.append(("-", text, _gld_cell(variable, None, _HEAD_RULE_CODES[name]),
+                         head[name]))
     template_rows = [item for item in diagnostics.get(_TEMPLATE_CLEARED) or []
                      if isinstance(item, Mapping)]
     for item in template_rows:
-        rows.append(("-", _template_words(item.get("rule")),
+        rows.append(("-", _template_words(item.get("rule")), MISSING_CELL,
                      _count(item.get("rows"))))
     # CHANGED (2026-10-04, lstatus fix A3, F20): a result whose route counts
     # leave out the rows of the labor-age rule (_AFTER_RULE) shows those rows
@@ -4064,7 +4134,7 @@ def _route_table(proposal: Mapping[str, Any],
                and isinstance(gate, Mapping) and gate.get("status") == "applied"
                else 0)
     if cleared:
-        rows.append(("-", LABOR_AGE_ROW, cleared))
+        rows.append(("-", LABOR_AGE_ROW, MISSING_CELL, cleared))
     # CHANGED (2026-10-05, the number routes): the people of a route that
     # takes a column whose value is blank. They have no value, so the route
     # row does not count them.
@@ -4077,33 +4147,37 @@ def _route_table(proposal: Mapping[str, Any],
             if isinstance(routes[number - 1], Mapping) else None
         column = assign.get("source_id") if isinstance(assign, Mapping) else None
         rows.append(("-", f"route {number}: no value in "
-                          f"{_terminal_text(column).strip()}", _count(item["rows"])))
-    rows.append(("-", "no route fits", _count(
+                          f"{_terminal_text(column).strip()}", MISSING_CELL,
+                     _count(item["rows"])))
+    rows.append(("-", "no route fits", MISSING_CELL, _count(
         _count(diagnostics.get("no_true_route_rows")) - head["new_heads_no_route"])))
     undecided = _count(_count(diagnostics.get("unresolved_route_rows"))
                        - head["new_heads_undecided"])
     if undecided:
-        rows.append(("-", "could not be decided", undecided))
+        rows.append(("-", "could not be decided", MISSING_CELL, undecided))
     scope = proposal.get("scope")
     unit = ("people" if isinstance(scope, Mapping) and scope.get("row_unit") == "person"
             else "rows")
-    # The count column is right-aligned. The text column holds at most
-    # ``longest`` columns, so a gap of 2 or more comes before each count.
-    count_width = max(len(unit), *(len(f"{count:,}") for _, _, count in rows))
-    longest = _TABLE_WIDTH - 7 - 2 - count_width
-    texts = []
-    for index, (_, text, _) in enumerate(rows):
-        if index != universe:
-            texts.append(_cut(text, longest))
-        elif text is None:
-            texts.append(_UNIVERSE_WORDS)
-        else:
-            inner = _cut(text, longest - len(_UNIVERSE_WORDS) - 3)
-            texts.append(f"{_UNIVERSE_WORDS} ({inner})")
-    width = min(max(len("result"), *(len(text) for text in texts)), longest) + 2
-    lines = ["", f"{'route':<7}{'result':<{width}}{unit:>{count_width}}"]
-    for (number, _, count), text in zip(rows, texts):
-        lines.append(f"{number:<7}{text:<{width}}{count:>{count_width},}")
+    # The count column is right-aligned. The two text columns share the
+    # rest of the table width, with a gap of 2 after each. A text wraps at
+    # words inside its column, and the count stays on the first line.
+    count_width = max(len(unit), *(len(f"{count:,}") for *_, count in rows))
+    header = f"GLD {variable}"
+    texts = [_terminal_text(text).strip() for _, text, _, _ in rows]
+    cells = [cell for _, _, cell, _ in rows]
+    result_width, cell_width = _table_widths(
+        texts, cells, header, _TABLE_WIDTH - 7 - 4 - count_width)
+    lines = ["", f"{'route':<7}{'result':<{result_width + 2}}"
+                 f"{header:<{cell_width + 2}}{unit:>{count_width}}"]
+    for (number, _, _, count), text, cell in zip(rows, texts, cells):
+        words = _cell_lines(text, result_width)
+        values = _cell_lines(cell, cell_width)
+        lines.append(f"{number:<7}{words[0]:<{result_width + 2}}"
+                     f"{values[0]:<{cell_width + 2}}{count:>{count_width},}")
+        for index in range(1, max(len(words), len(values))):
+            word = words[index] if index < len(words) else ""
+            value = values[index] if index < len(values) else ""
+            lines.append(f"{'':7}{word:<{result_width + 2}}{value}".rstrip())
     return lines
 
 

@@ -17,6 +17,37 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the route table shows the GLD value of each row (hash: pending)
+
+What changed: the route table in NUMBERS has a new column, "GLD
+<variable>" (for example "GLD educat7"), between the result and the count.
+- A route row shows the GLD code that the route gives and the contract
+  label of that code, for example "2 primary incomplete". Two routes that
+  give the same code both show it.
+- A row of a number route shows the number that the route gives, or
+  "value of f2" for a route that takes a column.
+- A route that gives a blank, and each row whose people get no value, show
+  ". missing": the people outside the universe, the template lines, the
+  labor-age rule, "route 1: no value in f2", "no route fits" and "could not
+  be decided".
+- The head rule rows of `relationharm` show the code that the rule gives,
+  "1 head" and "5 other relatives".
+- No text of the table is cut with "...". A long result or a long GLD
+  label wraps at words inside its column, and the count stays on the first
+  line of the row. The table keeps the width of the card.
+
+Why: the owner asked, "tehre is the route in numbers, but we need to also
+show how this maps to the GLD variable. can you create a mock up, so the
+case for multi-question", and said "Yes" to the mockup. The owner also
+said about cuts: "we don't like trunctation.... dont put ...".
+
+What you will see: on every route card (lstatus, the other category
+variables and the number routes), one more column in the route table, and
+some rows on two lines where the text is long. The counts and the values
+do not change. No contract, prompt or session changes.
+
+---
+
 ## 2026-10-08: the chain check runs once per survey (hash: pending)
 
 What changed: the chain check of a survey with no questionnaire (the

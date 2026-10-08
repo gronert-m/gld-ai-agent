@@ -340,9 +340,14 @@ class RouteCardTests(RouteCase):
         self.assertIn("people asked   16", text)
         self.assertRegex(text, r"No level \(no route fits\)\s+3\s+18\.8%")
         self.assertRegex(text, r"not asked \(outside the universe\)\s+2")
-        self.assertRegex(text, r"route\s+result\s+people")
-        self.assertRegex(text, r"\n {11}1      no education {34}3\n")
-        self.assertRegex(text, r"-      no route fits\s+3")
+        # CHANGED (2026-10-08, the GLD column of the route table): each row of
+        # the route table shows the GLD value after the result: the code and
+        # its contract label, or ". missing". The header names "GLD educat7".
+        # Owner, 2026-10-08: "tehre is the route in numbers, but we need to
+        # also show how this maps to the GLD variable", and "Yes".
+        self.assertRegex(text, r"route\s+result\s+GLD educat7\s+people")
+        self.assertRegex(text, r"\n {11}1      no education +1 no education +3\n")
+        self.assertRegex(text, r"-      no route fits +\. missing +3")
         self.assertIn("2 people said Yes to E1 and No to E2 but have no answer to E3",
                       text)
         self.assertIn("1 person has no answer to E1", text)

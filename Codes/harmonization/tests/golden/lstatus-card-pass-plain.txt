@@ -47,8 +47,8 @@
 11:23:45            not asked (outside the universe)       0
 11:23:45              of which answered anyway   not counted
            
-11:23:45            route  result         people
-11:23:45            -      no route fits       0
+11:23:45            route  result         GLD lstatus  people
+11:23:45            -      no route fits  . missing         0
 11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
 11:23:45            A person must review a partial result. It is never approved automatically.
 ------------------------------------------------------------------
