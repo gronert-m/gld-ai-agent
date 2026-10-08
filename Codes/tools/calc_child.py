@@ -10,7 +10,8 @@ child:
    their own native code, where the audit hook sees nothing, and code
    reaches them with no import statement through
    import_optional_dependency. Then it reads the job, before the guard is
-   armed;
+   armed, and starts its own end (watch_parent): at its own time limit,
+   and when its stdin pipe from the parent closes;
 2. imports pandas, numpy and pyreadstat and loads one dataset into memory:
    ``df`` holds the codes, ``labels`` the value labels and ``varlabels`` the
    variable labels. With ``mask`` in the job, each named column (a row key
@@ -73,9 +74,10 @@ check, calc.watch_state), where the code cannot reach. The parent builds
 the reply of a change before it reads any field of the CALC_STATUS line,
 because such code can also write that line. The check has limits: it does
 not undo a change, it does not see a change outside the root folder, above
-calc.MAX_WATCHED entries it reads only the folder of the dataset, and it
-does not see a change that a process left behind by the code makes after
-the run. On Windows it does not see a rewrite with the same size that puts
+calc.MAX_WATCHED entries it reads only the folder of the dataset, it does
+not see a change that a process left behind by the code makes after the
+run, and it does not run when a signal ends the parent with no clean-up.
+On Windows it does not see a rewrite with the same size that puts
 the old modification time back, because st_ctime is the creation time
 there. The calculation log keeps every code.
 """
@@ -83,8 +85,11 @@ from __future__ import annotations
 
 import ast
 import gc
+import io
 import json
+import math
 import os
+import signal
 import sys
 import threading
 import time
@@ -679,10 +684,56 @@ def _status(status: dict) -> None:
     sys.__stderr__.flush()
 
 
+# The exit code of a child that ended itself (watch_parent).
+OWN_END_EXIT = 3
+
+
+def watch_parent(job: dict) -> None:
+    """End the child at its own time limit and when the parent is gone.
+
+    The parent kills the child at the time limit, and at its normal end.
+    A signal can end the parent with no clean-up (a closed terminal window,
+    a kill), and the child runs in its own session, so that signal does not
+    reach it. So the child ends itself:
+
+    * at ``child_limit`` seconds. On macOS and Linux this is SIGALRM with
+      its default action, so the system ends the child also while the code
+      holds the interpreter lock. On Windows a timer thread ends it;
+    * with ``watch_parent``, when its stdin pipe closes. The parent never
+      writes to the pipe. When the parent ends, the system closes the pipe,
+      the read returns, and a thread ends the child."""
+    limit = job.get("child_limit")
+    if isinstance(limit, (int, float)) and not isinstance(limit, bool) \
+            and limit > 0:
+        if hasattr(signal, "alarm"):
+            signal.signal(signal.SIGALRM, signal.SIG_DFL)
+            signal.alarm(max(1, math.ceil(limit)))
+        else:
+            timer = threading.Timer(limit, os._exit, args=(OWN_END_EXIT,))
+            timer.daemon = True
+            timer.start()
+    if not job.get("watch_parent"):
+        return
+    # The code still reads an empty stdin, as with no pipe: input() stops
+    # at once with EOFError.
+    sys.stdin = io.StringIO()
+
+    def wait_for_the_parent() -> None:
+        try:
+            while os.read(0, 4096):
+                pass
+        except OSError:
+            pass
+        os._exit(OWN_END_EXIT)
+
+    threading.Thread(target=wait_for_the_parent, daemon=True).start()
+
+
 def main() -> None:
     native = block_native_libraries()
     with open(sys.argv[1], encoding="utf-8") as handle:
         job = json.load(handle)
+    watch_parent(job)
     readiness = job.get("readiness")
     if readiness and readiness not in sys.path:
         sys.path.append(readiness)

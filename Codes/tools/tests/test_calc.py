@@ -14,12 +14,15 @@ Two directions, as the owner asks for every check:
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1211,6 +1214,241 @@ class TheWorkFoldersAndTheExit(_Base):
         self.assertIn("WARNING", errors.getvalue())
         self.assertIn("new Data/Stata/cut_run.dta", errors.getvalue())
         self.assertTrue(any(entry.get("changed") for entry in self.entries()))
+
+
+# The parent program of a signal test: it runs one endless read-only
+# calculation in a daemon worker thread and prints the pid of the child.
+SIGNAL_PARENT = """
+import sys, threading, time
+sys.path.insert(0, {tools!r})
+import calc
+tool = calc.Calculator({root!r}, scratch={scratch!r}, log_dir={log!r},
+                       per_turn=10, time_limit=60)
+threading.Thread(target=lambda: tool.run({dataset!r},
+                                         "while True:\\n    pass"),
+                 daemon=True).start()
+while not calc._LIVE_PROCS:
+    time.sleep(0.05)
+print(next(iter(calc._LIVE_PROCS)).pid, flush=True)
+time.sleep(60)
+"""
+
+
+class TheExitRaceAndTheSignalEnd(_Base):
+    """The last guard check. B1: the worker took its change check out of
+    the waiting list before its after scan, so a program end during that
+    scan lost the report. B2: a signal end of the program (a closed
+    terminal window, a kill) left the calculation child running past its
+    time limit."""
+
+    def changed_entries(self) -> list[dict]:
+        return [e for e in self.entries() if e.get("status") == "changed"]
+
+    @contextlib.contextmanager
+    def worker_in_its_after_scan(self, tool, planted):
+        """A run in a daemon worker thread. Its invented child writes
+        ``planted`` (None writes nothing) and returns as a cancelled run,
+        as after a Ctrl-C. The worker then waits in its after scan until
+        the test sets the release event."""
+        real_watch = calc.watch_state
+        ran, in_scan, release = (threading.Event(), threading.Event(),
+                                 threading.Event())
+
+        def slow_watch(*args, **kwargs):
+            if ran.is_set() and \
+                    threading.current_thread() is not threading.main_thread():
+                in_scan.set()
+                release.wait(30)
+            return real_watch(*args, **kwargs)
+
+        def child(*args, **kwargs):
+            if planted is not None:
+                planted.write_bytes(b"invented")
+            ran.set()
+            return {"status": "cancelled", "output": "", "seconds": 0.1}
+
+        with mock.patch.object(calc, "watch_state", slow_watch), \
+                mock.patch.object(calc, "run_python", child):
+            worker = threading.Thread(
+                target=lambda: tool.run(DATASET, "df.age.max()"),
+                daemon=True)
+            worker.start()
+            try:
+                self.assertTrue(in_scan.wait(20), "no after scan")
+                yield worker
+            finally:
+                release.set()
+                worker.join(timeout=20)
+
+    def test_a_program_end_in_the_after_scan_still_reports(self):
+        planted = ROOT / "Data" / "Stata" / "race_planted.dta"
+        self.addCleanup(lambda: planted.unlink(missing_ok=True))
+        tool = self.tool()
+        errors = io.StringIO()
+        with self.worker_in_its_after_scan(tool, planted):
+            with mock.patch.object(sys, "__stderr__", errors):
+                calc._at_exit()
+            # The end of the interpreter stops a daemon worker after
+            # _at_exit, so the report must be complete here.
+            self.assertEqual(1, len(self.changed_entries()), self.entries())
+            self.assertIn("WARNING", errors.getvalue())
+            self.assertIn("new Data/Stata/race_planted.dta",
+                          errors.getvalue())
+            self.assertTrue(tool.off)
+        # The worker found the check taken: one entry, not two.
+        self.assertEqual(1, len(self.changed_entries()), self.entries())
+        self.assertEqual({}, calc._ACTIVE)
+
+    def test_a_program_end_in_the_after_scan_of_a_read_only_run(self):
+        tool = self.tool()
+        errors = io.StringIO()
+        with self.worker_in_its_after_scan(tool, None):
+            with mock.patch.object(sys, "__stderr__", errors):
+                calc._at_exit()
+        self.assertEqual("", errors.getvalue())
+        self.assertEqual([], self.changed_entries())
+        self.assertFalse(tool.off)
+        self.assertFalse(any("WARNING" in line for line in self.shown))
+        self.assertEqual({}, calc._ACTIVE)
+
+    def test_the_end_waits_for_a_worker_that_writes_its_report(self):
+        planted = ROOT / "Data" / "Stata" / "race_writing.dta"
+        self.addCleanup(lambda: planted.unlink(missing_ok=True))
+        real_record = calc.Calculator._record
+        writing, go = threading.Event(), threading.Event()
+
+        def slow_record(this, *args, **kwargs):
+            if threading.current_thread() is not threading.main_thread():
+                writing.set()
+                go.wait(30)
+            return real_record(this, *args, **kwargs)
+
+        def child(*args, **kwargs):
+            planted.write_bytes(b"invented")
+            return {"status": "ok", "output": "", "seconds": 0.1}
+
+        tool = self.tool()
+        errors = io.StringIO()
+        with mock.patch.object(calc, "run_python", child), \
+                mock.patch.object(calc.Calculator, "_record", slow_record):
+            worker = threading.Thread(
+                target=lambda: tool.run(DATASET, "df.age.max()"),
+                daemon=True)
+            worker.start()
+            self.assertTrue(writing.wait(20), "the worker did not report")
+            timer = threading.Timer(0.5, go.set)
+            timer.start()
+            try:
+                with mock.patch.object(sys, "__stderr__", errors):
+                    calc._at_exit()
+                # _at_exit returned after the entry of the worker.
+                self.assertTrue(go.is_set())
+                self.assertEqual(1, len(self.changed_entries()))
+                self.assertIn("WARNING", errors.getvalue())
+            finally:
+                go.set()
+                timer.cancel()
+                worker.join(timeout=20)
+        self.assertEqual(1, len(self.changed_entries()))
+        self.assertEqual({}, calc._ACTIVE)
+
+    def test_a_normal_run_leaves_no_waiting_check(self):
+        tool = self.tool()
+        self.assertEqual("ok", tool.run(DATASET, "df.age.max()").status)
+        self.assertEqual({}, calc._ACTIVE)
+        with mock.patch.object(sys, "__stderr__", io.StringIO()) as errors:
+            calc._at_exit()
+        self.assertEqual("", errors.getvalue())
+        self.assertEqual(1, len(self.entries()))
+
+    @unittest.skipIf(os.name == "nt", "the signals of macOS and Linux")
+    def test_a_signal_end_of_the_program_leaves_no_child(self):
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=sig.name):
+                script = self.case / f"parent_{sig.name}.py"
+                script.write_text(SIGNAL_PARENT.format(
+                    tools=str(Path(calc.__file__).parent), root=str(ROOT),
+                    scratch=str(self.scratch), log=str(self.log_dir),
+                    dataset=DATASET), encoding="utf-8")
+                parent = subprocess.Popen(
+                    [sys.executable, "-B", str(script)],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                self.addCleanup(parent.kill)
+                child = int(parent.stdout.readline())
+                self.addCleanup(_stop_group, child)
+                time.sleep(1.5)
+                self.assertFalse(_gone(child), "the child ended too early")
+                parent.send_signal(sig)
+                self.assertEqual(-sig, parent.wait(timeout=20))
+                parent.stdout.close()
+                deadline = time.monotonic() + 10
+                while not _gone(child) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertTrue(_gone(child), "the child still runs")
+
+    def test_code_that_reads_stdin_still_stops_at_once(self):
+        # The pipe is for the parent watch. The code reads an empty stdin.
+        tool = self.tool(ask=lambda lines: True, time_limit=30)
+        started = time.monotonic()
+        answer = tool.run(DATASET, "input()")
+        self.assertEqual("error", answer.status, answer.text)
+        self.assertIn("EOFError", answer.text)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def own_limit_job(self, code: str, child_limit: float) -> Path:
+        """A job file as run_python writes it."""
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        job = self.scratch / f"calc_job_own_limit_{len(code)}.json"
+        job.write_text(json.dumps({
+            "dataset": str(ROOT / DATASET), "columns": None, "code": code,
+            "scratch": str(self.scratch), "read_roots": [], "mask": [],
+            "masked": False, "root": str(ROOT),
+            "readiness": str(calc.READINESS),
+            "output_cap": calc.CHILD_OUTPUT_CAP,
+            "child_limit": child_limit, "watch_parent": True}),
+            encoding="utf-8")
+        return job
+
+    def test_the_child_keeps_its_own_time_limit(self):
+        # The parent lives and keeps the pipe open, but it does not kill
+        # the child, as a stopped program (Ctrl-Z) does not.
+        job = self.own_limit_job("while True:\n    pass", 2)
+        started = time.monotonic()
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(calc.CHILD), str(job)],
+            cwd=str(self.scratch), env=calc._child_env(),
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=os.name != "nt")
+        self.addCleanup(proc.kill)
+        code = proc.wait(timeout=30)
+        self.assertLess(time.monotonic() - started, 20)
+        if os.name != "nt":
+            self.assertEqual(-signal.SIGALRM, code)
+        proc.stdin.close()
+
+    def test_a_short_run_ends_as_before_with_the_pipe_open(self):
+        job = self.own_limit_job("df.age.max()", 60)
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(calc.CHILD), str(job)],
+            cwd=str(self.scratch), env=calc._child_env(),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=os.name != "nt")
+        self.addCleanup(proc.kill)
+        self.assertEqual(0, proc.wait(timeout=60))
+        err = proc.stderr.read().decode("utf-8", "replace")
+        self.assertIn('CALC_STATUS {"status": "ok"', err)
+        self.assertTrue(proc.stdout.read().decode().strip().isdigit())
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            stream.close()
+
+
+def _stop_group(pid: int) -> None:
+    """Stop a child that a failed signal test left running."""
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 class TheChildEnvironment(_Base):

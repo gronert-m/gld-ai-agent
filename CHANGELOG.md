@@ -75,8 +75,13 @@ check also reports a change when the person presses Ctrl-C during the run
 when the code writes a false status line. When the program ends while a
 calculation still runs, for example after a Ctrl-C in the fill or in an [s]
 card conversation, the program kills the calculation and reads the files
-once more. A change then goes into the log, and the WARNING goes to the
-error stream.
+once more. It also waits for a report that a worker thread already writes.
+A change then goes into the log, and the WARNING goes to the error stream.
+A signal can end the program with no clean-up (a closed terminal window, a
+kill). Then the calculation ends by itself, because its pipe from the
+program closes. The calculation also ends by itself 10 seconds after its
+time limit, for example when the program is stopped. On Windows a timer
+thread does this, and one long step in C code can delay it.
 
 Why: a guard inside the Python process is not a sandbox, as the Python
 documentation says. The checks found code that switches the guard off
@@ -107,6 +112,9 @@ These limits of the change check stay:
 6. Another program that writes in the survey folder outside Work during a
    calculation (a sync client, or the person who saves a file) also gives
    the WARNING, and the tool goes off.
+7. When a signal ends the program with no clean-up (a closed terminal
+   window, a kill), nothing reads the files once more. A change during
+   that run gets no report.
 
 ---
 

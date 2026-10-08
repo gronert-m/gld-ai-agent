@@ -3285,7 +3285,13 @@ off for the rest of the run (the find, the fill and each [s] card
 conversation). A Ctrl-C during the run and a false status line from the code
 do not stop the report. After a Ctrl-C the model gets no reply, but the
 screen line and the log entry stay. When the program ends while a
-calculation runs, it kills the calculation and reads the files once more.
+calculation runs (a normal end, or a Ctrl-C), it kills the calculation and
+reads the files once more. It also waits for a report that a worker thread
+already writes. A signal can end the program with no clean-up (a closed
+terminal window, a kill). Then the calculation ends by itself, because its
+pipe from the program closes. The calculation also ends by itself 10 seconds
+after its time limit, for example when the program is stopped. On Windows a
+timer thread does this, and one long step in C code can delay it.
 The check has these limits. It does not undo a change. It does not see a
 change outside that folder. Above 100,000 entries in the folder, it reads
 only the folder of the dataset, and a large wba workspace can pass this
@@ -3293,7 +3299,9 @@ limit. It reads the files when the run ends, so it does not see a later
 change by a process that the code left behind. On Windows the change time is
 the creation time, so it does not see a rewrite with the same size that puts
 the old modification time back. Another program that writes in the folder
-outside Work during a calculation also gives the WARNING.
+outside Work during a calculation also gives the WARNING. When a signal ends
+the program with no clean-up, nothing reads the files once more, so a change
+during that run gets no report.
 
 **Calculation flag.** A line that the **calculation guard** marks before
 the run: a write, a read of another file, another program, the network,

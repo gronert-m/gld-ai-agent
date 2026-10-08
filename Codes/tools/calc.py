@@ -60,6 +60,10 @@ import runlog  # noqa: E402
 TOOL_NAME = "run_calculation"
 LANGUAGE = "python"
 TIME_LIMIT_SECONDS = 120
+# The child keeps its own limit, this long after the limit of the parent.
+# It ends a child whose parent cannot (a stopped program). The parent
+# starts first, so its limit always comes first while it runs.
+CHILD_GRACE_SECONDS = 10
 # What the child writes at most. The rest is only counted.
 CHILD_OUTPUT_CAP = 64_000
 # What the model gets at most, in UTF-8 bytes: the header, the first
@@ -417,40 +421,88 @@ def run_of(root: Path | str) -> RunBinding | None:
 
 
 # The calculations that run now: the child processes, and the change checks
-# that wait for their after state. A Ctrl-C in a worker thread (the fill,
-# the [s] card conversation) can end the program before the worker
-# reports, so _at_exit kills each child and reads each after state once
-# more.
+# that wait for their report. A Ctrl-C in a worker thread (the fill, the
+# [s] card conversation) can end the program before the worker reports,
+# and the end of the interpreter then stops the daemon worker, also during
+# its after scan. So a check stays in _ACTIVE until its log entry is
+# written. The worker and _at_exit each claim it under _LIVE_LOCK, and only
+# the one that claims it first reports.
 _LIVE_LOCK = threading.Lock()
 _LIVE_PROCS: set = set()
-_ACTIVE: dict[int, tuple] = {}
+_ACTIVE: dict[int, dict] = {}
+# The time that the end of the program waits for a worker that claimed its
+# check and writes its log entry.
+EXIT_WAIT_SECONDS = 10
+
+
+def _claim(key: int, owner: str) -> dict | None:
+    """Claim the waiting check ``key`` for ``owner`` ("worker" or "exit").
+    The entry, or None when the other one claimed it first."""
+    with _LIVE_LOCK:
+        entry = _ACTIVE.get(key)
+        if entry is None or entry["owner"] is not None:
+            return None
+        entry["owner"] = owner
+        return entry
+
+
+def _release(key: int) -> None:
+    """The check ``key`` is done: it leaves _ACTIVE, and _at_exit stops
+    waiting for it."""
+    with _LIVE_LOCK:
+        entry = _ACTIVE.pop(key, None)
+    if entry is not None:
+        entry["done"].set()
+
+
+def _to_error_stream(answer: "Answer | None") -> None:
+    """The WARNING line of a change, on the error stream, because the
+    screen of the run may be gone at the end of the program."""
+    if answer is None or answer.status != "changed":
+        return
+    try:
+        sys.__stderr__.write(answer.text.splitlines()[-1] + "\n")
+        sys.__stderr__.flush()
+    except Exception:  # noqa: BLE001 - the log entry is written
+        pass
 
 
 def _kill_live() -> None:
-    """Kill the process tree of each calculation that still runs."""
+    """Kill the process tree of each calculation that still runs, and wait
+    for its end, so the after state is read after the last write."""
     with _LIVE_LOCK:
         procs = list(_LIVE_PROCS)
     for proc in procs:
         try:
             _kill_tree(proc)
+            proc.wait(timeout=5)
         except Exception:  # noqa: BLE001 - the next one still goes
             pass
 
 
 def _at_exit() -> None:
     """At the end of the program: kill each calculation that still runs,
-    then read the after state of each change check that still waits. A
-    change gets its log entry, its WARNING and the tool off, as after a
-    normal run."""
+    then report each change check that still waits. A check that no
+    worker claimed gets its after state here. A change gets its log entry,
+    its WARNING and the tool off, as after a normal run. A worker that
+    claimed its check writes its log entry now, so the end waits for it, at
+    most EXIT_WAIT_SECONDS."""
     _kill_live()
     with _LIVE_LOCK:
-        active = list(_ACTIVE.values())
-        _ACTIVE.clear()
-    for tool, call, target, mode, before in active:
+        entries = list(_ACTIVE.values())
+        mine = [entry for entry in entries if entry["owner"] is None]
+        for entry in mine:
+            entry["owner"] = "exit"
+        theirs = [entry for entry in entries if entry["owner"] == "worker"]
+    for entry in mine:
+        tool, call, target, mode, before = entry["check"]
         try:
             tool._report_at_exit(call, target, mode, before)
         except Exception:  # noqa: BLE001 - the program ends anyway
             pass
+    for entry in theirs:
+        entry["done"].wait(EXIT_WAIT_SECONDS)
+        _to_error_stream(entry.get("answer"))
 
 
 atexit.register(_at_exit)
@@ -564,7 +616,9 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
            "scratch": str(scratch), "read_roots": list(read_roots or []),
            "mask": list(mask or []), "masked": bool(masked),
            "root": str(root or ""),
-           "readiness": str(READINESS), "output_cap": CHILD_OUTPUT_CAP}
+           "readiness": str(READINESS), "output_cap": CHILD_OUTPUT_CAP,
+           "child_limit": time_limit + CHILD_GRACE_SECONDS,
+           "watch_parent": True}
     with open(job_path, "x", encoding="utf-8") as handle:
         json.dump(job, handle)
     env = _child_env()
@@ -580,9 +634,12 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
     readers: list[threading.Thread] = []
     started = time.monotonic()
     try:
+        # The parent never writes to stdin. When a signal ends the parent
+        # with no clean-up, the operating system closes the pipe, and the
+        # child ends itself (calc_child.watch_parent).
         proc = subprocess.Popen(
             [sys.executable, "-B", str(CHILD), str(job_path)],
-            cwd=str(scratch), env=env, stdin=subprocess.DEVNULL,
+            cwd=str(scratch), env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
         with _LIVE_LOCK:
             _LIVE_PROCS.add(proc)
@@ -615,6 +672,10 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                 _LIVE_PROCS.discard(proc)
             try:
                 proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                proc.stdin.close()
             except Exception:  # noqa: BLE001
                 pass
         try:
@@ -886,7 +947,8 @@ class Calculator:
         mode, before = watch_state(self.root, self.scratch, target)
         key = id(call)
         with _LIVE_LOCK:
-            _ACTIVE[key] = (self, call, target, mode, before)
+            _ACTIVE[key] = {"check": (self, call, target, mode, before),
+                            "owner": None, "done": threading.Event()}
         started = time.monotonic()
         try:
             result = run_python(
@@ -895,8 +957,6 @@ class Calculator:
                 mask=self.mask, masked=bool(self.mask), root=self.root,
                 time_limit=self.time_limit, cancelled=cancelled)
         except BaseException:
-            with _LIVE_LOCK:
-                _ACTIVE.pop(key, None)
             # A Ctrl-C (or an error) during the run. The check still reads
             # the after state, and a change gets its reply, its log entry
             # and its WARNING, and turns the tool off, before the exception
@@ -906,13 +966,27 @@ class Calculator:
                     "status": "cancelled", "output": "",
                     "seconds": round(time.monotonic() - started, 2)})
                 if result.get("changed"):
-                    self._ran(call, result)
+                    self._report(key, call, result)
             except Exception:  # noqa: BLE001 - the first exception goes up
                 pass
+            finally:
+                _release(key)
             raise
-        with _LIVE_LOCK:
-            _ACTIVE.pop(key, None)
-        return self._ran(call, self._checked(target, mode, before, result))
+        try:
+            return self._report(key, call,
+                                self._checked(target, mode, before, result))
+        finally:
+            _release(key)
+
+    def _report(self, key: int, call: dict, result: dict) -> Answer:
+        """The reply and the log entry of a run, after the worker claims
+        its change check. When _at_exit claimed the check first, the end of
+        the program reports the run, and this writes nothing."""
+        entry = _claim(key, "worker")
+        if entry is None:
+            return Answer(TEXTS["cancelled"], "cancelled")
+        entry["answer"] = self._ran(call, result)
+        return entry["answer"]
 
     def _report_at_exit(self, call: dict, target: Path, mode: str,
                         before: dict) -> None:
@@ -924,12 +998,7 @@ class Calculator:
             "status": "cancelled", "output": "", "seconds": 0.0})
         if not result.get("changed"):
             return
-        answer = self._ran(call, result)
-        try:
-            sys.__stderr__.write(answer.text.splitlines()[-1] + "\n")
-            sys.__stderr__.flush()
-        except Exception:  # noqa: BLE001 - the log entry is written
-            pass
+        _to_error_stream(self._ran(call, result))
 
     def _checked(self, target: Path, mode: str, before: dict,
                  result: dict) -> dict:
