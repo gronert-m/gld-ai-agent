@@ -31,6 +31,17 @@ PART WITH THE minimum age values? like if its not in the quesitonnaire in
 one go, we just look at the minimum value where the education or labor
 questona are non missing", and the choice "Use the data minimum".
 
+CHANGED (2026-10-08, card no cuts): lstatus-parity-card.txt was made again
+once from the parity run. Owner, 2026-10-08, on the mockup of the SOURCE
+block: "Yes tahts perfect!", and on the cards: "we don't like
+trunctation.... dont put ...". In SOURCE, the three questions (lines 6 to
+8) and the kind "provided classification" (line 10) were cut with "...".
+Now each question wraps at its words inside the question column and the
+kind wraps inside the kind column, so each of these rows takes two lines,
+and the page stays on the first line. A diff of the old and the new file
+holds only these lines. The card is still the card of 7a906b8 in every
+other line, and the rendered block and the counts did not change.
+
 Every column, code, label and value is invented (ls_fixtures.py). A
 scripted runner answers every session. No model call and no network call
 happen. Each rule is tested in both directions.

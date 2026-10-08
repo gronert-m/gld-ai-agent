@@ -3,11 +3,15 @@ Labour (LS) 2/3 - lstatus
 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
 ------------------------------------------------------------------
 SOURCE     source variable kind            question                            page
-           q_work          raw answer      Q1 "Did you work for pay or prof... 1
-           q_search        raw answer      Q2 "Did you look for work in the... 1
-           q_avail         raw answer      Q3 "Could you start work within ... 1
+           q_work          raw answer      Q1 "Did you work for pay or profit  1
+                                           last week?"
+           q_search        raw answer      Q2 "Did you look for work in the    1
+                                           last four weeks?"
+           q_avail         raw answer      Q3 "Could you start work within two 1
+                                           weeks?"
            age             raw answer      -                                   -
-           nso_status      provided cla... (not asked: NSO-derived)            -
+           nso_status      provided        (not asked: NSO-derived)            -
+                           classification
 ------------------------------------------------------------------
 LOGIC         questionnaire                                conclusion
            1  Q1 "Did you work for pay or profit last..."  employed (1)

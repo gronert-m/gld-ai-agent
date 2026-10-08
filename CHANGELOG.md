@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the SOURCE question of a card shows whole (hash: pending)
+
+What changed: the SOURCE block of a card no longer cuts a long question
+with "...". The question wraps at its words inside the question column, and
+the next lines start under the question. The page number stays on the first
+line of the row. A short question keeps its one line. The source variable
+and kind columns keep their width and wrap the same way, so a kind such as
+"provided classification" shows whole (it showed "provided cla...").
+
+Why: a cut question hides the words that a person must check before
+approving a card. The owner approved the mockup of the wrapped question on
+2026-10-08: "Yes tahts perfect!", and said about the cards: "we don't like
+trunctation.... dont put ...".
+
+What you will see: a SOURCE row with a long question takes two or three
+lines in place of one line that ends with "...". Only the display changes.
+No value, contract, prompt or session changes.
+
+---
+
 ## 2026-10-08: a model request has no time limit (hash: pending)
 
 What changed: a request to the gateway waits until the gateway answers.

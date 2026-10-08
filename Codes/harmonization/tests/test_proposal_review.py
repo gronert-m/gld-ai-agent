@@ -756,7 +756,14 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertFalse(any(line.startswith("CHECKER") for line in lines))
         self.assertFalse(any(line.startswith("UNIVERSE") for line in lines))
         self.assertIn("proposal: partial", text)
-        self.assertIn('Q1 "Did you work on your farm fo...', text)
+        # CHANGED (2026-10-08, card no cuts): the SOURCE question was cut at
+        # 35 characters, 'Q1 "Did you work on your farm fo...'. Now it wraps
+        # at its words in the question column, and the page stays on the
+        # first line. Owner, 2026-10-08, on the mockup: "Yes tahts
+        # perfect!", and "we don't like trunctation.... dont put ...".
+        self.assertIn('Q1 "Did you work on your farm for   1\n' + " " * 43
+                      + 'at least one hour?"', text)
+        self.assertNotIn('Q1 "Did you work on your farm fo...', text)
         # CHANGED (2026-09-29, card keys): LOGIC has two tables of the same
         # routes: the questionnaire chain with its conclusion, and the
         # Stata-like data condition with the agent's interpretation and the

@@ -2716,7 +2716,36 @@ def _document_files(root: Path) -> dict[str, str]:
     return names
 
 
+# The widths of the three text columns of SOURCE: source variable, kind and
+# question. Each column has a gap of 1 after it, and the page follows.
+_SOURCE_WIDTHS = (15, 15, 35)
+
+
+def _source_row(cells: Sequence[Any], page: str) -> list[str]:
+    """One SOURCE row: each cell wraps at its words inside its column, and
+    the page stays on the first line.
+
+    Added (2026-10-08, card no cuts). Before, each cell was cut with "...",
+    for example 'B5 "Is [NAME] currently attendin...' and "provided
+    cla...". Owner, 2026-10-08, on the mockup of the wrapped question: "Yes
+    tahts perfect!". A short row keeps its one line. A name longer than its
+    column folds after an underscore (_CellWrapper)."""
+    folded = [_CellWrapper(width=width).wrap(_terminal_text(cell).strip()) or [""]
+              for cell, width in zip(cells, _SOURCE_WIDTHS)]
+    lines = []
+    for index in range(max(len(pieces) for pieces in folded)):
+        parts = [pieces[index] if index < len(pieces) else ""
+                 for pieces in folded]
+        line = "".join(f"{part:<{width + 1}}"
+                       for part, width in zip(parts, _SOURCE_WIDTHS))
+        lines.append(line + page if index == 0 else line.rstrip())
+    return lines
+
+
 def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
+    """CHANGED (2026-10-08, card no cuts): a long question, source variable
+    or kind wraps inside its column (_source_row). Nothing is cut with
+    "...". Owner, 2026-10-08: "Yes tahts perfect!"."""
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
     sources = {item.get("id"): item for item in proposal.get("sources") or []
@@ -2735,8 +2764,7 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
         page_text = str(page) if isinstance(page, int) else "-"
         for source_id in binding.get("source_ids") or ["(none)"]:
             kind = _words((sources.get(source_id) or {}).get("kind")) or "-"
-            lines.append(f"{_cut(source_id, 15):<16}{_cut(kind, 15):<16}"
-                         f"{_cut(cell, 35):<36}{page_text}")
+            lines += _source_row((source_id, kind, cell), page_text)
             shown.add(str(source_id))
     for source_id, source in sources.items():
         if str(source_id) in shown:
@@ -2744,8 +2772,7 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
         kind = source.get("kind")
         question = ("(not asked: NSO-derived)"
                     if kind == "provided_classification" else "-")
-        lines.append(f"{_cut(source_id, 15):<16}{_cut(_words(kind), 15):<16}"
-                     f"{question:<36}-")
+        lines += _source_row((source_id, _words(kind), question), "-")
     for source_id, source in sources.items():
         codes = source.get("missing_codes") or []
         if codes:
@@ -2757,12 +2784,12 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
     detail = construction.get("detail_variable") \
         if isinstance(construction, Mapping) else None
     if isinstance(detail, str) and detail:
-        lines.append(f"{_cut(detail, 15):<16}{'approved GLD':<16}{'-':<36}-")
+        lines += _source_row((detail, "approved GLD", "-"), "-")
     # CHANGED (2026-10-04, build D2a): the count of hsize reads the approved
     # hhid, which is no assembled source either.
     key = construction.get("key_variable") if isinstance(construction, Mapping) else None
     if isinstance(key, str) and key:
-        lines.append(f"{_cut(key, 15):<16}{'approved GLD':<16}{'-':<36}-")
+        lines += _source_row((key, "approved GLD", "-"), "-")
     # CHANGED (2026-10-02, card cuts): SOURCE has no "questionnaire <file>"
     # rows. The plan page and the questionnaire prompt name the same files
     # (option C6 of the screens brainstorm). Owner, 2026-10-02: "Yes to the

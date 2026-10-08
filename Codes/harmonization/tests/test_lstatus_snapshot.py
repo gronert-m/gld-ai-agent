@@ -286,6 +286,19 @@ lstatus-parity-card.txt, lstatus-parity-block.do and
 lstatus-parity-counts.json, which code of 7a906b8 made. This test leaves
 the parity files out of its list.
 
+CHANGED (2026-10-08, card no cuts): six files were made again once from
+build_texts(). Owner, 2026-10-08, on the mockup of the SOURCE block: "Yes
+tahts perfect!", and on the cards: "we don't like trunctation.... dont put
+...". In lstatus-card-pass, -card-review and -card-fail (plain and styled),
+the two SOURCE rows (lines 11 and 12; styled: lines 15 and 16) cut the
+question with "...", for example 'Q1 "Did you work on your farm fo...'.
+Now each question wraps at its words inside the question column, so each
+row takes two lines, and the page stays on the first line. A diff of the
+old and the new files holds only these lines. The LOGIC lines keep their
+cut, because the change is about SOURCE and "codes used" only.
+lstatus-parity-card.txt changed in the same way (test_ls_normal_path.py).
+No other golden changed.
+
 The texts are the reader session and the cards with their keys. Each
 temporary path, time stamp and hash becomes a fixed word before the save and
 before the comparison. The fixtures give no model call and no network call.

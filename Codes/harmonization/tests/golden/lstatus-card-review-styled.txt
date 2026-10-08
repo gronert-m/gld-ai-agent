@@ -12,8 +12,10 @@
   [36m           [0mproposal: partial
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mSOURCE     [0msource variable kind            question                            page
-  [36m           [0mq1              raw answer      Q1 "Did you work on your farm fo... 1
-  [36m           [0mq2              raw answer      Q2 "Was production mainly for sa... 1
+  [36m           [0mq1              raw answer      Q1 "Did you work on your farm for   1
+  [36m           [0m                                at least one hour?"
+  [36m           [0mq2              raw answer      Q2 "Was production mainly for       1
+  [36m           [0m                                sale?"
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mLOGIC      [0m   questionnaire                                conclusion
   [36m           [0m1  Q1 "Did you work on your farm for at..." =   employed (1)
