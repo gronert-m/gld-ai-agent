@@ -105,10 +105,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "542fae1022ef6d4d28289a21bbdff96b81b6f88a",
+      "commit": "44f7ace1ab0a5b0e0f35b187d8a8908fa0d6f3bc",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
       "sha256": "7cd514ce43b13f3233c909cd77832577a178eba17bae21c45b7b57f34be353fd",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/542fae1022ef6d4d28289a21bbdff96b81b6f88a/Environment%20Prepping/GLD%20Schema/LAB/VAR-lstatus.md"
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/44f7ace1ab0a5b0e0f35b187d8a8908fa0d6f3bc/Environment%20Prepping/GLD%20Schema/LAB/VAR-lstatus.md"
     },
     "canonical_label": "Labor status (7-day ref period)",
     "module": "MOD-LAB",
