@@ -285,6 +285,13 @@ CUT_LINE = ("Stopped. That message was not answered. The gateway may still "
 # of each message (None when stdin is not a terminal).
 WAIT_LINE = "The stopped request still runs. This message waits until it ends."
 KEYS: Callable[[], Any] = escape_keys.terminal_keys
+# CHANGED (2026-10-08, s-start-speed): the start step from the Enter of a
+# message to the build of its session (the payload checks, the card facts
+# and the card values). The session then tells its own start steps
+# (section_session.PREPARING_SESSION and the next ones). Owner report,
+# 2026-10-08: "5 minutes later, it just showed EDU educat 7 talk wwaiting
+# for the gateway, request 1".
+PREPARING_CARD = "preparing the card"
 # The state of a slot that a cut message gives back, and the draft fields.
 _SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
                 "last_check_message", "no_valid_path_remaining",
@@ -1297,6 +1304,18 @@ def _show_reply(screen: Any, reply: str) -> None:
             screen.line(f"{bar} {line}" if line else bar, 4)
 
 
+def _start_step(status: Callable[..., None] | None, name: str) -> None:
+    """Tell the live line the start step ``name``. A status that takes no
+    start step, or that fails, changes nothing. Added (2026-10-08,
+    s-start-speed)."""
+    if status is None:
+        return
+    try:
+        status(phase=name)
+    except Exception:  # noqa: BLE001 - the live line is only a display
+        pass
+
+
 def _stop_reason(error: BaseException) -> str:
     fault = section_session.gateway_fault(error)
     if fault is not None:
@@ -1432,6 +1451,11 @@ def talk(
             # (compare_ask).
             mode = (CHANGE_MODE if session is not None
                     and session.mode == CHANGE_MODE else START_MODE)
+        # CHANGED (2026-10-08, s-start-speed): the start of the message for
+        # the log row of request 1 (prep_seconds): the Enter. The token
+        # question of a comparison now comes at the first comparison tool
+        # (compare_ask), after request 1, so it is not in prep_seconds.
+        entered = readiness_chat.start_clock()
         try:
             if pending is not None:
                 pending.settle(lambda: screen.dim(WAIT_LINE))
@@ -1445,12 +1469,19 @@ def talk(
                 if session.crosstab is not None:
                     carried = dict(session.crosstab.temporary)
                 session = None
+            # CHANGED (2026-10-08, s-start-speed): the live line starts
+            # before the session is built, and names each start step with
+            # its seconds. Before, it started after the build and the
+            # sign-in, so the person saw nothing until request 1.
+            if before_turn is not None:
+                before_turn()
+            _start_step(status, PREPARING_CARD if session is None
+                        else section_session.PREPARING_REQUEST)
             if session is None:
                 session = start(message, mode, runner_factory, status=status,
                                 held=held, readme=readme, temporary=carried,
-                                calc_ask=calc_ask, compare_ask=compare_ask)
-            if before_turn is not None:
-                before_turn()
+                                calc_ask=calc_ask, compare_ask=compare_ask,
+                                prep_started=entered)
             reply = session.ask(message, keys=KEYS())
         except MessageCut:
             if session is None or not session.accepted:
@@ -1582,6 +1613,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            earlier_provider: Any = None,
            calc_ask: Callable[[list[str]], bool | None] | None = None,
            compare_ask: Callable[[int | None], bool | None] | None = None,
+           prep_started: float | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1601,7 +1633,11 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     variables of a question session that a change session takes over.
 
     CHANGED (2026-10-08, no word triggers): ``compare_ask`` goes to the
-    session: the token question of its first comparison tool."""
+    session: the token question of its first comparison tool.
+
+    CHANGED (2026-10-08, s-start-speed): ``prep_started`` is the start of
+    the message on readiness_chat.start_clock. The log row of request 1
+    counts its prep_seconds from it."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -1660,6 +1696,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
                                                    [variable]),
         # CHANGED (2026-10-05, option B): the column index of an LS card.
         column_index=column_index,
+        # CHANGED (2026-10-08, s-start-speed): the start of the message.
+        prep_started=prep_started,
     )
     if temporary and session.crosstab is not None:
         session.crosstab.temporary = dict(temporary)

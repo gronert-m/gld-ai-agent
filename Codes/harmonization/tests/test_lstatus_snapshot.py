@@ -309,6 +309,15 @@ the header gets "GLD lstatus" between "result" and "people", and the row
 the new files holds only these two lines. lstatus-card-failure and
 lstatus-reader did not change.
 
+CHANGED (2026-10-08, s-start-speed): lstatus-reader.txt was made again once
+from build_texts(). Owner report, 2026-10-08: "5 minutes later, it just
+showed EDU educat 7 talk wwaiting for the gateway, request 1". The reader
+session now tells the live line its three start steps while it is built
+(section_session.build_signed_in). The "status" part of the text holds
+three new entries before the first action: "preparing the session",
+"signing in" and "preparing the request" (new lines 337 to 345). A diff of
+the old and the new file holds only these lines. No other golden changed.
+
 The texts are the reader session and the cards with their keys. Each
 temporary path, time stamp and hash becomes a fixed word before the save and
 before the comparison. The fixtures give no model call and no network call.

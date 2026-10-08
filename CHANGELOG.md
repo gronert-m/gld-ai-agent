@@ -17,6 +17,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the start of a session shows each step, and one sign-in serves 30 minutes (hash: pending)
+
+What changed:
+- From the Enter of an `[s]` message to request 1, the live line now names
+  each **start step** with its running seconds. For example (the numbers
+  are invented): "preparing the card (12 s)", "preparing the session
+  (1 s)", "signing in (3 s)", "preparing the request (2 s)", then "waiting
+  for the gateway, request 1, 0:40". The find, the questionnaire read and
+  the fill show the same steps from "preparing the session". An action
+  before request 1, for example "reading an earlier GLD year", also shows
+  its seconds.
+- When the sign-in takes more than 20 seconds, the screen prints one line:
+  "The WB sign-in is slow or waiting. Look for a Microsoft sign-in window
+  (Alt+Tab)."
+- The **request log** line of request 1 of each session has two new
+  fields. `prep_seconds` is the time from the start of the session (or from
+  the Enter of the `[s]` message) to the send of request 1.
+  `sign_in_seconds` is the time of the sign-in. Both are ages of steps,
+  never a value.
+- A process keeps one signed-in client, the **held client**, and gives it
+  to each new session for 30 minutes. Before, each find, fill and `[s]`
+  session signed in again. After 30 minutes, or after an HTTP 401 from the
+  gateway, the next session signs in again. The checks of the team name and
+  the gateway address still run for each session.
+
+Why: the owner's report of 2026-10-08 on the GHA 2025 QLFS: "5 minutes
+later, it just showed EDU educat 7 talk wwaiting for the gateway, request
+1". The code started the live line of `[s]` only after it built the session
+and signed in, so the screen showed nothing during that time. The find had
+the same order. The cause of the 5 minutes is not known yet. The new lines
+and the two log fields show which step takes the time.
+
+What you will see: a live line right after the Enter, one hint line when
+the sign-in waits, and fewer sign-ins. If "signing in" runs for a long
+time, look for a Microsoft sign-in window. No value, contract or prompt
+changes. The token stays in the memory of the process: no file and no log
+holds it.
+
+---
+
 ## 2026-10-08: the education cards apply the education-age rule (hash: pending)
 
 What changed: the cards of `school`, `literacy`, `educat7` and

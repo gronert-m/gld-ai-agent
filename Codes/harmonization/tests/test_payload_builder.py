@@ -1516,8 +1516,19 @@ class PayloadBuilderTests(unittest.TestCase):
             "output_tokens", "reasoning_tokens", "tool_calls", "outcomes",
             "empty_reply", "elapsed_seconds", "error_type",
             "variables", "last_request_notice",
+            # CHANGED (2026-10-08, s-start-speed): the line of request 1 also
+            # holds the ages of the start steps. The test now also asserts
+            # that only request 1 holds them and that they are numbers, so it
+            # asserts more than before. Owner report, 2026-10-08: "5 minutes
+            # later, it just showed EDU educat 7 talk wwaiting for the
+            # gateway, request 1".
+            "prep_seconds", "sign_in_seconds",
         }
         self.assertTrue(all(set(record) <= allowed_log_fields for record in records))
+        for name in ("prep_seconds", "sign_in_seconds"):
+            self.assertEqual([True, False, False, False],
+                             [name in record for record in records])
+            self.assertIsInstance(records[0][name], float)
         self.assertEqual([[], [], ["lstatus"], ["lstatus"]],
                          [record["variables"] for record in records])
         self.assertFalse(any("last_request_notice" in record for record in records))

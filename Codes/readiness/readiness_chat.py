@@ -1503,6 +1503,18 @@ def request_record(*, request_no, status, incomplete_reason=None,
     return record
 
 
+def start_fields(start: dict, first_sent: float) -> dict:
+    """The start times of the record of request 1, in seconds.
+
+    Added (2026-10-08, s-start-speed). ``prep_seconds`` is the time from the
+    start of the session (or the Enter of an [s] message) to the send of
+    request 1. ``sign_in_seconds`` is the time of the sign-in step, near 0
+    when the session got the held client. Both are ages of steps only."""
+    prep = max(float(first_sent) - float(start["prep_started"]), 0.0)
+    return {"prep_seconds": round(prep, 3),
+            "sign_in_seconds": round(float(start["sign_in_seconds"] or 0.0), 3)}
+
+
 def _notify(observer, record: dict) -> None:
     """Give one record to the observer. An observer fault never stops
     the turn."""
@@ -1644,6 +1656,22 @@ def _waiting(control, number: int) -> None:
         pass
 
 
+# CHANGED (2026-10-08, s-start-speed): the clock of the start times of a
+# runner: the start of a session, the sign-in and the send of request 1. A
+# session and the [s] conversation read their start from it too, so all the
+# start times are on one clock. A test replaces it.
+start_clock = time.monotonic
+
+
+def _sent(control) -> None:
+    """Keep the time of the send of request 1 in the request control
+    (``first_sent``). A later request and a control with no such field
+    change nothing. Added (2026-10-08, s-start-speed)."""
+    if getattr(control, "first_sent", 0) is None \
+            and _request_number(control) == 1:
+        control.first_sent = start_clock()
+
+
 def _create_completion(client, kwargs, control, observer, names,
                        retries=None, spent=0):
     """Send one chat-completions request. A failed request gets an error
@@ -1655,6 +1683,8 @@ def _create_completion(client, kwargs, control, observer, names,
     server retry left says so (_error_record)."""
     request_client = control.client_for_request(client) if control else client
     _waiting(control, _request_number(control) or 0)
+    # CHANGED (2026-10-08, s-start-speed): the send of request 1.
+    _sent(control)
     started = time.monotonic()
     try:
         return (request_client.chat.completions.create(**kwargs),
@@ -1879,6 +1909,8 @@ def _create_response(client, kwargs, control, observer, names,
     server retry left says so (_error_record)."""
     request_client = control.client_for_request(client) if control else client
     _waiting(control, _request_number(control) or 0)
+    # CHANGED (2026-10-08, s-start-speed): the send of request 1.
+    _sent(control)
     started = time.monotonic()
     try:
         return (request_client.responses.create(**kwargs),
@@ -2329,6 +2361,19 @@ class ChatRunner:
         self._watch["observer"] = observer
         return True
 
+    def set_prep_start(self, started: float) -> bool:
+        """Count prep_seconds of request 1 from ``started``, a time on
+        start_clock: the start of the session build, or the Enter of an [s]
+        message. Without it the count starts at build_runner.
+
+        Added (2026-10-08, s-start-speed). Returns False when this runner
+        has no holder for it (a custom runner); nothing changes then."""
+        start = (self._watch or {}).get("start")
+        if not isinstance(start, dict):
+            return False
+        start["prep_started"] = float(started)
+        return True
+
     def set_prompt_cache_key(self, key: str | None) -> bool:
         """Send ``key`` as the prompt cache key of the later requests.
 
@@ -2506,6 +2551,10 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
     token numbers, the tool names, one outcome per call, whether the
     reply was empty, and the seconds the request took. Without an
     observer the runner behaves exactly as before.
+
+    CHANGED (2026-10-08, s-start-speed): the record of request 1 also holds
+    prep_seconds and sign_in_seconds (start_fields). The client is the
+    signed-in client of the process (wb_auth.shared_client).
     """
     if provider != "company":
         raise ValueError(
@@ -2517,23 +2566,50 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
     # run (the keys phase, then the person's own wait at the duplicate
     # step, then the joins) no longer dies on the first call after the
     # token expired.
-    box = {"client": wb_auth.company_client()}
+    # CHANGED (2026-10-08, s-start-speed): the client is the signed-in
+    # client of the process (wb_auth.shared_client), while it is younger
+    # than 30 minutes. A refresh after a 401 signs in again, unless another
+    # session already did. ``start`` holds the start of the session (the
+    # start of this build until set_prep_start) and the seconds of the
+    # sign-in, for the log row of request 1.
+    start = {"prep_started": start_clock(), "sign_in_seconds": None,
+             "given": False}
+    box = {"client": wb_auth.shared_client()}
+    start["sign_in_seconds"] = max(start_clock() - start["prep_started"], 0.0)
 
     def refresh() -> None:
-        box["client"] = wb_auth.company_client()
+        box["client"] = wb_auth.shared_client(expired=box["client"])
 
     model = wb_auth.company_model()
     control = RequestControl()
     # CHANGED (2026-10-01, B4a item 2): "server_retries" is 0 by default,
     # so a runner retries a server error only after set_server_retries.
     watch = {"observer": observer, "prompt_cache_key": None,
-             "server_retries": 0}
+             "server_retries": 0, "start": start}
+
+    def observed():
+        """The observer of a turn. The record of request 1 gets
+        prep_seconds and sign_in_seconds (Added 2026-10-08, s-start-speed):
+        ages of steps, never a value. None stays None, so a runner without
+        an observer behaves as before."""
+        given = watch["observer"]
+        if given is None:
+            return None
+
+        def tell(record: dict) -> None:
+            if (not start["given"] and control.first_sent is not None
+                    and record.get("request_no") == 1):
+                start["given"] = True
+                record = {**record, **start_fields(start, control.first_sent)}
+            given(record)
+        return tell
+
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
         run_turn = lambda text: turn_openai(
             box["client"], model, messages, tools, dispatch, control=control,
-            observer=watch["observer"], retries=watch,
+            observer=observed(), retries=watch,
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -2553,7 +2629,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
         history = state["input"]  # user turns are appended here
         run_turn = lambda text: turn_responses(
             box["client"], model, state, tools, dispatch, control=control,
-            observer=watch["observer"],
+            observer=observed(),
             prompt_cache_key=watch.get("prompt_cache_key"),
             retries=watch,
         )

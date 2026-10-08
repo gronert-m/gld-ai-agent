@@ -698,6 +698,15 @@ class TheWaitLineTests(FindCase):
             output_root=self.work, runner_factory=factory,
             status=lambda **fields: told.append(fields))
         self.assertEqual(1, len(heard))
+        # CHANGED (2026-10-08, s-start-speed): the build of the session
+        # tells its start steps first (section_session.build_signed_in), so
+        # the status heard three steps before the hook. The test asserted
+        # the whole list; it now asserts the three steps, then the same two
+        # wait calls of the hook.
+        self.assertEqual([{"phase": section_session.PREPARING_SESSION},
+                          {"phase": section_session.SIGNING_IN},
+                          {"phase": section_session.PREPARING_REQUEST}], told)
+        told.clear()
         heard[0](4)
         heard[0](0)
         self.assertEqual([{"waiting": 4}, {"waiting": 0}], told)

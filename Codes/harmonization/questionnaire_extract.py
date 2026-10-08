@@ -580,6 +580,10 @@ class QuestionnaireReadSession:
         calc: Any = None,
     ) -> None:
         self.status = status
+        # CHANGED (2026-10-08, s-start-speed): the start of the session and
+        # its first start step (section_session.PREPARING_SESSION).
+        self._prep_started = readiness_chat.start_clock()
+        self._tell(phase=section_session.PREPARING_SESSION)
         # CHANGED (2026-10-07, calculation tool): run_calculation on the
         # confirmed assembled dataset (section_session.calculator_for), or
         # None. A read has no person, so flagged code does not run.
@@ -658,7 +662,10 @@ class QuestionnaireReadSession:
         # has no section and its prompt has no such passage.
         # CHANGED (2026-10-06, document map): the map passage stays only
         # with a map slice (prompt_for_map).
-        self.runner = build(
+        # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
+        # step (section_session.build_signed_in).
+        self.runner = section_session.build_signed_in(
+            build, self._tell, self._prep_started,
             "company", section_session.prompt_for_tools(
                 section_session.prompt_for_section(
                     prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
@@ -2426,6 +2433,8 @@ def find_or_load(
     (section_run.run_agent, covering). The find also runs when the payload
     lists no questionnaire: then no file is attached and the question list
     may be empty. ``before_find`` runs just before a model request.
+    CHANGED (2026-10-08, s-start-speed): it runs before the build of the
+    find session, because the build signs in.
     """
     survey = Path(survey).resolve()
     section = str(section).upper()
@@ -2468,6 +2477,12 @@ def find_or_load(
             "reads": session.reads(),
         }, root=root)
 
+    # CHANGED (2026-10-08, s-start-speed): ``before_find`` (the live line of
+    # the find) runs before the session is built. The build and its sign-in
+    # are start steps of the find, so the live line names them. Before, it
+    # ran after the build, and the sign-in had no line.
+    if before_find is not None:
+        before_find()
     session = SectionFindSession(
         shared_payload=shared,
         task_payloads=tasks,
@@ -2489,8 +2504,6 @@ def find_or_load(
         # 2026-10-08: "ok yes please remove that tool out of find and
         # fill". It was added on 2026-10-07 (calculation tool).
     )
-    if before_find is not None:
-        before_find()
     find = _kept_run(session, what=f"{section} find", say=say)
     if session.dropped:
         _say_line(dim, dropped_line(section, session.dropped))

@@ -335,6 +335,15 @@ A valid questionnaire extract is already accepted. Do not call any tool again; e
 == status ==
 [
   {
+    "phase": "preparing the session"
+  },
+  {
+    "phase": "signing in"
+  },
+  {
+    "phase": "preparing the request"
+  },
+  {
     "action": "checking the questionnaire extract"
   },
   {

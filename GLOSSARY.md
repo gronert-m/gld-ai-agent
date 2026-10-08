@@ -1490,6 +1490,26 @@ build B1: before, only GEO could run.)
 > spec: "R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from
 > B1" (the runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
 
+**Start steps.** The steps of a session before its request 1. The live line
+names each one with its running seconds, for example "signing in (3 s)".
+In order, the steps are:
+- "preparing the card": only in a **card conversation**, from the Enter of
+  the message to the build of its session;
+- "preparing the session": the build of the session;
+- "signing in": the sign-in to the **bank gateway**, or the **held
+  client**;
+- "preparing the request": the opening message and the look-ups before the
+  send.
+
+An action of the session before request 1, for example "reading an earlier
+GLD year", is a start step too. The start steps end when request 1 goes to
+the gateway. The live line then says "waiting for the gateway, request 1,
+m:ss". A sign-in that takes more than 20 seconds prints one line: "The WB
+sign-in is slow or waiting. Look for a Microsoft sign-in window (Alt+Tab)."
+The find, the questionnaire read, the fill and each card conversation have
+start steps. Added on 2026-10-08 (owner report: "5 minutes later, it just
+showed EDU educat 7 talk wwaiting for the gateway, request 1").
+
 **Whole run.** The run of the whole survey after one yes on the **plan
 page**. You type `harmonization "<survey folder>"` with no flag. The run
 checks the **agent table**, then runs the 9 **agents** in order and shows
@@ -3175,7 +3195,12 @@ that submits proposals also has `variables`: the variables that the request
 submitted or repaired, by name, in call order ([] for none). The field
 `variable` keeps the batch code, for example "IND". The line of the request
 that carried the **last-request notice** has `"last_request_notice": true`.
-The find and the questionnaire read keep their lines. The attempt's immutable receipts,
+The find and the questionnaire read keep their lines. From 2026-10-08 the
+line of request 1 of each session also has `prep_seconds` (the seconds from
+the start of the session, or from the Enter of an [s] message, to the send
+of request 1) and `sign_in_seconds` (the seconds of the sign-in, near 0 with
+the **held client**). They are ages of **start steps**, never a value.
+The attempt's immutable receipts,
 rather than a special session-end log row, record whether a proposal was
 accepted or the attempt failed.
 
@@ -3706,6 +3731,15 @@ network comes before it. `--sign-in` answers it with no prompt. A run with
 no person at the keyboard takes `WB_AUTH_METHOD` and says so in one line.
 The answer holds for every program the run starts. A launch that cannot
 make a model call does not ask.
+
+**Held client.** The one signed-in client of the **bank gateway** that a
+process keeps in its memory. A new session of the same process gets it with
+no sign-in while it is younger than 30 minutes. After 30 minutes, or after
+the gateway refuses the token (HTTP 401), the next session signs in again.
+The checks of the team name, the gateway address and the sign-in method run
+for each session first. No file, no log and no variable of the environment
+holds the client or its token. `wb_auth.shared_client` keeps it. Added on
+2026-10-08.
 
 **Gateway error.** An error of the **bank gateway**, not of the model: HTTP
 429, 500, 502, 503 or 504, a connection error or a timeout. Code reads the

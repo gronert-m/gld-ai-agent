@@ -81,10 +81,16 @@ class RecordCase(unittest.TestCase):
         self.assertEqual(2, second["request_no"])
         self.assertEqual([], second["tool_calls"])
         self.assertFalse(second["empty_reply"])
-        self.assertEqual(set(first), {
-            "request_no", "status", "incomplete_reason", "input_tokens",
-            "output_tokens", "reasoning_tokens", "tool_calls", "outcomes",
-            "empty_reply", "elapsed_seconds"})
+        # CHANGED (2026-10-08, s-start-speed): the record of request 1 also
+        # holds prep_seconds and sign_in_seconds, the ages of the start
+        # steps. The test asserted the key set of request 1 only; it now
+        # asserts the two new keys on request 1 and the old key set on
+        # request 2, so it asserts more than before.
+        keys = {"request_no", "status", "incomplete_reason", "input_tokens",
+                "output_tokens", "reasoning_tokens", "tool_calls", "outcomes",
+                "empty_reply", "elapsed_seconds"}
+        self.assertEqual(set(first), keys | {"prep_seconds", "sign_in_seconds"})
+        self.assertEqual(set(second), keys)
         # The sentinel sat in the model's text and arguments only.
         self.assertNotIn(gw.SENTINEL, json.dumps(records))
         self.assertEqual(2, len(dispatch.calls))

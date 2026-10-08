@@ -43,6 +43,10 @@ Five rules:
     module imports fine on a machine without them (a laptop at home, CI),
     and only ``company_client`` needs them installed.
 
+CHANGED (2026-10-08, s-start-speed): ``shared_client`` keeps one signed-in
+client for each process and gives it to each new session while it is
+younger than 30 minutes. The token stays in memory only.
+
 Settings (an environment variable, or ~/.gld-readiness/config.json):
 
   WB_TEAM_NAME          required - the team name the gateway bills to.
@@ -66,6 +70,8 @@ import importlib.util
 import os
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -504,3 +510,78 @@ def company_client():
             "the model client does not hold the checked gateway address, "
             "so no model call was made.")
     return client
+
+
+# ---------------------------------------------------------------------------
+# one signed-in client for each process
+# ---------------------------------------------------------------------------
+
+# CHANGED (2026-10-08, s-start-speed): the age at which the held client of
+# the process is no longer given to a new session, in seconds. Owner report,
+# 2026-10-08: about 5 minutes passed between the Enter of an [s] message and
+# "waiting for the gateway, request 1", and each session signed in again.
+CLIENT_REUSE_SECONDS = 30 * 60
+
+# The clock of the client age. A test replaces it.
+_now = time.monotonic
+
+# The held client, the time of its sign-in, the settings it was made with,
+# and the function that made it. It lives in the memory of this process
+# only: no file, no log and no environment variable holds the client or its
+# token.
+_held: dict = {"client": None, "since": None, "key": None, "maker": None}
+_held_lock = threading.Lock()
+
+
+def _client_key() -> tuple | None:
+    """The settings that decide the client, or None when a check fails.
+
+    A failed check (no team name, a refused address, an unknown method)
+    gives None. The caller then calls company_client, which raises the same
+    error, so the rules of company_client hold for each new session."""
+    try:
+        return (require_team(), gateway_base_url(), sign_in_method(),
+                gld_settings.get("WB_AUTH_ENV", DEFAULT_AUTH_ENV),
+                gld_settings.get("WB_AUTH_SCOPE"))
+    except CompanyAuthError:
+        return None
+
+
+def shared_client(*, expired: object = None):
+    """The signed-in client of this process: the held client while it is
+    younger than CLIENT_REUSE_SECONDS, else a new one from company_client.
+
+    ``expired`` is the client of a session that got a 401. When the held
+    client is that client, it is dropped and a new sign-in follows. When
+    another session already signed in again, its newer client is given.
+
+    The team name, the address and the method are checked at each call,
+    before a held client is given. A failed check never gives the held
+    client: company_client then raises its own error. A held client counts
+    only for the settings it was made with, and only while company_client
+    is the function that made it (a test that replaces company_client gets
+    a client of its own). The lock makes one sign-in at a time; a second
+    session waits for it and then gets the same client.
+    """
+    key = _client_key()
+    with _held_lock:
+        if expired is not None and _held["client"] is expired:
+            _held.update(client=None, since=None, key=None, maker=None)
+        held = _held["client"]
+        if (held is not None and key is not None and _held["key"] == key
+                and _held["maker"] is company_client
+                and _now() - _held["since"] < CLIENT_REUSE_SECONDS):
+            return held
+        maker = company_client
+        client = maker()
+        if key is None:
+            _held.update(client=None, since=None, key=None, maker=None)
+        else:
+            _held.update(client=client, since=_now(), key=key, maker=maker)
+        return client
+
+
+def forget_client() -> None:
+    """Drop the held client, so the next session signs in again."""
+    with _held_lock:
+        _held.update(client=None, since=None, key=None, maker=None)

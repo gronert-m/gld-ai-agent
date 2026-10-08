@@ -40,6 +40,10 @@ class RequestControl:
         # request number) and the end (0) of each request. The turn
         # functions of readiness_chat call it; None calls nothing.
         self.wait_hook = None
+        # CHANGED (2026-10-08, s-start-speed): the time of the send of
+        # request 1 on readiness_chat.start_clock, or None before it. The
+        # log row of request 1 reads it (prep_seconds).
+        self.first_sent = None
 
     def configure(self, *, max_requests: int | None = None, deadline=None,
                   clock=time.monotonic, should_stop=None):

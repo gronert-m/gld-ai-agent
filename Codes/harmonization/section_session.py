@@ -2898,11 +2898,17 @@ class ValueFreeRequestLog:
     # Only the observer of a variable session writes them. Owner,
     # 2026-10-01: "why dont we specify which variable was proposed? rather
     # than variable: IND".
+    # CHANGED (2026-10-08, s-start-speed): "prep_seconds" and
+    # "sign_in_seconds", on the row of request 1 of a session only
+    # (readiness_chat.start_fields): the seconds from the start of the
+    # session (or the Enter of an [s] message) to the send of request 1, and
+    # the seconds of the sign-in. Ages of steps, never a value.
     _FIELDS = (
         "request_no", "status", "incomplete_reason", "input_tokens",
         "output_tokens", "reasoning_tokens", "cached_tokens", "tool_calls",
         "outcomes", "empty_reply", "elapsed_seconds", "error_type",
-        "variables", "last_request_notice",
+        "variables", "last_request_notice", "prep_seconds",
+        "sign_in_seconds",
     )
 
     def __init__(self, path: Path | str, *, agent: str, variable: str,
@@ -2982,6 +2988,50 @@ def set_wait_hook(runner: Any, tell: Callable[..., None]) -> None:
     setter = getattr(runner, "set_wait_hook", None)
     if callable(setter):
         setter(lambda number: tell(waiting=number))
+
+
+# CHANGED (2026-10-08, s-start-speed): the start steps of a session, which
+# the live line names with their running seconds until request 1
+# (run_common._LiveLine, ``phase``). Owner report, 2026-10-08: "5 minutes
+# later, it just showed EDU educat 7 talk wwaiting for the gateway, request
+# 1". card_conversation.talk adds the step of the card before them.
+PREPARING_SESSION = "preparing the session"
+SIGNING_IN = "signing in"
+PREPARING_REQUEST = "preparing the request"
+# The one plain line of a sign-in that passes SIGN_IN_HINT_SECONDS.
+SIGN_IN_HINT = ("The WB sign-in is slow or waiting. Look for a Microsoft "
+                "sign-in window (Alt+Tab).")
+SIGN_IN_HINT_SECONDS = 20
+
+
+def build_signed_in(build: Callable[..., Any], tell: Callable[..., None],
+                    started: float, *args: Any, **kwargs: Any) -> Any:
+    """Build the runner of a session, which signs in, under the start step
+    SIGNING_IN, and then tell PREPARING_REQUEST.
+
+    Added (2026-10-08, s-start-speed). When the build takes more than
+    SIGN_IN_HINT_SECONDS, ``tell`` gets the notice SIGN_IN_HINT once, from a
+    watcher thread, while the build still waits. A fast build tells no
+    notice. ``started`` is the start of the session on
+    readiness_chat.start_clock; the runner counts the prep_seconds of
+    request 1 from it (set_prep_start). A custom runner ignores it."""
+    tell(phase=SIGNING_IN)
+    done = threading.Event()
+
+    def hint() -> None:
+        if not done.wait(SIGN_IN_HINT_SECONDS):
+            tell(notice=SIGN_IN_HINT)
+
+    threading.Thread(target=hint, name="sign-in-hint", daemon=True).start()
+    try:
+        runner = build(*args, **kwargs)
+    finally:
+        done.set()
+    setter = getattr(runner, "set_prep_start", None)
+    if callable(setter):
+        setter(started)
+    tell(phase=PREPARING_REQUEST)
+    return runner
 
 
 def _interruption(error: BaseException) -> dict[str, str]:
@@ -3165,10 +3215,18 @@ class VariableAgentSession:
         status: Callable[..., None] | None = None,
         questionnaire_extract: Mapping[str, Any] | None = None,
         documents: Any = None,
+        start_steps: bool = True,
     ) -> None:
         # The live line of the caller: ``status(action=...)`` names the
         # current tool call, ``status(tokens=...)`` counts one model reply.
         self.status = status
+        # CHANGED (2026-10-08, s-start-speed): the start of the session and
+        # its first start step. A fill slot (start_steps False) signs in to
+        # nothing and tells no start step.
+        self._start_steps = start_steps
+        self._prep_started = readiness_chat.start_clock()
+        if start_steps:
+            self._tell(phase=PREPARING_SESSION)
         # CHANGED (2026-10-02, document access): the document list of
         # document_access (a DocumentSet). None keeps shared["questionnaires"].
         self.documents = documents
@@ -3459,10 +3517,16 @@ class VariableAgentSession:
             system_prompt = GENERIC_PROMPT.read_text(encoding="utf-8")
         # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
         # names read_questionnaire_file only when the request offers it.
-        self.runner = build(
-            "company", prompt_for_tools(system_prompt, self.tools),
-            self.tools, self.dispatch, observer=self._observe_request,
-        )
+        # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
+        # step (build_signed_in), except in a fill slot.
+        arguments = ("company", prompt_for_tools(system_prompt, self.tools),
+                     self.tools, self.dispatch)
+        if self._start_steps:
+            self.runner = build_signed_in(
+                build, self._tell, self._prep_started, *arguments,
+                observer=self._observe_request)
+        else:
+            self.runner = build(*arguments, observer=self._observe_request)
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, variable))
         # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
         set_server_retries(self.runner, session_limits.SERVER_RETRIES)
@@ -4655,7 +4719,13 @@ class SectionFillSession(VariableAgentSession):
         keys: Any = None,
         stop_question: Callable[[list[str], Callable[[str], bool]], None]
         | None = None,
+        prep_started: float | None = None,
     ) -> None:
+        # CHANGED (2026-10-08, s-start-speed): ``prep_started`` is the start
+        # of the session on readiness_chat.start_clock (the Enter of an [s]
+        # message), or None for the start of this build.
+        self._prep_started = (readiness_chat.start_clock()
+                              if prep_started is None else float(prep_started))
         # CHANGED (2026-10-06, Escape stops one variable): the key source and
         # the stop question of the run (None: no key is watched), the lock of
         # the slots, the stop notices that wait for the next tool reply, and
@@ -4675,6 +4745,8 @@ class SectionFillSession(VariableAgentSession):
         self._halted = False
         self._turn_running = False
         self.status = status
+        # CHANGED (2026-10-08, s-start-speed): the first start step.
+        self._tell(phase=PREPARING_SESSION)
         self.documents = documents
         # CHANGED (2026-10-04, routes build, addition D): the result of
         # route_chain.chain_check, the decision order of the chain, or None.
@@ -4714,6 +4786,9 @@ class SectionFillSession(VariableAgentSession):
                 agent_name=self.AGENT_NAME,
                 status=self._tell,
                 documents=documents,
+                # CHANGED (2026-10-08, s-start-speed): a slot signs in to
+                # nothing, so it tells no start step.
+                start_steps=False,
                 # CHANGED (2026-10-05, option B): the row-unit gate of
                 # lstatus, which the lstatus session had.
                 allowed_row_units=(LSTATUS_ROW_UNITS if variable == VARIABLE
@@ -4853,7 +4928,10 @@ class SectionFillSession(VariableAgentSession):
         survey = self.shared_payload.get("survey")
         survey_id = survey.get("id") if isinstance(survey, Mapping) else None
         build = runner_factory or readiness_chat.build_runner
-        self.runner = build(
+        # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
+        # step (build_signed_in).
+        self.runner = build_signed_in(
+            build, self._tell, self._prep_started,
             "company", prompt_for_tools(self._prompt_text(), self.tools),
             self.tools, self.dispatch, observer=self._observe_request,
         )

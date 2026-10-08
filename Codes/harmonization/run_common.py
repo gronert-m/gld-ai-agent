@@ -623,6 +623,11 @@ class _LiveLine:
         # it started, or None. Owner, 2026-10-03: "its been checking the
         # find result for 10 minutes now.. whsts goin gon".
         self.waiting: tuple[int, float] | None = None
+        # CHANGED (2026-10-08, s-start-speed): the start step of a session
+        # and the time it started, or None. Owner report, 2026-10-08: "5
+        # minutes later, it just showed EDU educat 7 talk wwaiting for the
+        # gateway, request 1". The start steps end at request 1.
+        self.phase: tuple[str, float] | None = None
         # CHANGED (2026-10-06, Escape stops one variable): True while the
         # person answers the stop question of a fill (hold). The fill goes
         # on in its worker thread: its replies still count, and the line
@@ -658,11 +663,31 @@ class _LiveLine:
             self.active = True
         self.step_name = name
         self.checked = self.checked or name == "checking"
+        # CHANGED (2026-10-08, s-start-speed): a new step ends the start
+        # steps of the step before.
+        self.phase = None
         self.tell(action=action)
 
+    def _now(self) -> float:
+        """The clock of the start steps and of the wait line. A test
+        replaces it. Added (2026-10-08, s-start-speed)."""
+        return time.monotonic()
+
     def tell(self, *, action: str | None = None, tokens: int | None = None,
-             cached: int | None = None, waiting: int | None = None) -> None:
+             cached: int | None = None, waiting: int | None = None,
+             phase: str | None = None, notice: str | None = None) -> None:
         """The current action, or the tokens of one model reply.
+
+        CHANGED (2026-10-08, s-start-speed): ``phase`` names a start step of
+        a session (section_session.SIGNING_IN, for example). The action part
+        then says "<step> (N s)", with the whole seconds of the step, and
+        the styled line updates them each second. An action that comes
+        before request 1 is a start step too. The start steps end when
+        request 1 goes to the gateway, when a reply comes, and at the next
+        step(). An empty ``phase`` ends them. A told step with the name of
+        the current one keeps its seconds. ``notice`` prints one plain line
+        above the live line (the slow sign-in line), unless the line is held
+        for a question.
 
         CHANGED (2026-09-29, prompt cache): ``cached`` is the cached input
         tokens of the reply. The line shows them when the sum is above zero.
@@ -676,24 +701,40 @@ class _LiveLine:
         """
         with self._lock:
             self._tell(action=action, tokens=tokens, cached=cached,
-                       waiting=waiting)
+                       waiting=waiting, phase=phase, notice=notice)
 
     def _tell(self, *, action: str | None, tokens: int | None,
-              cached: int | None, waiting: int | None) -> None:
+              cached: int | None, waiting: int | None,
+              phase: str | None = None, notice: str | None = None) -> None:
         """The body of tell, under the lock. CHANGED (2026-10-06, Escape
         stops one variable): a held line counts and does not draw."""
         if tokens is not None:
             self.requests += 1
             self.tokens += max(int(tokens), 0)
+            # CHANGED (2026-10-08, s-start-speed): a reply ends the start
+            # steps.
+            self.phase = None
         if cached is not None:
             self.cached += max(int(cached), 0)
         if action:
             self.action = proposal_review._terminal_text(action).strip()
+            # CHANGED (2026-10-08, s-start-speed): an action before request
+            # 1 is a start step, with its own seconds.
+            if self.phase is not None:
+                self._start_step(self.action)
+        if phase is not None:
+            self._start_step(proposal_review._terminal_text(phase).strip())
         if waiting is not None:
-            self.waiting = ((int(waiting), time.monotonic())
+            self.waiting = ((int(waiting), self._now())
                             if int(waiting) > 0 else None)
+            if int(waiting) > 0:
+                # CHANGED (2026-10-08, s-start-speed): request 1 ends the
+                # start steps; the wait line has its own clock.
+                self.phase = None
         if self.held:
             return
+        if notice:
+            self.screen.line(proposal_review._terminal_text(notice).strip())
         if self.screen.styled:
             if self.block is None:
                 block = progress.LiveBlock(1).start(
@@ -706,15 +747,33 @@ class _LiveLine:
             self.printed = (self.step_name, self._action_text(False))
             self.screen.line(", ".join(self.parts(clock=False)))
 
+    def _start_step(self, name: str) -> None:
+        """Start the start step ``name``, or end the start steps when it is
+        empty. The current step keeps its seconds. Added (2026-10-08,
+        s-start-speed)."""
+        if not name:
+            self.phase = None
+        elif self.phase is None or self.phase[0] != name:
+            self.phase = (name, self._now())
+
     def _action_text(self, clock: bool = True) -> str:
-        """The action, or the wait line of a request in flight."""
+        """The action, or the wait line of a request in flight.
+
+        CHANGED (2026-10-08, s-start-speed): a start step shows "<step> (N
+        s)", and the plain line (``clock`` False) shows its name only."""
         if self.waiting is None:
+            if self.phase is not None:
+                name, since = self.phase
+                if not clock:
+                    return name
+                seconds = int(max(self._now() - since, 0.0))
+                return f"{name} ({seconds:,} s)"
             return self.action
         number, since = self.waiting
         words = f"{WAITING_GATEWAY}, request {number}"
         if not clock:
             return words
-        return f"{words}, {progress.task_clock(time.monotonic() - since)}"
+        return f"{words}, {progress.task_clock(self._now() - since)}"
 
     def parts(self, clock: bool = True) -> list[str]:
         total = progress.task_clock(time.monotonic() - self.started)
@@ -741,6 +800,9 @@ class _LiveLine:
             self.active = False
             self.printed = None
             self.waiting = None
+            # CHANGED (2026-10-08, s-start-speed): a closed line has no
+            # start step.
+            self.phase = None
             # CHANGED (2026-10-06, Escape stops one variable): a closed line
             # is not held.
             self.held = False
