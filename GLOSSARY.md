@@ -2672,6 +2672,17 @@ the run that keeps an identifier from the data, at the owner's request. The
 harmonization run puts no value of it in a payload, a prompt or a request,
 and no tool that the model can call reads it (`household_guard.py`).
 
+**International organization (ocusec).** An employer such as a UN agency,
+the World Bank, or another multilateral or intergovernmental body. The
+`ocusec` pages map it to code 2 ('Private, NGO'), the same as an NGO
+(owner, 2026-10-08: "Also for ocusec, international organization should be
+private"). A foreign embassy, a cooperative and a household employer keep
+the review rule: the agent documents the reason for code 2, or leaves the
+category missing and flags it. A category that combines an international
+organization with one of the three also gets a documented reason for its
+code. The contract of `ocusec` holds the rule, and no code check holds a
+mapping to it.
+
 **Universe (of a variable).** The rule of who is asked: the scope of the
 proposal, which comes from the printed "asked if" rule or the printed
 filter of the questionnaire. In NUMBERS each row inside the universe gets

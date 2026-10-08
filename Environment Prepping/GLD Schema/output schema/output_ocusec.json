@@ -1837,7 +1837,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_ocusec.json",
-    "source_sha256": "fc0a45f41c22f6d89ca1d0fbc6287c591ea45baa35994043c4cba29ed6dd83bd",
+    "source_sha256": "d0ef671ff35faa3bcf43d596b0572f739426ad8a168842e6f9a8ed32496cf9c9",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

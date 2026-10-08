@@ -61,6 +61,10 @@
     "minlaborage": {
       "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
       "branch": "harmonization-2"
+    },
+    "ocusec": {
+      "commit": "7e9093baaed8c542df10159ca0d13f2dca74e5f1",
+      "branch": "harmonization-2"
     }
   },
   "files": {

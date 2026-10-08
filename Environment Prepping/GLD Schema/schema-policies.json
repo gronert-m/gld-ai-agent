@@ -2038,8 +2038,13 @@
         "source_heading": "Construction notes"
       },
       {
+        "id": "international_organizations",
+        "statement": "Map an international organization (for example a UN agency, the World Bank, or another multilateral or intergovernmental body) to 2, the same as an NGO. This owner decision of 2026-10-08 replaces the review rule for international organizations only.",
+        "source_heading": "User decision"
+      },
+      {
         "id": "special_owners",
-        "statement": "Explicitly justify any mapping of international organizations, embassies, cooperatives or household employers; leave unsupported meanings missing and flag them.",
+        "statement": "Explicitly justify any mapping of embassies, cooperatives or household employers, also in a category that combines one of them with an international organization; leave unsupported meanings missing and flag them.",
         "source_heading": "Construction notes"
       },
       {

@@ -141,10 +141,16 @@ class ContractOutputAuditTests(unittest.TestCase):
         # pinned with VAR-ed_mod_age.md to the commit of the two pages, so
         # each page and its contract say the same. Owner, 2026-10-05: "Use
         # the data minimum". The loop below checks the new pin too.
+        # CHANGED (2026-10-08, the later list, group ocusec-international):
+        # the set holds sixteen names. VAR-ocusec.md now maps an
+        # international organization to code 2 and is pinned to the commit
+        # of the page, so the page and its contract say the same. Owner,
+        # 2026-10-08: "Also for ocusec, international organization should be
+        # private". The loop below checks the new pin too.
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
                      'weight', 'weight_q', 'unitwage', 'age', 'relationharm',
-                     'underemployment', 'nlfreason', 'minlaborage'}
+                     'underemployment', 'nlfreason', 'minlaborage', 'ocusec'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its

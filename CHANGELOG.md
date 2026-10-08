@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: an international organization is code 2 of ocusec (hash: pending)
+
+What changed: the pages of `ocusec` and the contract of `ocusec` now map an
+**international organization** to code 2 ('Private, NGO'), the same as an
+NGO.
+- VAR-ocusec.md, VAR-ocusec_2.md, VAR-ocusec_year.md and
+  VAR-ocusec_2_year.md state the rule. They say that it is your approved
+  decision of 2026-10-08, and that an approved decision ranks above the GLD
+  manuals.
+- A foreign embassy, a cooperative and a household employer keep the review
+  rule. The agent documents the reason for code 2, or leaves the category
+  missing and flags it. A category that combines an international
+  organization with one of the three also gets a documented reason for its
+  code.
+- schema-policies.json gets the User decision `international_organizations`.
+  The statement `special_owners` names only the other three categories.
+- schema-sources.json pins VAR-ocusec.md to the commit of the page.
+
+Why: the owner, 2026-10-08: "Also for ocusec, international organization
+should be private". The pages said to review an international organization
+explicitly, to not group it silently into code 2, and to leave it missing
+and flag it when its meaning does not support a code.
+
+What you will see: the contract of `ocusec` changes, so the next run on a
+survey with saved JOB work asks the paid rebuild question for JOB once. A
+yes runs the find and the fill of JOB again (paid). The other agents get no
+question. The cards and the code do not change. No check of code holds a
+mapping to the rule. The rule is in the contract that the agent reads, and
+you check the mapping of each category on the card.
+
+---
+
 ## 2026-10-08: the route table shows the GLD value of each row (hash: pending)
 
 What changed: the route table in NUMBERS has a new column, "GLD
