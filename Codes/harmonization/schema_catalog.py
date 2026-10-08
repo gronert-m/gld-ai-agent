@@ -488,6 +488,15 @@ NEEDS = {
     'unitwage': ('lstatus', 'wage_no_compen'),
 }
 
+# CHANGED (2026-10-08, the education-age rule): the approved GLD columns that
+# the education-age rule reads (template_adapter.education_age_rules). The
+# run gives them to each variable of the rule when they are approved. They
+# are no parents (NEEDS): a skipped ed_mod_age leaves the rule pending, and
+# the card shows a flag in place of "waits for ed_mod_age". Owner report,
+# 2026-10-08: "i already stipulated in edmodage that the minimum age is...
+# but still calcuates for all".
+EDUCATION_AGE_INPUTS = ('age', 'ed_mod_age')
+
 # CHANGED (2026-10-01, B2 new constructions): the detailed variable that a
 # derived variable reads (spec S7, decision B2-D29). industrycat10 and occup
 # read the approved detailed code of the same agent as an approved column,

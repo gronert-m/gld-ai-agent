@@ -237,6 +237,92 @@ def fixed_rules(variable: str, template: Template | None = None) -> tuple:
     return result
 
 
+# Added (2026-10-08, the education-age rule). The section "Correction min
+# age" of the education module clears each variable of its list when `age <
+# ed_mod_age & !missing(age)`, with `.` for a number and `""` for a text.
+# It is no line of a block, so fixed_rules does not read it. Owner report,
+# 2026-10-08 (GHA 2025 QLFS): "the universe of the educat7 is saying all...
+# but i already stipulated in edmodage that the minimum age is... but still
+# calcuates for all".
+EDUCATION_AGE_RULE = ("education_age",)
+_EDUCATION_AGE_START = "*<_% Correction min age_>"
+_EDUCATION_AGE_END = "*</_% Correction min age_>"
+_EDUCATION_AGE_LIST = re.compile(r'local\s+ed_vars\s+"(?P<names>[A-Za-z0-9_ ]+)"\Z')
+_EDUCATION_AGE_TEST = (r"\(\s*age\s*<\s*ed_mod_age\s*&\s*!\s*missing\(\s*age\s*\)"
+                       r"\s*\)")
+_EDUCATION_AGE_LINES = tuple(re.compile(pattern) for pattern in (
+    r"foreach\s+ed_var\s+of\s+local\s+ed_vars\s*\{\Z",
+    r"cap(?:ture)?\s+confirm\s+numeric\s+variable\s+`ed_var'\Z",
+    r"if\s+_rc\s*==\s*0\s*\{\Z",
+    r"replace\s+`ed_var'\s*=\s*\.\s+if\s+" + _EDUCATION_AGE_TEST + r"\Z",
+    r"\}\Z",
+    r"else\s*\{\Z",
+    r"replace\s+`ed_var'\s*=\s*\"\"\s+if\s+" + _EDUCATION_AGE_TEST + r"\Z",
+    r"\}\Z",
+    r"\}\Z",
+))
+_EDUCATION_AGE_CACHE: list[tuple[str, ...]] = []
+
+
+def education_age_variables(template: Template | None = None) -> tuple[str, ...]:
+    """The variables that the section "Correction min age" clears, in its
+    order.
+
+    Added (2026-10-08, the education-age rule). The section must hold the
+    known lines only: the list, the loop, the numeric test and the two
+    replace lines. Comments and blank lines are skipped. Any other line, a
+    missing section, or a name with no template block raises TemplateError,
+    so Python can never differ from Stata in silence. The list of the
+    pinned template is kept after the first read."""
+    if template is None and _EDUCATION_AGE_CACHE:
+        return _EDUCATION_AGE_CACHE[0]
+    source = template or Template.from_path()
+    start = source.text.find(_EDUCATION_AGE_START)
+    end = source.text.find(_EDUCATION_AGE_END)
+    if start < 0 or end < start:
+        raise TemplateError("The template has no education-age section")
+    body = re.sub(r"/\*.*?\*/", " ",
+                  source.text[start + len(_EDUCATION_AGE_START):end], flags=re.S)
+    lines = []
+    for raw in body.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if line and not line.startswith("*"):
+            lines.append(line)
+    listed = _EDUCATION_AGE_LIST.fullmatch(lines[0]) if lines else None
+    if listed is None or len(lines) != len(_EDUCATION_AGE_LINES) + 1 or not all(
+            pattern.fullmatch(line)
+            for pattern, line in zip(_EDUCATION_AGE_LINES, lines[1:])):
+        raise TemplateError(
+            "The education-age section has a line that the run cannot apply in "
+            "Python")
+    names = tuple(listed["names"].split())
+    if not names or len(set(names)) != len(names) \
+            or any(name not in source.blocks for name in names):
+        raise TemplateError("The education-age section names an unknown variable")
+    if template is None:
+        _EDUCATION_AGE_CACHE.append(names)
+    return names
+
+
+def education_age_rules(variable: str, template: Template | None = None) -> tuple:
+    """``(("education_age",),)`` for a variable that the section "Correction
+    min age" clears, else ``()`` (Added 2026-10-08, the education-age rule).
+    The rule is `replace <v> = . if age < ed_mod_age & !missing(age)`, or the
+    same line with ``""`` for a text variable."""
+    return (EDUCATION_AGE_RULE,) if variable in education_age_variables(template) \
+        else ()
+
+
+def final_rules(variable: str, template: Template | None = None) -> tuple:
+    """The rules that the do-file applies to one variable after its slot:
+    the fixed lines of its block (fixed_rules), then the education-age rule
+    (education_age_rules).
+
+    Added (2026-10-08, the education-age rule). The executor and the checker
+    replay apply these rules, so the Python result equals the do-file."""
+    return fixed_rules(variable, template) + education_age_rules(variable, template)
+
+
 def derivative_diagnostics(template: Template | None = None) -> dict[str, dict]:
     """Return formula and placeholder diagnostics for historical candidates."""
     return (template or Template.from_path()).derivative_diagnostics()

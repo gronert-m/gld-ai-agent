@@ -35,6 +35,7 @@ import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import schema_catalog  # noqa: E402
+import template_adapter  # noqa: E402
 
 _IDENTITY_KEYS = frozenset({"survey_id", "input_revision", "shared_payload_sha256",
                             "result_revision", "approval_scope"})
@@ -213,7 +214,13 @@ class ApprovedColumns:
 
         CHANGED (2026-10-01, B2 new constructions, stage 3): the code inputs
         of a derived operation go into the approved columns, with their pins
-        (decision B2-D29)."""
+        (decision B2-D29).
+
+        CHANGED (2026-10-08, the education-age rule): a variable of the rule
+        (template_adapter.education_age_rules) also gets the approved age and
+        ed_mod_age (schema_catalog.EDUCATION_AGE_INPUTS), with their pins, so
+        a new approval of either makes its approval stale (decision D4).
+        They are no parents: missing() does not list them."""
         names = declared(proposal)
         dependency_columns = {name: self._columns[name] for name in names
                               if name in self._columns}
@@ -222,6 +229,9 @@ class ApprovedColumns:
             for name in dependency_columns}
         wanted = [*schema_catalog.NEEDS.get(variable, ()),
                   *code_inputs(variable, proposal)]
+        if template_adapter.education_age_rules(variable):
+            wanted += [name for name in schema_catalog.EDUCATION_AGE_INPUTS
+                       if name not in wanted]
         approved = {name: self._columns[name] for name in wanted
                     if name not in names and name != variable
                     and name in self._columns}

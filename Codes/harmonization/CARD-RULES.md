@@ -95,6 +95,30 @@ facts moved:
   the row was "set to missing by the labor-age rule", after "no route
   fits").
 
+The cards of the education variables (school, literacy, educat7,
+educat_orig, and the code cards of educat5 and educat4) follow the
+education-age rule of the template (2026-10-08). With age and ed_mod_age
+approved, a person with an approved age below ed_mod_age is outside the
+universe. The universe line says who is left, and the line after the people
+asked names the rule. With an invented ed_mod_age of 6:
+
+    NUMBERS    universe       approved age >= ed_mod_age or blank
+               people asked   3
+               age rule       missing when approved age < ed_mod_age: 1 person
+               1 Yes                              2   66.7%
+               ...
+               not asked (outside the universe)       1
+
+A person with a blank age stays inside, as in the template
+(`!missing(age)`). The route card adds the line "education-age rule:
+approved age >= ed_mod_age or blank" under UNIVERSE, and the row of the
+people outside the universe names "approved age < ed_mod_age". When age or
+ed_mod_age is not approved, the card keeps everyone and shows the flag
+"education-age rule pending, so approval applies to the coding only".
+Owner report, 2026-10-08: "the universe of the educat7 is saying all... but
+i already stipulated in edmodage that the minimum age is... but still
+calcuates for all".
+
 ## 2. Weighted results after weight
 
 After the owner approves the GLD weight, every later card adds a weighted

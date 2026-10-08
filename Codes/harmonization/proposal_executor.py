@@ -295,18 +295,74 @@ def _apply_fixed_rules(
 
     CHANGED (2026-10-04, the route table after the template lines):
     ``cleared_rows`` gets the rows that each line cleared
-    (checker_layer.apply_fixed_rules)."""
+    (checker_layer.apply_fixed_rules).
+
+    CHANGED (2026-10-08, the education-age rule): the rules are
+    template_adapter.final_rules, so the rule of the section "Correction min
+    age" follows the fixed lines of the block, as in the do-file. The
+    checker replay applies the same rules."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
         except ImportError:
             import template_adapter  # noqa: PLC0415
         return checker_layer.apply_fixed_rules(
-            variable, values, template_adapter.fixed_rules(variable), columns,
+            variable, values, template_adapter.final_rules(variable), columns,
             cleared_rows=cleared_rows)
     except ValueError as error:
         raise ProposalExecutionError(
             f"The fixed lines of the {variable} block cannot run "
+            f"({type(error).__name__})") from None
+
+
+# CHANGED (2026-10-08, the education-age rule): the display key of the rule:
+# its status ("applied" or "pending_dependencies") and the people that it
+# took out of the universe. Only a variable of the rule has it.
+EDUCATION_AGE_GATE = "education_age_gate"
+
+
+def _education_age_rows(
+    variable: str,
+    row_count: int,
+    trusted: Mapping[str, Sequence[Any]],
+) -> tuple[Optional[str], Optional[list[bool]]]:
+    """The status of the education-age rule of one variable, and the rows
+    that it clears when it applies.
+
+    Added (2026-10-08, the education-age rule). The template clears the
+    variables of the section "Correction min age" when `age < ed_mod_age &
+    !missing(age)` (template_adapter.education_age_rules). The rule reads
+    the approved age and ed_mod_age only (``trusted``), never a raw column.
+    It gives (None, None) for a variable outside the rule,
+    ("pending_dependencies", None) when an input is not approved, and
+    ("applied", rows) else. Owner report, 2026-10-08: "i already stipulated
+    in edmodage that the minimum age is... but still calcuates for all"."""
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        rules = template_adapter.education_age_rules(variable)
+    except ValueError as error:
+        raise ProposalExecutionError(
+            f"The education-age rule of {variable} cannot run "
+            f"({type(error).__name__})") from None
+    if not rules:
+        return None, None
+    names = schema_catalog.EDUCATION_AGE_INPUTS
+    if any(name not in trusted for name in names):
+        return "pending_dependencies", None
+    age, minimum = (trusted[name] for name in names)
+    if len(age) != row_count or len(minimum) != row_count:
+        raise ProposalExecutionError(
+            f"An input of the education-age rule of {variable} has another row "
+            "count")
+    try:
+        return "applied", [checker_layer.education_age_clears(age[row], minimum[row])
+                           for row in range(row_count)]
+    except ValueError as error:
+        raise ProposalExecutionError(
+            f"The education-age rule of {variable} cannot run "
             f"({type(error).__name__})") from None
 
 
@@ -2003,6 +2059,11 @@ def execute_variable(
     an operation, and the fixed lines of the block run after it, as after
     any construction. A source value that the operation cannot format counts
     in unmapped_rows.
+
+    CHANGED (2026-10-08, the education-age rule): a variable of the template
+    section "Correction min age" leaves out each person with a known
+    approved age below the approved ed_mod_age (_education_age_rows). The
+    display holds the status of the rule (EDUCATION_AGE_GATE).
     """
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
@@ -2232,11 +2293,25 @@ def execute_variable(
     # takes a column whose value is blank or a declared missing code. They
     # stay blank, and no later route runs for them, as in the Stata block.
     route_blank = [0] * len(routes)
+    # CHANGED (2026-10-08, the education-age rule): a person with a known
+    # approved age below the approved ed_mod_age is outside the universe of
+    # an education variable. The person gets no value, as after the
+    # template lines "Correction min age", and counts with "not asked". A
+    # person with no age keeps the value (`!missing(age)`). With age or
+    # ed_mod_age not approved, the rule is pending and nobody moves.
+    age_rule, below = _education_age_rows(
+        variable, row_count, {**dependency_values, **approved_values})
+    age_rule_rows = 0
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
             answered_anyway_rows += _answered(counted, base_columns, row)
+            continue
+        if below is not None and below[row]:
+            out_of_scope_rows += 1
+            answered_anyway_rows += _answered(counted, base_columns, row)
+            age_rule_rows += 1
             continue
         if applicable is None:
             scope_unknown_rows += 1
@@ -2388,6 +2463,10 @@ def execute_variable(
         "answered_anyway_rows": answered_anyway_rows,
         "result_revision": revision,
     }
+    if age_rule is not None:
+        # CHANGED (2026-10-08, the education-age rule): the status of the
+        # rule and the people that it took out of the universe.
+        display[EDUCATION_AGE_GATE] = {"status": age_rule, "rows": age_rule_rows}
     if route_walk is not None:
         # CHANGED (2026-10-04, routes for every category variable): the
         # route counts of the card, as for lstatus. Counts, codes and names

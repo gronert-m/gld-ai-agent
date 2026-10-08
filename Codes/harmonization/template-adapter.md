@@ -300,6 +300,26 @@ row with a blank age, a blank minlaborage, or an age below minlaborage.
 `tests/test_run_stata_parity.py` runs lstatus, empstat, industrycat_isic,
 unempldur_l and unitwage in Stata against the Python rows.
 
+### The education-age rule
+
+Added (2026-10-08, the education-age rule). The education module of the
+template ends with the section "Correction min age". It clears each
+variable of its list (school, literacy, educy, educat7, educat5, educat4,
+educat_orig, educat_isced) when `age < ed_mod_age & !missing(age)`, with `.`
+for a number and `""` for a text. The section is no line of a block, so
+`fixed_rules` does not read it. `education_age_variables()` reads the list
+and checks every command line of the section; another line raises
+`TemplateError`. `education_age_rules(variable)` gives `(("education_age",),)`
+for a listed variable, and `final_rules(variable)` gives the fixed lines of
+the block and then that rule. The executor and the checker replay apply
+`final_rules`. The rule reads the approved age and ed_mod_age
+(`schema_catalog.EDUCATION_AGE_INPUTS`); they are no parents, so a missing
+approval leaves the rule pending. The do-file keeps the section as it is,
+and `tests/test_education_age_rule.py` runs the rendered blocks with the
+section in Stata against the Python rows. The labor cleanup at the end of
+the labor module has a section with the same tag for the labor variables;
+`education_age_variables()` reads the first section, the education one.
+
 ### The closed operations
 
 Added (2026-10-01, B2 new constructions). Decision E1 of the B2 spec: "The

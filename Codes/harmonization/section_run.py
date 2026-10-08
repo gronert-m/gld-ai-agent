@@ -203,6 +203,7 @@ import run_common  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
 import stored_compare  # noqa: E402
+import template_adapter  # noqa: E402
 
 INTERRUPTED = 130
 REVIEW_PENDING = 2
@@ -272,12 +273,17 @@ _DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
 # CHANGED (2026-10-07, harmonize-compare, part B): and the reused card of
 # the reuse plan (reuse_cards.REUSED). Design section 5.3: "Add "reused" to
 # _TALK_FROM, so [s] opens the card conversation."
+# CHANGED (2026-10-08, the education-age rule): the origin of the free copy
+# of an education result that was saved with the rule pending or before the
+# rule (_copied_attempt). Its proposal is a model proposal that runs again
+# with the rule, as the copy of lstatus with the labor-age rule.
+EDUCATION_AGE_COPY = "education_age_rule"
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
-              reuse_cards.REUSED)
+              reuse_cards.REUSED, EDUCATION_AGE_COPY)
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
-_PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED)
+_PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY)
 # CHANGED (2026-10-08, the data-minimum candidates): the origins of a
 # minimum-age attempt that the data-minimum step reads (minimum_step): a model
 # proposal (None) and the no-source card of code, whose proposal names no
@@ -674,6 +680,8 @@ def _copied_attempt(
     attempt: Path,
     *,
     section: str,
+    variable: str = "lstatus",
+    origin: str = "labor_age_rule",
 ) -> Path:
     """Copy a saved lstatus proposal into a new attempt from code, so that it
     runs again with the labor-age rule (free).
@@ -688,21 +696,27 @@ def _copied_attempt(
 
     CHANGED (2026-10-05, option B): the payload is the LS payload of
     ``section``, and task.json names that section. It was the LAB payload.
-    The rule and the copy do not change."""
-    variable = "lstatus"
+    The rule and the copy do not change.
+
+    CHANGED (2026-10-08, the education-age rule): ``variable`` and
+    ``origin`` give the copy of an education result with the origin
+    EDUCATION_AGE_COPY, so it runs again with the education-age rule
+    (free). The defaults keep the copy of lstatus."""
     shared, tasks, _categorical, _assigned = _verified_records(payload, section)
     task = tasks[variable]
-    proposal = run_common._read_json(attempt / "proposal.json",
-                                     "labor-status proposal")
+    proposal = run_common._read_json(
+        attempt / "proposal.json",
+        "labor-status proposal" if variable == "lstatus" else f"{variable} proposal")
     if proposal.get("variable") != variable:
-        raise SectionRunError("The saved proposal is not a lstatus proposal.")
-    inputs = run_common._validation_inputs(payload, proposal, shared, task)
+        raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": proposal}, **inputs)
     root = run_common._harmonization_root(survey)
     attempts = root / "variables" / variable / "attempts"
     attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
-                  + f"{variable}-labor-age-rule-" + uuid.uuid4().hex[:8])
+                  + f"{variable}-{origin.replace('_', '-')}-" + uuid.uuid4().hex[:8])
     copy_root = attempts / attempt_id
     section_session._assert_confined_output(copy_root, root)
     copy_root.mkdir(exist_ok=False)
@@ -719,7 +733,7 @@ def _copied_attempt(
             Path(payload.task_paths[variable]), root),
         "started_at_utc": started,
         "section": section,
-        "origin": "labor_age_rule",
+        "origin": origin,
         "copied_from": attempt.name,
         "revision_of": attempt.name,
     }, root=root)
@@ -748,6 +762,24 @@ def _labor_age_pending(attempt: Path) -> bool:
         return False
     gate = ((result or {}).get("diagnostics") or {}).get("labor_age_gate")
     return isinstance(gate, Mapping) and gate.get("status") == "pending_dependencies"
+
+
+def _education_age_pending(attempt: Path) -> bool:
+    """True when the saved result of a variable of the education-age rule
+    has the rule pending, or was saved before the rule and has no record of
+    it (Added 2026-10-08, the education-age rule)."""
+    variable = attempt.parent.parent.name
+    try:
+        if not template_adapter.education_age_rules(variable):
+            return False
+        result = proposal_review._read_result(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    if not isinstance(result, Mapping):
+        return False
+    gate = (result.get("diagnostics") or {}).get(
+        proposal_executor.EDUCATION_AGE_GATE)
+    return not isinstance(gate, Mapping) or gate.get("status") != "applied"
 
 
 def _origin(attempt: Path | None) -> str | None:
@@ -2196,7 +2228,8 @@ def run_agent(
         text = approved_columns.names_text(names)
         model: str | None = None
         origin = _origin(attempt)
-        if attempt is not None and origin in {None, "labor_age_rule"}:
+        if attempt is not None and origin in {None, "labor_age_rule",
+                                              EDUCATION_AGE_COPY}:
             model = attempt.name
         elif attempt is not None and origin == "waits_for":
             task = run_common._read_json(attempt / "task.json", "attempt task")
@@ -2213,13 +2246,31 @@ def run_agent(
         kind, names = approved_columns.adopt(
             survey, payload_of(variable), attempt, store=store,
             section=section_of(variable), column_loader=loader_of(variable))
-        if kind == approved_columns.CHANGED:
+        if kind == approved_columns.CHANGED and education_age_copy(attempt):
+            # CHANGED (2026-10-08, the education-age rule): an approval of an
+            # education result without the rule, now that age and ed_mod_age
+            # are approved, gets the free copy that runs with the rule. Its
+            # card asks for a new approval. Before, it got the card "the
+            # approved result changed", whose [s] is a paid conversation.
+            _copied_attempt(survey, payload_of(variable), attempt,
+                            section=section_of(variable), variable=variable,
+                            origin=EDUCATION_AGE_COPY)
+        elif kind == approved_columns.CHANGED:
             unresolved(variable, "result_changed",
                        f"A new run of the approved {variable} proposal gave "
                        "another result.", model_attempt=attempt.name)
         elif kind == approved_columns.WAITS:
             waits(variable, names, attempt)
         return kind
+
+    def education_age_copy(attempt: Path) -> bool:
+        """True when a saved model result of a variable of the education-age
+        rule has the rule pending or no record of it, and the store now
+        holds the approved age and ed_mod_age, so the free copy runs it
+        again with the rule (Added 2026-10-08, the education-age rule)."""
+        return _origin(attempt) is None \
+            and all(name in store for name in schema_catalog.EDUCATION_AGE_INPUTS) \
+            and _education_age_pending(attempt)
 
     def find_failed(names: list[str], error: BaseException | None = None
                     ) -> None:
@@ -2755,6 +2806,20 @@ def run_agent(
                     and _labor_age_pending(attempt):
                 copied.add(attempt.name)
                 _copied_attempt(survey, payload, attempt, section=section)
+                continue
+            # CHANGED (2026-10-08, the education-age rule): a saved education
+            # result with no decision, without the rule, gets the free copy
+            # that runs with the rule once age and ed_mod_age are approved.
+            # Before, the card showed the saved numbers with everyone in
+            # the universe.
+            if state_record.next_action == "review" \
+                    and state_record.decision is None \
+                    and attempt.name not in copied \
+                    and education_age_copy(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload_of(variable), attempt,
+                                section=section_of(variable), variable=variable,
+                                origin=EDUCATION_AGE_COPY)
                 continue
             # CHANGED (2026-10-01, B4b item 13): [s] on a model card opens the
             # card conversation. A revised proposal ("revised") is the new

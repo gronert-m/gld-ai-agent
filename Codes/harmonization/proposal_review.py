@@ -278,7 +278,10 @@ _TEMPLATE_CLEARED = "template_cleared"
 # A result has the key only when the rule changed people, and its route
 # counts are then counted after the rule.
 _HEAD_RULE_ROWS = "head_rule_rows"
-_RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1}
+# CHANGED (2026-10-08, the education-age rule): and the rule of the section
+# "Correction min age" (template_adapter.education_age_rules).
+_RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1,
+               "education_age": 1}
 _RULE_INPUT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
 # CHANGED (2026-10-04, the minimum ages): the data minimum of minlaborage
 # and ed_mod_age (proposal_executor.data_minimum).
@@ -1467,7 +1470,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS,
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
                                    _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
-                                   _HEAD_RULE_ROWS, _ROUTE_BLANK} \
+                                   _HEAD_RULE_ROWS, _ROUTE_BLANK,
+                                   _EDUCATION_AGE_GATE} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1481,6 +1485,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     # ages): the route counts and the data minimum.
     _check_route_diagnostics(diagnostics, proposal)
     _check_data_minimum(diagnostics, variable)
+    # CHANGED (2026-10-08, the education-age rule).
+    _check_education_age(diagnostics, variable)
     # CHANGED (2026-10-04, routes build, additions C and D).
     _check_classification(diagnostics, variable)
     _check_chain_steps(diagnostics, proposal)
@@ -2057,6 +2063,11 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         # route that takes a column.
         if isinstance(display.get(_ROUTE_BLANK), list):
             counts[_ROUTE_BLANK] = copy.deepcopy(list(display[_ROUTE_BLANK]))
+    # CHANGED (2026-10-08, the education-age rule): its status and the
+    # people that it left out of the universe. _check_education_age checks
+    # them.
+    if isinstance(display.get(_EDUCATION_AGE_GATE), Mapping):
+        counts[_EDUCATION_AGE_GATE] = copy.deepcopy(dict(display[_EDUCATION_AGE_GATE]))
     # CHANGED (2026-10-04, the minimum ages): the youngest approved age with
     # an answer in the named column (minlaborage, ed_mod_age).
     if isinstance(display.get(_DATA_MINIMUM), Mapping):
@@ -2815,6 +2826,23 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
 LABOR_AGE_PENDING = ("labor-age rule pending, so approval applies to routing "
                      "logic only")
 LABOR_AGE_WORDS = "missing when approved age < minlaborage or blank: {people}"
+# CHANGED (2026-10-08, the education-age rule): the lines of the rule of the
+# section "Correction min age" on the cards of its variables (school,
+# literacy, educat7, educat_orig, and educat5 and educat4 from educat7).
+# With age and ed_mod_age approved, the universe line says who is left, and
+# the fact line under the people asked gives the people that the rule left
+# out. Else the flag says that the rule is pending. Owner report,
+# 2026-10-08: "the universe of the educat7 is saying all... but i already
+# stipulated in edmodage that the minimum age is... but still calcuates for
+# all".
+_EDUCATION_AGE_GATE = "education_age_gate"
+EDUCATION_AGE_PENDING = ("education-age rule pending, so approval applies to "
+                         "the coding only")
+EDUCATION_AGE_FACT = "age rule"
+EDUCATION_AGE_WORDS = "missing when approved age < ed_mod_age: {people}"
+EDUCATION_AGE_UNIVERSE = "approved age >= ed_mod_age or blank"
+EDUCATION_AGE_OUTSIDE = "approved age < ed_mod_age"
+EDUCATION_AGE_ROW = "education-age rule: age < ed_mod_age"
 
 
 def _recall_lines(proposal: Mapping[str, Any]) -> list[str]:
@@ -2837,6 +2865,57 @@ def _labor_age_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     count = _count(age_gate.get("rows_set_missing"))
     return _fact("labor-age rule", LABOR_AGE_WORDS.format(
         people=_people(count, proposal)))
+
+
+def _education_age_gate(diagnostics: Any) -> Mapping[str, Any] | None:
+    """The education-age rule of a result, or None for a result with no
+    rule (Added 2026-10-08, the education-age rule)."""
+    gate = diagnostics.get(_EDUCATION_AGE_GATE) \
+        if isinstance(diagnostics, Mapping) else None
+    return gate if isinstance(gate, Mapping) else None
+
+
+def _education_age_applied(diagnostics: Any) -> bool:
+    """True when the education-age rule of a result applies."""
+    gate = _education_age_gate(diagnostics)
+    return gate is not None and gate.get("status") == "applied"
+
+
+def _education_age_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                         gate: Mapping[str, Any]) -> list[str]:
+    """The education-age rule as one fact of NUMBERS, with the people that
+    it left out of the universe, or the flag of a pending rule (Added
+    2026-10-08, the education-age rule)."""
+    if gate.get("status") != "applied":
+        return [_flagged(screen, "flag", EDUCATION_AGE_PENDING)]
+    return _fact(EDUCATION_AGE_FACT, EDUCATION_AGE_WORDS.format(
+        people=_people(_count(gate.get("rows")), proposal)))
+
+
+def _check_education_age(diagnostics: Mapping[str, Any], variable: str) -> None:
+    """The education-age rule of a result: a variable of the rule only, a
+    status, and the people that it left out (0 for a pending rule), who
+    are among the people outside the universe. A result saved before the
+    rule has none. Added (2026-10-08, the education-age rule)."""
+    if _EDUCATION_AGE_GATE not in diagnostics:
+        return
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        ruled = bool(template_adapter.education_age_rules(variable))
+    except (ImportError, ValueError, OSError):
+        ruled = False
+    gate = diagnostics[_EDUCATION_AGE_GATE]
+    if not ruled or not isinstance(gate, Mapping) \
+            or set(gate) != {"status", "rows"} \
+            or gate.get("status") not in _AGE_GATE_STATUSES \
+            or not _summary_count(gate.get("rows")) \
+            or (gate["status"] == "pending_dependencies" and gate["rows"] != 0) \
+            or gate["rows"] > _count(diagnostics.get("out_of_scope_rows")):
+        raise ProposalReviewError(
+            "result.json contains an invalid education-age diagnostic")
 
 
 def _stata_codes(proposal: Mapping[str, Any]) -> tuple[dict, dict]:
@@ -3725,6 +3804,16 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # variable passes its universe words in the same keyword (routes).
     words = _terminal_text(_universe_words(proposal) if universe is None
                            else universe).strip() or "unknown"
+    # CHANGED (2026-10-08, the education-age rule): on the card of a variable
+    # of the rule, the universe line says who is left, and the rule is the
+    # first line after the people asked (or its flag, when it is pending).
+    gate = _education_age_gate(diagnostics)
+    applied = _education_age_applied(diagnostics)
+    if applied:
+        words = (EDUCATION_AGE_UNIVERSE if _everyone(proposal)
+                 else f"{words} & ({EDUCATION_AGE_UNIVERSE})")
+    if gate is not None:
+        head = [*_education_age_lines(screen, proposal, gate), *head]
     # CHANGED (2026-10-02, one fact a line): the universe and the people
     # asked are two lines, "universe       everyone" and "people asked
     # 121,665", in place of "universe: everyone · 121,665 people asked".
@@ -3749,8 +3838,8 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # both counts are zero (CARD-RULES.md section 1, rules 3 and 4). A count
     # that is not zero, or a count that was not counted, always shows.
     # Owner, 2026-10-02: "Yes to the four options in screen report".
-    if not (_everyone(proposal) and outside == 0 and answered == 0
-            and _summary_count(answered)):
+    if not (_everyone(proposal) and not applied and outside == 0
+            and answered == 0 and _summary_count(answered)):
         lines.append("-" * (width + 19 + (10 if earlier is not None else 0)))
         lines.append(f"{_NOT_ASKED}{outside:>8,}")
         if not _summary_count(answered):
@@ -3986,6 +4075,8 @@ def _template_words(rule: Any) -> str:
         return "template line: age < minlaborage"
     if kind == "labor_age":
         return LABOR_AGE_ROW
+    if kind == "education_age":
+        return EDUCATION_AGE_ROW
     return "template line"
 
 
@@ -4109,6 +4200,11 @@ def _route_table(proposal: Mapping[str, Any],
                      _gld_cell(variable, route, value), _count(item.get("rows"))))
     outside = _count(diagnostics.get("out_of_scope_rows"))
     words = _outside_words(proposal)
+    # CHANGED (2026-10-08, the education-age rule): the people that the rule
+    # left out are among the people outside the universe.
+    if _education_age_applied(diagnostics):
+        words = (EDUCATION_AGE_OUTSIDE if words is None
+                 else f"{words} or {EDUCATION_AGE_OUTSIDE}")
     if words is not None or outside:
         rows.append(("-", _UNIVERSE_WORDS if words is None
                      else f"{_UNIVERSE_WORDS} ({words})", MISSING_CELL, outside))
@@ -6618,13 +6714,19 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
 
 def route_universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
-                         checker: Mapping[str, Any] | None) -> list[str]:
+                         checker: Mapping[str, Any] | None, *,
+                         result: Mapping[str, Any] | None = None) -> list[str]:
     """UNIVERSE of the route card: the scope in words, the recall period
-    and the flag of a scope that no printed filter tests."""
+    and the flag of a scope that no printed filter tests.
+
+    CHANGED (2026-10-08, the education-age rule): ``result`` gives the
+    rule; when it applies, a line after the scope says who is left."""
     scope = proposal.get("scope")
     scope = scope if isinstance(scope, Mapping) else {}
     lines = _fold("everyone" if _everyone(proposal)
                   else _condition_text(scope.get("applies_if")))
+    if _education_age_applied((result or {}).get("diagnostics")):
+        lines += _fold("education-age rule: " + EDUCATION_AGE_UNIVERSE)
     period = _terminal_text(scope.get("reference_period")).strip()
     if period:
         lines += _fold(f"recall period: {period}")
@@ -6894,7 +6996,8 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # _variable_logic_lines.
     rule = labor_rule_lines(variable)
     if routed:
-        _block(screen, "UNIVERSE", route_universe_lines(screen, proposal, checker))
+        _block(screen, "UNIVERSE", route_universe_lines(screen, proposal, checker,
+                                                        result=result))
         _block(screen, "LOGIC", route_logic_lines(screen, proposal, root,
                                                   result=result)
                + ([""] + rule + fixed_rule_lines(variable) if rule else []))

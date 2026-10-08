@@ -598,12 +598,32 @@ def fixed_rule_inputs(rule: Sequence[Any]) -> tuple:
         return (str(rule[1]),)
     if kind in ('labor_age', 'labor_age_known'):
         return ('age', 'minlaborage')
+    # CHANGED (2026-10-08, the education-age rule): the rule of the section
+    # "Correction min age" (template_adapter.education_age_rules).
+    if kind == 'education_age':
+        return schema_catalog.EDUCATION_AGE_INPUTS
     raise ValueError('The fixed template rule is not known.')
 
 
 def _labor_age_numbers(age: Any, minimum: Any) -> None:
     if not numeric(age) or not numeric(minimum):
         raise ValueError('The labor-age inputs must be numbers.')
+
+
+def education_age_clears(age: Any, minimum: Any) -> bool:
+    """True when the education-age rule clears a person: `age < ed_mod_age &
+    !missing(age)`. Stata sorts a missing ed_mod_age above every number, so
+    a known age is then below it. A missing age keeps the value.
+
+    Added (2026-10-08, the education-age rule). The executor and the checker
+    replay use this one test."""
+    if missing(age):
+        return False
+    if missing(minimum):
+        return True
+    if not numeric(age) or not numeric(minimum):
+        raise ValueError('The education-age inputs must be numbers.')
+    return age < minimum
 
 
 def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
@@ -615,6 +635,10 @@ def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
         return missing(value) or not equal(value, rule[2])
     if kind == 'missing':
         return stata_missing(columns[rule[1]][row])
+    if kind == 'education_age':
+        age_name, minimum_name = schema_catalog.EDUCATION_AGE_INPUTS
+        return education_age_clears(columns[age_name][row],
+                                    columns[minimum_name][row])
     age, minimum = columns['age'][row], columns['minlaborage'][row]
     if kind == 'labor_age':
         # Decision D1: lstatus is missing when age is blank, when minlaborage
@@ -2064,8 +2088,11 @@ def _compare_with_fixed_rules(run, expected_rows, compared, errors):
             expected_rows, _counts = household_head(
                 expected_rows, {name: trusted[name] for name in HEAD_INPUTS},
                 compared)
+        # CHANGED (2026-10-08, the education-age rule): the rules of the
+        # do-file after the slot (final_rules), so the replay clears the
+        # people below ed_mod_age as the executor does.
         expected_rows, _cleared, _pending = apply_fixed_rules(
-            run.variable, expected_rows, template_adapter.fixed_rules(run.variable),
+            run.variable, expected_rows, template_adapter.final_rules(run.variable),
             fixed_rule_columns(run))
     except ValueError:
         run.add('mapping', 'blocked',

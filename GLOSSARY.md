@@ -1922,6 +1922,19 @@ the run applies it to `lstatus` in Python and in the Stata block, and the
 pending gets a free copy that runs with the rule. Before both approvals,
 `lstatus` waits for them, and no paid session runs.
 
+**Education-age rule.** The GLD rule that the education variables
+(`school`, `literacy`, `educy`, `educat7`, `educat5`, `educat4`,
+`educat_orig` and `educat_isced`) are missing when `age` is below
+`ed_mod_age` and `age` is not blank. The template applies it in its
+section "Correction min age". After `age` and `ed_mod_age` are approved,
+the run applies it in Python too: a person with an approved age below the
+approved `ed_mod_age` is outside the universe of the card, and a text
+variable gets a blank. A person with a blank age keeps the value. Before
+both approvals the rule is pending: the card has a flag, the counts take
+everyone, and the card does not wait. A saved education result without
+the rule gets a free copy that runs with the rule. Unlike the
+**labor-age rule**, the rule keeps a person with a blank age.
+
 **ICLS rule.** The rule of build B4b for `icls_v` (owner, 2026-10-01: "lets
 use ICLS-13 by default"). icls_v is "ICLS-13" by default. It is "ICLS-19"
 when the questionnaire has questions that exclude the people who produce

@@ -17,6 +17,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the education cards apply the education-age rule (hash: pending)
+
+What changed: the cards of `school`, `literacy`, `educat7` and
+`educat_orig`, and the code cards of `educat5` and `educat4`, now apply
+the **education-age rule** in Python. The GLD template already applies it
+at the end of the education module (the section "Correction min age"): a
+person with an age below `ed_mod_age` gets no education value.
+- When `age` and `ed_mod_age` are approved, a person with an approved age
+  below `ed_mod_age` gets no value (a blank for `educat_orig`) and is
+  outside the universe. The universe line says who is left: "approved age
+  >= ed_mod_age or blank". The line after "people asked" names the rule,
+  for example "age rule  missing when approved age < ed_mod_age: 12
+  people" (an invented count). The people below the age count in "not
+  asked". A person with a blank age keeps the value, as in the template.
+- The route card also says the rule under UNIVERSE, and its route table
+  names the people below the age in the row "outside the universe".
+- When `ed_mod_age` (or `age`) is not approved, the card shows the flag
+  "education-age rule pending, so approval applies to the coding only",
+  and the counts take everyone, as before. The card does not wait for
+  `ed_mod_age`.
+- A saved education result without the rule (from an earlier run) gets a
+  free copy that runs again with the rule once `age` and `ed_mod_age` are
+  approved: a result with no decision always, and an approved result when
+  the rule changes it. The copy asks for a new approval. No model call
+  runs. Before, a changed approved result gave the card "the approved
+  result changed", whose [s] is a paid conversation.
+- The do-file does not change. Its correction lines stay, and the Python
+  result and the Stata result of the block with those lines agree.
+
+Why: the owner saw on GHA 2025 QLFS: "the universe of the educat7 is
+saying all... but i already stipulated in edmodage that the minimum age
+is... but still calcuates for all". The cards computed their numbers with
+no age rule, while the do-file clears the people below `ed_mod_age`.
+
+What you will see: on a survey with an approved `ed_mod_age`, the
+education cards count fewer people, and "not asked" grows by the people
+below the age. A child below the age who still answered an education
+question shows in the flag "of which answered anyway". That flag can mean
+that `ed_mod_age` is too high. No contract, payload or prompt changes.
+
+---
+
 ## 2026-10-08: the JOB fill gets 20 requests (hash: pending)
 
 What changed: the **fill session** of the JOB agent can make 20 requests.
