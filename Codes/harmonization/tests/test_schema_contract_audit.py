@@ -212,11 +212,20 @@ class ContractOutputAuditTests(unittest.TestCase):
         # The owner deferred every second-job variable: "Lets not code
         # secondary employment for now". empstat_2 has no policy and no
         # contract now.
+        # CHANGED (2026-10-08, the later list, apprentice rule): the id
+        # apprentice_nonpaid is now apprentice_by_payment, and the checks
+        # follow the new rule in place of "every apprentice to code 2".
+        # Owner, 2026-10-08: "paid apprentices and trainees should be paid
+        # employees" and "unpaid is code 2 obviously. If just saying
+        # apprentice, then we should leave that missing". The checks still
+        # pin one rule for each case: paid, unpaid, and no payment evidence.
         for variable in ('empstat',):
-            apprentice = requirements[variable]['apprentice_nonpaid']
-            self.assertIn('apprentice', apprentice.lower())
-            self.assertIn('code 2', apprentice)
-            self.assertIn('interns or trainees', apprentice)
+            self.assertNotIn('apprentice_nonpaid', requirements[variable])
+            apprentice = requirements[variable]['apprentice_by_payment']
+            self.assertIn('A paid apprentice, trainee or intern is code 1', apprentice)
+            self.assertIn('An unpaid apprentice, trainee or intern is code 2', apprentice)
+            self.assertIn('no payment evidence, empstat is missing', apprentice)
+            self.assertIn('overrides the rule of the GLD Labor manual', apprentice)
 
         contracts = {
             variable: json.loads((catalog.ROOT / 'contract schema' /
@@ -227,9 +236,14 @@ class ContractOutputAuditTests(unittest.TestCase):
                       contracts['educat7']['x-gld']['guidance']['Construction notes'])
         self.assertIn('net revenue after operating costs but before tax payments',
                       contracts['wage_no_compen']['x-gld']['guidance']['Construction notes'])
+        # CHANGED (2026-10-08, the later list, apprentice rule): the
+        # construction notes no longer say "Map every apprentice to code 2".
+        # They state the owner's payment rule of 2026-10-08.
         for variable in ('empstat',):
-            self.assertIn('Map every apprentice to code 2',
-                          contracts[variable]['x-gld']['guidance']['Construction notes'])
+            notes = contracts[variable]['x-gld']['guidance']['Construction notes']
+            self.assertNotIn('Map every apprentice to code 2', notes)
+            self.assertIn('A paid apprentice, trainee, or intern is code 1', notes)
+            self.assertIn('leave `empstat` missing', notes)
 
     def test_a_subnatidsurvey_proposal_is_refused_while_deferred(self):
         # CHANGED (2026-09-30, household fill): this test replaces

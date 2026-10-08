@@ -1981,13 +1981,13 @@
       },
       {
         "id": "correction_evidence",
-        "statement": "Incorporation, paid/unpaid status, family relationship, or an intern/trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. A documented apprentice is the explicit exception and must map to code 2.",
+        "statement": "Incorporation, paid/unpaid status, family relationship, or an apprentice, trainee or intern title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. The exception is apprentice_by_payment: for an apprentice, trainee or intern, payment evidence gives code 1 or code 2, and a title with no payment evidence stays missing.",
         "source_heading": "Construction notes"
       },
       {
-        "id": "apprentice_nonpaid",
-        "statement": "Map every documented apprentice to non-paid employee, code 2. Do not apply that rule to interns or trainees unless the source identifies them as apprentices.",
-        "source_heading": "Official GLD Labor manual"
+        "id": "apprentice_by_payment",
+        "statement": "Owner, 2026-10-08: \"paid apprentices and trainees should be paid employees\" and \"unpaid is code 2 obviously. If just saying apprentice, then we should leave that missing\". A paid apprentice, trainee or intern is code 1 (Paid employee). An unpaid apprentice, trainee or intern is code 2 (Non-paid employee). When the source says only apprentice, trainee or intern and gives no payment evidence, empstat is missing, not code 2 or code 5. Payment evidence for the same job is the questionnaire's payment or wage question, a pay category, or an answer option that says paid or unpaid. This approved decision overrides the rule of the GLD Labor manual that maps every apprentice to code 2.",
+        "source_heading": "User decision"
       },
       {
         "id": "other_not_missing",

@@ -7,12 +7,12 @@
       "branch": "codex/variable-contract-output-schemas"
     },
     "empstat": {
-      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
-      "branch": "codex/variable-contract-output-schemas"
+      "commit": "9dc244bc94bdf4d277286669a487ce8be9850f69",
+      "branch": "harmonization-2"
     },
     "empstat_2": {
-      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
-      "branch": "codex/variable-contract-output-schemas"
+      "commit": "9dc244bc94bdf4d277286669a487ce8be9850f69",
+      "branch": "harmonization-2"
     },
     "subnatidsurvey": {
       "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",

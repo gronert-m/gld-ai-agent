@@ -1317,6 +1317,16 @@ one wish answer is yes, 0 when every wish answer is no, blank in every
 other case; availability is no part of it), and counts the people whose
 code differs.
 
+**Payment evidence.** What the survey says about the pay of one job: the
+payment or wage question of the questionnaire, a pay category, or an answer
+option that says paid or unpaid. For `empstat` and its variants, the payment
+evidence gives the code of an apprentice, a trainee or an intern: code 1
+(Paid employee) when the person is paid, code 2 (Non-paid employee) when the
+person is not paid. A title with no payment evidence gives a blank, not code
+2 or code 5. Owner, 2026-10-08: "unpaid is code 2 obviously. If just saying
+apprentice, then we should leave that missing". The rule replaces the rule
+of the GLD Labor manual that maps every apprentice to code 2.
+
 **Readable Stata form.** The form of the saved Stata block when every
 labor-status route can be decided. It has one `replace` command for each route
 and gives the same result as the executor. A proposal with an undecided route

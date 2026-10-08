@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: a paid apprentice is a paid employee in empstat (hash: pending; pages: 9dc244b)
+
+What changed: the rule for an apprentice, a trainee or an intern in
+`empstat` and its variants.
+- A paid apprentice, trainee or intern is code 1 (Paid employee). An
+  unpaid one is code 2 (Non-paid employee).
+- When the survey says only apprentice, trainee or intern and gives no
+  **payment evidence**, the value is blank, not code 2 or code 5.
+- Before, every apprentice was code 2. That is the rule of the GLD Labor
+  manual, added to the pages on 2026-09-28.
+- The VAR pages of empstat, empstat_2, empstat_year and empstat_2_year
+  state the rule. Each page says that the rule is the owner's approved
+  decision and that it overrides the rule of the manual. The change-log
+  rows of 2026-09-28 with the manual rule stay on the pages.
+- In `schema-policies.json`, the empstat statement `apprentice_nonpaid` is
+  now `apprentice_by_payment`, a statement of an approved decision. The
+  statement `correction_evidence` points to it. empstat is the only variant
+  with a policy.
+- `schema-sources.json` pins `LAB/VAR-empstat.md` and `LAB/VAR-empstat_2.md`
+  to 9dc244b, the commit of the pages. The catalog was built again.
+
+Why: the owner, 2026-10-08: "Can we add in the VAR notes and in the guide
+documents that paid apprentices and trainees should be paid employees",
+then "unpaid is code 2 obviously. If just saying apprentice, then we should
+leave that missing". Approved decisions rank above the official manuals
+(the README of the GLD Schema, "Where the rules come from").
+
+What you will see: the contract of empstat changes, so the next run on a
+survey with saved JOB work asks the paid rebuild question for JOB once.
+The cards do not change. empstat_2, empstat_year and empstat_2_year have no
+contract, so no other agent changes. The structural audit still describes
+its 2026-09-30 fix of empstat with the old words, because that text is in
+the code of the audit.
+
+---
+
 ## 2026-10-08: [s] reads no trigger words in your message (hash: pending)
 
 What changed: the [s] card conversation no longer reads the words of your
