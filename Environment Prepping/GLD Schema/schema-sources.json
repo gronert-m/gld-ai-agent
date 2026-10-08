@@ -65,6 +65,10 @@
     "ocusec": {
       "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
       "branch": "harmonization-2"
+    },
+    "lstatus": {
+      "commit": "542fae1022ef6d4d28289a21bbdff96b81b6f88a",
+      "branch": "harmonization-2"
     }
   },
   "files": {

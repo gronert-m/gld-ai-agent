@@ -147,10 +147,17 @@ class ContractOutputAuditTests(unittest.TestCase):
         # of the page, so the page and its contract say the same. Owner,
         # 2026-10-08: "Also for ocusec, international organization should be
         # private". The loop below checks the new pin too.
+        # CHANGED (2026-10-08, the own-use group): the set holds seventeen
+        # names. VAR-lstatus.md now states the own-use rule and is pinned to
+        # the commit of the page, so the page and its contract say the same.
+        # Owner, 2026-10-08: "if farm production or subsistence farming or
+        # whatever is mostly for own use but some for sale, that should not
+        # be included in the employed". The loop below checks the new pin.
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
                      'weight', 'weight_q', 'unitwage', 'age', 'relationharm',
-                     'underemployment', 'nlfreason', 'minlaborage', 'ocusec'}
+                     'underemployment', 'nlfreason', 'minlaborage', 'ocusec',
+                     'lstatus'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its

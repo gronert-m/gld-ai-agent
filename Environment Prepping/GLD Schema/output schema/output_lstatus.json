@@ -1890,7 +1890,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_lstatus.json",
-    "source_sha256": "544852651fcc8a9887de44cb90d006aebe25652deac96e3fad45df76357e1409",
+    "source_sha256": "7cd514ce43b13f3233c909cd77832577a178eba17bae21c45b7b57f34be353fd",
     "compiled_constraints": true,
     "runtime_integration": "console_review"
   }

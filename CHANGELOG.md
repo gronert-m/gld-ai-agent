@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: production mainly for own use is not employment, also with some for sale (hash: pending)
+
+What changed: the contract of `lstatus` now states the **own-use rule**.
+- VAR-lstatus.md says: under ICLS-19, an employment route from
+  agricultural, fishing, livestock or other goods production must require
+  that the production is mainly for sale or exchange. Production mainly for
+  own final use is own-use production work, also when some or part of it is
+  sold, and it is not employment.
+- When the questionnaire offers "mainly for own use", "some for sale" or
+  "partly for sale" as separate answers, the agent maps each answer by its
+  main intention. Only an answer whose main intention is sale or exchange
+  supports employment. An answer that does not show the main intention
+  does not support employment by itself. The agent names it in the own-use
+  treatment of the proposal, so the card shows it.
+- The page keeps its other rules. The rule applies under ICLS-19, and a
+  survey under an earlier standard keeps the treatment of that standard.
+- schema-sources.json pins the page to the commit of the page.
+
+Why: the owner said on 2026-10-08: "if farm production or subsistence
+farming or whatever is mostly for own use but some for sale, that should
+not be included in the employed". The page said only that a route must
+support employment "under the applicable ICLS standard".
+
+What you will see: the contract of LS changes, so the next run on a survey
+with saved LS work asks the paid rebuild question for LS once. A yes runs
+the find (or the read) and the fill of LS again (paid). The other agents
+get no question. The cards and the code do not change. No check of code
+holds a route to the rule. The rule is in the contract that the agent
+reads, and you check the own-use treatment on the card.
+
+---
+
 ## 2026-10-08: the empstat card compares every status in employment (hash: pending)
 
 What changed: the stored comparison on the `empstat` card now has one row

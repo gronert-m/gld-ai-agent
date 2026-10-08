@@ -2014,6 +2014,17 @@ only identifies own-use producers but still counts them as employed,
 icls_v stays "ICLS-13". The agent cites the questions that decide it. No
 check holds the value to the rule.
 
+**Own-use rule.** The rule of the `lstatus` page for the production of
+goods (owner, 2026-10-08: "if farm production or subsistence farming or
+whatever is mostly for own use but some for sale, that should not be
+included in the employed"). Under ICLS-19, an employment route from
+agricultural, fishing, livestock or other goods production requires that
+the production is mainly for sale or exchange. Production mainly for own
+final use is own-use production work, also when some or part of it is
+sold, and it is not employment. Each answer of the questionnaire maps by
+its main intention. The contract of `lstatus` holds the rule, and no code
+check holds a route to it.
+
 **Operation.** One construction of the closed set of build B2 that code
 runs in Python and in Stata: `date_year`, `date_month`, `pad_two_digit`,
 `concatenate_padded`, `isic_broad_group` and `isco_major_group`. Build B3
