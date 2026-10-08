@@ -17,6 +17,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: a model request has no time limit (hash: pending)
+
+What changed: a request to the gateway waits until the gateway answers.
+Before, it stopped after 180 seconds with "the gateway gave a timeout", a
+limit from 2026-10-03.
+
+Why: the owner, 2026-10-08: "Why is there time out also?.... please stop
+that". A slow request that would have answered was stopped.
+
+What you will see: no stop after 3 minutes. A long wait shows on the live
+line. Esc stops a message in [s], and Ctrl-C stops the run. A timeout can
+still come from the network or the gateway itself.
+
+---
+
 ## 2026-10-08: [s] shows the whole reply of the agent (hash: pending)
 
 What changed: the reply of the agent in [s] shows every line. Before, it

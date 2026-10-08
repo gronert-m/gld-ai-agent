@@ -57,32 +57,39 @@ def completion(text: str = "done") -> SimpleNamespace:
 
 
 class TheRequestTimeLimitTests(unittest.TestCase):
-    def test_the_client_gets_180_seconds(self):
+    def test_the_client_waits_with_no_time_limit(self):
+        # CHANGED (2026-10-08): this test was
+        # test_the_client_gets_180_seconds and asserted 180. The owner asked
+        # to stop the time limit ("please stop that"), so the client gets
+        # None: it waits until the gateway answers.
         seen = []
         with a_signed_in_bank_machine(), \
                 mock.patch("openai.OpenAI",
                            side_effect=lambda **kwargs: seen.append(kwargs)
                            or SimpleNamespace()):
             wb_auth.company_client()
-        self.assertEqual(180, wb_auth.REQUEST_TIMEOUT_SECONDS)
-        self.assertEqual(180, seen[0]["timeout"])
+        self.assertIsNone(wb_auth.REQUEST_TIMEOUT_SECONDS)
+        self.assertIsNone(seen[0]["timeout"])
         # The other rules of the client stay.
         self.assertEqual(wb_auth.DEFAULT_BASE_URL, seen[0]["base_url"])
         self.assertEqual("bank-token-123", seen[0]["api_key"])
 
-    def test_the_real_client_keeps_180_seconds_for_each_request(self):
+    def test_the_real_client_has_no_time_limit_for_each_request(self):
+        # CHANGED (2026-10-08): it asserted client.timeout == 180.
         try:
             import openai  # noqa: F401
         except ImportError:
             self.skipTest("openai is not installed on this machine")
         with a_signed_in_bank_machine():
             client = wb_auth.company_client()
-        self.assertEqual(180, client.timeout)
+        self.assertIsNone(client.timeout)
         # The request control copies the client with no retry. The copy
-        # keeps the time limit, and the default of 600 seconds is gone.
+        # keeps the client's time limit (none since 2026-10-08), and the
+        # default of 600 seconds is gone. CHANGED (2026-10-08): it asserted
+        # copy.timeout == 180.
         control = rc.RequestControl()
         copy = control.client_for_request(client)
-        self.assertEqual(180, copy.timeout)
+        self.assertIsNone(copy.timeout)
         self.assertEqual(0, copy.max_retries)
         self.assertNotEqual(600, copy.timeout)
 

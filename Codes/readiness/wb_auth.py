@@ -79,7 +79,10 @@ DEFAULT_MODEL = "gpt-5.6-sol"
 # minutes now.. whsts goin gon". The openai default is 600 seconds. A
 # request that waits longer fails as a timeout, and the gateway rules of
 # B4a apply: the run stops with "the gateway gave a timeout".
-REQUEST_TIMEOUT_SECONDS = 180
+# CHANGED (2026-10-08): no time limit. Owner, 2026-10-08: "Why is there
+# time out also?.... please stop that". None tells the openai client to wait
+# until the gateway answers. Esc stops a message, and Ctrl-C stops the run.
+REQUEST_TIMEOUT_SECONDS = None
 
 # The sign-in of one launch. A launch command sets it after the sign-in
 # question (gateway_sign_in.py), and every child process inherits it, so a
