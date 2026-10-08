@@ -1697,25 +1697,31 @@ code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
 just do A... then that convesatoin agent can also revise the proposal").
 Since 2026-10-02 the question is cyan, and the reply comes under the dim
 label "agent": a markdown panel on the styled screen, as in the readiness
-and prep chats, and the bar "│ " before each line on the plain screen. A
-message offers the search and read tools only when it is a **look-up
-request**. An Escape while the agent works is a **cut message**. The card
-of a revised proposal shows "set by you in the conversation: " and the
-message in NOTES. Since 2026-10-07 a question opens **question mode**, a
-small first message with no fill evidence, and a change opens **change
-mode**, the full context; the agent in question mode can make a **change
-request**.
+and prep chats, and the bar "│ " before each line on the plain screen.
+Since 2026-10-08 every message offers the search and read tools, the
+comparison tools and, when another GLD year is in reach, the tool of an
+**earlier year**, and the agent decides by the meaning of the message
+whether to use them; code reads no word of the message (owner: "please no
+word triggers..."). Before, only a **look-up request** offered the search
+and read tools. An Escape while the agent works is a **cut message**. The
+card of a revised proposal shows "set by you in the conversation: " and the
+message in NOTES. Since 2026-10-07 a conversation has a **question mode**,
+a small first message with no fill evidence, and a **change mode**, the
+full context. Since 2026-10-08 every talk starts in question mode, and the
+agent makes a **change request** when the message asks for a change.
 
-**Look-up request.** A message of a **card conversation** that asks the
-agent to look in the documents. It holds a word that starts with look,
-search, find, check, questionnaire, codebook, page or document, in any
-case. Only such a message offers `search_questionnaire`,
-`read_questionnaire_pages` and `read_questionnaire_file`; the agent
-answers another message from the card facts and the evidence of the
-first message, and a direct instruction ("set wave to quarter") gives the
-revised proposal in one request. The person's message counts as the
-questionnaire evidence of that proposal (`person_basis`). Owner,
-2026-10-02: "it should just do what i told it to do".
+**Look-up request.** Until 2026-10-08, a message of a **card
+conversation** that held a look-up word (look up, search, questionnaire,
+codebook, page or document). Only such a message offered
+`search_questionnaire`, `read_questionnaire_pages` and
+`read_questionnaire_file`. Since 2026-10-08 code reads no such word: every
+message offers the tools, and the agent reads a document only when the
+answer needs it (owner: "Agree let th emodel judge by meaning not word
+rules. please no word triggers..."). A direct instruction ("set wave to
+quarter") still gives the revised proposal in one request of the change
+session, and the person's message counts as the questionnaire evidence of
+that proposal (`person_basis`). Owner, 2026-10-02: "it should just do what
+i told it to do".
 
 **Cut message.** A message of a **card conversation** that the Escape
 key stopped while the agent worked. The help line of the conversation
@@ -1756,24 +1762,24 @@ conversation** is still a **cut message**. The find has no slot for each
 variable, so Escape does nothing there. Since 2026-10-06 (owner: "Yes,
 create a key to stop one variable").
 
-**Question mode.** The small form of a **card conversation**, for a
-message that asks about the data, the documents or a comparison
+**Question mode.** The small form of a **card conversation**
 (2026-10-07; owner, 2026-10-06: "yes, we need to fix that [s] code"). The
 first message holds the card facts, the column names of the assembled
 dataset (one list), the document list and the person's message. The prompt
 is the short `prompts/card-question.md`. The tools are the data tools, the
-look-up tools that the message asks for, `write_readme` and
-`request_change`. A message that asks about an **earlier year** also gets
-`earlier_harmonization`, and the first look-up (`earlier_year`) ends the
-message, as in **change mode** (2026-10-07). Question mode holds no output
-schema, no contract and no fill evidence, so it cannot change the
-proposal. Code picks the mode from the words of the message: a
-comparison request (a word of compare or benchmark) and a message with no
-change word are questions, and in doubt the mode is question mode.
+search and read tools, the comparison tools, `write_readme` and
+`request_change`, and `earlier_harmonization` when an **earlier year** is
+in reach. Question mode holds no output schema, no contract and no fill
+evidence, so it cannot change the proposal. Since 2026-10-08 every talk
+starts in question mode, and code reads no word of the message to pick the
+mode (owner: "please no word triggers..."). Before, code picked the mode
+from the words of the message (a change verb such as set or use opened
+change mode).
 
 **Change mode.** The full form of a **card conversation**, for a message
 that asks to change the proposal, for example "set code 9 to missing" or
-"use s1q4" (2026-10-07). The first message holds the full context of the
+"use s1q4" (2026-10-07). Since 2026-10-08 it starts only after a **change
+request** of the agent in **question mode**. The first message holds the full context of the
 fill, as before: the payload, the output schemas, the contracts, the
 evidence, the card facts and the message, and the earlier messages of a
 **question mode** session when one came first. A change session stays in
@@ -2016,17 +2022,19 @@ another threshold shows as "not comparable". A gap of more than 10 points is
 a flag with its numbers, never a fail. The card shows the comparison in its
 COMPARE block, with the sources and the years.
 
-**Comparison request.** A message of the `[s]` conversation, or a note on
-the lstatus card, that asks to compare the result of a card with a published
-figure (2026-10-03). It holds the word compare or benchmark. It gives the
-agent the search tools, `compute_shares` of the card's result and
-`record_comparison`, and no submit tool, so it never changes the proposal or
-the approval state. A message that only names a source (official report,
-WDI, ILOSTAT) gets the same tools and keeps the submit tool. The source that
-the person names comes first. Since 2026-10-04 code reads a comparison
-request, and a message that only names a source, before it sends anything:
-a request that the **stored comparison** covers sends nothing, and another
-one gets the **token question**.
+**Comparison request.** A message of the `[s]` conversation that asks to
+compare the result of a card with a published figure (2026-10-03). The
+agent compares with the search tools, `lookup_benchmark`, `compute_shares`
+of the card's result and `record_comparison`. A comparison never changes
+the proposal or the approval state. The source that the person names comes
+first. Since 2026-10-08 code reads no word of the message (owner: "please
+no word triggers..."): every message gets the comparison tools, the agent
+judges whether the message asks to compare, and the **token question**
+comes at its first comparison tool. Before, a word of compare or benchmark,
+or a named source (official report, WDI, ILOSTAT), gave the tools, took
+away the submit tool, and went through the **stored comparison** check and
+the token question before the message was sent. The note of a card with no
+conversation is now always the retry note.
 
 **Comparison row.** One row of the COMPARE block that `record_comparison`
 keeps in `comparison.json` of the card's attempt (2026-10-03): the source
@@ -2058,24 +2066,26 @@ first, under "stored series, computed by code (no tokens)", with one table
 for each source and year, the source line, a flag for a year that is not
 the survey year, and one line for each series with no value.
 
-**Token question.** The question that a comparison request gets when the
-stored comparison does not cover it (2026-10-04, owner: "we need to ask that
-first, say, the information requested ins not part of the stored series, do
-you want to use tokens to read? it would be 30,000 tokens (say that)"). It
-names the tokens of one request (the input tokens of the conversation's last
-request in the request log, or the size of its opening) and the 3 to 6
-requests of a look-up. Only a typed yes sends the request. A request that
-the stored comparison covers gets one line ("No tokens are needed.") and
-sends nothing. A request is covered only when each of its words is on a
-fixed list: a request word, a stored source, a stored series id or year,
-the variable, or a word of a stored measure with a published value. Any
-other word, for example informality or official, gives the token question.
-In `[s]` every message that gets the comparison tools (a word of compare
-or benchmark, or a named source) goes through this check. A change that
-names a source after questions in **question mode** starts a **change
-mode** session, so its token question names the size of the opening of a
-change session of the card, not the size of the question session
-(2026-10-07).
+**Token question.** The question about the tokens of a comparison
+(2026-10-04, owner: "we need to ask that first, say, the information
+requested ins not part of the stored series, do you want to use tokens to
+read? it would be 30,000 tokens (say that)"). It names the tokens of one
+request (the input tokens of the conversation's last request in the request
+log, or the size of its opening) and the 3 to 6 requests of a look-up. Only
+a typed yes lets the comparison run. Since 2026-10-08 `[s]` asks it at the
+first comparison tool (`search_ilostat`, `search_wdi`, `compute_shares`,
+`compare_with_report` or `record_comparison`) that the agent calls in a
+message: "The agent wants to compare with published figures.", the token
+line, and "Type yes to use tokens to look it up (Enter skips): ". After
+Enter or another answer, "No comparison tool runs for this message.", and
+each comparison tool of that message gets a refusal, so the agent answers
+without it. The estimate is the size of the session that calls the tool,
+so a change session names its own size. Before 2026-10-08, the words of the
+message brought the question before the message was sent: a message that
+the **stored comparison** covered (each of its words on a fixed list) got
+one line ("No tokens are needed.") and sent nothing. That word check
+(`stored_compare.covers`) stays only in the direct call
+`benchmark_compare.compare_card`, which no `[s]` path reaches.
 
 **Earlier year.** Another year of the same survey of the same country, with
 its own GLD folder, for example GEO 2022 when today's survey is GEO 2024
@@ -2084,12 +2094,16 @@ years for that country"). Code looks for it in the country folder (the
 parent folder of the survey folder), or in the folder of the environment
 value `GLD_EARLIER_ROOT`. A year is **in reach** when code found its survey
 folder there. The current year is never in reach, also when another folder
-holds a copy of it, because its GLD do-file is the answer key. A message of
-the `[s]` conversation that names a year in reach, or holds one of the words
-do-file, do file, dofile, earlier year, previous year, earlier GLD or
-previous GLD, asks about an earlier year. Such a message gets the read-only
-tool `earlier_harmonization`, and code runs one look-up before the first
-request: the newest GLD version of that year (or of the nearest earlier
+holds a copy of it, because its GLD do-file is the answer key. Since
+2026-10-08 every message of the `[s]` conversation gets the read-only tool
+`earlier_harmonization` when a year is in reach, and the agent calls it
+when another year helps to answer (owner: "Agree let th emodel judge by
+meaning not word rules. please no word triggers...", after the word
+do-file started a look-up). Code runs no look-up by itself. Before, a
+message that named a year in reach, or held one of the words do-file, do
+file, dofile, earlier year, previous year, earlier GLD or previous GLD, got
+the tool, and code ran one look-up before the first request. A look-up
+gives the newest GLD version of the year (or of the nearest earlier
 year with a do-file), the `*<_variable_>` block of its do-file with the line
 numbers, the raw columns and the **helpers** of the block, a profile of the
 raw columns in the data of that year under the privacy gate of the fill,
@@ -2097,10 +2111,8 @@ and the same names in today's data. A block whose close marker has no
 slash ends at the next `*<_variable_>` line. Every reply and every refusal
 holds at most 8,000 characters, and a refusal lists at most 20 survey
 names. Another survey name of the country (for example HIES next to
-LFS) is listed and used only when the person names it. A message that asks
-about an earlier year and names no source is no **comparison request**: it
-gets no comparison tool and no **token question**. The look-up needs no
-typed yes, because it only reads. The fill never gets the tool. Question
+LFS) is listed, and the agent uses it only when the person names it. The
+look-up needs no typed yes, because it only reads. The fill never gets the tool. Question
 mode and change mode of the conversation both get it (2026-10-07). The code
 is `earlier_years.py`.
 

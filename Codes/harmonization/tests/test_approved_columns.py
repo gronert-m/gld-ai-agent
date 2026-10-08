@@ -378,8 +378,15 @@ class TheSkippedParentTests(JobRunCase):
         kinds = [item.get("opening", {}).get("message_type")
                  for item in script.sessions]
         self.assertEqual(1, kinds.count("section_fill_task"))
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the scripted agent calls request_change, so a question
+        # session comes before the change session. The test asserted one
+        # conversation; it asserts two, and the change session keeps the
+        # assertions.
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(2, len(talks))
+        talks = run_tests.change_talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertEqual("cannot_run", talks[0]["opening"]["card"]["origin"])

@@ -1,4 +1,4 @@
-11:23:45 The agent reads the documents only when your message asks it to (look up, search, questionnaire, codebook, page, document), it compares with published figures only when your message asks it to (compare, comparison, benchmark, official report, WDI, ILOSTAT), and it reads another GLD year only when your message names that year or asks for it (do-file, do file, dofile, earlier year, previous year, earlier GLD, previous GLD). Esc stops this message.
+11:23:45 The agent reads the documents, other GLD years and published figures when it judges them useful. Esc stops this message.
 Ask the agent a question or ask for a change (an empty line ends the talk): Which column gives the region?
 11:23:45   agent
 11:23:45   │ Region gives the region. It has 3 codes:

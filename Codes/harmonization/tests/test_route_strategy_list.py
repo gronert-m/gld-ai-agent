@@ -245,7 +245,12 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
 
     def edu_run(self, find_columns, answers):
         self.script.find_columns.update(find_columns)
-        self.script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): every talk starts in
+        # question mode, so the scripted agent of question mode calls
+        # request_change (rf.change_then), and the change session answers
+        # in text. The tests read the change session. Before, the words of
+        # CHANGE opened change mode at once.
+        self.script.talk_with = rf.change_then(lambda opening, first: [])
         self.script.talk_reply = REPLY
         ask, lines, _asked = talk_tests.named_answers(answers)
         code = section_run.run(self.survey, section="EDU", say=lines.append,
@@ -274,7 +279,8 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         # Only educat7 may use the routes: educat_orig is not a route
         # variable.
         self.assertEqual(["educat7"], runtime["route_variables"])
-        (talk,) = self.openings("card_conversation_task")
+        question, talk = self.openings("card_conversation_task")
+        self.assertEqual("question", question["mode"])
         self.assertEqual(CHANGE, talk["person_message"])
         self.assertEqual("educat7", talk["card"]["variable"])
         self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
@@ -295,7 +301,8 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                          runtime_of(fill)["executable_strategies"])
         self.assertNotIn("route_variables", runtime_of(fill))
-        (talk,) = self.openings("card_conversation_task")
+        question, talk = self.openings("card_conversation_task")
+        self.assertEqual("question", question["mode"])
         self.assertEqual("educat_orig", talk["card"]["variable"])
         self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                          runtime_of(talk)["executable_strategies"])
@@ -316,7 +323,11 @@ class TheLstatusTalkTests(lstatus_tests.LsCase):
         # lists the routes for lstatus. The owner asked to "move lstatus onto
         # the normal LS fill with the coming routes".
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the scripted agent of
+        # question mode calls request_change (rf.change_then), and the test
+        # reads the two change sessions; the two question sessions make four
+        # conversations. The test asserted two.
+        script.talk_with = rf.change_then(lambda opening, first: [])
         # CHANGED (2026-10-07, small [s] context): the messages are change
         # requests: lstatus_tests.MINIMUM for minlaborage and
         # lstatus_tests.CHANGE for lstatus. They were lstatus_tests.QUESTION,
@@ -330,6 +341,8 @@ class TheLstatusTalkTests(lstatus_tests.LsCase):
         self.assertEqual(0, code, "\n".join(lines))
         talks = [item["opening"] for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(4, len(talks))
+        talks = [opening for opening in talks if "mode" not in opening]
         self.assertEqual(2, len(talks))
         small, route = talks
         self.assertEqual("lstatus", route["card"]["variable"])

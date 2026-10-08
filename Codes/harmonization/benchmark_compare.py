@@ -35,6 +35,12 @@ size of the opening of the session (a dry session that sends nothing), and
 only a yes sends the request. Owner, 2026-10-04: "the information requested
 ins not part of the stored series, do you want to use tokens to read? it
 would be 30,000 tokens (say that)".
+
+CHANGED (2026-10-08, no word triggers): proposal_review.review_attempt has
+no ``compare`` parameter now, so no [s] path reaches compare_card. It stays
+a direct call, with its own reading of the note (asks_report and
+stored_compare.gate). The [s] conversation reads no word of the person's
+message. Owner, 2026-10-08: "please no word triggers...".
 """
 from __future__ import annotations
 

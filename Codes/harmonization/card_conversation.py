@@ -173,6 +173,22 @@ message) in either mode. In question mode a word of compare takes away
 request_change, as it takes away the submit tool in change mode. The
 provider of the earlier years is the parameter ``earlier_provider``,
 because ``earlier`` holds the messages of a question session.
+
+CHANGED (2026-10-08, no word triggers). Owner, 2026-10-08: "Agree let th
+emodel judge by meaning not word rules. please no word triggers...", after
+the word do-file started a look-up of an earlier year. Code reads no word
+of the person's message to choose the tools, the mode or a look-up. Every
+message gets the document tools, the comparison tools and, when a year is
+in reach, earlier_harmonization. The agent decides what to read. Code runs
+no look-up of an earlier year by itself. A conversation starts in question
+mode, and the agent calls request_change for a change. The token question
+of a comparison comes at the first comparison tool that the agent calls in
+a message (``compare_ask``), not before the message. This change removes
+DOCUMENT_WORDS, COMPARE_WORDS, LOOKUP_WORDS, EARLIER_WORDS, CHANGE_VERBS,
+CHANGE_PHRASES, asks_documents, asks_lookup, asks_compare, compare_only,
+names_source, asks_earlier, earlier_only, asks_change, message_mode, the
+first look-up (the field ``earlier_year``) and the refusals NOT_ASKED,
+NOT_ASKED_COMPARE, NOT_ASKED_EARLIER and COMPARE_ONLY.
 """
 from __future__ import annotations
 
@@ -180,7 +196,6 @@ import contextlib
 import copy
 from datetime import datetime, timezone
 import io
-import json
 from pathlib import Path
 import re
 import sys
@@ -236,73 +251,32 @@ AGENT_LABEL = "agent"
 REPLY_BAR = "│ "
 MARKERS = re.compile(r"\*\*|`")
 _BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
-# CHANGED (2026-10-02, direct instruction): the words of a look-up request,
-# in any case, at the start of a word. A message with one of them offers
-# the document tools (DOCUMENT_TOOLS); another message does not.
-# CHANGED (2026-10-03, compare): "check" and "find" are gone, because a
-# common word opened the document tools, and "look" is "look up" ("look it
-# up" too). Owner, 2026-10-03: "when i spawned an agent, it just started
-# readin g the questionnaire files and started doing the find again? Thats
-# wrong". They were ("look", "search", "find", "check", "questionnaire",
-# "codebook", "page", "document"). LOOKUP_WORDS also holds the comparison
-# words of benchmark_tools, which open the comparison tools.
-# CHANGED (2026-10-03, landing of hotfix and compare): the hotfix dropped
-# "check" and "find" too and kept "look" for any word that starts with it.
-# The stack keeps the narrower "look up" of the compare build, so "this
-# looks wrong" or "look at the card" offers no document tool.
-DOCUMENT_WORDS = ("look up", "search", "questionnaire", "codebook", "page",
-                  "document")
-_LOOKUP = re.compile(r"\b(?:look(?:\s+(?:it|them|this|that))?\s*up|search|questionnaire"
-                     r"|codebook|page|document)", re.IGNORECASE)
+# CHANGED (2026-10-08, no word triggers): every message offers the document
+# tools, the comparison tools and, when a year is in reach, the tool of
+# another GLD year. The agent decides whether to read. The word lists
+# DOCUMENT_WORDS, COMPARE_WORDS, LOOKUP_WORDS and EARLIER_WORDS are gone.
+# Owner, 2026-10-08: "Agree let th emodel judge by meaning not word rules.
+# please no word triggers...".
 DOCUMENT_TOOLS = section_session.QuestionnaireToolProvider.TOOL_NAMES
-# CHANGED (2026-10-03, compare): the words of a comparison request, the tools
-# that only such a message gets, and the tools that it does not get.
-COMPARE_WORDS = section_session.benchmark_tools.COMPARE_WORDS
-LOOKUP_WORDS = (*DOCUMENT_WORDS, *COMPARE_WORDS)
 COMPARE_TOOLS = section_session.benchmark_tools.COMPARE_TOOLS
 CHANGE_TOOLS = frozenset({section_session.proposal_transport.TOOL_NAME,
                           section_session.proposal_transport.REPAIR_TOOL_NAME})
-# CHANGED (2026-10-06, earlier years): the tool of another GLD year and the
-# words of a message that asks for it. A four-digit year in reach also asks.
 EARLIER_TOOL = earlier_years.TOOL
-EARLIER_WORDS = earlier_years.EARLIER_WORDS
-# CHANGED (2026-10-03, compare): the help line names the comparison words
-# too. It was "The agent reads the documents only when your message asks it
-# to (look, search, find, check, questionnaire, codebook, page, document).
-# Esc stops this message."
-# CHANGED (2026-10-06, earlier years): the help line names the earlier-year
-# words too. It was "... and it compares with published figures only when
-# your message asks it to (compare, ...). Esc stops this message."
-TALK_HELP = ("The agent reads the documents only when your message asks it "
-             "to (" + ", ".join(DOCUMENT_WORDS) + "), it compares with "
-             "published figures only when your message asks it to ("
-             + ", ".join(COMPARE_WORDS) + "), and it reads another GLD year "
-             "only when your message names that year or asks for it ("
-             + ", ".join(EARLIER_WORDS) + "). Esc stops this message.")
-# CHANGED (2026-10-04, data questions): the refusal names the data tools.
-# It was "... Answer from the card facts and the evidence of the first
-# message, or say in one line that the answer needs a document."
-# CHANGED (2026-10-04, checks): it names the two checks too. Owner,
-# 2026-10-04: "ok do 1 and 2". It was "... the evidence of the first
-# message and the data tools (...), or say ...".
-NOT_ASKED = ("The person did not ask you to look in the documents in this "
-             "message. Answer from the card facts, the evidence of the "
-             "first message, the data tools (summarize_by, "
-             "cross_tabulate_columns, make_variable, read_column_profiles) "
-             "and the checks (count_where, household_check), or say in one "
-             "line that the answer needs a document.")
-NOT_ASKED_COMPARE = ("The person did not ask for a comparison in this message. "
-                     "Answer from the card facts, or say in one line that the "
-                     "answer needs a comparison.")
-# CHANGED (2026-10-06, earlier years): the refusal of the earlier-year tool
-# in a message that did not ask about another year. NOT_ASKED stays as it is.
-NOT_ASKED_EARLIER = ("The person did not ask about another year in this "
-                     "message. Answer from the card facts and the earlier_year "
-                     "reply of an earlier message, or say in one line that the "
-                     "answer needs another GLD year.")
-COMPARE_ONLY = ("This message asks for a comparison, and a comparison never "
-                "changes the proposal. Ask the person to send the change in a "
-                "message of its own.")
+# CHANGED (2026-10-08, no word triggers): one neutral help line. It was
+# "The agent reads the documents only when your message asks it to (look
+# up, search, ...), it compares with published figures only when your
+# message asks it to (compare, ...), and it reads another GLD year only
+# when your message names that year or asks for it (do-file, ...). Esc
+# stops this message."
+TALK_HELP = ("The agent reads the documents, other GLD years and published "
+             "figures when it judges them useful. Esc stops this message.")
+# CHANGED (2026-10-08, no word triggers): the refusals NOT_ASKED,
+# NOT_ASKED_COMPARE, NOT_ASKED_EARLIER and COMPARE_ONLY are gone, because
+# no word of the message takes a tool away. A no to the token question of a
+# comparison refuses the comparison tools of that message.
+COMPARE_DECLINED = ("The person said no to the comparison tools for this "
+                    "message. Answer from the card facts, or say in one line "
+                    "that the answer needs a comparison.")
 # CHANGED (2026-10-02, stop one message).
 CUT_LINE = ("Stopped. That message was not answered. The gateway may still "
             "bill the request that was cut.")
@@ -318,39 +292,19 @@ _SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
 _DRAFT_FIELDS = ("_draft", "_validation", "_revision")
 
 # CHANGED (2026-10-07, small [s] context): the two modes of a conversation,
-# the prompt and the tool of question mode, and the words of a change
-# request. Owner, 2026-10-06: "yes, we need to fix that [s] code".
+# and the prompt and the tool of question mode. Owner, 2026-10-06: "yes, we
+# need to fix that [s] code". CHANGED (2026-10-08, no word triggers): the
+# words of a change request (CHANGE_VERBS, CHANGE_PHRASES) are gone. A
+# conversation starts in question mode, and the agent calls request_change.
 QUESTION_MODE = "question"
 CHANGE_MODE = "change"
 MODES = (QUESTION_MODE, CHANGE_MODE)
 QUESTION_PROMPT = HERE / "prompts" / "card-question.md"
+# The mode of the first session of a talk (Added 2026-10-08, no word
+# triggers). A test of a change session can set it to CHANGE_MODE.
+START_MODE = QUESTION_MODE
 CHANGE_TOOL = "request_change"
 MAX_REASON_CHARS = 200
-# A change request names a change verb at the start of a clause: at the
-# start of the message, after a sentence mark, or after a polite or joining
-# word ("please", "can you", "and"). A change phrase ("should be",
-# "instead") counts anywhere, but not in a message that starts with a
-# question word. Every other message is a question.
-CHANGE_VERBS = ("change", "set", "use", "recode", "replace", "revise", "fix",
-                "correct", "map", "drop", "remove", "add", "switch", "swap",
-                "assign", "treat", "exclude", "include", "update", "reverse",
-                "build", "rebuild", "submit", "propose", "classify",
-                "reclassify", "split", "merge")
-CHANGE_PHRASES = ("should be", "must be", "needs to be", "need to be",
-                  "has to be", "instead")
-_CLAUSE_START = (r"(?:^|[.;:!?]\s+|\b(?:please|can you|could you|would you|"
-                 r"will you|you should|i want you to|i'd like you to|"
-                 r"i would like you to|let's|lets|then|and|also|just|now|so)"
-                 r"\s+)")
-_CHANGE_VERB = re.compile(_CLAUSE_START + r"(?:please\s+)?(?:"
-                          + "|".join(CHANGE_VERBS) + r")\b",
-                          re.IGNORECASE)
-_CHANGE_PHRASE = re.compile(r"\b(?:" + "|".join(
-    re.escape(phrase) for phrase in CHANGE_PHRASES) + r")\b", re.IGNORECASE)
-_QUESTION_START = re.compile(
-    r"\s*(?:what|why|how|which|who|whom|whose|where|when|is|are|was|were|"
-    r"does|do|did|has|have|should|could|would|can|will|may|might|shall)\b",
-    re.IGNORECASE)
 # CHANGED (2026-10-08): no typed yes after request_change. Owner,
 # 2026-10-08, on the token question of a change: "what the hell is taht?
 # just send it!!!". The same message goes into a change session at once,
@@ -361,82 +315,6 @@ CHANGE_NOTED = ("Noted. Code now sends the same message to a session that "
 QUESTION_ONLY = ("This session answers questions and cannot change the "
                  "proposal. When the message asks for a change, call "
                  "request_change.")
-
-
-def asks_documents(message: Any) -> bool:
-    """True when the message asks the agent to look in the documents: it
-    holds a word of DOCUMENT_WORDS, in any case. Added (2026-10-03,
-    compare); it was asks_lookup."""
-    return bool(_LOOKUP.search(str(message or "")))
-
-
-def asks_lookup(message: Any) -> bool:
-    """True when the message asks for a look-up of either kind: a word of
-    LOOKUP_WORDS (the documents or a comparison), in any case.
-
-    CHANGED (2026-10-03, compare): the comparison words count too. The
-    document tools follow asks_documents."""
-    return asks_documents(message) or asks_compare(message)
-
-
-def asks_compare(message: Any) -> bool:
-    """True when the message asks to compare or names a source (Added
-    2026-10-03, compare)."""
-    return section_session.benchmark_tools.asks_compare(message)
-
-
-def compare_only(message: Any) -> bool:
-    """True when the message is a comparison request (Added 2026-10-03,
-    compare)."""
-    return section_session.benchmark_tools.compare_only(message)
-
-
-def names_source(message: Any) -> bool:
-    """True when the message names a source of a comparison: WDI, ILOSTAT,
-    an official report or a report (Added 2026-10-06, earlier years)."""
-    bench = section_session.benchmark_tools
-    text = str(message or "")
-    return bool(bench._SOURCE.search(text)) or bench.asks_report(text)
-
-
-def asks_earlier(message: Any, earlier: Any) -> bool:
-    """True when the message asks about another GLD year: a word of
-    EARLIER_WORDS, or a four-digit year in reach (Added 2026-10-06, earlier
-    years). With no provider, False."""
-    return earlier is not None and earlier.asks(message)
-
-
-def earlier_only(message: Any, earlier: Any) -> bool:
-    """True when the message asks about another year and names no source.
-    Such a message is no comparison request: it gets no comparison tool and
-    no token question (Added 2026-10-06, earlier years)."""
-    return asks_earlier(message, earlier) and not names_source(message)
-
-
-def asks_change(message: Any) -> bool:
-    """True when the message asks to change the proposal: a change verb at
-    the start of a clause (CHANGE_VERBS), or a change phrase
-    (CHANGE_PHRASES) in a message that does not start with a question word.
-    Added (2026-10-07, small [s] context)."""
-    text = str(message or "")
-    if _CHANGE_VERB.search(text):
-        return True
-    return bool(_CHANGE_PHRASE.search(text)) and not _QUESTION_START.match(text)
-
-
-def message_mode(message: Any) -> str:
-    """The mode of one message (Added 2026-10-07, small [s] context).
-
-    A change request (asks_change) opens change mode, with the look-up and
-    compare tools that its words ask for (asks_lookup), as before. A
-    comparison request (compare_only: a word of compare or benchmark) is a
-    question, also with a change word, because a comparison never changes
-    the proposal. Every other message is a question: when in doubt,
-    question mode, and the agent can still ask for a change with
-    request_change."""
-    if compare_only(message) or not asks_change(message):
-        return QUESTION_MODE
-    return CHANGE_MODE
 
 
 class MessageCut(Exception):
@@ -480,14 +358,17 @@ class CardConversation(section_session.SectionFillSession):
                  earlier: Iterable[Mapping[str, Any]] | None = None,
                  earlier_provider: Any = None,
                  calc_ask: Callable[[list[str]], bool | None] | None = None,
+                 compare_ask: Callable[[int | None], bool | None] | None = None,
                  **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
         # ``readme`` runs the gated write_readme (readme_tool); None offers
         # no note tool.
         # CHANGED (2026-10-07, small [s] context): ``mode`` is question or
-        # change (talk picks it with message_mode). A direct build keeps the
-        # change mode, the full context of before. ``earlier`` holds the
+        # change. A direct build keeps the change mode, the full context of
+        # before. CHANGED (2026-10-08, no word triggers): talk() starts every
+        # conversation in question mode; it read the mode from the words of
+        # the message (message_mode). ``earlier`` holds the
         # messages and replies of a question session that came before a
         # change session. ``change_requested`` holds the reason of a
         # request_change call of the current message.
@@ -503,13 +384,13 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-06, earlier years): ``earlier_provider`` is the
         # provider of the earlier years (earlier_years.EarlierYears), or
         # None. It exists before the fill __init__, because _person_tools()
-        # reads it there. ``_earlier_reply`` is the first look-up of the
-        # current message, and ``_earlier_lines`` the source lines of its
-        # look-ups. CHANGED (2026-10-07, earlier years in both modes): the
-        # parameter was ``earlier``, which now holds the messages of a
-        # question session.
+        # reads it there. ``_earlier_lines`` holds the source lines of the
+        # look-ups of the current message. CHANGED (2026-10-07, earlier years
+        # in both modes): the parameter was ``earlier``, which now holds the
+        # messages of a question session. CHANGED (2026-10-08, no word
+        # triggers): code runs no first look-up, so ``_earlier_reply`` is
+        # gone.
         self._earlier_provider = earlier_provider
-        self._earlier_reply: dict[str, Any] | None = None
         self._earlier_lines: list[str] = []
         # CHANGED (2026-10-02, Escape stops one message): the lock and the
         # fence of the worker thread. They exist before the fill __init__,
@@ -526,6 +407,15 @@ class CardConversation(section_session.SectionFillSession):
         # current message.
         self._calc_ask = calc_ask
         self._calc_lines: list[str] = []
+        # CHANGED (2026-10-08, no word triggers): ``compare_ask`` asks the
+        # token question of a comparison (talk builds it with
+        # stored_compare.call_question), or None: then the comparison tools
+        # run with no question, as in a direct build before. The question
+        # comes at the first comparison tool of a message.
+        # ``_compare_allowed`` is the answer of the current message: None
+        # before the question, then True or False.
+        self._compare_ask = compare_ask
+        self._compare_allowed: bool | None = None
         self._pending: tuple[threading.Thread, Any] | None = None
         self._calls: escape_keys.MainCalls | None = None
         self.card_facts = dict(card_facts)
@@ -533,17 +423,11 @@ class CardConversation(section_session.SectionFillSession):
         self.message = _message_text(message)
         self._message_limit = MAX_TALK_REQUESTS
         self._asked = False
-        self._lookup = asks_documents(self.message)
-        # CHANGED (2026-10-03, compare): the card of the comparison tools, a
-        # comparison request and the reads that the message allows.
+        # CHANGED (2026-10-03, compare): the card of the comparison tools.
+        # CHANGED (2026-10-08, no word triggers): no word of the message
+        # chooses the tools, so _lookup, _reading, _compare, _compare_only
+        # and _earlier_asked are gone.
         self._card_binding = benchmark_card
-        # CHANGED (2026-10-06, earlier years): an earlier-year message with no
-        # source gets no comparison tool.
-        self._earlier_asked = asks_earlier(self.message, earlier_provider)
-        self._compare = (asks_compare(self.message)
-                         and not earlier_only(self.message, earlier_provider))
-        self._compare_only = compare_only(self.message)
-        self._reading = self._lookup
         super().__init__(review_feedback=None, **fill_options)
         if len(self.variables) != 1:
             raise section_session.SectionSessionError(
@@ -551,8 +435,8 @@ class CardConversation(section_session.SectionFillSession):
         # The request log names the attempt of the conversation.
         self.request_logger.attempt_id = f"{self.batch_id}-{self.variables[0]}"
         # CHANGED (2026-10-02, direct instruction): every tool of the
-        # session; ask() offers the document tools only for a look-up. The
-        # runner holds self.tools, so ask() changes that list in place.
+        # session. The runner holds self.tools. CHANGED (2026-10-08, no word
+        # triggers): every message offers every tool of the mode.
         self._all_tools = list(self.tools)
         # The person's message is the basis of a revised proposal.
         for slot in self.slots.values():
@@ -569,40 +453,24 @@ class CardConversation(section_session.SectionFillSession):
         return self._card_binding
 
     def _offers(self, name: Any) -> bool:
-        """True when the current message offers the tool (CHANGED
-        2026-10-03, compare: the comparison tools and the change tools)."""
-        if name in DOCUMENT_TOOLS:
-            return self._reading
-        if name in COMPARE_TOOLS:
-            return self._compare
-        # CHANGED (2026-10-07, small [s] context): the submit and repair
-        # tools only in change mode, and request_change only in question
-        # mode; a comparison never changes the proposal.
+        """True when the mode offers the tool.
+
+        CHANGED (2026-10-07, small [s] context): the submit and repair tools
+        only in change mode, and request_change only in question mode.
+        CHANGED (2026-10-08, no word triggers): the mode is the only rule.
+        The document tools, the comparison tools and earlier_harmonization
+        no longer follow the words of the message, and a word of compare no
+        longer takes away the submit tool or request_change."""
         if name in CHANGE_TOOLS:
-            return self.mode == CHANGE_MODE and not self._compare_only
+            return self.mode == CHANGE_MODE
         if name == CHANGE_TOOL:
-            return self.mode == QUESTION_MODE and not self._compare_only
-        # CHANGED (2026-10-06, earlier years): in both modes (2026-10-07).
-        if name == EARLIER_TOOL:
-            return self._earlier_asked
+            return self.mode == QUESTION_MODE
         return True
 
     def _set_message(self, message: str) -> None:
-        """The message and what it offers: the document tools for a look-up,
-        or for a comparison that names a listed report."""
+        """The message of the current turn. CHANGED (2026-10-08, no word
+        triggers): its words no longer choose the tools."""
         self.message = _message_text(message)
-        self._lookup = asks_documents(self.message)
-        # CHANGED (2026-10-06, earlier years): an earlier-year message with no
-        # source is no comparison (earlier_only).
-        self._earlier_asked = asks_earlier(self.message, self._earlier_provider)
-        self._compare = (asks_compare(self.message)
-                         and not earlier_only(self.message, self._earlier_provider))
-        self._compare_only = compare_only(self.message)
-        bench = getattr(self, "benchmark_tools", None)
-        listed = bool(bench is not None and bench.reports)
-        self._reading = self._lookup or (
-            self._compare and listed
-            and section_session.benchmark_tools.asks_report(self.message))
 
     def _prompt_text(self) -> str:
         """The fill rules, a blank line, then the conversation rules.
@@ -628,9 +496,10 @@ class CardConversation(section_session.SectionFillSession):
         """write_readme, when the conversation has a note tool.
 
         CHANGED (2026-10-06, earlier years): and earlier_harmonization, when
-        the provider has a year in reach. ask() offers it only to a message
-        that asks about another year, so another message pays no token for
-        it. It only reads, so it stays out of GATED_TOOLS.
+        the provider has a year in reach. It only reads, so it stays out of
+        GATED_TOOLS. CHANGED (2026-10-08, no word triggers): every message
+        offers it then. It was offered only to a message that asked about
+        another year.
 
         CHANGED (2026-10-07, earlier years in both modes): the person tools
         come after _session_tools, so question mode gets it too."""
@@ -675,7 +544,11 @@ class CardConversation(section_session.SectionFillSession):
         """write_readme goes to the gated note tool; the rest to the fill.
 
         CHANGED (2026-10-02, direct instruction): a document tool that the
-        message did not offer is refused, with no read.
+        message did not offer is refused, with no read. CHANGED (2026-10-08,
+        no word triggers): every message offers the document tools. The first
+        comparison tool of a message asks the token question (_compare_yes)
+        in the main thread, outside the lock, as write_readme asks. After a
+        no, each comparison tool of the message gets COMPARE_DECLINED.
 
         CHANGED (2026-10-02, Escape stops one message): a tool runs under
         the lock of the session, and after a cut (the fence) it does
@@ -713,22 +586,31 @@ class CardConversation(section_session.SectionFillSession):
             return section_session._canonical_json({
                 "tool": section_session.CALC_TOOL, "status": answer.status,
                 "result": answer.text})
+        # CHANGED (2026-10-08, no word triggers): the token question of a
+        # comparison comes at the first comparison tool that the session
+        # offers in a message. It came before the message when its words
+        # asked to compare (stored_compare.gate).
+        if name in COMPARE_TOOLS and self._compare_allowed is None \
+                and any(tool.get("name") == name for tool in self.tools):
+            with self._lock:
+                if self._fenced or self.should_stop():
+                    return self._stopped_reply()
+                tokens = self._compare_tokens()
+            allowed = self._compare_yes(tokens)
+            with self._lock:
+                if self._fenced:
+                    return self._stopped_reply()
+                self._compare_allowed = allowed
         with self._lock:
             if self._fenced:
                 return self._stopped_reply()
+            if name in COMPARE_TOOLS and self._compare_allowed is False:
+                if self.should_stop():
+                    return self._stopped_reply()
+                return self._refused(COMPARE_DECLINED)
             if not self._offers(name):
                 if self.should_stop():
                     return self._stopped_reply()
-                # CHANGED (2026-10-03, compare): the refusal names why.
-                if name in DOCUMENT_TOOLS:
-                    return self._refused(NOT_ASKED)
-                # CHANGED (2026-10-06, earlier years).
-                if name == EARLIER_TOOL:
-                    return self._refused(NOT_ASKED_EARLIER)
-                if name in COMPARE_TOOLS:
-                    return self._refused(NOT_ASKED_COMPARE)
-                if self._compare_only:
-                    return self._refused(COMPARE_ONLY)
                 # CHANGED (2026-10-07, small [s] context): question mode
                 # refuses a submission or a repair, and change mode has no
                 # request_change.
@@ -744,6 +626,27 @@ class CardConversation(section_session.SectionFillSession):
             if name == EARLIER_TOOL and self._earlier_provider is not None:
                 return self._earlier_call(arguments)
             return super().dispatch(name, arguments)
+
+    def _compare_tokens(self) -> int | None:
+        """The tokens of one request of this conversation for the token
+        question (conversation_tokens), or None when code cannot tell. Added
+        (2026-10-08, no word triggers)."""
+        try:
+            return conversation_tokens(self)
+        except Exception:  # noqa: BLE001 - the question then names no size
+            return None
+
+    def _compare_yes(self, tokens: int | None) -> bool:
+        """The answer to the token question of a comparison: True after a
+        typed yes, or with no question (compare_ask None). A cut gives False,
+        and the person is not asked. Added (2026-10-08, no word triggers):
+        the question came before the message, from its words."""
+        if self._compare_ask is None:
+            return True
+        try:
+            return self._main_call(lambda: self._compare_ask(tokens)) is True
+        except escape_keys.CallCancelled:
+            return False
 
     def _change_call(self, arguments: Any) -> str:
         """One request_change call: keep the reason line and stop the turn.
@@ -782,21 +685,9 @@ class CardConversation(section_session.SectionFillSession):
             self._earlier_lines.append(answer.line)
         return answer.text
 
-    def _earlier_first(self) -> "earlier_years.Answer | None":
-        """The look-up that code runs before the first request of a message
-        that asks about another year, or None (Added 2026-10-06, earlier
-        years). A failure gives one line, and the message goes on."""
-        if not self._earlier_asked or self._earlier_provider is None:
-            return None
-        self._tell(action="reading an earlier GLD year")
-        try:
-            return self._earlier_provider.first_call(
-                self.message, self.variables[0], today=self.profiles,
-                seen=self._evidence_reads)
-        except Exception as error:  # noqa: BLE001 - one line, the talk goes on
-            reply = {"status": "failed", "reason": earlier_years.FAILED.format(
-                error=type(error).__name__)}
-            return earlier_years.Answer(reply, earlier_years.to_json(reply), None, None)
+    # CHANGED (2026-10-08, no word triggers): _earlier_first is gone. It ran
+    # one look-up of another year before the first request of a message
+    # whose words asked about another year. The agent now calls the tool.
 
     @property
     def earlier_lines(self) -> tuple[str, ...]:
@@ -861,9 +752,12 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-07, small [s] context): question mode has its own
         short opening (_question_parts). Change mode adds
         ``earlier_messages`` before the message when a question session came
-        before it."""
+        before it.
+
+        CHANGED (2026-10-08, no word triggers): no opening ends with the
+        field ``earlier_year`` now, because code runs no first look-up."""
         if self.mode == QUESTION_MODE:
-            return [*self._question_parts(), *self._earlier_part()]
+            return self._question_parts()
         parts = []
         for key, value in super()._opening_parts():
             if key == "message_type":
@@ -875,16 +769,7 @@ class CardConversation(section_session.SectionFillSession):
             parts.append((key, value))
         earlier = [("earlier_messages", self.earlier)] if self.earlier else []
         return [*parts, ("card", self.card_facts), *earlier,
-                ("person_message", self.message), *self._earlier_part()]
-
-    def _earlier_part(self) -> list[tuple[str, Any]]:
-        """The first look-up of the message, when it asks about another
-        year, as the last part of the opening (Added 2026-10-06, earlier
-        years). CHANGED (2026-10-07, earlier years in both modes): a helper,
-        so the opening of each mode ends with it."""
-        if self._earlier_reply is None:
-            return []
-        return [(earlier_years.PART, self._earlier_reply)]
+                ("person_message", self.message)]
 
     def _question_parts(self) -> list[tuple[str, Any]]:
         """The opening of question mode: the card facts, the column names
@@ -905,15 +790,9 @@ class CardConversation(section_session.SectionFillSession):
             ("person_message", self.message),
         ]
 
-    def _opening_text(self) -> str:
-        """The opening message, as the fill builds it. The look-up of
-        another year keeps the order of its parts, so its ``source`` comes
-        first (Added 2026-10-06, earlier years)."""
-        return "{" + ",".join(
-            json.dumps(key) + ":" + (earlier_years.to_json(value)
-                                     if key == earlier_years.PART
-                                     else section_session._canonical_json(value))
-            for key, value in self._opening_parts()) + "}"
+    # CHANGED (2026-10-08, no word triggers): the _opening_text of the fill
+    # builds the opening again. The override kept the order of the parts of
+    # the first look-up (the field earlier_year), which is gone.
 
     @property
     def accepted(self) -> bool:
@@ -976,8 +855,11 @@ class CardConversation(section_session.SectionFillSession):
         later call sends {"message_type": "person_message", "text": ...}.
         Each call allows MAX_TALK_REQUESTS more requests.
 
-        CHANGED (2026-10-02, direct instruction): the message offers the
-        document tools only when it asks for a look-up (asks_lookup).
+        CHANGED (2026-10-02, direct instruction): the message offered the
+        document tools only when it asked for a look-up (asks_lookup).
+        CHANGED (2026-10-08, no word triggers): every message offers every
+        tool of the mode, and code runs no look-up of another year before
+        the first request.
 
         CHANGED (2026-10-02, stop one message): a cut during the turn
         raises MessageCut. Each cut request gets one value-free log row,
@@ -1000,13 +882,15 @@ class CardConversation(section_session.SectionFillSession):
         self._calc_lines.clear()
         if self.calc is not None:
             self.calc.new_turn()
-        # CHANGED (2026-10-03, compare): the comparison tools and the change
-        # tools follow the message too (_offers).
+        # CHANGED (2026-10-08, no word triggers): the tools follow the mode
+        # only (_offers). A new message asks the token question of a
+        # comparison again.
         self._set_message(message)
         self.tools[:] = [tool for tool in self._all_tools
                          if self._offers(tool.get("name"))]
         self._message_limit = self.observed_requests + MAX_TALK_REQUESTS
         self.consecutive_no_progress = 0
+        self._compare_allowed = None
         # CHANGED (2026-10-07, small [s] context): a request_change of an
         # earlier message does not stop this one.
         self.change_requested = None
@@ -1018,27 +902,18 @@ class CardConversation(section_session.SectionFillSession):
                 "The model runner refused the required request limit."
             ) from error
         before = self._requests()
-        # CHANGED (2026-10-06, earlier years): a message that asks about
-        # another year gets the first look-up as the field earlier_year. Its
-        # key counts after the saved state, so a cut message forgets it.
+        # CHANGED (2026-10-08, no word triggers): no first look-up of another
+        # year. It ran when the words of the message asked about another
+        # year, and its reply went after the message as earlier_year.
         self._earlier_lines = []
-        first = self._earlier_first()
-        self._earlier_reply = first.reply if first is not None else None
-        if first is not None and first.line:
-            self._earlier_lines.append(first.line)
         if self._asked:
             text = section_session._canonical_json(
                 {"message_type": "person_message", "text": self.message})
-            if self._earlier_reply is not None:
-                text = ("{" + json.dumps(earlier_years.PART) + ":"
-                        + earlier_years.to_json(self._earlier_reply) + "," + text[1:])
         else:
             text = self._opening_text()
         asked = self._asked
         mark = _chain_mark(self.runner)
         saved = self._saved_state()
-        if first is not None and first.key is not None:
-            self._evidence_reads.add(first.key)
         self._asked = True
         try:
             try:
@@ -1469,7 +1344,17 @@ def talk(
     earlier years once (earlier_years.EarlierYears.for_survey). A message
     that asks about another year and names no source gets no token
     question. Under each reply, one dim line names the source of each
-    look-up of another year."""
+    look-up of another year.
+
+    CHANGED (2026-10-08, no word triggers): no word of a message chooses
+    the mode or the tools. The conversation starts in question mode, and a
+    change session keeps its mode for the later messages. The token question
+    of a comparison comes at the first comparison tool of a message
+    (compare_ask, with stored_compare.call_question), with the tokens of a
+    request of that session. Before, the words of the message (a word of
+    compare or benchmark, or a named source) brought the stored comparison
+    check and the token question before the message, and the words of a
+    change request (message_mode) opened change mode at once."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -1500,10 +1385,16 @@ def talk(
                       mode=mode, earlier=earlier,
                       earlier_provider=earlier_provider, **extra)
 
-    def dry_tokens(text: str, mode: str) -> int:
-        """The opening size of a session of ``mode`` that sends nothing."""
-        return stored_compare.dry_tokens(start(
-            text, mode, stored_compare.dry_factory(), status=None, held={}))
+    def compare_ask(tokens: int | None) -> bool:
+        """The token question of a comparison, with the live line closed
+        (Added 2026-10-08, no word triggers)."""
+        if after_turn is not None:
+            after_turn()
+        try:
+            return stored_compare.call_question(screen, tokens)
+        finally:
+            if before_turn is not None:
+                before_turn()
 
     screen.dim(TALK_HELP)
     while True:
@@ -1526,37 +1417,15 @@ def talk(
             if len(message) > MAX_MESSAGE_CHARS:
                 screen.mark("flag", TOO_LONG, whole=True)
                 continue
-            # CHANGED (2026-10-07, small [s] context): the mode of the
-            # message. A change session stays in change mode.
-            mode = message_mode(message)
-            if session is not None and session.mode == CHANGE_MODE:
-                mode = CHANGE_MODE
-            # CHANGED (2026-10-04, code compare): a message that gets the
-            # comparison tools (asks_compare: a word of compare or benchmark,
-            # or a named source) goes through the stored comparison and the
-            # token question first, so no look-up runs without a yes.
-            # CHANGED (2026-10-06, earlier years): an earlier-year message that
-            # names no source asks no token question (earlier_only).
-            if asks_compare(message) and not earlier_only(message,
-                                                          earlier_provider):
-                # CHANGED (2026-10-07, cost): a message of the other mode
-                # starts a new session (a change after questions), so its
-                # estimate is the size of a dry session of its mode. It was
-                # the size of the question session, which is too low.
-                def estimate(text: str = message, kind: str = mode) -> int | None:
-                    if session is not None and session.mode == kind:
-                        return conversation_tokens(session)
-                    return dry_tokens(text, kind)
-
-                try:
-                    allowed = stored_compare.gate(screen, card_root, variable,
-                                                  message, estimate)
-                except Exception as error:  # noqa: BLE001 - one line, and the card stays
-                    screen.mark("fail", STOPPED.format(reason=_stop_reason(error)),
-                                whole=True)
-                    return False
-                if not allowed:
-                    continue
+            # CHANGED (2026-10-08, no word triggers): every message starts
+            # in question mode, and a change session stays in change mode.
+            # The words of the message chose the mode (message_mode), and a
+            # message with a word of compare or benchmark, or a named
+            # source, went through stored_compare.gate before it was sent.
+            # The token question now comes at the first comparison tool
+            # (compare_ask).
+            mode = (CHANGE_MODE if session is not None
+                    and session.mode == CHANGE_MODE else START_MODE)
         try:
             if pending is not None:
                 pending.settle(lambda: screen.dim(WAIT_LINE))
@@ -1573,7 +1442,7 @@ def talk(
             if session is None:
                 session = start(message, mode, runner_factory, status=status,
                                 held=held, readme=readme, temporary=carried,
-                                calc_ask=calc_ask)
+                                calc_ask=calc_ask, compare_ask=compare_ask)
             if before_turn is not None:
                 before_turn()
             reply = session.ask(message, keys=KEYS())
@@ -1706,6 +1575,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            temporary: Mapping[str, Any] | None = None,
            earlier_provider: Any = None,
            calc_ask: Callable[[list[str]], bool | None] | None = None,
+           compare_ask: Callable[[int | None], bool | None] | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1722,7 +1592,10 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
 
     CHANGED (2026-10-07, small [s] context): ``mode`` and ``earlier`` go to
     the session (CardConversation). ``temporary`` holds the temporary
-    variables of a question session that a change session takes over."""
+    variables of a question session that a change session takes over.
+
+    CHANGED (2026-10-08, no word triggers): ``compare_ask`` goes to the
+    session: the token question of its first comparison tool."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -1761,7 +1634,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         card_facts=facts, card_attempt=card_root.name, message=message,
         readme=readme, benchmark_card=card, mode=mode, earlier=earlier,
         earlier_provider=earlier_provider, calc_ask=calc_ask,
-        shared_payload=inputs.shared, task_payloads=inputs.tasks,
+        compare_ask=compare_ask, shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,
         variables=[variable], attempt_roots={variable: attempt_root},

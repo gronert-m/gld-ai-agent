@@ -1054,7 +1054,11 @@ class TheConversationTests(unittest.TestCase):
             (HOUSEHOLD, {"kind": "size"})])
         offered = {tool["name"] for tool in talk["tools"]}
         self.assertLessEqual({COUNT, HOUSEHOLD}, offered)
-        self.assertFalse(offered & set(card_conversation.DOCUMENT_TOOLS))
+        # CHANGED (2026-10-08, no word triggers): every message offers the
+        # document tools now, and the agent decides whether to read. The test
+        # asserted that the count question offered none
+        # (assertFalse(offered & DOCUMENT_TOOLS)).
+        self.assertTrue(offered & set(card_conversation.DOCUMENT_TOOLS))
         system = " ".join(talk["system"].split())
         self.assertIn('A question that asks "how many", for example "how many '
                       'employed have no industry?", asks for a count. Answer it '
@@ -1144,10 +1148,14 @@ class ThePromptTests(unittest.TestCase):
         self.assertIn('"how many employed have no industry?"', talk)
         self.assertIn("never a household id", talk)
 
-    def test_the_document_refusal_names_the_checks(self):
-        self.assertIn("the data tools (summarize_by, cross_tabulate_columns, "
-                      "make_variable, read_column_profiles) and the checks "
-                      "(count_where, household_check)", card_conversation.NOT_ASKED)
+    def test_the_document_refusal_is_gone(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_the_document_refusal_names_the_checks. It asserted that the
+        # refusal NOT_ASKED (a document tool in a message with no look-up
+        # word) named the data tools and the checks. The refusal is gone,
+        # because every message offers the document tools. The prompt still
+        # names the checks (test_the_prompts_name_the_checks above).
+        self.assertFalse(hasattr(card_conversation, "NOT_ASKED"))
 
     def test_the_schemas(self):
         count = data_checks.count_schema(["emp"])

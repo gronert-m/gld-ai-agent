@@ -5428,12 +5428,10 @@ def _compare_stamp(root: Path) -> str | None:
     return benchmark_tools.record_stamp(root)
 
 
-def _asks_compare(message: Any) -> bool:
-    """True when a note is a comparison request: a word of compare or
-    benchmark (Added 2026-10-03, compare)."""
-    import benchmark_tools  # noqa: PLC0415
-
-    return benchmark_tools.compare_only(message)
+# CHANGED (2026-10-08, no word triggers): _asks_compare is gone. It sent an
+# [s] note with a word of compare or benchmark to ``compare`` in place of
+# the retry. Owner, 2026-10-08: "Agree let th emodel judge by meaning not
+# word rules. please no word triggers...".
 
 
 def _number_text(value: Any) -> str:
@@ -7815,7 +7813,6 @@ def review_attempt(
     *,
     screen: plan_page.Screen,
     converse: Callable[[Path], bool] | None = None,
-    compare: Callable[[Path, str], Any] | None = None,
     pair: VersionPair | None = None,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
@@ -7862,6 +7859,11 @@ def review_attempt(
     ``converse`` callback too, so it passes no ``compare`` now. The
     parameter stays for a direct call. On a card that keeps the note, a
     note with no printable character (an Escape and Enter) is no note.
+
+    CHANGED (2026-10-08, no word triggers): the parameter ``compare`` is
+    gone. It chose the comparison by the words of the note (a word of
+    compare or benchmark), and no caller passed it. Every [s] note is the
+    retry of before. Owner, 2026-10-08: "please no word triggers...".
     """
     root = _attempt_root(attempt_root)
     state = inspect_attempt(root)
@@ -7983,12 +7985,6 @@ def review_attempt(
             # pair too.
             _decide_pair(screen, pair, approve=False)
             return ReviewDecision("skip", path)
-        if folded == "s" and compare is not None and _asks_compare(answer):
-            stamp = _compare_stamp(root)
-            compare(root, answer)
-            if _compare_stamp(root) != stamp:
-                render_review(screen, root, pair)
-            continue
         if folded == "s":
             try:
                 path = save_retry(root, answer)

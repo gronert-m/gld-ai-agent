@@ -65,6 +65,29 @@ from test_variable_executor import copy_proposal  # noqa: E402
 
 GEO = ("subnatid1", "urban")
 NOTE = "Use the region labels of the dataset."
+# Added (2026-10-08, no word triggers): the call of the scripted agent of
+# question mode for a message that asks for a change.
+CHANGE_REQUEST = ("request_change", {"reason": "the person asks for a change"})
+
+
+def change_then(turns):
+    """The talk turns of a test of the change session: the agent of
+    question mode calls request_change, and ``turns(opening, first)`` gives
+    the calls of the change session (Added 2026-10-08, no word triggers:
+    every talk starts in question mode)."""
+    def talk(opening, first):
+        if first.get("mode") == "question":
+            return [CHANGE_REQUEST]
+        return turns(opening, first)
+    return talk
+
+
+def change_talks(script):
+    """The card conversations in change mode: their opening has no mode
+    (Added 2026-10-08, no word triggers)."""
+    return [item for item in script.sessions
+            if item.get("kind") == "card_conversation_task"
+            and "mode" not in (item.get("opening") or {})]
 # Added (2026-10-03, compare): a question of the person, with no look-up word.
 ASKED = "Which column gives the region?"
 # CHANGED (2026-10-02, card titles): the plain card titles of the two GEO
@@ -136,6 +159,13 @@ class Script:
         # the card facts, which both modes of the conversation hold. It came
         # from the tasks, which question mode does not hold. Owner,
         # 2026-10-06: "yes, we need to fix that [s] code".
+        # CHANGED (2026-10-08, no word triggers): every conversation starts
+        # in question mode, so by default the scripted agent of question
+        # mode calls request_change, and the agent of change mode submits.
+        # Before, the words of the note opened change mode at once. Owner,
+        # 2026-10-08: "please no word triggers...".
+        if first.get("mode") == "question":
+            return [CHANGE_REQUEST]
         variable = first["card"]["variable"]
         return [("submit_variable_proposal",
                  {"variable": variable, "proposal": self.proposals[variable]()})]
@@ -413,13 +443,21 @@ class SectionRunTests(unittest.TestCase):
     # assertions of the evidence, the task note, revision_of and the
     # "Revised" line stay.
     def test_s_opens_a_conversation_and_a_change_gives_the_new_card(self):
+        # CHANGED (2026-10-08, no word triggers): NOTE opened change mode by
+        # its words, and the test asserted one conversation. Now the talk
+        # starts in question mode, the agent calls request_change, and the
+        # change session follows: two conversations. The assertions on the
+        # change session are as before.
         script = Script()
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         first = self.payload_attempts("subnatid1")[0]
         self.assertEqual(1, len(self.fills(script)))
         talks = self.talks(script)
-        self.assertEqual(1, len(talks))
+        self.assertEqual(2, len(talks))
+        self.assertEqual("question", talks[0]["opening"]["mode"])
+        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        talks = talks[1:]
         small = talks[0]["opening"]
         self.assertEqual(NOTE, small["person_message"])
         self.assertNotIn("human_review_feedback", small)
@@ -445,13 +483,17 @@ class SectionRunTests(unittest.TestCase):
         # that convesatoin agent can also revise the proposal". The
         # assertions of the slice stay, and the test also asserts that no
         # second fill ran and that the card facts name the no_source origin.
+        # CHANGED (2026-10-08, no word triggers): the change session is the
+        # second conversation now; the first is the question session whose
+        # agent calls request_change. It read self.talks(script)[0].
         script = Script()
         script.no_source = {"urban"}
         code, lines = self.front_door(script, "yes", "a", "s", NOTE,
                                       "k")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(self.fills(script)))
-        small = self.talks(script)[0]["opening"]
+        self.assertEqual(2, len(self.talks(script)))
+        small = change_talks(script)[0]["opening"]
         self.assertEqual(["urban"],
                          [task["variable"] for task in small["tasks"]["variables"]])
         self.assertEqual([], small["evidence"]["columns"])
@@ -544,7 +586,14 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
             agent="GEO")))
         self.assertEqual([], self.fills(script))
+        # CHANGED (2026-10-08, no word triggers): a question session whose
+        # agent calls request_change comes first, so there are two
+        # conversations; the test asserted one. The checks of the change
+        # session are as before.
         talks = self.talks(script)
+        self.assertEqual(2, len(talks))
+        self.assertEqual("find_failed", talks[0]["opening"]["card"]["origin"])
+        talks = change_talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertEqual("find_failed", talks[0]["opening"]["card"]["origin"])
@@ -594,7 +643,11 @@ class SectionRunTests(unittest.TestCase):
         # rerun) go into the conversation for free, with no find request and
         # no dim line.
         script = Script()
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): NOTE opened change mode by
+        # its words. Now the agent of question mode calls request_change
+        # (change_then), and the test reads the change session. It read
+        # self.talks(script)[0].
+        script.talk_with = change_then(lambda opening, first: [])
         # CHANGED (2026-10-07, small [s] context): the message is NOTE, a
         # change request, here and in the rerun below. It was ASKED, a
         # question, which now opens question mode with no find evidence.
@@ -608,12 +661,12 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(1, [item.get("kind") for item in script.sessions]
                          .count("section_find_task"))
         self.assertNotIn(section_run.NO_SAVED_FIND.format(agent="GEO"), text)
-        talk = self.talks(script)[0]
+        talk = change_talks(script)[0]
         self.assertTrue(talk["opening"]["evidence"]["questions"])
         self.assertNotIn("note", talk["opening"]["evidence"]["shortlist"]["subnatid1"])
         # The rerun shows the skipped cards again; [s] loads the saved find.
         rerun = Script()
-        rerun.talk_with = lambda opening, first: []
+        rerun.talk_with = change_then(lambda opening, first: [])
         ask, lines = self.answers("s", NOTE, "", "k", "k")
         code = section_run.run(self.survey, section="GEO", say=lines.append,
                                ask=ask, runner_factory=rerun.factory)
@@ -622,7 +675,7 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(0, [item.get("kind") for item in rerun.sessions]
                          .count("section_find_task"))
         self.assertNotIn(section_run.NO_SAVED_FIND.format(agent="GEO"), text)
-        talk = self.talks(rerun)[0]
+        talk = change_talks(rerun)[0]
         self.assertTrue(talk["opening"]["evidence"]["questions"])
 
     def test_a_skipped_failure_card_counts_as_a_decision(self):
@@ -749,17 +802,22 @@ class SectionRunTests(unittest.TestCase):
         # 2026-10-01: "lets just do A... then that convesatoin agent can also
         # revise the proposal". The end line does not change; the test also
         # asserts the kinds of the three sessions.
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and its one request (request_change) comes before the
+        # request of the change session. The test asserted three sessions,
+        # 3 requests and "3 requests, 9,750 tokens"; it asserts four
+        # sessions, 4 requests and "4 requests, 13,000 tokens" (4 x 3,250).
         script = Script(tokens=(3000, 250))
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task"],
+                          "card_conversation_task", "card_conversation_task"],
                          [item.get("kind") for item in script.sessions])
-        self.assertEqual(3, sum(item["requests"] for item in script.sessions))
+        self.assertEqual(4, sum(item["requests"] for item in script.sessions))
         # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
         # apart. Spec R6: "The counts keep unresolved apart from skipped."
-        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, 3 requests, "
-                      "9,750 tokens", "\n".join(lines))
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, 4 requests, "
+                      "13,000 tokens", "\n".join(lines))
 
     # -- the screen, the files and the entry --------------------------------
 

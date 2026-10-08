@@ -26,11 +26,19 @@ summary numbers that the fill allows. It never reads the folder of the
 current survey or another copy of the current year, because a test survey
 can hold the real GLD do-file of its own year, and that file is the answer
 key.
+
+CHANGED (2026-10-08, no word triggers). Owner, 2026-10-08: "Agree let th
+emodel judge by meaning not word rules. please no word triggers...", after
+the word do-file started a look-up that he did not ask for. The module
+reads no word of the person's message. EARLIER_WORDS, the year-number rule
+(EarlierYears.asks), named_variable, the survey that a message names and
+the first look-up (EarlierYears.first_call and the field ``earlier_year``)
+are gone. [s] offers the tool whenever a year is in reach
+(EarlierYears.offered), and the agent calls it when it judges it useful.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import functools
 import json
 import math
 import os
@@ -58,8 +66,9 @@ TOOL = "earlier_harmonization"
 # The environment value that replaces the country folder (as ATTACH_ENV in
 # session_limits.py). No flag of harmonize.py sets it in this build.
 ROOT_ENV = "GLD_EARLIER_ROOT"
-# The field of the person's message that holds the first look-up.
-PART = "earlier_year"
+# CHANGED (2026-10-08, no word triggers): PART ("earlier_year", the field
+# of the first look-up after the person's message) is gone with the first
+# look-up.
 
 MAX_REPLY_CHARS = 8_000
 MAX_BLOCK_LINES = 120
@@ -93,16 +102,10 @@ MAX_DO_BYTES = 5_000_000
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
 
-# The words of a message that asks about another year, in any case. A
-# four-digit year that is in reach also counts (EarlierYears.asks).
-EARLIER_WORDS = ("do-file", "do file", "dofile", "earlier year", "previous year",
-                 "earlier GLD", "previous GLD")
-_WORDS = re.compile(r"\bdo[\s-]?files?\b|\b(?:earlier|previous)\s+(?:years?|gld)\b",
-                    re.IGNORECASE)
-_YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
-# GLD names that are also plain words of a question about another year. A
-# message that holds one of them still asks about the card variable.
-_PLAIN = frozenset({"year", "survey", "harmonization"})
+# CHANGED (2026-10-08, no word triggers): EARLIER_WORDS (do-file, do file,
+# dofile, earlier year, previous year, earlier GLD, previous GLD), the
+# four-digit year of a message (_YEAR) and _PLAIN are gone. They read the
+# words of the person's message.
 
 DESCRIPTION = (
     "Read only. It shows how GLD coded one variable in another year of this "
@@ -111,10 +114,10 @@ DESCRIPTION = (
     "lines of the variable with their numbers), raw_inputs (raw columns by "
     "file), helpers (names built before the block, with their lines), "
     "other_names, profiles (counts and codes of the raw columns in that "
-    "year), today (the same names in today's data) and cut. Code already "
-    "ran one look-up for the person's message and put it in earlier_year, "
-    "so do not ask for it again. Call the tool only for another year, "
-    "another variable, or raw columns of that year (columns). Cite the "
+    "year), today (the same names in today's data) and cut. Call it when "
+    "another year of this survey helps to answer the person's message: "
+    "give the variable, and the year or the raw columns of that year "
+    "(columns) when you need them. Cite the "
     "year, the do-file and the lines. Then say what it means for today's "
     "card: which raw columns of that year exist today with the same codes, "
     "and which differ. A same name is not proof of a same question, so "
@@ -824,27 +827,9 @@ def today_columns(store: Any, names: Sequence[str]) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-@functools.lru_cache(maxsize=1)
-def _gld_names() -> frozenset[str]:
-    """The names of the GLD catalog (73 variables), or none. Read once."""
-    try:
-        import schema_catalog  # noqa: PLC0415
-
-        scopes = schema_catalog.catalog_scopes()
-    except Exception:  # noqa: BLE001 - the card variable is the default
-        return frozenset()
-    return frozenset(name for names in scopes.values() for name in names)
-
-
-def named_variable(message: Any, card_variable: str) -> str:
-    """The GLD variable that a message names, or else the card variable. A
-    message that names the card variable asks about it."""
-    words = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", str(message or ""))
-    if card_variable in words:
-        return card_variable
-    names = _gld_names()
-    return next((word for word in words if word in names and word not in _PLAIN),
-                card_variable)
+# CHANGED (2026-10-08, no word triggers): named_variable and _gld_names are
+# gone. They read a GLD variable name from the person's message for the
+# first look-up.
 
 
 class EarlierYears:
@@ -963,23 +948,9 @@ class EarlierYears:
             return same
         return [entry for entry in other if entry.survey.upper() == survey.upper()]
 
-    # -- the gate ----------------------------------------------------------
-
-    def asks(self, message: Any) -> bool:
-        """True when the message asks about another year: a word of
-        EARLIER_WORDS, or a four-digit year that is in reach."""
-        text = str(message or "")
-        if _WORDS.search(text):
-            return True
-        found = _YEAR.findall(text)
-        return bool(found) and any(int(year) in self.reach() for year in found)
-
-    def _named_survey(self, message: str) -> str:
-        for name in self.surveys():
-            if re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])",
-                         message, re.IGNORECASE):
-                return name
-        return self.name
+    # CHANGED (2026-10-08, no word triggers): the gate is gone. asks() read
+    # the words and the year numbers of the person's message, and
+    # _named_survey() read a survey name from it.
 
     # -- the schema --------------------------------------------------------
 
@@ -1015,19 +986,9 @@ class EarlierYears:
 
     # -- the calls ---------------------------------------------------------
 
-    def first_call(self, message: Any, card_variable: str, *, today: Any = None,
-                   seen: Iterable[tuple[Any, ...]] = ()) -> Answer:
-        """The look-up that code runs before the first request of a message
-        that asks about another year: the survey and the year that the
-        message names, else the same survey and the nearest earlier year;
-        the variable that the message names, else the card variable."""
-        text = str(message or "")
-        survey = self._named_survey(text)
-        years = {entry.year for entry in self._entries(survey)}
-        year = next((int(found) for found in _YEAR.findall(text)
-                     if int(found) in years), None)
-        return self.lookup(variable=named_variable(text, card_variable), year=year,
-                           survey=survey, today=today, seen=seen)
+    # CHANGED (2026-10-08, no word triggers): first_call is gone. Code ran it
+    # before the first request of a message whose words asked about another
+    # year. The agent now calls the tool (dispatch).
 
     def dispatch(self, arguments: Any, *, today: Any = None,
                  seen: Iterable[tuple[Any, ...]] = ()) -> Answer:
@@ -1601,6 +1562,5 @@ def _longest_text(value: Any) -> tuple[Any, Any, str] | None:
     return best
 
 
-__all__ = ["Answer", "EARLIER_WORDS", "EarlierYears", "MAX_REPLY_CHARS", "PART",
-           "ROOT_ENV", "TOOL", "Year", "named_variable", "profile_columns",
-           "to_json", "today_columns"]
+__all__ = ["Answer", "EarlierYears", "MAX_REPLY_CHARS", "ROOT_ENV", "TOOL",
+           "Year", "profile_columns", "to_json", "today_columns"]

@@ -35,7 +35,8 @@ with the variable's agent. Owner, 2026-10-01: "lets just do A... then that
 convesatoin agent can also revise the proposal". The scripted runner
 answers the message types "card_conversation_task" and "person_message"
 with RunScript.talk. By default a turn submits the proposal of the card's
-variable (a change). ``record["openings"]`` keeps every turn;
+variable (a change). CHANGED (2026-10-08, no word triggers): in question
+mode the default turn calls request_change first. ``record["openings"]`` keeps every turn;
 ``record["opening"]``, ``record["kind"]`` and ``record["section"]`` keep the
 first, so kinds() and sections() name each session once.
 
@@ -321,6 +322,13 @@ class RunScript:
         # the card facts, which both modes of the conversation hold. It came
         # from the tasks, which question mode does not hold. Owner,
         # 2026-10-06: "yes, we need to fix that [s] code".
+        # CHANGED (2026-10-08, no word triggers): every conversation starts
+        # in question mode, so by default the scripted agent of question
+        # mode calls request_change, and the agent of change mode submits.
+        # Before, the words of the note opened change mode at once. Owner,
+        # 2026-10-08: "please no word triggers...".
+        if first.get("mode") == "question":
+            return [CHANGE_REQUEST]
         variable = first["card"]["variable"]
         return [("submit_variable_proposal",
                  {"variable": variable,
@@ -328,6 +336,30 @@ class RunScript:
 
     def factory(self, _provider, system, tools, dispatch, *, observer=None):
         return ScriptedRunner(self, dispatch, observer)
+
+
+# Added (2026-10-08, no word triggers): the call of the scripted agent of
+# question mode for a message that asks for a change, and the helpers of a
+# test of the change session.
+CHANGE_REQUEST = ("request_change", {"reason": "the person asks for a change"})
+
+
+def change_then(turns):
+    """The talk turns of a test of the change session: the agent of
+    question mode calls request_change, and ``turns(opening, first)`` gives
+    the calls of the change session. Every talk starts in question mode."""
+    def talk(opening, first):
+        if first.get("mode") == "question":
+            return [CHANGE_REQUEST]
+        return turns(opening, first)
+    return talk
+
+
+def change_talks(script):
+    """The card conversations in change mode: their opening has no mode."""
+    return [item for item in script.sessions
+            if item.get("kind") == "card_conversation_task"
+            and "mode" not in (item.get("opening") or {})]
 
 
 class ScriptedRunner:

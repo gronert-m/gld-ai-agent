@@ -659,6 +659,22 @@ unless the rule names a card.
      of before, with the look-up and compare tools that its words ask for.
      A comparison request (a word of compare or benchmark) is always a
      question. When in doubt, the mode is question mode.
+   - CHANGED (2026-10-08, no word triggers): no word of a message picks the
+     mode, the tools or a look-up. Owner, 2026-10-08: "Agree let th emodel
+     judge by meaning not word rules. please no word triggers...". Every
+     talk starts in question mode, and every message gets the data tools,
+     the search and read tools, the comparison tools and, when a year is in
+     reach, `earlier_harmonization`. The agent judges by meaning whether to
+     read, to compare or to look at another year, and it calls
+     `request_change` when the message asks for a change. Code runs no
+     look-up of another year by itself. The token question of a comparison
+     comes at the first comparison tool that the agent calls in a message
+     ("The agent wants to compare with published figures."); after Enter,
+     "No comparison tool runs for this message.". The help line is "The
+     agent reads the documents, other GLD years and published figures when
+     it judges them useful. Esc stops this message." The rules below that
+     name look-up words, compare words or earlier-year words are the
+     history of the rule.
    - CHANGED (2026-10-07, small [s] context): when the agent in question
      mode says that the message asks for a change (`request_change`), the
      screen says "The agent says that this message asks to change the

@@ -11,6 +11,14 @@ Every folder, do-file, column, code, label and count in here is invented
 and modeled on the GEO folders. No model call and no network call happen:
 the runners are scripted. (C) marks a test that a check stops a fault, (W)
 a test that correct work gets through.
+
+CHANGED (2026-10-08, no word triggers). Owner, 2026-10-08: "Agree let th
+emodel judge by meaning not word rules. please no word triggers...". Code
+reads no word of the person's message: EarlierYears.asks, first_call,
+named_variable, the field earlier_year (ey.PART) and the refusal
+NOT_ASKED_EARLIER are gone. [s] offers the tool on every message when a
+year is in reach, and the agent calls it. Each changed test says what it
+asserted before.
 """
 from __future__ import annotations
 
@@ -43,6 +51,9 @@ import test_section_run as run_tests  # noqa: E402
 
 CURRENT = "TST_2024_LFS"
 RULES = conversation_tests.RULES
+# CHANGED (2026-10-08, no word triggers): ey.PART is gone. The tests use its
+# old value to assert that no opening holds the first look-up now.
+OLD_PART = "earlier_year"
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +283,10 @@ class MissingTests(Folders):
         make_year(self.root, "TST_2021_HIES", do_text=SIMPLE_DO.format(name=2021))
         provider = ey.EarlierYears(current)
         self.assertFalse(provider._years()[0])
-        answer = provider.first_call("How did the previous year code lstatus?", "lstatus")
+        # CHANGED (2026-10-08, no word triggers): first_call is gone. The
+        # test called first_call("How did the previous year code
+        # lstatus?", "lstatus"); it calls the look-up of the agent.
+        answer = provider.dispatch({"variable": "lstatus"})
         self.assertEqual("no_other_year", answer.reply["status"])
         self.assertEqual(str(self.root), answer.reply["looked_in"])
         self.assertEqual([f"No other year of TST LFS is in {self.root}. Set "
@@ -280,8 +294,12 @@ class MissingTests(Folders):
                           "Other surveys of TST in reach: HIES 2021."],
                          answer.reply["notes"])
         self.assertIn(str(self.root), answer.line)
-        # The other survey answers when the person names it.
-        named = provider.first_call("How did the HIES 2021 code lstatus?", "lstatus")
+        # The other survey answers when the agent names it. CHANGED
+        # (2026-10-08, no word triggers): it was first_call("How did the
+        # HIES 2021 code lstatus?", "lstatus"), which read the survey and
+        # the year from the message.
+        named = provider.dispatch({"variable": "lstatus", "survey": "HIES",
+                                   "year": 2021})
         self.assertEqual(("HIES", 2021), (named.reply["source"]["survey"],
                                           named.reply["source"]["year"]))
         self.assertIn("Earlier year: TST HIES 2021", named.line)
@@ -290,8 +308,10 @@ class MissingTests(Folders):
         current = make_year(self.root, CURRENT)
         provider = ey.EarlierYears(current)
         self.assertFalse(provider.offered())
-        self.assertFalse(provider.asks("How did GLD code lstatus in 2022?"))
-        self.assertTrue(provider.asks("Show me the do-file of the previous year."))
+        # CHANGED (2026-10-08, no word triggers): asks() is gone. The test
+        # also asserted asks("How did GLD code lstatus in 2022?") False
+        # and asks("Show me the do-file of the previous year.") True.
+        self.assertFalse(hasattr(provider, "asks"))
 
 
 # ---------------------------------------------------------------------------
@@ -931,45 +951,53 @@ class CapTests(Folders):
 
 
 # ---------------------------------------------------------------------------
-# the words of a message
+# the calls of the agent
 # ---------------------------------------------------------------------------
 
 
 class WordTests(Folders):
-    def test_a_message_asks_by_a_word_or_a_year_in_reach(self):
-        provider = ey.EarlierYears(country(self.root))
-        for message in ("How did GLD harmonize lstatus in 2022?",
-                        "How did the previous year code educat7?",
-                        "Show me the 2021 do-file for empstat.",
-                        "What is A6 in 2021?", "Open the dofile.",
-                        "What did earlier GLD do?", "Use the Do File."):
-            with self.subTest(message=message):
-                self.assertTrue(provider.asks(message))
-        for message in ("Why is this 3?", "Use code 2016 for missing.",
-                        "Check the codes of urban.", "undo file changes",
-                        "Recode 20221 to 1.", ""):
-            with self.subTest(message=message):
-                self.assertFalse(provider.asks(message))
+    # CHANGED (2026-10-08, no word triggers): the class tested the words of
+    # a message. test_a_message_asks_by_a_word_or_a_year_in_reach is gone
+    # with EarlierYears.asks and EARLIER_WORDS: it asserted that seven
+    # messages with a word or a year in reach asked about another year and
+    # that six messages did not. The owner removed the rule ("please no word
+    # triggers"). test_the_first_call_takes_the_named_variable_and_year is
+    # now test_the_key_of_a_call_and_its_repeat: named_variable and
+    # first_call are gone, and the key and the repeat are the same for a
+    # call of the agent.
 
-    def test_the_first_call_takes_the_named_variable_and_year(self):
+    def test_the_module_has_no_word_rule_of_a_message(self):
+        # (C) No name of the word gate is left.
+        for name in ("EARLIER_WORDS", "PART", "named_variable", "_WORDS", "_YEAR",
+                     "_PLAIN"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(ey, name))
+        for name in ("asks", "first_call", "_named_survey"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(ey.EarlierYears, name))
+        # (W) The word lists of the do-file stay.
+        self.assertIn("replace", ey.STATA_WORDS)
+
+    def test_the_key_of_a_call_and_its_repeat(self):
         current = make_year(self.root, CURRENT)
         block_year(self.root)
         provider = ey.EarlierYears(current)
-        self.assertEqual("lstatus", ey.named_variable(
-            "How did GLD harmonize lstatus in 2022?", "educat7"))
-        self.assertEqual("educat7", ey.named_variable(
-            "How did the previous year code it?", "educat7"))
-        self.assertEqual("educat7", ey.named_variable(
-            "Which survey year and harmonization?", "educat7"))
-        answer = provider.first_call("How did GLD harmonize lstatus in 2022?", "educat7")
+        answer = provider.dispatch({"variable": "lstatus", "year": 2022})
         self.assertEqual(("LFS", "lstatus"), (answer.key[1], answer.key[3]))
         self.assertEqual(2022, answer.key[2])
         # A repeat is one short line and no key.
-        again = provider.first_call("And lstatus in 2022 again?", "educat7",
-                                    seen={answer.key})
+        again = provider.dispatch({"variable": "lstatus", "year": 2022},
+                                  seen={answer.key})
         self.assertEqual("repeat", again.reply["status"])
         self.assertIsNone(again.key)
         self.assertIsNone(again.line)
+
+    def test_the_description_names_no_first_look_up(self):
+        # (C) The tool description said that code already ran one look-up
+        # and put it in earlier_year.
+        self.assertNotIn("earlier_year", ey.DESCRIPTION)
+        self.assertNotIn("already ran", ey.DESCRIPTION)
+        self.assertIn("helps to answer", ey.DESCRIPTION)
 
     def test_the_tool_arguments_are_checked(self):
         provider = ey.EarlierYears(country(self.root))
@@ -1053,7 +1081,7 @@ class WordTests(Folders):
 
 
 # ---------------------------------------------------------------------------
-# 7. the [s] gate, in both directions
+# 7. the tool in [s], in both directions
 # ---------------------------------------------------------------------------
 
 SUBNATID1_DO = """* Invented do-file of TST 2022 for the tests.
@@ -1069,6 +1097,8 @@ use "`path_in_stata'/TST_LFS_2022.dta", clear
 """
 ASKED = "How did GLD harmonize subnatid1 in 2022?"
 PLAIN = "Why is this 3?"
+# Added (2026-10-08, no word triggers): the call of the agent.
+CALL = (ey.TOOL, {"variable": "subnatid1", "year": 2022})
 COMPARE = "Compare subnatid1 with 2022"
 SOURCE = "Compare subnatid1 2022 with ILOSTAT"
 # Added (2026-10-07, earlier years in both modes): a change that names
@@ -1149,26 +1179,44 @@ class ConversationGateTests(unittest.TestCase):
                  if item.get("kind") == "card_conversation_task"]
         return code, lines, "\n".join(lines), talks
 
-    def test_a_year_question_offers_the_tool_and_runs_the_first_call(self):
-        # (W) One request. The opening holds the look-up, source first, and
-        # the screen shows its source line under the reply.
+    def test_a_year_question_offers_the_tool_and_runs_no_look_up(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_year_question_offers_the_tool_and_runs_the_first_call. It
+        # asserted that the opening ended with the field earlier_year (the
+        # look-up of code, source first), and the source line under the
+        # reply, and that TALK_HELP named each word of EARLIER_WORDS. Code
+        # runs no look-up now, so the opening ends with the message, and no
+        # source line comes without a call of the agent.
+        # (W) The tool and the change request are offered.
         script = SpyScript()
         code, lines, text, talks = self.run_talk(script, ASKED)
         self.assertEqual(0, code, text)
         self.assertEqual(1, talks[0]["requests"])
         self.assertIn(ey.TOOL, script.offered[0])
-        # CHANGED (2026-10-07, earlier years in both modes): the question
-        # opens question mode, so the change path is request_change. Before
-        # the two modes, it was the submit tool, and this line asserted
-        # assertIn("submit_variable_proposal", script.offered[0]).
-        # test_a_change_with_a_year_opens_change_mode_with_the_look_up
-        # keeps that assertion for a change.
         self.assertEqual("question", talks[0]["opening"]["mode"])
         self.assertIn(card_conversation.CHANGE_TOOL, script.offered[0])
         self.assertNotIn("submit_variable_proposal", script.offered[0])
-        self.assertEqual(["person_message", ey.PART],
-                         list(talks[0]["opening"])[-2:])
-        earlier = talks[0]["opening"][ey.PART]
+        # (C) No look-up by code.
+        self.assertEqual("person_message", list(talks[0]["opening"])[-1])
+        self.assertNotIn(OLD_PART, talks[0]["opening"])
+        self.assertEqual([], talks[0]["replies"])
+        self.assertNotIn("Earlier year:", text)
+        # The help line names no word, and the fill never gets the tool.
+        for word in ("do-file", "previous year", "compare", "look up"):
+            self.assertNotIn(word, card_conversation.TALK_HELP)
+        self.assertIn(card_conversation.TALK_HELP, lines)
+        self.assertTrue(script.other_tools)
+        for names in script.other_tools:
+            self.assertNotIn(ey.TOOL, names)
+
+    def test_the_call_of_the_agent_gives_the_look_up_and_its_line(self):
+        # Added (2026-10-08, no word triggers). (W) The agent calls the tool,
+        # and the reply holds the block, the raw inputs and the profiles, as
+        # the look-up of code did. The source line comes under the reply.
+        script = SpyScript([[CALL]])
+        code, lines, text, talks = self.run_talk(script, ASKED)
+        self.assertEqual(0, code, text)
+        earlier = talks[0]["replies"][0]
         self.assertEqual("source", list(earlier)[0])
         self.assertEqual([2022, [5, 10]], [earlier["source"]["year"],
                                            earlier["source"]["lines"]])
@@ -1180,123 +1228,150 @@ class ConversationGateTests(unittest.TestCase):
         self.assertEqual(["Alpha", "Beta", "Gamma"], [code[1] for code in today["codes"]])
         self.assertIn(LINE, text)
         self.assertLess(text.index("An invented reply."), text.index(LINE))
-        # The help line names the words, and the fill never gets the tool.
-        for word in card_conversation.EARLIER_WORDS:
-            self.assertIn(word, card_conversation.TALK_HELP)
-        self.assertIn(card_conversation.TALK_HELP, lines)
-        self.assertTrue(script.other_tools)
-        for names in script.other_tools:
-            self.assertNotIn(ey.TOOL, names)
 
-    def test_a_plain_question_offers_nothing_and_adds_no_text(self):
-        # (C) No tool, no field, no source line.
+    def test_a_plain_question_offers_the_tool_and_adds_no_text(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_plain_question_offers_nothing_and_adds_no_text, and it
+        # asserted assertNotIn(ey.TOOL, script.offered[0]). (W) A message
+        # with no special word now gets the tool. (C) It still gets no
+        # field and no source line when the agent does not call the tool.
         script = SpyScript()
         code, _lines, text, talks = self.run_talk(script, PLAIN)
         self.assertEqual(0, code, text)
-        self.assertNotIn(ey.TOOL, script.offered[0])
-        self.assertNotIn(ey.PART, talks[0]["opening"])
+        self.assertIn(ey.TOOL, script.offered[0])
+        self.assertNotIn(OLD_PART, talks[0]["opening"])
         self.assertNotIn("Earlier year:", text)
 
-    def test_a_later_message_gets_the_look_up_as_a_field(self):
+    def test_a_later_message_gets_the_tool_and_no_field(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_later_message_gets_the_look_up_as_a_field. It asserted that
+        # only the second message got the tool ([False, True]) and that the
+        # second message held the look-up as the field earlier_year. Both
+        # messages now get the tool, and no message holds the field.
         script = SpyScript()
         code, _lines, text, talks = self.run_talk(script, PLAIN, ASKED)
         self.assertEqual(0, code, text)
-        self.assertEqual([False, True], [ey.TOOL in names for names in script.offered])
+        self.assertEqual([True, True], [ey.TOOL in names for names in script.offered])
         second = talks[0]["openings"][1]
-        self.assertEqual("person_message", second["message_type"])
-        self.assertEqual(2022, second[ey.PART]["source"]["year"])
-        self.assertEqual(1, text.count(LINE))
+        self.assertEqual({"message_type": "person_message", "text": ASKED}, second)
+        self.assertEqual(0, text.count(LINE))
 
-    def test_compare_with_a_year_is_no_comparison(self):
-        # (C) "Compare subnatid1 with 2022" names no source: no comparison
-        # tool, no token question, and no submit tool.
+    def test_compare_with_a_year_offers_every_tool_and_asks_nothing(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_compare_with_a_year_is_no_comparison. It asserted that
+        # "Compare subnatid1 with 2022" got no comparison tool, no submit
+        # tool and no request_change (earlier_only). No word takes a tool
+        # away now: the message gets the tool of another year, the search
+        # tools and request_change. (C) No token question comes, because
+        # the agent calls no comparison tool.
         script = SpyScript()
         code, _lines, text, talks = self.run_talk(script, COMPARE)
         self.assertEqual(0, code, text)
         offered = script.offered[0]
         self.assertIn(ey.TOOL, offered)
-        for name in card_conversation.COMPARE_TOOLS:
-            self.assertNotIn(name, offered)
-        self.assertNotIn("submit_variable_proposal", offered)
-        # Added (2026-10-07, earlier years in both modes): question mode
-        # offers no change request for a comparison either.
+        for name in (section_session.benchmark_tools.SEARCH_ILOSTAT_TOOL,
+                     section_session.benchmark_tools.SEARCH_WDI_TOOL):
+            self.assertIn(name, offered)
         self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertNotIn(card_conversation.CHANGE_TOOL, offered)
+        self.assertIn(card_conversation.CHANGE_TOOL, offered)
+        self.assertNotIn("submit_variable_proposal", offered)
         self.assertNotIn(stored_compare.QUESTION, text)
         self.assertNotIn(stored_compare.NOT_STORED, text)
         self.assertEqual(1, talks[0]["requests"])
-        self.assertTrue(card_conversation.earlier_only(COMPARE, ey.EarlierYears(
-            self.case.survey)))
 
-    def test_compare_with_a_year_and_a_source_still_asks_the_token_question(self):
-        # (W) A source in the message keeps the comparison rule: the token
-        # question comes, and Enter sends nothing.
+    def test_a_source_asks_the_token_question_only_at_the_call(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_compare_with_a_year_and_a_source_still_asks_the_token_question.
+        # It asserted that the words of SOURCE brought NOT_STORED and the
+        # token question before the message, and that Enter sent nothing
+        # ([] talks). The question now comes at the first comparison tool.
+        # (C) With no call, no question, and the message is sent.
         script = SpyScript()
+        code, _lines, text, talks = self.run_talk(script, SOURCE)
+        self.assertEqual(0, code, text)
+        self.assertNotIn(stored_compare.QUESTION, text)
+        self.assertEqual(1, len(talks))
+
+    def test_a_comparison_call_asks_the_token_question(self):
+        # Added (2026-10-08, no word triggers): the other direction of the
+        # test above, on a new run. (W) With a call, the question comes, and
+        # Enter refuses the tool.
+        search = (section_session.benchmark_tools.SEARCH_ILOSTAT_TOOL,
+                  {"words": "subnatid1 region"})
+        script = SpyScript([[search]])
         # The empty line after SOURCE answers the token question.
         code, _lines, text, talks = self.run_talk(script, SOURCE, "")
         self.assertEqual(0, code, text)
-        self.assertIn(stored_compare.NOT_STORED, text)
+        self.assertIn(stored_compare.CALL_LEAD, text)
         self.assertIn(stored_compare.QUESTION, text)
-        self.assertIn(stored_compare.SKIPPED, text)
-        self.assertEqual([], talks)
-        self.assertFalse(card_conversation.earlier_only(SOURCE, ey.EarlierYears(
-            self.case.survey)))
+        self.assertIn(stored_compare.CALL_SKIPPED, text)
+        self.assertEqual({"status": "refused",
+                          "reason": card_conversation.COMPARE_DECLINED},
+                         talks[0]["replies"][0])
 
-    def test_a_change_with_a_year_opens_change_mode_with_the_look_up(self):
-        # Added (2026-10-07, earlier years in both modes). (W) A change
-        # opens change mode, the full context. It keeps the tool, the
-        # submit tool and the look-up as the last part of the opening.
-        self.assertEqual(card_conversation.CHANGE_MODE,
-                         card_conversation.message_mode(CHANGE))
+    def test_a_change_with_a_year_starts_in_question_mode(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_change_with_a_year_opens_change_mode_with_the_look_up. It
+        # asserted message_mode(CHANGE) == CHANGE_MODE, one change session
+        # with the full context, the look-up as the last part of its
+        # opening and one source line. No word picks the mode now: the
+        # message opens question mode, and the agent that finds a change
+        # calls request_change. (C) With no request_change, no change
+        # session starts and no look-up runs.
+        self.assertFalse(hasattr(card_conversation, "message_mode"))
         script = SpyScript()
         code, _lines, text, talks = self.run_talk(script, CHANGE)
         self.assertEqual(0, code, text)
-        self.assertEqual(1, talks[0]["requests"])
+        self.assertEqual(1, len(talks))
         opening = talks[0]["opening"]
-        self.assertNotIn("mode", opening)
-        self.assertIn("evidence", opening)
-        self.assertEqual(["person_message", ey.PART], list(opening)[-2:])
-        self.assertEqual("source", list(opening[ey.PART])[0])
-        self.assertEqual(2022, opening[ey.PART]["source"]["year"])
-        offered = script.offered[0]
-        self.assertIn(ey.TOOL, offered)
-        self.assertIn("submit_variable_proposal", offered)
-        self.assertNotIn(card_conversation.CHANGE_TOOL, offered)
-        self.assertEqual(1, text.count(LINE))
+        self.assertEqual("question", opening["mode"])
+        self.assertNotIn(OLD_PART, opening)
+        self.assertIn(ey.TOOL, script.offered[0])
+        self.assertNotIn(card_conversation.CHANGE_SENT, text)
+        self.assertEqual(0, text.count(LINE))
 
-    def test_a_change_request_keeps_the_look_up_in_the_change_session(self):
+    def test_a_change_request_keeps_the_tool_in_the_change_session(self):
         # Added (2026-10-07, earlier years in both modes). (W) The agent of
         # question mode asks for a change, and code sends the same message
-        # in change mode. Both sessions get the tool and the look-up, and
-        # each reply gets its source line.
+        # in change mode. Both sessions get the tool.
         # CHANGED (2026-10-08): no typed yes ("just send it!!!"). The test
         # typed "yes" and asserted CHANGE_YES + "yes"; it now types nothing
         # and asserts the CHANGE_SENT line.
+        # CHANGED (2026-10-08, no word triggers): the test was
+        # test_a_change_request_keeps_the_look_up_in_the_change_session. It
+        # asserted the look-up of code (the field earlier_year, year 2022)
+        # in both openings and two source lines. The change session now
+        # calls the tool itself, and its call gives the one source line.
         script = SpyScript([[(card_conversation.CHANGE_TOOL,
-                              {"reason": "set the region codes"})], []])
-        code, lines, text, talks = self.run_talk(script, ASKED)
+                              {"reason": "set the region codes"})], [CALL]])
+        code, lines, text, talks = self.run_talk(script, CHANGE)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(talks))
         question, change = (talk["opening"] for talk in talks)
         self.assertEqual("question", question["mode"])
         self.assertNotIn("mode", change)
-        self.assertEqual(ASKED, change["person_message"])
+        self.assertEqual(CHANGE, change["person_message"])
         for opening in (question, change):
-            self.assertEqual(2022, opening[ey.PART]["source"]["year"])
+            self.assertNotIn(OLD_PART, opening)
         self.assertIn(card_conversation.CHANGE_SENT, text)
         self.assertEqual([True, True], [ey.TOOL in names for names in script.offered])
         self.assertIn(card_conversation.CHANGE_TOOL, script.offered[0])
         self.assertIn("submit_variable_proposal", script.offered[1])
-        self.assertEqual(2, text.count(LINE))
+        self.assertEqual(2022, talks[1]["replies"][0]["source"]["year"])
+        self.assertEqual(1, text.count(LINE))
 
-    def test_a_call_in_a_message_that_did_not_ask_is_refused(self):
-        script = SpyScript([[(ey.TOOL, {"variable": "subnatid1", "year": 2022})]])
+    def test_a_call_in_a_message_with_no_year_word_is_answered(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_call_in_a_message_that_did_not_ask_is_refused. It asserted
+        # the refusal NOT_ASKED_EARLIER and no source line. The agent judges
+        # when another year helps, so (W) the call is answered and its
+        # source line shows.
+        self.assertFalse(hasattr(card_conversation, "NOT_ASKED_EARLIER"))
+        script = SpyScript([[CALL]])
         code, _lines, text, talks = self.run_talk(script, PLAIN)
         self.assertEqual(0, code, text)
-        self.assertEqual({"status": "refused",
-                          "reason": card_conversation.NOT_ASKED_EARLIER},
-                         talks[0]["replies"][0])
-        self.assertNotIn("Earlier year:", text)
+        self.assertEqual(2022, talks[0]["replies"][0]["source"]["year"])
+        self.assertIn(LINE, text)
 
     def test_a_long_survey_argument_keeps_the_reply_cap(self):
         # Added (2026-10-07, check round 2). (C) The fixture has no other
@@ -1312,25 +1387,33 @@ class ConversationGateTests(unittest.TestCase):
         self.assertLessEqual(len(ey.to_json(reply)), 200)
 
     def test_a_repeat_call_is_no_progress(self):
-        # (C) The agent asks again for the look-up of the first call. Each
-        # repeat is no progress, so the message stops after 3 requests.
+        # (C) The agent asks again for the same look-up. Each repeat is no
+        # progress, so the message stops 3 requests after the first call.
+        # CHANGED (2026-10-08, no word triggers): the first call of the agent
+        # is new now, because code runs no look-up before it. The test
+        # asserted 3 requests and three repeats; it asserts 4 requests, one
+        # answer and three repeats.
         repeat = [(ey.TOOL, {"variable": "subnatid1", "year": 2022})]
         script = RepeatScript([repeat])
         code, _lines, text, _talks = self.run_talk(script, ASKED)
         self.assertEqual(0, code, text)
-        self.assertEqual(3, script.runner.record["requests"])
-        self.assertEqual(["repeat"] * 3,
-                         [reply["status"] for reply in script.runner.record["replies"]])
+        self.assertEqual(4, script.runner.record["requests"])
+        statuses = [reply.get("status") for reply in script.runner.record["replies"]]
+        self.assertEqual(["repeat"] * 3, statuses[1:])
+        self.assertEqual(2022, script.runner.record["replies"][0]["source"]["year"])
         self.assertIn(card_conversation.STALL_LINE.format(stalls=3), text)
 
     def test_a_new_look_up_is_progress(self):
         # (W) The other direction: a look-up of another variable is
         # progress, so the stall comes one request later.
+        # CHANGED (2026-10-08, no word triggers): the look-up of subnatid1
+        # is new too now (code runs no first look-up), so the stall comes
+        # after 5 requests. The test asserted 4.
         repeat = [(ey.TOOL, {"variable": "subnatid1", "year": 2022})]
         script = RepeatScript([[(ey.TOOL, {"variable": "urban", "year": 2022})], repeat])
         code, _lines, text, _talks = self.run_talk(script, ASKED)
         self.assertEqual(0, code, text)
-        self.assertEqual(4, script.runner.record["requests"])
+        self.assertEqual(5, script.runner.record["requests"])
         first = script.runner.record["replies"][0]
         self.assertEqual(["The 2022 do-file has no block and no line that builds urban."],
                          first["notes"])
@@ -1338,16 +1421,15 @@ class ConversationGateTests(unittest.TestCase):
 
 
 class FunctionTests(unittest.TestCase):
-    def test_names_source(self):
-        for message, named in (("Compare lstatus with 2022", False),
-                               ("Compare lstatus 2022 with ILOSTAT", True),
-                               ("What does the 2022 report say?", True),
-                               ("Use WDI for 2022", True),
-                               ("How did 2022 code it?", False)):
-            with self.subTest(message=message):
-                self.assertEqual(named, card_conversation.names_source(message))
-        self.assertFalse(card_conversation.asks_earlier("previous year", None))
-        self.assertFalse(card_conversation.earlier_only("previous year", None))
+    # CHANGED (2026-10-08, no word triggers): test_names_source is gone with
+    # names_source, asks_earlier and earlier_only. It asserted the source
+    # words of five messages. The test below asserts that the functions are
+    # gone.
+    def test_the_word_functions_are_gone(self):
+        for name in ("names_source", "asks_earlier", "earlier_only",
+                     "EARLIER_WORDS"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(card_conversation, name))
 
 
 if __name__ == "__main__":

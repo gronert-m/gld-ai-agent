@@ -284,9 +284,16 @@ class GeoConversationTests(unittest.TestCase):
         self.assertTrue(revised.name.endswith("-subnatid1"))
         # The request log: one row of the agent card-conversation, with the
         # attempt id and the variable that the request submitted (item 27).
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, so the request of the question session (its request_change)
+        # comes first: two rows. The test asserted one row; the row of the
+        # change session keeps every assertion, and the row of the question
+        # session names another attempt.
         talk_rows = [row for row in self.log_rows()
                      if row["agent"] == "card-conversation"]
-        self.assertEqual(1, len(talk_rows))
+        self.assertEqual(2, len(talk_rows))
+        self.assertNotEqual(revised.name, talk_rows[0]["attempt_id"])
+        talk_rows = talk_rows[1:]
         self.assertEqual(revised.name, talk_rows[0]["attempt_id"])
         self.assertEqual(["subnatid1"], talk_rows[0]["variables"])
         self.assertNotIn("last_request_notice", talk_rows[0])
@@ -396,16 +403,22 @@ class GeoConversationTests(unittest.TestCase):
     # -- 8. a revision that the gate refuses twice -------------------------
 
     def test_a_refused_submission_and_a_worse_repair_save_nothing(self):
+        # CHANGED (2026-10-08, no word triggers): NOTE opened change mode by
+        # its words. Now the agent of question mode calls request_change
+        # first, and the test reads the change session (the last
+        # conversation). It read the first conversation. No assertion
+        # changed.
         script = run_tests.Script()
 
         def turns(opening, first):
+            if first.get("mode") == "question":
+                return [run_tests.CHANGE_REQUEST]
             if opening["message_type"] == TALK:
                 proposal = geo.subnatid1_recode()
                 proposal["construction"]["strategy"] = "invented_strategy"
                 return [("submit_variable_proposal",
                          {"variable": "subnatid1", "proposal": proposal})]
-            record = next(item for item in script.sessions
-                          if item.get("kind") == TALK)
+            record = run_tests.change_talks(script)[-1]
             base = record["replies"][0]["base_revision"]
             return [("repair_variable_proposal", {
                 "variable": "subnatid1", "base_revision": base,
@@ -418,7 +431,7 @@ class GeoConversationTests(unittest.TestCase):
         code, lines, text = self.run_geo(script, "yes", "s", NOTE,
                                          "Repair it.", "", "a", "a")
         self.assertEqual(0, code, text)
-        record = self.talks(script)[0]
+        record = run_tests.change_talks(script)[0]
         self.assertEqual(["repair_required", "repair_failed"],
                          [reply["status"] for reply in record["replies"]])
         self.assertEqual(1, len(self.attempts("subnatid1")))
@@ -449,8 +462,14 @@ class GeoConversationTests(unittest.TestCase):
         # request limit) now run on the change opening, and the question
         # opening gets the same checks of its own parts. No value check
         # changed. Owner, 2026-10-06: "yes, we need to fix that [s] code".
+        # CHANGED (2026-10-08, no word triggers): NOTE opened change mode by
+        # its words. Now the agent of question mode calls request_change for
+        # NOTE. This is an input change only; no assertion changed.
         script.talk_with = lambda opening, first: (
-            [] if first.get("mode") == "question" else
+            ([run_tests.CHANGE_REQUEST]
+             if (opening.get("person_message") or opening.get("text")) == NOTE
+             else [])
+            if first.get("mode") == "question" else
             [("submit_variable_proposal", {"variable": "subnatid1",
                                            "proposal": geo.subnatid1_recode()})])
         code, lines, text = self.run_geo(script, "yes", "s", QUESTION, NOTE,
@@ -592,7 +611,10 @@ class GuardTests(unittest.TestCase):
             "Ask": [NOTE]})
         self.assertEqual("done", code, text)
         self.assertNotIn("What", asked)
-        self.assertEqual(1, case.script.kinds().count(TALK))
+        # CHANGED (2026-10-08, no word triggers): a question session whose
+        # agent calls request_change comes before the change session, so
+        # two conversations; the test asserted one.
+        self.assertEqual(2, case.script.kinds().count(TALK))
         self.assertIn("Revised industrycat10 proposal received", text)
         self.assertIn("industrycat10 approved", text)
         task = case.task("industrycat10")
@@ -618,7 +640,11 @@ class TheWeightConversationTests(unittest.TestCase):
         self.assertIn("weight approved", text)
         fill = next(item for item in script.sessions
                     if item.get("kind") == "section_fill_task")
-        talk = next(item for item in script.sessions if item.get("kind") == TALK)
+        # CHANGED (2026-10-08, no word triggers): the change session is the
+        # conversation with no mode; the question session comes first and
+        # holds no evidence. The test read the first conversation.
+        talk = next(item for item in script.sessions if item.get("kind") == TALK
+                    and "mode" not in item["opening"])
         rule = talk["opening"]["evidence"]["weight_rule"]
         self.assertEqual(fill["opening"]["evidence"]["weight_rule"], rule)
         self.assertEqual("annual", rule["weight"]["verdict"])
@@ -630,7 +656,7 @@ class TheWeightConversationTests(unittest.TestCase):
         script = run_tests.Script()
         code, lines = case.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        talk = next(item for item in script.sessions if item.get("kind") == TALK)
+        talk = run_tests.change_talks(script)[0]
         self.assertNotIn("weight_rule", talk["opening"]["evidence"])
 
     def test_the_fill_and_the_talk_run_the_same_payload_checks(self):

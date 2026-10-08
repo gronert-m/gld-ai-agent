@@ -153,10 +153,14 @@ class TheMinlaborageQuestionTests(unittest.TestCase):
             "line which tool is missing.",
         ):
             self.assertIn(rule, system)
-        # The message offers the data tools and no document tool.
+        # The message offers the data tools. CHANGED (2026-10-08, no word
+        # triggers): it offers the document tools too, and the agent that
+        # summarizes the data reads none (the request log row below holds
+        # summarize_by only). The test asserted that the message offered no
+        # document tool.
         offered = {tool["name"] for tool in talk["tools"]}
         self.assertLessEqual(DATA_TOOLS, offered)
-        self.assertFalse(offered & set(card_conversation.DOCUMENT_TOOLS))
+        self.assertTrue(offered & set(card_conversation.DOCUMENT_TOOLS))
         # The answer: the minimum age of each group that answered.
         answer = talk["replies"][0]
         self.assertEqual(("age", "s4aq1"), (answer["column"], answer["by"]))
@@ -191,10 +195,13 @@ class TheMinlaborageQuestionTests(unittest.TestCase):
         self.assertEqual([[SUMMARY]], [row["tool_calls"] for row in talk_rows])
         self.assertNotIn(OWNER_QUESTION, json.dumps(rows))
 
-    def test_a_document_tool_refusal_names_the_data_tools(self):
-        self.assertIn("the data tools (summarize_by, cross_tabulate_columns, "
-                      "make_variable, read_column_profiles)",
-                      card_conversation.NOT_ASKED)
+    def test_the_document_tool_refusal_is_gone(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_document_tool_refusal_names_the_data_tools. It asserted that
+        # the refusal NOT_ASKED named the data tools. The refusal is gone,
+        # because every message offers the document tools. The prompt names
+        # the data tools (the test above).
+        self.assertFalse(hasattr(card_conversation, "NOT_ASKED"))
 
 
 class TheGeoConversationTests(unittest.TestCase):

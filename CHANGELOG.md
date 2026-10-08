@@ -17,6 +17,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: [s] reads no trigger words in your message (hash: pending)
+
+What changed: the [s] card conversation no longer reads the words of your
+message to choose its tools, its mode or a look-up. Before, these word
+rules applied. A word such as "do-file", "earlier year" or a year number
+started a look-up of an earlier GLD year before the first request. "Look
+up" or "questionnaire" opened the document tools. "Compare", "WDI" or
+"ILOSTAT" opened the comparison tools and asked the token question first.
+A word such as "set" or "use" opened the full change session at once. Now every message gets the
+document tools, the comparison tools and, when another GLD year is in
+reach, the tool of earlier years. The agent decides by the meaning of your
+message whether to read, to compare or to look at another year. Code runs
+no look-up of another year by itself. Every conversation starts as a
+question. When the agent finds that your message asks for a change, it
+says so, and the same message goes to the change session at once, as
+before. The token question of a comparison ("about N tokens a request, 3
+to 6 requests") now comes when the agent first calls a comparison tool in
+a message, not before the message. The help line is now "The agent reads
+the documents, other GLD years and published figures when it judges them
+useful. Esc stops this message." The [s] note of a card with no
+conversation no longer sends a note with the word compare to a comparison.
+
+Why: the owner found that the word do-file started a look-up that he did
+not ask for. Owner, 2026-10-08: "Agree let th emodel judge by meaning not
+word rules. please no word triggers...". He also said: "No i think its
+just i need to be more patient with it", so the two modes, the request
+caps and the rest of the prompts stay as they are.
+
+What you will see: no look-up of another year unless the agent calls the
+tool. Only then does its source line show under the reply. No token
+question comes before a message. It comes during the reply, when the agent
+wants to compare, and Enter makes the agent answer without the comparison. A change
+request costs one small question request before the change session. On
+the invented GEO data, the first request of a question grows from 4,464 to
+4,986 tokens (o200k_base: the tool definitions grow from 2,841 to 3,400
+tokens, and the system text shrinks from 956 to 916 tokens). A run with
+another GLD year in reach and the benchmark fetch adds 1,341 more
+tokens of tool definitions (earlier_harmonization 450,
+compute_shares 246, record_comparison 645).
+
+---
+
 ## 2026-10-08: an international organization is code 2 of ocusec (hash: pending)
 
 What changed: the pages of `ocusec` and the contract of `ocusec` now map an

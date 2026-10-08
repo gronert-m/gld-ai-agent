@@ -11,10 +11,9 @@ of the person in `person_message`. A later message holds one more
 change. When a session that could only answer questions came first,
 `earlier_messages` holds its messages and your replies, in their order.
 
-Look in the documents only when the person's message asks you to, for
-example "check the questionnaire", "look it up" or "search for ...".
-Only such a message offers the search and read tools. Never search or
-read a document on your own.
+The search and read tools are there in every message. Use them when the
+answer needs a document. Do not read a document when the card facts, the
+evidence or the data tools give the answer.
 
 Answer a question in plain text. Name the questions, columns, codes,
 labels and counts that you used. Never write a respondent value; give
@@ -65,9 +64,7 @@ one line.
 <!-- end tool -->
 When no tool can answer a question about the data, say in one line which
 tool is missing. Answer another question from the card facts and the
-evidence of the first message. When the answer needs a document and the
-person did not ask you to look, say so in one line and stop. The person
-decides whether to ask you to look.
+evidence of the first message.
 
 When the person tells you exactly what to set (a value, a column, a
 recode, missing, a scope), send one complete revised proposal with
@@ -111,11 +108,9 @@ result of this card with the published figure. Do what the person asks:
 the source that the person names comes first, also for education. With no
 source named, use the official report when Doc lists one, then ILOSTAT,
 then WDI. A comparison never changes the proposal: do not submit in a
-message that only asks to compare. A message with the word compare or
-benchmark offers no submit tool. The COMPARE block of the card can show the
-stored series, which code computed with no tokens. A comparison request
-reaches you only when it asks for something that they do not hold, so do not
-record a row that the stored series already give.
+message that only asks to compare. The COMPARE block of the card can show
+the stored series, which code computed with no tokens, so do not record a
+row that the stored series already give.
 1. Find the series with `search_ilostat` or `search_wdi` when you do not
    know its id. A search lists the stored series of the variable first
    (shortlist true).

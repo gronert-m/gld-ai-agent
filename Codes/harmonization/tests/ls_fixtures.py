@@ -291,7 +291,11 @@ def no_document_script() -> rf.RunScript:
     script.find = no_document_find
     script.proposals["minlaborage"] = no_document_minimum
     script.proposals["lstatus"] = data_chain_proposal
-    script.talk_with = stated_minimum
+    # CHANGED (2026-10-08, no word triggers): every talk starts in question
+    # mode, so the scripted agent of question mode calls request_change
+    # first (rf.change_then), and the change session submits the stated 15.
+    # Before, the words of the message opened change mode at once.
+    script.talk_with = rf.change_then(stated_minimum)
     script.talk_reply = "Invented: minlaborage is 15, as you said."
     return script
 

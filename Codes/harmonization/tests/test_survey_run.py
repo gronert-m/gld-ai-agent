@@ -679,8 +679,15 @@ class LaborStatusAgentTests(rf.RunCase):
         self.assertEqual(0, script.kinds().count("section_fill_task"))
         self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
             agent="LS")))
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the scripted agent calls request_change, so a question
+        # session comes before the change session: the test asserted one
+        # conversation and the kinds [read, conversation]. The change
+        # session keeps the other assertions.
         talks = [item for item in script.sessions
                  if item["kind"] == "card_conversation_task"]
+        self.assertEqual(2, len(talks))
+        talks = rf.change_talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertEqual(["minlaborage"], [
@@ -689,8 +696,8 @@ class LaborStatusAgentTests(rf.RunCase):
         self.assertIn("minlaborage approved", text)
         # No second read and no lstatus session.
         self.assertNotIn(OLD_READ_FAILED, text)
-        self.assertEqual(["questionnaire_read_task", "card_conversation_task"],
-                         script.kinds())
+        self.assertEqual(["questionnaire_read_task", "card_conversation_task",
+                          "card_conversation_task"], script.kinds())
 
     def test_a_saved_extract_that_does_not_validate_stops_the_run(self):
         code, _lines, _held = self.run_ls(rf.RunScript(), None)
@@ -848,6 +855,9 @@ class FailedLstatusSessionTests(rf.RunCase):
         script = rf.RunScript()
         script.proposals["lstatus"] = failed_lstatus
 
+        # CHANGED (2026-10-08, no word triggers): the agent of question mode
+        # calls request_change first (rf.change_then), and the test reads
+        # the change session. It asserted one conversation.
         def change(opening, first):
             if opening["message_type"] != "card_conversation_task":
                 return []
@@ -858,7 +868,7 @@ class FailedLstatusSessionTests(rf.RunCase):
             return [("submit_variable_proposal",
                      {"variable": "lstatus", "proposal": proposal})]
 
-        script.talk_with = change
+        script.talk_with = rf.change_then(change)
         # CHANGED (2026-10-01, B3 short fixes, F2): icls_v gets "a" only (it
         # got "a" and "reviewed"). Owner: "On the short-fix: yes do them".
         # Reason: F2 removes the only review line of the icls_v card of this
@@ -875,6 +885,8 @@ class FailedLstatusSessionTests(rf.RunCase):
         self.assertEqual(1, len(self.lstatus_sessions(script)))
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(2, len(talks))
+        talks = rf.change_talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertIn("Revised lstatus proposal received", text)

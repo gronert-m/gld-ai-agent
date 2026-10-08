@@ -888,7 +888,11 @@ class TheDataBoundaryTests(HeadAttempt):
         script = Recording()
         code, lines = run.front_door(script, "yes", "s", run_tests.NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(1, len(run.talks(script)))
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the scripted agent calls request_change, so the question
+        # session and the change session are two conversations. The test
+        # asserted one. The value checks below now cover both sessions.
+        self.assertEqual(2, len(run.talks(script)))
         self.assertIn(HHID_SENTINEL[0],
                       (planted / review.HOUSEHOLD_LIST).read_text(encoding="utf-8"))
         self.assert_free("\n".join(lines), "the screen")

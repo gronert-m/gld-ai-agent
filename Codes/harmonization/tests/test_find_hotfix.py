@@ -473,10 +473,16 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         script = geo_run.Script()
         code, lines = self.case.front_door(script, "yes", "s", NOTE, "a", "a")
         text = "\n".join(lines)
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the scripted agent calls request_change, so a question
+        # session comes before the change session. The kinds hold one more
+        # conversation, and the test reads the change session
+        # (geo_run.change_talks). It read self.case.talks(script)[0].
         self.assertEqual(0, code, text)
         self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task"], self.kinds(script))
-        talk = self.case.talks(script)[0]["opening"]
+                          "card_conversation_task", "card_conversation_task"],
+                         self.kinds(script))
+        talk = geo_run.change_talks(script)[0]["opening"]
         self.assertEqual(["Q10"], [item["id"] for item in
                                    talk["evidence"]["questions"]])
         self.assertNotIn(section_run.NO_SAVED_FIND.format(agent="GEO"), text)
@@ -493,9 +499,15 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         second = geo_run.Script()
         code, lines = self.case.front_door(second, "yes", "s", NOTE, "a", "a")
         text = "\n".join(lines)
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the scripted agent calls request_change, so a question
+        # session comes before the change session. The kinds hold one more
+        # conversation, and the test reads the change session
+        # (geo_run.change_talks). It read self.case.talks(script)[0].
         self.assertEqual(0, code, text)
-        self.assertEqual(["card_conversation_task"], self.kinds(second))
-        talk = self.case.talks(second)[0]["opening"]
+        self.assertEqual(["card_conversation_task", "card_conversation_task"],
+                         self.kinds(second))
+        talk = geo_run.change_talks(second)[0]["opening"]
         self.assertEqual(["Q10"], [item["id"] for item in
                                    talk["evidence"]["questions"]])
         self.assertNotIn(section_run.NO_SAVED_FIND.format(agent="GEO"), text)
@@ -508,11 +520,16 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
             "questions": [], "shortlist": {}})]
         code, lines = self.case.front_door(script, "yes", "s", NOTE, "a", "k")
         text = "\n".join(lines)
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the scripted agent calls request_change, so a question
+        # session comes before the change session. The kinds hold one more
+        # conversation, and the test reads the change session
+        # (geo_run.change_talks). It read self.case.talks(script)[0].
         self.assertEqual(0, code, text)
-        self.assertEqual(["section_find_task", "card_conversation_task"],
-                         self.kinds(script))
+        self.assertEqual(["section_find_task", "card_conversation_task",
+                          "card_conversation_task"], self.kinds(script))
         self.assertIn(section_run.NO_SAVED_FIND.format(agent="GEO"), lines)
-        evidence = self.case.talks(script)[0]["opening"]["evidence"]
+        evidence = geo_run.change_talks(script)[0]["opening"]["evidence"]
         self.assertEqual([], evidence["questions"])
         self.assertEqual({"subnatid1": {"columns": [], "question_ids": []}},
                          evidence["shortlist"])
@@ -552,30 +569,40 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
 
 
 class TheLookUpWordsTests(followups.GeoTalkCase):
-    def test_check_and_find_ask_for_no_look_up(self):
-        for message in ("check the codes", "Check the codes of Region.",
-                        "find the column of the region", "Find it."):
-            with self.subTest(message=message):
-                self.assertFalse(card_conversation.asks_lookup(message))
-        for message in ("search the questionnaire", "look at page 3",
-                        "what does the codebook say?"):
-            with self.subTest(message=message):
-                self.assertTrue(card_conversation.asks_lookup(message))
-        self.assertNotIn("check", card_conversation.LOOKUP_WORDS)
-        self.assertNotIn("find", card_conversation.LOOKUP_WORDS)
+    # CHANGED (2026-10-08, no word triggers): the class tested the look-up
+    # words of the hotfix ("check" and "find" are no look-up words). The
+    # owner removed the word rule: "Agree let th emodel judge by meaning not
+    # word rules. please no word triggers...". Each test says what it
+    # asserted before.
 
-    def test_check_the_codes_offers_no_document_tool_and_search_does(self):
+    def test_no_word_asks_for_a_look_up(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_check_and_find_ask_for_no_look_up. It asserted asks_lookup
+        # False for four messages with check or find, True for three
+        # messages with a look-up word, and that LOOKUP_WORDS held no check
+        # and no find. (C) asks_lookup and LOOKUP_WORDS are gone.
+        self.assertFalse(hasattr(card_conversation, "asks_lookup"))
+        self.assertFalse(hasattr(card_conversation, "LOOKUP_WORDS"))
+
+    def test_check_the_codes_and_search_both_offer_the_document_tools(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_check_the_codes_offers_no_document_tool_and_search_does. It
+        # asserted that "check the codes" offered no document tool and that
+        # "search the questionnaire" did. (W) Both messages offer them now,
+        # and (C) the agent that reads nothing makes no document call.
         script = followups.CutScript()
         script.talk_with = lambda opening, first: []
         code, lines, text = self.run_geo(
             script, "yes", "s", "check the codes", "search the questionnaire",
             "", "a", "a")
         self.assertEqual(0, code, text)
-        offered = self.talks(script)[0]["offered"]
+        talk = self.talks(script)[0]
+        offered = talk["offered"]
         self.assertEqual(2, len(offered))
         for name in followups.DOCUMENTS:
-            self.assertNotIn(name, offered[0])
+            self.assertIn(name, offered[0])
             self.assertIn(name, offered[1])
+        self.assertEqual([], talk["replies"])
 
 
 # ---------------------------------------------------------------------------

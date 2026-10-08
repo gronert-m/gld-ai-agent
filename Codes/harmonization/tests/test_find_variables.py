@@ -267,7 +267,12 @@ class TheSurFindTests(FindCase):
             return real(attempt, **options)
 
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, whose opening holds no evidence. The scripted agent of
+        # question mode now calls request_change (rf.change_then), and the
+        # test reads the change session (rf.change_talks); the kinds hold one
+        # more conversation. Before, the words of NOTE opened change mode.
+        script.talk_with = rf.change_then(lambda opening, first: [])
         with mock.patch.object(section_run, "_cannot_run", cannot_run):
             code, lines, script, tools = self.run_agent(
                 "SUR", script=script,
@@ -277,11 +282,11 @@ class TheSurFindTests(FindCase):
         # The other direction: the find still does not cover hhid, and no
         # fill and no second find runs.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
-        self.assertEqual(["section_find_task", "card_conversation_task"],
-                         script.kinds())
+        self.assertEqual(["section_find_task", "card_conversation_task",
+                          "card_conversation_task"], script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
-        talk = script.sessions[1]["opening"]
+        talk = rf.change_talks(script)[0]["opening"]
         self.assertEqual(NOTE, talk["person_message"])
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
@@ -321,7 +326,12 @@ class TheSurFindTests(FindCase):
         # column.
         self.clear_keys()
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, whose opening holds no evidence. The scripted agent of
+        # question mode now calls request_change (rf.change_then), and the
+        # test reads the change session (rf.change_talks); the kinds hold one
+        # more conversation. Before, the words of NOTE opened change mode.
+        script.talk_with = rf.change_then(lambda opening, first: [])
         code, lines, script, tools = self.run_agent(
             "SUR", script=script,
             answers={"survey constants >": ["a"], "hhid and pid >": ["a"]})
@@ -345,11 +355,11 @@ class TheSurFindTests(FindCase):
         self.assertEqual(1, len(changed))
         self.assertEqual("result_changed", self.origins("hhid")[-1])
         # No second find runs, and no fill runs.
-        self.assertEqual(["section_find_task", "card_conversation_task"],
-                         script.kinds())
+        self.assertEqual(["section_find_task", "card_conversation_task",
+                          "card_conversation_task"], script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
-        talk = script.sessions[1]["opening"]
+        talk = rf.change_talks(script)[0]["opening"]
         self.assertEqual(NOTE, talk["person_message"])
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
@@ -367,7 +377,12 @@ class TheSurFindTests(FindCase):
         self.clear_keys()
         failed: list[str] = []
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, whose opening holds no evidence. The scripted agent of
+        # question mode now calls request_change (rf.change_then), and the
+        # test reads the change session (rf.change_talks); the kinds hold one
+        # more conversation. Before, the words of NOTE opened change mode.
+        script.talk_with = rf.change_then(lambda opening, first: [])
         with mock.patch.object(section_run, "_runtime_inputs",
                                self.fail_hhid_once(failed)):
             code, lines, script, tools = self.run_agent(
@@ -382,13 +397,15 @@ class TheSurFindTests(FindCase):
         # second find runs.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
         self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task"], script.kinds())
+                          "card_conversation_task", "card_conversation_task"],
+                         script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
         entry = {"hhid": {"columns": columns, "question_ids": []}}
-        fill, talk = (script.sessions[1]["opening"], script.sessions[2]["opening"])
+        fill, talk = (script.sessions[1]["opening"],
+                      rf.change_talks(script)[0]["opening"])
         self.assertEqual(entry, fill["evidence"]["shortlist"])
         self.assertEqual(NOTE, talk["person_message"])
         self.assertEqual(entry, talk["evidence"]["shortlist"])

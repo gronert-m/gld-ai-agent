@@ -14,6 +14,14 @@ real response shape (measured on 2026-10-03), and the module refuses a
 network socket, so no test touches the network. No model call happens: the
 runners are scripted. (C) marks a test that a check stops a fault, (W) a
 test that correct work gets through.
+
+CHANGED (2026-10-08, no word triggers). Owner, 2026-10-08: "Agree let th
+emodel judge by meaning not word rules. please no word triggers...". Every
+message of [s] gets the comparison tools and the document tools, and the
+token question comes at the first comparison tool that the agent calls in a
+message. asks_compare, compare_only, NOT_ASKED, NOT_ASKED_COMPARE,
+COMPARE_ONLY and the ``compare`` parameter of review_attempt are gone. Each
+changed test says what it asserted before.
 """
 from __future__ import annotations
 
@@ -44,6 +52,7 @@ import harmonize  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_review  # noqa: E402
 import section_session  # noqa: E402
+import stored_compare  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
 import theme  # noqa: E402
@@ -293,26 +302,17 @@ class TheToolOfferTests(CardCase):
         # (C) A session of one card never offers compare_with_report.
         self.assertNotIn(bt.REPORT_TOOL, names)
 
-    def test_the_words_of_a_comparison_request(self):
-        for message in ("compare with ILOSTAT", "Can you compare our estimates with "
-                        "the official report?", "benchmark it", "a COMPARISON please"):
-            with self.subTest(message=message):
-                self.assertTrue(bt.asks_compare(message))
-                self.assertTrue(bt.compare_only(message))
-        # A message that only names a source gets the tools, and it stays a
-        # message that can ask for a change.
-        for message in ("check it against WDI", "Recode 9 to missing, as the "
-                        "official report does.", "Use the ILOSTAT age bands."):
-            with self.subTest(message=message):
-                self.assertTrue(bt.asks_compare(message))
-                self.assertFalse(bt.compare_only(message))
-        # (C) A plain message, and words that only hold the letters.
-        for message in ("What is the population of the country?",
-                        "Which column gives the region?", "Ilocos is a region",
-                        "Use the ILO definition.", "the report", "wdith", ""):
-            with self.subTest(message=message):
-                self.assertFalse(bt.asks_compare(message))
-                self.assertFalse(bt.compare_only(message))
+    def test_no_word_of_a_comparison_request(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_the_words_of_a_comparison_request. It asserted asks_compare and
+        # compare_only for four comparison messages, three messages that
+        # named a source and seven plain messages. Both functions and
+        # COMPARE_WORDS are gone. (C) The names are gone. (W) asks_report
+        # stays for the direct call benchmark_compare.compare_card.
+        for name in ("asks_compare", "compare_only", "COMPARE_WORDS", "_STRONG",
+                     "_SOURCE"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(bt, name))
         self.assertTrue(bt.asks_report("compare with the official report"))
         self.assertFalse(bt.asks_report("compare with ILOSTAT"))
 
@@ -842,42 +842,38 @@ class TheConversationTests(unittest.TestCase):
                           {"variable": "urban", "proposal": geo.urban_recode()}))
         return calls
 
-    def test_compare_gets_the_tools_and_a_plain_message_does_not(self):
-        # CHANGED (2026-10-04, code compare): "yes" answers the token question
-        # that a comparison request now gets before any request (the card
-        # holds no stored series, because the run answered no to the fetch).
-        # This is an input change only; no assertion changed. Owner,
-        # 2026-10-04: "we need to ask that first, say, the information
-        # requested ins not part of the stored series, do you want to use
-        # tokens to read?".
+    def test_every_message_gets_the_tools_and_the_question_comes_at_the_call(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_compare_gets_the_tools_and_a_plain_message_does_not. It
+        # asserted that only COMPARE got the comparison tools, that COMPARE
+        # got no request_change, that the "yes" answered the token question
+        # before COMPARE was sent, and that the record call of QUESTION got
+        # NOT_ASKED_COMPARE. (W) Both messages now get the comparison tools
+        # and request_change. The token question comes at the first
+        # comparison tool of each message: lookup_benchmark asks nothing,
+        # record_comparison asks. The "yes" allows the record of COMPARE,
+        # and (C) the "no" refuses the record of QUESTION.
         code, lines, replies, offered, _held = self.run_geo(
             [self.compare_turn(),
              [(bt.RECORD_TOOL, {"variable": "urban", "source": "WDI",
                                 "indicator": URBAN_WDI,
                                 "ours": {"codes": [1], "among": [0, 1]},
                                 "pairing": PAIRING})]],
-            COMPARE, "yes", QUESTION)
+            COMPARE, "yes", QUESTION, "no")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         compare, plain = offered
-        # (W) The message that asks to compare gets the comparison tools.
-        for name in (bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL, bt.SHARES_TOOL,
-                     bt.RECORD_TOOL, bt.LOOKUP_TOOL):
-            self.assertIn(name, compare)
-        self.assertNotIn("submit_variable_proposal", compare)
-        # (C) The plain message does not; lookup_benchmark stays, as before.
-        for name in (bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL, bt.SHARES_TOOL,
-                     bt.RECORD_TOOL):
-            self.assertNotIn(name, plain)
-        self.assertIn(bt.LOOKUP_TOOL, plain)
-        # CHANGED (2026-10-07, small [s] context): the plain question opens
-        # question mode, which offers request_change in place of the submit
-        # tool; the comparison message offers neither. The assertion was
-        # assertIn("submit_variable_proposal", plain). The rule of the test
-        # stays: only a comparison word takes the way to a change away.
-        # Owner, 2026-10-06: "yes, we need to fix that [s] code".
-        self.assertIn(card_conversation.CHANGE_TOOL, plain)
-        self.assertNotIn(card_conversation.CHANGE_TOOL, compare)
+        for names in (compare, plain):
+            for name in (bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL, bt.SHARES_TOOL,
+                         bt.RECORD_TOOL, bt.LOOKUP_TOOL,
+                         card_conversation.CHANGE_TOOL):
+                self.assertIn(name, names)
+            self.assertNotIn("submit_variable_proposal", names)
+        self.assertEqual(2, text.count(stored_compare.CALL_LEAD))
+        self.assertEqual(1, text.count(stored_compare.CALL_SKIPPED))
+        self.assertNotIn(stored_compare.NOT_STORED, text)
+        # The question comes after the message, at the call.
+        self.assertLess(text.index(COMPARE), text.index(stored_compare.CALL_LEAD))
         found, recorded, refused = replies
         self.assertEqual(("found", 58.0, 2023), (found["status"], found["value"],
                                                  found["year"]))
@@ -885,7 +881,7 @@ class TheConversationTests(unittest.TestCase):
                          (recorded["status"], recorded["row"]["ours"],
                           recorded["row"]["published"]))
         self.assertEqual({"status": "refused",
-                          "reason": card_conversation.NOT_ASKED_COMPARE}, refused)
+                          "reason": card_conversation.COMPARE_DECLINED}, refused)
         # The card shows again with the new row, its year flag and its gap.
         self.assertEqual(2, lines.count(run_tests.TITLES["urban"]))
         again = lines[max(index for index, line in enumerate(lines)
@@ -906,11 +902,16 @@ class TheConversationTests(unittest.TestCase):
         # 2026-10-04: "we need to ask that first, say, the information
         # requested ins not part of the stored series, do you want to use
         # tokens to read?".
+        # CHANGED (2026-10-08, no word triggers): the "yes" now answers the
+        # question at the record call. The submit call was refused with
+        # COMPARE_ONLY (a word of compare); it is now refused with
+        # QUESTION_ONLY, because the session is in question mode and the
+        # agent did not call request_change. The proposal stays as it is.
         code, lines, replies, offered, held = self.run_geo(
             [self.compare_turn(submit=True)], COMPARE, "yes")
         self.assertEqual(0, code, "\n".join(lines))
-        # (C) The submit call of a comparison message is refused.
-        self.assertEqual({"status": "refused", "reason": card_conversation.COMPARE_ONLY},
+        # (C) The submit call of a question session is refused.
+        self.assertEqual({"status": "refused", "reason": card_conversation.QUESTION_ONLY},
                          replies[-1])
         self.assertNotIn("Revised urban proposal received", "\n".join(lines))
         attempt = held["attempt"]
@@ -933,37 +934,42 @@ class TheConversationTests(unittest.TestCase):
         # This is an input change only; no assertion changed. Owner,
         # 2026-10-04: "sometimes we will ask for variables outside the
         # series, we need to ask that first".
+        # CHANGED (2026-10-08, no word triggers): the message opens question
+        # mode now, so its way to a change is request_change; the test
+        # asserted the submit tool. The "yes" is gone from the input,
+        # because no question comes before the message, and the agent calls
+        # no comparison tool.
         code, lines, _replies, offered, _held = self.run_geo(
-            [[]], "Recode urban as WDI defines it.", "yes")
+            [[]], "Recode urban as WDI defines it.")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn(bt.RECORD_TOOL, offered[0])
-        self.assertIn("submit_variable_proposal", offered[0])
+        self.assertIn(card_conversation.CHANGE_TOOL, offered[0])
+        self.assertNotIn(stored_compare.QUESTION, "\n".join(lines))
 
-    def test_check_the_codes_reads_nothing_and_search_does(self):
-        # Addition B of the brief (owner, 2026-10-03: "when i spawned an
-        # agent, it just started readin g the questionnaire files ... Thats
-        # wrong"). (C) "check the codes" offers no document tool; (W) "search
-        # the questionnaire" does.
-        code, lines, _replies, offered, _held = self.run_geo(
+    def test_every_message_gets_the_document_tools(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_check_the_codes_reads_nothing_and_search_does (addition B of
+        # the brief). It asserted that "Check the codes of urban." offered no
+        # document tool, that "Search the questionnaire for urban." did,
+        # that TALK_HELP named each word of LOOKUP_WORDS and the words of
+        # asks_documents and asks_lookup. Owner, 2026-10-08: "please no word
+        # triggers". (W) Both messages get the document tools, and the agent
+        # decides. (C) An agent that reads nothing makes no document call.
+        code, lines, replies, offered, _held = self.run_geo(
             [[], []], "Check the codes of urban.", "Search the questionnaire for urban.")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertNotIn("search_questionnaire", offered[0])
-        self.assertNotIn("read_questionnaire_pages", offered[0])
-        self.assertIn("search_questionnaire", offered[1])
-        self.assertIn("read_questionnaire_pages", offered[1])
-        # The help line names the comparison words too.
-        for word in card_conversation.LOOKUP_WORDS:
-            self.assertIn(word, card_conversation.TALK_HELP)
-        for message, documents in (("check the codes", False), ("find the column", False),
-                                   ("look it up", True), ("look up the codebook", True),
-                                   ("compare with ILOSTAT", False)):
-            with self.subTest(message=message):
-                self.assertEqual(documents, card_conversation.asks_documents(message))
-        self.assertTrue(card_conversation.asks_lookup("compare with ILOSTAT"))
-        self.assertFalse(card_conversation.asks_lookup("check the codes"))
+        for names in offered:
+            self.assertIn("search_questionnaire", names)
+            self.assertIn("read_questionnaire_pages", names)
+        self.assertEqual([], replies)
+        for name in ("LOOKUP_WORDS", "asks_documents", "asks_lookup"):
+            self.assertFalse(hasattr(card_conversation, name))
 
     def test_a_refused_row_shows_no_card_again(self):
         # (C) A row that code refuses changes nothing, so the card shows once.
+        # CHANGED (2026-10-08, no word triggers): the "yes" now answers the
+        # token question at the record call, not before the message. This is
+        # a change of the input order only; no assertion changed.
         # CHANGED (2026-10-04, code compare): "yes" answers the token question
         # that a comparison request now gets before any request (the card
         # holds no stored series, because the run answered no to the fetch).
@@ -981,6 +987,12 @@ class TheConversationTests(unittest.TestCase):
         self.assertEqual(1, lines.count(run_tests.TITLES["urban"]))
 
     def test_the_report_with_no_report_in_doc(self):
+        # CHANGED (2026-10-08, no word triggers): the "yes" now answers the
+        # token question at the record call. The test asserted that the
+        # message offered no document tool and that the search got the
+        # refusal NOT_ASKED. Every message offers the document tools now, so
+        # the search runs; the row is still refused, because Doc lists no
+        # official report.
         # CHANGED (2026-10-04, code compare): "yes" answers the token question
         # that a comparison request now gets before any request (the card
         # holds no stored series, because the run answered no to the fetch).
@@ -996,12 +1008,11 @@ class TheConversationTests(unittest.TestCase):
               ("search_questionnaire", {"query": "urban share"})]],
             "Compare the urban share with the official report.", "yes")
         self.assertEqual(0, code, "\n".join(lines))
-        # No report in Doc: no document tool, and the row is refused.
+        # No report in Doc: the row is refused, and the search runs.
         self.assertIn(bt.RECORD_TOOL, offered[0])
-        self.assertNotIn("search_questionnaire", offered[0])
+        self.assertIn("search_questionnaire", offered[0])
         self.assertIn("no official report in Doc", replies[0]["reason"])
-        self.assertEqual({"status": "refused", "reason": card_conversation.NOT_ASKED},
-                         replies[1])
+        self.assertNotEqual("refused", replies[1].get("status"), replies[1])
 
 
 class TheCardValuesTests(unittest.TestCase):
@@ -1047,9 +1058,13 @@ class TheCardValuesTests(unittest.TestCase):
 
 
 class TheNoteTests(unittest.TestCase):
-    """review_attempt with a compare callback, on a GEO card that waits in
-    review. A note that asks to compare runs the comparison and saves no
-    retry; another note saves the retry, as before."""
+    """review_attempt on a GEO card that waits in review, with no
+    conversation: [s] asks for a note and saves the retry.
+
+    CHANGED (2026-10-08, no word triggers): review_attempt had a compare
+    callback, and a note with a word of compare or benchmark ran the
+    comparison in place of the retry. The parameter is gone, so every note
+    saves the retry."""
 
     def setUp(self):
         self.case = run_tests.SectionRunTests(
@@ -1070,36 +1085,34 @@ class TheNoteTests(unittest.TestCase):
             lines.append(prompt + ("" if answer is None else answer))
             return answer
 
-        def compare(root, note):
-            asked.append((Path(root), note))
-            (Path(root) / bt.COMPARISON_FILE).write_text(json.dumps({
-                "schema_version": "1.1", "variable": "urban", "survey_year": 2024,
-                "rows": [{"source": "WDI", "indicator": URBAN_WDI, "year": 2024,
-                          "published": 58.0, "ours": 76.9, "gap": 18.9,
-                          "pairing": PAIRING, "key": "k"}]}), encoding="utf-8")
-            return True
-
         decision = proposal_review.review_attempt(
-            self.attempt, screen=plan_page.Screen(say=lines.append, ask=ask),
-            compare=compare)
+            self.attempt, screen=plan_page.Screen(say=lines.append, ask=ask))
         return decision, asked, lines
 
-    def test_a_note_that_asks_to_compare_runs_the_comparison(self):
-        before = digests(self.attempt)
-        decision, asked, lines = self.review("s", "Compare the urban share with WDI.",
-                                             "k")
-        self.assertEqual([(self.attempt, "Compare the urban share with WDI.")], asked)
-        self.assertFalse((self.attempt / proposal_review.RETRY_RECORD).exists())
-        self.assertEqual("skip", decision.decision)
-        self.assertEqual(before, digests(self.attempt))
-        # The card shows again with its COMPARE block.
-        self.assertEqual(2, lines.count(run_tests.TITLES["urban"]))
-        self.assertTrue(any(line.startswith("COMPARE") for line in lines))
+    def test_review_attempt_has_no_compare_parameter(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_note_that_asks_to_compare_runs_the_comparison. It asserted
+        # that "Compare the urban share with WDI." ran the compare callback,
+        # saved no retry and showed the card again. (C) The parameter is
+        # gone, so a call with it fails.
+        import inspect  # noqa: PLC0415
 
-    def test_another_note_saves_the_retry(self):
-        # (C) A note with no comparison word is the retry of before, and so
-        # is a note that only names a source.
-        for note in (run_tests.NOTE, "Use the WDI definition of urban."):
+        self.assertNotIn("compare", inspect.signature(
+            proposal_review.review_attempt).parameters)
+        self.assertFalse(hasattr(proposal_review, "_asks_compare"))
+        with self.assertRaises(TypeError):
+            proposal_review.review_attempt(
+                self.attempt, screen=plan_page.Screen(say=lambda _line: None,
+                                                      ask=lambda _prompt: None),
+                compare=lambda *_args: True)
+
+    def test_every_note_saves_the_retry(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_another_note_saves_the_retry, with the note of the run and a
+        # note that names a source. (W) A note with the word compare saves
+        # the retry too now.
+        for note in (run_tests.NOTE, "Use the WDI definition of urban.",
+                     "Compare the urban share with WDI."):
             with self.subTest(note=note):
                 (self.attempt / proposal_review.RETRY_RECORD).unlink(missing_ok=True)
                 decision, asked, _lines = self.review("s", note)

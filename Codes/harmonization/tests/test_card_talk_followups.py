@@ -69,6 +69,17 @@ messages. The help line of the golden screens says "Esc stops this
 message." The fake runner of a blocked turn now gives the row of the
 blocked request when it is released (a late reply), so a turn that nobody
 cut passes the request audit.
+
+CHANGED (2026-10-08, no word triggers): talk-screen-plain.txt and
+talk-screen-styled.txt were written again once with --write-golden. Owner,
+2026-10-08: "Agree let th emodel judge by meaning not word rules. please no
+word triggers...". In both files only line 1, the help line, changed: it
+was the long line that named the look-up words, the comparison words and
+the earlier-year words, and it is now "The agent reads the documents, other
+GLD years and published figures when it judges them useful. Esc stops this
+message." The other lines and the text-table files did not change. The
+tests of the look-up words now assert that every message offers the
+document tools; each changed test says what it asserted before.
 """
 from __future__ import annotations
 
@@ -646,32 +657,40 @@ DOCUMENTS = sorted(card_conversation.DOCUMENT_TOOLS - {"read_questionnaire_file"
 class TheDirectInstructionTests(GeoTalkCase):
     """Item 7: a direct instruction is not searched."""
 
-    def test_the_look_up_words_in_both_directions(self):
-        for message in ("Check the questionnaire for wave.", "look it up",
-                        "SEARCH for the region question", "Find the page.",
-                        "what does the codebook say?", "read the Document",
-                        "lookup page 3"):
-            with self.subTest(message=message):
-                self.assertTrue(card_conversation.asks_lookup(message))
-        for message in ("Set wave to quarter.", "Use 2 for the second visit.",
-                        "Make subnatid1 missing for code 9.",
-                        "Which column gives the region?", "Copy Region.",
-                        "", None):
-            with self.subTest(message=message):
-                self.assertFalse(card_conversation.asks_lookup(message))
-        # The help line of the screen names the words.
-        for word in card_conversation.LOOKUP_WORDS:
-            self.assertIn(word, card_conversation.TALK_HELP)
+    def test_no_word_list_and_a_neutral_help_line(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_the_look_up_words_in_both_directions. It asserted that seven
+        # messages with a look-up word asked for a look-up (asks_lookup),
+        # that six messages did not, and that TALK_HELP named each word of
+        # LOOKUP_WORDS. The owner removed the words ("please no word
+        # triggers"), so (C) the names are gone and (W) the help line names
+        # no word.
+        for name in ("asks_lookup", "asks_documents", "LOOKUP_WORDS",
+                     "DOCUMENT_WORDS", "NOT_ASKED"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(card_conversation, name))
+        self.assertEqual("The agent reads the documents, other GLD years and "
+                         "published figures when it judges them useful. Esc "
+                         "stops this message.", card_conversation.TALK_HELP)
 
-    def test_set_gives_a_proposal_in_one_request_with_no_document_tool(self):
+    def test_set_gives_a_proposal_in_one_request_with_no_document_call(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_set_gives_a_proposal_in_one_request_with_no_document_tool. It
+        # asserted one session, whose one request offered no document tool.
+        # SET now opens question mode, and the scripted agent calls
+        # request_change (test_section_run.Script). The change session then
+        # gives the proposal in one request. Every message offers the
+        # document tools, so the test asserts that the agent called none.
         script = CutScript()
         code, lines, text = self.run_geo(script, "yes", "s", SET, "a", "a")
         self.assertEqual(0, code, text)
-        talk = self.talks(script)[0]
+        question, talk = self.talks(script)
+        self.assertEqual("question", question["opening"]["mode"])
         self.assertEqual(1, talk["requests"])
         self.assertEqual(1, len(talk["offered"]))
         for name in DOCUMENTS:
-            self.assertNotIn(name, talk["offered"][0])
+            self.assertIn(name, talk["offered"][0])
+        self.assertEqual(["accepted"], [reply.get("status") for reply in talk["replies"]])
         self.assertIn("submit_variable_proposal", talk["offered"][0])
         self.assertIn("Revised subnatid1 proposal received", text)
         self.assertIn(card_conversation.TALK_HELP, lines)
@@ -685,7 +704,12 @@ class TheDirectInstructionTests(GeoTalkCase):
         task = json.loads((revised / "task.json").read_text())
         self.assertEqual(SET, task["human_review_feedback"])
 
-    def test_a_question_gets_an_answer_with_no_document_tool(self):
+    def test_a_question_gets_an_answer_with_no_document_call(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_question_gets_an_answer_with_no_document_tool, and it
+        # asserted that the request offered no document tool. (W) A message
+        # with no look-up word now gets the document tools. (C) The agent
+        # that reads nothing makes one request and no tool call.
         script = CutScript()
         script.talk_with = lambda opening, first: []
         script.talk_reply = "The column Region gives the region."
@@ -695,11 +719,16 @@ class TheDirectInstructionTests(GeoTalkCase):
         talk = self.talks(script)[0]
         self.assertEqual(1, talk["requests"])
         for name in DOCUMENTS:
-            self.assertNotIn(name, talk["offered"][0])
+            self.assertIn(name, talk["offered"][0])
+        self.assertEqual([], talk["replies"])
         self.assertIn("  │ The column Region gives the region.", lines)
         self.assertNotIn(review.SET_BY_YOU, text)
 
-    def test_check_the_questionnaire_offers_the_tools(self):
+    def test_every_message_offers_the_document_tools(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_check_the_questionnaire_offers_the_tools. It asserted that
+        # LOOKUP offered the document tools and that the next message
+        # (QUESTION, no look-up word) did not. Both messages offer them now.
         script = CutScript()
         script.talk_with = lambda opening, first: []
         code, lines, text = self.run_geo(script, "yes", "s", LOOKUP, QUESTION,
@@ -709,10 +738,14 @@ class TheDirectInstructionTests(GeoTalkCase):
         self.assertEqual(2, len(offered))
         for name in DOCUMENTS:
             self.assertIn(name, offered[0])
-            # The next message asks for no look-up: the tools go again.
-            self.assertNotIn(name, offered[1])
+            self.assertIn(name, offered[1])
 
-    def test_a_document_call_with_no_look_up_is_refused(self):
+    def test_a_document_call_runs_in_every_message(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_document_call_with_no_look_up_is_refused. It asserted the
+        # refusal NOT_ASKED for the call in QUESTION and a run of the same
+        # call after LOOKUP. The agent judges when a document helps, so the
+        # call runs in both messages.
         script = CutScript()
         script.talk_with = lambda opening, first: [
             ("search_questionnaire", {"query": "region"})]
@@ -720,10 +753,9 @@ class TheDirectInstructionTests(GeoTalkCase):
                                          "", "a", "a")
         self.assertEqual(0, code, text)
         replies = self.talks(script)[0]["replies"]
-        self.assertEqual({"status": "refused",
-                          "reason": card_conversation.NOT_ASKED}, replies[0])
-        # The other direction: the same call after a look-up message runs.
-        self.assertNotEqual("refused", replies[1].get("status"))
+        self.assertEqual(2, len(replies))
+        for reply in replies:
+            self.assertNotEqual("refused", reply.get("status"), reply)
 
     def test_the_message_counts_as_questionnaire_evidence(self):
         # B3 F4: a proposed result needs a question when the task requires
@@ -786,12 +818,29 @@ class TheDirectInstructionTests(GeoTalkCase):
             expected_shared_payload_sha256=proposal["shared_payload_sha256"])
         self.assertFalse(fresh.person_basis)
 
-    def test_the_prompt_never_searches_on_its_own(self):
+    def test_the_prompt_lets_the_agent_judge_a_read(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_the_prompt_never_searches_on_its_own. It asserted "Never
+        # search or read a document on your own." and "say so in one line
+        # and stop" (the rule for a message that did not ask to look). Both
+        # prompts now say that the tools are there in every message and that
+        # the agent reads only when the answer needs a document. The direct
+        # instruction keeps "with no search and no read".
+        for path in (card_conversation.TALK_PROMPT,
+                     card_conversation.QUESTION_PROMPT):
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            with self.subTest(prompt=path.name):
+                self.assertIn("The search and read tools are there in every "
+                              "message. Use them when the answer needs a "
+                              "document.", text)
+                self.assertNotIn("Never search or read a document on your own.",
+                                 text)
+                self.assertNotIn("did not ask you to look", text)
+                self.assertNotIn("Only such a message offers", text)
+                self.assertNotIn("A message with the word compare", text)
         text = " ".join(card_conversation.TALK_PROMPT.read_text(
             encoding="utf-8").split())
-        self.assertIn("Never search or read a document on your own.", text)
         self.assertIn("in your first request, with no search and no read", text)
-        self.assertIn("say so in one line and stop", text)
         self.assertNotIn("When the change needs evidence that you cannot find",
                          text)
 
@@ -800,9 +849,10 @@ def change_mode():
     """Every message opens change mode (Added 2026-10-07, small [s]
     context). The cut tests with a submission keep one session for their
     messages, as before the two modes; test_card_modes.py tests the mode
-    rule."""
-    return mock.patch.object(card_conversation, "message_mode",
-                             lambda message: card_conversation.CHANGE_MODE)
+    rule. CHANGED (2026-10-08, no word triggers): message_mode is gone, so
+    the helper sets START_MODE, the mode of the first session of a talk."""
+    return mock.patch.object(card_conversation, "START_MODE",
+                             card_conversation.CHANGE_MODE)
 
 
 class TheStopOneMessageTests(GeoTalkCase):
@@ -1064,9 +1114,14 @@ class TheStopOneMessageTests(GeoTalkCase):
             script.events.append("restore")
             real_restore(conversation, saved)
 
+        # CHANGED (2026-10-08, no word triggers): the word "submit" of the
+        # message opened change mode (message_mode). No word picks the mode
+        # now, so the test sets the change mode with change_mode(), as the
+        # other cut tests with a submission do. This is an input change
+        # only; no assertion changed.
         with self.slow_tool(script, script.keys.press), \
                 mock.patch.object(card_conversation.CardConversation,
-                                  "_restore", restore):
+                                  "_restore", restore), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", f"{BLOCK} and submit.", release(script),
                 SET, "a", "a", keys=script.keys)
@@ -1093,7 +1148,12 @@ class TheStopOneMessageTests(GeoTalkCase):
             timer = threading.Timer(0.15, os.kill, (os.getpid(), signal.SIGINT))
             timer.start()
 
-        with self.slow_tool(script, escape_then_ctrl_c):
+        # CHANGED (2026-10-08, no word triggers): the word "submit" of the
+        # message opened change mode (message_mode). No word picks the mode
+        # now, so the test sets the change mode with change_mode(), as the
+        # other cut tests with a submission do. This is an input change
+        # only; no assertion changed.
+        with self.slow_tool(script, escape_then_ctrl_c), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", f"{BLOCK} and submit.", QUESTION, "a", "a",
                 keys=script.keys)
@@ -1382,9 +1442,15 @@ class TheStopOneMessageTests(GeoTalkCase):
         script = self.new_script()
         script.late = late_submits
         script.press = lambda: threading.Timer(0.2, script.release.set).start()
-        code, lines, text = self.run_geo(
-            script, "yes", "s", f"{BLOCK} and submit.", "a", "a",
-            keys=script.keys)
+        # CHANGED (2026-10-08, no word triggers): the word "submit" of the
+        # message opened change mode (message_mode). No word picks the mode
+        # now, so the test sets the change mode with change_mode(), as the
+        # other cut tests with a submission do. This is an input change
+        # only; no assertion changed.
+        with change_mode():
+            code, lines, text = self.run_geo(
+                script, "yes", "s", f"{BLOCK} and submit.", "a", "a",
+                keys=script.keys)
         self.assertEqual(0, code, text)
         self.assertEqual("accepted", self.talks(script)[0]["late"]["status"])
         self.assertIn("Revised subnatid1 proposal received", text)
@@ -1455,10 +1521,15 @@ class TheStopOneMessageTests(GeoTalkCase):
             conversation._tell(action="after the Escape")
             return result
 
+        # CHANGED (2026-10-08, no word triggers): the word "submit" of the
+        # message opened change mode (message_mode). No word picks the mode
+        # now, so the test sets the change mode with change_mode(), as the
+        # other cut tests with a submission do. This is an input change
+        # only; no assertion changed.
         with mock.patch.object(section_session.SectionFillSession, "_tell",
                                tell), \
                 mock.patch.object(section_session.SectionFillSession,
-                                  "dispatch", dispatch):
+                                  "dispatch", dispatch), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", f"{BLOCK} and submit.", release(script),
                 "", "a", "a", keys=script.keys)

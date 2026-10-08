@@ -17,6 +17,15 @@ answer comes from a fake opener, and the module refuses a network socket, so
 no test touches the network. No model call happens: the runners are
 scripted, and a runner that must not be built raises. (C) marks a test that a
 check stops a fault, (W) a test that correct work gets through.
+
+CHANGED (2026-10-08, no word triggers). Owner, 2026-10-08: "Agree let th
+emodel judge by meaning not word rules. please no word triggers...". [s]
+no longer reads the words of a message before it sends it: the stored
+comparison check (covers) and the token question left talk(). The token
+question now comes at the first comparison tool that the agent calls in a
+message (stored_compare.call_question). The tests of TheConversationTests
+say what they asserted before. covers, gate and the note of
+benchmark_compare.compare_card (a direct call) did not change.
 """
 from __future__ import annotations
 
@@ -747,12 +756,14 @@ class TheConversationTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def run_geo(self, *messages):
+    def run_geo(self, *messages, talk_with=None):
         """The run: the plan and questionnaire yes, a yes to the fetch, [a] on
         subnatid1, [s] on urban with the messages (the token answers in
-        between), an empty line, then [a] on urban."""
+        between), an empty line, then [a] on urban. CHANGED (2026-10-08, no
+        word triggers): ``talk_with`` gives the calls of each turn (None: no
+        call)."""
         script = run_tests.Script(tokens=(31_234, 200))
-        script.talk_with = lambda opening, first: []
+        script.talk_with = talk_with or (lambda opening, first: [])
         script.talk_reply = "The report is not in Doc."
         self.assertTrue(bt.needs_fetch(self.case.survey))
         answers = ["yes", "yes", "yes", "a", "s", *messages, "", "a"]
@@ -773,7 +784,30 @@ class TheConversationTests(unittest.TestCase):
                 for line in path.read_text(encoding="utf-8").splitlines()
                 if json.loads(line).get("agent") == card_conversation.TALK_AGENT_NAME]
 
-    def test_the_card_shows_the_block_and_a_covered_request_sends_nothing(self):
+    def estimates(self):
+        """A spy on card_conversation.conversation_tokens: the mode and the
+        tokens of each estimate of the token question (Added 2026-10-08, no
+        word triggers)."""
+        seen: list[tuple[str, int]] = []
+        real = card_conversation.conversation_tokens
+
+        def spy(session):
+            seen.append((session.mode, real(session)))
+            return seen[-1][1]
+
+        patch = mock.patch.object(card_conversation, "conversation_tokens", spy)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return seen
+
+    def test_the_card_shows_the_block_and_the_message_goes_to_the_agent(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_the_card_shows_the_block_and_a_covered_request_sends_nothing.
+        # It asserted that the words of COVERED_MESSAGE were covered by the
+        # stored comparison: one COVERED line, no conversation and no
+        # request. Code reads no word of the message now, so the message goes
+        # to the agent of question mode. (C) The agent calls no comparison
+        # tool, so no token question comes and no dry session is built.
         code, lines, kinds = self.run_geo(COVERED_MESSAGE)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
@@ -785,12 +819,10 @@ class TheConversationTests(unittest.TestCase):
                                rf"{URBAN_SHARE - 58.0:.1f}\n")
         self.assertIn("source  WDI SP.URB.TOTL.IN.ZS", card)
         self.assertIn("flag 2023, 1 year before the survey", card)
-        # (C) The covered request: one line, no conversation and no request.
-        self.assertIn("The stored comparison for urban is on the card above (WDI 2023, "
-                      "1 row). No tokens are needed.", text)
+        self.assertNotIn("No tokens are needed.", text)
         self.assertNotIn(sc.QUESTION, text)
-        self.assertNotIn("card_conversation_task", kinds)
-        self.assertEqual([], self.talk_rows())
+        self.assertEqual(1, kinds.count("card_conversation_task"))
+        self.assertEqual(1, len(self.talk_rows()))
         self.assertEqual([], self.dry)
         self.assertIn("urban approved", text)
         # The fetch kept the stored series; the WDI request held the id.
@@ -799,92 +831,116 @@ class TheConversationTests(unittest.TestCase):
         self.assertIn(URBAN_WDI, next(url for url in self.opener.urls
                                       if "api.worldbank.org" in url))
 
-    def test_the_token_question_and_its_estimate(self):
+    def test_the_token_question_comes_at_the_call_with_its_estimate(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_the_token_question_and_its_estimate. It asserted three
+        # questions before the messages (REPORT_MESSAGE, REPORT_MESSAGE,
+        # WOMEN_MESSAGE), "No request was sent." after Enter, two dry
+        # sessions and one request. Now each message is sent, and the
+        # question comes at the comparison tool of each turn.
+        seen = self.estimates()
+        search = [(bt.SEARCH_WDI_TOOL, {"words": "urban population"})]
         code, lines, kinds = self.run_geo(
-            REPORT_MESSAGE, "", REPORT_MESSAGE, "yes", WOMEN_MESSAGE, "")
+            REPORT_MESSAGE, "", REPORT_MESSAGE, "yes", WOMEN_MESSAGE, "",
+            talk_with=lambda opening, first: list(search))
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         questions = [index for index, line in enumerate(lines)
                      if line.startswith(sc.QUESTION)]
         self.assertEqual(3, len(questions))
-        # (C) Enter at the first question: nothing is sent.
+        self.assertEqual(3, text.count(sc.CALL_LEAD))
+        self.assertNotIn(sc.NOT_STORED, text)
+        # (C) Enter at the first question: the tool is refused.
         self.assertEqual(sc.QUESTION, lines[questions[0]])
-        self.assertEqual("No request was sent.", lines[questions[0] + 1])
-        # The estimate with no request yet is the size of the opening of a
-        # dry session, which sends nothing.
-        self.assertEqual(2, len(self.dry))
-        each = max(1000, round(self.dry[0] / 1000) * 1000)
+        self.assertEqual(sc.CALL_SKIPPED, lines[questions[0] + 1])
+        # The first estimate, with no request in the log yet, is the size of
+        # the opening of this session. No dry session is built.
+        self.assertEqual([], self.dry)
+        self.assertEqual(card_conversation.QUESTION_MODE, seen[0][0])
+        each = max(1000, round(seen[0][1] / 1000) * 1000)
         self.assertIn(f"about {each:,} tokens a request, 3 to 6 requests",
                       " ".join(lines[questions[0] - 3:questions[0]]))
-        # (W) The yes sends the message: one conversation, one request.
+        # (W) The yes runs the tool. Every message is one request.
         self.assertEqual(sc.QUESTION + "yes", lines[questions[1]])
         self.assertEqual(1, kinds.count("card_conversation_task"))
-        self.assertEqual(1, len(self.talk_rows()))
-        self.assertIn("The report is not in Doc.", text)
-        # (W) The next estimate is the input tokens of the conversation's last
+        self.assertEqual(3, len(self.talk_rows()))
+        # (W) A later estimate is the input tokens of the conversation's last
         # request in the request log: 31,234, about 31,000.
         self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
-                      " ".join(lines[questions[2] - 3:questions[2]]))
+                      " ".join(lines[questions[1] - 3:questions[1]]))
         self.assertIn("(about 93,000 to 186,000 tokens).", lines[questions[2] - 1])
-        # (C) Enter at the third question: still one request.
-        self.assertEqual(1, len(self.talk_rows()))
-        self.assertEqual(2, len(self.dry))
         self.assertIn("urban approved", text)
 
-    def test_a_named_source_with_no_compare_word_asks_first(self):
-        # A message that names a source gets the comparison tools, so it goes
-        # through the stored comparison and the token question too.
+    def test_a_named_source_asks_nothing_before_the_message(self):
+        # CHANGED (2026-10-08, no word triggers): this test was
+        # test_a_named_source_with_no_compare_word_asks_first. It asserted
+        # that a message that named a source got the token question before
+        # it was sent, and that STORED_SOURCE_MESSAGE was covered (one
+        # COVERED line, nothing sent). (C) The words of a message ask
+        # nothing now: the three messages go to the agent with no question.
         code, lines, kinds = self.run_geo(
-            SOURCE_MESSAGE, "", STORED_SOURCE_MESSAGE, SOURCE_MESSAGE, "yes")
+            SOURCE_MESSAGE, STORED_SOURCE_MESSAGE, SOURCE_MESSAGE)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        questions = [index for index, line in enumerate(lines)
-                     if line.startswith(sc.QUESTION)]
-        self.assertEqual(2, len(questions))
-        # (C) Enter at the first question: nothing is sent.
-        self.assertEqual(sc.QUESTION, lines[questions[0]])
-        self.assertEqual("No request was sent.", lines[questions[0] + 1])
-        # (C) A source and a stored measure only: covered, nothing is sent.
-        self.assertEqual(1, text.count("The stored comparison for urban is on the card "
-                                       "above (WDI 2023, 1 row). No tokens are needed."))
-        # (W) The yes sends the message: one conversation, one request.
-        self.assertEqual(sc.QUESTION + "yes", lines[questions[1]])
+        self.assertNotIn(sc.QUESTION, text)
+        self.assertNotIn("No tokens are needed.", text)
         self.assertEqual(1, kinds.count("card_conversation_task"))
-        self.assertEqual(1, len(self.talk_rows()))
+        self.assertEqual(3, len(self.talk_rows()))
         self.assertIn("urban approved", text)
 
-    def test_a_change_after_a_question_names_the_size_of_a_change_session(self):
+    def test_a_change_after_a_question_names_the_size_of_its_change_session(self):
         # Added (2026-10-07, cost). A question opens a question session, and
-        # its request logs 31,234 input tokens. A change that names a source
-        # then starts a change session, so its token question names the size
-        # of a dry change session of the card. It named 31,000, the size of
-        # the question session.
+        # its request logs 31,234 input tokens. A change then starts a
+        # change session, so its token question names the size of a change
+        # session of the card, not 31,000, the size of the question session.
+        # CHANGED (2026-10-08, no word triggers): the test was
+        # test_a_change_after_a_question_names_the_size_of_a_change_session.
+        # CHANGE_WITH_SOURCE opened change mode by its words, and the
+        # question came before it with the size of a dry change session
+        # (dry_modes [change]). Now the agent of question mode calls
+        # request_change, and the question comes at the first comparison
+        # tool of the change session, with the size of its own opening.
+        seen = self.estimates()
+        search = (bt.SEARCH_WDI_TOOL, {"words": "urban population"})
+
+        def turns(opening, first):
+            message = opening.get("person_message") or opening.get("text")
+            if first.get("mode") == "question":
+                if message == CHANGE_WITH_SOURCE:
+                    return [(card_conversation.CHANGE_TOOL,
+                             {"reason": "use the WDI definition"})]
+                return []
+            return [search]
+
         code, lines, kinds = self.run_geo(
-            QUESTION_FIRST, CHANGE_WITH_SOURCE, "", REPORT_MESSAGE, "")
+            QUESTION_FIRST, CHANGE_WITH_SOURCE, "", REPORT_MESSAGE, "",
+            talk_with=turns)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         questions = [index for index, line in enumerate(lines)
                      if line.startswith(sc.QUESTION)]
         self.assertEqual(2, len(questions))
-        self.assertEqual(1, kinds.count("card_conversation_task"))
-        self.assertEqual(1, len(self.talk_rows()))
-        # (C) The change: the estimate is the opening of a dry change
-        # session, which sends nothing.
-        self.assertEqual([card_conversation.CHANGE_MODE], self.dry_modes)
-        each = max(1000, round(self.dry[0] / 1000) * 1000)
+        self.assertEqual(2, kinds.count("card_conversation_task"))
+        self.assertIn(card_conversation.CHANGE_SENT, text)
+        # (C) The change: the estimate is the opening of the change session.
+        self.assertEqual(card_conversation.CHANGE_MODE, seen[0][0])
+        each = max(1000, round(seen[0][1] / 1000) * 1000)
         self.assertNotEqual(31_000, each)
         self.assertIn(f"about {each:,} tokens a request, 3 to 6 requests",
                       " ".join(lines[questions[0] - 3:questions[0]]))
-        # (W) A comparison question after the question stays in the question
-        # session, so its estimate is the logged request: about 31,000.
+        # (W) The next message stays in the change session, so its estimate
+        # is its logged request: about 31,000.
+        self.assertEqual(card_conversation.CHANGE_MODE, seen[1][0])
         self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
                       " ".join(lines[questions[1] - 3:questions[1]]))
-        self.assertEqual(1, len(self.dry))
+        self.assertEqual([], self.dry)
         self.assertIn("urban approved", text)
 
 
 # A question with no word of compare and no change word, and a change that
-# names a source with no word of compare (Added 2026-10-07, cost).
+# names a source with no word of compare (Added 2026-10-07, cost). CHANGED
+# (2026-10-08, no word triggers): the words no longer matter; the scripted
+# agent decides.
 QUESTION_FIRST = "Which column holds the urban code?"
 CHANGE_WITH_SOURCE = "Use the WDI definition of urban."
 

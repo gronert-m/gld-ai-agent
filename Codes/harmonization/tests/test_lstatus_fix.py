@@ -229,10 +229,17 @@ class TheLstatusConversationTests(LsCase):
         # F3, F4, F11 (the part of a change): the revised proposal is the
         # current attempt, its card names the message, and no second
         # lstatus session starts, although the revised proposal is partial.
+        # CHANGED (2026-10-08, no word triggers): the message opened change
+        # mode by its words. Every talk starts in question mode now, so the
+        # scripted agent of question mode calls request_change
+        # (rf.change_then), and the test reads the change session
+        # (rf.change_talks).
+        # The question session is one more conversation: the test asserted
+        # one.
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: [(
+        script.talk_with = rf.change_then(lambda opening, first: [(
             "submit_variable_proposal",
-            {"variable": "lstatus", "proposal": change_proposal(self, first)})]
+            {"variable": "lstatus", "proposal": change_proposal(self, first)})])
         code, lines, prompts = self.run_ls(script, "a", "s", CHANGE, "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
@@ -241,7 +248,8 @@ class TheLstatusConversationTests(LsCase):
         # (OLD_REVISION, lstatus_pilot.REVISION_MESSAGE) never shows.
         self.assertEqual(1, lstatus_fills(script))
         self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
-        self.assertEqual(1, script.kinds().count("card_conversation_task"))
+        self.assertEqual(2, script.kinds().count("card_conversation_task"))
+        self.assertEqual(1, len(rf.change_talks(script)))
         self.assertNotIn(OLD_REVISION, " ".join(text.split()))
         self.assertIn("Revised lstatus proposal received", text)
         self.assertIn(review.SET_BY_YOU + CHANGE, text)
@@ -292,8 +300,15 @@ class TheLstatusConversationTests(LsCase):
         # printed labor universe, the route strategy, and the system prompt
         # holds the labor-status rules. The minlaborage talk of the same run
         # is the other direction.
+        # CHANGED (2026-10-08, no word triggers): the message opened change
+        # mode by its words. Every talk starts in question mode now, so the
+        # scripted agent of question mode calls request_change
+        # (rf.change_then), and the test reads the change session
+        # (rf.change_talks).
+        # The two question sessions are two more conversations: the test
+        # asserted two.
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: []
+        script.talk_with = rf.change_then(lambda opening, first: [])
         systems: list[str] = []
 
         def factory(provider, system, tools, dispatch, *, observer=None):
@@ -311,6 +326,9 @@ class TheLstatusConversationTests(LsCase):
         self.assertEqual(0, code, "\n".join(lines))
         talks = [(item, systems[index]) for index, item in enumerate(script.sessions)
                  if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(4, len(talks))
+        talks = [(item, system) for item, system in talks
+                 if "mode" not in item["opening"]]
         self.assertEqual(2, len(talks))
         (small, small_system), (route, route_system) = talks
         self.assertEqual("LS", small["opening"]["section"])
@@ -450,7 +468,12 @@ class TheLstatusConversationTests(LsCase):
         # LS fill (proposals["lstatus"]); it came from the lstatus session.
         script = rf.RunScript()
         script.proposals["lstatus"] = lambda opening: {"variable": "lstatus"}
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the message opened change
+        # mode by its words. Every talk starts in question mode now, so the
+        # scripted agent of question mode calls request_change
+        # (rf.change_then), and the test reads the change session
+        # (rf.change_talks).
+        script.talk_with = rf.change_then(lambda opening, first: [])
         # CHANGED (2026-10-07, small [s] context): the message is a change
         # request (CHANGE). It was QUESTION. A question opens question mode,
         # whose first message holds no evidence; the checks of this test are
@@ -461,8 +484,7 @@ class TheLstatusConversationTests(LsCase):
         self.assertEqual(0, code, text)
         self.assertIn(card_conversation.TALK_QUESTION, prompts)
         self.assertNotIn(review._NOTE_PROMPT, prompts)
-        talk = [item for item in script.sessions
-                if item.get("kind") == "card_conversation_task"][0]
+        talk = rf.change_talks(script)[0]
         self.assertEqual("fill_failed", talk["opening"]["card"]["origin"])
         self.assertEqual(["Q1"], [item["id"] for item in
                                   talk["opening"]["evidence"]["questions"]])
@@ -477,7 +499,13 @@ class TheLstatusConversationTests(LsCase):
         # lstatus_pilot.run on the LAB payload, which is gone.
         rf.pending_lstatus(self, approve=True)
         script = rf.RunScript()
-        script.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the message opened change
+        # mode by its words. Every talk starts in question mode now, so the
+        # scripted agent of question mode calls request_change
+        # (rf.change_then), and the test reads the change session
+        # (rf.change_talks).
+        # The question session is one more conversation in the kinds.
+        script.talk_with = rf.change_then(lambda opening, first: [])
         # CHANGED (2026-10-07, small [s] context): the message is a change
         # request (CHANGE). It was QUESTION. A question opens question mode,
         # whose first message holds no evidence; the checks of this test are
@@ -486,10 +514,10 @@ class TheLstatusConversationTests(LsCase):
         code, lines, prompts = self.run_ls(script, "a", "s", CHANGE, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(["section_fill_task", "card_conversation_task"],
-                         script.kinds())
+        self.assertEqual(["section_fill_task", "card_conversation_task",
+                          "card_conversation_task"], script.kinds())
         self.assertNotIn(review._NOTE_PROMPT, prompts)
-        talk = script.sessions[1]["opening"]
+        talk = rf.change_talks(script)[0]["opening"]
         self.assertEqual("labor_age_rule", talk["card"]["origin"])
         self.assertEqual(["Q1"], [item["id"] for item in talk["evidence"]["questions"]])
         task = json.loads((self.current() / "task.json").read_text())
@@ -581,7 +609,13 @@ class TheReadRuleTests(LsCase):
         qx.find_path(self.work, "LS", payload_builder.load_current_payload(
             self.survey, section="LS").revision).unlink()
         again = rf.RunScript()
-        again.talk_with = lambda opening, first: []
+        # CHANGED (2026-10-08, no word triggers): the message opened change
+        # mode by its words. Every talk starts in question mode now, so the
+        # scripted agent of question mode calls request_change
+        # (rf.change_then), and the test reads the change session
+        # (rf.change_talks).
+        # The question session is one more conversation in the kinds.
+        again.talk_with = rf.change_then(lambda opening, first: [])
         # CHANGED (2026-10-07, small [s] context): the message is a change
         # request (CHANGE). It was QUESTION. A question opens question mode,
         # whose first message holds no evidence; the checks of this test are
@@ -590,9 +624,10 @@ class TheReadRuleTests(LsCase):
         code, lines, _prompts = self.run_ls(again, "s", CHANGE, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(["card_conversation_task"], again.kinds())
+        self.assertEqual(["card_conversation_task", "card_conversation_task"],
+                         again.kinds())
         self.assertIn(section_run.NO_SAVED_FIND.format(agent="LS"), text)
-        talk = again.sessions[0]["opening"]
+        talk = rf.change_talks(again)[0]["opening"]
         self.assertEqual([], talk["evidence"]["questions"])
         self.assertNotIn("labor_universe", talk["evidence"])
         # The other direction: with the extract saved, the conversation of
@@ -620,11 +655,15 @@ class TheReadRuleTests(LsCase):
         # whose first message holds no evidence; the checks of this test are
         # of the full context, which change mode keeps. Owner, 2026-10-06:
         # "yes, we need to fix that [s] code".
+        # CHANGED (2026-10-08, no word triggers): the talk starts in question
+        # mode, and the default scripted agent calls request_change, so the
+        # kinds hold two conversations. The test asserted one.
         code, lines, _prompts = self.run_ls(again, "s", MINIMUM, "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("questionnaire_read_task", again.kinds())
-        self.assertEqual(["card_conversation_task"], again.kinds())
+        self.assertEqual(["card_conversation_task", "card_conversation_task"],
+                         again.kinds())
         self.assertEqual("find_failed", json.loads(
             (self.current() / "task.json").read_text())["origin"])
 

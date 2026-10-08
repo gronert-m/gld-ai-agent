@@ -1,4 +1,4 @@
-  [2mThe agent reads the documents only when your message asks it to (look up, search, questionnaire, codebook, page, document), it compares with published figures only when your message asks it to (compare, comparison, benchmark, official report, WDI, ILOSTAT), and it reads another GLD year only when your message names that year or asks for it (do-file, do file, dofile, earlier year, previous year, earlier GLD, previous GLD). Esc stops this message.[0m
+  [2mThe agent reads the documents, other GLD years and published figures when it judges them useful. Esc stops this message.[0m
 [36mAsk the agent a question or ask for a change (an empty line ends the talk): [0mWhich column gives the region?
     [2magent[0m
     [2m╭─────────────────────────────────────────────────────────────────────────────────────────────╮[0m

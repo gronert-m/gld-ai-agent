@@ -24,7 +24,11 @@ The parts of this module:
 * ``gate`` runs before a comparison request of [s] sends anything. When the
   stored comparison covers the message (``covers``), one line says so and
   nothing is sent. Otherwise the token question comes, and only a yes sends
-  the request.
+  the request. CHANGED (2026-10-08, no word triggers): [s] no longer calls
+  ``gate``, because ``covers`` reads the words of the message. [s] asks
+  ``call_question`` at the first comparison tool that the agent calls in a
+  message. ``gate`` stays for benchmark_compare.compare_card, a direct call
+  that no [s] path reaches.
 * ``last_input_tokens``, ``opening_tokens`` and the dry runner give the
   estimate of the token question: the input tokens of the conversation's
   last request in the request log, or the size of its opening when it has
@@ -69,6 +73,12 @@ TOKENS_UNKNOWN = ("Looking it up uses the agent: {low} to {high} requests. The s
                   "of a request is not known.")
 QUESTION = "Type yes to use tokens to look it up (Enter skips): "
 SKIPPED = "No request was sent."
+# CHANGED (2026-10-08, no word triggers): the first line of the token
+# question at a comparison tool of [s], and the line after a no. Owner,
+# 2026-10-08: "Agree let th emodel judge by meaning not word rules. please
+# no word triggers...".
+CALL_LEAD = "The agent wants to compare with published figures."
+CALL_SKIPPED = "No comparison tool runs for this message."
 # The requests of one comparison request: a search, a lookup and a row at
 # the least, and the limit of the stalls at the most.
 REQUESTS = (3, 6)
@@ -376,10 +386,14 @@ def covers(stored: Mapping[str, Any] | None, message: Any) -> str | None:
     return ", ".join(said) + f", {count} {unit}{'' if count == 1 else 's'}"
 
 
-def question(screen: Any, tokens: int | None) -> bool:
+def question(screen: Any, tokens: int | None, *, lead: str = NOT_STORED,
+             skipped: str = SKIPPED) -> bool:
     """The token question. True only after a typed yes. Enter, any other
-    answer and the end of input send nothing and say so."""
-    screen.line(NOT_STORED)
+    answer and the end of input send nothing and say so.
+
+    CHANGED (2026-10-08, no word triggers): ``lead`` is the first line and
+    ``skipped`` the line after a no (call_question gives its own)."""
+    screen.line(lead)
     if tokens is not None and tokens > 0:
         each = max(1000, int(round(tokens / 1000.0)) * 1000)
         text = TOKENS.format(each=each, low=REQUESTS[0], high=REQUESTS[1],
@@ -391,12 +405,20 @@ def question(screen: Any, tokens: int | None) -> bool:
     answer = screen.ask(QUESTION)
     if answer is None:
         screen.end_prompt_line()
-        screen.dim(SKIPPED)
+        screen.dim(skipped)
         return False
     if answer.strip().casefold() in {"y", "yes"}:
         return True
-    screen.dim(SKIPPED)
+    screen.dim(skipped)
     return False
+
+
+def call_question(screen: Any, tokens: int | None) -> bool:
+    """The token question at the first comparison tool of a message of [s]
+    (Added 2026-10-08, no word triggers). It says that the agent wants to
+    compare, names ``tokens`` a request and the 3 to 6 requests, and only a
+    typed yes gives True. It reads no word of the message."""
+    return question(screen, tokens, lead=CALL_LEAD, skipped=CALL_SKIPPED)
 
 
 def gate(screen: Any, root: Path | str, variable: str, message: Any,
@@ -486,6 +508,7 @@ def dry_tokens(session: Any) -> int:
     return opening_tokens(runner.system, runner.tools, session._initial_text)
 
 
-__all__ = ["COVERED", "NOT_STORED", "QUESTION", "REQUESTS", "TOKENS", "compute",
-           "covers", "dry_factory", "dry_tokens", "gate", "last_input_tokens",
-           "lines", "opening_tokens", "question", "refresh"]
+__all__ = ["CALL_LEAD", "CALL_SKIPPED", "COVERED", "NOT_STORED", "QUESTION",
+           "REQUESTS", "TOKENS", "call_question", "compute", "covers",
+           "dry_factory", "dry_tokens", "gate", "last_input_tokens", "lines",
+           "opening_tokens", "question", "refresh"]

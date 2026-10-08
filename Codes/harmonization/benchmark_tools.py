@@ -126,23 +126,19 @@ SEARCH_TOOLS = {SEARCH_ILOSTAT_TOOL: ("ilostat", "ILOSTAT"),
                 SEARCH_WDI_TOOL: ("wdi", "WDI")}
 TOOL_NAMES = frozenset({LOOKUP_TOOL, SHARES_TOOL, REPORT_TOOL, SEARCH_ILOSTAT_TOOL,
                         SEARCH_WDI_TOOL, RECORD_TOOL})
-# The tools that a message of the [s] conversation gets only when it asks to
-# compare (asks_compare). lookup_benchmark stays in every message, as before.
+# The comparison tools. CHANGED (2026-10-08, no word triggers): every
+# message of the [s] conversation gets them, and the token question comes at
+# the first of them that the agent calls (card_conversation). They came only
+# with a message that asked to compare (asks_compare). lookup_benchmark
+# stays in every message, as before.
 COMPARE_TOOLS = frozenset({SEARCH_ILOSTAT_TOOL, SEARCH_WDI_TOOL, SHARES_TOOL,
                            REPORT_TOOL, RECORD_TOOL})
-# The words of a message that asks to compare, as whole words or word starts,
-# in any case (owner, 2026-10-03: "can you compare our estimates with the
-# official report or ILOSTAT?"). A message with a word of compare or
-# benchmark is a comparison request (compare_only): it gets the comparison
-# tools and no submit tool. A message that only names a source (official
-# report, WDI, ILOSTAT) also gets the comparison tools, and it keeps the
-# submit tool, because a change request can name a source ("as the official
-# report does"). A message that names a report also offers the document
-# tools, so the agent can read the report.
-COMPARE_WORDS = ("compare", "comparison", "benchmark", "official report", "WDI",
-                 "ILOSTAT")
-_STRONG = re.compile(r"\b(?:compar\w*|benchmark\w*)\b", re.IGNORECASE)
-_SOURCE = re.compile(r"\b(?:official\s+reports?|wdi|ilostat)\b", re.IGNORECASE)
+# CHANGED (2026-10-08, no word triggers): COMPARE_WORDS (compare,
+# comparison, benchmark, official report, WDI, ILOSTAT), asks_compare and
+# compare_only are gone. They read the words of the person's message in
+# [s]. Owner, 2026-10-08: "Agree let th emodel judge by meaning not word
+# rules. please no word triggers...". _REPORT stays for the direct call
+# benchmark_compare.compare_card, which no [s] path reaches.
 _REPORT = re.compile(r"\breports?\b", re.IGNORECASE)
 SOURCES = ("report", "WDI", "ILOSTAT")
 COMPARISON_FILE = "comparison.json"
@@ -298,24 +294,10 @@ def _key(folder: Path | str) -> str:
     return str(Path(folder).resolve())
 
 
-def asks_compare(message: Any) -> bool:
-    """True when a message of the person asks to compare or names a source:
-    it holds a word of COMPARE_WORDS (compare, benchmark, official report,
-    WDI, ILOSTAT), in any case (Added 2026-10-03, compare)."""
-    text = str(message or "")
-    return bool(_STRONG.search(text) or _SOURCE.search(text))
-
-
-def compare_only(message: Any) -> bool:
-    """True when a message is a comparison request: it holds a word of
-    compare or benchmark (Added 2026-10-03, compare). Such a message gets
-    no submit tool, and such a note on the lstatus card runs the comparison
-    in place of the retry."""
-    return bool(_STRONG.search(str(message or "")))
-
-
 def asks_report(message: Any) -> bool:
-    """True when a message names a report (Added 2026-10-03, compare)."""
+    """True when a message names a report (Added 2026-10-03, compare).
+    CHANGED (2026-10-08, no word triggers): only the direct call
+    benchmark_compare.compare_card uses it; [s] does not."""
     return bool(_REPORT.search(str(message or "")))
 
 
@@ -2125,6 +2107,6 @@ __all__ = [
     "ALTERNATES", "COMPARISONS", "COMPARISON_FILE", "LOOKUP_BUDGET",
     "REPORT_BUDGET", "RunContext", "SessionBenchmarks", "bind_store", "card_lines",
     "clear", "context", "for_session", "needs_fetch", "register", "report_documents",
-    "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL", "asks_compare", "asks_report",
-    "card_values", "compare_only", "record_stamp", "card_share",
+    "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL", "asks_report",
+    "card_values", "record_stamp", "card_share",
 ]
