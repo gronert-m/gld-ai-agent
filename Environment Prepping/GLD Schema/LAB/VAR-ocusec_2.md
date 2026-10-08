@@ -82,13 +82,15 @@ Require an ownership or institutional-sector item that explicitly refers to the 
 Map the source enterprise ownership or institutional-sector information as follows:
 
 - Code 1 for government bodies, central or local public administration, and the armed forces.
-- Code 2 for privately controlled enterprises and NGOs. A public company or public limited company whose shares are publicly traded remains private unless the government controls the enterprise.
+- Code 2 for privately controlled enterprises, NGOs and international organizations. A public company or public limited company whose shares are publicly traded remains private unless the government controls the enterprise.
 - Code 3 for state-owned enterprises, including parastatals and other enterprises where government ownership or control exceeds 50 percent.
 - Code 4 only when the source combines public administration and state-owned enterprises and does not permit them to be distinguished.
 
 Review every observed ownership category for the secondary job. Record the source variable, raw code and label, questionnaire or codebook meaning, secondary-job-holder route, and chosen GLD code. Do not omit categories that are excluded or left missing. When a raw label conflicts with the questionnaire or codebook, use the questionnaire or codebook meaning and document the conflict.
 
-Explicitly review international organizations, foreign embassies, cooperatives, and household employers. If the source evidence supports grouping one of these categories into code 2, document the category and the reason for the grouping. Do not collapse any of them silently into `Private, NGO`. Leave the category missing and flag it for review when the available meaning does not support one of the four GLD codes.
+Map an international organization to code 2, the same as an NGO. An international organization is, for example, a UN agency, the World Bank, or another multilateral or intergovernmental body. This is the owner's approved decision of 2026-10-08: "Also for ocusec, international organization should be private". An approved decision ranks above the GLD manuals in the authority order of this knowledge base.
+
+Explicitly review foreign embassies, cooperatives, and household employers. If the source evidence supports grouping one of these categories into code 2, document the category and the reason for the grouping. Do not collapse any of them silently into `Private, NGO`. Leave the category missing and flag it for review when the available meaning does not support one of the four GLD codes. When one source category combines an international organization with one of these three categories, document the category and the reason for its code.
 
 Do not derive `ocusec_2` from occupation (ISCO) or industry (ISIC) codes. When the ownership or sector question is asked only of wage employees and therefore excludes own-account and other non-wage workers, classify those excluded workers as private sector (code 2).
 
@@ -109,7 +111,8 @@ label values ocusec_2 lblocusec
 - Enterprises with government ownership or control above 50 percent must map to code 3.
 - Code 4 requires a combined public/state-owned source category that cannot be separated.
 - Every observed ownership category must have a documented mapping or a documented reason for remaining missing.
-- Any international organization, foreign embassy, cooperative, or household-employer category mapped to code 2 must have a documented source-based reason.
+- Every international organization category maps to code 2. A category that combines it with a foreign embassy, cooperative, or household employer has a documented reason for its code.
+- Any foreign embassy, cooperative, or household-employer category mapped to code 2 must have a documented source-based reason.
 - Apply the labour-module age universe before constructing this variable.
 - A populated value requires `lstatus = 1`, a documented secondary-job-holder route, and a secondary-job ownership response.
 - The variable's population and missingness must follow the secondary-job questionnaire universe and skip pattern.
@@ -119,7 +122,7 @@ label values ocusec_2 lblocusec
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - Government participation is reported but the available information does not establish whether government control exceeds 50 percent.
 - Secondary employment exists, but the questionnaire does not provide a secondary-job ownership item or route.
-- The meaning of an international organization, foreign embassy, cooperative, or household-employer category does not support a documented mapping.
+- The meaning of a foreign embassy, cooperative, or household-employer category does not support a documented mapping.
 - A raw ownership label conflicts with the questionnaire or codebook meaning.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
@@ -128,7 +131,8 @@ label values ocusec_2 lblocusec
 - Treating source placeholder codes as valid harmonized values.
 - Treating a publicly traded or public limited company as public sector solely because its name contains "public."
 - Classifying NGOs as public sector.
-- Silently grouping an international organization, foreign embassy, cooperative, or household employer into code 2.
+- Silently grouping a foreign embassy, cooperative, or household employer into code 2.
+- Leaving an international organization missing, or mapping it to a code other than 2.
 - Deriving institutional sector from ISCO occupation or ISIC industry codes.
 - Leaving non-wage workers missing when they were excluded from an employee-only sector question instead of applying the documented private-sector rule.
 - Filling observations outside the applicable questionnaire universe.
@@ -142,3 +146,4 @@ label values ocusec_2 lblocusec
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added exhaustive ownership review and secondary-job routing rules | GLADA knowledge audit |
+| 2026-10-08 | 0.3     | International organizations map to code 2, the same as NGOs; foreign embassies, cooperatives and household employers keep the review rule | Owner (Angelo), approved decision of 2026-10-08 |
