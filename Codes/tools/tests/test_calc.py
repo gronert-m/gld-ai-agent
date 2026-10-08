@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -1118,6 +1119,98 @@ class TheChangeState(unittest.TestCase):
         os.utime(new, ns=(info.st_atime_ns, info.st_mtime_ns))
         os.replace(new, self.file)
         self.assertEqual(["changed Data/other.dta"], self.changes(before))
+
+
+class TheWorkFoldersAndTheExit(_Base):
+    """A final check: the program writes its own request log in Work while
+    an [s] calculation still runs (an Escape), and the change check blamed
+    the calculation. A Ctrl-C in a worker thread ended the program before
+    the worker reported, and the child kept running."""
+
+    def test_the_programs_own_writes_in_work_are_no_change(self):
+        log = ROOT / "Work" / "harmonization" / "request-log" / "today.jsonl"
+        self.addCleanup(lambda: log.unlink(missing_ok=True))
+
+        def child_while_the_program_writes(*args, **kwargs):
+            # An invented row that the program appends during the run.
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a", encoding="utf-8") as handle:
+                handle.write('{"invented": true}\n')
+            return {"status": "ok", "output": "7", "seconds": 0.1}
+        tool = self.tool()
+        with mock.patch.object(calc, "run_python",
+                               child_while_the_program_writes):
+            answer = tool.run(DATASET, "df.age.max()")
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertFalse(tool.off)
+
+    def test_a_change_to_a_dataset_in_work_is_still_reported(self):
+        dataset = ROOT / "Work" / "assembly" / "invented.dta"
+        dataset.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: dataset.unlink(missing_ok=True))
+        pd.DataFrame({"hhid": [1.0, 2.0], "age": [30.0, 40.0]}).to_stata(
+            dataset, write_index=False)
+
+        def child_that_changed_the_dataset(*args, **kwargs):
+            with open(dataset, "ab") as handle:
+                handle.write(b"invented")
+            return {"status": "ok", "output": "", "seconds": 0.1}
+        tool = self.tool(dataset=dataset, mask=["hhid"], person=False)
+        with mock.patch.object(calc, "run_python",
+                               child_that_changed_the_dataset):
+            answer = tool.call({"code": "df.age.max()"})
+        self.assertEqual("changed", answer.status, answer.text)
+        self.assertIn("Work/assembly/invented.dta", answer.text)
+
+    def test_the_end_of_the_program_kills_a_running_calculation(self):
+        tool = self.tool(time_limit=60)
+        done: list = []
+        worker = threading.Thread(
+            target=lambda: done.append(tool.run(DATASET,
+                                                "while True:\n    pass")),
+            daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 20
+        while not calc._LIVE_PROCS and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(calc._LIVE_PROCS, "the child did not start")
+        procs = list(calc._LIVE_PROCS)
+        calc._at_exit()
+        worker.join(timeout=20)
+        self.assertFalse(worker.is_alive())
+        for proc in procs:
+            self.assertIsNotNone(proc.poll())
+        self.assertNotEqual("ok", done[0].status)
+
+    def test_the_end_of_the_program_reports_a_change_of_a_cut_run(self):
+        planted = ROOT / "Data" / "Stata" / "cut_run.dta"
+        self.addCleanup(lambda: planted.unlink(missing_ok=True))
+        release = threading.Event()
+
+        def child_that_changed_and_waits(*args, **kwargs):
+            planted.write_bytes(b"invented")
+            release.wait(30)
+            return {"status": "ok", "output": "", "seconds": 0.1}
+        tool = self.tool()
+        errors = io.StringIO()
+        with mock.patch.object(calc, "run_python",
+                               child_that_changed_and_waits):
+            worker = threading.Thread(
+                target=lambda: tool.run(DATASET, "df.age.max()"),
+                daemon=True)
+            worker.start()
+            deadline = time.monotonic() + 20
+            while not (planted.exists() and calc._ACTIVE) \
+                    and time.monotonic() < deadline:
+                time.sleep(0.05)
+            with mock.patch.object(sys, "__stderr__", errors):
+                calc._at_exit()
+            release.set()
+            worker.join(timeout=20)
+        self.assertTrue(tool.off)
+        self.assertIn("WARNING", errors.getvalue())
+        self.assertIn("new Data/Stata/cut_run.dta", errors.getvalue())
+        self.assertTrue(any(entry.get("changed") for entry in self.entries()))
 
 
 class TheChildEnvironment(_Base):

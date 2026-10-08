@@ -33,6 +33,7 @@ an audit hook.
 from __future__ import annotations
 
 import ast
+import atexit
 import hashlib
 import json
 import os
@@ -287,6 +288,11 @@ MAX_CHANGES_SHOWN = 10
 # Linux, so code that puts the old modification time back still changes it.
 # On Windows st_ctime is the creation time, so it is left out there.
 WATCH_CTIME = os.name != "nt"
+# The program writes its own request logs, cards and reports in the Work
+# folders during a run, also while a calculation runs in another thread. So
+# the change check leaves every folder of this name out. It still watches
+# the dataset file of the calculation, also when that file is in Work.
+UNWATCHED_FOLDERS = frozenset({"work"})
 
 
 def _file_state(kind: str, info: os.stat_result) -> tuple:
@@ -309,7 +315,8 @@ def watch_state(root: Path, scratch: Path, near: Path,
     that got past the guard of the child is still seen. ``mode`` "root"
     reads the whole root; "near" reads only the folder of ``near``. With no
     mode, the root is read, and "near" is used when the root holds more
-    than MAX_WATCHED entries."""
+    than MAX_WATCHED entries. Folders named Work (UNWATCHED_FOLDERS) are
+    left out, but the dataset file ``near`` always counts."""
     skip = os.path.normcase(str(Path(scratch).resolve()))
     state: dict[str, tuple] = {}
 
@@ -326,6 +333,8 @@ def watch_state(root: Path, scratch: Path, near: Path,
                 is_dir = entry.is_dir(follow_symlinks=False)
             except OSError:
                 continue
+            if is_dir and entry.name.lower() in UNWATCHED_FOLDERS:
+                continue
             if is_dir:
                 state[entry.path] = ("folder",)
             elif entry.is_file(follow_symlinks=False):
@@ -338,11 +347,21 @@ def watch_state(root: Path, scratch: Path, near: Path,
                 return False
         return True
 
+    def add_dataset() -> None:
+        try:
+            info = os.stat(near, follow_symlinks=False)
+        except OSError:
+            return
+        state.setdefault(str(Path(near).resolve()),
+                         _file_state("file", info))
+
     if mode in (None, "root"):
         if walk(str(root)) or mode == "root":
+            add_dataset()
             return "root", state
         state.clear()
     walk(str(Path(near).parent))
+    add_dataset()
     return "near", state
 
 
@@ -395,6 +414,46 @@ def bind_run(root: Path | str, binding: RunBinding | None = None, *,
 def run_of(root: Path | str) -> RunBinding | None:
     """The binding of ``root``, or None outside a bound run."""
     return _RUNS.get(_root_key(root))
+
+
+# The calculations that run now: the child processes, and the change checks
+# that wait for their after state. A Ctrl-C in a worker thread (the fill,
+# the [s] card conversation) can end the program before the worker
+# reports, so _at_exit kills each child and reads each after state once
+# more.
+_LIVE_LOCK = threading.Lock()
+_LIVE_PROCS: set = set()
+_ACTIVE: dict[int, tuple] = {}
+
+
+def _kill_live() -> None:
+    """Kill the process tree of each calculation that still runs."""
+    with _LIVE_LOCK:
+        procs = list(_LIVE_PROCS)
+    for proc in procs:
+        try:
+            _kill_tree(proc)
+        except Exception:  # noqa: BLE001 - the next one still goes
+            pass
+
+
+def _at_exit() -> None:
+    """At the end of the program: kill each calculation that still runs,
+    then read the after state of each change check that still waits. A
+    change gets its log entry, its WARNING and the tool off, as after a
+    normal run."""
+    _kill_live()
+    with _LIVE_LOCK:
+        active = list(_ACTIVE.values())
+        _ACTIVE.clear()
+    for tool, call, target, mode, before in active:
+        try:
+            tool._report_at_exit(call, target, mode, before)
+        except Exception:  # noqa: BLE001 - the program ends anyway
+            pass
+
+
+atexit.register(_at_exit)
 
 
 def _refusal(reason: str) -> str:
@@ -525,6 +584,8 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
             [sys.executable, "-B", str(CHILD), str(job_path)],
             cwd=str(scratch), env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+        with _LIVE_LOCK:
+            _LIVE_PROCS.add(proc)
         readers = [
             threading.Thread(target=_read_capped,
                              args=(proc.stdout, STDOUT_CAP_BYTES, out),
@@ -550,6 +611,8 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
     finally:
         if proc is not None:
             _kill_tree(proc)
+            with _LIVE_LOCK:
+                _LIVE_PROCS.discard(proc)
             try:
                 proc.wait(timeout=10)
             except Exception:  # noqa: BLE001
@@ -821,6 +884,9 @@ class Calculator:
         # main program compares the root folder before and after the run.
         self.scratch.mkdir(parents=True, exist_ok=True)
         mode, before = watch_state(self.root, self.scratch, target)
+        key = id(call)
+        with _LIVE_LOCK:
+            _ACTIVE[key] = (self, call, target, mode, before)
         started = time.monotonic()
         try:
             result = run_python(
@@ -829,6 +895,8 @@ class Calculator:
                 mask=self.mask, masked=bool(self.mask), root=self.root,
                 time_limit=self.time_limit, cancelled=cancelled)
         except BaseException:
+            with _LIVE_LOCK:
+                _ACTIVE.pop(key, None)
             # A Ctrl-C (or an error) during the run. The check still reads
             # the after state, and a change gets its reply, its log entry
             # and its WARNING, and turns the tool off, before the exception
@@ -842,7 +910,26 @@ class Calculator:
             except Exception:  # noqa: BLE001 - the first exception goes up
                 pass
             raise
+        with _LIVE_LOCK:
+            _ACTIVE.pop(key, None)
         return self._ran(call, self._checked(target, mode, before, result))
+
+    def _report_at_exit(self, call: dict, target: Path, mode: str,
+                        before: dict) -> None:
+        """The change check of a run that the end of the program cut
+        (_at_exit). A change gets the log entry, the WARNING and the tool
+        off, and the WARNING also goes to the error stream, because the
+        screen of the run may be gone."""
+        result = self._checked(target, mode, before, {
+            "status": "cancelled", "output": "", "seconds": 0.0})
+        if not result.get("changed"):
+            return
+        answer = self._ran(call, result)
+        try:
+            sys.__stderr__.write(answer.text.splitlines()[-1] + "\n")
+            sys.__stderr__.flush()
+        except Exception:  # noqa: BLE001 - the log entry is written
+            pass
 
     def _checked(self, target: Path, mode: str, before: dict,
                  result: dict) -> dict:
