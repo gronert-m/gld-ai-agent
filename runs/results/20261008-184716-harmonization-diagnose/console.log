@@ -1,1 +1,8 @@
 harmonization diagnosis: GHA_2025_QLFS (read-only; nothing was written, no model call was made)
+chain status: prep-2 classification: pending; prep-2 assembly: blocked on prep-2 classification; encode questionnaires: blocked on prep-2 classification; fetch benchmarks: not fetched; optional, not a blocker; section candidates: blocked on prep-2 classification; variable coding (cards): blocked on prep-2 classification; Stata fidelity: blocked on prep-2 classification; review: blocked on prep-2 classification; next: prep-2 classification
+
+failed section attempts: 0
+
+failed variable cards: 0
+
+request log: none yet under Work/harmonization/request-log
