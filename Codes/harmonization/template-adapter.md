@@ -320,6 +320,27 @@ section in Stata against the Python rows. The labor cleanup at the end of
 the labor module has a section with the same tag for the labor variables;
 `education_age_variables()` reads the first section, the education one.
 
+### The lstatus group rule
+
+Added (2026-10-09, the lstatus group). The universe of a labor variable is
+its lstatus group (`checker_layer.lstatus_group`). Most template blocks of
+these variables clear a value outside the group with a fixed line, for
+example `replace empstat = . if lstatus != 1`. The blocks of industry_orig,
+occup_orig and unitwage have no such line. `group_rules(variable)` gives
+`(("ne", "lstatus", k),)` for a group variable whose block has no line
+"lstatus != k", else `()`. `final_rules(variable)` gives the group rule
+first, then the fixed lines of the block, then the education-age rule,
+because the rendered slot of such a variable ends with the line
+(`group_line`), once: `replace industry_orig = "" if lstatus != 1` for a
+text and `replace unitwage = . if lstatus != 1` for a number. The fixed
+lines of the block follow the slot. `lstatus_rule(variable)` gives the
+"lstatus != k" rule of the final rules; the executor and the card read it.
+The do-file always has lstatus before these blocks, so a Stata test of one
+block puts lstatus in its data. `tests/test_lstatus_group.py` runs the
+rendered industry_orig block in Stata against the Python rows, in both
+directions. Owner, 2026-10-09: "It should just be everyone in lstatus =
+1", and "Do-file blanks them".
+
 ### The closed operations
 
 Added (2026-10-01, B2 new constructions). Decision E1 of the B2 spec: "The

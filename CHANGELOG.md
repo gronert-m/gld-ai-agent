@@ -17,6 +17,70 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: every labor variable takes its lstatus group, and the card flags the answers outside it (hash: pending)
+
+What changed: the universe of each labor variable is its **lstatus
+group** (GLOSSARY.md), on every card, and the do-file blanks the values
+outside the group.
+- One table gives the groups, from the three universe checks. The
+  employed (lstatus = 1): empstat, ocusec, contract, underemployment,
+  firmsize_l, firmsize_u, whours, wage_no_compen, unitwage, industry_orig,
+  industrycat_isic, industrycat10, occup_orig, occup_isco and occup. The
+  unemployed (lstatus = 2): unempldur_l and unempldur_u. Outside the labor
+  force (lstatus = 3): potential_lf and nlfreason. lstatus, minlaborage
+  and the deferred variables have no group.
+- The do-file lines added. The template blocks of industry_orig,
+  occup_orig and unitwage have no line "lstatus != 1". Their rendered slot
+  now ends with `replace industry_orig = "" if lstatus != 1`, `replace
+  occup_orig = "" if lstatus != 1` and `replace unitwage = . if lstatus !=
+  1`, once. Python applies the same rule first, and a Stata test shows that
+  Python and Stata give the same rows. A block with the template line keeps
+  it and gets no second line.
+- "of which answered anyway" also counts the people outside the group
+  whose value the proposal gives before the rule blanks it. When there are
+  any, a flag follows the line, for example "2,411 people outside
+  employment answered s4aq41a3 (lstatus is not 1 or is blank). The do-file
+  sets them to blank, as for the other job variables." The unemployed
+  group says "outside unemployment", and the group outside the labor force
+  says "inside the labor force". The flag never blocks [a]. result.json
+  holds the count as `answered` of `template_universe`.
+- employed_universe, unemployment_duration_universe and
+  labor_status_universe are review lines with their counts, never a fail.
+  Without lstatus they stay blocked.
+- "Observed source code was not mapped" counts only the people asked.
+  The counts of an operation (the formula lines, the crosswalk and the pad
+  direction) count only the people asked too, so a formula card with a
+  person outside the group adds up again.
+- A fail or blocked check line under the verdict wraps at words, in place
+  of a cut with "...".
+- Saved results copied for free and re-approved. On the next run, a
+  saved result of a group variable with no record of the group rule gets a
+  free copy that runs with the rule, as the copy of the education-age
+  rule. No model call runs. A result with no decision always gets the
+  copy, and so does a skipped result that failed only on one of the three
+  universe checks. An approved result gets the copy when its replay with
+  the rule changes, and the copy asks for a new approval. An approved
+  result whose replay does not change stays approved.
+
+Why: the owner, on the industry_orig card of a survey: "if there are
+outside lf or non employed w values we should just show that in the
+numbers, not add a layer here that would block. Just flag that", and
+"Also why is the universe all the prople? It should just be everyone in
+lstatus = 1". The answers: "Do-file blanks them", "All, also empstat" and
+"Push after checks". The card said "universe everyone" and failed on
+employed_universe, so it offered no [a].
+
+What you will see: the industry_orig card says "universe employed
+(lstatus = 1)", the people asked are the employed, "not asked" holds the
+others, and "of which answered anyway" with its flag shows the people
+outside employment who answered. The card offers [a]. The empstat card
+keeps its codes; its universe line and its counts follow the group. The
+do-file holds the three new lines. A saved card of a group variable shows
+again once, with the group, at no cost. No contract, output schema, VAR
+page or prompt changes, and the run asks no paid rebuild question.
+
+---
+
 ## 2026-10-08: the card of industrycat4 and occup_skill takes the universe of its parent (hash: pending)
 
 What changed: the card of an automatic variable takes the universe line of
@@ -72,7 +136,9 @@ group, the people asked are fewer, and "not asked" is larger. The values,
 the do-file, the contracts and the prompts stay the same. The unmapped
 count and the household fill do not change, because the run still computes
 the value of a person outside the group and the template line then clears
-it, as before. A result saved before this change keeps its card.
+it, as before. A result saved before this change keeps its card. (Changed
+on 2026-10-09: the unmapped count takes the people asked only; see the
+entry above.)
 
 ---
 
@@ -81,13 +147,16 @@ it, as before. A result saved before this change keeps its card.
 What changed: a route card of a variable whose template block has the line
 "lstatus != k" now shows the group of that line as its universe, when the
 run has the approved `lstatus`. This group is the **template universe**.
-- The universe of potential_lf, underemployment and nlfreason says, for
-  example, "outside the labor force (lstatus = 3)". The universe of empstat,
-  ocusec, contract, industrycat10, occup, firmsize_l, firmsize_u and
-  wage_no_compen says "employed (lstatus = 1)". UNIVERSE and the universe
-  line of NUMBERS show the same words. A narrower scope of the proposal
-  follows with "and", for example "outside the labor force (lstatus = 3)
-  and column zone = 1".
+- The universe of potential_lf and nlfreason says "outside the labor
+  force (lstatus = 3)". The universe of unempldur_l and unempldur_u says
+  "unemployed (lstatus = 2)". The universe of empstat, ocusec, contract,
+  underemployment, firmsize_l, firmsize_u, whours, wage_no_compen,
+  industrycat_isic, industrycat10, occup_isco and occup says "employed
+  (lstatus = 1)". (Corrected on 2026-10-09: this entry put underemployment
+  with lstatus = 3, but its line is "lstatus != 1"; the lists are now
+  complete.) UNIVERSE and the universe line of NUMBERS show the same
+  words. A narrower scope of the proposal follows with "and", for example
+  "outside the labor force (lstatus = 3) and column zone = 1".
 - "people asked" counts only the people of the group. The others count
   with "not asked (outside the universe)", and in the route table in the
   row "outside the universe (lstatus != 3)". Before, they were the row
@@ -113,7 +182,8 @@ route table has no "template line: lstatus is not ..." row. Only the
 display and the counts change. The values, the do-file, the contracts and
 the prompts stay the same. A result saved before this change keeps its
 card. "Of which answered anyway" still counts only the people outside the
-scope of the proposal.
+scope of the proposal. (Changed on 2026-10-09: it also counts the people
+outside the group who answered; see the entry above.)
 
 ---
 

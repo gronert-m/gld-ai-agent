@@ -1986,14 +1986,38 @@ executor applies the same line with the **approved columns**, so Python and
 Stata give the same rows. A line whose input has no approval stays
 pending, and the values do not change.
 
+**lstatus group.** The GLD universe of a labor variable: the employed
+(lstatus = 1), the unemployed (lstatus = 2) or the people outside the
+labor force (lstatus = 3). One table (`checker_layer.LSTATUS_GROUP_TABLE`)
+takes the members from the three universe checks. The employed group
+(`employed_universe`) holds empstat, ocusec, contract, underemployment,
+firmsize_l, firmsize_u, whours, wage_no_compen, unitwage, industry_orig,
+industrycat_isic, industrycat10, occup_orig, occup_isco and occup. The
+unemployed group (`unemployment_duration_universe`) holds unempldur_l and
+unempldur_u. The group outside the labor force (`labor_status_universe`)
+holds potential_lf and nlfreason. lstatus, minlaborage and the deferred
+variables have no group. The **group rule** blanks a value outside the
+group: `replace X = . if lstatus != k` (`""` for a text). Most template
+blocks have this line. From 2026-10-09 the slot of industry_orig,
+occup_orig and unitwage, whose blocks have no such line, ends with it, and
+Python applies the same rule. The card names the group as its universe
+(the **template universe** below), and it flags the people outside the
+group whose value the proposal gave before the rule blanked it. Owner,
+2026-10-09: "It should just be everyone in lstatus = 1".
+
 **Template universe.** The group of people that the fixed template line
 "lstatus != k" of a variable keeps, for example `replace potential_lf = .
 if lstatus != 3`. For potential_lf and nlfreason it is the people outside
-the labor force (lstatus = 3). For the job variables with `if lstatus !=
-1` it is the employed (lstatus = 1). From 2026-10-08 the route card of
-such a variable takes its universe from this group when the run has the
-approved `lstatus`: the universe line says "outside the labor force
-(lstatus = 3)" or "employed (lstatus = 1)", the people asked are the
+the labor force (lstatus = 3). For unempldur_l and unempldur_u it is the
+unemployed (lstatus = 2). For the job variables with `if lstatus != 1`
+(empstat, ocusec, contract, underemployment, firmsize_l, firmsize_u,
+whours, wage_no_compen, industrycat_isic, industrycat10, occup_isco and
+occup) it is the employed (lstatus = 1). From 2026-10-09 it is the
+**lstatus group** of every labor variable, also of industry_orig,
+occup_orig and unitwage, whose blocks have no such line. From 2026-10-08
+the route card of such a variable takes its universe from this group when
+the run has the approved `lstatus`: the universe line says "outside the
+labor force (lstatus = 3)" or "employed (lstatus = 1)", the people asked are the
 people of the group, and the other people count with "not asked". A
 narrower scope of the proposal follows the group words. Before the
 approval of `lstatus`, the card says "universe pending: lstatus not
@@ -2002,7 +2026,9 @@ outside the group as `template_universe`. Owner, 2026-10-08: "the
 universe for potential_lf and nlfreason should be the out of labor
 force". From the check round 1 of 2026-10-08, a card with no routes (a
 recode, a copy or an operation) takes the same universe. Its pending line
-goes into NUMBERS, under the universe line.
+goes into NUMBERS, under the universe line. From 2026-10-09 the record
+also holds `answered`: the people outside the group whose value the
+proposal gave before the group rule blanked it.
 
 **Labor-age rule.** The GLD rule that `lstatus` is missing when `age` is
 below `minlaborage` or blank. After `age` and `minlaborage` are approved,

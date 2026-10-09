@@ -186,10 +186,14 @@ count. Before the approval, the card says that it is not weighted yet.
   the line "lstatus != k" has no row. Its people are outside the universe
   (the next item).
 - The universe of a route variable with the template line "lstatus !=
-  k" (2026-10-08, the lstatus universe): potential_lf, underemployment
-  and nlfreason, and the job variables with `if lstatus != 1` (empstat,
-  ocusec, contract, industrycat10, occup, firmsize_l, firmsize_u and
-  wage_no_compen). On the route card, with the approved lstatus, the
+  k" (2026-10-08, the lstatus universe): potential_lf and nlfreason
+  (`if lstatus != 3`), unempldur_l and unempldur_u (`if lstatus != 2`),
+  and the job variables with `if lstatus != 1` (empstat, ocusec,
+  contract, underemployment, firmsize_l, firmsize_u, whours,
+  wage_no_compen, industrycat_isic, industrycat10, occup_isco and occup).
+  CHANGED (2026-10-09): the list was incomplete, and it put
+  underemployment next to potential_lf and nlfreason. On the route card,
+  with the approved lstatus, the
   universe is the **template universe** (GLOSSARY.md). UNIVERSE and the
   universe line of NUMBERS name the group with the lstatus label of the
   card and the code: "outside the labor force (lstatus = 3)" or
@@ -224,6 +228,45 @@ count. Before the approval, the card says that it is not weighted yet.
   industrycat10 or occup, the card of industrycat4 or occup_skill says
   "employed (lstatus = 1)". The pending line shows on the card of the
   parent only.
+  CHANGED (2026-10-09, the lstatus group): the universe of every labor
+  variable is its **lstatus group** (GLOSSARY.md), also of industry_orig,
+  occup_orig and unitwage, whose blocks have no line "lstatus != 1": their
+  slot ends with the group rule, and Python applies it. "Of which answered
+  anyway" also counts the people outside the group whose value the
+  proposal gave before the rule blanked it, and when they are more than 0
+  a flag follows under the line, wrapped at words, as in the mockup that
+  the owner approved:
+
+  ```
+  LOGIC      copy s4aq41a3 to industry_orig (lossless string)
+  ------------------------------------------------------------------
+  NUMBERS    universe       employed (lstatus = 1)
+             people asked   53,100
+             distinct values                1,498
+             with a value                  52,496   98.9%
+             Blank                            604    1.1%
+             ---------------------------------------------
+             not asked (outside the universe)      68,565
+               of which answered anyway             2,411
+             flag 2,411 people outside employment answered s4aq41a3
+                  (lstatus is not 1 or is blank). The do-file sets
+                  them to blank, as for the other job variables.
+  ```
+
+  The employed count 53,100 of the mockup and the counts that come from
+  it are invented; 121,665 and 2,411 are from the owner's photo. The card
+  keeps the column widths of the code. The unemployed group says "outside
+  unemployment" and the group outside the labor force says "inside the
+  labor force"; only the employed group adds "as for the other job
+  variables". The flag never blocks [a]. The mark "flag" of the line stays
+  for the people outside the scope of the proposal, as before. The card of
+  an automatic variable shows no such flag. The three universe checks are
+  review lines with their counts ("2 people outside employment have a
+  value (lstatus is not 1 or is blank)"), never a fail. "Observed source
+  code was not mapped" and the counts of an operation count the people
+  asked only. Owner, 2026-10-09: "if there are outside lf or non employed
+  w values we should just show that in the numbers, not add a layer here
+  that would block. Just flag that".
 - The route table after the head rule (2026-10-04, the D2a check, round
   1). On the relationharm route card, each route row counts its people
   after the head rule. The people whose code the rule changed get the
