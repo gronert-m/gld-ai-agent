@@ -17,6 +17,53 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: every active VAR page has a pin (hash: pending)
+
+What changed: the **pins** (GLOSSARY.md) of the **VAR pages**.
+- `Environment Prepping/GLD Schema/schema-sources.json` now has a pin for
+  each of the 51 active variables. The 36 pages that had no pin are pinned
+  to the commit that their contracts read already: b01a198 on the branch
+  `feat/variable-domain-tools`. The 15 old pins did not move. The map is
+  sorted by name.
+- `contract-output-audit.json` names the same pins. No other part of it
+  changed. No contract and no output schema changed by one byte.
+- Eight tests in seven files changed. Each has a CHANGED note:
+  - `test_schema_contract_audit.py`: the exact set of pins is now every
+    active variable, plus subnatidsurvey and empstat_2.
+  - `test_labor_var_pages.py`, `test_apprentice_rule_pages.py` and
+    `test_minimum_age_pages.py`: the two pages of a rule no longer must
+    share one pin. Each page keeps its own pin checks. potential_lf now
+    has a pin, and it is b01a198.
+  - `test_ocusec_international_page.py` (two tests) and
+    `test_own_use_page.py`: they compare the old page with the page of the
+    rule commit (d1ffc48, f625263). Before, a correct later change to the
+    page failed them.
+  - `test_lstatus_column_index.py`: the byte test of the fill and find
+    openings puts one mark in place of each contract and each page hash,
+    then compares every other byte. A new test proves that the mark hides
+    an invented contract change and not a change of the instructions.
+  The tests that hold the sentences of your rules did not change.
+- A new test file, `Codes/harmonization/tests/test_kb_pins.py`, checks
+  every pin: each active page has one, it names a commit of the repository,
+  a pin on harmonization-2 is in the history of the branch, the page at the
+  pin is the page in the tree, and the contract names the pin and the hash
+  of the page.
+
+Why: Owner, 2026-10-09: "I want to create a way for the agents, all of
+them, to refine the knowledge base, the VARs, make a pull request, update
+contracts, and show it to me". This is the first step (K0) of that tool. To
+"Pin every active page once", the owner answered "Yes, as recommended".
+With a pin for each page, a change to the page of one variable changes only
+the pin line of that variable. So two such changes of different variables
+do not touch the same lines.
+
+What you will see: no change in a run. No contract changed, so no agent
+asks the paid rebuild question after a pull. A squash or a rebase of a pull
+request that moves a pin now fails `test_kb_pins.py`, so merge such a pull
+request with "Create a merge commit".
+
+---
+
 ## 2026-10-09: the doc check can write a missing provenance ReadMe (hash: pending)
 
 What changed: the **ReadMe writer**. When the doc check says "No ReadMe"

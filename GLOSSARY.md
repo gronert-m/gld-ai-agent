@@ -4020,3 +4020,19 @@ survey data extension such as `.dta` or `.sav`, a link that points at
 either, and every binary file that is not a document format the pipeline
 reads give only their type, their size and their checksum. The rule is in
 the tool, so a model cannot ask its way past it.
+
+## Knowledge-base changes
+
+**VAR page.** The page of one GLD variable:
+`Environment Prepping/GLD Schema/<module>/VAR-<variable>.md`. Its five rule
+sections (Definition, Construction notes, Consistency checks, Escalation
+triggers and Common mistakes) go into the contract of the variable. Every
+agent of the variable reads that contract, for every survey.
+
+**Pin.** The commit whose VAR page the contract of a variable reads.
+`schema-sources.json` names it in `source_overrides`, one entry for each
+variable. Since 2026-10-09, every active variable has a pin. A change to a
+VAR page reaches the agents only when the pin moves to a commit that holds
+the change. A pin on the branch harmonization-2 must stay in the history of
+that branch. A squash or a rebase of a pull request gives the page commit a
+new hash, and `test_kb_pins.py` then fails.
