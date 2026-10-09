@@ -454,9 +454,12 @@ class TestYearConversation(FlowCase):
                 for n in names]
 
     def ask(self, rows, confirm, spawn=None):
+        # CHANGED (2026-10-09, agent finding context): spawn_agent gets the
+        # findings of the file as its one argument, so each spawn callback
+        # of this class takes it. No assertion changed.
         return run_full.ask_year_questions(
             lambda: rows, self.doc, self.waivers, confirm, self.log,
-            spawn or (lambda: None))
+            spawn or (lambda findings: None))
 
     def test_w_records_the_waiver_and_the_log_entry(self):
         self.top("old.pdf")
@@ -498,7 +501,7 @@ class TestYearConversation(FlowCase):
         spawned = []
         confirm, left = scripted("a", "a", "y")
         changed = self.ask(self.rows_for("old.pdf"), confirm,
-                           spawn=lambda: spawned.append(True))
+                           spawn=lambda findings: spawned.append(True))
         self.assertTrue(changed)
         self.assertEqual([True], spawned)
         self.assertEqual([], left)
@@ -513,7 +516,7 @@ class TestYearConversation(FlowCase):
     def test_an_agent_waive_suppresses_the_closing_question(self):
         target = self.top("old.pdf")
 
-        def agent_waives():
+        def agent_waives(findings):
             run_full.record_screen_waiver(self.waivers, self.doc,
                                           target.name, "agent settled it")
 
@@ -555,7 +558,7 @@ class TestYearConversation(FlowCase):
         target = self.top("old.pdf")
         confirm, left = scripted("a", "w", "back", "a", "y")
         changed = self.ask(self.rows_for("old.pdf"), confirm,
-                           spawn=lambda: None)
+                           spawn=lambda findings: None)
         self.assertTrue(changed)
         self.assertEqual([], left)
         # CHANGED (2026-10-06, archive rule): the file went to Doc/Archive.

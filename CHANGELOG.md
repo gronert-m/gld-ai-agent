@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: the doc-check agent knows the finding that you opened it from (hash: pending)
+
+What changed: the doc check gives the agent the **finding context**, the
+findings that its screen showed before the agent question.
+- At the year question, `a` opens the agent with that one file: its name,
+  "document year mismatch" and the reason that the screen showed.
+- The first agent question gives the files that the screen holds for a
+  person (BL and HR), at most 10. When there are more, the agent gets
+  their count, and the review table lists them.
+- The agent question after a failed action or a failed filing gives that
+  file and the failure line.
+- The chat (`readiness_chat.py`) has a new option, `--context`, that
+  carries the findings. It sends nothing by itself.
+
+Why: on 2026-10-09 the owner ran harmonization-prep on a survey. The doc
+check said "BBS Class Code.pdf: document year mismatch" and asked "Waive
+it, open the agent, or leave it?". He typed `a`, then "what is this
+document". The agent answered "Which document do you mean?", because the
+chat did not know the finding. The owner: "it didnt capture the prior
+context".
+
+What you will see: under the title box of the agent, before the line
+"Answering sends report text", one line for each finding, "The agent
+knows the finding: <file>, <finding>.", and its reason on the next line.
+Long lines wrap at words, and no line is cut. A question like "what is
+this document" then refers to that file. The findings go to the gateway
+with your first message and stay in the conversation. They hold only
+these lines, never a page of a document or a data value. An agent that
+opens with no finding looks and works as before.
+
+---
+
 ## 2026-10-09: every labor variable takes its lstatus group, and the card flags the answers outside it (hash: pending)
 
 What changed: the universe of each labor variable is its **lstatus

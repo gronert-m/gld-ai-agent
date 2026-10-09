@@ -354,7 +354,15 @@ def run_full(
         # the phases: (step, effect).
         session_answers: list[tuple[dict[str, Any], str]] = []
 
-        def offer_agent(again: bool = False) -> None:
+        def offer_agent(again: bool = False,
+                        findings: list[dict[str, str]] | None = None
+                        ) -> None:
+            """The agent question, and the agent on a yes.
+
+            CHANGED (2026-10-09, agent finding context): the agent gets
+            the findings that the screen showed before the question.
+            ``findings`` names them (a failure line); None means the rows
+            that the screen holds."""
             nonlocal result, agent_ran, first_offer
             if not out_dir:
                 return
@@ -376,6 +384,10 @@ def run_full(
             if not opened:
                 return
             agent_ran = True
+            if findings is None:
+                findings = held_findings(
+                    result, contracts,
+                    doc_check.load_waivers(waivers_path, doc_dir))
             # The agent reads proposed_actions.json; rewrite it from the
             # current rows first, so it never re-offers an action this
             # run's loop already executed. The rows in hand can predate
@@ -386,7 +398,8 @@ def run_full(
                                result, contracts, doc_dir,
                                doc_check.load_waivers(waivers_path, doc_dir))
                             if not doc_check.step_stale(s, doc_dir)])
-            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
+            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir,
+                                          findings))
             # The agent can waive, rename, move and convert, so the rows
             # in hand describe a survey that may no longer exist. Read it
             # again (cached) before any action is judged against it.
@@ -676,7 +689,11 @@ def run_full(
                         doc_check.say_failed(outcome["failed"][0][1])
                         if step.get("kind") == "archive_duplicate":
                             archive_refused = True
-                        offer_agent()
+                        offer_agent(findings=[finding_of(
+                            str(step.get("file") or ""),
+                            FAILED_WORDS.get(str(step.get("kind")),
+                                             "the action failed"),
+                            str(outcome["failed"][0][1]))])
                         answered.append((position, step, "failed"))
                         session_answers.append((step, "failed"))
                         flow["actions"] += 1
@@ -808,7 +825,7 @@ def run_full(
                 # recorded state follow whatever the session changed.
                 waived_before = set(doc_check.load_waivers(waivers_path, doc_dir))
 
-                def spawn_for_year() -> None:
+                def spawn_for_year(findings: list[dict[str, str]]) -> None:
                     nonlocal result, agent_ran
                     if not out_dir:
                         return
@@ -823,7 +840,8 @@ def run_full(
                                    build_plan(result, contracts, doc_dir,
                                               doc_check.load_waivers(
                                                   waivers_path, doc_dir)))
-                    subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
+                    subprocess.run(_agent_command(out_dir, doc_dir,
+                                                  metadata_dir, findings))
                     result, problem = refresh(result)
                     if problem:
                         doc_check.say_warn("the survey could not be re-read after "
@@ -938,7 +956,9 @@ def run_full(
             # failure dict: say_failed prints its text word for word.
             doc_check.say_failed(f"{filing_report.failed['from_name']}: "
                                  f"{filing_report.failed['error']}")
-            offer_agent()
+            offer_agent(findings=[finding_of(
+                str(filing_report.failed["from_name"]), "the filing failed",
+                str(filing_report.failed["error"]))])
     remaining: list[dict[str, Any]] | None = None
     if (executed_any or filing_report.filed_files or agent_ran
             or (live and filing_report.failed)):
@@ -1507,7 +1527,9 @@ def _ui_or_none() -> Any:
 
 
 def _agent_command(out_dir: Path | str, doc_dir: Path | str,
-                   metadata_dir: Path | str | None = None) -> list[str]:
+                   metadata_dir: Path | str | None = None,
+                   findings: list[dict[str, Any]] | None = None
+                   ) -> list[str]:
     """The doc-check agent's command line, from inside doc-review.
 
     The chat reads whatever report folders it is given; here that is this
@@ -1515,6 +1537,11 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str,
     the pipeline layout provides one. The provider is always "company", the
     World Bank gateway, which is the only model route. Without WB_TEAM_NAME
     the chat stops before it builds a client and says so.
+
+    CHANGED (2026-10-09, agent finding context): ``findings`` are the
+    findings that the screen showed before the agent question. Each one
+    goes to the chat as --context (context_args). With no findings, the
+    command is as before.
     """
     readiness = Path(__file__).resolve().parents[1] / "readiness"
     command = [sys.executable, str(readiness / "readiness_chat.py"),
@@ -1526,7 +1553,72 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str,
                 else Path(out_dir).parent / "metadata")
     if metadata.is_dir():
         command += ["--data", str(metadata)]
-    return command
+    return command + context_args(findings or [])
+
+
+# The most findings that one agent command carries, and the most
+# characters of one reason. The findings travel on the command line, and a
+# Windows command line holds at most 32,767 characters.
+CONTEXT_FINDINGS = 10
+CONTEXT_REASON_CHARS = 1000
+CONTEXT_CUT_NOTE = "(The review table has the full text.)"
+# The finding in words of an action that failed on the screen.
+FAILED_WORDS = {"convert": "the conversion failed",
+                "archive_duplicate": "the archive failed",
+                "move_readme": "the move failed"}
+
+
+def finding_of(name: str, finding: str, reason: str = "") -> dict[str, str]:
+    """One finding for the agent: the file, the finding in words, and the
+    reason that the screen showed. The words come from the review rows and
+    the screen, never from the person."""
+    reason = " ".join(str(reason or "").split())
+    if len(reason) > CONTEXT_REASON_CHARS:
+        cut = reason[:CONTEXT_REASON_CHARS].rsplit(" ", 1)[0]
+        reason = f"{cut} {CONTEXT_CUT_NOTE}"
+    return {"file": str(name), "finding": " ".join(str(finding).split()),
+            "reason": reason}
+
+
+def row_finding(row: dict[str, Any]) -> dict[str, str]:
+    """The finding of one review row: its codes in words, and its
+    evidence, as the notes of the screen show them."""
+    codes = doc_check._codes_of(row)
+    words = ", ".join(code.replace("_", " ") for code in codes)
+    if not words:
+        words = ("the classifier was not sure enough to file it"
+                 if row.get("certainty") == "review"
+                 else "a person has to decide")
+    return finding_of(str(row.get("original_filename") or ""), words,
+                      str(row.get("evidence_summary") or ""))
+
+
+def held_findings(result: Any, contracts: Any,
+                  waivers: dict[str, str]) -> list[dict[str, str]]:
+    """The findings of the rows that the screen holds (BL, then HR), in
+    the order of the screen."""
+    rows = [row for row in (getattr(result, "rows", None) or [])
+            if row.get("original_filename")]
+    actions = doc_check.actions_of(rows, contracts, waivers)
+    order = {"BL": 0, "HR": 1}
+    held = [row for row in rows
+            if actions.get(row["original_filename"]) in order]
+    held.sort(key=lambda row: (order[actions[row["original_filename"]]],
+                               row["original_filename"]))
+    return [row_finding(row) for row in held]
+
+
+def context_args(findings: list[dict[str, Any]]) -> list[str]:
+    """The --context arguments of the agent command. At most
+    CONTEXT_FINDINGS findings go, and one more item counts the rest."""
+    given = [item for item in findings
+             if item.get("file") and item.get("finding")]
+    shown = given[:CONTEXT_FINDINGS]
+    args = [f"--context={json.dumps(item)}" for item in shown]
+    if len(given) > len(shown):
+        more = {"more": len(given) - len(shown)}
+        args.append(f"--context={json.dumps(more)}")
+    return args
 
 
 def _history(out_dir: Path | str | None) -> Any:
@@ -1634,6 +1726,10 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
     sentence and y/n, like every disk action. Every decline is logged.
     Silence and a closed keyboard mean leave. Returns True when
     anything changed on disk or in the waivers.
+
+    CHANGED (2026-10-09, agent finding context): ``spawn_agent`` gets a
+    list with the one finding of the file: its name, "document year
+    mismatch" and the evidence, the same words as the line on the screen.
     """
     doc_dir = Path(doc_dir)
 
@@ -1704,7 +1800,7 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
         doc_check.say_done(name)
         return True
 
-    def converse(name: str) -> bool:
+    def converse(name: str, finding: dict[str, str]) -> bool:
         """One file's whole conversation. True when anything changed.
 
         A waive that comes back with "back" re-asks the question it
@@ -1719,7 +1815,7 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
                     continue
                 return bool(outcome)
             if answer in ("a", "agent"):
-                spawn_agent()
+                spawn_agent([finding])
                 fresh = doc_check.load_waivers(waivers_path, doc_dir)
                 still = {str(r.get("original_filename"))
                          for r in year_mismatch_rows(rows_of(), fresh,
@@ -1766,7 +1862,8 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
             line = f"{line} {note}"
         print()
         print(line)
-        changed = converse(name) or changed
+        changed = converse(name, finding_of(name, "document year mismatch",
+                                            note)) or changed
 
 
 def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
