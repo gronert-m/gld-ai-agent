@@ -272,7 +272,18 @@ class WholeRunB2Tests(rf.RunCase):
         # [a] approves it. Owner, 2026-10-02: "It should just show me the
         # numbers rather than deny the coding proposal."
         card = self.card(text, "whours")
-        self.assertRegex(card, r"\n +40 +1   25\.0%\n +168 +1   25\.0%")
+        # CHANGED (2026-10-08, the lstatus universe, check round 1): the
+        # test asserted the shares 25.0% of 4 people asked. whours has the
+        # template line "lstatus != 1", and the run has the approved
+        # lstatus, so the people asked are the 2 employed people, and the
+        # same two values are 50.0% each. The other 2 people count with "not
+        # asked". Owner, 2026-10-08: "the universe for potential_lf and
+        # nlfreason should be the out of labor force".
+        self.assertRegex(card, r"NUMBERS +universe +employed \(lstatus = 1\)\n"
+                               r" +people asked +2\n")
+        self.assertRegex(card, r"\n +40 +1   50\.0%\n +168 +1   50\.0%\n"
+                               r" +Blank +0    0\.0%\n")
+        self.assertRegex(card, r"not asked \(outside the universe\) +2\n")
         self.assertIn("flag below 0 or 168 hours or more: 1 person", card)
         self.assertNotIn("FAIL weekly hours", card)
         self.assertIn("whours approved", text)

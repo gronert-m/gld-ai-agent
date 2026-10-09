@@ -487,7 +487,14 @@ class TheIndustryRunTests(ClassificationRunCase):
         # CHANGED (2026-10-02, one fact a line): "universe       lstatus == 1"
         # in place of "universe: lstatus == 1 · ... people asked". Owner,
         # 2026-10-02: "Card universe line two lines yes".
-        self.assertIn("universe       lstatus == 1", card)
+        # CHANGED (2026-10-08, the lstatus universe, check round 1): the test
+        # asserted "universe       lstatus == 1". industrycat10 has the
+        # template line "lstatus != 1", and the run has the approved lstatus,
+        # so the universe line names the group with the lstatus label. The
+        # scope of the proposal is the group, so no words follow. Owner,
+        # 2026-10-08: "the universe for potential_lf and nlfreason should be
+        # the out of labor force". The detailed card below has the same line.
+        self.assertIn("universe       employed (lstatus = 1)", card)
         self.assertIn("compared with IndSection (the model's map): 2 agree, 0 give "
                       "another group, 0 not in the map", " ".join(card.split()))
         self.assertNotIn("broad fallback", card)

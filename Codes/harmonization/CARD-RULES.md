@@ -210,6 +210,14 @@ count. Before the approval, the card says that it is not weighted yet.
   contracts and the prompts stay the same. Owner, 2026-10-08: "the
   universe for potential_lf and nlfreason should be the out of labor
   force".
+  CHANGED (2026-10-08, check round 1): a card with no routes (a recode,
+  a copy or an operation) of such a variable takes the same universe
+  line, people asked and "not asked". A narrower scope follows in the
+  Stata-like words of that card, for example "outside the labor force
+  (lstatus = 3) and zone == 1". That card has no UNIVERSE block, so the
+  pending line goes into NUMBERS, under the universe line. The run still
+  computes the value of a person outside the group, so the unmapped
+  count and the household fill do not change.
 - The route table after the head rule (2026-10-04, the D2a check, round
   1). On the relationharm route card, each route row counts its people
   after the head rule. The people whose code the rule changed get the

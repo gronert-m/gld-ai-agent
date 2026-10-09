@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: a card with no routes takes its universe from lstatus too (hash: pending)
+
+What changed: the **template universe** of the entry below now applies to
+every card, not only to the route card. A recode, a copy or an operation of
+a variable with the template line "lstatus != k" gets the same universe
+when the run has the approved `lstatus`.
+- The universe line of NUMBERS says, for example, "outside the labor force
+  (lstatus = 3)" for a recode of nlfreason and "employed (lstatus = 1)" for
+  a recode of empstat. A narrower scope follows with "and", in the words of
+  the card, for example "outside the labor force (lstatus = 3) and zone ==
+  1".
+- "people asked" counts only the people of the group. The others count
+  with "not asked (outside the universe)".
+- When `lstatus` is not approved yet, the card keeps its lines, and one
+  line under the universe line says "universe pending: lstatus not
+  approved yet". A card with no routes has no UNIVERSE block, so the line
+  goes into NUMBERS.
+- result.json of such a result holds `template_universe`, as a route
+  result does.
+
+Why: the check found that a recode card of nlfreason, with the approved
+`lstatus`, still said "universe everyone" and counted everyone as asked.
+The pipeline gives a recode to a "one question" variable, so in a real
+survey nlfreason, empstat, ocusec, contract, industrycat10 and occup often
+have no routes. The owner: "the universe for potential_lf and nlfreason
+should be the out of labor force". The request names no form of card.
+
+What you will see: on these cards, the universe names the labor status
+group, the people asked are fewer, and "not asked" is larger. The values,
+the do-file, the contracts and the prompts stay the same. The unmapped
+count and the household fill do not change, because the run still computes
+the value of a person outside the group and the template line then clears
+it, as before. A result saved before this change keeps its card.
+
+---
+
 ## 2026-10-08: the route card of potential_lf, nlfreason and the job variables takes its universe from lstatus (hash: pending)
 
 What changed: a route card of a variable whose template block has the line

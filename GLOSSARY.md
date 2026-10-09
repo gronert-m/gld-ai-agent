@@ -2000,7 +2000,9 @@ approval of `lstatus`, the card says "universe pending: lstatus not
 approved yet". result.json keeps the line and the count of the people
 outside the group as `template_universe`. Owner, 2026-10-08: "the
 universe for potential_lf and nlfreason should be the out of labor
-force".
+force". From the check round 1 of 2026-10-08, a card with no routes (a
+recode, a copy or an operation) takes the same universe. Its pending line
+goes into NUMBERS, under the universe line.
 
 **Labor-age rule.** The GLD rule that `lstatus` is missing when `age` is
 below `minlaborage` or blank. After `age` and `minlaborage` are approved,

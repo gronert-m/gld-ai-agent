@@ -18,6 +18,10 @@ of the result do not change.
 
 The tests go in both directions. Every column, code, label and value in
 here is invented (labor_fixtures, route_fixtures).
+
+CHANGED (2026-10-08, check round 1): the card with no routes (a recode, a
+copy or an operation) follows the template line too (TheRecodeTests). The
+test of a record on a recode result changed: see its CHANGED note.
 """
 from __future__ import annotations
 
@@ -40,7 +44,7 @@ import route_fixtures as rf  # noqa: E402
 import schema_catalog as catalog  # noqa: E402
 from test_labor_rules import LaborCase, execute, profile  # noqa: E402
 from test_route_table_template_lines import (  # noqa: E402
-    Agreement, _nlfreason_recode, gld_code, verifier_rows)
+    Agreement, _nlfreason_recode, gld_code, numbers_rows, verifier_rows)
 from test_template_adapter import output_schema  # noqa: E402
 from test_variable_card import pointer, write_json  # noqa: E402
 
@@ -453,17 +457,215 @@ class TheRecordTests(UniverseCase):
                                     "valid template universe"):
             case.attempt(rf.educat7_routes(), rf.educat7_rows(40), display=with_record)
 
-    def test_a_record_on_a_result_with_no_routes_is_refused(self):
+    def test_a_recode_result_holds_its_record_and_a_bad_one_is_refused(self):
+        # CHANGED (2026-10-08, check round 1): this test was
+        # test_a_record_on_a_result_with_no_routes_is_refused. It asserted
+        # that a recode result has no template universe, and that the
+        # record of a route result on it gives "valid route counts". The
+        # check found that a recode card of nlfreason still said "universe
+        # everyone". The owner's request, "the universe for potential_lf and
+        # nlfreason should be the out of labor force", names no form of
+        # card, so a recode result now holds its own record. The refusal
+        # stays for a bad record on a recode result.
         root = self.attempt(lf.potential_lf_routes(), verifier_rows())
         held = self.result(root)["diagnostics"]["template_universe"]
-        recode = _nlfreason_recode()
-        other = self.attempt(recode, lf.nlfreason_rows(), name="a-2")
-        result = self.result(other)
-        self.assertNotIn("template_universe", result["diagnostics"])
-        result["diagnostics"]["template_universe"] = held
-        write_json(other / review.RESULT_RECORD, result)
-        with self.assertRaisesRegex(review.ProposalReviewError, "valid route counts"):
-            review.inspect_attempt(other)
+        other = self.attempt(_nlfreason_recode(), lf.nlfreason_rows(), name="a-2")
+        path = other / review.RESULT_RECORD
+        good = self.result(other)
+        # By hand: one employed and one unemployed person.
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2},
+                         good["diagnostics"]["template_universe"])
+        self.assertEqual("review", review.inspect_attempt(other).next_action)
+        # The record of the route result has 3 rows, more than the 2 people
+        # outside the universe of the recode result.
+        self.assertEqual(3, held["rows"])
+        cases = {"the record of the route result": held,
+                 "another rule": {"rule": ["ne", "lstatus", 1], "rows": 2},
+                 "an extra key": {**good["diagnostics"]["template_universe"],
+                                  "extra": 1}}
+        for name, record in cases.items():
+            with self.subTest(case=name):
+                result = copy.deepcopy(good)
+                result["diagnostics"]["template_universe"] = record
+                write_json(path, result)
+                with self.assertRaisesRegex(review.ProposalReviewError,
+                                            "valid template universe"):
+                    review.inspect_attempt(other)
+        write_json(path, good)
+        self.assertEqual("review", review.inspect_attempt(other).next_action)
+
+
+def potential_lf_recode():
+    """potential_lf as a recode of the one invented question look: 1 gives
+    1 (Yes) and 2 gives 0 (No). Added (2026-10-08, check round 1)."""
+    from test_schema_catalog import base  # noqa: PLC0415
+    proposal = base("potential_lf")
+    proposal["sources"] = [{"id": "look", "kind": "raw_answer", "missing_codes": []}]
+    proposal["construction"] = {
+        "strategy": "recode_or_standardize", "source_id": "look",
+        "mapping": [{"source_codes": [1], "target": 1, "evidence_refs": ["e1"]},
+                    {"source_codes": [2], "target": 0, "evidence_refs": ["e1"]}],
+        "unmapped": "missing_and_flag", "evidence_refs": ["e1"],
+        "explanation": "The invented survey asks one question."}
+    return proposal
+
+
+def empstat_recode():
+    """empstat as a recode of the one invented question look: 1 gives 1
+    (paid employee) and 2 gives 4 (self-employed). Added (2026-10-08, check
+    round 1)."""
+    proposal = potential_lf_recode()
+    proposal["variable"] = "empstat"
+    proposal["construction"]["mapping"] = [
+        {"source_codes": [1], "target": 1, "evidence_refs": ["e1"]},
+        {"source_codes": [2], "target": 4, "evidence_refs": ["e1"]}]
+    return proposal
+
+
+class TheRecodeTests(UniverseCase):
+    """The universe of a card with no routes follows the template line too.
+
+    Added (2026-10-08, check round 1). The check found that a recode card
+    of nlfreason, in the scripted D2a whole run and with the approved
+    lstatus, said "universe everyone" and counted everyone as asked. The
+    pipeline gives a recode to a "one question" variable. Owner,
+    2026-10-08: "the universe for potential_lf and nlfreason should be the
+    out of labor force". The values do not change."""
+
+    def test_the_executor_counts_the_people_outside_the_group(self):
+        columns, approved, _expected = lf.nlfreason_rows()
+        given = executor.execute_variable(_nlfreason_recode(), columns,
+                                          column_types=lf.TYPES,
+                                          approved_columns=approved)
+        pending = executor.execute_variable(_nlfreason_recode(), columns,
+                                            column_types=lf.TYPES)
+        # By hand: R1 alone gives 1 and 4 to the first two people. The code
+        # 9 has no mapping. The employed person (R1 = 1) is cleared.
+        self.assertEqual([1, 4, N, N, N, N, N, N, N],
+                         given.result.after["nlfreason"])
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2},
+                         given.display["template_universe"])
+        self.assertEqual(2, given.display["out_of_scope_rows"])
+        self.assertEqual(0, given.display["scope_unknown_rows"])
+        self.assertEqual(0, given.display["answered_anyway_rows"])
+        # The other direction: the pending run walks everyone. Its values
+        # with the template lines applied after it are the same values, and
+        # the unmapped count does not change.
+        import checker_layer  # noqa: PLC0415
+        import template_adapter  # noqa: PLC0415
+        self.assertNotIn("template_universe", pending.display)
+        self.assertEqual(0, pending.display["out_of_scope_rows"])
+        cleared, _rows, waits = checker_layer.apply_fixed_rules(
+            "nlfreason", pending.result.after["nlfreason"],
+            template_adapter.fixed_rules("nlfreason"), approved)
+        self.assertEqual((), waits)
+        self.assertEqual(cleared, given.result.after["nlfreason"])
+        self.assertEqual(1, given.display["unmapped_rows"])
+        self.assertEqual(pending.display["unmapped_rows"],
+                         given.display["unmapped_rows"])
+
+    def test_a_recode_with_no_lstatus_line_gives_no_record(self):
+        # subnatid1 has no template line "lstatus != k". An approved
+        # lstatus in the run changes nothing.
+        from test_variable_executor import TYPES, name_recode  # noqa: PLC0415
+        before = {"Region_name": ["Alpha", "Beta", "Gamma", None]}
+        plain = executor.execute_variable(name_recode(), before, column_types=TYPES)
+        given = executor.execute_variable(name_recode(), before, column_types=TYPES,
+                                          approved_columns={"lstatus": [1, 2, 3, N]})
+        self.assertNotIn("template_universe", given.display)
+        self.assertEqual(plain.result.after["subnatid1"],
+                         given.result.after["subnatid1"])
+        for name in ("out_of_scope_rows", "scope_unknown_rows", "unmapped_rows"):
+            self.assertEqual(plain.display[name], given.display[name])
+        result = {"diagnostics": {"out_of_scope_rows": 0}}
+        self.assertEqual(("", ""), review.lstatus_universe(name_recode(), result)[:2])
+
+    def test_an_nlfreason_recode_card_with_scope_everyone(self):
+        proposal = _nlfreason_recode()
+        self.assertEqual({"always": True}, proposal["scope"]["applies_if"])
+        lines = self.card(self.attempt(proposal, lf.nlfreason_rows()))
+        self.assertEqual([1, 4, N, N, N, N, N, N, N], self.values)
+        self.assertEqual([OUTSIDE_LF], facts(lines, "universe"))
+        # By hand: seven people have lstatus 3, and two do not.
+        self.assertEqual(["7"], facts(lines, "people asked"))
+        asked, rows = numbers_rows(lines)
+        self.assertEqual(7, sum(rows.values()))
+        self.assertEqual(5, rows["Blank"])
+        self.assertIn(PAD + f"{review._NOT_ASKED}{2:>8,}", lines)
+        text = "\n".join(lines)
+        self.assertNotIn("do not add up", text)
+        self.assertNotIn(review.UNIVERSE_PENDING, text)
+        self.assertNotIn("everyone", "\n".join(block(lines, "NUMBERS")))
+
+    def test_a_potential_lf_recode_card_with_scope_everyone(self):
+        lines = self.card(self.attempt(potential_lf_recode(), verifier_rows()))
+        # By hand: look gives 1, 0, 0 to the first three people. lstatus
+        # clears the next three, and the labor age clears the seventh.
+        self.assertEqual([1, 0, 0, N, N, N, N, 1], self.values)
+        self.assertEqual([OUTSIDE_LF], facts(lines, "universe"))
+        self.assertEqual(["5"], facts(lines, "people asked"))
+        asked, rows = numbers_rows(lines)
+        self.assertEqual({"0 No": 2, "1 Yes": 2, "Blank": 1}, rows)
+        self.assertEqual(asked, sum(rows.values()))
+        self.assertIn(PAD + f"{review._NOT_ASKED}{3:>8,}", lines)
+        self.assertNotIn("do not add up", "\n".join(lines))
+
+    def test_an_empstat_recode_card_names_the_employed(self):
+        lines = self.card(self.attempt(empstat_recode(), empstat_rows()))
+        # By hand: look gives 1, 4, 4 to the first three employed people;
+        # the fourth has no answer. The template line clears the others.
+        self.assertEqual([1, 4, 4, N, N, N, N], self.values)
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["4"], facts(lines, "people asked"))
+        asked, rows = numbers_rows(lines)
+        self.assertEqual(4, sum(rows.values()))
+        self.assertEqual(1, rows["Blank"])
+        self.assertIn(PAD + f"{review._NOT_ASKED}{3:>8,}", lines)
+        self.assertNotIn("do not add up", "\n".join(lines))
+
+    def test_a_narrower_scope_keeps_its_words_after_the_group(self):
+        proposal = _nlfreason_recode()
+        proposal["sources"].append({"id": "zone", "kind": "raw_answer",
+                                    "missing_codes": []})
+        proposal["scope"]["applies_if"] = {"input": {"source_id": "zone"},
+                                           "operator": "eq", "value": 1}
+        columns, approved, _expected = lf.nlfreason_rows()
+        # By hand: the first person (lstatus 3) is in zone 2, so outside the
+        # scope; the other eight are in zone 1.
+        columns["zone"] = [2, 1, 1, 1, 1, 1, 1, 1, 1]
+        lines = self.card(self.attempt(proposal, (columns, approved, None)))
+        self.assertEqual([N, 4, N, N, N, N, N, N, N], self.values)
+        # The card with no routes keeps its Stata-like words of the scope.
+        self.assertEqual([OUTSIDE_LF + " and zone == 1"], facts(lines, "universe"))
+        self.assertEqual(["6"], facts(lines, "people asked"))
+        self.assertIn(PAD + f"{review._NOT_ASKED}{3:>8,}", lines)
+        self.assertNotIn("do not add up", "\n".join(lines))
+
+    def test_a_pending_lstatus_shows_the_pending_line(self):
+        # Without the approved lstatus the card keeps its lines, and the
+        # pending line follows the universe line.
+        lines = self.card(self.attempt(_nlfreason_recode(), lf.nlfreason_rows(),
+                                       approved=()))
+        numbers = block(lines, "NUMBERS")
+        self.assertEqual(["universe       everyone",
+                          " " * review.FACT_WIDTH + review.UNIVERSE_PENDING,
+                          "people asked   9"], numbers[:3])
+        self.assertEqual(1, "\n".join(lines).count(review.UNIVERSE_PENDING))
+        self.assertEqual(["everyone"], facts(lines, "universe"))
+        self.assertNotIn("template_universe",
+                         self.result(self.root_of("nlfreason"))["diagnostics"])
+
+    def test_a_result_saved_before_the_change_keeps_its_lines(self):
+        # The other direction of the pending line: approved_inputs name
+        # lstatus, but the result has no template universe.
+        lines = self.card(self.attempt(_nlfreason_recode(), lf.nlfreason_rows(),
+                                       approved=(), pins={"lstatus": "d" * 64}))
+        self.assertEqual(["everyone"], facts(lines, "universe"))
+        self.assertEqual(["9"], facts(lines, "people asked"))
+        self.assertNotIn(review.UNIVERSE_PENDING, "\n".join(lines))
+
+    def root_of(self, variable, name="a-1"):
+        return self.harmonization / "variables" / variable / "attempts" / name
 
 
 if __name__ == "__main__":

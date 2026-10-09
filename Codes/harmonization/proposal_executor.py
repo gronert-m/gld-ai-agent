@@ -1209,7 +1209,8 @@ ANSWERED = "answered"
 # (route_chain.route_value_columns).
 ROUTE_BLANK = "route_blank_rows"
 # CHANGED (2026-10-08, the lstatus universe): the display key of the people
-# outside the template universe of a route result (_outside_group).
+# outside the template universe of a result (_outside_group). Check round 1:
+# of every result, not only of a route result.
 TEMPLATE_UNIVERSE = "template_universe"
 
 
@@ -1220,11 +1221,12 @@ def _outside_group(variable: str, columns: Mapping[str, Sequence[Any]],
 
     Added (2026-10-08, the lstatus universe). Owner, 2026-10-08: "the
     universe for potential_lf and nlfreason should be the out of labor
-    force". The test is the test of the template line
-    (checker_layer.apply_fixed_rules), so the line clears each row that is
-    True here. (None, None) when the block has no such line, or when
-    ``columns`` holds no approved lstatus, because the line is then
-    pending."""
+    force". CHANGED (2026-10-08, check round 1): execute_variable uses it
+    for every result, not only for a route result. The test is the test of
+    the template line (checker_layer.apply_fixed_rules), so the line clears
+    each row that is True here. (None, None) when the block has no such
+    line, or when ``columns`` holds no approved lstatus, because the line
+    is then pending."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
@@ -2342,9 +2344,15 @@ def execute_variable(
     # for the person, because the line clears the value in every case, so
     # the values do not change. The person does not count as answered
     # anyway: an unemployed person can answer a job search question.
-    group_rule, outside_group = (_outside_group(
+    # CHANGED (2026-10-08, the lstatus universe, check round 1): on every
+    # result, not only on a route result. The owner's request names no form
+    # of card, and a recode, a copy or an operation of a "one question"
+    # variable has the same template line. On a result with no routes, the
+    # value of a person outside the group with a true scope is still
+    # computed, so the household fill and the unmapped count do not change.
+    # The template line then clears the value, as before.
+    group_rule, outside_group = _outside_group(
         variable, {**dependency_values, **approved_values})
-        if routed else (None, None))
     group_rows = 0
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
@@ -2360,8 +2368,9 @@ def execute_variable(
         if outside_group is not None and outside_group[row]:
             out_of_scope_rows += 1
             group_rows += 1
-            continue
-        if applicable is None:
+            if routed or applicable is None:
+                continue
+        elif applicable is None:
             scope_unknown_rows += 1
             continue
         in_scope[row] = applicable is True
@@ -2533,12 +2542,6 @@ def execute_variable(
                                     for index in sorted(route_columns)]
         if template_cleared:
             display["template_cleared"] = template_cleared
-        # CHANGED (2026-10-08, the lstatus universe): the template line of
-        # the group and the people outside the group whose scope is true
-        # or unknown. They are among the people outside the universe.
-        if group_rule is not None:
-            display[TEMPLATE_UNIVERSE] = {"rule": list(group_rule),
-                                          "rows": group_rows}
         if head_rows is not None:
             display["head_rule_rows"] = head_rows
         for name in _ROUTE_STATE_DISPLAY:
@@ -2552,6 +2555,15 @@ def execute_variable(
         if route_chain.data_routes(proposal_copy):
             display["chain_steps"] = route_chain.step_counts(
                 proposal_copy, base_columns)
+    # CHANGED (2026-10-08, the lstatus universe): the template line of the
+    # group and the people outside the group whose scope is true or
+    # unknown. They are among the people outside the universe.
+    # CHANGED (2026-10-08, the lstatus universe, check round 1): on every
+    # result with the line and the approved lstatus, not only on a route
+    # result.
+    if group_rule is not None:
+        display[TEMPLATE_UNIVERSE] = {"rule": list(group_rule),
+                                      "rows": group_rows}
     if fill_counts is not None:
         display["household_fill"] = fill_counts
     if head_counts is not None:
