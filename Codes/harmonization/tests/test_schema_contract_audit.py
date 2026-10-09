@@ -153,11 +153,21 @@ class ContractOutputAuditTests(unittest.TestCase):
         # Owner, 2026-10-08: "if farm production or subsistence farming or
         # whatever is mostly for own use but some for sale, that should not
         # be included in the employed". The loop below checks the new pin.
-        corrected = {'educat7', 'empstat', 'empstat_2',
-                     'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
-                     'weight', 'weight_q', 'unitwage', 'age', 'relationharm',
-                     'underemployment', 'nlfreason', 'minlaborage', 'ocusec',
-                     'lstatus'}
+        # CHANGED (2026-10-09, kb-k0): the set holds every active variable
+        # (each contract of the contract schema folder), plus subnatidsurvey
+        # and empstat_2. Every active page now has a pin. The 36 pages with
+        # no pin before are pinned to the source commit b01a198, so no
+        # contract byte changed. A later change to the page of one variable
+        # then changes only the pin line of that variable. Owner,
+        # 2026-10-09, to "Pin every active page once": "Yes, as
+        # recommended". The set stays exact: one extra or one missing
+        # override fails. The loop below checks the commit of all 51
+        # contracts.
+        active = {path.name[len('contract_'):-len('.json')]
+                  for path in (catalog.ROOT / 'contract schema').glob('contract_*.json')}
+        self.assertEqual(51, len(active))
+        self.assertEqual(set(sources['files']), active)
+        corrected = active | {'subnatidsurvey', 'empstat_2'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its

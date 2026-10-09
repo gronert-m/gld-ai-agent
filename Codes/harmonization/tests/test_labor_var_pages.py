@@ -176,21 +176,29 @@ def contract_on_disk(variable):
 
 class ThePinTests(unittest.TestCase):
 
-    def test_the_two_pages_are_pinned_to_one_page_commit(self):
+    def test_each_page_is_pinned_to_a_page_commit(self):
+        # CHANGED (2026-10-09, kb-k0): the test was
+        # test_the_two_pages_are_pinned_to_one_page_commit. It no longer
+        # requires that the two pages share one pin, because a later change
+        # of one page pins only that page. Each page keeps its own checks:
+        # a pin that is not b01a198, a branch, and a contract that names the
+        # pin and the hash of the page at the pin. potential_lf now has an
+        # override too (every active page has a pin), so the test asserts
+        # that its pin is the old commit b01a198. Owner, 2026-10-09, to "Pin
+        # every active page once" and the declared test changes: "Yes, as
+        # recommended".
         overrides = sources()["source_overrides"]
-        commits = {overrides[variable]["commit"] for variable in PINNED}
-        self.assertEqual(1, len(commits))
-        commit = commits.pop()
-        self.assertNotEqual(OLD, commit)
         for variable in PINNED:
             with self.subTest(variable=variable):
+                commit = overrides[variable]["commit"]
+                self.assertNotEqual(OLD, commit)
                 self.assertTrue(overrides[variable]["branch"])
                 source = contract_on_disk(variable)["x-gld"]["source"]
                 self.assertEqual(commit, source["commit"])
                 self.assertEqual(hashlib.sha256(page_at(commit, variable)).hexdigest(),
                                  source["sha256"])
         # potential_lf has no contradiction, so its page keeps the old pin.
-        self.assertNotIn("potential_lf", overrides)
+        self.assertEqual(OLD, overrides["potential_lf"]["commit"])
         source = contract_on_disk("potential_lf")["x-gld"]["source"]
         self.assertEqual(OLD, source["commit"])
 

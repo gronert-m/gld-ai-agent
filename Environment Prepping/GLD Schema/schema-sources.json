@@ -2,9 +2,29 @@
   "source_commit": "b01a19839ebaf2536302f80a61e8eca653316109",
   "source_branch": "feat/variable-domain-tools",
   "source_overrides": {
+    "age": {
+      "commit": "0eee4608d6624f970f9a9e4e7dd11a18c6a89f63",
+      "branch": "harmonization-2"
+    },
+    "contract": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "countrycode": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "ed_mod_age": {
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
+      "branch": "harmonization-2"
+    },
     "educat7": {
       "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
       "branch": "codex/variable-contract-output-schemas"
+    },
+    "educat_orig": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
     },
     "empstat": {
       "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
@@ -14,21 +34,169 @@
       "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
       "branch": "harmonization-2"
     },
+    "firmsize_l": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "firmsize_u": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "harmonization": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "hhid": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "hsize": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "icls_v": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "industry_orig": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "industrycat10": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "industrycat_isic": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "int_month": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "int_year": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "isco_version": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "isic_version": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "literacy": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "lstatus": {
+      "commit": "f6252636c9b8e8d0ad01e60dd9f3c30190fe865c",
+      "branch": "harmonization-2"
+    },
+    "male": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "marital": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "minlaborage": {
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
+      "branch": "harmonization-2"
+    },
+    "nlfreason": {
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
+      "branch": "harmonization-2"
+    },
+    "occup": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "occup_isco": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "occup_orig": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "ocusec": {
+      "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
+      "branch": "harmonization-2"
+    },
+    "pid": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "potential_lf": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "relationcs": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "relationharm": {
+      "commit": "710b472ccdbea65f852018d20d5ea2ae54015233",
+      "branch": "harmonization-2"
+    },
+    "school": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "subnatid1": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "subnatidsurvey": {
       "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
       "branch": "codex/variable-contract-output-schemas"
+    },
+    "survey": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "survname": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "underemployment": {
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
+      "branch": "harmonization-2"
+    },
+    "unempldur_l": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "unempldur_u": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "unitwage": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "urban": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "veralt": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "vermast": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
     },
     "wage_no_compen": {
       "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
       "branch": "harmonization-2"
     },
-    "ed_mod_age": {
-      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
-      "branch": "harmonization-2"
-    },
-    "icls_v": {
-      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
-      "branch": "harmonization-2"
+    "wave": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
     },
     "weight": {
       "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
@@ -38,37 +206,13 @@
       "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
       "branch": "harmonization-2"
     },
-    "unitwage": {
-      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
-      "branch": "harmonization-2"
+    "whours": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
     },
-    "age": {
-      "commit": "0eee4608d6624f970f9a9e4e7dd11a18c6a89f63",
-      "branch": "harmonization-2"
-    },
-    "relationharm": {
-      "commit": "710b472ccdbea65f852018d20d5ea2ae54015233",
-      "branch": "harmonization-2"
-    },
-    "underemployment": {
-      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
-      "branch": "harmonization-2"
-    },
-    "nlfreason": {
-      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
-      "branch": "harmonization-2"
-    },
-    "minlaborage": {
-      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
-      "branch": "harmonization-2"
-    },
-    "ocusec": {
-      "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
-      "branch": "harmonization-2"
-    },
-    "lstatus": {
-      "commit": "f6252636c9b8e8d0ad01e60dd9f3c30190fe865c",
-      "branch": "harmonization-2"
+    "year": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
     }
   },
   "files": {
