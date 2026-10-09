@@ -2577,9 +2577,20 @@ def execute_variable(
         display["household_list"] = tuple(head_list)
     if operation is not None:
         display["operation"] = operation
+        # CHANGED (2026-10-09, the lstatus group, after the rebase onto the
+        # arithmetic operation): the counts of an operation take the people
+        # asked only. A person outside the lstatus group counts with "not
+        # asked", so a count of the person here made the card contradict
+        # itself: the formula lines did not add up to the Blank row, and
+        # the review refused the result. ``asked`` leaves the person out,
+        # and so do the template lines that cleared the person.
+        asked = [inside and not (outside_group is not None and outside_group[row])
+                 for row, inside in enumerate(in_scope)]
+        asked_cleared = [(rule, [row for row in rows if asked[row]])
+                         for rule, rows in cleared_rows]
         # The codes whose division depends on the pad direction, when no
         # evidence decides the width. Codes and counts only.
-        shift = constructions.pad_direction(proposal_copy, base_columns, in_scope)
+        shift = constructions.pad_direction(proposal_copy, base_columns, asked)
         if shift is not None:
             display["pad_direction"] = shift
         # CHANGED (2026-10-04, build D2b): the counts of a crosswalk: the
@@ -2587,7 +2598,7 @@ def execute_variable(
         # not in the table. Owner, 2026-10-04: "1 2 6 7 ... I think pretty
         # much they are all important". Codes and counts only.
         crosswalk = constructions.crosswalk_summary(proposal_copy, base_columns,
-                                                    in_scope)
+                                                    asked)
         if crosswalk is not None:
             display["crosswalk"] = crosswalk
         # CHANGED (2026-10-08, the arithmetic operation): the counts of a
@@ -2595,7 +2606,7 @@ def execute_variable(
         # template lines cleared, and the people whose blank zero column
         # counted as 0. Counts and column names only.
         arithmetic = constructions.arithmetic_summary(
-            proposal_copy, base_columns, in_scope, values, cleared_rows)
+            proposal_copy, base_columns, asked, values, asked_cleared)
         if arithmetic is not None:
             display["arithmetic"] = arithmetic
     return VariableExecution(result=result, display=display)

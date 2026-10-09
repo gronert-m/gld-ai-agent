@@ -1038,16 +1038,28 @@ class CardTests(ArithmeticCardCase):
                                                                      col("hrs", "hours")]})
         text = self.text(self.arithmetic_attempt(
             proposal, columns, {"lstatus": [1.0, 1.0, 1.0, 1.0, 1.0, 2.0]}))
-        self.assertRegex(text, r"Blank +5 ")
+        # CHANGED (2026-10-09, the rebase of the lstatus universe onto the
+        # arithmetic operation): the invented person with lstatus 2 is
+        # outside the universe "employed (lstatus = 1)", so the person
+        # counts with "not asked" and not in the Blank row. Before, the
+        # assertions were "Blank 5", the line "template line, lstatus is
+        # not 1: 1" and a sum of 5. The four blank reasons of the employed
+        # people still add up to the Blank row, and a count of 0 (the
+        # template line now) still shows no line.
+        self.assertIn("universe       employed (lstatus = 1)", text)
+        self.assertIn("people asked   5", text)
+        self.assertRegex(text, r"not asked \(outside the universe\) +1\n")
+        self.assertRegex(text, r"Blank +4 ")
         self.assertIn("  amt or hrs blank: 2", text)
         self.assertIn("  a division by 0: 1", text)
         self.assertRegex(text, r"  \S+ above the largest Stata number, left blank: 1")
-        self.assertIn("  template line, lstatus is not 1: 1", text)
+        self.assertNotIn("template line, lstatus is not 1", text)
         self.assertNotIn("a missing code", text)
         self.assertNotIn("every column blank", text)
         self.assertIn("a division by 0 gives a blank", " ".join(text.split()))
         held = self.done.display["arithmetic"]
-        self.assertEqual(5, sum(held[name] for name in review._ARITHMETIC_BLANKS))
+        self.assertEqual(4, sum(held[name] for name in review._ARITHMETIC_BLANKS))
+        self.assertEqual(0, held["template_line"])
 
     def test_a_formula_with_no_large_value_has_no_flag_line(self):
         columns = {"amt": [100.0, 50.0], "hrs": [5.0, 2.0]}
