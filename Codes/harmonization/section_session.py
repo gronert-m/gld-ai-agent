@@ -121,6 +121,7 @@ import readiness_chat  # noqa: E402
 import route_chain  # noqa: E402
 import session_limits  # noqa: E402
 import source_labels  # noqa: E402
+import thesaurus  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
 
 
@@ -4174,6 +4175,19 @@ class VariableAgentSession:
                            self.output_root, accepted)
             except Exception:  # noqa: BLE001 - the card shows no comparison
                 pass
+        # CHANGED (2026-10-08, category thesaurus): the record of the
+        # thesaurus lookup of this variable, with the changes of the submit
+        # call (thesaurus.USED_FILE). A failed write leaves no record; the
+        # accepted proposal stays.
+        record = getattr(self, "thesaurus_record", None)
+        if record is not None:
+            try:
+                _atomic_json(self.proposal_path.parent / thesaurus.USED_FILE,
+                             thesaurus.used(record, getattr(
+                                 self, "thesaurus_changes", ())),
+                             root=self.output_root)
+            except Exception:  # noqa: BLE001 - the proposal stays
+                pass
 
     @staticmethod
     def _stopped_reply() -> str:
@@ -4223,6 +4237,14 @@ class VariableAgentSession:
                     ),
                 })
             self.submission_attempted = True
+            # CHANGED (2026-10-08, category thesaurus): a slot of a fill that
+            # offered thesaurus_changes takes the argument out before the
+            # envelope check, which allows only variable and proposal. A
+            # malformed list or item is dropped, and the submission goes on.
+            # Another session keeps the envelope rule of before.
+            if getattr(self, "thesaurus_offered", False):
+                arguments, self.thesaurus_changes = thesaurus.take_changes(
+                    arguments)
             try:
                 proposal, validation = self.draft.submit(arguments)
             except Exception as error:
@@ -4847,6 +4869,21 @@ class SectionFillSession(VariableAgentSession):
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
                                       find, names, labor_universe, weight_rule,
                                       first.column_index if column_index else None)
+        # CHANGED (2026-10-08, category thesaurus): the matches of the
+        # thesaurus and their rules go into the evidence as ``thesaurus``.
+        # With no match the evidence has no such key and the submit tool has
+        # no thesaurus_changes, so the request keeps its bytes. The prompt
+        # file does not change. A slot of a variable with a thesaurus file
+        # keeps the record of the lookup for thesaurus-used.json. Owner,
+        # 2026-10-08: "Yes so we have some kind of thesaurus".
+        survey = self.shared_payload.get("survey")
+        survey_id = survey.get("id") if isinstance(survey, Mapping) else None
+        found, records = thesaurus.fill_slice(self.evidence, names, survey_id)
+        if found:
+            self.evidence["thesaurus"] = found
+        for name, slot in self.slots.items():
+            slot.thesaurus_offered = bool(found)
+            slot.thesaurus_record = records.get(name)
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -4906,7 +4943,10 @@ class SectionFillSession(VariableAgentSession):
               if self.benchmark_tools is not None else []),
             # CHANGED (2026-10-07, calculation tool).
             *([self.calc.schema()] if self.calc is not None else []),
-            proposal_transport.section_tool_schema(names),
+            # CHANGED (2026-10-08, category thesaurus): the optional
+            # thesaurus_changes only with thesaurus matches.
+            proposal_transport.section_tool_schema(
+                names, thesaurus="thesaurus" in self.evidence),
             proposal_transport.repair_tool_schema(names),
         ]
         # CHANGED (2026-10-07, small [s] context): a subclass keeps a part of
@@ -4925,8 +4965,8 @@ class SectionFillSession(VariableAgentSession):
             variable=self.section, attempt_id=batch_id,
             output_root=self.output_root,
         )
-        survey = self.shared_payload.get("survey")
-        survey_id = survey.get("id") if isinstance(survey, Mapping) else None
+        # CHANGED (2026-10-08, category thesaurus): survey_id is read before
+        # the thesaurus slice above.
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
         # step (build_signed_in).
