@@ -854,6 +854,16 @@ class TheDryRunTests(KBCase):
         self.assertIn("  C0 ", text)
 
 
+    def test_the_dry_run_reports_a_page_with_no_common_mistakes(self):
+        self.world.push_commit("harmonization-2", {
+            f"{S}/{EMPSTAT}": page("empstat").replace("## Common mistakes", "## Other")},
+            "An invented page with no Common mistakes")
+        status, text = self.tools().dry_run()
+        self.assertEqual(1, status)
+        self.assertIn("Result: STOPPED. ValueError:", text)
+        self.assertIn("GitHub sign-in: found.", text)
+
+
 class TheListTests(unittest.TestCase):
 
     def test_the_kb_test_list_is_complete(self):

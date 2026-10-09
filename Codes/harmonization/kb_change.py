@@ -1413,6 +1413,8 @@ class KBTools:
             result = f"STOPPED. {why}"
         except (KBError, kp.Refused, cc.CodeChangeError) as why:
             result = f"STOPPED. {why}"
+        except Exception as exc:  # noqa: BLE001 - the dry run reports, never crashes
+            result = f"STOPPED. {type(exc).__name__}: {exc}"
         out.append("")
         out.append("Times (seconds)")
         for step, seconds in times.items():
