@@ -16,6 +16,10 @@ folders, up to 40,000 characters per file, to the World Bank gateway.
 
 Either folder may be omitted; the chat covers whichever reports exist.
 
+A screen that opens the chat can give it the findings that it showed, with
+--context. The chat prints them, and the first message of the person
+carries them to the gateway. --context sends nothing by itself.
+
 The model route: the World Bank gateway, and nothing else. It speaks the
 OpenAI Responses API (the API the bank's own sample code calls); set
 MAIFACTORY_API=chat to use the chat-completions endpoint instead. The token
@@ -31,7 +35,9 @@ import copy
 import json
 import os
 import re
+import shutil
 import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -2664,6 +2670,111 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
 
 
 # ---------------------------------------------------------------------------
+# the finding context (--context)
+# ---------------------------------------------------------------------------
+
+# Added (2026-10-09, agent finding context). The owner opened the agent at
+# the year question of the doc check and typed "what is this document". The
+# agent asked which document, because the chat did not know the finding on
+# the screen. --context gives the chat the findings that the screen showed.
+# The chat prints them, and the first message of the person carries them.
+CONTEXT_FIELDS = ("file", "finding", "reason")
+
+
+def _context_text(value) -> str:
+    """The value as one printable line."""
+    said = " ".join(str(value or "").split())
+    return "".join(ch for ch in said if ch.isprintable())
+
+
+def parse_context(values) -> list[dict]:
+    """The --context values as findings, in the given order.
+
+    One value is one JSON object: {"file", "finding", "reason"} for one
+    finding, or {"more": N} for the findings that the caller did not pass.
+    A bad value raises ValueError with a sentence.
+    """
+    findings: list[dict] = []
+    for value in values or []:
+        try:
+            item = json.loads(value)
+        except ValueError:
+            item = None
+        if not isinstance(item, dict):
+            raise ValueError("each value must be one JSON object")
+        if set(item) == {"more"}:
+            more = item["more"]
+            if isinstance(more, bool) or not isinstance(more, int) \
+                    or more < 1:
+                raise ValueError("more must be a whole number above 0")
+            findings.append({"more": more})
+            continue
+        finding = {key: _context_text(item.get(key))
+                   for key in CONTEXT_FIELDS}
+        if set(item) - set(CONTEXT_FIELDS) or not finding["file"] \
+                or not finding["finding"]:
+            raise ValueError("a finding needs a file and a finding, and "
+                             "it can have a reason")
+        findings.append(finding)
+    return findings
+
+
+def _more_words(count: int) -> str:
+    return "1 more finding" if count == 1 else f"{count} more findings"
+
+
+def context_lines(findings: list[dict]) -> list[str]:
+    """The lines that the chat prints for the findings: one line for each
+    finding, then its reason on the next line."""
+    lines: list[str] = []
+    for item in findings:
+        if "more" in item:
+            lines.append(f"The agent can read {_more_words(item['more'])} "
+                         "in the review table.")
+            continue
+        lines.append(f"The agent knows the finding: {item['file']}, "
+                     f"{item['finding'].rstrip('.')}.")
+        if item.get("reason"):
+            lines.append(item["reason"])
+    return lines
+
+
+def print_context(findings: list[dict]) -> None:
+    """Print the lines of the findings. A line wraps at words to the width
+    of the terminal, and no line is cut."""
+    width = max(shutil.get_terminal_size((100, 24)).columns - 1, 40)
+    for line in context_lines(findings):
+        print(textwrap.fill(line, width=width, break_long_words=False,
+                            break_on_hyphens=False))
+
+
+def context_text(findings: list[dict]) -> str:
+    """The block that goes before the first message of the person, or ""
+    when there is no finding."""
+    if not findings:
+        return ""
+    one = len(findings) == 1 and "more" not in findings[0]
+    lines = ["Before this chat opened, the screen showed the person "
+             + ("this finding:" if one else "these findings:")]
+    for item in findings:
+        if "more" in item:
+            verb = "is" if item["more"] == 1 else "are"
+            lines.append(f"- {_more_words(item['more'])} {verb} in the "
+                         "review table.")
+            continue
+        line = f"- {item['file']}: {item['finding'].rstrip('.')}."
+        if item.get("reason"):
+            line += f" {item['reason']}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def with_context(block: str, text: str) -> str:
+    """The first message of the person, after the block of the findings."""
+    return f"{block}\n\nThe person typed:\n{text}"
+
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
@@ -2702,6 +2813,15 @@ def main() -> None:
     parser.add_argument("--ask", default=None, metavar="TEXT",
                         help="send TEXT as the first question and print the "
                              "reply, then go on with the chat")
+    parser.add_argument("--context", action="append", default=None,
+                        metavar="JSON",
+                        help="one finding that the screen showed before it "
+                             "opened this chat: a JSON object with file, "
+                             "finding and reason, or with more (the count "
+                             "of findings not given). Give it once for each "
+                             "finding. The chat prints the findings, and "
+                             "the first message carries them. It sends "
+                             "nothing by itself")
     # One choice left. The option stays so a command line that already
     # says --provider company keeps working.
     parser.add_argument("--provider", choices=("company",),
@@ -2716,6 +2836,10 @@ def main() -> None:
                           ("--survey", args.survey), ("--prep", args.prep)):
         if folder and not folder.is_dir():
             parser.error(f"{label}: not a folder: {folder}")
+    try:
+        args.findings = parse_context(args.context)
+    except ValueError as exc:
+        parser.error(f"--context: {exc}")
 
     # Before any tool is mounted or any client is built: without the team
     # name the gateway cannot be reached, and there is no other route.
@@ -2764,15 +2888,29 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
                       stage, "Harmonization-prep agent")
     ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
               "Ask a question, or 'exit'.")
+    findings = getattr(args, "findings", None) or []
+    print_context(findings)
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the World Bank "
           "gateway.\n")
+    block = context_text(findings)
+    opening = {"first": True}
+
     def turn(text: str) -> None:
         # One message of the person. CHANGED (2026-10-07, calculation
         # tool): the cap of run_calculation per turn starts again.
         if new_turn is not None:
             new_turn()
-        _answer(runner, text)
+        if not block:
+            _answer(runner, text)
+            return
+        # CHANGED (2026-10-09, agent finding context): the first message
+        # carries the findings of --context. The history keeps it, so a
+        # later message goes alone. A lost chain loses the history, and
+        # its retry sends the findings again with the message.
+        sent = with_context(block, text) if opening["first"] else text
+        opening["first"] = False
+        _answer(runner, sent, retry_text=lambda: with_context(block, text))
 
     if getattr(args, "ask", None):
         # The first question comes from the command line (the plan page
@@ -2797,11 +2935,13 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         turn(user)
 
 
-def _answer(runner: ChatRunner, text: str) -> None:
+def _answer(runner: ChatRunner, text: str, retry_text=None) -> None:
     """One turn of the chat: send the text and print the reply, or print
-    the error and go on."""
+    the error and go on. ``retry_text`` goes to run_turn only when it is
+    given."""
     try:
-        reply = runner.run_turn(text)
+        reply = (runner.run_turn(text) if retry_text is None
+                 else runner.run_turn(text, retry_text=retry_text))
     except Exception as exc:
         print(f"\n[error] {type(exc).__name__}: {exc}\n"
               "If this is a 401, the bank token has expired - restart the "

@@ -655,6 +655,18 @@ says so when a person asks to waive a data file, and offers `move_file`
 to the Archive of its folder, `Data/Original/Archive` or
 `Data/Stata/Archive`.
 
+**Finding context.** The findings that the doc check showed before it
+opened the doc-check agent. Each one is a file, its finding in words, and
+the reason that the screen showed. The doc check gives them to the chat
+with `--context`: the one file at the year question, the files that the
+screen holds for a person (at most 10, then a count of the rest) at the
+agent question, and the file and the failure line after a failed action or
+filing. The chat prints one line for each, "The agent knows the finding:
+<file>, <finding>.", and the reason on the next line. The findings go to
+the gateway with the first message of the person, and the conversation
+keeps them. They hold only these lines, never a page of a document or a
+data value.
+
 **Readiness rule.** The one rule that says whether a survey is ready for
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's
 `assess_readiness`, the harmonization-prep gate and the closing lines of
