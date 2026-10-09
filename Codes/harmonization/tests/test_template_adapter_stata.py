@@ -12,11 +12,13 @@ try:
     from .test_schema_catalog import (
         age_bands, age_exact, industry_original, lstatus_routing,
     )
+    from .test_arithmetic import arithmetic_proposal, col, num
 except ImportError:
     from test_template_adapter import calculation, constant, recode, render
     from test_schema_catalog import (
         age_bands, age_exact, industry_original, lstatus_routing,
     )
+    from test_arithmetic import arithmetic_proposal, col, num
 
 
 @unittest.skipUnless(os.environ.get('GLD_STATA_EXE'), 'GLD_STATA_EXE is not configured')
@@ -35,7 +37,19 @@ class StataConstructionTests(unittest.TestCase):
             ('clear\ninput raw_value\n1\n2\n3\n.\nend\n', recode(),
              'assert male == 1 in 1\nassert male == 0 in 2\nassert missing(male) in 3/4'),
             ('clear\nset obs 4\n', constant(), 'assert year == 2024'),
+            # CHANGED (2026-10-08, the arithmetic operation): the fixture
+            # calculation() builds a weight proposal now, because the output
+            # schemas of whours, unempldur_l, unempldur_u and wage_no_compen
+            # lost the expression form. The case asserted whours: 1, 2 and
+            # blank in 3/4. weight has no template line, so row 4 gives 1.
+            # The whours assertions stay, unchanged, on the next case: an
+            # arithmetic whours proposal raw_value / 60 on the same rows,
+            # where the template line lstatus != 1 blanks row 4.
             ('clear\ninput raw_value lstatus\n60 1\n120 1\n. 1\n60 3\nend\n', calculation(),
+             'assert weight == 1 in 1\nassert weight == 2 in 2\nassert missing(weight) in 3\n'
+             'assert weight == 1 in 4'),
+            ('clear\ninput raw_value lstatus\n60 1\n120 1\n. 1\n60 3\nend\n',
+             arithmetic_proposal('whours', {'divide': [col('raw_value', 'minutes'), num(60)]}),
              'assert whours == 1 in 1\nassert whours == 2 in 2\nassert missing(whours) in 3/4'),
             ('clear\ninput str10 raw_value\n"0-4"\n"85+"\n"other"\n""\nend\n', age_bands(),
              'assert age == 2 in 1\nassert age == 85 in 2\nassert missing(age) in 3/4'),
@@ -59,6 +73,7 @@ class StataConstructionTests(unittest.TestCase):
             'male': {'raw_value': 'numeric'},
             'year': {},
             'whours': {'raw_value': 'numeric'},
+            'weight': {'raw_value': 'numeric'},
             'industry_orig': {},
             'lstatus': {'q1': 'numeric', 'q2': 'numeric'},
         }

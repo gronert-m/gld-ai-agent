@@ -171,7 +171,14 @@ class TheSchemaTests(unittest.TestCase):
         self.assertEqual({"band_midpoint": ("empstat",), "data_minimum": ("age",)},
                          catalog.OPERATION_INPUTS)
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
-        self.assertEqual(["band_midpoint"], policies["wage_no_compen"]["operations"])
+        # CHANGED (2026-10-08, the arithmetic operation): the policy of
+        # wage_no_compen also lists the model operation arithmetic, after
+        # band_midpoint in registry order; the assertion held
+        # ["band_midpoint"]. The entry of band_midpoint does not change.
+        # Owner, 2026-10-08: "We should expouse artihmetic operations for the
+        # variables involving numbers, like wage".
+        self.assertEqual(["band_midpoint", "arithmetic"],
+                         policies["wage_no_compen"]["operations"])
         rule = next(item for item in policies["wage_no_compen"]["requirements"]
                     if item["id"] == "band_midpoint")
         self.assertEqual("User decision", rule["source_heading"])
