@@ -17,6 +17,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: harmonize-compare reuses industry_orig and keeps code 0 as a code (hash: pending)
+
+What changed: the **draft** of a reused `industry_orig` card now names its
+source column and says that code 0 stays a code. The output schema of
+`industry_orig` needs these two facts. The draft did not give them, so the
+**fidelity gate** refused every `industry_orig` draft with "failed local
+validation (ValidationError)".
+- The reused card keeps each source code. A zero code stays a zero code.
+- In the run, the card names the source column of the new year.
+- A reference block that makes code 0 missing, or gives code 0 another
+  code, fails the check of the draft. The variable then goes to its agent,
+  and the page gives a Gate flag line for it. Only a cited document can
+  make code 0 missing, and a reused card cites no document.
+- The other reused cards do not change. A text variable that the reference
+  recodes to numbers (for example `wave`) still goes to its agent.
+
+Why: the owner, 2026-10-09: "Build, push after checks". The rule of
+2026-09-27: "Zero is preserved unless cited source documentation identifies
+it as missing".
+
+What you will see: on GEO 2023 (V03) and GEO 2024 the page says "Code
+builds 13 reused cards. 25 variables go to their agents." The new one is
+`industry_orig`, with 71,062 of 71,062 reference rows equal in the gate.
+The flag line "Gate industry_orig" is gone. The note of 2026-10-07 that the
+gate refused industry_orig no longer holds. Run harmonize-compare again (it
+is free) to get the new plan. A plan from before this change still sends
+`industry_orig` to its agent.
+
+---
+
 ## 2026-10-09: the doc-check agent knows the finding that you opened it from (hash: pending)
 
 What changed: the doc check gives the agent the **finding context**, the

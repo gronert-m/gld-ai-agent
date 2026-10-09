@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -26,6 +27,7 @@ import compare_logic  # noqa: E402
 import compare_plan  # noqa: E402
 import compare_translate as tr  # noqa: E402
 import proposal_executor  # noqa: E402
+import schema_catalog  # noqa: E402
 
 GLD = {"lstatus", "age", "minlaborage", "ed_mod_age", "relationcs", "male",
        "urban", "subnatid1", "ocusec", "marital", "school", "survey",
@@ -195,14 +197,22 @@ class StataMissingTests(unittest.TestCase):
                 self.assertNotIn('"not"', json.dumps(found["scope"]))
 
 
-def write_harmonized(pair: fx.Pair, *, flip: int = 0, drop: int = 0) -> Path:
+def write_harmonized(pair: fx.Pair, *, flip: int = 0, drop: int = 0,
+                     change=None, extra=None) -> Path:
     """The reference harmonized file of the invented pair: pid as the pid
     block builds it, and male, urban and int_year as the reference blocks
     give them. ``flip`` changes male in that many rows, and ``drop`` leaves
-    that many rows out (as a sample rule of the assembly would)."""
+    that many rows out (as a sample rule of the assembly would).
+
+    CHANGED (2026-10-09, compare industry_orig): ``change`` is the
+    ``ref_change`` of the pair, so the file reads the same reference rows.
+    ``extra(frame)`` gives more GLD columns, for example industry_orig. With
+    neither, the file is the file of before."""
     import pandas as pd  # noqa: PLC0415
 
     frame = fx.base_frame()
+    if change is not None:
+        frame = change(frame, {}, {})
     frame = frame[frame["Age"].notna()].reset_index(drop=True)
     pid = [f"{hh:05.0f}-{int(member)}" for hh, member
            in zip(frame["HH_ID"], frame["MemberNo"])]
@@ -213,6 +223,7 @@ def write_harmonized(pair: fx.Pair, *, flip: int = 0, drop: int = 0) -> Path:
         "pid": pid, "male": male,
         "urban": [1.0 if code == 1 else 0.0 for code in frame["Urban_Rural"]],
         "int_year": frame["Year"].tolist(),
+        **(extra(frame) if extra is not None else {}),
     }).iloc[drop:]
     gld = pair.reference / "XYZ_2030_LFS_V01_M_V02_A_GLD"
     path = gld / "Data" / "Harmonized" / "XYZ_2030_LFS_V01_M_V02_A_GLD_ALL.dta"
@@ -343,6 +354,238 @@ class GateTests(unittest.TestCase):
         report = (folder / "report.md").read_text()
         self.assertIn("## 2a. The cards of the reusable variables", report)
         self.assertIn("| male | DEM | code | recode |", report)
+
+
+# ---------------------------------------------------------------------------
+# industry_orig keeps each source code (2026-10-09)
+# ---------------------------------------------------------------------------
+
+# Added (2026-10-09, compare industry_orig). The owner, 2026-10-09: "Build,
+# push after checks", with the rule of 2026-09-27: "Zero is preserved unless
+# cited source documentation identifies it as missing". The output schema of
+# industry_orig needs a domain, and the reused draft had none, so the gate
+# refused every industry_orig draft. Every code and name here is invented.
+PARTS = ("construction", "sources", "scope_applies_if", "dependencies",
+         "dependency_revisions", "evidence")
+KEEP_ZERO = {"selected_source_id": "Industry", "preserve_original_codes": True,
+             "zero_handling": {
+                 "treatment": "preserve_as_observed_code",
+                 "evidence_refs": [tr.EVIDENCE_ID],
+                 "explanation": "The reference keeps each source code, so a "
+                                "zero code stays a code."}}
+
+
+def chain_block(targets: dict[int, str]) -> str:
+    """A chain block of industry_orig over the raw column Industry."""
+    lines = ['gen industry_orig = ""']
+    lines += [f'replace industry_orig = "{target}" if Industry == {code}'
+              for code, target in targets.items()]
+    return "\n".join(lines) + "\n"
+
+
+def industry(block: str, *, column: str | None = "Industry",
+             codes=(0, 111, 4711)) -> tuple[dict, dict, dict]:
+    """The draft, the parts and the gate proposal of one industry_orig
+    block. ``column`` is the source column of the proposal: the reference
+    name in the gate, the new name in the run."""
+    found = draft("industry_orig", block, raw=("Industry",), codes=codes)
+    parts = tr.proposal_parts(
+        "industry_orig", found, source_column=column, source_kind="numeric",
+        target_kind=proposal_executor._target_kind("industry_orig"),
+        revisions={name: "d" * 64 for name in found["dependencies"]},
+        reference="an invented block",
+        unmapped=schema_catalog.recode_unmapped_rule("industry_orig"))
+    proposal = tr.apply_parts(
+        compare_gate.gate_frame("industry_orig", "XYZ_2031_LFS"), parts)
+    return found, parts, proposal
+
+
+def run(proposal: dict, column: str, values: list) -> list:
+    """The industry_orig values of a proposal on invented rows. Every row
+    is employed."""
+    executed = proposal_executor.execute_variable(
+        proposal, {column: values}, copy_inputs=False, dependency_columns={},
+        dependency_revisions={}, approved_columns={"lstatus": [1] * len(values)},
+        column_types={column: "numeric"})
+    return executed.result.after["industry_orig"]
+
+
+class IndustryOriginalTests(unittest.TestCase):
+    """The domain part of a reused industry_orig draft, in both
+    directions."""
+
+    def test_a_copy_names_its_source_and_keeps_code_zero(self):
+        _found, parts, proposal = industry("gen industry_orig = Industry\n")
+        self.assertEqual(KEEP_ZERO, parts["domain"])
+        self.assertEqual(KEEP_ZERO, proposal["domain"])
+        self.assertEqual("Industry", proposal["construction"]["source_id"])
+        self.assertEqual([tr.EVIDENCE_ID],
+                         [item["id"] for item in proposal["evidence"]])
+        schema_catalog.validate_proposal(proposal, available_columns={"Industry"})
+        self.assertEqual(["0", "111", None, "4711"],
+                         run(proposal, "Industry", [0, 111, None, 4711]))
+
+    def test_the_run_names_the_new_source(self):
+        """The run passes the new name of the source (draft new_source)."""
+        found, parts, proposal = industry("gen industry_orig = Industry\n",
+                                          column="Branch_new")
+        self.assertEqual("Industry", found["source"])
+        self.assertEqual("Branch_new", parts["domain"]["selected_source_id"])
+        self.assertEqual("Branch_new", proposal["construction"]["source_id"])
+        schema_catalog.validate_proposal(proposal,
+                                         available_columns={"Branch_new"})
+        self.assertEqual(["0", "4711"], run(proposal, "Branch_new", [0, 4711]))
+
+    def test_a_chain_that_keeps_zero_validates(self):
+        for name, targets in {
+                "every code": {0: "0", 111: "111", 4711: "4711"},
+                "another code missing": {0: "0", 111: "111"}}.items():
+            with self.subTest(case=name):
+                _found, _parts, proposal = industry(chain_block(targets))
+                schema_catalog.validate_proposal(
+                    proposal, available_columns={"Industry"})
+                self.assertEqual("0", run(proposal, "Industry", [0])[0])
+
+    def test_a_draft_that_makes_zero_missing_or_changes_it_is_refused(self):
+        cases = {
+            "zero missing": ({111: "111", 4711: "4711"},
+                             "Zero missing-code treatment and selected source "
+                             "disagree"),
+            "zero mapped": ({0: "9999", 111: "111", 4711: "4711"},
+                            "Observed zero must be mapped to a preserved zero "
+                            "code"),
+        }
+        for name, (targets, words) in cases.items():
+            with self.subTest(case=name):
+                _found, _parts, proposal = industry(chain_block(targets))
+                with self.assertRaises(Exception) as caught:
+                    schema_catalog.validate_proposal(
+                        proposal, available_columns={"Industry"})
+                self.assertIn(words, str(caught.exception))
+                with self.assertRaises(proposal_executor.ProposalExecutionError) \
+                        as stopped:
+                    run(proposal, "Industry", [0, 111])
+                self.assertIn("The industry_orig proposal failed local "
+                              "validation", str(stopped.exception))
+
+    def test_a_constant_industry_orig_gets_no_domain_and_no_new_refusal(self):
+        """No source column gives no domain part. proposal_parts raises no
+        new error, so the gate still gives a fail and no crash."""
+        found = draft("industry_orig", 'gen industry_orig = "0111"\n')
+        parts = tr.proposal_parts(
+            "industry_orig", found, source_column=None, source_kind=None,
+            target_kind="string", revisions={}, reference="an invented block",
+            unmapped=schema_catalog.recode_unmapped_rule("industry_orig"))
+        self.assertNotIn("domain", parts)
+        proposal = tr.apply_parts(
+            compare_gate.gate_frame("industry_orig", "XYZ_2031_LFS"), parts)
+        self.assertEqual({}, proposal["domain"])
+
+    def test_the_other_code_card_drafts_do_not_change(self):
+        blocks = {
+            "male": ("gen male = Sex\nrecode male (2=0)\n", "Sex", "numeric"),
+            "urban": ("gen urban = .\nreplace urban = 1 if Code == 1\n"
+                      "replace urban = 0 if Code == 2\n", "Code", "numeric"),
+            "int_year": ("gen int_year = Code\n", "Code", "numeric"),
+            "survey": ('gen survey = "LFS"\n', None, "string"),
+            "occup_orig": ("gen occup_orig = Code\n", "Code", "string"),
+        }
+        for variable, (block, column, target) in blocks.items():
+            with self.subTest(variable=variable):
+                found = draft(variable, block, codes=(1, 2))
+                parts = tr.proposal_parts(
+                    variable, found, source_column=column, source_kind="numeric",
+                    target_kind=target, revisions={},
+                    reference="an invented block", unmapped="missing_and_flag")
+                self.assertEqual(set(PARTS), set(parts))
+                frame = compare_gate.gate_frame("survey", "XYZ_2031_LFS")
+                self.assertEqual({}, tr.apply_parts(frame, parts)["domain"])
+
+
+def zeros(frame, _labels, _values):
+    """The reference rows with the invented code 0 in every 50th row."""
+    frame = frame.copy()
+    frame.loc[frame.index % 50 == 0, "Industry"] = 0.0
+    return frame
+
+
+def industry_column(targets: dict[int, str] | None = None):
+    """The reference industry_orig of the harmonized file: each code as
+    text (a copy), or the targets of a chain (a code with no target is
+    blank)."""
+    def extra(frame):
+        codes = [int(code) for code in frame["Industry"]]
+        if targets is None:
+            return {"industry_orig": [str(code) for code in codes]}
+        return {"industry_orig": [targets.get(code, "") for code in codes]}
+    return extra
+
+
+class IndustryOriginalGateTests(unittest.TestCase):
+    """harmonize-compare on an invented pair whose Industry has code 0."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def compare(self, block: str | None, targets: dict[int, str] | None):
+        text = fx.DO_FILE
+        if block is not None:
+            old = "*<_industry_orig_>\n\tgen industry_orig = Industry\n"
+            self.assertIn(old, text)
+            text = text.replace(old, "*<_industry_orig_>\n" + block)
+        pair = fx.make_pair(self.root, ref_change=zeros, do_text=text)
+        write_harmonized(pair, change=zeros, extra=industry_column(targets))
+        seen: list[dict] = []
+        real = tr.apply_parts
+
+        def spy(frame, parts):
+            proposal = real(frame, parts)
+            if proposal.get("variable") == "industry_orig":
+                seen.append(proposal)
+            return proposal
+
+        with mock.patch.object(compare_gate.translate, "apply_parts", spy):
+            result = fx.run_compare(pair)
+        cards = {entry["variable"]: entry["card"] for entry in result.variables}
+        return result, cards, seen
+
+    def test_a_copy_with_code_zero_gets_a_code_card(self):
+        result, cards, seen = self.compare(None, None)
+        card = cards["industry_orig"]
+        self.assertEqual("code", card["source"], card)
+        self.assertEqual(("pass", 2000, 2000), (card["gate"]["status"],
+                                                card["gate"]["rows"],
+                                                card["gate"]["agree"]))
+        self.assertEqual("copy", card["draft"]["form"])
+        self.assertEqual("Industry", card["draft"]["new_source"])
+        # The gate proposal names the source of the reference year.
+        self.assertEqual(1, len(seen))
+        self.assertEqual(KEEP_ZERO, seen[0]["domain"])
+        self.assertEqual(4, result.counts()["card_by_code"])
+        for variable in ("male", "urban", "int_year"):
+            self.assertEqual("code", cards[variable]["source"])
+
+    def test_a_reference_that_makes_zero_missing_or_changes_it_goes_to_its_agent(self):
+        others = {code: str(code) for code in fx.INDUSTRY}
+        cases = {"zero missing": others,
+                 "zero mapped": {0: "9999", **others}}
+        for name, targets in cases.items():
+            with self.subTest(case=name):
+                result, cards, seen = self.compare(chain_block(targets), targets)
+                card = cards["industry_orig"]
+                self.assertEqual("agent", card["source"], card)
+                self.assertEqual("chain", card["draft"]["form"])
+                self.assertEqual("fail", card["gate"]["status"])
+                self.assertIn("The industry_orig proposal failed local "
+                              "validation", card["gate"]["text"])
+                self.assertEqual(1, len(seen))
+                self.assertEqual(3, result.counts()["card_by_code"])
+                # The plan is written, so harmonize-compare does not crash.
+                folder = self.root / f"out {name}"
+                compare_plan.write(result, folder)
+                self.assertTrue((folder / "plan.json").is_file())
 
 
 if __name__ == "__main__":

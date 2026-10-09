@@ -783,7 +783,18 @@ def proposal_parts(variable: str, draft: Mapping[str, Any], *,
     ``reference`` names the reference lines, for example "the GLD do-file of
     GEO 2023 V03, lines 412 to 418". ``unmapped`` is the unmapped rule of
     the variable (schema_catalog.recode_unmapped_rule). The caller adds the
-    frame of the payload (code_built.proposal_frame)."""
+    frame of the payload (code_built.proposal_frame).
+
+    CHANGED (2026-10-09, compare industry_orig): an industry_orig draft with
+    a source column also gives the part "domain". The output schema of
+    industry_orig needs it, and the frame has an empty domain, so the gate
+    refused every industry_orig draft at validation. The domain names the
+    source column of the construction and keeps code 0 as a code. The owner,
+    2026-10-09: "Build, push after checks", with the rule of 2026-09-27:
+    "Zero is preserved unless cited source documentation identifies it as
+    missing". A draft that makes 0 missing or gives 0 another code then
+    fails validation, and the variable goes to its agent. The part raises no
+    new error, because the gate calls this function outside its try."""
     form = draft["form"]
     explanation = f"Reused from {reference}."
     construction: dict[str, Any] = {"strategy": STRATEGY_OF[form]}
@@ -806,7 +817,7 @@ def proposal_parts(variable: str, draft: Mapping[str, Any], *,
         construction["unmapped"] = unmapped
     construction.update(evidence_refs=[EVIDENCE_ID], explanation=explanation)
     dependencies = list(draft.get("dependencies") or [])
-    return {
+    parts: dict[str, Any] = {
         "construction": construction,
         "sources": sources,
         "scope_applies_if": draft.get("scope") or {"always": True},
@@ -815,11 +826,24 @@ def proposal_parts(variable: str, draft: Mapping[str, Any], *,
         "evidence": [{"id": EVIDENCE_ID, "kind": "metadata",
                       "reference": reference, "page": None, "quote": None}],
     }
+    if variable.startswith("industry_orig") and "source_id" in construction:
+        parts["domain"] = {
+            "selected_source_id": construction["source_id"],
+            "preserve_original_codes": True,
+            "zero_handling": {
+                "treatment": "preserve_as_observed_code",
+                "evidence_refs": [EVIDENCE_ID],
+                "explanation": "The reference keeps each source code, so a "
+                               "zero code stays a code."}}
+    return parts
 
 
 def apply_parts(frame: Mapping[str, Any], parts: Mapping[str, Any]
                 ) -> dict[str, Any]:
-    """The frame of a proposal with the parts of the draft."""
+    """The frame of a proposal with the parts of the draft.
+
+    CHANGED (2026-10-09, compare industry_orig): a part "domain" replaces
+    the domain of the frame. With no such part, the frame value stays."""
     import copy  # noqa: PLC0415
 
     proposal = copy.deepcopy(dict(frame))
@@ -829,6 +853,8 @@ def apply_parts(frame: Mapping[str, Any], parts: Mapping[str, Any]
     proposal["dependencies"] = parts["dependencies"]
     proposal["dependency_revisions"] = parts["dependency_revisions"]
     proposal["evidence"] = parts["evidence"]
+    if "domain" in parts:
+        proposal["domain"] = copy.deepcopy(parts["domain"])
     return proposal
 
 

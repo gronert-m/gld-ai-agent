@@ -31,6 +31,7 @@ import proposal_review  # noqa: E402
 import reuse_cards  # noqa: E402
 import run_common  # noqa: E402
 import section_run  # noqa: E402
+import test_classification_run as classification  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 from test_section_run import Script, refuse  # noqa: E402
 
@@ -313,6 +314,123 @@ class GoesToItsAgentTests(ReuseCase):
         path.write_text(json.dumps(plan))
         self.assertEqual((None, reuse_cards.STALE_LINE),
                          reuse_cards.load_plan(self.survey))
+
+
+def industry_entry(draft: dict) -> dict:
+    """One plan entry of industry_orig (agent IND). The reference name of
+    the source is Old_branch, and its new name is IndOrig. The scope keeps
+    the employed (``replace industry_orig = . if lstatus != 1``)."""
+    return {
+        "variable": "industry_orig", "agent": "IND", "class": "reuse",
+        "reasons": [],
+        "inputs": [{"name": "Old_branch", "reference_name": "Old_branch",
+                    "new_name": "IndOrig"}],
+        "renames": [],
+        "card": {"source": "code", "why": "invented",
+                 "draft": {"source": "Old_branch", "new_source": "IndOrig",
+                           "scope": {"input": {"gld_variable": "lstatus"},
+                                     "operator": "eq", "value": 1},
+                           "dependencies": ["lstatus"],
+                           "reference": LINES, **draft}},
+        "entry_sha256": "d" * 64,
+    }
+
+
+INDUSTRY_COPY = industry_entry({"form": "copy", "strategy": "direct_copy"})
+
+
+def industry_chain(targets: dict[int, str], missing: list[int]) -> dict:
+    return industry_entry({
+        "form": "chain", "strategy": "recode_or_standardize",
+        "mapping": [{"source_codes": [code], "target": target}
+                    for code, target in targets.items()],
+        "missing_codes": missing})
+
+
+class IndustryReuseTests(classification.ClassificationRunCase):
+    """Added (2026-10-09, compare industry_orig). The run builds the reused
+    industry_orig card. The owner, 2026-10-09: "Build, push after checks",
+    with the rule of 2026-09-27: "Zero is preserved unless cited source
+    documentation identifies it as missing". The invented column IndOrig
+    holds the code 0 in row 1."""
+
+    extra = {**classification.ClassificationRunCase.extra,
+             "IndOrig": [0, 4510, 8530, 4510]}
+    write_plan = ReuseCase.write_plan
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.survey.parent
+        do_file = (self.root / REFERENCE / REFERENCE_GLD / "Programs"
+                   / f"{REFERENCE_GLD}_ALL.do")
+        do_file.parent.mkdir(parents=True, exist_ok=True)
+        do_file.write_text("*<_industry_orig_>\n\tgen industry_orig = "
+                           "Old_branch\n*</_industry_orig_>\n", encoding="utf-8")
+        self.do_file = do_file
+        self.raw = (self.case.stata / "persons.dta").resolve()
+
+    def run_ind(self):
+        answers = {**classification.TheIndustryRunTests.ANSWERS,
+                   "industry_orig": ["a"]}
+        return self.run_agent("IND", answers)
+
+    def test_a_copy_of_industry_orig_is_built_and_keeps_code_zero(self):
+        self.write_plan(INDUSTRY_COPY)
+        code, text, asked = self.run_ind()
+        self.assertEqual("done", code, text)
+        self.assertIn("IND: code built 1 reused card from the reuse plan: "
+                      "industry_orig.", text)
+        self.assertIn("industry_orig approved", text)
+        task = self.task("industry_orig")
+        self.assertEqual("reused", task["origin"])
+        proposal = json.loads((self.attempt("industry_orig")
+                               / "proposal.json").read_text())
+        self.assertEqual("IndOrig", proposal["construction"]["source_id"])
+        self.assertEqual({"selected_source_id": "IndOrig",
+                          "preserve_original_codes": True,
+                          "zero_handling": {
+                              "treatment": "preserve_as_observed_code",
+                              "evidence_refs": ["e1"],
+                              "explanation": "The reference keeps each source "
+                                             "code, so a zero code stays a "
+                                             "code."}}, proposal["domain"])
+        self.assertEqual("0", self.state.approved.column("industry_orig")[0])
+        # The reused card leaves the find: no find column of industry_orig.
+        find = next(item for item in self.script.sessions
+                    if item.get("kind") == "section_find_task")
+        self.assertNotIn("industry_orig",
+                         [entry["variable"] for entry in
+                          find["opening"]["section_brief"]])
+
+    def test_a_chain_that_keeps_zero_is_built(self):
+        """The control of the two refusals below: the same chain with 0 kept
+        as "0" validates."""
+        self.write_plan(industry_chain(
+            {0: "0", 4510: "4510", 8530: "8530"}, missing=[]))
+        code, text, asked = self.run_ind()
+        self.assertEqual("done", code, text)
+        self.assertIn("industry_orig approved", text)
+        self.assertEqual("reused", self.task("industry_orig")["origin"])
+        self.assertEqual("0", self.state.approved.column("industry_orig")[0])
+
+    def check_refused(self, entry):
+        self.write_plan(entry)
+        code, text, asked = self.run_ind()
+        self.assertEqual("done", code, text)
+        self.assertIn("industry_orig goes to its agent: code cannot build its "
+                      "reused card, because the proposal does not validate",
+                      text)
+        self.assertNotIn("code built 1 reused card", text)
+        self.assertNotEqual("reused", self.task("industry_orig").get("origin"))
+        self.assertIn("industry_orig", asked)
+
+    def test_a_chain_that_makes_zero_missing_goes_to_its_agent(self):
+        self.check_refused(industry_chain(
+            {4510: "4510", 8530: "8530"}, missing=[0]))
+
+    def test_a_chain_that_gives_zero_another_code_goes_to_its_agent(self):
+        self.check_refused(industry_chain(
+            {0: "9999", 4510: "4510", 8530: "8530"}, missing=[]))
 
 
 class NoPlanTests(ReuseCase):
