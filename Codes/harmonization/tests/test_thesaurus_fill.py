@@ -10,7 +10,6 @@ happen. Each rule is tested in both directions.
 """
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 import sys
