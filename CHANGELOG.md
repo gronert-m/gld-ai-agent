@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: a calculation may run for 6 minutes (hash: pending)
+
+What changed: `run_calculation` stops a calculation after 360 seconds (6
+minutes). Before, it stopped after 120 seconds (2 minutes).
+
+Why: on the WB laptop, two calculations on BGD 2016 QLFS (493,886 people,
+with the data in OneDrive) both stopped at about 122 seconds with
+`timed_out`, and the card conversation then stopped after 3 requests with
+no progress. The owner asked on 2026-10-09: "ok i think you should first
+increase the limit to 6 minutes."
+
+What you will see: a slow calculation gets up to 6 minutes before it
+stops. A calculation that still runs too long shows `timed_out` as
+before. The limit of 5 calculations in one message does not change, so
+one message can now wait up to 30 minutes for calculations.
+
+---
+
 ## 2026-10-09: harmonize-compare reuses industry_orig and keeps code 0 as a code (hash: pending)
 
 What changed: the **draft** of a reused `industry_orig` card now names its

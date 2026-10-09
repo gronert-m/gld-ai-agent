@@ -1,7 +1,7 @@
 """run_calculation: a short read-only Python calculation on one dataset.
 
 The agent writes the code. The tool checks it, runs it in a child process
-(calc_child.py) for at most 120 seconds, and gives back what it prints, at
+(calc_child.py) for at most 360 seconds, and gives back what it prints, at
 most 6,000 UTF-8 bytes. The owner, 2026-10-07: "We need that for sure and
 maybe we should prioritize that before the others".
 
@@ -59,7 +59,11 @@ import runlog  # noqa: E402
 
 TOOL_NAME = "run_calculation"
 LANGUAGE = "python"
-TIME_LIMIT_SECONDS = 120
+# CHANGED (2026-10-09): 360 seconds, not 120. On the WB laptop two
+# calculations on BGD 2016 QLFS (493,886 people, data in OneDrive) both
+# stopped at about 122 seconds. The owner: "ok i think you should first
+# increase the limit to 6 minutes."
+TIME_LIMIT_SECONDS = 360
 # The child keeps its own limit, this long after the limit of the parent.
 # It ends a child whose parent cannot (a stopped program). The parent
 # starts first, so its limit always comes first while it runs.

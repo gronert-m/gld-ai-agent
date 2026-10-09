@@ -3508,7 +3508,7 @@ with a push.
 
 **Calculation.** A short Python program that an agent writes and
 `run_calculation` runs on one dataset, read only, in its own process, for at
-most 120 seconds. The agent gets what the program prints, at most 6,000
+most 360 seconds. The agent gets what the program prints, at most 6,000
 bytes. The readiness chat (its readiness, prep and plan stages), wba and the
 **card conversation** have the tool. The **find session** and the **fill
 session** of a **section run** do not (CHANGED 2026-10-08; owner: "ok yes

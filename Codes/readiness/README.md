@@ -683,7 +683,7 @@ confined to the survey folder and size-capped:
   with no keyboard it does not run. After a yes, the code can read the
   other files of the survey and write into `<Work>/calc_scratch` only. The
   guard blocks every other write, a delete, another program, the network
-  and native code, also after a yes. A run stops after 120 seconds, and at
+  and native code, also after a yes. A run stops after 360 seconds, and at
   most 5 run in one message. Each call goes into `calc_log.jsonl` and
   `calc_log.md`, in the metadata folder (readiness stage) or the prep
   folder (prep and plan stages). The log keeps the code, never the output.

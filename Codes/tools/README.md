@@ -41,7 +41,7 @@ mounts the one conversion tool. `calc_pack` mounts `run_calculation`.
 `run_calculation` runs a short Python calculation on one dataset in a child
 process and sends what the code prints, at most 6,000 UTF-8 bytes per call.
 `df` holds the codes, `labels` the value labels and `varlabels` the
-variable labels. The child stops after 120 seconds, and at most 5
+variable labels. The child stops after 360 seconds, and at most 5
 calculations run in one turn. Code that only reads asks nothing and shows
 one dim line. Code with a **calculation flag** (a write, a read of another
 file, another program, the network or native code) shows the red box and
