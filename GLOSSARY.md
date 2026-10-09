@@ -3734,7 +3734,7 @@ make a model call does not ask.
 
 **Held client.** The one signed-in client of the **bank gateway** that a
 process keeps in its memory. A new session of the same process gets it with
-no sign-in while it is younger than 30 minutes. After 30 minutes, or after
+no sign-in while it is younger than 60 minutes. After 60 minutes, or after
 the gateway refuses the token (HTTP 401), the next session signs in again.
 The checks of the team name, the gateway address and the sign-in method run
 for each session first. No file, no log and no variable of the environment

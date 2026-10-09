@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-08: the start of a session shows each step, and one sign-in serves 30 minutes (hash: pending)
+## 2026-10-08: the start of a session shows each step, and one sign-in serves 60 minutes (hash: pending)
 
 What changed:
 - From the Enter of an `[s]` message to request 1, the live line now names
@@ -37,8 +37,8 @@ What changed:
   `sign_in_seconds` is the time of the sign-in. Both are ages of steps,
   never a value.
 - A process keeps one signed-in client, the **held client**, and gives it
-  to each new session for 30 minutes. Before, each find, fill and `[s]`
-  session signed in again. After 30 minutes, or after an HTTP 401 from the
+  to each new session for 60 minutes. Before, each find, fill and `[s]`
+  session signed in again. After 60 minutes, or after an HTTP 401 from the
   gateway, the next session signs in again. The checks of the team name and
   the gateway address still run for each session.
 
@@ -47,7 +47,9 @@ later, it just showed EDU educat 7 talk wwaiting for the gateway, request
 1". The code started the live line of `[s]` only after it built the session
 and signed in, so the screen showed nothing during that time. The find had
 the same order. The cause of the 5 minutes is not known yet. The new lines
-and the two log fields show which step takes the time.
+and the two log fields show which step takes the time. The owner chose
+the 60 minutes of the held client on 2026-10-08: "The sign-in should be
+re-used for 1 hour not jsut 30 minutes".
 
 What you will see: a live line right after the Enter, one hint line when
 the sign-in waits, and fewer sign-ins. If "signing in" runs for a long

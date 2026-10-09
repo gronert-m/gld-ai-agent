@@ -45,7 +45,7 @@ Five rules:
 
 CHANGED (2026-10-08, s-start-speed): ``shared_client`` keeps one signed-in
 client for each process and gives it to each new session while it is
-younger than 30 minutes. The token stays in memory only.
+younger than 60 minutes. The token stays in memory only.
 
 Settings (an environment variable, or ~/.gld-readiness/config.json):
 
@@ -520,7 +520,10 @@ def company_client():
 # the process is no longer given to a new session, in seconds. Owner report,
 # 2026-10-08: about 5 minutes passed between the Enter of an [s] message and
 # "waiting for the gateway, request 1", and each session signed in again.
-CLIENT_REUSE_SECONDS = 30 * 60
+# CHANGED (2026-10-08, sign-in 1 hour): 60 minutes in place of 30. Owner,
+# 2026-10-08: "The sign-in should be re-used for 1 hour not jsut 30 minutes".
+# A 401 before the 60 minutes still makes a new sign-in (``expired``).
+CLIENT_REUSE_SECONDS = 60 * 60
 
 # The clock of the client age. A test replaces it.
 _now = time.monotonic

@@ -2568,7 +2568,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
     # token expired.
     # CHANGED (2026-10-08, s-start-speed): the client is the signed-in
     # client of the process (wb_auth.shared_client), while it is younger
-    # than 30 minutes. A refresh after a 401 signs in again, unless another
+    # than 60 minutes. A refresh after a 401 signs in again, unless another
     # session already did. ``start`` holds the start of the session (the
     # start of this build until set_prep_start) and the seconds of the
     # sign-in, for the log row of request 1.

@@ -15,7 +15,7 @@ The rules:
    fast sign-in prints nothing.
 3. The log row of request 1 of a session holds prep_seconds and
    sign_in_seconds, and no value. A later row holds neither.
-4. Two [s] sessions within 30 minutes sign in once. After 30 minutes the
+4. Two [s] sessions within 60 minutes sign in once. After 60 minutes the
    next session signs in again.
 5. The token reaches no file, no log row and no screen line.
 
@@ -450,20 +450,34 @@ class TheConversationStartTests(unittest.TestCase):
         for private in (QUESTION, REPLY, "Read it again.", TOKEN):
             self.assertNotIn(private, text)
 
-    def test_two_sessions_within_30_minutes_sign_in_once(self):
-        code, lines = self.run_geo("yes", "s", QUESTION, "", "a",
-                                   "s", QUESTION, "", "a")
+    def test_two_sessions_within_60_minutes_sign_in_once(self):
+        # CHANGED (2026-10-08, sign-in 1 hour): the name says 60 in place
+        # of 30, and the request of the first session now ends 59 minutes
+        # later on a fake clock of wb_auth. Before, the test used the real
+        # clock, so the second session came seconds later. The owner asked
+        # for 1 hour. The asserts do not change.
+        def later():
+            self.in_request()
+            wb_clock.now += 59 * 60
+
+        wb_clock = Clock()
+        self.gateway.during = later
+        with mock.patch.object(wb_auth, "_now", wb_clock):
+            code, lines = self.run_geo("yes", "s", QUESTION, "", "a",
+                                       "s", QUESTION, "", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(2, self.gateway.sent)
         self.assertEqual(1, self.signed_in)
         rows = [row for row in self.talk_rows() if row["request_no"] == 1]
         self.assertEqual([3.0, 0.0], [row["sign_in_seconds"] for row in rows])
 
-    def test_a_session_after_30_minutes_signs_in_again(self):
+    def test_a_session_after_60_minutes_signs_in_again(self):
+        # CHANGED (2026-10-08, sign-in 1 hour): 61 minutes in place of 31,
+        # and the name says 60 in place of 30. The owner asked for 1 hour.
         def later():
             self.clock.now += 40
-            # The request of the first session ends 31 minutes later.
-            wb_clock.now += 31 * 60
+            # The request of the first session ends 61 minutes later.
+            wb_clock.now += 61 * 60
 
         wb_clock = Clock()
         self.gateway.during = later

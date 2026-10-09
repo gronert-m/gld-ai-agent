@@ -9,7 +9,7 @@ the time went.
 
 The rules:
 1. wb_auth.shared_client keeps one signed-in client for each process. A new
-   session within 30 minutes gets it with no sign-in. After 30 minutes, or
+   session within 60 minutes gets it with no sign-in. After 60 minutes, or
    after a 401 (the refresh of the runner), the session signs in again. A
    refused gateway address is still refused, and the held client keeps the
    redirect rule of company_client.
@@ -139,10 +139,14 @@ class HeldClientCase(unittest.TestCase):
 class TheHeldClientTests(HeldClientCase):
     """Rule 1 with the real company_client and a fake itsai."""
 
-    def test_two_sessions_within_30_minutes_sign_in_once(self):
+    def test_two_sessions_within_60_minutes_sign_in_once(self):
         with a_signed_in_bank_machine(TOKEN) as signed_in:
             first = wb_auth.shared_client()
-            self.clock.now += 29 * 60
+            # CHANGED (2026-10-08, sign-in 1 hour): 59 minutes in place of
+            # 29, and the name says 60 in place of 30. The owner asked for
+            # 1 hour: "The sign-in should be re-used for 1 hour not jsut 30
+            # minutes". The edge of the window is 60 minutes now.
+            self.clock.now += 59 * 60
             second = wb_auth.shared_client()
         self.assertIs(first, second)
         self.assertEqual(1, len(signed_in))
@@ -151,15 +155,21 @@ class TheHeldClientTests(HeldClientCase):
         self.assertFalse(first._client.follow_redirects)
         self.assertEqual(wb_auth.DEFAULT_BASE_URL, str(first.base_url))
 
-    def test_a_session_after_30_minutes_signs_in_again(self):
+    def test_a_session_after_60_minutes_signs_in_again(self):
         with a_signed_in_bank_machine(TOKEN) as signed_in:
             first = wb_auth.shared_client()
-            self.clock.now += 30 * 60
+            # CHANGED (2026-10-08, sign-in 1 hour): 60 minutes in place of
+            # 30, and the name says 60 in place of 30. The owner asked for
+            # 1 hour. A client of exactly 60 minutes is not given again.
+            self.clock.now += 60 * 60
             second = wb_auth.shared_client()
         self.assertIsNot(first, second)
         self.assertEqual(2, len(signed_in))
 
-    def test_two_runners_within_30_minutes_sign_in_once(self):
+    def test_two_runners_within_60_minutes_sign_in_once(self):
+        # CHANGED (2026-10-08, sign-in 1 hour): the name says 60 in place
+        # of 30, because the owner asked for 1 hour. The asserts do not
+        # change: the clock does not move in this test.
         with a_signed_in_bank_machine(TOKEN) as signed_in:
             rc.build_runner("company", "rules", [], lambda *_a: "")
             rc.build_runner("company", "rules", [], lambda *_a: "")
@@ -255,13 +265,16 @@ class TheRefreshTests(HeldClientCase):
         self.assertEqual(2, maker.call_count)
         self.assertEqual((2, 2), (old.sent, new.sent))
 
-    def test_a_401_after_30_minutes_signs_in_again(self):
+    def test_a_401_after_60_minutes_signs_in_again(self):
         old = FakeClient([Expired("token expired")], name="old")
         new = FakeClient(["text"], name="new")
         maker = mock.Mock(side_effect=[old, new])
         with mock.patch.object(wb_auth, "company_client", maker):
             runner = rc.build_runner("company", "rules", [], lambda *_a: "")
-            self.clock.now += 31 * 60
+            # CHANGED (2026-10-08, sign-in 1 hour): 61 minutes in place of
+            # 31, and the name says 60 in place of 30. The owner asked for
+            # 1 hour, so the 401 still comes after the end of the window.
+            self.clock.now += 61 * 60
             self.assertEqual("done", runner.run_turn("go"))
         self.assertEqual(2, maker.call_count)
 
