@@ -157,14 +157,20 @@ def old_policy(variable):
 
 class ThePinTests(unittest.TestCase):
 
-    def test_the_two_pages_are_pinned_to_one_page_commit(self):
+    def test_each_page_is_pinned_to_a_page_commit(self):
+        # CHANGED (2026-10-09, kb-k0): the test was
+        # test_the_two_pages_are_pinned_to_one_page_commit. It no longer
+        # requires that the two pages share one pin, because a later change
+        # of one page pins only that page. Each page keeps its own checks: a
+        # pin that is not an old pin, and a contract that names the pin and
+        # the hash of the page at the pin. The two tests below check each
+        # pin. Owner, 2026-10-09, to the declared test changes: "Yes, as
+        # recommended".
         overrides = sources()["source_overrides"]
-        commits = {overrides[variable]["commit"] for variable in PINNED}
-        self.assertEqual(1, len(commits))
-        commit = commits.pop()
-        self.assertNotIn(commit, OLD_PINS.values())
         for variable in PINNED:
             with self.subTest(variable=variable):
+                commit = overrides[variable]["commit"]
+                self.assertNotIn(commit, OLD_PINS.values())
                 source = contract_on_disk(variable)["x-gld"]["source"]
                 self.assertEqual(commit, source["commit"])
                 self.assertEqual(hashlib.sha256(page_at(commit, variable)).hexdigest(),

@@ -316,9 +316,92 @@ def build_openings() -> str:
         case.doCleanups()
 
 
+# The mark that takes the place of each part of an opening that the
+# knowledge base gives.
+KB_MARK = "<from the knowledge base>"
+
+
+def _canonical(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False)
+
+
+def masked(text: str) -> str:
+    """``text`` with ``KB_MARK`` in place of each part that the knowledge
+    base gives: the contract (knowledge) of each task, and the
+    ``x-contract.source_sha256`` of each output schema. Every other byte
+    stays. A message line whose JSON does not give back the same bytes
+    stays unchanged, so the byte check still finds every other change."""
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        if not line.startswith("{"):
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if "{" + ",".join(json.dumps(key) + ":" + _canonical(value)
+                          for key, value in message.items()) + "}" != line:
+            continue
+        tasks = message.get("tasks")
+        if isinstance(tasks, dict):
+            for task in tasks.get("variables") or []:
+                if isinstance(task, dict) and "contract" in task:
+                    task["contract"] = KB_MARK
+            packed = tasks.get("output_schemas") or {}
+            schemas = list((packed.get("own") or {}).values()) + [packed.get("shared")]
+            for schema in schemas:
+                link = schema.get("x-contract") if isinstance(schema, dict) else None
+                if isinstance(link, dict) and "source_sha256" in link:
+                    link["source_sha256"] = KB_MARK
+        lines[number] = "{" + ",".join(json.dumps(key) + ":" + _canonical(value)
+                                       for key, value in message.items()) + "}"
+    return "\n".join(lines)
+
+
 class TheOtherOpeningsTests(unittest.TestCase):
     def test_the_fill_and_find_openings_keep_their_bytes(self):
-        self.assertEqual(GOLDEN.read_text(encoding="utf-8"), build_openings())
+        # CHANGED (2026-10-09, kb-k0): the byte comparison puts one mark in
+        # place of each task's contract and each output schema's
+        # x-contract.source_sha256, in both texts. These parts come from the
+        # VAR pages and the policy statements, so a correct change to the
+        # knowledge base (for example a new bullet on VAR-urban.md) changed
+        # this golden file before. Every other byte of the two openings is
+        # still compared, and the other direction below still finds a
+        # changed fill opening. The golden file does not change. Owner,
+        # 2026-10-09, to the declared test changes: "Yes, as recommended".
+        golden = GOLDEN.read_text(encoding="utf-8")
+        built = build_openings()
+        self.assertEqual(golden.count(KB_MARK), 0)
+        self.assertEqual(masked(golden), masked(built))
+        # The mask hides the three contracts and the three page hashes, and
+        # nothing else.
+        self.assertEqual(6, masked(golden).count(KB_MARK))
+
+    def test_the_mask_hides_a_knowledge_base_change_only(self):
+        # Added (2026-10-09, kb-k0). An INVENTED bullet in the urban
+        # contract and a new hash of its page give the same masked text.
+        golden = GOLDEN.read_text(encoding="utf-8")
+        bullet = "- Treating source placeholder codes as valid harmonized values."
+        page_hash = "3818760373f7084c3d8500683956632d238264250d4d2bcd599a44230776662f"
+        self.assertEqual(3, golden.count(bullet))
+        self.assertEqual(2, golden.count(page_hash))
+        changed = golden.replace(
+            bullet, bullet + "\\n- An invented bullet of a later page.", 1
+        ).replace(page_hash, "0" * 64)
+        self.assertNotEqual(golden, changed)
+        self.assertEqual(masked(golden), masked(changed))
+        # The other direction: a change outside the contract, such as the
+        # instructions of a task, stays visible.
+        fill = golden.split("\n")[1]
+        task = json.loads(fill)["tasks"]["variables"][0]
+        old = _canonical(task["instructions"])
+        self.assertIn(old, fill)
+        other = golden.replace(old, _canonical(["an invented instruction"]), 1)
+        self.assertNotEqual(masked(golden), masked(other))
+        # A message line that does not give back its bytes is not masked.
+        spaced = golden.replace('{"message_type":', '{ "message_type":', 1)
+        self.assertNotEqual(masked(golden), masked(spaced))
 
     def test_the_byte_check_finds_a_changed_fill_opening(self):
         # The other direction: a fill opening that also sent the column
@@ -336,6 +419,8 @@ class TheOtherOpeningsTests(unittest.TestCase):
             text = build_openings()
         self.assertNotEqual(GOLDEN.read_text(encoding="utf-8"), text)
         self.assertIn('"column_index":{}', text)
+        # Added (2026-10-09, kb-k0): the masked comparison finds it too.
+        self.assertNotEqual(masked(GOLDEN.read_text(encoding="utf-8")), masked(text))
 
 
 if __name__ == "__main__":

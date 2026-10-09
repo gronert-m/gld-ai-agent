@@ -38,6 +38,8 @@ import schema_catalog as catalog  # noqa: E402
 VARIABLE = "lstatus"
 # The page that the contract read before this change: the source commit.
 OLD = "b01a19839ebaf2536302f80a61e8eca653316109"
+# The commit that stated the rule on the page.
+RULE_COMMIT = "f6252636c9b8e8d0ad01e60dd9f3c30190fe865c"
 
 # The sentences that state the rule, with the page section of each.
 RULE = {
@@ -185,9 +187,16 @@ class ThePageTests(unittest.TestCase):
         self.assertNotIn(ROW, page_at(OLD).decode("utf-8"))
 
     def test_every_line_of_the_old_page_stays(self):
+        # CHANGED (2026-10-09, kb-k0): the test compares the old page with
+        # the page of the rule commit f625263, not with the page of the
+        # current pin. Before, it assumed that no later change comes to the
+        # page, so a correct later change of one old line failed it. It still
+        # checks that the rule commit kept every line of the old page, and
+        # it keeps its other direction. The tests above still check that the
+        # pinned page holds every sentence of the rule. Owner, 2026-10-09,
+        # to the declared test changes: "Yes, as recommended".
         old = page_at(OLD).decode("utf-8")
-        commit = sources()["source_overrides"][VARIABLE]["commit"]
-        new = page_at(commit).decode("utf-8")
+        new = page_at(RULE_COMMIT).decode("utf-8")
         self.assertEqual([], missing_lines(old, new))
         # The other direction: a page without one old rule fails the check.
         cut = new.replace(BOUNDARY[2], "")

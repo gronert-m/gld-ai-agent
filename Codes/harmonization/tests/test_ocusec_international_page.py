@@ -46,6 +46,8 @@ VARIANTS = ("ocusec", "ocusec_2", "ocusec_year", "ocusec_2_year")
 LAB = "Environment Prepping/GLD Schema/LAB/"
 # The page that the contract read before this change: the source commit.
 OLD = "b01a19839ebaf2536302f80a61e8eca653316109"
+# The commit that made the edits of this rule on the four pages.
+RULE_COMMIT = "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451"
 
 # The sentences of the new rule, with the page section of each.
 RULE = {
@@ -286,11 +288,19 @@ class ThePageTests(unittest.TestCase):
                           "and household employers."],
                          page_problems(sections_of(page)))
 
+    # CHANGED (2026-10-09, kb-k0): the two tests below compare the old page
+    # with the page of the rule commit d1ffc48, not with the page in the
+    # tree. Before, they assumed that no later change comes to the four
+    # pages, so a correct later addition failed them. They still check the
+    # edits of the rule commit, line by line, and each keeps its other
+    # direction. The tests above still check that the pages in the tree hold
+    # every sentence of the rule and of the review rule. Owner, 2026-10-09,
+    # to the declared test changes: "Yes, as recommended".
     def test_every_other_line_of_the_old_page_stays(self):
         for variable in VARIANTS:
             with self.subTest(variable=variable):
                 removed, _added = changed_lines(page_at(OLD, variable),
-                                                page_in_tree(variable))
+                                                page_at(RULE_COMMIT, variable))
                 # Only the five lines of the special categories change.
                 self.assertEqual(5, len(removed), removed)
                 self.assertTrue(all("international organization" in line
@@ -298,14 +308,15 @@ class ThePageTests(unittest.TestCase):
                                     for line in removed), removed)
 
     def test_the_four_pages_get_the_same_edits(self):
-        edits = {variable: changed_lines(page_at(OLD, variable), page_in_tree(variable))
+        edits = {variable: changed_lines(page_at(OLD, variable),
+                                         page_at(RULE_COMMIT, variable))
                  for variable in VARIANTS}
         first = edits[VARIABLE]
         for variable in VARIANTS[1:]:
             with self.subTest(variable=variable):
                 self.assertEqual(first, edits[variable])
         # The other direction: one page without the history row differs.
-        cut = page_in_tree("ocusec_2").replace(ROW, "| changed")
+        cut = page_at(RULE_COMMIT, "ocusec_2").replace(ROW, "| changed")
         self.assertNotEqual(first, changed_lines(page_at(OLD, "ocusec_2"), cut))
 
 

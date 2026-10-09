@@ -241,15 +241,21 @@ class ThePageTests(unittest.TestCase):
 
 class ThePinTests(unittest.TestCase):
 
-    def test_the_two_pages_are_pinned_to_one_page_commit(self):
+    def test_each_page_is_pinned_to_a_page_commit(self):
+        # CHANGED (2026-10-09, kb-k0): the test was
+        # test_the_two_pages_are_pinned_to_one_page_commit. It no longer
+        # requires that the two pages share one pin, because a later change
+        # of one page pins only that page. Each page keeps a pin that is not
+        # 3e7c3da on harmonization-2, the contract of empstat names its pin
+        # and the hash of the page, and the two tests below check each pin.
+        # The rule sentences of the other tests do not change. Owner,
+        # 2026-10-09, to the declared test changes: "Yes, as recommended".
         overrides = sources()["source_overrides"]
-        commits = {overrides[variable]["commit"] for variable in PINNED}
-        self.assertEqual(1, len(commits))
-        commit = commits.pop()
-        self.assertNotEqual(OLD_PIN, commit)
         for variable in PINNED:
             with self.subTest(variable=variable):
+                self.assertNotEqual(OLD_PIN, overrides[variable]["commit"])
                 self.assertEqual("harmonization-2", overrides[variable]["branch"])
+        commit = overrides["empstat"]["commit"]
         source = contract_on_disk()["x-gld"]["source"]
         self.assertEqual(commit, source["commit"])
         self.assertEqual(hashlib.sha256(show(commit, PAGES["empstat"])).hexdigest(),
