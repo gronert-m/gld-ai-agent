@@ -137,8 +137,8 @@ gets a match, and every card stays exactly as it is today. The first
 entries come from the GLD do-files of GEO after you answer the review sheet
 (`~/Downloads/gld-designs/thesaurus-GEO-review.md`). A fill with a match
 pays 194 tokens for the rules, 20 to 40 tokens for each match (by the
-length of its label) and 97 tokens for the submit argument. No contract and no saved work change, so no
-rebuild is asked.
+length of its label) and 97 tokens for the submit argument. No contract
+and no saved work change, so no rebuild is asked.
 
 ---
 
