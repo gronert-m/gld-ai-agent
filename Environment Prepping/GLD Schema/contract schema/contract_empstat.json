@@ -107,10 +107,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "9dc244bc94bdf4d277286669a487ce8be9850f69",
+      "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-empstat.md",
       "sha256": "be0c7137dc8b7364d3712da4daf51751e0323bb37efe9dc150d8e57722886b16",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/9dc244bc94bdf4d277286669a487ce8be9850f69/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat.md"
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/bd9baebc0a580697037b2752bbab38af0bd5c895/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat.md"
     },
     "canonical_label": "Employment status, primary job, 7-day reference period",
     "module": "MOD-LAB",

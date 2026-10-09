@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-08: a paid apprentice is a paid employee in empstat (hash: pending; pages: 9dc244b)
+## 2026-10-08: a paid apprentice is a paid employee in empstat (hash: 0fbf4eb; pages: bd9baeb)
 
 What changed: the rule for an apprentice, a trainee or an intern in
 `empstat` and its variants.
@@ -36,7 +36,7 @@ What changed: the rule for an apprentice, a trainee or an intern in
   statement `correction_evidence` points to it. empstat is the only variant
   with a policy.
 - `schema-sources.json` pins `LAB/VAR-empstat.md` and `LAB/VAR-empstat_2.md`
-  to 9dc244b, the commit of the pages. The catalog was built again.
+  to bd9baeb, the commit of the pages. The catalog was built again.
 
 Why: the owner, 2026-10-08: "Can we add in the VAR notes and in the guide
 documents that paid apprentices and trainees should be paid employees",

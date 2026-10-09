@@ -7,11 +7,11 @@
       "branch": "codex/variable-contract-output-schemas"
     },
     "empstat": {
-      "commit": "9dc244bc94bdf4d277286669a487ce8be9850f69",
+      "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
       "branch": "harmonization-2"
     },
     "empstat_2": {
-      "commit": "9dc244bc94bdf4d277286669a487ce8be9850f69",
+      "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
       "branch": "harmonization-2"
     },
     "subnatidsurvey": {
