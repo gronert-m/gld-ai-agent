@@ -22,6 +22,9 @@ part of the payload, it should just have access to it, and make a decision
 efficiently how it will send or pick up the information it needs".
 
 No model call and no network call happens here, and no file is written.
+CHANGED (2026-10-08, doc hash once): progress.doc_folder_files, which
+fill_sources calls, saves the document hashes in
+Work/harmonization/doc-hashes.json when that folder exists.
 """
 from __future__ import annotations
 

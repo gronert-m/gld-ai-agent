@@ -38,6 +38,9 @@ No row text of a Doc/Technical file, and none of a flagged
 Doc/Questionnaires table, goes into the facts.
 
 The module writes no file. It makes no model call and no network call.
+CHANGED (2026-10-08, doc hash once): progress.doc_folder_files, which
+the module calls, saves the document hashes in
+Work/harmonization/doc-hashes.json when that folder exists.
 """
 from __future__ import annotations
 

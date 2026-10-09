@@ -51,9 +51,17 @@ environment variables set it:
 * GLD_THEME (styled or plain) and GLD_GLYPHS (unicode, cp437 or
   plain): the theme decision. GLD_PLAIN=1 comes with the plain form.
 
-No model call and no network call happens here. The one file write is
-``record_stop``: it writes the stop reason to the file that the caller
-names, outside the survey folder.
+No model call and no network call happens here. The module writes two
+files. ``record_stop`` writes the stop reason to the file that the caller
+names, outside the survey folder. ``doc_folder_files`` writes the saved
+document hashes, Work/harmonization/doc-hashes.json (HASHES_NAME), when
+that folder exists.
+
+CHANGED (2026-10-08, doc hash once): the second write is new. Owner,
+2026-10-08: "it should do this once per survey". Before, the walk of
+doc_folder_files read every file of the folder in full at each call, to
+count a copy once. questionnaire_documents keeps that walk and writes no
+file, so the resume scan, which writes no file, stays so.
 """
 from __future__ import annotations
 
@@ -373,8 +381,9 @@ def _roots(survey: Path) -> list[Path]:
     return held
 
 
-def _content_digest(path: Path) -> bytes:
-    """A digest of the file bytes, or a marker when unreadable."""
+def _file_digest(path: Path) -> bytes | None:
+    """The SHA-256 digest of the file bytes, or None when unreadable. It is
+    the one place where the walk reads a whole file."""
     try:
         with open(path, "rb") as handle:
             digest = hashlib.sha256()
@@ -382,7 +391,159 @@ def _content_digest(path: Path) -> bytes:
                 digest.update(piece)
         return digest.digest()
     except OSError:
-        return b"unreadable:" + str(path).encode("utf-8", "replace")
+        return None
+
+
+def _unreadable(path: Path) -> bytes:
+    return b"unreadable:" + str(path).encode("utf-8", "replace")
+
+
+def _content_digest(path: Path) -> bytes:
+    """A digest of the file bytes, or a marker when unreadable."""
+    digest = _file_digest(path)
+    return _unreadable(path) if digest is None else digest
+
+
+# The saved document hashes in Work/harmonization (2026-10-08, doc hash
+# once) and the version of their shape.
+HASHES_NAME = "doc-hashes.json"
+HASHES_VERSION = 1
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _hashes_path(survey: Path) -> Path | None:
+    """Work/harmonization/doc-hashes.json of the survey, or None when the
+    survey has no Work/harmonization folder or that folder is a link. No
+    folder is made."""
+    try:
+        _on_path("questionnaire_index")
+        import question_index  # noqa: PLC0415
+
+        home = question_index.harmonization_folder(survey)
+        if home.is_symlink() or not home.is_dir():
+            return None
+    except Exception:  # noqa: BLE001 - no Work folder means no saved hashes
+        return None
+    return home / HASHES_NAME
+
+
+def _read_hashes(path: Path) -> dict[str, list[Any]]:
+    """The rows of the saved file: {path below the survey: [size,
+    modification time in ns, sha256 hex]}. A link, a file that does not
+    parse and another version give {}. A row of a wrong shape, or a path
+    that is absolute or holds "..", is left out."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return {}
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(held, dict) or held.get("version") != HASHES_VERSION \
+            or not isinstance(held.get("files"), dict):
+        return {}
+    rows: dict[str, list[Any]] = {}
+    for name, row in held["files"].items():
+        parts = Path(name).parts if isinstance(name, str) else ()
+        if (parts and not Path(name).is_absolute() and ".." not in parts
+                and isinstance(row, list) and len(row) == 3
+                and type(row[0]) is int and type(row[1]) is int
+                and isinstance(row[2], str) and _SHA256_HEX.fullmatch(row[2])):
+            rows[name] = list(row)
+    return rows
+
+
+class _SavedHashes:
+    """The saved document hashes of one walk (HASHES_NAME).
+
+    The file is {"version": 1, "files": {path: [size, mtime_ns, sha256]}}.
+    The path is the path of the file below the survey, with "/".
+    ``digest`` gives the saved digest of a file whose size and
+    modification time (st_mtime_ns) did not change, and it reads no file.
+    It hashes a new or changed file and keeps the new row. ``listed`` drops
+    the rows of the files that left a walked folder. ``save`` writes the
+    file when a row changed. With no Work/harmonization folder, or with a
+    saved file that does not read, every file is hashed, as before. A read
+    or write failure never stops the walk.
+
+    Added (2026-10-08, doc hash once). Owner, 2026-10-08: "it should do
+    this once per survey"."""
+
+    def __init__(self, survey: Path | None) -> None:
+        """``survey`` None keeps no saved hashes: each file is hashed."""
+        self.survey = survey
+        self.changed = False
+        self.path, self.rows = None, {}
+        if survey is None:
+            return
+        try:
+            self.path = _hashes_path(survey)
+            self.rows = _read_hashes(self.path) if self.path is not None else {}
+        except Exception:  # noqa: BLE001 - the saved hashes never stop a walk
+            self.path, self.rows = None, {}
+
+    def digest(self, path: Path) -> bytes:
+        """The digest of ``path`` for the copy rule of _pdfs_under."""
+        if self.path is None:
+            return _content_digest(path)
+        try:
+            name = path.relative_to(self.survey).as_posix()
+            before = path.stat()
+        except (OSError, ValueError):
+            return _content_digest(path)
+        key = [int(before.st_size), int(before.st_mtime_ns)]
+        row = self.rows.get(name)
+        if row is not None and row[:2] == key:
+            return bytes.fromhex(row[2])
+        digest = _file_digest(path)
+        if digest is None:
+            # An unreadable file is never saved, so the next walk tries it
+            # again.
+            return _unreadable(path)
+        try:
+            after = path.stat()
+        except OSError:
+            return digest
+        # A file that changed during the read is not saved.
+        if [int(after.st_size), int(after.st_mtime_ns)] == key:
+            self.rows[name] = [*key, digest.hex()]
+            self.changed = True
+        return digest
+
+    def listed(self, folder: Path, names: set[str]) -> None:
+        """Drop the rows of ``folder`` whose file is not in ``names``, the
+        names of every file in the folder (any extension)."""
+        if self.path is None:
+            return
+        try:
+            place = folder.relative_to(self.survey).as_posix()
+        except ValueError:
+            return
+        for name in [item for item in self.rows
+                     if item.rpartition("/")[0] == place
+                     and item.rpartition("/")[2] not in names]:
+            del self.rows[name]
+            self.changed = True
+
+    def save(self) -> None:
+        """Write the file when a row changed. A failure is ignored."""
+        if self.path is None or not self.changed:
+            return
+        part = self.path.with_name(
+            f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.part")
+        try:
+            data = {"version": HASHES_VERSION,
+                    "files": dict(sorted(self.rows.items()))}
+            part.write_text(json.dumps(data, ensure_ascii=False, indent=1)
+                            + "\n", encoding="utf-8")
+            os.replace(part, self.path)
+        except Exception:  # noqa: BLE001 - the saved hashes never stop a walk
+            pass
+        finally:
+            try:
+                if part.exists():
+                    part.unlink()
+            except OSError:
+                pass
 
 
 # The questionnaire files that a model can read: PDFs, which are attached,
@@ -394,7 +555,8 @@ QUESTIONNAIRE_EXTENSIONS = frozenset({
 
 
 def _pdfs_under(survey: Path, *tail: str,
-                extensions: frozenset[str] = frozenset({".pdf"})) -> list[Path]:
+                extensions: frozenset[str] = frozenset({".pdf"}),
+                saved: bool = False) -> list[Path]:
     """The files under the tail folder of every root, copies once.
 
     The default takes PDFs only. ``extensions`` names other suffixes.
@@ -413,26 +575,41 @@ def _pdfs_under(survey: Path, *tail: str,
     no message. The rule is the one of run_harmonization_prep.py and
     docreview/doc_check.py. Owner, 2026-10-01 (approved spec, item 4):
     "The questionnaire walk skips "~$..." files."
+
+    CHANGED (2026-10-08, doc hash once): with ``saved`` True (the walk of
+    doc_folder_files), the digests come from the saved document hashes
+    (_SavedHashes, Work/harmonization/doc-hashes.json). A file whose path,
+    size and modification time did not change gets its saved hash and is
+    not read. Before, the walk read every file in full at each call: at
+    each fill batch and each [s] start, the large PDFs of Doc/Technical
+    were read again. Owner, 2026-10-08: "it should do this once per
+    survey". The list and the copy rule do not change. With ``saved``
+    False (questionnaire_documents), the walk reads every file and writes
+    no file, as before.
     """
     found: list[Path] = []
     seen: dict[str, bytes] = {}
+    hashes = _SavedHashes(survey if saved else None)
     for root in _roots(survey):
         folder = root.joinpath(*tail)
         if not folder.is_dir():
             continue
         try:
-            batch = sorted(p for p in folder.iterdir()
-                           if p.is_file() and not p.name.startswith(".")
-                           and not p.name.startswith("~$")
-                           and p.suffix.lower() in extensions)
+            files = [p for p in folder.iterdir() if p.is_file()]
         except OSError:
             continue
+        batch = sorted(p for p in files
+                       if not p.name.startswith(".")
+                       and not p.name.startswith("~$")
+                       and p.suffix.lower() in extensions)
+        hashes.listed(folder, {p.name for p in files})
         for path in batch:
-            digest = _content_digest(path)
+            digest = hashes.digest(path)
             if path.name in seen and seen[path.name] == digest:
                 continue
             seen[path.name] = digest
             found.append(path)
+    hashes.save()
     return found
 
 
@@ -452,10 +629,18 @@ def doc_folder_files(survey: Path | str, folder: str,
     codebooks of Doc/Technical. Owner, 2026-10-01: "on prep's label
     fill, it should do it not only for pdf but also for xls xlsx csv and
     xml".
+
+    CHANGED (2026-10-08, doc hash once): the walk keeps the hash of each
+    file in the saved document hashes, Work/harmonization/doc-hashes.json,
+    and a later call reads no unchanged file (_SavedHashes). The document
+    list and the chain check call it at each fill batch and each [s] start.
+    The list does not change. Owner, 2026-10-08: "it should do this once
+    per survey".
     """
     return _pdfs_under(Path(survey), "Doc", folder,
                        extensions=frozenset(str(item).lower()
-                                            for item in extensions))
+                                            for item in extensions),
+                       saved=True)
 
 
 def questionnaire_documents(survey: Path | str) -> tuple[list[Path], bool]:

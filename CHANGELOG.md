@@ -17,6 +17,44 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: each document is hashed once per survey (hash: pending)
+
+What changed: the walk that lists the files of Doc/Questionnaires and
+Doc/Technical for the agents' document list, the chain check, the plan page
+and prep's label fill now keeps the hash of each file in
+`Work/harmonization/doc-hashes.json`, the **saved document hashes**.
+- A later walk takes the saved hash of a file whose path, size and
+  modification time did not change. It does not read the file.
+- A new or changed file (another size or modification time) is read, and
+  its hash is saved. A file that left its folder leaves the saved file.
+- The list of files does not change. A copy (the same name and the same
+  bytes in a later root) still counts once, by the same rule.
+- With no Work/harmonization folder, or with a saved file that does not
+  read, or a write that fails, the walk reads each file as before. It never
+  stops a run.
+- The questionnaire list of the plan page, the payload and the resume scan
+  reads each file as before and writes no file, so the resume scan still
+  writes no file.
+
+Why: the walk read every file of the folder in full at each call, to count
+a copy once. It runs at each fill batch and each [s] start (the document
+list and the chain check), and the large PDFs of Doc/Technical sit in two
+roots. The owner saw about 5 minutes between Enter in [s] and the first
+request on GHA 2025 QLFS. The owner, 2026-10-08: "it should do this once
+per survey". On the Mac, on an invented survey with 1,280 MB in Doc (4
+files of 150 MB and 2 of 20 MB, each in the master and the harmonized
+folder): the walks of one [s] start or fill batch took 3.73 to 4.37 s before,
+and 0.003 s from the second start on (three runs). The first walk of
+Doc/Technical took 1.86 to 2.34 s, as before. The files sat on the local disk of the Mac, which
+ran many other tests at the time. A OneDrive laptop was not measured.
+
+What you will see: the second and later [s] starts and fill batches of a
+survey begin sooner. The first walk of a survey still reads each file once.
+The payload hash check, the chain check and the sign-in are not changed.
+The file keeps file names, sizes, dates and hashes, and no data value.
+
+---
+
 ## 2026-10-08: the start of a session shows each step, and one sign-in serves 60 minutes (hash: pending)
 
 What changed:

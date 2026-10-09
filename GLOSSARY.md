@@ -1227,6 +1227,23 @@ numbers and rule lines, and no data value. The PDF search also stops at 20
 hit pages, the pages that the fill gets. Owner, 2026-10-08: "it should do
 this once per survey".
 
+**Saved document hashes.** The file `Work/harmonization/doc-hashes.json`.
+The walk that lists the files of Doc/Questionnaires and Doc/Technical for
+the agents' document list, the chain check, the plan page and prep's label
+fill counts a copy once: a file with the name and the bytes of a file of an
+earlier root (the survey folder, then the master and harmonized folders) is
+not listed again. To compare the bytes, the walk takes the SHA-256 hash of
+each file. The file keeps that hash for each file, with the path of the
+file below the survey, its size and its modification time. A later walk takes the saved hash of a
+file whose size and modification time did not change, and it does not read
+the file. A new or changed file is read, and its hash is saved. A file that
+left its folder leaves the saved file. The walk writes the file only when
+Work/harmonization exists. A saved file that does not read, or a write
+that fails, is ignored, and the walk reads each file as before. The
+questionnaire list of the plan page, the payload and the resume scan does
+not use the file. The file keeps file names, sizes, dates and hashes, and
+no data value. Owner, 2026-10-08: "it should do this once per survey".
+
 **Data minimum age.** The youngest approved age with an answer in the column
 that a minlaborage or ed_mod_age proposal names first (the school attendance
 question for ed_mod_age, the first question of the labour module for
