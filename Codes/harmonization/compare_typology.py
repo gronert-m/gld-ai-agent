@@ -327,7 +327,11 @@ class Record:
         # CHANGED (2026-10-07, check round 1): a rename (SR) is a flag, as
         # design 2.1 says. Owner, 2026-10-06: "If different name we have to
         # flag it".
-        if self.changes or self.match == "SR":
+        # CHANGED (2026-10-09, compare groups): a new source variable (NN)
+        # is a flag too. It was "none". The owner approved the flag on
+        # 2026-10-09 ("Yes, as shown"): the agents read a new variable in
+        # the find, and code never pairs it with a GLD variable.
+        if self.changes or self.match in ("SR", "NN"):
             return "flag"
         return "note" if self.notes else "none"
 

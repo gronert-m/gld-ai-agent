@@ -3753,8 +3753,10 @@ back to the source name by position.
 (new question, same name: the name was reused), NN (added) and DR
 (dropped). The owner's four cells are SS, SR, NS and the pair NN and DR.
 SR is a flag: its record has the severity `flag`, the plan gives the
-reason SR, the page has a "Renamed" line for each `reuse_renamed`
-variable, and NOTES of a reused card names each rename.
+reason SR, the page shows each renamed variable in **source group** 3,
+and NOTES of a reused card names each rename. NN is a flag too
+(2026-10-09): the page lists each **new source variable** in source group
+4.
 
 **Change code.** A change inside a kept question: C1 (the code list or the
 value labels), C2 (the missing share), C3 (the storage or the unit), C4 (a
@@ -3834,6 +3836,20 @@ card says "reused from GEO 2023 V03, lines ..." and has the keys [a], [s],
 whose reference do-file changed after harmonize-compare wrote it. The run
 then builds no **reused card** and says "The reuse plan is out of date. Run
 harmonize-compare again."
+
+**Source group.** One of the five groups of the harmonize-compare page. Each
+agent variable is in one group, the group of its most serious **raw
+input**: 5 lost source (an input is dropped, DR, or its name now holds a
+new question, NS), 3 changed source name (SR), 2 same source name with
+changed content (a change code or the reason L1 or L2), 1 same source name
+(SS), and 4 no source in the reference year (the variable has no raw
+input). The groups come from the **reuse plan**, never from the words of a
+name.
+
+**New source variable.** A raw variable of the new year with no partner in
+the reference year (match code NN). The page lists it with its label in
+**source group** 4, and the agents read it in the find. Code never pairs it
+with a GLD variable.
 
 ## Industry and occupation codes
 

@@ -32,13 +32,27 @@ cards (compare_plan._reuse_cards), and the harmonization run builds them
 file of survey 1, which is the reference result of its own do-file
 (compare_gate.py). The page says how many cards code builds, and it names
 each variable that the gate refused.
+
+CHANGED (2026-10-09, compare groups): the page puts each agent variable in
+one of five groups, by what happened to its source variables (group_of).
+Owner, 2026-10-09: "1. Variables that are the same name ... 2. Variables
+that changed names ... 3. New and relevant source variables ... 4. Lost
+variables and not changed name ... Are we missing anything?", and "i like
+that minimalist and colored". The owner approved the layout ("Yes, as
+shown"). The groups, the counts and the words come from the plan and the
+comparison, never from the words of a name. Code lists each new source
+variable with its label, and it never pairs one with a GLD variable. The
+plain page and the styled page hold the same words; the styled page adds
+the colors, the box and the rules of the plan page and the cards.
 """
 from __future__ import annotations
 
 import os
+import re
 import sys
+import textwrap
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Sequence
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -46,7 +60,10 @@ if str(HERE) not in sys.path:
 
 import compare_inventory as inventory  # noqa: E402
 import compare_plan  # noqa: E402
+import compare_typology as typology  # noqa: E402
 import plan_page  # noqa: E402
+
+theme = plan_page.theme
 
 USAGE = 'harmonize-compare "<survey 1 folder>" "<survey 2 folder>"'
 
@@ -82,81 +99,652 @@ def _safe_folder(new: inventory.Survey) -> Path:
     return folder
 
 
-def page_reason(entry: dict[str, Any], new: inventory.Survey) -> str:
-    """The first reason of a variable, for its page line. The dropped
-    inputs of one variable share one line."""
-    reasons = entry["reasons"]
-    if not reasons:
-        return ""
-    dropped = [compare_plan.short(item["input"]) for item in reasons
-               if item["code"] == "DR"]
-    if reasons[0]["code"] == "DR" and len(dropped) > 1:
-        shown = dropped[:3]
-        rest = len(dropped) - len(shown)
-        names = ", ".join(shown) + (f" and {rest} more" if rest else "")
-        if not rest:
-            names = ", ".join(shown[:-1]) + " and " + shown[-1]
-        return f"{names} are not in {new.label}."
-    return reasons[0]["text"]
+# ---------------------------------------------------------------------------
+# the groups of the page
+# ---------------------------------------------------------------------------
+
+# CHANGED (2026-10-09, compare groups): the five groups of the page. The
+# owner approved the layout on 2026-10-09 ("Yes, as shown").
+SAME, CHANGED, RENAMED, NO_SOURCE, LOST = 1, 2, 3, 4, 5
+GROUP_ORDER = (SAME, CHANGED, RENAMED, NO_SOURCE, LOST)
+# The reasons of a change in the content of a source variable that a block
+# reads: the change codes, and the literal-code tests of the logic.
+CHANGED_CODES = frozenset({"C1", "C2", "C3", "C4", "C5", "L1", "L2"})
+# The reasons that the cell "coded in" of group 4 already says.
+NO_SOURCE_CODES = frozenset({"X1", "X3"})
+NEW_QUESTION = "the name now holds a new question"
+
+
+def group_of(entry: dict[str, Any]) -> int:
+    """The group of one agent variable of the plan: the group of its most
+    serious source input. Lost (an input with match DR, or NS) comes before
+    renamed (SR), renamed before changed content (a change code or a
+    literal-code test), and changed content before the same source (SS).
+    A variable with no source input in the reference is group 4.
+
+    The rules follow the classes (compare_plan._classes): a change code of
+    a context input (a sort or group key) gives no reason, so it changes no
+    group either."""
+    inputs = entry.get("inputs") or []
+    matches = {item.get("match") for item in inputs}
+    if matches & {"DR", "NS"}:
+        return LOST
+    if "SR" in matches or entry.get("renames"):
+        return RENAMED
+    if any(item["code"] in CHANGED_CODES for item in entry.get("reasons") or []):
+        return CHANGED
+    return SAME if inputs else NO_SOURCE
+
+
+def coded(entry: dict[str, Any]) -> tuple[bool, str]:
+    """The cell "coded in" of a group-4 variable: (True, "no source
+    variable") when the reference block codes it, or (False, the reason)
+    when the reference leaves it missing (X3) or has no block (X1)."""
+    codes = {item["code"] for item in entry.get("reasons") or []}
+    if "X1" in codes:
+        return False, "no block"
+    if "X3" in codes:
+        return False, "left missing"
+    return True, "no source variable"
+
+
+def groups(result: compare_plan.Result) -> dict[int, list[dict[str, Any]]]:
+    """Each agent variable once, in plan order. Group 4 lists the coded
+    variables first. The variables that code builds in every run are in no
+    group."""
+    held: dict[int, list[dict[str, Any]]] = {number: [] for number in GROUP_ORDER}
+    for entry in result.variables:
+        if entry["class"] != "built_by_code":
+            held[group_of(entry)].append(entry)
+    held[NO_SOURCE].sort(key=lambda entry: not coded(entry)[0])
+    return held
+
+
+def next_step(entry: dict[str, Any]) -> str:
+    """The column "next": the plan outcome of the variable."""
+    if entry["class"] in ("review", "redo"):
+        return entry["class"]
+    return "code card" if entry["card"]["source"] == "code" else "agent"
+
+
+NEXT_COLORS = {"code card": "g", "review": "y", "redo": "r"}
+
+
+def _natural(name: str) -> list:
+    return [int(part) if part.isdigit() else part.casefold()
+            for part in re.split(r"(\d+)", name)]
+
+
+_STEM = re.compile(r"^(?P<stem>.+_)(?P<number>\d+)$")
+
+
+def name_list(names: Iterable[str], *, sort: bool = False,
+              last_and: bool = False) -> str:
+    """The names of one cell, each once. Three or more names whose short
+    codes share one stem (G3_1_Methods_used, G3_2_Methods_used, ...) show as
+    their codes at the place of the first one, and a run of three or more
+    numbers shows as "G3_1 to G3_11". Other names show in full."""
+    seen: list[str] = []
+    for name in names:
+        if name and name not in seen:
+            seen.append(name)
+    if sort:
+        seen.sort(key=_natural)
+    families: dict[str, list[tuple[int, str, str]]] = {}
+    for name in seen:
+        code = compare_plan.short(name)
+        match = _STEM.match(code)
+        if match:
+            families.setdefault(match.group("stem"), []).append(
+                (int(match.group("number")), code, name))
+    pieces_of: dict[str, list[str]] = {}
+    for members in families.values():
+        codes = [code for _, code, _ in members]
+        if len(members) < 3 or len(set(codes)) != len(codes):
+            continue
+        runs: list[list[tuple[int, str, str]]] = []
+        for member in sorted(members):
+            if runs and member[0] == runs[-1][-1][0] + 1:
+                runs[-1].append(member)
+            else:
+                runs.append([member])
+        pieces: list[str] = []
+        for run in runs:
+            if len(run) >= 3:
+                pieces.append(f"{run[0][1]} to {run[-1][1]}")
+            else:
+                pieces.extend(code for _, code, _ in run)
+        pieces_of[members[0][2]] = pieces
+        for _, _, name in members[1:]:
+            pieces_of[name] = []
+    parts: list[str] = []
+    for name in seen:
+        parts.extend(pieces_of.get(name, [name]))
+    if last_and and len(parts) > 1:
+        return ", ".join(parts[:-1]) + " and " + parts[-1]
+    return ", ".join(parts)
+
+
+def source_text(entry: dict[str, Any]) -> str:
+    """The source cell of groups 1 and 2: the inputs in plan order, then
+    the inputs that reach the block through a helper."""
+    inputs = entry.get("inputs") or []
+    main = [item["name"] for item in inputs if item.get("role") != "helper"]
+    helpers = [item["name"] for item in inputs if item.get("role") == "helper"]
+    if main and helpers:
+        return (name_list(main) + "; helpers "
+                + name_list(helpers, last_and=True))
+    return name_list(main or helpers)
+
+
+def _plain_reason(item: dict[str, Any]) -> str:
+    """A reason of the plan as the end of a line that starts with "check:"
+    or "changed:". The first word of a fixed sentence of the plan (The,
+    Its, It) becomes small. A change code of an input reads
+    "<code>: <finding>", and the finding is a fixed sentence too, so its
+    first letter becomes small. A name keeps its case."""
+    text = item["text"]
+    prefix = compare_plan.short(item.get("input") or "") + ": "
+    if item.get("input") and text.startswith(prefix):
+        rest = text[len(prefix):]
+        return prefix + rest[:1].lower() + rest[1:]
+    first, _, rest = text.partition(" ")
+    if first in ("The", "Its", "It"):
+        return first.lower() + (" " + rest if rest else "")
+    return text
+
+
+def reason_line(entry: dict[str, Any], group: int) -> str | None:
+    """The one reason line of a review or redo row: "changed: ..." in group
+    2 and "check: ..." elsewhere, from the first reason of the plan that the
+    row does not already say. Group 5 says its reason in its columns."""
+    if entry["class"] not in ("review", "redo") or group == LOST:
+        return None
+    for item in entry.get("reasons") or []:
+        code = item["code"]
+        if group == CHANGED and code not in CHANGED_CODES:
+            continue
+        if group == RENAMED and code == "SR":
+            continue
+        if group == NO_SOURCE and code in NO_SOURCE_CODES:
+            continue
+        word = "changed" if group == CHANGED else "check"
+        return f"{word}: {_plain_reason(item)}"
+    return None
+
+
+def answer_lines(result: compare_plan.Result) -> list[str]:
+    """The answer of the page in two lines. The report keeps its own
+    headline (compare_plan.headline)."""
+    counts = result.counts()
+    reusable = counts["reuse"] + counts["reuse_renamed"]
+    agents = reusable + counts["review"] + counts["redo"]
+    first = (f"{result.new.label} can reuse {reusable} of the {agents} agent "
+             f"variables of {result.reference.label}.")
+    by_code, by_agent = counts["card_by_code"], counts["card_by_agent"]
+    parts = []
+    if counts["review"]:
+        parts.append(f"{counts['review']} to review")
+    if counts["redo"]:
+        parts.append(f"{counts['redo']} from zero")
+    second = f"Code builds {by_code} card{'s' if by_code != 1 else ''}. "
+    if not by_agent:
+        second += "The agents write no card."
+    else:
+        second += (f"The agents write {by_agent}"
+                   + (": " + ", ".join(parts) if parts else "") + ".")
+    return [first, second]
+
+
+def _unused(result: compare_plan.Result) -> str | None:
+    """The source variables that no reference block reads: the dropped ones
+    and the flagged ones (report section 4.2)."""
+    records = result.comparison.records
+    gone = sum(1 for record in records
+               if record.match == "DR" and not record.used_by)
+    changed = sum(1 for record in records
+                  if record.match in ("SS", "SR", "NS") and record.changes
+                  and not record.used_by)
+    year = result.reference.year
+    if gone and changed:
+        return (f"{gone} other source variable{'s are' if gone != 1 else ' is'} "
+                f"gone and {changed} changed, but no {year} block reads them.")
+    if gone:
+        return (f"{gone} other source variable{'s are' if gone != 1 else ' is'} "
+                f"gone, but no {year} block reads {'them' if gone != 1 else 'it'}.")
+    if changed:
+        return (f"{changed} other source variable{'s' if changed != 1 else ''} "
+                f"changed, but no {year} block reads "
+                f"{'them' if changed != 1 else 'it'}.")
+    return None
+
+
+def check_flags(result: compare_plan.Result) -> list[list[str]]:
+    """The flags of the section "check before you run", each as its
+    paragraphs, from the facts of this run."""
+    ref, new = result.reference, result.new
+    flags: list[list[str]] = []
+    for note in result.assembly:
+        reads = typology._code_list(note["reads"])
+        flags.append([f"Line {note['line']} of the {ref.year} do-file reads "
+                      f"{reads}, and {new.label} has no {reads}.",
+                      f"Check the assembly of {new.label}."])
+    held = result.questionnaires
+    if held.get("same_as"):
+        years = typology._code_list(held["same_as"])
+        if held.get("files", 0) == 1:
+            flags.append([f"{new.label} holds the same questionnaire file as "
+                          f"{years}. It may be an old copy, so the command "
+                          "does not use it as evidence."])
+        else:
+            flags.append([f"{new.label} holds the same questionnaire files as "
+                          f"{years}. They may be old copies, so the command "
+                          "does not use them as evidence."])
+    gate = result.gate or {}
+    if gate.get("problem"):
+        flags.append([f"The fidelity gate cannot run: {gate['problem']} Each "
+                      "reusable variable goes to its agent."])
+    elif gate.get("older"):
+        checked = [entry["card"]["gate"] for entry in result.variables
+                   if entry["card"]["source"] == "code"
+                   and entry["card"].get("gate")]
+        text = (f"The {ref.label} harmonized file is older than its do-file.")
+        if checked:
+            low = min(checked, key=lambda item: (item.get("share", 0.0),
+                                                 item.get("agree", 0)))
+            whole = all(item.get("agree") == item.get("rows") for item in checked)
+            text += (f" The code cards still matched "
+                     f"{'' if whole else 'at least '}{low.get('agree', 0):,} of "
+                     f"{low.get('rows', 0):,} rows.")
+        else:
+            text += " The gate still decides."
+        flags.append([text])
+    refused = list(gate.get("refused") or [])
+    if refused:
+        many = len(refused) != 1
+        flags.append([f"The fidelity gate refused the code card"
+                      f"{'s' if many else ''} of {typology._code_list(refused)}, "
+                      f"so {'their agents write them' if many else 'its agent writes it'}. "
+                      f"The report gives the reason{'s' if many else ''}."])
+    labels = [record.name for record in result.comparison.records
+              if record.label_changed()]
+    unused = _unused(result)
+    if labels:
+        count = len(labels)
+        paragraphs = [f"{count} label{'s' if count != 1 else ''} changed "
+                      f"{'their' if count != 1 else 'its'} words: "
+                      + ", ".join(labels) + "."]
+        if unused:
+            paragraphs.append(unused)
+        flags.append(paragraphs)
+    elif unused:
+        flags.append([unused])
+    flags.append([f"Reuse copies the {ref.year} choices, faults included."])
+    return flags
+
+
+# ---------------------------------------------------------------------------
+# the lines of the page
+# ---------------------------------------------------------------------------
+
+LINE_LIMIT = plan_page.LINE_LIMIT
+INDENT = 9
+PROSE = 80
+MARK = 6
+NAME_WIDTH = max(18, max(len(variable) for variable, _
+                         in compare_plan.agent_variables()) + 2)
+SOURCE_WIDTH = 41
+PLAIN_MARKS = {"done": "ok", "flag": "flag"}
+MARK_COLORS = {"done": "g", "flag": "y"}
+
+Segment = tuple[str, "str | None"]
+
+
+def _wrap(text: str, width: int, hard: int) -> list[str]:
+    """Wrap at words. A word longer than ``hard`` breaks, so no line passes
+    the line limit; a word up to ``hard`` stays whole."""
+    words: list[str] = []
+    for word in str(text).split():
+        while len(word) > hard > 0:
+            words.append(word[:hard])
+            word = word[hard:]
+        words.append(word)
+    return textwrap.wrap(" ".join(words), max(width, 1), break_long_words=False,
+                         break_on_hyphens=False) or [""]
+
+
+def _row(cells: Sequence[tuple[str, str | None]], starts: Sequence[int],
+         widths: Sequence[int]) -> list[list[Segment]]:
+    """The lines of one table row. Each cell wraps at words under its
+    column. When a line of a cell is too long for its column, the next
+    cells start on the line after that cell."""
+    pieces = [_wrap(text, widths[i], LINE_LIMIT - starts[i])
+              for i, (text, _) in enumerate(cells)]
+    offsets = [0]
+    for i in range(1, len(cells)):
+        room = starts[i] - starts[i - 1] - 1
+        over = any(len(piece) > room for piece in pieces[i - 1])
+        offsets.append(offsets[-1] + (len(pieces[i - 1]) if over else 0))
+    total = max(offset + len(held) for offset, held in zip(offsets, pieces))
+    lines: list[list[Segment]] = []
+    for k in range(total):
+        segments: list[Segment] = []
+        column = 0
+        for i, (_, color) in enumerate(cells):
+            j = k - offsets[i]
+            if not 0 <= j < len(pieces[i]) or not pieces[i][j]:
+                continue
+            segments.append((" " * max(starts[i] - column, 1 if column else 0),
+                             None))
+            segments.extend(_painted(pieces[i][j], color))
+            column = max(starts[i], column) + len(pieces[i][j])
+        lines.append(segments)
+    return lines
+
+
+def _painted(text: str, color: str | None) -> list[Segment]:
+    """One cell piece. The colors "mark g" and "mark r" paint only the
+    first character, the check mark or the cross."""
+    if color and color.startswith("mark "):
+        return [(text[:1], color[5:]), (text[1:], None)]
+    return [(text, color)]
+
+
+class _Page:
+    """The output of the page through the screen of the plan page.
+
+    Each line is built from segments of text and color. The plain line and
+    the styled line hold the same words; the styled line adds colors.
+    The plain form on a stream (a pipe, a file, the mailbox console.log)
+    stamps the clock time on the title and on the first answer line, as the
+    approved screen shows. The lines of ``say`` and the styled lines have no
+    clock time."""
+
+    def __init__(self, screen: plan_page.Screen) -> None:
+        self.screen = screen
+        self.styled = screen.styled
+        self.stamp = screen.stamp
+        screen.stamp = False
+        # The check mark and the cross of group 4. The styled page takes
+        # them from the glyph set of the console, as the cards do, so the
+        # older Windows console gets its own two characters.
+        self.yes = screen.marks["done"] if self.styled else "✓"
+        self.no = screen.marks["fail"] if self.styled else "✗"
+
+    def put(self, segments: Sequence[Segment] = (), *, stamp: bool = False) -> None:
+        if self.styled:
+            text = "".join(self.screen.c(color, piece) if color else piece
+                           for piece, color in segments)
+        else:
+            text = "".join(piece for piece, _ in segments)
+        if stamp and self.stamp:
+            clock = getattr(self.screen, "_clock", None)
+            moment = clock() if clock else ""
+            body = text[INDENT:] if text.startswith(" " * INDENT) else text
+            text = f"{moment} {body}" if moment else text
+        self.screen.emit(self._encodable(text))
+
+    def _encodable(self, text: str) -> str:
+        """A stream that cannot write a character (a Windows pipe in a code
+        page) gets "?" for it. Screen.emit drops a line that fails."""
+        if getattr(self.screen, "_say", None) is not None:
+            return text
+        encoding = getattr(self.screen.stream, "encoding", None)
+        if not encoding:
+            return text
+        try:
+            text.encode(encoding)
+        except UnicodeEncodeError:
+            return text.encode(encoding, "replace").decode(encoding)
+        except LookupError:
+            pass
+        return text
+
+    def blank(self) -> None:
+        self.screen.emit("")
+
+    def title(self, title: str) -> None:
+        self.blank()
+        if self.styled:
+            self.screen.emit(theme.box(title))
+        else:
+            self.put([(theme.plain_box(title), None)], stamp=True)
+
+    def rule(self, title: str) -> None:
+        self.blank()
+        self.screen.emit(theme.rule(title) if self.styled
+                         else theme.plain_rule(title))
+
+    def group_rule(self, number: int, title: str, count: int) -> None:
+        head = f"{number}. {title}"
+        tail = f"{count} variable{'s' if count != 1 else ''}"
+        dashes = max(4, theme.WIDTH - len(head) - len(tail) - 5)
+        self.blank()
+        if self.styled:
+            line = "─"
+            self.put([("── ", "c"), (head, "b"), (" " + line * dashes, "c"),
+                      (" " + tail, None)])
+        else:
+            self.put([(f"-- {head} " + "-" * dashes + f" {tail}", None)])
+
+    def prose(self, text: str, *, indent: int = INDENT, stamp: bool = False,
+              color: str | None = None) -> None:
+        for index, piece in enumerate(_wrap(text, PROSE - indent,
+                                            LINE_LIMIT - indent)):
+            self.put([(" " * indent, None), (piece, color)],
+                     stamp=stamp and index == 0)
+
+    def mark(self, kind: str, paragraphs: Sequence[str]) -> None:
+        word = PLAIN_MARKS[kind]
+        first = True
+        for paragraph in paragraphs:
+            for piece in _wrap(paragraph, PROSE - MARK, LINE_LIMIT - MARK):
+                head = ([(word, MARK_COLORS[kind]),
+                         (" " * (MARK - len(word)), None)] if first
+                        else [(" " * MARK, None)])
+                self.put(head + [(piece, None)])
+                first = False
+
+    def table(self, cells: Sequence[tuple[str, str | None]],
+              starts: Sequence[int]) -> None:
+        widths = [(starts[i + 1] - starts[i] - 2) if i + 1 < len(starts)
+                  else LINE_LIMIT - starts[i] for i in range(len(starts))]
+        for segments in _row(cells, starts, widths):
+            self.put(segments)
+
+    def under(self, text: str, column: int) -> None:
+        """A line under the second column: a reason, the kept inputs."""
+        for piece in _wrap(text, LINE_LIMIT - column, LINE_LIMIT - column):
+            self.put([(" " * column, None), (piece, None)])
+
+
+def _starts(*widths: int) -> list[int]:
+    held = [INDENT]
+    for width in widths:
+        held.append(held[-1] + width)
+    return held
+
+
+def _header(page: _Page, names: Sequence[str], starts: Sequence[int]) -> None:
+    page.table([(name, "dim") for name in names], starts)
+
+
+def _name_cell(entry: dict[str, Any]) -> tuple[str, str]:
+    return entry["variable"], "c"
+
+
+def _next_cell(entry: dict[str, Any]) -> tuple[str, str | None]:
+    step = next_step(entry)
+    return step, NEXT_COLORS.get(step)
+
+
+def _same_or_changed(page: _Page, rows: list[dict[str, Any]], group: int) -> None:
+    starts = _starts(NAME_WIDTH, SOURCE_WIDTH)
+    _header(page, ("GLD variable", "source variable", "next"), starts)
+    if not rows:
+        page.prose("none")
+    for entry in rows:
+        page.table([_name_cell(entry), (source_text(entry), None),
+                    _next_cell(entry)], starts)
+        line = reason_line(entry, group)
+        if line:
+            page.under(line, starts[1])
+
+
+def _renamed(page: _Page, rows: list[dict[str, Any]],
+             result: compare_plan.Result) -> None:
+    ref, new = result.reference.label, result.new.label
+    one, two = f"name in {ref}", f"name in {new}"
+    starts = _starts(NAME_WIDTH, max(23, len(one) + 3), max(23, len(two) + 3))
+    _header(page, ("GLD variable", one, two, "next"), starts)
+    if not rows:
+        page.prose("none")
+    for entry in rows:
+        pairs: list[tuple[str, str]] = []
+        for item in entry.get("renames") or []:
+            pair = (item["from"], item["to"])
+            if pair not in pairs:
+                pairs.append(pair)
+        for index, (before, after) in enumerate(pairs or [("", "")]):
+            if index == 0:
+                page.table([_name_cell(entry), (before, None), (after, None),
+                            _next_cell(entry)], starts)
+            else:
+                page.table([("", None), (before, None), (after, None),
+                            ("", None)], starts)
+        line = reason_line(entry, RENAMED)
+        if line:
+            page.under(line, starts[1])
+
+
+def _no_source(page: _Page, rows: list[dict[str, Any]],
+               result: compare_plan.Result) -> None:
+    ref, new = result.reference.label, result.new.label
+    one, two = f"coded in {ref}", f"source in {new}"
+    starts = _starts(NAME_WIDTH, max(27, len(one) + 3), max(21, len(two) + 3))
+    _header(page, ("GLD variable", one, two, "next"), starts)
+    if not rows:
+        page.prose("none")
+    for entry in rows:
+        done, text = coded(entry)
+        page.table([_name_cell(entry),
+                    (f"{page.yes if done else page.no} {text}",
+                     "mark g" if done else "mark r"),
+                    ("-", None), _next_cell(entry)], starts)
+        line = reason_line(entry, NO_SOURCE)
+        if line:
+            page.under(line, starts[1])
+    added = [record for record in result.comparison.records
+             if record.match == "NN" and record.new is not None]
+    if not added:
+        page.prose(f"New source variables in {new}: none. A new one shows here "
+                   "with its label, and the agents read it in the find.")
+        return
+    page.prose(f"New source variables in {new}:")
+    longest = max(len(record.new.name) for record in added)
+    width = max(NAME_WIDTH, min(longest + 2, 34))
+    for record in added:
+        label = str(record.new.label or "").strip()
+        page.table([(record.new.name, None),
+                    (f"\"{label}\"" if label else "no label", None)],
+                   _starts(width))
+    page.prose("The agents read them in the find. Code pairs none with a GLD "
+               "variable." if len(added) != 1 else
+               "The agents read it in the find. Code pairs it with no GLD "
+               "variable.")
+
+
+def _lost(page: _Page, rows: list[dict[str, Any]],
+          result: compare_plan.Result) -> None:
+    ref, new = result.reference.label, result.new.label
+    one = f"source in {ref} that {new} does not have"
+    starts = _starts(NAME_WIDTH, max(49, len(one) + 3))
+    _header(page, ("GLD variable", one, "next"), starts)
+    if not rows:
+        page.prose("none")
+    for entry in rows:
+        inputs = entry.get("inputs") or []
+        dropped = [item["name"] for item in inputs if item.get("match") == "DR"]
+        reused = []
+        for item in inputs:
+            if item.get("match") == "NS" and item["name"] not in reused:
+                reused.append(item["name"])
+        text = ", ".join(part for part in (
+            name_list(dropped, sort=True),
+            ", ".join(f"{name} ({NEW_QUESTION})" for name in reused)) if part)
+        page.table([_name_cell(entry), (text, None), _next_cell(entry)], starts)
+        kept = [item["name"] for item in inputs
+                if item.get("match") not in ("DR", "NS")]
+        if kept:
+            page.under("kept: " + name_list(kept), starts[1])
+
+
+GROUP_TITLES = {
+    SAME: "same source name",
+    CHANGED: "same source name, changed content",
+    RENAMED: "changed source name",
+    LOST: "lost source",
+}
 
 
 def show(screen: plan_page.Screen, result: compare_plan.Result,
          folder: Path) -> None:
     ref, new = result.reference, result.new
     version = inventory.gld_version(result.gld)
-    screen.box(f"HARMONIZE-COMPARE · {ref.label} ({version} do-file) and "
+    page = _Page(screen)
+    page.title(f"HARMONIZE-COMPARE · {ref.label} ({version} do-file) and "
                f"{new.label}")
-    screen.blank()
+    page.rule("the answer")
+    lines = answer_lines(result)
     if ref.year > new.year:
-        screen.line(f"The reference year {ref.year} is later than the new "
-                    f"year {new.year}.")
-    for line in compare_plan.headline(result):
-        screen.line(line)
-    # CHANGED (2026-10-07, check round 1): a reuse_renamed variable gets a
-    # flag line that names the rename. Owner, 2026-10-06: "If different
-    # name we have to flag it".
-    look = [entry for entry in result.variables
-            if entry["class"] in ("redo", "review", "reuse_renamed")]
-    if look:
-        screen.blank()
-        for kind, word in (("redo", "Redo"), ("review", "Review"),
-                           ("reuse_renamed", "Renamed")):
-            for entry in look:
-                if entry["class"] != kind:
-                    continue
-                text = (compare_plan.rename_text(entry["renames"], new)
-                        if kind == "reuse_renamed" else page_reason(entry, new))
-                screen.mark("flag", f"{word:<7} {entry['variable']:<16} {text}")
-    screen.blank()
-    screen.line(compare_plan.LIMITS_TEXT[0])
-    screen.line(compare_plan.raw_line(result))
-    line = compare_plan.questionnaire_line(result)
-    if line:
-        screen.mark("flag", line)
-    labels = sum(1 for record in result.comparison.records
-                 if record.label_changed())
-    if labels:
-        screen.line(f"Notes: {labels} label{'s' if labels != 1 else ''} "
-                    "changed their words. See the report.")
-    for note in result.assembly:
-        screen.mark("flag", note["text"])
-    # CHANGED (2026-10-07, part B): the gate lines and the run line. The
-    # line "The harmonization run does not read the plan yet." is gone.
-    for line in compare_plan.gate_lines(result):
-        screen.mark("flag", line)
-    for entry in result.variables:
-        if entry["variable"] in (result.gate or {}).get("refused", []):
-            gate = entry["card"].get("gate") or {}
-            screen.mark("flag", f"Gate    {entry['variable']:<16} "
-                        f"{gate.get('text', '')}")
-    screen.line(compare_plan.RUN_LINE)
-    screen.blank()
+        lines.insert(0, f"The reference year {ref.year} is later than the new "
+                        f"year {new.year}.")
+    for index, line in enumerate(lines):
+        page.prose(line, stamp=index == 0)
+    held = groups(result)
+    for number in GROUP_ORDER:
+        rows = held[number]
+        title = GROUP_TITLES.get(number) or (
+            f"no source in {ref.label}, and new source variables")
+        page.group_rule(number, title, len(rows))
+        if number == SAME:
+            if rows:
+                count = len(rows)
+                page.prose(f"{count} GLD variable{'s read' if count != 1 else ' reads'} "
+                           "source variables with the same name and the same "
+                           f"content in {ref.label} and {new.label}.")
+            _same_or_changed(page, rows, SAME)
+        elif number == CHANGED:
+            _same_or_changed(page, rows, CHANGED)
+        elif number == RENAMED:
+            _renamed(page, rows, result)
+        elif number == NO_SOURCE:
+            _no_source(page, rows, result)
+        else:
+            _lost(page, rows, result)
+    built = [entry["variable"] for entry in result.variables
+             if entry["class"] == "built_by_code"]
+    if built:
+        page.blank()
+        page.prose(f"Code also builds {len(built)} "
+                   f"variable{'s' if len(built) != 1 else ''} in every run: "
+                   + ", ".join(built) + ".")
+    page.rule("check before you run")
+    for flag in check_flags(result):
+        page.mark("flag", flag)
+    page.rule("the files")
     try:
         shown = folder.relative_to(new.container).as_posix()
     except ValueError:
         shown = str(folder)
-    screen.mark("done", f"Wrote {shown}/plan.json, comparison.json and "
-                "report.md.")
+    by_code = result.counts()["card_by_code"]
+    after = (f'Next: harmonization "<{new.label} folder>" builds the {by_code} '
+             f"code card{'s' if by_code != 1 else ''} first."
+             if by_code else
+             f'Next: harmonization "<{new.label} folder>" sends each agent '
+             "variable to its agent.")
+    page.mark("done", ["Wrote plan.json, comparison.json and report.md in",
+                       shown, after])
 
 
 def run(argv: list[str], *, say: Callable[[str], Any] | None = None,

@@ -49,6 +49,12 @@ class CommandCase(unittest.TestCase):
                                      say=lines.append)
         return code, lines
 
+    def flat(self, lines: list[str]) -> str:
+        """The page as one line of words with one space between them, so a
+        sentence that wraps and a table row still match. Added (2026-10-09,
+        compare groups)."""
+        return " ".join(" ".join(lines).split())
+
     def files_under(self, folder: Path) -> set[str]:
         return {path.relative_to(folder).as_posix()
                 for path in folder.rglob("*") if path.is_file()}
@@ -64,32 +70,36 @@ class PageTests(CommandCase):
         before = self.files_under(self.root)
         code, lines = self.command(pair.reference, pair.new)
         self.assertEqual(0, code, lines)
-        page = "\n".join(lines)
+        # CHANGED (2026-10-09, compare groups): the page shows the agent
+        # variables in five groups (owner, 2026-10-09: "Yes, as shown"). The
+        # old lines are gone: "5 variables need a look: ...", the "Redo" and
+        # "Review" flag lines, "Raw variables: ...", "Code builds 0 reused
+        # cards. ..." and the run line. Each assertion below checks the same
+        # fact in its new place. The plan counts at the end do not change.
+        page = self.flat(lines)
         self.assertIn("XYZ 2031 can reuse 33 of the 38 agent variables of "
                       "XYZ 2030.", page)
-        self.assertIn("5 variables need a look: 1 redo and 4 review.", page)
-        self.assertIn("Redo    wage_no_compen   Wage is not in XYZ 2031.", page)
-        self.assertIn("Review  unitwage         Its partner wage_no_compen is "
-                      "redo.", page)
-        self.assertIn("Reuse copies the reference choices, faults included.",
-                      page)
-        self.assertIn("Raw variables: 27 paired, 0 renamed, 0 names reused, "
-                      "1 dropped, 0 added.", page)
+        self.assertIn("Code builds 0 cards. The agents write 38: 4 to review, "
+                      "1 from zero.", page)
+        self.assertIn("-- 5. lost source", page)
+        self.assertIn("wage_no_compen Wage redo", page)
+        self.assertIn("unitwage ✓ no source variable - review check: its "
+                      "partner wage_no_compen is redo.", page)
+        self.assertIn("Reuse copies the 2030 choices, faults included.", page)
         # CHANGED (2026-10-07, part B): the run reads the plan now, so the
         # line "The harmonization run does not read the plan yet." is gone.
         # The page says how many cards code builds. This fixture has no
         # reference harmonized file, so the gate cannot run and code builds
         # no card. The counts below do not change.
-        self.assertIn("The harmonization run builds the code cards from this "
-                      "plan. You approve each one with [a].", page)
-        self.assertIn("Code builds 0 reused cards. 38 variables go to their "
-                      "agents.", page)
+        self.assertIn('Next: harmonization "<XYZ 2031 folder>" sends each '
+                      "agent variable to its agent.", page)
         self.assertIn("The fidelity gate cannot run: XYZ 2030 has no harmonized "
                       "file named XYZ_2030_LFS_V01_M_V02_A_GLD_ALL.dta. Each "
                       "reusable variable goes to its agent.", page)
         self.assertNotIn("does not read the plan yet", page)
-        self.assertIn("Wrote XYZ_2031_LFS_V01_M_V01_A_GLD/Work/harmonization/"
-                      "reuse/plan.json, comparison.json and report.md.", page)
+        self.assertIn("Wrote plan.json, comparison.json and report.md in "
+                      "XYZ_2031_LFS_V01_M_V01_A_GLD/Work/harmonization/reuse",
+                      page)
         after = self.files_under(self.root)
         self.assertEqual({"XYZ_2031_LFS/XYZ_2031_LFS_V01_M_V01_A_GLD/Work/"
                           "harmonization/reuse/" + name
@@ -123,12 +133,15 @@ class PageTests(CommandCase):
         pair = fx.make_pair(self.root, change)
         code, lines = self.command(pair.reference, pair.new)
         self.assertEqual(0, code, lines)
-        page = "\n".join(lines)
+        # CHANGED (2026-10-09, compare groups): a renamed variable is a row of
+        # group 3 with the two names, in place of a "Renamed" flag line. The
+        # line "Raw variables: ..." is gone; the rule of group 3 counts the
+        # three variables. The files do not change.
         for name in ("educat7", "educat_orig", "literacy"):
-            self.assertIn(f"Renamed {name:<16} The NSO renamed Education to "
-                          "Edu_level in XYZ 2031.", page)
-        self.assertIn("Raw variables: 27 paired, 1 renamed, 0 names reused, "
-                      "0 dropped, 0 added.", page)
+            self.assertIn(f"         {name:<18}Education              "
+                          "Edu_level              agent", lines)
+        self.assertIn("-- 3. changed source name ------------------------------ "
+                      "3 variables", lines)
         comparison = json.loads((pair.reuse / "comparison.json").read_text())
         self.assertEqual(["flag"], [record["severity"] for record
                                     in comparison["records"]
@@ -143,7 +156,12 @@ class PageTests(CommandCase):
         pair = fx.make_pair(self.root)
         code, lines = self.command(pair.reference, pair.new)
         self.assertEqual(0, code, lines)
-        self.assertEqual([], [line for line in lines if "Renamed" in line])
+        # CHANGED (2026-10-09, compare groups): the page has no "Renamed"
+        # line any more, so the check looks at group 3: it counts 0
+        # variables and prints "none".
+        at = lines.index("-- 3. changed source name ------------------------------"
+                         " 0 variables")
+        self.assertEqual("         none", lines[at + 2])
         comparison = json.loads((pair.reuse / "comparison.json").read_text())
         self.assertEqual([], [record["id"] for record in comparison["records"]
                               if record["severity"] == "flag"])
@@ -170,8 +188,10 @@ class PageTests(CommandCase):
             .replace("{extra_merge}", "").replace("{assembly}", ""))
         code, lines = self.command(pair.new, pair.reference)
         self.assertEqual(0, code, lines)
-        self.assertIn("The reference year 2031 is later than the new year 2030.",
-                      lines)
+        # CHANGED (2026-10-09, compare groups): the line is in the section
+        # "the answer", indented like the other lines of a section.
+        self.assertIn("         The reference year 2031 is later than the new "
+                      "year 2030.", lines)
 
     def test_no_model_module_is_imported(self):
         """A fresh Python process runs the command with the network closed

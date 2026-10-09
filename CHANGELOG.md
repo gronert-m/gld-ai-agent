@@ -17,6 +17,59 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: the harmonize-compare page shows five source groups (hash: pending)
+
+What changed: the page of `harmonize-compare` puts each agent variable in
+one **source group**, by what happened to its source variables.
+
+- 1, same source name: the source variables have the same name and the
+  same content in the two years.
+- 2, same source name, changed content: a source variable has new codes,
+  new value labels, new label words or other changed statistics, or the
+  reference logic tests a code that the new year does not have.
+- 3, changed source name: the NSO renamed a source variable. The row
+  gives the name in each year.
+- 4, no source in the reference year: the reference codes the variable with
+  no source variable (a constant, for example), or leaves it missing. This
+  group also lists each **new source variable** of the new year with its
+  label. Code never pairs a new source variable with a GLD variable. The
+  agents read it in the find.
+- 5, lost source: a source variable is gone, or its name now holds a new
+  question. A "kept:" line names the inputs that stay.
+- A variable goes to the group of its most serious input: lost, then
+  renamed, then changed content, then the same source. Each row says what
+  comes next: "code card", "agent", "review" or "redo". A review row adds
+  one reason line. One line names the 13 variables that code builds in
+  every run.
+- The section "check before you run" holds the flags of the run: the
+  assembly lines, the questionnaire copies, the age of the harmonized file
+  with the rows that the code cards matched, the gate refusals, the label
+  words, the source variables that no block reads, and the limit of reuse.
+- A new source variable (NN) has the severity `flag` in `comparison.json`.
+  It had `none`. Section 4.3 of `report.md` gives each added variable with
+  its label, and says that each one is a flag. `plan.json` and the classes
+  do not change.
+- On a terminal the page has the colors of the plan page and the cards:
+  blue rules, bold group titles, blue GLD names, green "code card" and
+  "ok", yellow "review" and "flag", red "redo". A pipe, a file and the
+  mailbox console.log get the same words with no color.
+
+Why: the owner, 2026-10-09: "1. Variables that are the same name ... 2.
+Variables that changed names ... 3. New and relevant source variables ...
+4. Lost variables and not changed name ... Are we missing anything?", and
+"i like that minimalist and colored". The owner approved the layout ("Yes,
+as shown"), the list of new source variables ("List them, agents decide")
+and their flag.
+
+What you will see: on GEO 2023 (V03) and GEO 2024 the page says "GEO 2024
+can reuse 27 of the 38 agent variables of GEO 2023. Code builds 12 cards.
+The agents write 26: 9 to review, 2 from zero." Group 1 holds 25 variables,
+group 2 holds 4 (wave, empstat, firmsize_l, firmsize_u), group 3 holds
+none, group 4 holds 7, and group 5 holds lstatus and wage_no_compen. The
+lines "Redo", "Review", "Renamed", "Raw variables" and "Notes" are gone.
+
+---
+
 ## 2026-10-09: a calculation may run for 6 minutes (hash: pending)
 
 What changed: `run_calculation` stops a calculation after 360 seconds (6

@@ -866,11 +866,8 @@ def gate_lines(result: Result) -> list[str]:
     return held
 
 
-def raw_line(result: Result) -> str:
-    counts = result.comparison.counts()
-    return (f"Raw variables: {counts['SS']} paired, {counts['SR']} renamed, "
-            f"{counts['NS']} names reused, {counts['DR']} dropped, "
-            f"{counts['NN']} added.")
+# CHANGED (2026-10-09, compare groups): raw_line, the line "Raw variables:
+# ..." of the page, is gone. The source groups of the page replace it.
 
 
 def questionnaire_line(result: Result) -> str | None:
@@ -979,8 +976,22 @@ def report_text(result: Result, made: str) -> str:
                + (", ".join(_with_users(record) for record in dropped) or "none")
                + ".")
     out.append("")
-    out.append(f"Added ({len(added)}): "
-               + (", ".join(record.new.name for record in added) or "none") + ".")
+    # CHANGED (2026-10-09, compare groups): each added variable with its
+    # label, one line each, and its flag. The line gave the names only. The
+    # owner approved the list of new source variables with their labels and
+    # their flag on 2026-10-09 ("List them, agents decide", "Yes, as shown").
+    if added:
+        out.append(f"Added ({len(added)}):")
+        out.append("")
+        for record in added:
+            label = str(record.new.label or "").strip()
+            out.append(f"- {record.new.name}: "
+                       + (f"\"{_cell(label)}\"" if label else "no label"))
+        out.append("")
+        out.append("Each added variable is a flag. The agents read it in the "
+                   "find. Code pairs it with no GLD variable.")
+    else:
+        out.append("Added (0): none.")
     out.append("")
     out.append(f"Names reused for a new question ({len(reused)}): "
                + (", ".join(_with_users(record) for record in reused) or "none")
