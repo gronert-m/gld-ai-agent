@@ -398,10 +398,15 @@ class ThePeriodCardTests(twc.WeightRunCase):
         card, text, _script = self.run_sur(lambda opening: twc.weight_retained(),
                                            "k", "k", "k", "k", "k", "k", "a", "k",
                                            "k", "k")
-        # The check line is one line, cut with "..." at the card width (item
-        # 15); checker.json holds the whole message.
+        # CHANGED (2026-10-09, the lstatus group): the check line wraps at
+        # words under its text, in place of one line cut with "..." at the
+        # card width (item 15). Owner rule since 2026-10-08: "we don't like
+        # trunctation.... dont put ...". The assertion was the cut line
+        # "... weight is weight / 2 (divide_by_per...". checker.json holds
+        # the whole message, and the card now shows it whole too.
         self.assertIn("FAIL weight rule: weight is a weight for each quarter period: "
-                      "weight is weight / 2 (divide_by_per...", text)
+                      "weight is weight / 2 (divide_by_periods).", " ".join(text.split()))
+        self.assertNotIn("(divide_by_per...", text)
         checker = json.loads(next(
             (self.work / "variables" / "weight" / "attempts").glob("*/checker.json")
         ).read_text())

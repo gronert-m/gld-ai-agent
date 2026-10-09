@@ -23,13 +23,14 @@ What changed: the universe of each labor variable is its **lstatus
 group** (GLOSSARY.md), on every card, and the do-file blanks the values
 outside the group.
 - One table gives the groups, from the three universe checks. The
-  employed (lstatus = 1): empstat, ocusec, contract, underemployment,
-  firmsize_l, firmsize_u, whours, wage_no_compen, unitwage, industry_orig,
-  industrycat_isic, industrycat10, occup_orig, occup_isco and occup. The
-  unemployed (lstatus = 2): unempldur_l and unempldur_u. Outside the labor
-  force (lstatus = 3): potential_lf and nlfreason. lstatus, minlaborage
-  and the deferred variables have no group.
-- The do-file lines added. The template blocks of industry_orig,
+  employed group (lstatus = 1) holds empstat, ocusec, contract,
+  underemployment, firmsize_l, firmsize_u, whours, wage_no_compen,
+  unitwage, industry_orig, industrycat_isic, industrycat10, occup_orig,
+  occup_isco and occup. The unemployed group (lstatus = 2) holds
+  unempldur_l and unempldur_u. The group outside the labor force (lstatus
+  = 3) holds potential_lf and nlfreason. lstatus, minlaborage and the
+  deferred variables have no group.
+- The do-file gets three lines. The template blocks of industry_orig,
   occup_orig and unitwage have no line "lstatus != 1". Their rendered slot
   now ends with `replace industry_orig = "" if lstatus != 1`, `replace
   occup_orig = "" if lstatus != 1` and `replace unitwage = . if lstatus !=
@@ -53,10 +54,11 @@ outside the group.
   person outside the group adds up again.
 - A fail or blocked check line under the verdict wraps at words, in place
   of a cut with "...".
-- Saved results copied for free and re-approved. On the next run, a
-  saved result of a group variable with no record of the group rule gets a
-  free copy that runs with the rule, as the copy of the education-age
-  rule. No model call runs. A result with no decision always gets the
+- The run copies saved results for free and asks to approve them again.
+  On the next run, a saved result of a group variable with no record of
+  the group rule gets a free copy that runs with the rule, as the copy of
+  the education-age rule. No model call runs. A result with no decision
+  always gets the
   copy, and so does a skipped result that failed only on one of the three
   universe checks. An approved result gets the copy when its replay with
   the rule changes, and the copy asks for a new approval. An approved

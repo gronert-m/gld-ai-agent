@@ -249,6 +249,28 @@ class ThePendingTests(unittest.TestCase):
                 saved(other, {})
                 self.assertFalse(section_run._group_rule_pending(other))
 
+    def test_the_failed_test_reads_the_checker_report(self):
+        def report(status, *findings):
+            return {"status": status, "report": {"findings": [
+                {"check": check, "status": state} for check, state in findings]}}
+
+        cases = (
+            ("only the employed universe failed",
+             report("fail", ("employed_universe", "fail"), ("evidence", "review")), True),
+            ("each of the three checks failed",
+             report("fail", ("employed_universe", "fail"),
+                    ("unemployment_duration_universe", "fail"),
+                    ("labor_status_universe", "blocked")), True),
+            ("another check failed too",
+             report("fail", ("employed_universe", "fail"), ("type_domain", "fail")), False),
+            ("another check failed alone", report("fail", ("type_domain", "fail")), False),
+            ("the result passed", report("review", ("employed_universe", "review")), False),
+            ("no checker report", None, False))
+        for name, checker, expected in cases:
+            with self.subTest(case=name), mock.patch.object(
+                    proposal_review, "_read_checker", lambda _root, held=checker: held):
+                self.assertEqual(expected, section_run._failed_on_group_checks(Path("a-1")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,6 @@ import labor_fixtures as lf  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import proposal_runtime as runtime  # noqa: E402
-import schema_catalog as catalog  # noqa: E402
 import specialized_checks  # noqa: E402
 import template_adapter  # noqa: E402
 from test_checker_layer import context, finding  # noqa: E402

@@ -830,7 +830,8 @@ def _failed_on_group_checks(attempt: Path) -> bool:
     blocking = [item.get("check") for item in findings or []
                 if isinstance(item, Mapping)
                 and item.get("status") in proposal_review.BLOCKING_STATUSES]
-    return checker.get("status") == "fail" and bool(blocking) \
+    return isinstance(checker, Mapping) and checker.get("status") == "fail" \
+        and bool(blocking) \
         and all(check in checker_layer.LSTATUS_GROUP_CODES for check in blocking)
 
 
@@ -2792,6 +2793,7 @@ def run_agent(
             # card shows again and can be approved. Another skip stays a
             # skip.
             if kind == "skip" and attempt is not None \
+                    and state_record.decision == "skip" \
                     and attempt.name not in copied \
                     and group_copy(attempt) and _failed_on_group_checks(attempt):
                 copied.add(attempt.name)

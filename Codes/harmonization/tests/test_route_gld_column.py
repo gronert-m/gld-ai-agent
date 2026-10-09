@@ -152,9 +152,17 @@ class TheNumberCardTests(numbers.NumberCardCase):
         self.assertEqual("value of f2", cells[("1", "exact count")])
         self.assertEqual("5", cells[("3", "5 to 9 workers")])
         self.assertEqual(MISSING, cells[("-", "route 1: no value in f2")])
-        self.assertEqual(MISSING, cells[("-", "template line: lstatus is not 1")])
+        # CHANGED (2026-10-09, the rebase of the lstatus universe onto the
+        # GLD column): the 12 invented people with lstatus 2 are outside the
+        # universe "employed (lstatus = 1)", so the route table has the row
+        # "outside the universe (lstatus != 1)" in place of the row
+        # "template line: lstatus is not 1". The assertion named the
+        # template row. The GLD cell of the row is still ". missing".
+        self.assertEqual(MISSING, cells[("-", "outside the universe (lstatus != 1)")])
+        self.assertNotIn(("-", "template line: lstatus is not 1"), cells)
         self.assertEqual(MISSING, cells[("-", "no route fits")])
-        # The rows still add up to the people asked.
+        # The rows still add up to the 40 people of the table: the 28 people
+        # asked and the 12 people outside the universe.
         self.assertEqual(40, sum(people for *_, people in route_cells(lines)))
 
     def test_a_blank_route_shows_missing(self):
