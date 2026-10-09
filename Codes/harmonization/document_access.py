@@ -41,6 +41,9 @@ The module writes no file. It makes no model call and no network call.
 CHANGED (2026-10-08, doc hash once): progress.doc_folder_files, which
 the module calls, saves the document hashes in
 Work/harmonization/doc-hashes.json when that folder exists.
+CHANGED (round 1): plan_view, technical_count and document_set with
+save_hashes False (the resume scan) save no hashes, so the plan page and
+--plan-only write no file before the yes.
 """
 from __future__ import annotations
 
@@ -231,11 +234,15 @@ def _slug(text: str) -> str:
     return held or "document"
 
 
-def _doc_files(survey: Path, folder: str, extensions: Iterable[str]) -> list[Path]:
+def _doc_files(survey: Path, folder: str, extensions: Iterable[str],
+               save: bool = True) -> list[Path]:
+    """The walk of progress.doc_folder_files. ``save`` False writes no
+    saved document hashes (the plan page and the resume scan)."""
     import progress  # noqa: PLC0415
 
     try:
-        return list(progress.doc_folder_files(survey, folder, extensions))
+        return list(progress.doc_folder_files(survey, folder, extensions,
+                                              save=save))
     except OSError:
         return []
 
@@ -254,13 +261,14 @@ class _Codebooks:
     notes: tuple[str, ...] = ()
 
 
-def _codebooks(survey: Path) -> _Codebooks:
-    """Each distinct DDI .xml of Doc/Questionnaires and Doc/Technical."""
+def _codebooks(survey: Path, save: bool = True) -> _Codebooks:
+    """Each distinct DDI .xml of Doc/Questionnaires and Doc/Technical.
+    ``save`` is the flag of _doc_files."""
     found: list[dict] = []
     notes: list[str] = []
     seen: set[str] = set()
     for folder in (QUESTIONNAIRES, TECHNICAL):
-        for path in _doc_files(survey, folder, DDI_EXTENSIONS):
+        for path in _doc_files(survey, folder, DDI_EXTENSIONS, save):
             try:
                 size, sha = _digest(path)
             except OSError:
@@ -349,18 +357,32 @@ class PlanView:
     technical: int = 0
 
 
+# The sha256 of an empty file. technical_count leaves empty files out.
+_EMPTY_SHA = hashlib.sha256(b"").hexdigest()
+
+
 def technical_count(survey: Path | str) -> int:
     """The distinct files (by sha256) of Doc/Technical that the list can
-    hold, empty files left out."""
-    seen: set[str] = set()
-    for path in _doc_files(Path(survey), TECHNICAL, TECHNICAL_EXTENSIONS):
-        try:
-            size, sha = _digest(path)
-        except OSError:
-            continue
-        if size > 0:
-            seen.add(sha)
-    return len(seen)
+    hold, empty files left out.
+
+    CHANGED (2026-10-08, doc hash once, round 1): the sha256 of each file
+    comes from the walk (progress.doc_folder_digests), which takes the
+    saved document hashes of an unchanged file. Before, the count read each
+    listed file in full again (_digest), and each command start counts
+    three times: twice on the plan page and once after the yes
+    (run_start.confirm_questionnaires). The walk writes no file here, so
+    the plan page writes no file before the yes. A file that does not read
+    and an empty file are left out, as before. Owner, 2026-10-08: "it
+    should do this once per survey"."""
+    import progress  # noqa: PLC0415
+
+    try:
+        pairs = progress.doc_folder_digests(Path(survey), TECHNICAL,
+                                            TECHNICAL_EXTENSIONS, save=False)
+    except OSError:
+        return 0
+    return len({sha for _path, sha in pairs
+                if sha is not None and sha != _EMPTY_SHA})
 
 
 def plan_view(survey: Path | str, held: Any) -> PlanView:
@@ -370,7 +392,9 @@ def plan_view(survey: Path | str, held: Any) -> PlanView:
     survey = Path(survey)
     limit = session_limits.attach_max_pages()
     pdfs = [item for item in held.files if item.pdf and item.pages]
-    books = _codebooks(survey).found
+    # CHANGED (2026-10-08, doc hash once, round 1): the walk writes no
+    # saved document hashes, so the plan page writes no file.
+    books = _codebooks(survey, save=False).found
     same_as: dict[str, str] = {}
     for item in pdfs:
         book = ddi_source(item.name, item.path, item.sha256, books)
@@ -411,11 +435,11 @@ def _questionnaire_holder(shared: Mapping[str, Any]) -> dict:
     return result
 
 
-def _technical_key(survey: Path) -> tuple[Any, ...]:
+def _technical_key(survey: Path, save: bool = True) -> tuple[Any, ...]:
     found = []
     for folder, extensions in ((TECHNICAL, TECHNICAL_EXTENSIONS | DDI_EXTENSIONS),
                                (QUESTIONNAIRES, DDI_EXTENSIONS)):
-        for path in _doc_files(survey, folder, extensions):
+        for path in _doc_files(survey, folder, extensions, save):
             try:
                 stat = path.stat()
             except OSError:
@@ -435,7 +459,7 @@ class _Technical:
 
 
 def _technical(survey: Path, shared: Mapping[str, Any],
-               include: tuple[str, ...]) -> _Technical:
+               include: tuple[str, ...], save: bool = True) -> _Technical:
     """The Doc/Technical part of fill_sources: the technical- records, the
     notes, the refs of the flagged Technical tables and of the flagged
     Doc/Questionnaires tables."""
@@ -444,7 +468,7 @@ def _technical(survey: Path, shared: Mapping[str, Any],
 
         sources = label_fill_sources.fill_sources(
             survey, _column_names(shared), with_readability=False,
-            include=include)
+            include=include, save_hashes=save)
     except Exception as error:  # noqa: BLE001 - one line, the run goes on
         return _Technical(notes=(LISTING_NOTE.format(
             reason=type(error).__name__),))
@@ -472,13 +496,18 @@ def _technical(survey: Path, shared: Mapping[str, Any],
 
 
 def document_set(survey: Path | str, shared: Mapping[str, Any], *,
-                 include: Iterable[str] | None = None) -> DocumentSet:
+                 include: Iterable[str] | None = None,
+                 save_hashes: bool = True) -> DocumentSet:
     """The documents of the survey for one payload (cached for the process).
 
     ``include`` holds the refs of the flagged Doc/Technical tables that the
     person included. None takes the answer of confirm_exports in this
     process (none when no question was asked). A bad GLD_ATTACH_MAX_PAGES
-    raises SectionSessionError before any request."""
+    raises SectionSessionError before any request.
+
+    CHANGED (2026-10-08, doc hash once, round 1): ``save_hashes`` False
+    (the resume scan of the plan page) uses the saved document hashes and
+    writes no file. The set is the same."""
     try:
         limit = session_limits.attach_max_pages()
     except ValueError:
@@ -487,12 +516,12 @@ def document_set(survey: Path | str, shared: Mapping[str, Any], *,
     chosen = tuple(sorted(str(item) for item in (
         _INCLUDE.get(str(root), ()) if include is None else include)))
     base = _questionnaire_holder(shared)
-    key = (str(root), _canonical_sha(base), _technical_key(root), limit, chosen,
-           _canonical_sha(_column_names(shared)))
+    key = (str(root), _canonical_sha(base), _technical_key(root, save_hashes),
+           limit, chosen, _canonical_sha(_column_names(shared)))
     if key in _SETS:
         return _SETS[key]
-    technical = _technical(root, shared, chosen)
-    books = _codebooks(root)
+    technical = _technical(root, shared, chosen, save_hashes)
+    books = _codebooks(root, save_hashes)
     questionnaire_ids = frozenset(
         str(item.get("id")) for item in [*base["documents"], *base.get("files", [])])
     known = {str(item.get("sha256")) for item in

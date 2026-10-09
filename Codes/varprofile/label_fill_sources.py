@@ -24,7 +24,8 @@ efficiently how it will send or pick up the information it needs".
 No model call and no network call happens here, and no file is written.
 CHANGED (2026-10-08, doc hash once): progress.doc_folder_files, which
 fill_sources calls, saves the document hashes in
-Work/harmonization/doc-hashes.json when that folder exists.
+Work/harmonization/doc-hashes.json when that folder exists and
+save_hashes is True.
 """
 from __future__ import annotations
 
@@ -400,7 +401,8 @@ def _partial_note(ref: str, folder: str, shape: _Shape) -> SourceNote:
 
 def fill_sources(survey: Path | str, variable_names: Iterable[str], *,
                  with_readability: bool = False,
-                 include: Iterable[str] = ()) -> FillSources:
+                 include: Iterable[str] = (),
+                 save_hashes: bool = True) -> FillSources:
     """The list of the survey's documents for the label fill.
 
     ``variable_names`` are the dataset's variable names. The guard counts
@@ -413,6 +415,10 @@ def fill_sources(survey: Path | str, variable_names: Iterable[str], *,
     payload_builder.questionnaire_manifest raise PayloadBuildError, and the
     error reaches the caller. A Technical PDF that does not open is not
     listed; its document-list entry gives the reason.
+
+    CHANGED (2026-10-08, doc hash once, round 1): ``save_hashes`` False
+    uses the saved document hashes of the walk and writes no file
+    (document_access.document_set for the resume scan of the plan page).
     """
     root = Path(survey)
     names = {folded for folded in (fold_name(name) for name in variable_names)
@@ -463,7 +469,8 @@ def fill_sources(survey: Path | str, variable_names: Iterable[str], *,
             partial.append(_partial_note(record["ref"], QUESTIONNAIRES, shape))
 
     for path in progress.doc_folder_files(root, TECHNICAL,
-                                          TECHNICAL_EXTENSIONS):
+                                          TECHNICAL_EXTENSIONS,
+                                          save=save_hashes):
         ref = payload_builder._relative_ref(path, root)
         size, digest = payload_builder._fingerprint(path)
         if size < 1 or digest in seen:

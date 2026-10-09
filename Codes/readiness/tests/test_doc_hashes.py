@@ -508,5 +508,86 @@ class TestTheResultsOfBefore(unittest.TestCase):
         self.assertIn(f"{MASTER}/Doc/Technical/Codes.csv", rows)
 
 
+class TestAWalkWithNoSave(WithSurvey):
+    """save False (the plan page and the resume scan, round 1) uses the
+    saved hashes and writes no file. Added (2026-10-08, doc hash once,
+    round 1): the plan page and --plan-only write no file before the yes."""
+
+    def technical(self, **options):
+        reads = Reads()
+        with reads.patch():
+            listed = progress.doc_folder_files(
+                self.survey, "Technical", TECHNICAL_EXTENSIONS, **options)
+        return listed, reads.paths
+
+    def test_a_cold_walk_with_no_save_writes_no_file(self):
+        for _ in range(2):
+            listed, reads = self.technical(save=False)
+            self.assertEqual(old_walk(self.survey, "Doc", "Technical",
+                                      extensions=TECHNICAL_EXTENSIONS), listed)
+            # No saved hashes, so each walk reads the 6 files.
+            self.assertEqual(6, len(reads))
+        self.assertFalse(self.index.exists())
+        # The other direction: the walk of the fill (the default) saves.
+        self.technical()
+        self.assertTrue(self.index.is_file())
+
+    def test_a_warm_walk_with_no_save_reads_no_file(self):
+        self.technical()
+        listed, reads = self.technical(save=False)
+        self.assertEqual([], reads)
+        self.assertEqual(old_walk(self.survey, "Doc", "Technical",
+                                  extensions=TECHNICAL_EXTENSIONS), listed)
+
+    def test_a_changed_file_is_hashed_and_not_saved(self):
+        self.technical()
+        saved = self.index.read_bytes()
+        changed = self.survey / MASTER / "Doc" / "Technical" / "Notes.txt"
+        changed.write_bytes(b"Other invented notes, a longer text.\n")
+        (self.survey / MASTER / "Doc" / "Technical" / "Codes.csv").unlink()
+        listed, reads = self.technical(save=False)
+        self.assertEqual(["Notes.txt"], reads)
+        self.assertEqual(old_walk(self.survey, "Doc", "Technical",
+                                  extensions=TECHNICAL_EXTENSIONS), listed)
+        # Neither the new row nor the removed row reaches the file.
+        self.assertEqual(saved, self.index.read_bytes())
+        # The other direction: the default walk saves both changes.
+        self.technical()
+        self.assertNotEqual(saved, self.index.read_bytes())
+        self.assertNotIn(f"{MASTER}/Doc/Technical/Codes.csv", self.rows())
+
+    def test_the_digests_are_the_hashes_of_the_listed_files(self):
+        for save in (True, False, True):
+            with self.subTest(save=save):
+                pairs = progress.doc_folder_digests(
+                    self.survey, "Technical", TECHNICAL_EXTENSIONS, save=save)
+                self.assertEqual(progress.doc_folder_files(
+                    self.survey, "Technical", TECHNICAL_EXTENSIONS),
+                    [path for path, _sha in pairs])
+                self.assertEqual(
+                    [hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path, _sha in pairs], [sha for _path, sha in pairs])
+
+    def test_an_unreadable_file_has_no_digest(self):
+        locked = self.survey / HARMONIZED / "Doc" / "Technical" / "Codes.csv"
+        locked.write_bytes(b"code,label\n9,Other\n")
+        locked.chmod(0)
+        # tearDown removes the folder first, so the mode goes back only
+        # when the file is still there.
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o644))
+        try:
+            locked.read_bytes()
+        except OSError:
+            pass
+        else:
+            self.skipTest("the file stays readable for this user")
+        pairs = dict(progress.doc_folder_digests(
+            self.survey, "Technical", TECHNICAL_EXTENSIONS, save=False))
+        self.assertIsNone(pairs[locked])
+        master = self.survey / MASTER / "Doc" / "Technical" / "Codes.csv"
+        self.assertEqual(hashlib.sha256(master.read_bytes()).hexdigest(),
+                         pairs[master])
+
+
 if __name__ == "__main__":
     unittest.main()

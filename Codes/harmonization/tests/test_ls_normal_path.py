@@ -366,6 +366,34 @@ class CodebookOnlyTests(lf.ParityCase):
         payload = payload_builder.load_current_payload(self.survey, section="LS")
         self.assertTrue(resume_scan._route_documents(self.survey, payload))
 
+    def test_the_resume_scan_saves_no_document_hashes(self):
+        # Added (2026-10-08, doc hash once, round 1). The plan page runs the
+        # resume scan before the yes, and the scan writes no file. Its
+        # document set uses the saved document hashes and saves none.
+        import document_access  # noqa: PLC0415
+        import progress  # noqa: PLC0415
+
+        self.run_ls()
+        payload = payload_builder.load_current_payload(self.survey, section="LS")
+        index = self.work / progress.HASHES_NAME
+        # The fill saved the hashes.
+        self.assertTrue(index.is_file())
+        # A new modification time makes the saved row of the codebook old.
+        stat = self.book.stat()
+        os.utime(self.book, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10 ** 9))
+        saved = index.read_bytes()
+        document_access.clear_cache()
+        self.addCleanup(document_access.clear_cache)
+        self.assertFalse(resume_scan._route_documents(self.survey, payload))
+        self.assertEqual(saved, index.read_bytes())
+        # The other direction: the document set of a fill saves the new
+        # time.
+        document_access.clear_cache()
+        shared, _tasks = payload_builder.load_verified_payload_records(
+            payload, ("lstatus",))
+        document_access.document_set(self.survey, shared)
+        self.assertNotEqual(saved, index.read_bytes())
+
 
 class ReadWithNoQuestionTests(lf.ParityCase):
     """A read whose extract holds no question (Added 2026-10-07, cost).

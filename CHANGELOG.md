@@ -21,10 +21,18 @@ written for a person, not for a programmer. The rules:
 
 What changed: the walk that lists the files of Doc/Questionnaires and
 Doc/Technical for the agents' document list, the chain check, the plan page
-and prep's label fill now keeps the hash of each file in
+and prep's label fill now uses the hash of each file kept in
 `Work/harmonization/doc-hashes.json`, the **saved document hashes**.
+- The walks of a fill batch, an [s] start and prep's label fill save the
+  hashes. The walks of the plan page and of the resume scan read the saved
+  hashes and save none, so the plan page and `--plan-only` still write no
+  file before the yes.
 - A later walk takes the saved hash of a file whose path, size and
   modification time did not change. It does not read the file.
+- The count of the Doc/Technical files (on the plan page and in the
+  questionnaire question after the yes) takes the hashes of the walk.
+  Before, it read each listed file in full again, three times at each
+  command start.
 - A new or changed file (another size or modification time) is read, and
   its hash is saved. A file that left its folder leaves the saved file.
 - The list of files does not change. A copy (the same name and the same
@@ -32,9 +40,9 @@ and prep's label fill now keeps the hash of each file in
 - With no Work/harmonization folder, or with a saved file that does not
   read, or a write that fails, the walk reads each file as before. It never
   stops a run.
-- The questionnaire list of the plan page, the payload and the resume scan
-  reads each file as before and writes no file, so the resume scan still
-  writes no file.
+- The questionnaire list (the questionnaire set of the plan page, the
+  payload and the resume scan) reads each file as before and writes no
+  file.
 
 Why: the walk read every file of the folder in full at each call, to count
 a copy once. It runs at each fill batch and each [s] start (the document
@@ -47,6 +55,15 @@ folder): the walks of one [s] start or fill batch took 3.73 to 4.37 s before,
 and 0.003 s from the second start on (three runs). The first walk of
 Doc/Technical took 1.86 to 2.34 s, as before. The files sat on the local disk of the Mac, which
 ran many other tests at the time. A OneDrive laptop was not measured.
+The check of the build found two faults, and round 1 fixed them: the count
+of the Doc/Technical files still read each file in full, and the plan page
+wrote the saved file before the yes. On an invented Doc/Technical folder
+with 4 files of 250 MB (one file is a byte copy of another), one count
+with saved hashes took 0.85 to 1.95 s and read 1,000 MB before round 1. It
+now takes less than 0.01 s and reads no file. With no saved hashes, the
+first count read 2,000 MB (1.85 to 3.83 s) and wrote the file before
+round 1. A count now reads 1,000 MB (0.87 to 1.90 s) and writes no file.
+These are two runs on the Mac, and other tests ran at the same time.
 
 What you will see: the second and later [s] starts and fill batches of a
 survey begin sooner. The first walk of a survey still reads each file once.

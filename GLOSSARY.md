@@ -1238,8 +1238,11 @@ file below the survey, its size and its modification time. A later walk takes th
 file whose size and modification time did not change, and it does not read
 the file. A new or changed file is read, and its hash is saved. A file that
 left its folder leaves the saved file. The walk writes the file only when
-Work/harmonization exists. A saved file that does not read, or a write
-that fails, is ignored, and the walk reads each file as before. The
+Work/harmonization exists. The walks of the plan page and of the resume
+scan read the file but never write it, because the plan page writes no
+file before the yes. The count of the Doc/Technical files on the plan page
+also takes its hashes. A saved file that does not read, or a write that
+fails, is ignored, and the walk reads each file as before. The
 questionnaire list of the plan page, the payload and the resume scan does
 not use the file. The file keeps file names, sizes, dates and hashes, and
 no data value. Owner, 2026-10-08: "it should do this once per survey".

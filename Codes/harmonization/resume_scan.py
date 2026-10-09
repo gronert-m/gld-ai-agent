@@ -414,13 +414,18 @@ def _route_documents(survey: Path, payload: Any) -> bool:
     CHANGED (2026-10-07, cost): True only when the list holds a document
     that is not a codebook by its name (route_chain.needs_read), the rule of
     questionnaire_extract.read_or_load. A list of codebooks only gets no
-    read, so its find is a model find. route_chain makes no model call."""
+    read, so its find is a model find. route_chain makes no model call.
+
+    CHANGED (2026-10-08, doc hash once, round 1): the document set saves
+    no document hashes (save_hashes False), so the scan writes no file.
+    The plan page runs the scan before the yes."""
     import document_access  # noqa: PLC0415 - no model module
     import route_chain  # noqa: PLC0415 - no model module
 
     shared, _tasks = payload_builder.load_verified_payload_records(
         payload, ("lstatus",))
-    manifest = document_access.document_set(survey, shared).manifest
+    manifest = document_access.document_set(survey, shared,
+                                            save_hashes=False).manifest
     return route_chain.needs_read(manifest)
 
 

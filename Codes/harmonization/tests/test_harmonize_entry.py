@@ -990,6 +990,42 @@ class CommandTests(_Survey):
                          + r"\n\d\d:\d\d:\d\d Nothing ran\.\n$")
         self.assertEqual(before, folder_hash(survey))
 
+    def after_a_first_run(self) -> Path:
+        """The prepped survey with Work/harmonization, as after a first run,
+        and an invented PDF and an invented DDI .xml in Doc/Technical."""
+        survey = fx.build_survey(self.root, "prepped")
+        (survey / fx.HARMONIZED / "Work" / "harmonization").mkdir(parents=True)
+        technical = survey / fx.MASTER / "Doc" / "Technical"
+        technical.mkdir(parents=True)
+        fx.write_pdf(technical / "Invented manual.pdf", 2)
+        (technical / "Invented codebook.xml").write_text(
+            "<codeBook><dataDscr/></codeBook>\n", encoding="utf-8")
+        return survey
+
+    def test_a_closed_pipe_writes_no_file_after_a_first_run(self):
+        # Added (2026-10-08, doc hash once, round 1). The plan page counts
+        # the Doc/Technical files with the walk of the saved document
+        # hashes. The walk must not save them here: the plan page writes no
+        # file before the yes. The test above has no Doc/Technical file.
+        survey = self.after_a_first_run()
+        before = folder_hash(survey)
+        done = self.subprocess(survey, "")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn(plan_page.TECHNICAL_ROW, done.stdout)
+        self.assertRegex(done.stdout, re.escape(PLAN_ONLY_PROMPT)
+                         + r"\n\d\d:\d\d:\d\d Nothing ran\.\n$")
+        self.assertEqual(before, folder_hash(survey))
+
+    def test_yes_writes_only_plan_json_after_a_first_run(self):
+        # Added (2026-10-08, doc hash once, round 1): the other answer on
+        # the same survey. The yes writes plan.json and no other file.
+        survey = self.after_a_first_run()
+        before = snapshot(survey)
+        done = self.subprocess(survey, "yes\n")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn(plan_page.TECHNICAL_ROW, done.stdout)
+        check_only_plan_json(self, before, survey)
+
     def test_text_then_the_end_of_input_on_a_pipe(self):
         # CHANGED (2026-09-26, planning agent): the plan agent printed
         # one line here, because the guard refused wb_auth. Now the

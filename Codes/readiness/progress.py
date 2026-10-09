@@ -53,15 +53,17 @@ environment variables set it:
 
 No model call and no network call happens here. The module writes two
 files. ``record_stop`` writes the stop reason to the file that the caller
-names, outside the survey folder. ``doc_folder_files`` writes the saved
-document hashes, Work/harmonization/doc-hashes.json (HASHES_NAME), when
-that folder exists.
+names, outside the survey folder. ``doc_folder_files`` and
+``doc_folder_digests`` write the saved document hashes,
+Work/harmonization/doc-hashes.json (HASHES_NAME), when that folder exists
+and ``save`` is True.
 
 CHANGED (2026-10-08, doc hash once): the second write is new. Owner,
 2026-10-08: "it should do this once per survey". Before, the walk of
 doc_folder_files read every file of the folder in full at each call, to
 count a copy once. questionnaire_documents keeps that walk and writes no
-file, so the resume scan, which writes no file, stays so.
+file. CHANGED (round 1): the plan page and the resume scan pass ``save``
+False, so they read the saved hashes and write no file.
 """
 from __future__ import annotations
 
@@ -394,8 +396,11 @@ def _file_digest(path: Path) -> bytes | None:
         return None
 
 
+_UNREADABLE = b"unreadable:"
+
+
 def _unreadable(path: Path) -> bytes:
-    return b"unreadable:" + str(path).encode("utf-8", "replace")
+    return _UNREADABLE + str(path).encode("utf-8", "replace")
 
 
 def _content_digest(path: Path) -> bytes:
@@ -556,7 +561,7 @@ QUESTIONNAIRE_EXTENSIONS = frozenset({
 
 def _pdfs_under(survey: Path, *tail: str,
                 extensions: frozenset[str] = frozenset({".pdf"}),
-                saved: bool = False) -> list[Path]:
+                saved: bool = False, save: bool = True) -> list[Path]:
     """The files under the tail folder of every root, copies once.
 
     The default takes PDFs only. ``extensions`` names other suffixes.
@@ -586,8 +591,22 @@ def _pdfs_under(survey: Path, *tail: str,
     survey". The list and the copy rule do not change. With ``saved``
     False (questionnaire_documents), the walk reads every file and writes
     no file, as before.
+
+    CHANGED (2026-10-08, doc hash once, round 1): with ``save`` False,
+    the walk uses the saved hashes and writes no file. The plan page and
+    --plan-only write no file before the yes (plan_page.py, the entry
+    tests).
     """
-    found: list[Path] = []
+    return [path for path, _digest in
+            _listed_digests(survey, *tail, extensions=extensions,
+                            saved=saved, save=save)]
+
+
+def _listed_digests(survey: Path, *tail: str, extensions: frozenset[str],
+                    saved: bool, save: bool) -> list[tuple[Path, bytes]]:
+    """The walk of _pdfs_under: each listed file with the digest that the
+    copy rule used (the unreadable marker for a file that does not read)."""
+    found: list[tuple[Path, bytes]] = []
     seen: dict[str, bytes] = {}
     hashes = _SavedHashes(survey if saved else None)
     for root in _roots(survey):
@@ -608,13 +627,14 @@ def _pdfs_under(survey: Path, *tail: str,
             if path.name in seen and seen[path.name] == digest:
                 continue
             seen[path.name] = digest
-            found.append(path)
-    hashes.save()
+            found.append((path, digest))
+    if save:
+        hashes.save()
     return found
 
 
 def doc_folder_files(survey: Path | str, folder: str,
-                     extensions) -> list[Path]:
+                     extensions, *, save: bool = True) -> list[Path]:
     """The files of one Doc folder, such as Doc/Technical, copies once.
 
     The walk is the walk of questionnaire_documents: it covers the
@@ -636,11 +656,35 @@ def doc_folder_files(survey: Path | str, folder: str,
     list and the chain check call it at each fill batch and each [s] start.
     The list does not change. Owner, 2026-10-08: "it should do this once
     per survey".
+
+    CHANGED (2026-10-08, doc hash once, round 1): ``save`` False uses the
+    saved hashes and writes no file. The plan page and the resume scan
+    pass it, because they write no file before the yes.
     """
     return _pdfs_under(Path(survey), "Doc", folder,
                        extensions=frozenset(str(item).lower()
                                             for item in extensions),
-                       saved=True)
+                       saved=True, save=save)
+
+
+def doc_folder_digests(survey: Path | str, folder: str, extensions, *,
+                       save: bool = True) -> list[tuple[Path, str | None]]:
+    """The files of doc_folder_files, each with the SHA-256 hex of its
+    bytes, or None for a file that does not read. The hex comes from the
+    saved document hashes when the file did not change, so an unchanged
+    file is not read. ``save`` is the flag of doc_folder_files.
+
+    Added (2026-10-08, doc hash once, round 1): document_access.
+    technical_count counts the distinct Doc/Technical files with it. Before,
+    it read each listed file in full again at each call, three times at
+    each command start. Owner, 2026-10-08: "it should do this once per
+    survey"."""
+    pairs = _listed_digests(Path(survey), "Doc", folder,
+                            extensions=frozenset(str(item).lower()
+                                                 for item in extensions),
+                            saved=True, save=save)
+    return [(path, None if digest.startswith(_UNREADABLE) else digest.hex())
+            for path, digest in pairs]
 
 
 def questionnaire_documents(survey: Path | str) -> tuple[list[Path], bool]:
