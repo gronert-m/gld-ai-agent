@@ -106,10 +106,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "7e9093baaed8c542df10159ca0d13f2dca74e5f1",
+      "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-ocusec.md",
       "sha256": "d0ef671ff35faa3bcf43d596b0572f739426ad8a168842e6f9a8ed32496cf9c9",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/7e9093baaed8c542df10159ca0d13f2dca74e5f1/Environment%20Prepping/GLD%20Schema/LAB/VAR-ocusec.md"
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451/Environment%20Prepping/GLD%20Schema/LAB/VAR-ocusec.md"
     },
     "canonical_label": "Sector of activity, primary job (7-day ref period)",
     "module": "MOD-LAB",
