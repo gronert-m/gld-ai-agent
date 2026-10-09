@@ -4036,3 +4036,50 @@ VAR page reaches the agents only when the pin moves to a commit that holds
 the change. A pin on the branch harmonization-2 must stay in the history of
 that branch. A squash or a rebase of a pull request gives the page commit a
 new hash, and `test_kb_pins.py` then fails.
+
+**Knowledge base.** The VAR pages and the policy statements of
+`Environment Prepping/GLD Schema`. Every agent of a variable reads them as
+its contract, for every survey.
+
+**KB change.** A change to the knowledge base that an agent proposes and a
+person approves with a typed yes. It goes to GitHub as a pull request into
+harmonization-2. It is for future surveys. It never changes the card of
+the current survey. `Codes/harmonization/kb_change.py` makes it.
+
+**KB branch.** The branch `kb/<date>-<variable>` that holds one KB change.
+Code makes it on GitHub with the push. The tool never reuses or replaces a
+branch: a second change of the same day and variable gets `-2`, then `-3`.
+
+**KB draft.** The KB change before the push: two commits in a separate
+working copy under `%LOCALAPPDATA%\gld-kb-changes` (or the setting
+`GLD_KB_CHANGE_DIR`), never in the running checkout. Old drafts stay.
+
+**Page commit.** The commit of a KB change that changes only VAR pages.
+The pin names this commit.
+
+**Pin commit.** The commit after the page commit. It holds the pins, the
+statements, the generated contracts and the KB record. A KB change of
+statements only has this one commit and no pin.
+
+**KB record.** The two files of a KB change in
+`Environment Prepping/GLD Schema/kb-changes/`: `<name>.json`, the
+structured change with the person's words, and `<name>.md`, its
+plain-language entry. The rules of CHANGELOG.md (rule 5) send the entry of
+a KB change there.
+
+**Free chain.** The checks C0 to C8 that every KB draft runs before the
+question: the base builds to itself (C0), the build, the audit, a second
+build, the fixture, the page check, the tests that read the knowledge base
+(`KB_TESTS`) and the check of the allowed files and bytes. No step calls a
+model. A failed step stops the draft, and nothing leaves the laptop.
+
+**Redraft.** A new draft of a recorded KB change from the newest
+harmonization-2, on a new branch. Use it when a KB pull request conflicts:
+`python Codes/harmonization/kb_change.py --redraft kb/<name>`. It is free
+until the typed yes.
+
+**KB dry run.** `python Codes/harmonization/kb_change.py --dry-run`. It
+drafts one INVENTED KB change with the whole free chain and pushes nothing.
+It prints the time of each step, the line ends and the UTF-8 check of the
+changed files, the git on PATH, and whether the GitHub sign-in can open a
+pull request. It opens none.

@@ -14,6 +14,56 @@ written for a person, not for a programmer. The rules:
    code that made the change is one click away. An entry that ships in
    the same commit as its change gets its hash stamped in the next
    push, since a commit cannot know its own hash.
+5. A knowledge-base change of the knowledge-base tool writes its entry
+   in `Environment Prepping/GLD Schema/kb-changes/<name>.md`, with the
+   same three parts. Its pull request holds that file.
+
+---
+
+## 2026-10-09: the knowledge-base tool drafts, checks and proposes a KB change (hash: pending)
+
+What changed: a new tool for a **KB change** (GLOSSARY.md). No conversation
+offers it yet. The next build (K3) adds it to [s].
+- `Codes/harmonization/kb_pages.py` reads one structured change of the
+  **knowledge base**: six operations on the VAR pages, the same edit on the
+  other pages of the family (`also_on`), and the statements. It refuses a
+  change that it cannot apply safely (R1 to R8). Examples: an anchor that
+  is found twice, a text with a table row, or a quote that is not in a
+  message of the person. It flags what the person must read (F1 to F5).
+  Code writes the history row of each page, and the person's words in front
+  of a "User decision" statement.
+- `Codes/harmonization/kb_change.py` holds the two tools. `read_knowledge`
+  reads the pages of a variable, its statements, or a search, at
+  origin/harmonization-2. `propose_kb_change` makes a **KB draft** in its
+  own working copy and runs the **free chain** C0 to C8. Then a red box
+  shows the pages, every statement in full, the checks, the flags and the
+  cost. Only a typed yes pushes the new **KB branch** and opens a pull
+  request into harmonization-2. When GitHub does not open it, the answer
+  gives the compare link. The tool never merges.
+- `python Codes/harmonization/kb_change.py --redraft kb/<name>` makes the
+  **redraft** of a recorded KB change on a new branch.
+- `python Codes/harmonization/kb_change.py --dry-run` is the **KB dry run**
+  for the proof on the laptop (K4). It pushes nothing.
+- The text of each KB pull request says: merge with "Create a merge commit"
+  only.
+- The tests of the chain (C7) are 33 files. The spec named 29 files and
+  `test_kb_pins.py`. Its own rule also names `test_card_talk_followups.py`,
+  `test_lstatus_snapshot.py` and `test_run_plan_page.py`, which compare
+  golden files, so the list holds them too. A test keeps the list complete.
+- Rule 5 of this file: the entry of a KB change goes into its own file,
+  `kb-changes/<name>.md`, and not into this file.
+
+Why: Owner, 2026-10-09: "I want to create a way for the agents, all of
+them, to refine the knowledge base, the VARs, make a pull request, update
+contracts, and show it to me". For the entry of each change the owner chose
+"Its own file (Recommended)", for the merges "You, merge commit only
+(Recommended)", and for the build "Yes, build and push (Recommended)". This
+is K1 and K2 of that build.
+
+What you will see: no change in a run yet. A person can run the dry run or
+a redraft by hand. On this Mac, the dry run on a copy of the whole
+repository took 106 seconds. The 668 tests of the 33 files took 91 of
+them.
 
 ---
 
