@@ -238,6 +238,14 @@ def sentence(entry: dict[str, Any]) -> str:
         return f"Created {get('path')}."
     if kind == "readme_moved":
         return f"Moved the provenance ReadMe from {get('from')} to {get('to')}."
+    if kind == "provenance_readme_written":
+        # Added (2026-10-09, ReadMe writer).
+        if get("outcome") == "failed":
+            return (f"Did not write the provenance ReadMe {get('path')}: "
+                    f"{get('why', 'no reason recorded')}.")
+        return (f"Wrote the provenance ReadMe {get('path')}: "
+                f"{get('classification')}, data access "
+                f"{get('data_access')}.")
     if kind == "needs_human":
         return f"{_name(get('file'))} was left in place: {get('why', 'a person must decide')}."
     if kind == "blocked":

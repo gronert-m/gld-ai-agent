@@ -219,6 +219,7 @@ def run_full(
     metadata_dir: Path | str | None = None,
     max_model_calls: int | None = None,
     gld_dir: Path | str | None = None,
+    offer_readme: bool = False,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -248,6 +249,12 @@ def run_full(
     ``max_model_calls`` caps the billable calls on the provider's shared
     call budget. 0 is legal and means cached answers only: a send would
     raise instead of billing.
+
+    ``offer_readme`` is True when a person is at the keyboard (no --live,
+    no --no-ask). A missing provenance ReadMe is then offered for writing
+    right after the screen (added 2026-10-09, ReadMe writer). After a
+    write the survey is read again (cached) and the screen shows again, so
+    the filing goes on in the same run.
     """
     if config is None:
         config = classifier_config_mod.default_config()
@@ -337,6 +344,27 @@ def run_full(
                 config=config, provider=provider, cached_only=True)), ""
         except (OSError, *run_read_path.classifier_errors()) as exc:
             return current, str(exc)
+
+    if (offer_readme and decide_live is not None
+            and getattr(result.manifest, "readme_location", "") is None):
+        # Added (2026-10-09, ReadMe writer): the offer comes right after
+        # the screen that said "No ReadMe", before any other question.
+        if doc_check.offer_readme(doc_dir, contracts.readme_filename(),
+                                  doc_check.ReadmeIO(confirm_fn), log):
+            result, problem = refresh(result)
+            if problem:
+                doc_check.say_warn("the survey could not be re-read after "
+                                   f"the ReadMe: {problem}")
+            elif getattr(result.manifest, "readme_location", "") is not None:
+                doc_check.say_done("ReadMe in Doc/Technical. The filing "
+                                   "goes on.")
+                answer = decide_live(result)
+                if isinstance(answer, tuple):
+                    live, state = bool(answer[0]), str(answer[1])
+                    asked = bool(answer[2]) if len(answer) > 2 else False
+                    plan = list(answer[3]) if len(answer) > 3 else []
+                else:
+                    live = bool(answer)
 
     agent_ran = False
     if asked:
@@ -2127,6 +2155,7 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out, metadata_dir=args.metadata_dir,
             max_model_calls=args.max_model_calls,
             gld_dir=args.gld_dir,
+            offer_readme=not args.live and not args.no_ask,
         )
     except _back_error() as back:
         # CHANGED (2026-10-02, screens build): the person typed back at

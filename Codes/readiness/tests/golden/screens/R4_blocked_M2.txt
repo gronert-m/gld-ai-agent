@@ -29,6 +29,9 @@ DOCUMENTS   3 documents to classify
             Nothing is filed until it is there.
 
             memo.pdf  classified unknown, you decide
+
+            Write the ReadMe now? I ask three short questions. (y / Enter): no
+            not written. Nothing is filed until the ReadMe is there.
             time            <t> s
 ==================================================================
 NOT READY for harmonization-prep

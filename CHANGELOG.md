@@ -17,6 +17,47 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: the doc check can write a missing provenance ReadMe (hash: pending)
+
+What changed: the **ReadMe writer**. When the doc check says "No ReadMe"
+and a person is at the keyboard, it now offers to write the file.
+- After the message, the doc check asks "Write the ReadMe now? I ask three
+  short questions. (y / Enter)".
+- The three questions are the classification (`[1] OFFICIAL_USE`,
+  `[2] CONFIDENTIAL`), the data access (`[1] datalibweb`,
+  `[2] official website`, `[3] other`) and additional information. The
+  additional information is optional, and Enter skips it. An answer that
+  is not a number of the list asks again.
+- The code fills the template `Environment Prepping/Where is this data
+  from - ReadMe.txt` line by line. `Classification_code` follows from the
+  classification (OUO or CONF), and `Classification_last_updated` is today.
+  The bracketed placeholder of the template is never written.
+- The screen shows the whole file, then asks "Write this file? (y /
+  Enter)". Only a yes writes `Doc/Technical/Where is this data from -
+  ReadMe.txt`. An existing file is never overwritten.
+- In harmonization-readiness, the doc check then reads the survey again,
+  shows its screen again and goes on with the filing in the same run.
+- At the gate of harmonization-prep, the same questions come when the last
+  doc check is BLOCKED by a missing ReadMe. After a write, the doc check
+  runs again (free from the answer cache), and the rule decides on the new
+  record. Prep still files nothing, so documents that wait for a filing
+  stay for harmonization-readiness.
+- The document log holds the consent and the line "Wrote the provenance
+  ReadMe ...". No model is called.
+
+Why: the owner, 2026-10-09: "when there is a missing Readme, can you allow
+an agent to write it? Like it iwll just ask me for the classification, data
+access and additioanl information". The owner approved the mockup and chose
+code questions with no model call.
+
+What you will see: Enter, a no or a closed keyboard writes nothing, and the
+message "Nothing is filed until it is there." stays true. A run with
+`--no-ask` or `--live` and the chat's `run_doc_check` ask nothing and write
+nothing. A run with no keyboard, such as a remote mailbox run, writes
+nothing.
+
+---
+
 ## 2026-10-09: the label review takes "all" (hash: pending)
 
 What changed: the **label review** (GLOSSARY.md) of prep has an answer that

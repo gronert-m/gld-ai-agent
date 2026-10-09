@@ -3356,9 +3356,13 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     # checks run again first, so the rule decides on fresh records.
     courtesy = run_courtesy_check(args, survey, metadata_dir, docreview_dir,
                                   view)
+    # Added (2026-10-09, ReadMe writer): a missing ReadMe can be written
+    # here, and the doc check then runs again before the rule decides.
+    wrote = offer_readme_at_gate(args, survey, metadata_dir, docreview_dir,
+                                 view)
     readiness = decide_readiness(metadata_dir, survey)
     view.readiness(readiness, forced=bool(args.force),
-                   recheck=getattr(courtesy, "lines", []) or [])
+                   recheck=(getattr(courtesy, "lines", []) or []) + wrote)
     if not readiness.ready and not args.force:
         return 1
     if readiness.waivers_used:
@@ -3576,6 +3580,21 @@ def run_courtesy_check(args: argparse.Namespace, survey: Path,
     go on the screen, through the pilot view when there is one.
     """
     backend = detect_model_backend()
+    confirm, panel, say = _doc_rerun_io(view)
+    result = fresh_checks.courtesy_check(
+        survey, metadata_dir, docreview_dir, confirm=confirm, panel=panel,
+        may_ask=backend is not None, why_not_ask="no model route is set",
+        before_paid=lambda: settle_sign_in(args, backend))
+    for line in result.lines:
+        say(line)
+    return result
+
+
+def _doc_rerun_io(view=None) -> tuple[Any, Any, Any]:
+    """(confirm, panel, say) of a doc check that runs again at the gate.
+
+    CHANGED (2026-10-09, ReadMe writer): taken out of run_courtesy_check,
+    so the run after a written ReadMe asks in the same way."""
     if view is not None:
         # CHANGED (2026-10-02, screens build): the question of a paid doc
         # check prints in a READINESS block, and the lines of the result
@@ -3599,13 +3618,101 @@ def run_courtesy_check(args: argparse.Namespace, survey: Path,
 
         def say(text: str) -> None:
             ui.styled(text, "dim")
-    result = fresh_checks.courtesy_check(
-        survey, metadata_dir, docreview_dir, confirm=confirm, panel=panel,
-        may_ask=backend is not None, why_not_ask="no model route is set",
+    return confirm, panel, say
+
+
+class _PrepReadmeIO:
+    """The questions of the ReadMe writer at the gate of prep: the
+    READINESS block of the vertical screen, or the long screen."""
+
+    def __init__(self, view=None) -> None:
+        self.view = view
+
+    def line(self, text: str) -> None:
+        if self.view is not None:
+            self.view.line(text)
+        else:
+            print(f"   {text}" if text else "")
+
+    def ask(self, prompt: str) -> str | None:
+        if self.view is not None:
+            return self.view.ask(prompt, back=False,
+                                 why_not="the ReadMe questions do not go "
+                                         "back")
+        try:
+            return str(ui.ask(f"   {prompt} "))
+        except EOFError:
+            return None
+
+    def done(self, text: str) -> None:
+        if self.view is not None:
+            self.view.done(text)
+        else:
+            ui.styled(f"   ok: {text}", "green")
+
+    def flag(self, text: str) -> None:
+        if self.view is not None:
+            self.view.flag(text)
+        else:
+            ui.styled(f"   {text}", "yellow")
+
+    def dim(self, text: str) -> None:
+        if self.view is not None:
+            self.view.dim(text)
+        else:
+            ui.styled(f"   {text}", "dim")
+
+
+def offer_readme_at_gate(args: argparse.Namespace, survey: Path,
+                         metadata_dir: Path, docreview_dir: Path,
+                         view=None) -> list[str]:
+    """Offer to write a missing provenance ReadMe at the gate.
+
+    Added (2026-10-09, ReadMe writer). The owner, 2026-10-09: "when there
+    is a missing Readme, can you allow an agent to write it?". The offer
+    comes when the last doc check is BLOCKED by a missing ReadMe and the
+    file is still not in Doc/Technical. Code asks the questions of the doc
+    check (doc_check.offer_readme); no model is called. After a write the
+    doc check runs again (free from the answer cache), so the rule decides
+    on a fresh record. Returns the lines for the screen, [] when nothing
+    was written. A closed keyboard writes nothing.
+    """
+    import readiness_rule  # noqa: PLC0415
+    import survey_tools  # noqa: PLC0415
+
+    entry = readiness_rule.last_run(metadata_dir, "doc")
+    if not entry or entry.get("state") != "BLOCKED":
+        return []
+    why = entry.get("why") or []
+    if not any("readme missing" in str(item).casefold() for item in why):
+        return []
+    doc_dir = find_doc_dir(survey)
+    doc_check = readiness_rule._load_doc_check()
+    name = survey_tools.PROTECTED_FILENAME
+    if doc_dir is None or doc_check is None \
+            or (doc_dir / "Technical" / name).exists():
+        return []
+    io = _PrepReadmeIO(view)
+    shown = f"Doc/Technical/{name}"
+    if view is not None:
+        view.open("READINESS", "the ReadMe is missing")
+    io.line(f"No ReadMe. Write {name} and put it in Doc/Technical.")
+    io.line("Nothing is filed until it is there.")
+    try:
+        log = runlog.RunLog(metadata_dir, "doc", doc_dir.parent.name)
+    except Exception:  # noqa: BLE001 - a log never stops a run
+        log = None
+    if not doc_check.offer_readme(doc_dir, name, io, log):
+        return []
+    backend = detect_model_backend()
+    confirm, panel, _ = _doc_rerun_io(view)
+    doc = fresh_checks.rerun_doc_check(
+        doc_dir=doc_dir, docs_dir=docreview_dir, metadata_dir=metadata_dir,
+        survey_id=survey.name, who="harmonization-prep", confirm=confirm,
+        panel=panel, may_ask=backend is not None,
+        why_not_ask="no model route is set",
         before_paid=lambda: settle_sign_in(args, backend))
-    for line in result.lines:
-        say(line)
-    return result
+    return [f"The ReadMe is in {shown}. {doc.said}"]
 
 
 def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
@@ -3695,6 +3802,11 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
     # The courtesy check: a recorded state that is not clean makes both
     # checks run again first, so the rule decides on fresh records.
     run_courtesy_check(args, survey, metadata_dir, docreview_dir, view)
+    # Added (2026-10-09, ReadMe writer): a missing ReadMe can be written
+    # here, and the doc check then runs again before the rule decides.
+    for line in offer_readme_at_gate(args, survey, metadata_dir,
+                                     docreview_dir, view):
+        ui.styled("   " + line, "dim")
     # The one readiness rule, computed again on every run. It writes
     # nothing, so a refused run leaves the Work folder as it was.
     readiness = decide_readiness(metadata_dir, survey)

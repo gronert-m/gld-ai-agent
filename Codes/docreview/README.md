@@ -599,6 +599,20 @@ exists and only has to move. Blocking on it used to stop every other
 document in the survey as well, and sent a person off to write a file the
 folder already had.
 
+When the ReadMe is missing and a person is at the keyboard (no `--live`,
+no `--no-ask`), the **ReadMe writer** comes right after the screen: "Write
+the ReadMe now? I ask three short questions. (y / Enter)". It asks the
+classification (OFFICIAL_USE or CONFIDENTIAL), the data access (datalibweb,
+official website or other) and an optional text. The code (OUO or CONF)
+follows from the classification, and the date is today. The writer fills the
+template `Environment Prepping/Where is this data from - ReadMe.txt` line by
+line, shows the whole file, and writes it only after a yes to "Write this
+file?". Enter, a no or a closed keyboard writes nothing, and the batch stays
+blocked. An existing file is never overwritten. After the write, the run
+reads the survey again (from the cache), shows the screen again and goes on
+with the filing. The log holds the consent and a `provenance_readme_written`
+entry. No model is called (`doc_check.offer_readme`, added 2026-10-09).
+
 `Doc/Questionnaires` is the one place intake looks outside the top of `Doc`,
 and only for this file. Without a record of it there, nothing downstream
 could move it, so it would sit in the wrong folder being reported forever.

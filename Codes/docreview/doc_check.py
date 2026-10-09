@@ -492,6 +492,236 @@ def readme_answer(manifest: IntakeManifest, contracts: Any) -> Answer:
                   "it is in Doc/Technical.")
 
 
+# --- the ReadMe writer ------------------------------------------------------
+# Added (2026-10-09, ReadMe writer). The owner, 2026-10-09: "when there is a
+# missing Readme, can you allow an agent to write it? Like it iwll just ask
+# me for the classification, data access and additioanl information". Code
+# asks the questions and fills the repository template. No model is called.
+# The classification code follows from the classification, the date is
+# today, and the additional information is optional.
+
+# (classification, its code), in the order of the question.
+README_CLASSIFICATIONS = (("OFFICIAL_USE", "OUO"), ("CONFIDENTIAL", "CONF"))
+README_ACCESS = ("datalibweb", "official website", "other")
+README_QUESTION = "write the missing provenance ReadMe (three questions)"
+README_WRITE_QUESTION = "write the provenance ReadMe as shown"
+# The labels of the template, in the order of the file.
+_README_LABELS = ("Classification", "Classification_code",
+                  "Classification_last_updated", "Data access",
+                  "Additional Information")
+
+
+def _today() -> str:
+    """Today as YYYY-MM-DD. The tests replace it with a fixed date."""
+    import datetime  # noqa: PLC0415
+
+    return datetime.date.today().isoformat()
+
+
+def readme_template(name: str) -> str:
+    """The text of the repository template of the ReadMe."""
+    from contracts import DEFAULT_CONTRACTS_DIR  # noqa: PLC0415
+
+    return (Path(DEFAULT_CONTRACTS_DIR) / name).read_text(encoding="utf-8")
+
+
+def readme_text(classification: str, access: str, info: str, today: str,
+                template: str) -> str:
+    """The file text: the template, filled line by line.
+
+    The layout and the blank lines of the template stay. The bracketed
+    placeholder of the template is never written: the person's text takes
+    its place, and with no text the file ends at the label. Raises
+    ValueError when a value is not allowed or the template has no line for
+    a field, so a file with a missing field is never written.
+    """
+    codes = dict(README_CLASSIFICATIONS)
+    if classification not in codes or access not in README_ACCESS:
+        raise ValueError("the classification or the data access is not "
+                         "an allowed value")
+    values = {"Classification": classification,
+              "Classification_code": codes[classification],
+              "Classification_last_updated": today,
+              "Data access": access, "Additional Information": ""}
+    info = " ".join(str(info or "").split())
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in template.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            if info:
+                out.append(info)
+            continue
+        label = line.split(":", 1)[0].strip() if ":" in line else ""
+        if label in values:
+            seen.add(label)
+            out.append(f"{label}: {values[label]}".rstrip())
+        else:
+            out.append(raw.rstrip())
+    missing = [label for label in _README_LABELS if label not in seen]
+    if missing:
+        raise ValueError("the template has no line for "
+                         + ", ".join(missing))
+    while out and not out[-1].strip():
+        out.pop()
+    return "\n".join(out) + "\n"
+
+
+def write_readme_file(doc_dir: Path | str, name: str, text: str) -> str:
+    """Write Doc/Technical/<name>. Returns "" or the reason it failed.
+
+    The create is exclusive, so an existing file is never overwritten,
+    even one that appeared after the questions. UTF-8, with the line ends
+    of the template.
+    """
+    technical = Path(doc_dir) / Path(TECHNICAL).name
+    target = technical / name
+    if target.exists():
+        return (f"Doc/{technical.name}/{name} already exists, and nothing "
+                "is ever overwritten")
+    try:
+        technical.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+    except FileExistsError:
+        return (f"Doc/{technical.name}/{name} already exists, and nothing "
+                "is ever overwritten")
+    except OSError as exc:
+        return str(exc)
+    return ""
+
+
+class ReadmeIO:
+    """The questions of the ReadMe writer on the doc check's own screen:
+    the DOCUMENTS block of the vertical screen, or the long screen."""
+
+    def __init__(self, confirm: Any = None) -> None:
+        self.confirm = confirm or input
+
+    def line(self, text: str) -> None:
+        if blocks_mode():
+            block_view().line(text)
+        else:
+            print(f"  {text}" if text else "")
+
+    def ask(self, prompt: str) -> str | None:
+        """The typed answer, or None when the keyboard is closed."""
+        if blocks_mode():
+            return block_view().prompt(
+                prompt, back=False,
+                why_not="the ReadMe questions do not go back")
+        try:
+            return str(self.confirm(f"  {prompt} "))
+        except EOFError:
+            return None
+
+    def done(self, text: str) -> None:
+        say_done(text)
+
+    def flag(self, text: str) -> None:
+        say_warn(text)
+
+    def dim(self, text: str) -> None:
+        say_skipped(text)
+
+
+def _choose(io: Any, title: str, options: list[str]) -> int | None:
+    """One numbered question. The index chosen, or None when the keyboard
+    is closed. An answer that is not a number of the list asks again."""
+    io.line("")
+    io.line(title)
+    for number, option in enumerate(options, 1):
+        io.line(f"    [{number}] {option}")
+    numbers = [str(n) for n in range(1, len(options) + 1)]
+    words = ", ".join(numbers[:-1]) + f" or {numbers[-1]}"
+    while True:
+        answer = io.ask(f"  Choose {words}:")
+        if answer is None:
+            return None
+        if answer.strip() in numbers:
+            return int(answer.strip()) - 1
+
+
+def offer_readme(doc_dir: Path | str, name: str, io: Any = None,
+                 log: Any = None, today: str | None = None) -> bool:
+    """Offer to write the missing provenance ReadMe. True when it wrote it.
+
+    Asked only when a person is at the keyboard. Enter or any answer that
+    is not a yes, at the first question or at "Write this file?", writes
+    nothing. A closed keyboard writes nothing. The file shows in full
+    before the last question, and an existing file is never overwritten.
+    A decline is a consent entry in the log; a yes is a consent entry and
+    the record of the file.
+    """
+    io = io or ReadmeIO()
+    shown = f"Doc/{Path(TECHNICAL).name}/{name}"
+
+    def declined(question: str) -> bool:
+        if log is not None:
+            log.record("consent", actor="person", outcome="declined",
+                       answer="no", question=question)
+        io.dim("not written. Nothing is filed until the ReadMe is there.")
+        return False
+
+    if (Path(doc_dir) / Path(TECHNICAL).name / name).exists():
+        io.flag(f"{shown} already exists, and nothing is ever overwritten.")
+        return False
+    io.line("")
+    answer = io.ask("Write the ReadMe now? I ask three short questions. "
+                    "(y / Enter):")
+    if answer is None or not _yes(answer):
+        return declined(README_QUESTION)
+    pick = _choose(io, "1. Classification",
+                   [f"{word:<14} (code {code})"
+                    for word, code in README_CLASSIFICATIONS])
+    if pick is None:
+        return declined(README_QUESTION)
+    classification = README_CLASSIFICATIONS[pick][0]
+    pick = _choose(io, "2. Data access", list(README_ACCESS))
+    if pick is None:
+        return declined(README_QUESTION)
+    access = README_ACCESS[pick]
+    io.line("")
+    io.line("3. Additional information (optional; Enter skips):")
+    info = io.ask("  ")
+    if info is None:
+        return declined(README_QUESTION)
+    try:
+        text = readme_text(classification, access, info,
+                           today or _today(), readme_template(name))
+    except (OSError, ValueError) as exc:
+        io.flag(f"{shown} was not written: the template could not be "
+                f"used ({exc}).")
+        return False
+    io.line("")
+    io.line(f"{shown} will hold:")
+    io.line("+" + "-" * 60)
+    for part in text.splitlines():
+        io.line(f"| {part}".rstrip())
+    io.line("+" + "-" * 60)
+    answer = io.ask("Write this file? (y / Enter):")
+    if answer is None or not _yes(answer):
+        return declined(README_WRITE_QUESTION)
+    if log is not None:
+        log.record("consent", actor="person", outcome="done", answer="yes",
+                   question=README_WRITE_QUESTION)
+    existed = (Path(doc_dir) / Path(TECHNICAL).name).is_dir()
+    problem = write_readme_file(doc_dir, name, text)
+    if not problem and not existed and log is not None:
+        log.record("folder_created", path=TECHNICAL, actor="person")
+    if problem:
+        io.flag(f"{shown} was not written: {problem}.")
+        if log is not None:
+            log.record("provenance_readme_written", outcome="failed",
+                       actor="person", path=shown, why=problem)
+        return False
+    if log is not None:
+        log.record("provenance_readme_written", actor="person", path=shown,
+                   classification=classification, data_access=access)
+    io.done(f"Wrote {shown}")
+    return True
+
+
 def questionnaire_answer(rows: list[dict[str, Any]], manifest: IntakeManifest,
                          actions: dict[str, str]) -> Answer:
     """Is there a questionnaire, and can it be used?

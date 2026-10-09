@@ -751,6 +751,20 @@ document decisions, files and steps. It is not the provenance ReadMe.
 after an edit, for example `readme.history.txt` beside `readme.txt`. Each
 old version starts with the date of the edit.
 
+**Provenance ReadMe.** The file `Where is this data from - ReadMe.txt` in
+`Doc/Technical` of a survey. It records the classification, the
+classification code, the date of the classification, the data access and
+additional information. Its name never changes. When it is missing, the doc
+check blocks the batch (`readme_missing`), and nothing is filed.
+
+**ReadMe writer.** The offer of the doc check to write a missing provenance
+ReadMe (added 2026-10-09). It comes only when a person is at the keyboard,
+in harmonization-readiness and at the gate of harmonization-prep. Code asks
+three questions: the classification, the data access and an optional text.
+The classification code follows from the classification, and the date is
+today. The whole file shows before "Write this file?", and only a yes
+writes it. An existing file is never overwritten. No model is called.
+
 **Year mismatch.** A document that states its own year, and that year
 is not the survey folder's year. It never blocks the batch; it asks a
 person. The doc check now asks the question directly, file by file:

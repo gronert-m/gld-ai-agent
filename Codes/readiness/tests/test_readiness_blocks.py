@@ -377,10 +377,15 @@ class TestTheBlockedDocReview(unittest.TestCase):
     def test_the_screen_matches_the_golden(self):
         # CHANGED (2026-10-03, verifier round 1, item 3): the golden gets
         # the line "sent            3 (billable)", as R1_messy_M4 does.
+        # CHANGED (2026-10-09, ReadMe writer): the golden gets the ReadMe
+        # offer after the screen. The second "no" of the script answers it,
+        # so nothing is written and the batch stays blocked.
         screen, _, root, _ = run(self, "messy", ["no", "no"], "--docs-live",
                                  "--no-convert", "--no-chat")
         sf.golden(self, "R4_blocked_M2", sf.normalize(screen, root))
         shown = sf.visible(screen)
+        self.assertIn("not written. Nothing is filed until the ReadMe is "
+                      "there.", shown)
         self.assertIn("DOCUMENTS", shown)
         self.assertIn("BLOCKED", shown)
         self.assertIn("No ReadMe. Write Where is this data from - ReadMe.txt "
@@ -503,6 +508,9 @@ class TestTheConversionFlowAndBack(unittest.TestCase):
         # BLOCKED for the ReadMe.
         # CHANGED (2026-10-03, verifier round 1, item 3): the golden gets
         # the line "sent            3 (billable)", as R1_messy_M4 does.
+        # CHANGED (2026-10-09, ReadMe writer): the golden gets the ReadMe
+        # offer after the screen. The "no" of the script answers it, so
+        # nothing is written and the batch stays blocked.
         screen, _, root, _ = run(self, "messy", ["yes", "no"], "--docs-live",
                                  "--no-chat")
         sf.golden(self, "R7_convert_blocked_M2", sf.normalize(screen, root))
