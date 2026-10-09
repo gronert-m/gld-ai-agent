@@ -74,14 +74,55 @@ def tool_schema(variable: str) -> dict[str, Any]:
     return section_tool_schema([variable])
 
 
-def section_tool_schema(allowed_variables: Iterable[str]) -> dict[str, Any]:
+def section_tool_schema(allowed_variables: Iterable[str], *,
+                        thesaurus: bool = False) -> dict[str, Any]:
     """Return one stable submit tool for a section's allowed variables.
 
     The enum helps the model, but it is not the security boundary.  Every
     submission still passes an explicit ``expected_variable`` to the local
     decoder or :class:`ProposalDraftSession`.
+
+    CHANGED (2026-10-08, category thesaurus): with ``thesaurus`` the tool
+    has the optional property ``thesaurus_changes``: one reason for each
+    stored code of a thesaurus match that the proposal maps to another code.
+    The fill offers it only when its evidence has thesaurus matches, so the
+    tool of every other fill keeps its bytes. ``required`` does not change.
+    The fill session takes the argument out before the envelope check
+    (thesaurus.take_changes), so the proposal and its output schema do not
+    change.
     """
     variables = _normalize_allowed_variables(allowed_variables)
+    tool = _section_tool(variables)
+    if thesaurus:
+        tool["input_schema"]["properties"][THESAURUS_CHANGES] = deepcopy(
+            _THESAURUS_CHANGES_SCHEMA)
+    return tool
+
+
+# CHANGED (2026-10-08, category thesaurus): the optional submit argument of a
+# fill with thesaurus matches (section_tool_schema).
+THESAURUS_CHANGES = "thesaurus_changes"
+_THESAURUS_CHANGES_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "maxItems": 50,
+    "description": (
+        "Optional. One item for each stored code of a match in "
+        "evidence.thesaurus that the proposal maps to another code."
+    ),
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["column", "stored_code", "reason"],
+        "properties": {
+            "column": {"type": "string"},
+            "stored_code": {"type": "string"},
+            "reason": {"type": "string", "minLength": 1, "maxLength": 300},
+        },
+    },
+}
+
+
+def _section_tool(variables: list[str]) -> dict[str, Any]:
     return {
         "name": TOOL_NAME,
         "description": (
