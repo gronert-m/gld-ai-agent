@@ -136,7 +136,11 @@ class TheGate(_Survey):
         self.assertIn("RUN a Python calculation on " + DATASET,
                       self.printed.getvalue())
         self.stack.close()
+        # CHANGED (2026-10-09, ReadMe writer lander): the new stack also
+        # closes at the end of the test. Before, its patch of ui.ask stayed,
+        # so every later test in the same run read a closed keyboard.
         self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
         self.answer_with(EOFError())
         _, dispatch = self.mount("prep")
         text = dispatch("run_calculation", {"path": DATASET, "code": code})
