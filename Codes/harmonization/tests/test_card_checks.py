@@ -133,8 +133,15 @@ class TheLstatusCardTests(unittest.TestCase):
                          lines[verdict + 1])
         self.assertIn("A blocked result cannot be approved.", "\n".join(lines))
 
-    def test_two_findings_of_one_check_give_one_line_and_a_long_line_is_cut(self):
-        # Test 5, and the cut of a long line with "...".
+    def test_two_findings_of_one_check_give_one_line_and_a_long_line_wraps(self):
+        # Test 5, and a long line.
+        # CHANGED (2026-10-09, the lstatus group): a long check line wraps at
+        # words under its text, in place of a cut with "..." at the end.
+        # Owner rule since 2026-10-08: "we don't like trunctation.... dont
+        # put ..."; the owner's photo of 2026-10-09 showed "including
+        # unk...". The test asserted one line that ended with "..." and
+        # had the length len("FAIL ") + LINE_LIMIT - 4. It was
+        # test_two_findings_of_one_check_give_one_line_and_a_long_line_is_cut.
         long_message = "An invented long reason " + "word " * 40
         self.persist("fail", [
             finding("eligible_coverage", "fail", "The same invented reason."),
@@ -145,11 +152,20 @@ class TheLstatusCardTests(unittest.TestCase):
         verdict = lines.index("FAIL  " + UNAVAILABLE)
         self.assertEqual("FAIL eligible coverage (2 findings): The same "
                          "invented reason.", lines[verdict + 1])
-        cut = lines[verdict + 2]
-        self.assertTrue(cut.startswith("FAIL mapping: An invented long reason"))
-        self.assertTrue(cut.endswith("..."))
-        self.assertEqual(len("FAIL ") + review.LINE_LIMIT - 4, len(cut))
-        # The other direction: a short line is not cut.
+        end = verdict + 3
+        while end < len(lines) and lines[end].startswith("     "):
+            end += 1
+        wrapped = lines[verdict + 2:end]
+        self.assertGreater(len(wrapped), 1)
+        self.assertTrue(wrapped[0].startswith("FAIL mapping: An invented long reason"))
+        self.assertTrue(wrapped[1].startswith("     word"), wrapped)
+        self.assertEqual("FAIL mapping: " + " ".join(long_message.split()),
+                         " ".join(" ".join(wrapped).split()))
+        for line in wrapped:
+            self.assertLessEqual(len(line), len("FAIL ") + review.LINE_LIMIT - 4)
+            self.assertNotIn("...", line)
+        # The other direction: a short line stays one line.
+        self.assertTrue(lines[verdict + 2].startswith("FAIL mapping"))
         self.assertFalse(lines[verdict + 1].endswith("..."))
 
     def test_a_review_result_approves_on_a_and_checker_json_keeps_the_finding(self):

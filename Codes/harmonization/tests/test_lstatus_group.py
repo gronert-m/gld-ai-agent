@@ -582,5 +582,53 @@ class TheCheckTests(unittest.TestCase):
                       "2 or is blank)", flat)
         self.assertNotIn("inside the labor force", flat)
 
+class TheWrapTests(unittest.TestCase):
+    """No check line of a card is cut with "..." (owner rule since
+    2026-10-08). The owner's photo of 2026-10-09 showed "X employed
+    universe: Job variables must be missing outside confirmed employment,
+    including unk..."."""
+
+    MESSAGE = ("Job variables must be missing outside confirmed employment, "
+               "including unknown labor status.")
+
+    def screen(self):
+        import plan_page  # noqa: PLC0415
+        lines: list[str] = []
+        return plan_page.Screen(say=lines.append, ask=lambda _prompt: None), lines
+
+    def checker(self, status="fail", message=None):
+        return {"status": status, "report": {"findings": [
+            {"check": "employed_universe", "status": status,
+             "message": message or self.MESSAGE * 2, "metrics": {}}]}}
+
+    def test_a_long_fail_line_wraps_at_words(self):
+        screen, _lines = self.screen()
+        lines = review.blocking_lines(screen, self.checker())
+        self.assertGreater(len(lines), 1)
+        self.assertEqual("employed universe: " + self.MESSAGE * 2,
+                         " ".join(" ".join(lines).split())[len(screen.marks["fail"]) + 1:])
+        self.assertFalse(any("..." in line for line in lines), lines)
+        indent = " " * (len(screen.marks["fail"]) + 1)
+        self.assertTrue(all(line.startswith(indent) for line in lines[1:]), lines)
+
+    def test_a_blocked_line_wraps_too_and_a_short_line_stays_one_line(self):
+        screen, _lines = self.screen()
+        lines = review.blocking_lines(screen, self.checker("blocked"))
+        self.assertGreater(len(lines), 1)
+        self.assertFalse(any("..." in line for line in lines), lines)
+        short = review.blocking_lines(screen, self.checker(
+            "blocked", "Required columns are unavailable."))
+        self.assertEqual(1, len(short))
+
+    def test_the_group_card_line_wraps(self):
+        import code_cards  # noqa: PLC0415
+        screen, _lines = self.screen()
+        records = [("firmsize_l", None, None, None, self.checker())]
+        lines = code_cards._group_blocking_lines(screen, records)
+        self.assertGreater(len(lines), 1)
+        self.assertIn("firmsize_l: employed universe:", lines[0])
+        self.assertFalse(any("..." in line for line in lines), lines)
+
+
 if __name__ == "__main__":
     unittest.main()

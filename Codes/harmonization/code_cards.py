@@ -592,12 +592,14 @@ def _group_blocking_lines(screen: plan_page.Screen,
     group card, with its member status line. Owner, 2026-10-01: "Can we also
     remove the checker in the output? we dont need that". A review or pass
     finding gives no line (the approved default: the review lines do not
-    move to NOTES)."""
-    return [proposal_review._flagged(
-                screen, "fail", proposal_review._cut(
-                    f"{name}: {text}", proposal_review.LINE_LIMIT - 4))
-            for name, _root, _proposal, _result, checker in records
-            for text in proposal_review.check_line_texts(checker)]
+    move to NOTES).
+
+    CHANGED (2026-10-09, the lstatus group): a long line wraps at words
+    (proposal_review.fail_lines), in place of a cut with "...". Owner rule
+    since 2026-10-08: "we don't like trunctation.... dont put ..."."""
+    return [line for name, _root, _proposal, _result, checker in records
+            for text in proposal_review.check_line_texts(checker)
+            for line in proposal_review.fail_lines(screen, f"{name}: {text}")]
 
 
 def _summary_rows(result: Mapping[str, Any]) -> tuple[int, int, int | None]:

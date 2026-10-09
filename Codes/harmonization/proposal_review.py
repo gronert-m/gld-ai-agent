@@ -4586,9 +4586,21 @@ def blocking_lines(screen: plan_page.Screen,
     that". The spec: "The checks still run and still decide [a]. A failed
     or blocked check shows one line with the reason." The approved default:
     the review lines do not move to NOTES, so a review or pass finding
-    gives no line. A long line is cut with "..." at the end."""
-    return [_flagged(screen, "fail", _cut(text, LINE_LIMIT - 4))
-            for text in check_line_texts(checker)]
+    gives no line.
+
+    CHANGED (2026-10-09, the lstatus group): a long line wraps at words
+    (fail_lines), in place of a cut with "..." at the end. Owner rule since
+    2026-10-08: "we don't like trunctation.... dont put ..."; the owner's
+    photo of 2026-10-09 showed "including unk..."."""
+    return [line for text in check_line_texts(checker)
+            for line in fail_lines(screen, text)]
+
+
+def fail_lines(screen: plan_page.Screen, text: str) -> list[str]:
+    """One fail line of a check, wrapped at words, never cut. The text keeps
+    the width of the old cut (LINE_LIMIT - 4) after the mark (Added
+    2026-10-09, the lstatus group)."""
+    return flag_fold(screen, "fail", text, LINE_LIMIT - 4)
 
 
 def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
