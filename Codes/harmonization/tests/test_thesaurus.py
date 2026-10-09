@@ -296,6 +296,16 @@ class TheLookupTests(FolderCase):
         self.assertEqual({"empstat.json": ["the file is not JSON: JSONDecodeError"]},
                          thesaurus.check_all())
 
+    def test_a_check_that_cannot_run_gives_no_match_and_a_skipped_record(self):
+        # The schema file is missing: the fill must run, with no match.
+        self.write(empstat_file())
+        rows = {"Status": status_row(value(1, "Paid worker"))}
+        with mock.patch.object(thesaurus, "SCHEMA_PATH", self.root / "absent.json"):
+            found, record = thesaurus.matches("empstat", evidence(rows),
+                                              "AAA_2024_LFS")
+        self.assertEqual([], found)
+        self.assertEqual("the check failed: FileNotFoundError", record["skipped"])
+
     def test_the_slice_holds_only_variables_with_a_match(self):
         self.write(empstat_file())
         self.write({"schema_version": "1", "variable": "contract", "entries": [

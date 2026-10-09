@@ -317,7 +317,10 @@ def matches(variable: str, evidence: Mapping[str, Any],
     }
     document, digest, fault = _read(path)
     record["file"]["sha256"] = digest
-    faults = [fault] if fault else check(document, path.name)
+    try:
+        faults = [fault] if fault else check(document, path.name)
+    except Exception as error:  # noqa: BLE001 - the fill runs with no match
+        faults = [f"the check failed: {type(error).__name__}"]
     if faults:
         record["skipped"] = faults[0]
         return [], record
