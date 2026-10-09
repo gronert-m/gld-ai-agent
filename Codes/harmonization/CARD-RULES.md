@@ -218,6 +218,12 @@ count. Before the approval, the card says that it is not weighted yet.
   pending line goes into NUMBERS, under the universe line. The run still
   computes the value of a person outside the group, so the unmapped
   count and the household fill do not change.
+  CHANGED (2026-10-08, check round 2): the card of an automatic variable
+  copies the counts of its parent, so it takes the universe line of the
+  parent card too. With the template universe on the result of
+  industrycat10 or occup, the card of industrycat4 or occup_skill says
+  "employed (lstatus = 1)". The pending line shows on the card of the
+  parent only.
 - The route table after the head rule (2026-10-04, the D2a check, round
   1). On the relationharm route card, each route row counts its people
   after the head rule. The people whose code the rule changed get the

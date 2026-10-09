@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: the card of industrycat4 and occup_skill takes the universe of its parent (hash: pending)
+
+What changed: the card of an automatic variable takes the universe line of
+its parent. When the result of industrycat10 or occup holds the **template
+universe**, the card of industrycat4 or occup_skill says "employed
+(lstatus = 1)", as the card of the parent does. The counts of the card do
+not change: they are the counts of the parent, as before.
+
+Why: the check found that these cards contradicted themselves. The card
+copied the counts of the parent, so a parent with no scope gave "people
+asked 2" and "not asked (outside the universe) 2", but the universe line
+still said "everyone". The owner: "the universe for potential_lf and
+nlfreason should be the out of labor force".
+
+What you will see: on the card of industrycat4 and occup_skill, the
+universe line names the employed when the parent card does. A parent with
+no approved `lstatus` keeps the lines of the card. The line "universe
+pending: lstatus not approved yet" shows on the card of the parent only.
+The card of educat4 and educat5 does not change, because educat7 has no
+template line "lstatus != k".
+
+---
+
 ## 2026-10-08: a card with no routes takes its universe from lstatus too (hash: pending)
 
 What changed: the **template universe** of the entry below now applies to

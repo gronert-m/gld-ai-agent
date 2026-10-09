@@ -383,10 +383,24 @@ def _numbers(screen: plan_page.Screen, parent: ParentState,
     # The people outside the universe of the parent (a blank parent) with a
     # value: the trusted_universe check counts them, and the result keeps it.
     diagnostics["answered_anyway_rows"] = result.get("outside_with_value", 0)
+    # CHANGED (2026-10-08, the lstatus universe, check round 2): the card
+    # copies the counts of the parent, so it takes the universe words of the
+    # parent card too. When the parent result holds the template universe
+    # (industrycat10 or occup with the approved lstatus), the people outside
+    # the group count with "not asked", and the universe line names the
+    # group, for example "employed (lstatus = 1)". Else the card keeps its
+    # lines. The pending line stays on the card of the parent, because the
+    # card has only the diagnostics of the parent result. Owner, 2026-10-08:
+    # "the universe for potential_lf and nlfreason should be the out of
+    # labor force".
+    status, words, shown = proposal_review.lstatus_universe(
+        proposal, {"diagnostics": diagnostics}, stata=True)
+    applied = status == "applied"
     return proposal_review._universe_numbers(
-        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=categories, other=summary["unexpected_rows"], missing=missing,
-        blank_label="Blank")
+        screen, shown if applied else proposal, total=summary["total_rows"],
+        diagnostics=diagnostics, categories=categories,
+        other=summary["unexpected_rows"], missing=missing, blank_label="Blank",
+        universe=words if applied else None)
 
 
 def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,

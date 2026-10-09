@@ -22,6 +22,10 @@ here is invented (labor_fixtures, route_fixtures).
 CHANGED (2026-10-08, check round 1): the card with no routes (a recode, a
 copy or an operation) follows the template line too (TheRecodeTests). The
 test of a record on a recode result changed: see its CHANGED note.
+
+CHANGED (2026-10-08, check round 2): the card of an automatic variable
+takes the universe of its parent (TheAutomaticCardTests). No assertion of
+an earlier test changed.
 """
 from __future__ import annotations
 
@@ -666,6 +670,154 @@ class TheRecodeTests(UniverseCase):
 
     def root_of(self, variable, name="a-1"):
         return self.harmonization / "variables" / variable / "attempts" / name
+
+
+def parent_recode(variable, targets, scope=None):
+    """``variable`` as a recode of the one invented question look: 1 gives
+    targets[0] and 2 gives targets[1]. Added (2026-10-08, check round 2)."""
+    from test_schema_catalog import base  # noqa: PLC0415
+    proposal = base(variable)
+    proposal["sources"] = [{"id": "look", "kind": "raw_answer", "missing_codes": []}]
+    proposal["construction"] = {
+        "strategy": "recode_or_standardize", "source_id": "look",
+        "mapping": [{"source_codes": [1], "target": targets[0],
+                     "evidence_refs": ["e1"]},
+                    {"source_codes": [2], "target": targets[1],
+                     "evidence_refs": ["e1"]}],
+        "unmapped": "missing_and_flag", "evidence_refs": ["e1"],
+        "explanation": "The invented survey asks one question."}
+    if scope is not None:
+        proposal["scope"]["applies_if"] = scope
+    return proposal
+
+
+# Invented rows of the automatic card tests: the answer to look and the
+# approved lstatus of eight people. The first four are employed.
+AUTO_LOOK = [1, 2, 1, 2, 1, 2, N, N]
+AUTO_LSTATUS = [1, 1, 1, 1, 2, 3, 3, N]
+
+
+class TheAutomaticCardTests(unittest.TestCase):
+    """The card of an automatic variable takes the universe of its parent.
+
+    Added (2026-10-08, check round 2). The check found that the card of
+    industrycat4 copied the counts of an industrycat10 result with the
+    template universe, but kept the words "universe everyone": the card
+    said "people asked 2" and "not asked (outside the universe) 2" under
+    "universe everyone". The card now names the group of the parent, as
+    the card of the parent does. A parent with no template universe keeps
+    the lines of the card. Owner, 2026-10-08: "the universe for
+    potential_lf and nlfreason should be the out of labor force"."""
+
+    def setUp(self):
+        import test_payload_builder as payload_fixtures  # noqa: PLC0415
+        self.case = payload_fixtures.PayloadBuilderTests(
+            methodName="test_builds_stable_complete_relative_payload")
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+        self.case.plant()
+        self.survey = self.case.survey.resolve()
+
+    def card(self, variable, proposal, *, lstatus=True):
+        """The card of ``variable``, from a parent recode run with or
+        without the approved lstatus. Returns the lines and the values of
+        the parent."""
+        import code_cards  # noqa: PLC0415
+        import constructions  # noqa: PLC0415
+        from test_automatic_variables import identity, inputs, screen  # noqa: PLC0415
+        parent_name = constructions.AUTOMATIC_PARENT[variable]
+        given = {"lstatus": list(AUTO_LSTATUS)} if lstatus else {}
+        # A scope on lstatus declares lstatus as a dependency, so the run
+        # gives it as a dependency column, not as an approved column.
+        named = "lstatus" in proposal["dependencies"]
+        run = executor.execute_variable(
+            proposal, {"look": list(AUTO_LOOK)}, column_types={"look": "numeric"},
+            dependency_columns=given if named else None,
+            dependency_revisions=proposal["dependency_revisions"] if named else None,
+            approved_columns=None if named else given)
+        values = run.result.after[parent_name]
+        parent = code_cards.ParentState(
+            name=parent_name, decision="approved", attempt="parent-attempt-1",
+            values=list(values), identity=identity(), proposal=proposal,
+            diagnostics=review._variable_diagnostics(run.display))
+        shown, lines = screen(None)
+        outcome = code_cards.automatic_step(self.survey, variable, parent,
+                                            inputs=inputs(len(values)),
+                                            screen=shown)
+        self.assertEqual("paused", outcome, "\n".join(lines))
+        return lines, values
+
+    def test_an_industrycat4_card_names_the_employed(self):
+        lines, values = self.card(
+            "industrycat4", parent_recode("industrycat10", (1, 10)))
+        # By hand: look gives 1 and 10 to the four employed people. The
+        # template line clears the other four.
+        self.assertEqual([1, 10, 1, 10, N, N, N, N], values)
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["4"], facts(lines, "people asked"))
+        asked, rows = numbers_rows(lines)
+        self.assertEqual({"1 Agriculture": 2, "2 Industry": 0, "3 Services": 0,
+                          "4 Other": 2, "Blank": 0}, rows)
+        self.assertEqual(4, sum(rows.values()))
+        self.assertIn(PAD + f"{review._NOT_ASKED}{4:>8,}", lines)
+        numbers = "\n".join(block(lines, "NUMBERS"))
+        self.assertNotIn("everyone", numbers)
+        self.assertNotIn("do not add up", "\n".join(lines))
+
+    def test_an_occup_skill_card_names_the_employed(self):
+        lines, values = self.card("occup_skill", parent_recode("occup", (1, 9)))
+        self.assertEqual([1, 9, 1, 9, N, N, N, N], values)
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["4"], facts(lines, "people asked"))
+        asked, rows = numbers_rows(lines)
+        # By hand: occup 1 (Managers) gives 3 and occup 9 (Elementary
+        # occupations) gives 1.
+        self.assertEqual({"1 Low skill": 2, "2 Medium skill": 0,
+                          "3 High skill": 2, "Blank": 0}, rows)
+        self.assertIn(PAD + f"{review._NOT_ASKED}{4:>8,}", lines)
+        self.assertNotIn("everyone", "\n".join(block(lines, "NUMBERS")))
+        self.assertNotIn("do not add up", "\n".join(lines))
+
+    def test_a_parent_scope_on_the_group_names_the_group(self):
+        # The agent wrote the scope lstatus == 1. The counts do not change,
+        # and the words are the words of the card of the parent.
+        scope = {"input": {"gld_variable": "lstatus"}, "operator": "eq", "value": 1}
+        proposal = parent_recode("industrycat10", (1, 10), scope=scope)
+        proposal["dependencies"] = ["lstatus"]
+        proposal["dependency_revisions"] = {"lstatus": "a" * 64}
+        lines, _values = self.card("industrycat4", proposal)
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["4"], facts(lines, "people asked"))
+        self.assertIn(PAD + f"{review._NOT_ASKED}{4:>8,}", lines)
+        self.assertNotIn("do not add up", "\n".join(lines))
+
+    def test_a_parent_without_the_approved_lstatus_keeps_the_lines(self):
+        # The other direction: the parent result has no template universe,
+        # so the card keeps "universe everyone" and counts everyone. The
+        # pending line stays on the card of the parent.
+        lines, values = self.card(
+            "industrycat4", parent_recode("industrycat10", (1, 10)), lstatus=False)
+        self.assertEqual([1, 10, 1, 10, 1, 10, N, N], values)
+        self.assertEqual(["everyone"], facts(lines, "universe"))
+        self.assertEqual(["8"], facts(lines, "people asked"))
+        asked, rows = numbers_rows(lines)
+        self.assertEqual({"1 Agriculture": 3, "2 Industry": 0, "3 Services": 0,
+                          "4 Other": 3, "Blank": 2}, rows)
+        text = "\n".join(lines)
+        self.assertNotIn(review._NOT_ASKED, text)
+        self.assertNotIn(review.UNIVERSE_PENDING, text)
+        self.assertNotIn("lstatus", "\n".join(block(lines, "NUMBERS")))
+
+    def test_a_parent_with_no_lstatus_line_keeps_its_universe(self):
+        # educat7 has no template line "lstatus != k". An approved lstatus
+        # in the run changes nothing on the card of educat5.
+        lines, values = self.card("educat5", parent_recode("educat7", (1, 7)))
+        self.assertEqual([1, 7, 1, 7, 1, 7, N, N], values)
+        self.assertEqual(["everyone"], facts(lines, "universe"))
+        self.assertEqual(["8"], facts(lines, "people asked"))
+        text = "\n".join(lines)
+        self.assertNotIn(review._NOT_ASKED, text)
+        self.assertNotIn("lstatus", "\n".join(block(lines, "NUMBERS")))
 
 
 if __name__ == "__main__":
