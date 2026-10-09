@@ -334,11 +334,17 @@ class GroupRuleTests(unittest.TestCase):
     def test_the_same_source_is_group_1(self):
         self.assertEqual(hc.SAME, hc.group_of(entry(inputs=[given("A", "SS")])))
 
-    def test_a_change_code_of_a_context_input_moves_nothing(self):
-        # The plan gives no reason for a flag on a context input, so the
-        # variable stays in group 1, as its class stays reuse.
+    def test_a_change_code_of_a_context_input_is_group_2(self):
+        # CHANGED (2026-10-09, check round 1): this test asserted group 1
+        # and had the name test_a_change_code_of_a_context_input_moves_nothing.
+        # Rule 2 counts an input with change codes as changed content, and
+        # a sort or group key is an input. The class stays reuse.
         found = entry(inputs=[given("A", "SS"),
-                              given("Key", "SS", "context", ["C4"])])
+                              given("Key", "SS", "context", ["C1", "C4"])])
+        self.assertEqual(hc.CHANGED, hc.group_of(found))
+
+    def test_inputs_with_no_change_codes_stay_in_group_1(self):
+        found = entry(inputs=[given("A", "SS"), given("Key", "SS", "context")])
         self.assertEqual(hc.SAME, hc.group_of(found))
 
     def test_a_change_code_or_a_literal_test_is_group_2(self):

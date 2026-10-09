@@ -26,7 +26,9 @@ one **source group**, by what happened to its source variables.
   same content in the two years.
 - 2, same source name, changed content: a source variable has new codes,
   new value labels, new label words or other changed statistics, or the
-  reference logic tests a code that the new year does not have.
+  reference logic tests a code that the new year does not have. A sort
+  or group key with new codes also puts the variable here. Its class
+  does not change.
 - 3, changed source name: the NSO renamed a source variable. The row
   gives the name in each year.
 - 4, no source in the reference year: the reference codes the variable with

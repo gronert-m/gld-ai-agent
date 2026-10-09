@@ -118,20 +118,23 @@ NEW_QUESTION = "the name now holds a new question"
 def group_of(entry: dict[str, Any]) -> int:
     """The group of one agent variable of the plan: the group of its most
     serious source input. Lost (an input with match DR, or NS) comes before
-    renamed (SR), renamed before changed content (a change code or a
-    literal-code test), and changed content before the same source (SS).
-    A variable with no source input in the reference is group 4.
+    renamed (SR), renamed before changed content (an input with change
+    codes, or a reason with a change code or a literal-code test), and
+    changed content before the same source (SS). A variable with no source
+    input in the reference is group 4.
 
-    The rules follow the classes (compare_plan._classes): a change code of
-    a context input (a sort or group key) gives no reason, so it changes no
-    group either."""
+    The plan gives no reason for a change code of a context input (a sort
+    or group key), so the rule also reads the change codes of each input.
+    Such a variable keeps its class, but its source content changed."""
     inputs = entry.get("inputs") or []
     matches = {item.get("match") for item in inputs}
     if matches & {"DR", "NS"}:
         return LOST
     if "SR" in matches or entry.get("renames"):
         return RENAMED
-    if any(item["code"] in CHANGED_CODES for item in entry.get("reasons") or []):
+    if any(item.get("changes") for item in inputs) \
+            or any(item["code"] in CHANGED_CODES
+                   for item in entry.get("reasons") or []):
         return CHANGED
     return SAME if inputs else NO_SOURCE
 
