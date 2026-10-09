@@ -17,6 +17,71 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-08: whours, unempldur_l, unempldur_u and wage_no_compen can use a formula (hash: pending)
+
+What changed: a new operation of the closed set, **arithmetic**, computes
+these four variables from number columns with a **formula**.
+- The formula has ten forms: a column, a number, add, subtract, multiply,
+  divide, minimum, maximum, round and floor. Code runs it in Python and in
+  Stata, and the parity tests prove that both give the same rows, also on
+  byte, int, long, float and double columns.
+- Each column has a **blank rule**: a blank answer counts as 0 (`zero`) or
+  gives a blank result (`blank`). A declared missing code, for example 99
+  for "don't know", always gives a blank result. A row with every formula
+  column blank stays blank. A division by 0 gives a blank.
+- The card shows the formula in words under LOGIC, for example
+  `formula: unempldur_l = 12 x s5q2 (years) + s5q3 (months)`, and the
+  blank rule. Every argument of minimum, maximum, round and floor has
+  brackets, so two formulas with different values never show the same
+  words. Under Blank, NUMBERS counts the people of each reason (a missing
+  code, every column blank, a blank column, a division by 0, the template
+  line), and each `zero` column gets a line such as "s5q2 blank, counted as
+  0: 32".
+- A result above the largest Stata number stays blank, and the card flags
+  it with its count.
+- The old calculation form with an expression leaves the output schemas of
+  the four, because it never ran. It stays for age. age gets no formula,
+  because it stays an integer.
+- The JOB fill says: "Use the same formula for both bounds of one exact
+  duration", and "Keep the exact value. Add round or floor only when a
+  document says the variable is in whole units." The WAGE fill says that a
+  formula keeps the period of the amount, because unitwage gives that
+  period.
+- A formula that uses as many columns as the find named questions gets no
+  "the find named N questions; the proposal uses M" flag. A formula with
+  fewer columns, and a direct copy, keep the flag.
+
+Why: the owner, 2026-10-08: "We should expouse artihmetic operations for
+the variables involving numbers, like wage, like unempldur_l, whours.
+etc...", and "we need to be able to combine months and years ... Then we
+need to be able to convert this". The owner chose "Ten parts" for the forms
+and "Per column, codes blank" for the blank rule. Before, such a proposal
+got the card "needs a calculation outside the closed operations (build D)".
+
+What you will see: on an invented survey (not your data) with 60
+unemployed people, the unempldur_l card shows (some lines left out):
+
+    LOGIC      formula: unempldur_l = 12 x s5q2 (years) + s5q3 (months)
+               blank rule: a blank s5q2 or s5q3 counts as 0; a missing code (s5q2 99; s5q3 98)
+               gives a blank unempldur_l; with every column blank, unempldur_l is blank
+    NUMBERS    people asked   60
+               with a value                      55   91.7%
+               Blank                              5    8.3%
+                 a missing code (s5q2 99 or s5q3 98): 5
+               s5q2 blank, counted as 0: 32
+               s5q3 blank, counted as 0: 7
+
+The contracts and the output schemas of the four changed, so each survey
+with saved JOB or WAGE work asks the paid rebuild question once for each of
+the two agents. A yes runs the find and the fill of each again (paid), and
+the person decides up to 13 cards again (11 JOB cards and 2 WAGE cards),
+because a rebuild does not reuse the decided cards of an old payload. The
+other agents get no question. Each of the four output schemas grows by 812
+tokens. The fill prompt of JOB grows by 172 tokens and that of WAGE by 146
+(tiktoken o200k_base). The other agents' prompts do not change.
+
+---
+
 ## 2026-10-08: each document is hashed once per survey (hash: pending)
 
 What changed: the walk that lists the files of Doc/Questionnaires and

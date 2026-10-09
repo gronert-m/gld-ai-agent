@@ -2524,6 +2524,14 @@ def execute_variable(
                                                     in_scope)
         if crosswalk is not None:
             display["crosswalk"] = crosswalk
+        # CHANGED (2026-10-08, the arithmetic operation): the counts of a
+        # formula: the people of each blank reason, the people that the
+        # template lines cleared, and the people whose blank zero column
+        # counted as 0. Counts and column names only.
+        arithmetic = constructions.arithmetic_summary(
+            proposal_copy, base_columns, in_scope, values, cleared_rows)
+        if arithmetic is not None:
+            display["arithmetic"] = arithmetic
     return VariableExecution(result=result, display=display)
 
 

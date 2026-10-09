@@ -345,8 +345,15 @@ class OperationSchemaTests(unittest.TestCase):
         # occup_isco, so occup_isco gets three operations; the tuple ended
         # with "band_midpoint" and occup_isco had ["pad_two_digit",
         # "pad_full"]. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        # CHANGED (2026-10-08, the arithmetic operation): the build adds the
+        # model operation arithmetic at the end of the registry, so the tuple
+        # ends with "arithmetic"; it ended with "crosswalk". The map of the
+        # five variables below does not change, because none of them has
+        # the new operation. Owner, 2026-10-08: "We should expouse artihmetic
+        # operations for the variables involving numbers".
         self.assertEqual(("date_year", "date_month", "pad_two_digit", "pad_full",
-                          "divide_by_periods", "band_midpoint", "crosswalk"),
+                          "divide_by_periods", "band_midpoint", "crosswalk",
+                          "arithmetic"),
                          section_session.EXECUTABLE_OPERATIONS)
         self.assertEqual({"int_year": ["date_year"],
                           "occup_isco": ["pad_two_digit", "pad_full", "crosswalk"]},

@@ -45,6 +45,15 @@ operation data_minimum gives minlaborage or ed_mod_age, the youngest
 approved age with an answer to the question (owner, 2026-10-05: "we just
 look at the minimum value where the education or labor questona are non
 missing", and the choice "Use the data minimum").
+
+CHANGED (2026-10-08, the arithmetic operation): one more operation of the
+closed set. arithmetic computes whours, unempldur_l, unempldur_u or
+wage_no_compen from number columns with a formula of ten node forms (owner,
+2026-10-08: "We should expouse artihmetic operations for the variables
+involving numbers, like wage, like unempldur_l, whours. etc...", and the
+choice "Ten parts"). A declared missing code of a formula column gives a
+blank result, and a row with every formula column blank stays blank (the
+choice "Per column, codes blank").
 """
 from __future__ import annotations
 
@@ -652,6 +661,231 @@ def youngest_answer_age(values: Sequence[Any], ages: Sequence[Any],
 
 
 # ---------------------------------------------------------------------------
+# arithmetic (2026-10-08, the arithmetic operation)
+# ---------------------------------------------------------------------------
+#
+# Owner, 2026-10-08: "We should expouse artihmetic operations for the
+# variables involving numbers, like wage, like unempldur_l, whours. etc...",
+# and "we need to be able to combine months and years ... Then we need to be
+# able to convert this". The owner chose the ten node forms ("Ten parts") and
+# the blank rule "Per column, codes blank". The rules of the Python half
+# follow the Stata probes of arithmetic-DESIGN.md and arithmetic-CHALLENGE.md:
+# round is floor(x / to + 0.5) * to (Python round() rounds a half to even);
+# add and multiply go left to right, one step at a time (Stata computes
+# (a + b) + c); a value above c(maxdouble) is a Stata missing value, but a
+# large negative value is a value; a blank term of minimum or maximum gives
+# a blank (Stata's min() and max() skip a missing argument, so the Stata
+# form guards each term); each column value is a float before the first
+# step; and -0.0 is 0.0.
+
+# c(maxdouble) of Stata 19 MP: +1.fffffffffffffX+3fe. A larger double is a
+# Stata missing value.
+STATA_MAX_DOUBLE = float.fromhex("0x1.fffffffffffffp+1022")
+# The outcome of one row: a value, or the reason of a blank result.
+VALUE = "value"
+ARITHMETIC_BLANKS = ("missing_code", "every_blank", "part_blank", "zero_divisor",
+                     "too_large")
+MISSING_CODE, EVERY_BLANK, PART_BLANK, ZERO_DIVISOR, TOO_LARGE = ARITHMETIC_BLANKS
+# The key of the people that the fixed template lines cleared, and of the
+# people whose blank zero column counted as 0.
+TEMPLATE_LINE = "template_line"
+COUNTED_AS_ZERO = "counted_as_zero"
+_SYMBOLS = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}
+
+
+class _Blank(Exception):
+    """A step of a formula gives a blank result (ZERO_DIVISOR or TOO_LARGE)."""
+
+    def __init__(self, outcome: str) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
+def _checked(number: float) -> float:
+    # One-sided, as in Stata: a value above c(maxdouble) and a value that is
+    # not finite are missing values. A finite negative value is a value.
+    if not math.isfinite(number) or number > STATA_MAX_DOUBLE:
+        raise _Blank(TOO_LARGE)
+    return number
+
+
+def formula_columns(formula: Any) -> list[Mapping[str, Any]]:
+    """The column nodes of a formula in tree order. OperationError for a
+    node outside the ten forms."""
+    try:
+        return schema_catalog.formula_columns(formula)
+    except ValueError:
+        raise OperationError("A formula node is not one of the ten forms") from None
+
+
+def number_codes(source: str, codes: Sequence[Any]) -> tuple[float, ...]:
+    """The declared missing codes of a formula column, as floats. A code
+    that is not a finite number raises OperationError, because the Stata
+    half refuses it too (template_adapter validate_literal)."""
+    found = []
+    for code in codes or ():
+        if code is None:
+            continue
+        if isinstance(code, (bool, str)) or not isinstance(code, Real) \
+                or not math.isfinite(code):
+            raise OperationError(f"A missing code of {source} is not a number")
+        found.append(float(code))
+    return tuple(found)
+
+
+class Formula:
+    """One formula of the operation arithmetic with the declared missing
+    codes of its columns (Added 2026-10-08, the arithmetic operation)."""
+
+    def __init__(self, formula: Any, codes: Mapping[str, Sequence[Any]]) -> None:
+        columns = formula_columns(formula)
+        self.tree = formula
+        self.names = list(dict.fromkeys(node["source_id"] for node in columns))
+        self.rules: dict[str, str] = {}
+        for node in columns:
+            self.rules.setdefault(node["source_id"], node["if_blank"])
+        self.codes = {name: number_codes(name, codes.get(name, ())) for name in self.names}
+        self.zero = [name for name in self.names if self.rules[name] == "zero"]
+
+    def state(self, name: str, value: Any) -> str:
+        """"blank", "code" or "known" for the value of one column."""
+        if checker_layer.missing(value):
+            return "blank"
+        if any(float(value) == code for code in self.codes[name]):
+            return "code"
+        return "known"
+
+    def value(self, record: Mapping[str, Any]) -> tuple[Any, str]:
+        """(value or None, outcome) of one row. The rules, in this order: a
+        declared missing code in any column gives a blank; every column
+        blank gives a blank; a blank column of the rule blank gives a blank;
+        a blank column of the rule zero counts as 0; a step above the Stata
+        limit, or a division by 0, gives a blank."""
+        states = {name: self.state(name, record[name]) for name in self.names}
+        if "code" in states.values():
+            return None, MISSING_CODE
+        if all(state == "blank" for state in states.values()):
+            return None, EVERY_BLANK
+        if any(states[name] == "blank" and self.rules[name] == "blank"
+               for name in self.names):
+            return None, PART_BLANK
+        try:
+            result = self._evaluate(self.tree, record)
+        except _Blank as blank:
+            return None, blank.outcome
+        return (0.0 if result == 0 else result), VALUE
+
+    def _evaluate(self, node: Mapping[str, Any], record: Mapping[str, Any]) -> float:
+        kind = schema_catalog.formula_kind(node)
+        if kind == "column":
+            value = record[node["source_id"]]
+            if checker_layer.missing(value):
+                return 0.0           # only a column of the rule zero comes here
+            return _checked(float(value))
+        if kind == "number":
+            return float(node["number"])
+        if kind == "floor":
+            return _checked(float(math.floor(self._evaluate(node["floor"], record))))
+        if kind == "round":
+            step = float(node["to"])
+            # Stata's round(x, y) is floor(x / y + 0.5) * y. x / y may lie
+            # above c(maxdouble) inside round() and still give a value, so
+            # only a step that is not finite gives a blank (probe_round.py).
+            share = self._evaluate(node["round"], record) / step
+            if not math.isfinite(share):
+                raise _Blank(TOO_LARGE)
+            return _checked(math.floor(share + 0.5) * step)
+        terms = [self._evaluate(term, record) for term in node[kind]]
+        if kind == "minimum":
+            return min(terms)
+        if kind == "maximum":
+            return max(terms)
+        total = terms[0]
+        for term in terms[1:]:
+            if kind == "add":
+                total = _checked(total + term)
+            elif kind == "subtract":
+                total = _checked(total - term)
+            elif kind == "multiply":
+                total = _checked(total * term)
+            else:
+                if term == 0:
+                    raise _Blank(ZERO_DIVISOR)
+                total = _checked(total / term)
+        return total
+
+
+def formula_value(formula: Any, values: Mapping[str, Any],
+                  codes: Mapping[str, Sequence[Any]]) -> tuple[Any, str]:
+    """(value or None, outcome) of one row of a formula. ``values`` maps
+    each formula column to its value in the row, and ``codes`` maps a column
+    to its declared missing codes."""
+    return Formula(formula, codes).value(values)
+
+
+def _source_codes(proposal: Mapping[str, Any]) -> dict[str, list[Any]]:
+    return {item.get("id"): list(item.get("missing_codes") or [])
+            for item in proposal.get("sources") or [] if isinstance(item, Mapping)}
+
+
+def arithmetic_summary(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
+                       in_scope: Sequence[bool], values: Sequence[Any],
+                       cleared_rows: Sequence[tuple[Any, Sequence[int]]]
+                       ) -> dict[str, Any] | None:
+    """The counts of an arithmetic result for the card, or None for another
+    construction.
+
+    Only the rows in the scope count. Each blank outcome of the formula
+    (ARITHMETIC_BLANKS) gives its people. ``template_line`` counts the
+    people that the fixed template lines cleared (``cleared_rows`` of the
+    executor). ``counted_as_zero`` holds one item for each column of the
+    rule zero, in formula order: the people with a value after the template
+    lines whose column was blank. The counts and the five blank outcomes and
+    the template line add up to the Blank row. Counts and column names
+    only, never a data value."""
+    construction = proposal.get("construction")
+    if operation_of(construction) != "arithmetic":
+        return None
+    try:
+        formula = Formula(construction.get("formula"), _source_codes(proposal))
+    except OperationError:
+        return None
+    if any(name not in before for name in formula.names):
+        return None
+    counts = {name: 0 for name in ARITHMETIC_BLANKS}
+    zero = {name: 0 for name in formula.zero}
+    for row, inside in enumerate(in_scope):
+        if not inside:
+            continue
+        record = {name: before[name][row] for name in formula.names}
+        _value, outcome = formula.value(record)
+        if outcome != VALUE:
+            counts[outcome] += 1
+        elif row < len(values) and values[row] is not None:
+            for name in formula.zero:
+                zero[name] += int(checker_layer.missing(record[name]))
+    return {**counts,
+            TEMPLATE_LINE: sum(len(rows) for _rule, rows in cleared_rows),
+            COUNTED_AS_ZERO: [{"source_id": name, "rows": zero[name]}
+                              for name in formula.zero]}
+
+
+def _formula_column_check(name: str, values: Sequence[Any],
+                          types: Mapping[str, str]) -> None:
+    """A formula column is a number column: its trusted kind is numeric, or,
+    with no trusted kinds (the checker replay), each value is blank or a
+    number."""
+    if types:
+        number = types.get(name) == "numeric"
+    else:
+        number = all(checker_layer.missing(value)
+                     or (isinstance(value, Real) and not isinstance(value, bool))
+                     for value in values)
+    if not number:
+        raise OperationError(f"The formula column {name} is not a number column")
+
+
+# ---------------------------------------------------------------------------
 # one operation over the rows
 # ---------------------------------------------------------------------------
 
@@ -796,6 +1030,24 @@ def row_function(
         if youngest is None:
             raise OperationError(f"Nobody has an answer to {source}")
         return lambda row: (youngest, False)
+    if name == "arithmetic":
+        # CHANGED (2026-10-08, the arithmetic operation): the formula of
+        # number columns. Owner, 2026-10-08: "we need to be able to combine
+        # months and years ... Then we need to be able to convert this". A
+        # row is never counted, so unmapped_rows stays 0 and the card never
+        # says "Observed source code was not mapped".
+        formula_tree = construction.get("formula")
+        problem = schema_catalog.formula_problem(formula_tree, sources)
+        if problem is not None:
+            raise OperationError(problem[0])
+        names = list(dict.fromkeys(node["source_id"]
+                                   for node in formula_columns(formula_tree)))
+        columns = {source: column(source) for source in names}
+        for source in names:
+            _formula_column_check(source, columns[source], types)
+        formula = Formula(formula_tree, {source: codes(source) for source in names})
+        return lambda row: (formula.value({source: columns[source][row]
+                                           for source in names})[0], False)
     detail = construction["detail_variable"]
     if detail != schema_catalog.CODE_INPUTS.get(variable):
         raise OperationError(f"The detailed variable of {variable} is not known")
@@ -1045,6 +1297,77 @@ def _band_lines(compiler: Any, source: str, bands: Sequence[Mapping[str, Any]],
     return lines
 
 
+def _stata_number(value: Any) -> str:
+    """A number of a formula in the do-file: the repr of its float, written
+    by code. A whole number up to 1e15 is exact."""
+    return repr(float(value))
+
+
+def _stata_formula(node: Mapping[str, Any]) -> str:
+    """The Stata expression of one formula node.
+
+    Added (2026-10-08, the arithmetic operation). A column of the rule zero
+    is cond(!missing(c), c, 0); a column of the rule blank is c, and the
+    guard of the line tests it. min() and max() skip a missing argument in
+    Stata, so each term gets the test ">= ." (Stata refuses missing() in
+    missing()), and a blank term gives a blank, as in Python."""
+    kind = schema_catalog.formula_kind(node)
+    if kind == "column":
+        column = node["source_id"]
+        if node["if_blank"] == "zero":
+            return f"cond(!missing({column}), {column}, 0)"
+        return column
+    if kind == "number":
+        return _stata_number(node["number"])
+    if kind == "floor":
+        return f"floor({_stata_formula(node['floor'])})"
+    if kind == "round":
+        return f"round({_stata_formula(node['round'])}, {_stata_number(node['to'])})"
+    if kind is None:
+        raise OperationError("A formula node is not one of the ten forms")
+    parts = [_stata_formula(term) for term in node[kind]]
+    if kind in ("minimum", "maximum"):
+        blank = " | ".join(f"(({part}) >= .)" for part in parts)
+        call = "min" if kind == "minimum" else "max"
+        return f"cond({blank}, ., {call}({', '.join(parts)}))"
+    return "(" + f" {_SYMBOLS[kind]} ".join(parts) + ")"
+
+
+def _arithmetic_lines(compiler: Any, formula: Any, target: str,
+                      guard: str) -> list[str]:
+    """The Stata line of arithmetic: one replace with the formula and its
+    guard.
+
+    Added (2026-10-08, the arithmetic operation). The guard holds the scope,
+    then (c != k) for each declared missing code k of each column, then
+    !missing(c) for each column of the rule blank, then at least one column
+    that is not missing. (. != 99) is 1 in Stata, so the blank rule decides
+    a blank. Each column name and its kind go through the compiler, and each
+    code through validate_literal, as in Python (number_codes). The unit
+    text never reaches the do-file."""
+    problem = schema_catalog.formula_problem(formula, compiler.sources)
+    if problem is not None:
+        raise OperationError(problem[0])
+    columns = formula_columns(formula)
+    names = list(dict.fromkeys(node["source_id"] for node in columns))
+    rules: dict[str, str] = {}
+    for node in columns:
+        rules.setdefault(node["source_id"], node["if_blank"])
+    for name in names:
+        if compiler.source_kind(name) != "numeric":
+            raise OperationError(f"The formula column {name} is not a number column")
+    terms = [f"({guard})"]
+    for name in names:
+        for code in (compiler.sources.get(name) or {}).get("missing_codes") or []:
+            if code is None:
+                continue
+            compiler.validate_literal(name, code)
+            terms.append(f"({name} != {number_codes(name, [code])[0]!r})")
+    terms += [f"!missing({name})" for name in names if rules[name] == "blank"]
+    terms.append("(" + " | ".join(f"!missing({name})" for name in names) + ")")
+    return [f"replace {target} = {_stata_formula(formula)} if " + " & ".join(terms)]
+
+
 def _crosswalk_lines(compiler: Any, source: str, links: Mapping[str, Sequence[str]],
                      target: str, guard: str) -> list[str]:
     """The Stata lines of crosswalk: a recode list of the table.
@@ -1189,6 +1512,9 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
         if age != schema_catalog.DATA_MINIMUM_AGE:
             raise OperationError("The age of the minimum is not known")
         return _minimum_lines(compiler, source, age, target, guard)
+    if name == "arithmetic":
+        # CHANGED (2026-10-08, the arithmetic operation).
+        return _arithmetic_lines(compiler, construction.get("formula"), target, guard)
     if name == "isic_broad_group":
         version = construction["version"]
         if version not in schema_catalog.ISIC_VERSIONS:

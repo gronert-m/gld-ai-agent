@@ -1978,10 +1978,10 @@
       "runtime_adapter_commit": "9211703240befdfa4da03b7566830b7c08a2f270",
       "runtime_constructive_case": "SUPPORTED_SUBSET",
       "runtime_fully_supported_strategies": "direct_copy|recode_or_standardize|verified_gld_variable_retained",
-      "runtime_conditionally_supported_strategies": "calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]",
+      "runtime_conditionally_supported_strategies": "calculation_or_derivation[operation_arithmetic_only]",
       "runtime_review_required_strategy_cases": "",
-      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all|expression:extract_year|expression:extract_month|expression:completed_years|expression:age_at_interview|expression:count_by_group|expression:normalize_weights",
-      "runtime_closed_operations": "",
+      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
+      "runtime_closed_operations": "arithmetic",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {
@@ -2022,10 +2022,10 @@
       "runtime_adapter_commit": "9211703240befdfa4da03b7566830b7c08a2f270",
       "runtime_constructive_case": "SUPPORTED_SUBSET",
       "runtime_fully_supported_strategies": "direct_copy|recode_or_standardize|verified_gld_variable_retained",
-      "runtime_conditionally_supported_strategies": "calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]",
+      "runtime_conditionally_supported_strategies": "calculation_or_derivation[operation_arithmetic_only]",
       "runtime_review_required_strategy_cases": "",
-      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all|expression:extract_year|expression:extract_month|expression:completed_years|expression:age_at_interview|expression:count_by_group|expression:normalize_weights",
-      "runtime_closed_operations": "",
+      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
+      "runtime_closed_operations": "arithmetic",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {
@@ -2286,10 +2286,10 @@
       "runtime_adapter_commit": "9211703240befdfa4da03b7566830b7c08a2f270",
       "runtime_constructive_case": "SUPPORTED_SUBSET",
       "runtime_fully_supported_strategies": "direct_copy|recode_or_standardize|verified_gld_variable_retained",
-      "runtime_conditionally_supported_strategies": "calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]",
+      "runtime_conditionally_supported_strategies": "calculation_or_derivation[operation_arithmetic_only]",
       "runtime_review_required_strategy_cases": "",
-      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all|expression:extract_year|expression:extract_month|expression:completed_years|expression:age_at_interview|expression:count_by_group|expression:normalize_weights",
-      "runtime_closed_operations": "",
+      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
+      "runtime_closed_operations": "arithmetic",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {
@@ -2594,10 +2594,10 @@
       "runtime_adapter_commit": "9211703240befdfa4da03b7566830b7c08a2f270",
       "runtime_constructive_case": "SUPPORTED_SUBSET",
       "runtime_fully_supported_strategies": "direct_copy|recode_or_standardize|verified_gld_variable_retained",
-      "runtime_conditionally_supported_strategies": "calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]|imputation[interval_or_age_band]|multi_question_construction[single_choice_one_column_routes]",
+      "runtime_conditionally_supported_strategies": "calculation_or_derivation[operation_arithmetic_only]|imputation[interval_or_age_band]|multi_question_construction[single_choice_one_column_routes]",
       "runtime_review_required_strategy_cases": "imputation:donor_mean|multi_question_construction:multi_response_storage",
-      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all|expression:extract_year|expression:extract_month|expression:completed_years|expression:age_at_interview|expression:count_by_group|expression:normalize_weights",
-      "runtime_closed_operations": "band_midpoint",
+      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
+      "runtime_closed_operations": "band_midpoint|arithmetic",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {

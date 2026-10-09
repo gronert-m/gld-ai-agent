@@ -133,7 +133,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD unempldur_l only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy exact months or an explicitly recorded lower month bound from the applicable unemployment-duration source.",
       "recode_or_standardize": "Map source duration intervals to their documented lower endpoint in months.",
-      "calculation_or_derivation": "Convert a documented source time unit to months and apply the same conversion to both bounds."
+      "calculation_or_derivation": "Convert a documented source time unit to months with the operation arithmetic, and apply the same formula to both bounds."
     },
     "semantic_requirements": [
       {
@@ -165,6 +165,11 @@
         "id": "source_missing",
         "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
@@ -192,6 +197,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

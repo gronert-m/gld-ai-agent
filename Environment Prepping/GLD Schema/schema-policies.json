@@ -1850,7 +1850,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD unempldur_l only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy exact months or an explicitly recorded lower month bound from the applicable unemployment-duration source.",
       "recode_or_standardize": "Map source duration intervals to their documented lower endpoint in months.",
-      "calculation_or_derivation": "Convert a documented source time unit to months and apply the same conversion to both bounds."
+      "calculation_or_derivation": "Convert a documented source time unit to months with the operation arithmetic, and apply the same formula to both bounds."
     },
     "requirements": [
       {
@@ -1882,6 +1882,11 @@
         "id": "source_missing",
         "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
+        "source_heading": "User decision"
       }
     ],
     "family": "duration",
@@ -1890,6 +1895,9 @@
     ],
     "cautions": [
       "A constant endpoint selected by an observed interval is a recode, not permission to fill the entire survey with a fixed duration."
+    ],
+    "operations": [
+      "arithmetic"
     ]
   },
   "unempldur_u": {
@@ -1903,7 +1911,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD unempldur_u only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy exact months or an explicitly recorded upper month bound from the applicable unemployment-duration source.",
       "recode_or_standardize": "Map source duration intervals to their documented upper endpoint in months.",
-      "calculation_or_derivation": "Convert a documented source time unit to months and apply the same conversion to both bounds."
+      "calculation_or_derivation": "Convert a documented source time unit to months with the operation arithmetic, and apply the same formula to both bounds."
     },
     "requirements": [
       {
@@ -1935,6 +1943,11 @@
         "id": "source_missing",
         "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
+        "source_heading": "User decision"
       }
     ],
     "family": "duration",
@@ -1943,6 +1956,9 @@
     ],
     "cautions": [
       "A constant endpoint selected by an observed interval is a recode, not permission to fill the entire survey with a fixed duration."
+    ],
+    "operations": [
+      "arithmetic"
     ]
   },
   "empstat": {
@@ -2244,7 +2260,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD whours only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy actual hours for the identified job and last week, preserving valid fractional values.",
       "recode_or_standardize": "Apply documented numeric/unit cleanup without replacing actual hours with another concept.",
-      "calculation_or_derivation": "Sum non-overlapping daily/activity components for the same job and week, or use a documented conversion to one week."
+      "calculation_or_derivation": "Sum non-overlapping daily/activity components for the same job and week, or use a documented conversion to one week, with the operation arithmetic."
     },
     "requirements": [
       {
@@ -2276,6 +2292,11 @@
         "id": "preserve_provided",
         "statement": "If a supplied column named whours or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
+        "source_heading": "User decision"
       }
     ],
     "family": "hours",
@@ -2284,7 +2305,10 @@
       "age",
       "minlaborage"
     ],
-    "cautions": []
+    "cautions": [],
+    "operations": [
+      "arithmetic"
+    ]
   },
   "industry_orig": {
     "allowed_strategies": [
@@ -2801,7 +2825,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD wage_no_compen only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Use the valid exact primary-job wage amount when retained and already in the documented currency, scale and time unit.",
       "recode_or_standardize": "Apply documented source-code cleanup or monetary-scale standardization while preserving valid exact amounts.",
-      "calculation_or_derivation": "Convert documented currency/scale/time units and combine non-overlapping compatible wage components after alignment.",
+      "calculation_or_derivation": "Combine non-overlapping compatible wage components, or convert a documented currency or scale, with the operation arithmetic.",
       "imputation": "Use closed-bracket midpoint/open-top lower-bound rules, or exact-reporter donor imputation for bracket-only cases when exact and fallback responses coexist.",
       "multi_question_construction": "Follow the exact-amount and bracket fallback questionnaire routes and select only components meeting this wage concept."
     },
@@ -2870,6 +2894,11 @@
         "id": "band_midpoint",
         "statement": "When the survey has only earnings bands and no exact amount, use the operation band_midpoint: the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker (empstat 2). unitwage then takes the period of the band question.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank. A formula keeps the period of the amount, and unitwage gives that period.",
+        "source_heading": "User decision"
       }
     ],
     "family": "wage",
@@ -2883,7 +2912,8 @@
       "A historical Fixed value or metadata label does not authorize inventing a wage."
     ],
     "operations": [
-      "band_midpoint"
+      "band_midpoint",
+      "arithmetic"
     ]
   },
   "unitwage": {

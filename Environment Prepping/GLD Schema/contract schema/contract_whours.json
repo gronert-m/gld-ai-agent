@@ -135,7 +135,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD whours only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy actual hours for the identified job and last week, preserving valid fractional values.",
       "recode_or_standardize": "Apply documented numeric/unit cleanup without replacing actual hours with another concept.",
-      "calculation_or_derivation": "Sum non-overlapping daily/activity components for the same job and week, or use a documented conversion to one week."
+      "calculation_or_derivation": "Sum non-overlapping daily/activity components for the same job and week, or use a documented conversion to one week, with the operation arithmetic."
     },
     "semantic_requirements": [
       {
@@ -167,6 +167,11 @@
         "id": "preserve_provided",
         "statement": "If a supplied column named whours or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
@@ -192,6 +197,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

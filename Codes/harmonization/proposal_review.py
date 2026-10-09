@@ -229,6 +229,17 @@ _PAD_DIRECTION_CODES = 20
 # result does.
 _CROSSWALK = "crosswalk"
 _CROSSWALK_GROUPS = ("one_target", "split", "not_in_table")
+# CHANGED (2026-10-08, the arithmetic operation): the counts of an arithmetic
+# result (constructions.arithmetic_summary): the people of each blank
+# reason, the people that the template lines cleared, and for each column
+# of the blank rule zero the people whose blank answer counted as 0. Counts
+# and column names only. An arithmetic result holds them, and no other
+# result does. They are the constructions constants (a test keeps the two
+# equal; this module does not import constructions).
+_ARITHMETIC = "arithmetic"
+_ARITHMETIC_BLANKS = ("missing_code", "every_blank", "part_blank", "zero_divisor",
+                      "too_large", "template_line")
+_COUNTED_AS_ZERO = "counted_as_zero"
 _HOUSEHOLD_FILL_KEYS = frozenset({"keys", "key_unique",
                                   *checker_layer.HOUSEHOLD_FILL_COUNTS})
 # CHANGED (2026-10-02, build D head rule): the counts of the head rule of
@@ -1416,6 +1427,66 @@ def _check_crosswalk(diagnostics: Mapping[str, Any],
                 raise problem
 
 
+def _formula_of(proposal: Mapping[str, Any]) -> Any:
+    """The formula of an arithmetic proposal, or None."""
+    construction = proposal.get("construction")
+    if not isinstance(construction, Mapping) \
+            or construction.get("operation") != _ARITHMETIC:
+        return None
+    return construction.get("formula")
+
+
+def _formula_names(formula: Any, rule: str | None = None) -> list[str]:
+    """The column names of a formula in formula order, once each, with the
+    blank rule ``rule`` when it is given. [] for a broken formula."""
+    try:
+        columns = schema_catalog.formula_columns(formula)
+    except ValueError:
+        return []
+    rules: dict[str, Any] = {}
+    for node in columns:
+        rules.setdefault(node.get("source_id"), node.get("if_blank"))
+    return [str(name) for name, kind in rules.items()
+            if rule is None or kind == rule]
+
+
+def _check_arithmetic(diagnostics: Mapping[str, Any], summary: Any,
+                      proposal: Mapping[str, Any]) -> None:
+    """The arithmetic record exists for an arithmetic proposal only, and an
+    arithmetic result has it. Its six blank counts add up to the Blank row
+    (missing_rows minus the people outside the scope and the undecided
+    people), and counted_as_zero names the columns of the rule zero of the
+    formula, in formula order.
+
+    Added (2026-10-08, the arithmetic operation). Without the key in the
+    reader's set, every arithmetic result failed to read."""
+    held = diagnostics.get(_ARITHMETIC)
+    formula = _formula_of(proposal)
+    if held is None and formula is None:
+        return
+    problem = ProposalReviewError("result.json does not contain valid arithmetic counts")
+    if formula is None or not isinstance(held, Mapping) \
+            or set(held) != {*_ARITHMETIC_BLANKS, _COUNTED_AS_ZERO} \
+            or not all(_summary_count(held.get(name)) for name in _ARITHMETIC_BLANKS) \
+            or not isinstance(summary, Mapping) \
+            or not _summary_count(summary.get("missing_rows")) \
+            or not _summary_count(summary.get("total_rows")):
+        raise problem
+    blank = summary["missing_rows"] - _count(diagnostics.get("out_of_scope_rows")) \
+        - _count(diagnostics.get("scope_unknown_rows"))
+    if sum(held[name] for name in _ARITHMETIC_BLANKS) != blank:
+        raise problem
+    counted = held.get(_COUNTED_AS_ZERO)
+    with_value = summary["total_rows"] - summary["missing_rows"]
+    if not isinstance(counted, list) \
+            or [item.get("source_id") if isinstance(item, Mapping) else None
+                for item in counted] != _formula_names(formula, "zero") \
+            or not all(set(item) == {"source_id", "rows"}
+                       and _summary_count(item.get("rows"))
+                       and item["rows"] <= with_value for item in counted):
+        raise problem
+
+
 # CHANGED (2026-09-30, B1 run loop): the optional record of the approved
 # GLD columns that a result used, as name -> result revision.
 APPROVED_INPUTS = "approved_inputs"
@@ -1471,7 +1542,7 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
                                    _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
                                    _HEAD_RULE_ROWS, _ROUTE_BLANK,
-                                   _EDUCATION_AGE_GATE} \
+                                   _EDUCATION_AGE_GATE, _ARITHMETIC} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1491,6 +1562,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     _check_classification(diagnostics, variable)
     _check_chain_steps(diagnostics, proposal)
     _check_crosswalk(diagnostics, proposal)
+    # CHANGED (2026-10-08, the arithmetic operation).
+    _check_arithmetic(diagnostics, result["summary"], proposal)
     return dict(result)
 
 
@@ -2026,6 +2099,10 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     crosswalk = display.get(_CROSSWALK)
     if isinstance(crosswalk, Mapping):
         counts[_CROSSWALK] = copy.deepcopy(dict(crosswalk))
+    # CHANGED (2026-10-08, the arithmetic operation): the counts of a formula.
+    arithmetic = display.get(_ARITHMETIC)
+    if isinstance(arithmetic, Mapping):
+        counts[_ARITHMETIC] = copy.deepcopy(dict(arithmetic))
     fill = display.get(_HOUSEHOLD_FILL)
     if isinstance(fill, Mapping):
         counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
@@ -2188,6 +2265,8 @@ def persist_checked_attempt(
         _check_chain_steps(diagnostics, checked.prepared.proposal,
                            required=True)
         _check_crosswalk(diagnostics, checked.prepared.proposal)
+        # CHANGED (2026-10-08, the arithmetic operation).
+        _check_arithmetic(diagnostics, summary, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
     # CHANGED (2026-10-03, household list): the file goes before result.json,
@@ -4523,6 +4602,200 @@ _WIDTH_BASIS_WORDS = {
 }
 
 
+# CHANGED (2026-10-08, the arithmetic operation): the words of a formula on
+# the card. x and / come before + and -. A term gets brackets when its form
+# ranks lower than its parent, or when it is a later term of the same rank,
+# so the words read left to right as code computes: "rev (cash) - (c1 (cash)
+# + c2 (cash))", and "12 x s5q2 (years) + s5q3 (months)" with no brackets.
+# Every argument of minimum, maximum, round and floor has brackets, and such
+# a form gets brackets as a term of +, -, x or /. The review found 633
+# ambiguous card lines of the ten forms without these brackets
+# (arithmetic-CHALLENGE.md section 6.1).
+_FORMULA_RANK = {"add": 1, "subtract": 1, "multiply": 2, "divide": 2}
+_FORMULA_SIGNS = {"add": "+", "subtract": "-", "multiply": "x", "divide": "/"}
+_FUNCTION_FORMS = ("minimum", "maximum", "round", "floor")
+
+
+def _formula_number(value: Any) -> str:
+    """A number of a formula: a whole number with no decimal point, else
+    its repr."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        return _scalar_text(value)
+    number = float(value)
+    if number.is_integer() and abs(number) < 1e16:
+        return str(int(number))
+    return repr(number)
+
+
+def _listed_names(names: Sequence[str]) -> str:
+    """"a", "a or b", or "a, b or c"."""
+    names = [_terminal_text(name) for name in names]
+    if len(names) < 2:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def formula_words(node: Any) -> str:
+    """The formula in words, for example "12 x s5q2 (years) + s5q3
+    (months)". Column names, units and the numbers of the proposal only,
+    never a data value (Added 2026-10-08, the arithmetic operation)."""
+    kind = schema_catalog.formula_kind(node)
+    if kind == "column":
+        return (f"{_terminal_text(node.get('source_id'))} "
+                f"({_terminal_text(node.get('unit'))})")
+    if kind == "number":
+        return _formula_number(node["number"])
+    if kind == "round":
+        step = node.get("to")
+        nearest = ("whole number" if isinstance(step, (int, float))
+                   and not isinstance(step, bool) and step == 1
+                   else _formula_number(step))
+        return f"({formula_words(node['round'])}) rounded to the nearest {nearest}"
+    if kind == "floor":
+        return f"rounded down to a whole number of ({formula_words(node['floor'])})"
+    if kind in ("minimum", "maximum"):
+        terms = [f"({formula_words(term)})" for term in node[kind]]
+        if len(terms) == 2:
+            word = "smaller" if kind == "minimum" else "larger"
+        else:
+            word = "smallest" if kind == "minimum" else "largest"
+        return f"the {word} of " + ", ".join(terms[:-1]) + " and " + terms[-1]
+    if kind is None:
+        return "unknown"
+    rank = _FORMULA_RANK[kind]
+    pieces = []
+    for index, term in enumerate(node[kind]):
+        text = formula_words(term)
+        inner_kind = schema_catalog.formula_kind(term)
+        inner = _FORMULA_RANK.get(inner_kind, 3)
+        if inner_kind in _FUNCTION_FORMS or inner < rank or (index > 0 and inner == rank):
+            text = f"({text})"
+        pieces.append(text)
+    return f" {_FORMULA_SIGNS[kind]} ".join(pieces)
+
+
+def _divides_by_column(formula: Any) -> bool:
+    """True when a divisor of the formula holds a column, so a row can meet
+    a division by 0."""
+    stack = [formula]
+    while stack:
+        node = stack.pop()
+        kind = schema_catalog.formula_kind(node)
+        if kind is None:
+            continue
+        if kind == "divide" and len(node["divide"]) == 2:
+            try:
+                if schema_catalog.formula_columns(node["divide"][1]):
+                    return True
+            except ValueError:
+                pass
+        stack.extend(schema_catalog.formula_terms(node))
+    return False
+
+
+def _formula_codes(proposal: Mapping[str, Any], formula: Any) -> list[tuple[str, str]]:
+    """(column, its declared missing codes in words) for each formula
+    column with codes, in formula order."""
+    declared = {item.get("id"): item.get("missing_codes") or []
+                for item in proposal.get("sources") or [] if isinstance(item, Mapping)}
+    found = []
+    for name in _formula_names(formula):
+        codes = [code for code in declared.get(name) or [] if code is not None]
+        if codes:
+            found.append((name, ", ".join(_formula_number(code) for code in codes)))
+    return found
+
+
+def blank_rule_line(proposal: Mapping[str, Any]) -> str | None:
+    """The LOGIC line of the blank rule of an arithmetic proposal, or None.
+
+    Added (2026-10-08, the arithmetic operation). The parts: the columns
+    whose blank counts as 0, the columns whose blank gives a blank, the
+    declared missing codes, a division by 0 when a divisor holds a column,
+    and "with every column blank" when a column of the rule zero exists
+    (with columns of the rule blank only, that part repeats the rule
+    before it)."""
+    formula = _formula_of(proposal)
+    if formula is None:
+        return None
+    variable = _terminal_text(proposal.get("variable"))
+    zero = _formula_names(formula, "zero")
+    blank = _formula_names(formula, "blank")
+    parts = []
+    if zero:
+        parts.append(f"a blank {_listed_names(zero)} counts as 0")
+    if blank:
+        parts.append(f"a blank {_listed_names(blank)} gives a blank {variable}")
+    coded = _formula_codes(proposal, formula)
+    if coded:
+        listed = "; ".join(f"{_terminal_text(name)} {codes}" for name, codes in coded)
+        parts.append(f"a missing code ({listed}) gives a blank {variable}")
+    if _divides_by_column(formula):
+        parts.append("a division by 0 gives a blank")
+    if zero:
+        parts.append(f"with every column blank, {variable} is blank")
+    return "blank rule: " + "; ".join(parts)
+
+
+def _template_line_words(variable: str) -> str:
+    """"template line, lstatus is not 2" for the fixed lines of a variable
+    (Added 2026-10-08, the arithmetic operation)."""
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        rules = template_adapter.fixed_rules(variable)
+    except (ImportError, ValueError, OSError):
+        return "template line"
+    words = [_template_words(list(rule)).removeprefix("template line: ")
+             for rule in rules]
+    words = [item for item in words if item != "template line"]
+    return "template line, " + " or ".join(words) if words else "template line"
+
+
+def _arithmetic_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                             diagnostics: Mapping[str, Any]) -> list[str]:
+    """The NUMBERS lines of an arithmetic result, under the Blank row: one
+    line for each blank reason, then one line for each column of the rule
+    zero ("s5q2 blank, counted as 0: 32"). A count of 0 shows no line. The
+    reasons add up to the Blank row; the "counted as 0" lines count people
+    with a value, so they are not part of it.
+
+    Added (2026-10-08, the arithmetic operation). A value above the largest
+    Stata number is a flag, because it is a value that Stata cannot hold."""
+    held = diagnostics.get(_ARITHMETIC) if isinstance(diagnostics, Mapping) else None
+    formula = _formula_of(proposal)
+    if not isinstance(held, Mapping) or formula is None:
+        return []
+    lines: list[str] = []
+
+    def line(text: str, count: int) -> None:
+        if count:
+            lines.append(f"  {text}: {count:,}")
+
+    coded = _formula_codes(proposal, formula)
+    listed = " or ".join(f"{_terminal_text(name)} {codes}" for name, codes in coded)
+    line(f"a missing code ({listed})" if listed else "a missing code",
+         _count(held.get("missing_code")))
+    line("every column blank", _count(held.get("every_blank")))
+    line(f"{_listed_names(_formula_names(formula, 'blank'))} blank",
+         _count(held.get("part_blank")))
+    line("a division by 0", _count(held.get("zero_divisor")))
+    large = _count(held.get("too_large"))
+    if large:
+        lines.append("  " + _flagged(screen, "flag", "above the largest Stata number, "
+                                                     f"left blank: {large:,}"))
+    line(_template_line_words(str(proposal.get("variable"))),
+         _count(held.get("template_line")))
+    for item in held.get(_COUNTED_AS_ZERO) or []:
+        if isinstance(item, Mapping) and _count(item.get("rows")):
+            lines.append(f"{_terminal_text(item.get('source_id'))} blank, counted as 0: "
+                         f"{_count(item['rows']):,}")
+    return lines
+
+
 def _operation_line(construction: Mapping[str, Any], variable: str) -> str | None:
     """The LOGIC line of an operation of the closed set, or None.
 
@@ -4584,6 +4857,11 @@ def _operation_line(construction: Mapping[str, Any], variable: str) -> str | Non
         # 2026-10-05: "Use the data minimum". The card says "from the data".
         return (f"from the data: every row gets the youngest approved age with "
                 f"an answer to {source}")
+    if operation == "arithmetic":
+        # CHANGED (2026-10-08, the arithmetic operation): the formula in
+        # words. Owner, 2026-10-08: "we need to be able to combine months and
+        # years ... Then we need to be able to convert this".
+        return f"formula: {variable} = {formula_words(construction.get('formula'))}"
     detail = _terminal_text(construction.get("detail_variable") or "unknown")
     version = _terminal_text(construction.get("version") or "unknown")
     if operation == "isic_broad_group":
@@ -4885,6 +5163,10 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     if operation is not None and construction.get("operation") == "household_count":
         # CHANGED (2026-10-04, build D2a): the limit of a count of records.
         return lines + _fold(operation) + _fold(HOUSEHOLD_ROSTER_LINE)
+    if operation is not None and construction.get("operation") == "arithmetic":
+        # CHANGED (2026-10-08, the arithmetic operation): the formula line,
+        # then the blank rule line, as band_midpoint adds its band rows.
+        return lines + _fold(operation) + _fold(blank_rule_line(proposal) or "")
     if operation is not None:
         return lines + _fold(operation)
     if strategy == "direct_copy":
@@ -5576,10 +5858,13 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                       for item in summary.get("bands") or []]
         categories += [(f"{_terminal_text(item['label'])} ({item['kind']})", item["rows"])
                        for item in flags]
+    # CHANGED (2026-10-08, the arithmetic operation): the count lines of a
+    # formula sit under the Blank row, after the household fill lines.
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=0, missing=summary["missing_rows"],
-        blank_label="Blank", between=_fill_number_lines(screen, diagnostics))
+        blank_label="Blank", between=_fill_number_lines(screen, diagnostics)
+        + _arithmetic_number_lines(screen, proposal, diagnostics))
     for item in flags:
         # CHANGED (2026-10-02, domain flag): a row outside the GLD domain
         # gets no line here. The type_domain flag line gives its count.

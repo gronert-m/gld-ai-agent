@@ -197,9 +197,20 @@ def uses_flag(record: Any, proposal: Mapping[str, Any]) -> str | None:
             or routed(proposal) or proposal.get("status") not in {"proposed", "partial"}:
         return None
     questions = [str(item) for item in record.get("questions") or []]
+    used = value_columns(proposal)
+    # CHANGED (2026-10-08, the arithmetic operation): a formula combines
+    # several questions by design, so it gets the flag only when it uses
+    # fewer columns than the find named (two, when the find named no
+    # question). The flag is then the one line that shows a named question
+    # that the formula leaves out. A direct copy keeps the flag.
+    construction = proposal.get("construction")
+    if isinstance(construction, Mapping) \
+            and construction.get("operation") == "arithmetic" \
+            and used >= (len(questions) or 2):
+        return None
     named = (f"{len(questions)} question{'' if len(questions) == 1 else 's'} "
              f"({', '.join(questions)})") if questions else "several questions"
-    return f"the find named {named}; the proposal uses {value_columns(proposal)}"
+    return f"the find named {named}; the proposal uses {used}"
 
 
 def classification_problem(proposal: Mapping[str, Any], kind: str | None,

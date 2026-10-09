@@ -703,6 +703,17 @@ already allows, so no strategy enum changes:
 | `divide_by_periods` | `calculation_or_derivation` | weight | model |
 | `band_midpoint` | `imputation` | wage_no_compen | model |
 | `crosswalk` | `classification_crosswalk` | industrycat_isic, occup_isco | model |
+| `arithmetic` | `calculation_or_derivation` | whours, unempldur_l, unempldur_u, wage_no_compen | model |
+
+The arithmetic build (2026-10-08; owner: "We should expouse artihmetic
+operations for the variables involving numbers", and the choice "Ten
+parts") adds `arithmetic`: a formula of number columns in ten node forms
+(`$defs.formula` of the four output schemas). The output schemas of the
+four have no expression form of `calculation_or_derivation` now, because it
+never ran; the contracts keep the strategy, because the operation needs it.
+The policies hold the requirement `arithmetic_formula` (User decision). The
+audit writes `calculation_or_derivation[operation_arithmetic_only]` and no
+`expression:*` case for these four.
 
 Build B4b (2026-10-01) adds `divide_by_periods` (the weight rule: weight is
 a weight for each period divided by k, the number of periods in the file)

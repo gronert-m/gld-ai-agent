@@ -383,7 +383,13 @@ def _runtime_compatibility(variable, policy):
     review_operations = ['condition:contains_any', 'condition:contains_all']
     if 'classification_crosswalk' in allowed:
         conditional.append('classification_crosswalk[supplied_validated_rows_required]')
-    if 'calculation_or_derivation' in allowed:
+    # CHANGED (2026-10-08, the arithmetic operation): a policy with the
+    # operation arithmetic has no expression form in its output schema, so
+    # its calculation runs only through the operation, and it has no
+    # expression review case.
+    if 'calculation_or_derivation' in allowed and 'arithmetic' in policy.get('operations', []):
+        conditional.append('calculation_or_derivation[operation_arithmetic_only]')
+    elif 'calculation_or_derivation' in allowed:
         conditional.append('calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]')
         review_operations.extend([
             'expression:extract_year', 'expression:extract_month',

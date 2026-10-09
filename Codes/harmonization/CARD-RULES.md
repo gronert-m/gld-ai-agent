@@ -426,6 +426,37 @@ the code label source), the bounds and the value, for example
 `1 "Below 1,000"  0 to 1,000  -> 500`, and `2,000 and over` for the open
 top band.
 
+The formula lines of the operation arithmetic (2026-10-08). Owner,
+2026-10-08: "We should expouse artihmetic operations for the variables
+involving numbers, like wage, like unempldur_l, whours. etc...". A whours,
+unempldur_l, unempldur_u or wage_no_compen from a formula shows two LOGIC
+lines:
+- `formula: unempldur_l = 12 x s5q2 (years) + s5q3 (months)`. x and / come
+  before + and -. A term gets brackets when its form ranks lower than its
+  parent, or when it is a later term of the same rank, for example
+  `rev (cash) - (c1 (cash) + c2 (cash))`. Every argument of minimum,
+  maximum, round and floor has brackets, and such a form has brackets as a
+  term of +, -, x or /: "the smaller of (a (u)) and (b (u) + c (u))",
+  "(x (u)) rounded to the nearest whole number", "(x (u)) rounded to the
+  nearest 0.5", "rounded down to a whole number of (x (u))". So two formulas
+  with different values never show the same words.
+- `blank rule: ...`: "a blank X or Y counts as 0" for the zero columns, "a
+  blank X or Y gives a blank <variable>" for the blank columns, "a missing
+  code (X 99; Y 98) gives a blank <variable>" when a column has declared
+  codes, "a division by 0 gives a blank" only when a divisor holds a column,
+  and "with every column blank, <variable> is blank" only when a zero column
+  exists.
+
+The words hold column names, units, the codes and the numbers of the
+proposal only, never a data value. Under the Blank row of NUMBERS, one line
+for each reason with its count: `a missing code (s5q2 99 or s5q3 98): N`,
+`every column blank: N`, `h1 or h2 blank: N` (the blank columns), `a
+division by 0: N`, `flag above the largest Stata number, left blank: N` (a
+flag) and `template line, lstatus is not 2: N`. These counts add up to the
+Blank row, and a result.json whose counts do not add up is refused. Then
+one line for each zero column: `s5q2 blank, counted as 0: N`, the people
+with a value whose column was blank. A count of 0 shows no line.
+
 A pair of bracket variables (a lower and an upper bound) has no
 predefined bands. The survey's own pairs are the bands, in one table.
 Owner: "firmsize_l and _u jointly create the band btw, so we dont need a

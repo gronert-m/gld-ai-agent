@@ -2033,12 +2033,60 @@ may read an approved GLD column (`schema_catalog.OPERATION_INPUTS`):
 the card "waits for empstat". The proposal may list `empstat` in
 `dependencies` or leave it out. Code removes it when no condition names it,
 so both forms give the same saved proposal (B4b simulation fix F1,
-2026-10-01). A calculation with an expression is no operation, and build D
-runs it. Build D2b adds `crosswalk` for `industrycat_isic` and `occup_isco`
-(the **crosswalk step**), and the model may pick it too. The minimum ages
-build (2026-10-05) adds `data_minimum` for `minlaborage` and `ed_mod_age`
-(the **value from the data**). It is built by code only, and it reads the
-approved `age`.
+2026-10-01). The arithmetic build (2026-10-08) adds `arithmetic` for
+whours, unempldur_l, unempldur_u and wage_no_compen, and the model may pick
+it (the **arithmetic** operation). A calculation with an expression is no
+operation, and build D runs it. Build D2b adds `crosswalk` for
+`industrycat_isic` and `occup_isco` (the **crosswalk step**), and the model
+may pick it too. The minimum ages build (2026-10-05) adds `data_minimum`
+for `minlaborage` and `ed_mod_age` (the **value from the data**). It is
+built by code only, and it reads the approved `age`.
+
+**Arithmetic.** The operation of the closed set that computes a number
+from number columns with a **formula** (2026-10-08, owner: "We should
+expouse artihmetic operations for the variables involving numbers"). It is
+for whours, unempldur_l, unempldur_u and wage_no_compen. age gets nothing,
+because the owner said "age should just be integer". The model writes the
+formula, and code runs it in Python and in Stata. A declared missing code
+of a formula column gives a blank result. A row with every formula column
+blank stays blank. A division by 0 gives a blank. A result above the
+largest Stata number (`c(maxdouble)`) stays blank, and the card flags it. A
+large negative result stays a value, as in Stata. The output schemas of the
+four lost the old calculation form with an expression; age keeps it.
+
+**Formula.** The tree of the operation **arithmetic**. It has ten node
+forms, as the owner chose them ("Ten parts"):
+- column: the value of one number column (`source_id`, `unit`, `if_blank`).
+  The unit holds no bracket.
+- number: a fixed number, at most 1e15 in size.
+- add: the sum of 2 to 8 terms, from left to right.
+- subtract: the first term minus the second term.
+- multiply: the product of 2 to 8 terms, from left to right.
+- divide: the first term divided by the second term. A division by 0 gives
+  a blank.
+- minimum: the smallest of 2 to 8 terms. A blank term gives a blank.
+- maximum: the largest of 2 to 8 terms. A blank term gives a blank.
+- round: the term rounded to the nearest multiple of `to` (above 0, at
+  most 1e15); a half rounds up, as Stata's `round(x, to)` does.
+- floor: the term rounded down to a whole number.
+
+A formula has at most 6 levels and 24 nodes. Code refuses a formula with
+no column or no operator, a column that is not a `raw_answer` source, one
+column with two units or two blank rules, the number 0 as a term of
+multiply, and the number 0 as a divisor. Code computes left to right, one
+step at a time, as Stata does. The card shows the formula in words, for
+example `12 x s5q2 (years) + s5q3 (months)`. Every argument of minimum,
+maximum, round and floor has brackets, for example "the smaller of (a (u))
+and (b (u) + c (u))", so two formulas with different values never show the
+same words.
+
+**Blank rule.** The rule of one column of a **formula**: `zero` (a blank
+answer counts as 0, because it means none of that part) or `blank` (a
+blank answer gives a blank result). The model picks it by meaning. It
+covers a blank answer only: a declared missing code always gives a blank
+result (owner, 2026-10-08: "Per column, codes blank"). An extended missing
+value (.a to .z) reads as a blank, so `zero` counts it as 0. The card
+counts the people whose blank answer counted as 0, for each `zero` column.
 
 **Weight rule.** The rule of build B4b for `weight` and `weight_q` (owner,
 2026-10-01: "compare the sums with the population of the weight's

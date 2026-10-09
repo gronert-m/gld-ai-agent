@@ -44,6 +44,7 @@ from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
 from test_template_adapter import render  # noqa: E402
 from test_weight_rule import period_proposal  # noqa: E402
+from test_arithmetic import ARITHMETIC_CASES  # noqa: E402
 
 NAN = float("nan")
 PASSED = "RUN_PARITY_PASSED"
@@ -220,7 +221,19 @@ CASES = [
      {"industrycat_isic": "string"}, {},
      {"lstatus": [1] * (len(isic_rows(version)) - 1) + [2]})
     for version in ("isic_2", "isic_3", "isic_3.1", "isic_4")
-] + MINIMUM_CASES
+] + MINIMUM_CASES + ARITHMETIC_CASES
+# CHANGED (2026-10-08, the arithmetic operation): the cases of the operation
+# arithmetic (tests/test_arithmetic.py ARITHMETIC_CASES) are added: the
+# named cases of the owner (12 x years + months for both bounds, weeks to
+# months, hours per day x days, the seven days, a wage in thousands, a wage
+# and an allowance, revenue minus costs), the limit with both signs, two
+# batteries of 3,000 random rows (one of them with every form and a column
+# divisor with zero rows), round of halves and to 0.5 and 0.01, floor,
+# minimum and maximum with a blank term, six levels of minimum and maximum,
+# and a division by a sum of columns. Owner, 2026-10-08: "We should expouse
+# artihmetic operations for the variables involving numbers", and the
+# choice "Ten parts". The first value of each case changes when 1 is added,
+# so the other direction can refuse it. No assertion changes.
 
 
 def python_values(proposal, columns, types, formats, approved):

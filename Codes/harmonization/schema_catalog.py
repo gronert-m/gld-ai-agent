@@ -97,9 +97,41 @@ OPERATIONS = {
     # gets the youngest approved age with an answer in that column.
     'data_minimum': Operation('data_minimum', 'fixed_value_or_metadata',
                               ('minlaborage', 'ed_mod_age'), True),
+    # CHANGED (2026-10-08, the arithmetic operation): a formula of number
+    # columns. Owner, 2026-10-08: "We should expouse artihmetic operations
+    # for the variables involving numbers, like wage, like unempldur_l,
+    # whours. etc...", and "we need to be able to combine months and years
+    # ... Then we need to be able to convert this". The owner chose the ten
+    # node forms ("Ten parts"). age stays an integer and gets nothing (owner:
+    # "age should just be integer"). The row goes last, so the operations of
+    # wage_no_compen are band_midpoint, then arithmetic.
+    'arithmetic': Operation('arithmetic', 'calculation_or_derivation',
+                            ('whours', 'unempldur_l', 'unempldur_u',
+                             'wage_no_compen'), False),
 }
 # The approved GLD column that the operation data_minimum reads.
 DATA_MINIMUM_AGE = 'age'
+# CHANGED (2026-10-08, the arithmetic operation): the limits of a formula.
+# A number node and the step of round are at most 1e15 in size: every whole
+# number up to 1e15 is exact in a double, and the literal 1e308 is a Stata
+# missing value. The limits of terms, levels and nodes are invented; the
+# seven-day sum needs 8 terms, 8 nodes and 2 levels.
+ARITHMETIC_NUMBER_BOUND = 1e15
+ARITHMETIC_MAX_TERMS = 8
+ARITHMETIC_MAX_DEPTH = 6
+ARITHMETIC_MAX_NODES = 24
+# The blank rule of one formula column: a blank answer counts as 0 (zero),
+# or it gives a blank result (blank). A declared missing code always gives
+# a blank result.
+BLANK_RULES = ('zero', 'blank')
+# The ten node forms of a formula, as the owner chose them ("Ten parts"):
+# the operator forms with a list of terms and their term counts, and the
+# forms with one term.
+FORMULA_LISTS = {'add': (2, ARITHMETIC_MAX_TERMS), 'subtract': (2, 2),
+                 'multiply': (2, ARITHMETIC_MAX_TERMS), 'divide': (2, 2),
+                 'minimum': (2, ARITHMETIC_MAX_TERMS),
+                 'maximum': (2, ARITHMETIC_MAX_TERMS)}
+FORMULA_FORMS = ('column', 'number', *FORMULA_LISTS, 'round', 'floor')
 
 
 class CrosswalkTable(NamedTuple):
@@ -886,6 +918,52 @@ def number_assignment(variable):
     return {'oneOf': forms}
 
 
+def formula_definition():
+    """The $defs entry formula of the operation arithmetic: one node of the
+    ten node forms (FORMULA_FORMS).
+
+    Added (2026-10-08, the arithmetic operation). Owner, 2026-10-08: "We
+    should expouse artihmetic operations for the variables involving
+    numbers", and the choice "Ten parts". Each node is an object with exactly
+    the keys of its form. No form holds a text formula, a condition or a
+    function name. The unit holds no bracket, because the card words of the
+    formula use brackets."""
+    node = ref('formula')
+    bound = ARITHMETIC_NUMBER_BOUND
+    terms = {name: arr(node, low, maxItems=high)
+             for name, (low, high) in FORMULA_LISTS.items()}
+    meaning = {
+        'add': 'add: the sum of 2 to 8 terms, from left to right.',
+        'subtract': 'subtract: the first term minus the second term.',
+        'multiply': 'multiply: the product of 2 to 8 terms, from left to right.',
+        'divide': ('divide: the first term divided by the second term. A division '
+                   'by 0 gives a blank.'),
+        'minimum': 'minimum: the smallest of 2 to 8 terms. A blank term gives a blank.',
+        'maximum': 'maximum: the largest of 2 to 8 terms. A blank term gives a blank.',
+    }
+    forms = [
+        obj({'source_id': {**TEXT, 'description': (
+                 'A number column of sources with the kind raw_answer.')},
+             'unit': {'type': 'string', 'minLength': 1, 'maxLength': 30,
+                      'not': {'pattern': '[()\\r\\n]'},
+                      'description': ('The unit of the column in a few words, for '
+                                      'example "years". No brackets.')},
+             'if_blank': {'enum': list(BLANK_RULES), 'description': (
+                 'zero: a blank answer counts as 0, because it means none of that '
+                 'part. blank: a blank answer gives a blank result.')}},
+            description='column: the value of one number column.'),
+        obj({'number': {'type': 'number', 'minimum': -bound, 'maximum': bound}},
+            description='number: a fixed number, at most 1e15 in size.'),
+        *[obj({name: terms[name]}, description=meaning[name]) for name in FORMULA_LISTS],
+        obj({'round': node, 'to': {'type': 'number', 'exclusiveMinimum': 0,
+                                   'maximum': bound}},
+            description=('round: the term rounded to the nearest multiple of to '
+                         '(above 0); a half rounds up.')),
+        obj({'floor': node}, description='floor: the term rounded down to a whole number.'),
+    ]
+    return {'oneOf': forms}
+
+
 def definitions(variable, value):
     has_structured_routes = variable in QUESTION_INPUT_VARIABLES
     input_kinds = ['source_id', 'gld_variable']
@@ -1036,6 +1114,10 @@ def definitions(variable, value):
                 'With chain_source "data": each step of the chain that no '
                 'document prints. Code counts each step.')}
     result.update(route=route, interval=interval)
+    # CHANGED (2026-10-08, the arithmetic operation): the formula tree of
+    # the four variables of the operation arithmetic.
+    if variable in OPERATIONS['arithmetic'].variables:
+        result['formula'] = formula_definition()
     return result
 
 
@@ -1371,6 +1453,23 @@ def operation_shape(name):
                                  'that is not blank and not a declared missing '
                                  'code. Code writes this shape when no document '
                                  'states the minimum age.'))
+    elif name == 'arithmetic':
+        # Added (2026-10-08, the arithmetic operation): the formula of the
+        # four variables. Owner, 2026-10-08: "we need to be able to combine
+        # months and years ... Then we need to be able to convert this".
+        shape = obj({**head, 'formula': {**ref('formula'), 'description': (
+                         'Ten node forms: a column, a number, add (2 to 8 terms), '
+                         'subtract (2 terms), multiply (2 to 8 terms), divide (2 '
+                         'terms), minimum (2 to 8 terms), maximum (2 to 8 terms), '
+                         'round (a term and a step to) and floor (a term). Code '
+                         'computes left to right.')},
+                     **common},
+                    description=('Code computes the value of each row from number '
+                                 'columns with the formula. A declared missing code '
+                                 'of a formula column gives a blank result, and a row '
+                                 'with every formula column blank stays blank. Use it '
+                                 'when the survey stores the value in parts or in '
+                                 'another unit.'))
     elif name == 'isic_broad_group':
         shape = obj({**head,
                      'detail_variable': {'const': CODE_INPUTS['industrycat10']},
@@ -1432,6 +1531,137 @@ def band_problem(bands):
             if index != top and band.get('upper') is not None \
                     and bands[top].get('lower') < band['upper']:
                 return 'open_not_top', (top, index)
+    return None
+
+
+# CHANGED (2026-10-08, the arithmetic operation): the problems of a formula
+# that the output schema cannot see, in the order that formula_problem
+# tests them. Each one is a repairable refusal with its location in the
+# formula. The multiplication by the number 0 gives one value to every
+# person (for example 40 + 0 x h1), and a division by the number 0 gives a
+# blank to every person.
+FORMULA_PROBLEMS = {
+    'form': 'A formula node is not one of the ten forms',
+    'deep': f'The formula is deeper than {ARITHMETIC_MAX_DEPTH} levels',
+    'nodes': f'The formula has more than {ARITHMETIC_MAX_NODES} nodes',
+    'parts': 'The formula needs a column and an operator',
+    'raw': 'A formula column must be a raw_answer source',
+    'twice': 'A formula column has two units or two blank rules',
+    'zero_term': 'A multiplication has the number 0 as a term',
+    'zero_divisor': 'A division has the number 0 as its divisor',
+}
+
+
+def formula_kind(node):
+    """The form of one formula node (FORMULA_FORMS), or None for a node
+    outside the ten forms. The node must have exactly the keys of its form.
+
+    Added (2026-10-08, the arithmetic operation)."""
+    if not isinstance(node, dict):
+        return None
+    keys = set(node)
+    if keys == {'source_id', 'unit', 'if_blank'}:
+        return 'column'
+    if keys == {'number'}:
+        return 'number'
+    if keys == {'round', 'to'}:
+        return 'round'
+    if keys == {'floor'}:
+        return 'floor'
+    if len(keys) == 1:
+        name = next(iter(keys))
+        if name in FORMULA_LISTS and isinstance(node[name], list):
+            return name
+    return None
+
+
+def formula_terms(node):
+    """The child nodes of one formula node, in order (Added 2026-10-08, the
+    arithmetic operation)."""
+    kind = formula_kind(node)
+    if kind in ('round', 'floor'):
+        return [node[kind]]
+    if kind in FORMULA_LISTS:
+        return list(node[kind])
+    return []
+
+
+def formula_columns(formula):
+    """The column nodes of a formula in tree order, from left to right.
+    ValueError for a node outside the ten forms (Added 2026-10-08, the
+    arithmetic operation). The walk uses a stack, so a deep formula raises
+    no RecursionError."""
+    found = []
+    stack = [formula]
+    while stack:
+        node = stack.pop()
+        kind = formula_kind(node)
+        if kind is None:
+            raise ValueError('A formula node is not one of the ten forms')
+        if kind == 'column':
+            found.append(node)
+        stack.extend(reversed(formula_terms(node)))
+    return found
+
+
+def _term_path(node, kind, index):
+    return (kind,) if kind in ('round', 'floor') else (kind, index)
+
+
+def _zero_number(node):
+    return formula_kind(node) == 'number' and not isinstance(node['number'], bool) \
+        and isinstance(node['number'], (int, float)) and node['number'] == 0
+
+
+def formula_problem(formula, sources):
+    """The first problem of a formula as (message, location in the formula,
+    ids), or None.
+
+    Added (2026-10-08, the arithmetic operation). The location is a path of
+    form names and term indexes from the formula. ``sources`` maps each
+    source id to its source. The output schema already holds the ten forms,
+    the term counts and the bound of a number, and the walk of
+    validate_proposal refuses a column outside sources."""
+    found = []
+    deepest = None
+    stack = [(formula, (), 1)]
+    while stack:
+        node, path, depth = stack.pop()
+        if depth > ARITHMETIC_MAX_DEPTH and deepest is None:
+            deepest = path
+        kind = formula_kind(node)
+        if kind is None:
+            return FORMULA_PROBLEMS['form'], path, ()
+        found.append((node, path, kind))
+        children = formula_terms(node)
+        stack.extend((child, path + _term_path(node, kind, index), depth + 1)
+                     for index, child in reversed(list(enumerate(children))))
+    if deepest is not None:
+        return FORMULA_PROBLEMS['deep'], deepest, ()
+    if len(found) > ARITHMETIC_MAX_NODES:
+        return FORMULA_PROBLEMS['nodes'], (), ()
+    kinds = {kind for _node, _path, kind in found}
+    if 'column' not in kinds or not kinds - {'column', 'number'}:
+        return FORMULA_PROBLEMS['parts'], (), ()
+    seen = {}
+    for node, path, kind in found:
+        if kind != 'column':
+            continue
+        name = node['source_id']
+        source = sources.get(name) if isinstance(sources, dict) else None
+        if isinstance(source, dict) and source.get('kind') != 'raw_answer':
+            return FORMULA_PROBLEMS['raw'], path, (name,)
+        rule = (node['unit'], node['if_blank'])
+        if name in seen and seen[name] != rule:
+            return FORMULA_PROBLEMS['twice'], path, (name,)
+        seen.setdefault(name, rule)
+    for node, path, kind in found:
+        if kind == 'multiply':
+            for index, term in enumerate(node['multiply']):
+                if _zero_number(term):
+                    return FORMULA_PROBLEMS['zero_term'], path + ('multiply', index), ()
+        if kind == 'divide' and _zero_number(node['divide'][1]):
+            return FORMULA_PROBLEMS['zero_divisor'], path + ('divide', 1), ()
     return None
 
 
@@ -1821,7 +2051,15 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         },
         'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
         'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
-        'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]
+        # CHANGED (2026-10-08, the arithmetic operation): a variable with
+        # the operation arithmetic loses the expression form of
+        # calculation_or_derivation, because it never ran, as the number
+        # routes lost the expression form of their assign. The contract
+        # keeps the strategy, because the operation needs it. age keeps the
+        # form.
+        'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']
+                                                   if not (s == 'calculation_or_derivation'
+                                                           and 'arithmetic' in operations)]
                         + [operation_shape(name) for name in operations]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':preserve_and_compare,
@@ -2234,6 +2472,15 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             kind,indexes=found
             _refuse(BAND_PROBLEMS[kind],
                     [('construction','bands',index) for index in indexes])
+    # CHANGED (2026-10-08, the arithmetic operation): the rules of a formula
+    # that the output schema cannot see (FORMULA_PROBLEMS). Each refusal is
+    # repairable and points into the formula.
+    if construction and construction.get('operation')=='arithmetic':
+        found=formula_problem(construction.get('formula'),sources)
+        if found is not None:
+            message,location,ids=found
+            extra=[('sources',)] if message==FORMULA_PROBLEMS['raw'] else []
+            _refuse(message,[('construction','formula',*location),*extra],ids)
     if construction and construction['strategy']=='imputation' \
             and 'operation' not in construction:
         intervals=construction['intervals']

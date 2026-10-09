@@ -940,6 +940,62 @@ def _schema_errors(
     ])
 
 
+def _deepest_error(error: Any) -> Any:
+    """The error of the longest instance path in the context of one schema
+    error (Added 2026-10-08, the arithmetic operation)."""
+    best = error
+    for child in getattr(error, "context", None) or ():
+        found = _deepest_error(child)
+        if len(found.absolute_path) > len(best.absolute_path):
+            best = found
+    return best
+
+
+def _operation_errors(
+    proposal: Mapping[str, Any], proposal_schema: Mapping[str, Any]
+) -> tuple[int, list[str]]:
+    """The schema errors of an arithmetic construction against the shape of
+    its operation alone, as (count, locations). (0, []) for another
+    construction.
+
+    Added (2026-10-08, the arithmetic operation). The error of the
+    construction oneOf lists the shapes of every other strategy, so a broken
+    formula got eight locations and none of them pointed into the formula.
+    The narrowed check validates the construction alone against the shape
+    of arithmetic with the $defs of the output schema, and it takes the
+    deepest error of the context of each error. The pointer holds trusted
+    schema names and array indexes only. Only arithmetic gets the narrowed
+    check, so the repair locations of the other operations do not move."""
+    from jsonschema import Draft7Validator
+
+    construction = proposal.get("construction")
+    if not isinstance(construction, Mapping) \
+            or construction.get("operation") != "arithmetic":
+        return 0, []
+    choices = ((proposal_schema.get("properties") or {}).get("construction")
+               or {}).get("oneOf") or []
+    shape = next((item for item in choices if isinstance(item, Mapping)
+                  and ((item.get("properties") or {}).get("operation") or {}).get("const")
+                  == "arithmetic"), None)
+    if shape is None:
+        return 0, []
+    try:
+        validator = Draft7Validator({**shape, "$defs": proposal_schema.get("$defs") or {}})
+        errors = sorted(validator.iter_errors(construction),
+                        key=lambda error: [str(part) for part in error.absolute_path])
+    except Exception:
+        # A broken schema is reported by the authoritative check below.
+        return 0, []
+    trusted_names = _schema_property_names(proposal.get("variable"))
+    locations: list[str] = []
+    for error in errors:
+        pointer = _pointer(["construction", *_deepest_error(error).absolute_path],
+                           trusted_names)
+        if pointer not in locations:
+            locations.append(pointer)
+    return len(errors), locations[:MAX_REPORTED_LOCATIONS]
+
+
 def _validate_candidate(
     proposal: Mapping[str, Any], *, available_columns: Any,
     proposal_schema: Mapping[str, Any],
@@ -949,6 +1005,18 @@ def _validate_candidate(
     person_basis: bool = False,
     route_rule: Callable[[Mapping[str, Any], bool], list] | None = None,
 ) -> dict[str, Any]:
+    # CHANGED (2026-10-08, the arithmetic operation): a broken formula gets
+    # the locations of the narrowed check (_operation_errors), in the same
+    # message form as the schema check below.
+    count, narrowed = _operation_errors(proposal, proposal_schema)
+    if count:
+        raise _CandidateValidationError(
+            f"The submitted proposal failed its local schema check in "
+            f"{count} places (ValidationError at proposal:"
+            + ",".join(narrowed) + ")",
+            locations=narrowed,
+            error_count=count,
+        )
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
     # error with its location, so that one repair can fix them all.
     schema_errors = _schema_errors(proposal, proposal_schema)

@@ -411,6 +411,14 @@ replace T = SRC / `gld_k1' if (G) & KNOWN
 replace T = 1500.0 if (G) & KNOWN & (TEST_OF_THE_BAND_CODES) == 1
 replace T = 0 if (G) & empstat == 2
 
+* arithmetic (2026-10-08): one replace with the formula; a zero column is
+* cond(!missing(C), C, 0), a blank column is C and joins the guard, each
+* declared code k of a column joins the guard as (C != k), and at least one
+* column is not missing; min() and max() test each term with ">= ."
+replace T = ((12.0 * cond(!missing(Y), Y, 0)) + cond(!missing(M), M, 0)) if (G) & (Y != 99.0) & (M != 98.0) & (!missing(Y) | !missing(M))
+replace T = cond(((A / B) >= .) | ((0.0) >= .), ., max((A / B), 0.0)) if (G) & !missing(A) & !missing(B) & (!missing(A) | !missing(B))
+replace T = round(floor(H), 0.5) if (G) & !missing(H) & (!missing(H))
+
 * crosswalk (build D2b): the code rule, then one line for each target code
 * of the bundled table with its source codes, at most 9 texts per inlist;
 * a split code and a code that is not in the table are in no line
@@ -438,6 +446,20 @@ source codes with one target, so a split code and a code that is not in
 the table stay missing, as in Python. The lists have 419 lines for
 `nace2_isic4`, 122 for `isic31_isic4` and 203 for `isco88_isco08`, after
 the 11 lines of the code rule.
+
+The arithmetic operation (2026-10-08; owner: "We should expouse artihmetic
+operations for the variables involving numbers", and the choice "Ten
+parts"): the Stata line of `arithmetic` is one replace with the formula.
+Code writes each number as the repr of its float, so a whole number up to
+1e15 is exact, and the unit text of a column never reaches the do-file. A
+declared missing code always gives a blank, because `(. != 99)` is 1 in
+Stata, so the blank rule decides a blank and the code test decides a code.
+Stata's `min()` and `max()` skip a missing argument, so each term gets the
+test `>= .` (Stata refuses `missing()` inside `missing()`), and a blank term
+gives a blank, as in Python. `round(x, to)` is `floor(x / to + 0.5) * to`,
+and Python uses that form, because Python's `round()` rounds a half to even.
+A division by 0 and a value above `c(maxdouble)` are missing values in
+Stata, and the Python half gives a blank for both.
 
 Build B4b (2026-10-01): the Stata lines of `divide_by_periods` and
 `band_midpoint`. The first counts k as Python does (CHECKER K3: the

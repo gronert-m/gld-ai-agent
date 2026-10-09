@@ -171,7 +171,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD wage_no_compen only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Use the valid exact primary-job wage amount when retained and already in the documented currency, scale and time unit.",
       "recode_or_standardize": "Apply documented source-code cleanup or monetary-scale standardization while preserving valid exact amounts.",
-      "calculation_or_derivation": "Convert documented currency/scale/time units and combine non-overlapping compatible wage components after alignment.",
+      "calculation_or_derivation": "Combine non-overlapping compatible wage components, or convert a documented currency or scale, with the operation arithmetic.",
       "imputation": "Use closed-bracket midpoint/open-top lower-bound rules, or exact-reporter donor imputation for bracket-only cases when exact and fallback responses coexist.",
       "multi_question_construction": "Follow the exact-amount and bracket fallback questionnaire routes and select only components meeting this wage concept."
     },
@@ -240,6 +240,11 @@
         "id": "band_midpoint",
         "statement": "When the survey has only earnings bands and no exact amount, use the operation band_midpoint: the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker (empstat 2). unitwage then takes the period of the band question.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank. A formula keeps the period of the amount, and unitwage gives that period.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
@@ -270,7 +275,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "band_midpoint"
+      "band_midpoint",
+      "arithmetic"
     ]
   }
 }

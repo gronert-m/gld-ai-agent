@@ -280,6 +280,31 @@ shows. Code runs it. A calculation with an expression does not run, also
 with the operators `extract_year`, `extract_month` and `concatenate`. Use
 the operation.
 
+<!-- section: JOB -->
+whours, unempldur_l and unempldur_u may use the operation `arithmetic`
+when the survey stores the value in parts or in another unit, for
+example the years and the months of one duration, or the hours per day
+and the days of work. The formula uses only the node forms of the output
+schema. Give each column node its unit and its blank rule: "zero" when a
+blank answer means none of that part, "blank" when the value cannot exist
+without the answer. A declared missing code of a column gives a blank
+result, and a row with every formula column blank stays blank. Code runs
+the formula. Use the same formula for both bounds of one exact duration.
+Keep the exact value. Add round or floor only when a document says the
+variable is in whole units.
+<!-- end section -->
+<!-- section: WAGE -->
+wage_no_compen may use the operation `arithmetic` when the survey stores
+the amount in parts or in another scale, for example a cash wage and a
+regular cash allowance of the same period, or an amount in thousands. The
+formula uses only the node forms of the output schema. Give each column
+node its unit and its blank rule: "zero" when a blank answer means none
+of that part, "blank" when the value cannot exist without the answer. A
+declared missing code of a column gives a blank result, and a row with
+every formula column blank stays blank. Code runs the formula. Keep the
+period of the amount: unitwage gives that period.
+<!-- end section -->
+
 int_year and int_month: use `date_year` or `date_month` on a Stata date
 column of the interview date. A column that holds the interview year or
 month is a direct copy. With no interview date the variable stays missing:

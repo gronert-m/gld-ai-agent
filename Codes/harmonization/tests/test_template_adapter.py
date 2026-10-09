@@ -98,7 +98,13 @@ def constant():
 
 
 def calculation(operator='divide'):
-    p = base('whours')
+    # CHANGED (2026-10-08, the arithmetic operation): the fixture builds a
+    # weight proposal; it built a whours proposal. The output schemas of
+    # whours, unempldur_l, unempldur_u and wage_no_compen lost the expression
+    # form of calculation_or_derivation, because the operation arithmetic
+    # replaces it. weight keeps the form, and every use of the fixture gives
+    # the same error text with weight (the spec probe fixture_probe.py).
+    p = base('weight')
     p['construction'] = {
         'strategy': 'calculation_or_derivation',
         'expression': {'operator': operator,
@@ -268,7 +274,10 @@ class TemplateAdapterTests(unittest.TestCase):
         rendered = render(calculation(), column_types={'raw_value': 'numeric'})
         self.assertIn('(raw_value / 60)', rendered)
         self.assertIn('(60 != 0)', rendered)
-        self.assertIn('replace whours = . if lstatus != 1', rendered)
+        # CHANGED (2026-10-08, the arithmetic operation): the assertion
+        # 'replace whours = . if lstatus != 1' in rendered moved to
+        # tests/test_arithmetic.py, on the rendered block of an arithmetic
+        # whours proposal, because the fixture is a weight proposal now.
 
     def test_interval_imputation_and_original_zero(self):
         result = render(age_bands(), column_types={'raw_value': 'string'})
@@ -510,8 +519,10 @@ class TemplateAdapterTests(unittest.TestCase):
             {'input': {'source_id': 'left'}, 'unit_or_format': 'text'},
             {'input': {'source_id': 'right'}, 'unit_or_format': 'text'},
         ]
+        # CHANGED (2026-10-08, the arithmetic operation): the target is weight
+        # (the fixture calculation()); it was whours.
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
-                                    'target whours is numeric'):
+                                    'target weight is numeric'):
             render(p, column_types={'left': 'string', 'right': 'string'})
 
     def test_forward_gld_dependencies_are_rejected_by_template_order(self):
@@ -525,26 +536,32 @@ class TemplateAdapterTests(unittest.TestCase):
                                     'Forward GLD dependency whours'):
             render(p)
 
+        # CHANGED (2026-10-08, the arithmetic operation): the fixture is a
+        # weight proposal now, and age comes after weight in template order.
+        # So the dependency is year (the fixture constant()), and the batch is
+        # [constant(), p]; they were age and [age_exact(), p], and the
+        # rendered expression was '(age + 1)'. Each assertion keeps its error
+        # text (the spec probe fixture_probe.py).
         p = calculation('add')
         p['sources'] = []
-        p['dependencies'] = ['age']
-        p['dependency_revisions'] = {'age': 'c' * 64}
+        p['dependencies'] = ['year']
+        p['dependency_revisions'] = {'year': 'c' * 64}
         p['construction']['expression']['arguments'] = [
-            {'input': {'gld_variable': 'age'}}, {'literal': 1}]
+            {'input': {'gld_variable': 'year'}}, {'literal': 1}]
         p['construction']['input_units'] = [
-            {'input': {'gld_variable': 'age'}, 'unit_or_format': 'years'}]
+            {'input': {'gld_variable': 'year'}, 'unit_or_format': 'years'}]
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'no trusted approved result'):
             render(p)
 
         # A same-batch proposal is still only a proposal. The downstream card
-        # must be regenerated after age has an approved result revision.
+        # must be regenerated after year has an approved result revision.
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'no trusted approved result'):
-            render_batch([age_exact(), p])
+            render_batch([constant(), p])
 
         approved = {
-            'age': {
+            'year': {
                 'survey_id': p['survey_id'],
                 'input_revision': copy.deepcopy(p['input_revision']),
                 'shared_payload_sha256': p['shared_payload_sha256'],
@@ -552,28 +569,28 @@ class TemplateAdapterTests(unittest.TestCase):
                 'approval_scope': 'complete',
             },
         }
-        self.assertIn('(age + 1)', render(p, approved_dependencies=approved))
+        self.assertIn('(year + 1)', render(p, approved_dependencies=approved))
 
-        approved['age']['result_revision'] = 'e' * 64
+        approved['year']['result_revision'] = 'e' * 64
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'does not match'):
             render(p, approved_dependencies=approved)
-        approved['age']['result_revision'] = 'C' * 64
+        approved['year']['result_revision'] = 'C' * 64
         with self.assertRaisesRegex(ValueError, 'lowercase SHA-256'):
             render(p, approved_dependencies=approved)
-        approved['age'].pop('result_revision')
+        approved['year'].pop('result_revision')
         with self.assertRaisesRegex(ValueError, 'must contain only'):
             render(p, approved_dependencies=approved)
-        approved['age']['result_revision'] = 'c' * 64
-        approved['age']['shared_payload_sha256'] = 'e' * 64
-        self.assertIn('(age + 1)', render(p, approved_dependencies=approved))
-        approved['age']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
+        approved['year']['result_revision'] = 'c' * 64
+        approved['year']['shared_payload_sha256'] = 'e' * 64
+        self.assertIn('(year + 1)', render(p, approved_dependencies=approved))
+        approved['year']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
         with self.assertRaisesRegex(ValueError, 'trusted revision'):
             render(p, approved_dependencies=approved)
 
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'no trusted approved result'):
-            render_batch([unresolved('age'), p])
+            render_batch([unresolved('year'), p])
 
     def test_derived_source_requires_declared_revision_pinned_approval(self):
         p = base('male')
