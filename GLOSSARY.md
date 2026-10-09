@@ -1088,6 +1088,37 @@ relationharm, marital, school, literacy, educat7, lstatus, potential_lf,
 underemployment, nlfreason, empstat, ocusec, contract, industrycat10, occup
 and unitwage. `schema_catalog.CATEGORY_VARIABLES` lists them.
 
+**Category thesaurus.** The list of raw category labels as surveys write
+them, each with its GLD code, for one category variable. The file is
+`Environment Prepping/GLD Schema/thesaurus/<variable>.json`, and
+`thesaurus.schema.json` in the same folder is its JSON Schema. The owner
+approves every entry. Code gives the fill the code of a matched label, and
+the agent keeps the final say (2026-10-08). Owner, 2026-10-08: "Yes so we
+have some kind of thesaurus".
+
+**Thesaurus entry.** One GLD code with the raw labels that mean it, its
+source (an owner rule, a VAR page, the GLD manual, past GLD do-files or a
+card) and the owner's approval.
+
+**Folded label.** A label after code repaired UTF-8 that was read as
+Windows-1252, removed a leading copy of its own code, removed the accents
+of Latin, Greek and Cyrillic letters, and folded case, punctuation and
+spaces. Two labels match when their folded labels are equal. Code does no
+fuzzy match.
+
+**Thesaurus match.** A stored code of a shortlisted column whose folded
+label equals a folded label of an entry. The fill gets the matches and
+their rules in `evidence.thesaurus`. A match never comes from an entry that
+only the GLD do-file of the same survey gives, because that do-file is the
+answer key. A fill with no match gets no `evidence.thesaurus` and no
+`thesaurus_changes` argument, so its request does not change. The record of
+an attempt, `thesaurus-used.json`, holds the matches, their entries and
+the changes of the agent.
+
+**Thesaurus review sheet.** The list of mined label and code pairs that the
+owner reads before any of them joins the thesaurus. A row has one code, a
+note, or two codes (a conflict).
+
 **Route for any variable.** From 2026-10-04 every category variable can be
 built from two or more questions with routes, as lstatus is: ordered routes,
 each with its questionnaire logic, its data logic, its route label and one

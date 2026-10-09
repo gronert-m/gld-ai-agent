@@ -101,6 +101,47 @@ that `ed_mod_age` is too high. No contract, payload or prompt changes.
 
 ---
 
+## 2026-10-08: the category thesaurus, step 1 (hash: pending)
+
+What changed: a new list, the **category thesaurus**, holds raw category
+labels as surveys write them, each with its GLD code. It is in
+`Environment Prepping/GLD Schema/thesaurus/<variable>.json`, one file for
+each category variable that has entries. The owner approves every entry.
+The folder holds its JSON Schema, `thesaurus.schema.json`, and no entry
+file yet.
+- At the start of a fill, code compares the value labels of the
+  shortlisted columns with the labels of the list. Before the comparison,
+  code folds case, accents, spaces and punctuation. The **thesaurus
+  matches** and their rules go into the evidence of the fill as
+  `thesaurus`.
+- The agent uses the GLD code of a match, or it uses another code and gives
+  a reason in `thesaurus_changes` of the submit call. A code with no match
+  is mapped as before.
+- The fill never gets an entry that only the GLD do-file of the same survey
+  gives, because that do-file is the answer key.
+- The accepted attempt of a variable with a thesaurus file saves
+  `thesaurus-used.json`: the matches, their entries, sources and approval
+  dates, and the reasons of the agent.
+- A fill with no match sends the same request as before, byte for byte. It
+  gets no evidence part, no rule and no submit argument.
+
+Why: the owner asked on 2026-10-08 for "a list of all the raw source
+categories, and then we have already like a predefined list and mappings.
+So when the agent finds a category there from the raw source, it knows
+where to map, so it doesn't have to figure it out", and then said "Yes so
+we have some kind of thesaurus". He chose "Approved pairs only" for the
+pairs that reach the fill, and "No card change" for the cards.
+
+What you will see: nothing yet. The folder has no entry file, so no fill
+gets a match, and every card stays exactly as it is today. The first
+entries come from the GLD do-files of GEO after you answer the review sheet
+(`~/Downloads/gld-designs/thesaurus-GEO-review.md`). A fill with a match
+pays about 194 tokens for the rules, about 20 tokens for each match and 97
+tokens for the submit argument. No contract and no saved work change, so no
+rebuild is asked.
+
+---
+
 ## 2026-10-08: the JOB fill gets 20 requests (hash: pending)
 
 What changed: the **fill session** of the JOB agent can make 20 requests.

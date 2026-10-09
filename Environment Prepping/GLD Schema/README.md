@@ -99,6 +99,7 @@ active.
 | output schema/output_<variable>.json | Complete survey-specific proposal format |
 | schema-policies.json | Reviewed strategy permissions, semantic requirements, cautions, and overrides |
 | schema-sources.json | Pinned commits, paths, hashes, catalog scope, and official audit baseline |
+| thesaurus/<variable>.json | The category thesaurus: the approved raw labels of a category variable and their GLD codes; thesaurus/thesaurus.schema.json is its schema |
 | construction-strategies.csv | Descriptive evidence from 50 completed surveys |
 | schema-catalog.md | Technical behavior, examples, and validator limits |
 | contract-output-audit.md | Generated structural audit results |
@@ -1070,6 +1071,13 @@ Generated contract and output files should not be hand-edited.
 6. Run the schema and payload tests.
 7. Review generated diffs, especially value domains, allowed strategies,
    variable-specific conditionals, and provenance hashes.
+
+The category thesaurus (`thesaurus/<variable>.json`) is not generated. A
+person adds an entry by hand, with its source and the owner's approval
+(`approval.by`, `approval.date` and `approval.words`). Then run the
+thesaurus tests (`Codes/harmonization/tests/test_thesaurus.py`), which
+check every file of the folder, and commit. A file that fails the check
+gives the fill no thesaurus match, so the fill runs as it did before.
 
 ## Limits to remember
 
