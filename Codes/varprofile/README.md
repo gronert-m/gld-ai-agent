@@ -297,8 +297,15 @@ only after the yes to prep's one question (`--profile` answers it). By
 default, questionnaire proposals enter a compact table, followed by a matching
 evidence table showing the exact question, page, match basis, limitations and
 unresolved mappings. For each item the person can accept, edit, reject or defer,
-followed by one final confirmation. Accepted and edited labels are written into
-the workbook;
+followed by one final confirmation. The first question names the counts, for
+example "66 labels are proposed: 12 exact, 54 from the documents (9 marked
+unsure).", and takes `all`, `exact` (only when an item is exact) or Enter, which
+reviews each label. Each label also offers `all for the N left`: it accepts
+that label and every later label with no answer yet. A label is marked unsure
+when its certainty is medium or low, or when its mark is `proposed (unsure)`;
+the final confirmation counts the accepted ones. Back undoes an `all` as one
+answer, and nothing is written before the typed yes. Accepted and edited labels
+are written into the workbook;
 rejection records a text-free tombstone, and defer changes nothing. The same
 typed yes writes accepted variable labels into the workbook and into
 `Work/harmonization-prep/labels/variable_labels.do` (see below). Only

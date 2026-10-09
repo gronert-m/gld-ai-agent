@@ -870,11 +870,16 @@ class PilotView:
             self.fact("model calls", f"{calls:,}")
         self.fact("time", took(seconds))
 
-    def fill_start(self) -> None:
-        def task(live) -> list[str]:
-            return [self.cs.WAITING, live.clock()]
+    def fill_start(self) -> "LabelFillProgress":
+        """The live line of the label fill. Returns its display, which the
+        fill reports to.
 
-        self.start_live(task)
+        CHANGED (2026-10-09, labels progress): the line names the batch,
+        the request and the step (LabelFillProgress). Before, it said
+        only "waiting for the model" and the time. Owner, 2026-10-09:
+        "maybe it should provide update on wahts happening like whats in
+        the section agents..."."""
+        return LabelFillProgress(self).start()
 
     def fill_end(self, proposed: int, asked: int, conflicts: int,
                  unresolved: int, seconds: float, failed_text: str = ""
@@ -927,23 +932,45 @@ class PilotView:
     def review_ask(self, prompt: str) -> str:
         """One prompt of the review queue, in the one prompt form (option
         C2). The answer "back" raises blocks.Back, which the queue
-        handles. The words of each answer stay the words of the queue."""
+        handles. The words of each answer stay the words of the queue.
+
+        CHANGED (2026-10-09, approve all): the first question of the queue
+        shows as the queue writes it ("Type all to accept all 66, exact to
+        accept the 12 exact ones, or Enter to review each label:"). The
+        rewrite of the earlier exact question is gone with that question. A
+        prompt wider than the block breaks before its last ", or": the
+        first part is a yellow line, and the rest is the prompt."""
         said = " ".join(str(prompt).split())
-        matched = re.match(r"Type exact to accept all (\d+) exact", said)
-        if matched:
-            count = int(matched.group(1))
-            said = (f"Type exact to accept the {count} exact "
-                    f"{'label' if count == 1 else 'labels'} (Enter reviews "
-                    "each):")
-        elif said == "Type yes to write these label decisions:":
+        if said == "Type yes to write these label decisions:":
             self.b.question("Write these label decisions into the profile "
                             "workbook?", ["It is free and local. It fills "
                                           "blank cells only."])
             said = WRITE_PROMPT
+        lead, said = self._split_prompt(said)
+        if lead:
+            for part in lead:
+                self.b.line(part, "y")
+            self.b._last_question = " ".join(lead)
         answer = self.b.prompt(said)
         if answer is None:
             raise EOFError
         return answer
+
+    def _split_prompt(self, said: str) -> tuple[list[str], str]:
+        """(the lines before the prompt, the prompt) of a prompt that is
+        wider than the block, with room for a short answer. Added
+        (2026-10-09, approve all)."""
+        room = max(self.b.width() - 8, 20)
+        if len(said) <= room:
+            return [], said
+        head, sep, tail = said.rpartition(", or ")
+        if sep and len(head) < room and len("or " + tail) <= room:
+            return [head + ","], "or " + tail
+        import textwrap  # noqa: PLC0415
+
+        parts = textwrap.wrap(said, room, break_long_words=False,
+                              break_on_hyphens=False) or [said]
+        return parts[:-1], parts[-1]
 
     # -- the chosen labels (the earlier proposer) ------------------------
 
@@ -1160,6 +1187,238 @@ def step_area(step: str) -> str:
     if step in docs:
         return "documents"
     return "readiness"
+
+
+# CHANGED (2026-10-09, labels progress): the step of the live line while a
+# request is in flight, as in the section agents (run_common.WAITING_GATEWAY).
+WAITING_GATEWAY = "waiting for the gateway"
+
+
+class LabelFillProgress:
+    """The live line of the label fill, as the live line of the section
+    agents.
+
+    Added (2026-10-09, labels progress). Owner, 2026-10-09: "maybe it
+    should provide update on wahts happening like whats in the section
+    agents...". Before, the line said only "waiting for the model".
+
+    The fill (questionnaire_label_session.run_questionnaire_label_proposals)
+    calls the methods. The live line says "batch 2 of 4 · request 3 ·
+    reading pages 12-15 of q.pdf (0:42)": the batch, the request in flight
+    or the last request, and the step with its seconds. The steps are those
+    of the section sessions: the start steps ("signing in", "preparing the
+    request"), "waiting for the gateway" and the tool steps. A styled
+    terminal redraws the line in place each second. After each batch one
+    mark line stays, and the fill ends with one line. A sign-in that takes
+    more than 20 seconds prints the sign-in hint once.
+
+    The plain form (a pipe, a log) draws no live line. It prints one step
+    line for each change, with the clock time in front. The lines hold
+    names, page numbers, counts and error types only.
+
+    ``clock`` (time.monotonic) and ``stamp`` (the clock time "12:01:10")
+    are for the tests.
+    """
+
+    def __init__(self, view: "PilotView", *,
+                 clock: Callable[[], float] | None = None,
+                 stamp: Callable[[], str] | None = None) -> None:
+        import threading  # noqa: PLC0415
+
+        self.view = view
+        self._clock = clock or time.monotonic
+        self._stamp = stamp or (lambda: datetime.now().strftime("%H:%M:%S"))
+        self._lock = threading.RLock()
+        self.started = self._clock()
+        self.number = 0
+        self.total = 0
+        self.batch_since = self.started
+        self.request = 0
+        self.replies = 0
+        self.action = ""
+        self.waiting = False
+        # The start of the step on the line, of the action and of the
+        # request in flight.
+        self.since = self.action_since = self.wait_since = self.started
+        self.live: Any = None
+        self._printed: tuple | None = None
+
+    # -- the line ------------------------------------------------------
+
+    def _words(self) -> str:
+        return WAITING_GATEWAY if self.waiting else self.action
+
+    def parts(self, clock: bool = True) -> list[str]:
+        """The parts of the line. The plain line (``clock`` False) has no
+        seconds."""
+        held = []
+        if self.number:
+            held.append(f"batch {self.number:,} of {self.total:,}")
+        if self.request:
+            held.append(f"request {self.request:,}")
+        words = self._words()
+        if clock:
+            seconds = self.view.progress.task_clock(self._clock() - self.since)
+            held.append(f"{words} ({seconds})" if words else seconds)
+        elif words:
+            held.append(words)
+        return held
+
+    def text_parts(self, live: Any = None) -> list[str]:  # noqa: ARG002
+        """The parts of the styled line, cut to the window: the step gets
+        shorter first, as on the live line of the section agents."""
+        parts = self.parts()
+        if not parts:
+            return parts
+        room = self.view.screen.columns() - 6
+        over = len(" · ".join(parts)) - room
+        if over > 0:
+            last = parts[-1]
+            parts[-1] = last[:max(len(last) - over - 3, 0)] + "..."
+        return parts
+
+    def start(self) -> "LabelFillProgress":
+        self.live = self.view.start_live(self.text_parts)
+        return self
+
+    def _changed(self) -> None:
+        if self.view.styled:
+            live = self.live
+            if live is not None:
+                try:
+                    live.redraw()
+                except Exception:  # noqa: BLE001 - a live line never stops a fill
+                    pass
+            return
+        key = (self.number, self.request, self._words())
+        # A batch prints its first line with its first step.
+        if key != self._printed and self._words():
+            self._printed = key
+            self._plain(", ".join(self.parts(clock=False)))
+
+    def _plain(self, text: str) -> None:
+        """One line of the plain form, at the column of the block, with
+        the clock time in front when the screen does not add it."""
+        b = self.view.b
+        if self.view.screen.stamp:
+            b.emit(" " * _blocks().LABEL + text)
+        else:
+            b.emit(f"{self._stamp()} ".ljust(_blocks().LABEL) + text)
+
+    def _line(self, text: str, kind: str = "") -> None:
+        """A line that stays: above the live line on a styled terminal."""
+        b = self.view.b
+        if self.view.styled:
+            if kind:
+                b.mark(kind, text)
+            else:
+                b.line(text)
+            return
+        self._plain(b.mark_text(kind, text) if kind else text)
+
+    # -- the tell of the section sessions ------------------------------
+
+    def tell(self, *, action: str | None = None, tokens: int | None = None,
+             cached: int | None = None, waiting: int | None = None,
+             phase: str | None = None, notice: str | None = None) -> None:
+        """The fields of run_common's live line: the action of a tool, the
+        tokens of one reply, the request in flight (``waiting`` n, then
+        0), a start step (``phase``) and a plain notice line."""
+        del cached  # the line counts requests, not tokens
+        with self._lock:
+            now = self._clock()
+            if tokens is not None:
+                self.replies += 1
+                self.request = max(self.request, self.replies)
+            words = " ".join(str(phase or action or "").split())
+            if words and words != self.action:
+                self.action = words
+                self.action_since = now
+            ended = False
+            if waiting is not None:
+                if int(waiting) > 0:
+                    self.request = int(waiting)
+                    self.waiting = True
+                    self.wait_since = now
+                elif self.waiting:
+                    # The step before the request shows again, with its
+                    # seconds from now. The plain form prints no line for
+                    # it: the next step follows at once.
+                    self.waiting = False
+                    self.action_since = now
+                    ended = True
+            self.since = self.wait_since if self.waiting else self.action_since
+            if notice:
+                self._line(" ".join(str(notice).split()))
+            if ended and not self.view.styled:
+                self._printed = (self.number, self.request, self._words())
+                return
+            self._changed()
+
+    # -- the batches ---------------------------------------------------
+
+    def fill_planned(self, variables: int, batches: int, size: int) -> None:
+        with self._lock:
+            self.total = int(batches)
+            if not batches:
+                self._line("No variable needs a label from the documents.")
+                return
+            count = self.view.count
+            need = "needs a label" if variables == 1 else "need labels"
+            self._line(f"{count(variables, 'variable')} {need}: "
+                       f"{count(batches, 'batch', 'batches')} of up to "
+                       f"{int(size):,}.")
+
+    def batch_started(self, number: int, total: int) -> None:
+        with self._lock:
+            self.number, self.total = int(number), int(total)
+            self.batch_since = self.since = self.action_since = self._clock()
+            self.request = self.replies = 0
+            self.action = ""
+            self.waiting = False
+            self._changed()
+
+    def _took(self, since: float) -> str:
+        return self.view.progress.task_clock(self._clock() - since)
+
+    def batch_ended(self, number: int, total: int, proposed: int,
+                    not_found: int, conflicts: int = 0) -> None:
+        with self._lock:
+            text = (f"batch {number:,} of {total:,}: "
+                    f"{self.view.count(proposed, 'label')} proposed, "
+                    f"{not_found:,} not found")
+            if conflicts:
+                text += f", {self.view.count(conflicts, 'conflict')}"
+            self._line(f"{text} ({self._took(self.batch_since)})", "done")
+
+    def batch_failed(self, number: int, total: int, reason: str) -> None:
+        with self._lock:
+            self._line(f"batch {number:,} of {total:,} stopped: {reason} "
+                       f"({self._took(self.batch_since)})", "flag")
+
+    def batch_not_run(self, number: int, total: int) -> None:
+        with self._lock:
+            self._line(f"batch {number:,} of {total:,} did not run: the "
+                       "batches before it stopped.", "flag")
+
+    def fill_ended(self, proposed: int, not_found: int, stopped: int,
+                   conflicts: int, batches: int, requests: int) -> None:
+        with self._lock:
+            self.stop()
+            count = self.view.count
+            text = f"Labels done: {proposed:,} proposed, {not_found:,} not found"
+            if conflicts:
+                text += f", {count(conflicts, 'conflict')}"
+            if stopped:
+                text += f", {stopped:,} in stopped batches"
+            text += (f", {count(batches, 'batch', 'batches')}, "
+                     f"{count(requests, 'request')} ({self._took(self.started)})")
+            self._line(text, "flag" if stopped else "done")
+
+    def stop(self) -> None:
+        live, self.live = self.live, None
+        if live is not None and self.view.live is live:
+            self.view.stop_live()
 
 
 class ProfileEcho:

@@ -73,6 +73,13 @@ READS_LOG_NAME = "questionnaire-reads.jsonl"
 MAX_FAILED_BATCHES_IN_ROW = 3
 BATCH_FAILED_TEXT = "The batch stopped: {error}. Run prep again to retry."
 BATCH_NOT_RUN_TEXT = "The batch did not run. Run prep again to retry."
+# CHANGED (2026-10-09, labels progress): the step of the live line while
+# the session checks a submitted batch. The other steps use the words of
+# the section sessions (section_session: "signing in", "preparing the
+# request", "reading pages 12-15 of q.pdf"; run_common: "waiting for the
+# gateway"). Owner, 2026-10-09: "maybe it should provide update on wahts
+# happening like whats in the section agents...".
+CHECKING_LABELS = "checking the labels"
 
 
 class QuestionnaireLabelSessionError(RuntimeError):
@@ -300,6 +307,54 @@ def append_findings_log(path: Path | str, artifact: Mapping[str, Any],
     return len(lines)
 
 
+def _action_words(name: str, arguments: Any,
+                  documents: Mapping[str, str]) -> str:
+    """The tool call in the plain words of the section sessions: document
+    names and page numbers only. The live line never shows a search text,
+    a wording or a label.
+
+    Added (2026-10-09, labels progress). The words are those of
+    section_session.VariableAgentSession._action_words for the
+    questionnaire tools. ``documents`` maps a document id to its file name.
+    """
+    held = arguments if isinstance(arguments, Mapping) else {}
+    if name == "search_questionnaire":
+        return "searching the questionnaire"
+    if name not in {"read_questionnaire_pages", section_session.FILE_TOOL}:
+        return CHECKING_LABELS
+    document = documents.get(str(held.get("document_id")), "a questionnaire")
+    if name == section_session.FILE_TOOL:
+        part = held.get("part")
+        if held.get("search") is not None:
+            return f"searching {document}"
+        if isinstance(part, int) and not isinstance(part, bool) and part > 1:
+            return f"reading part {part} of {document}"
+        return f"reading {document}"
+    pages = held.get("pages")
+    pages = [page for page in pages if isinstance(page, int)
+             and not isinstance(page, bool)] if isinstance(pages, list) else []
+    if not pages:
+        return f"reading {document}"
+    import progress  # noqa: PLC0415 - Codes/readiness
+
+    return f"reading pages {progress.page_ranges(pages)} of {document}"
+
+
+def _report(display: Any, name: str, *args: Any, **kwargs: Any) -> None:
+    """Call the method ``name`` of the fill display, when it has one.
+
+    Added (2026-10-09, labels progress). A missing display, a missing
+    method or a display error never stops the fill: the live line is only
+    a display."""
+    method = getattr(display, name, None) if display is not None else None
+    if not callable(method):
+        return
+    try:
+        method(*args, **kwargs)
+    except Exception:  # noqa: BLE001 - the live line is only a display
+        pass
+
+
 def _file_reply(reply: Any) -> Any:
     """The file tool's reply with the citation text of the label session.
 
@@ -354,7 +409,16 @@ class QuestionnaireLabelBatchSession:
         runner_factory: Callable[..., Any] | None = None,
         document_list: Sequence[Mapping[str, Any]] = (),
         earlier_findings: Sequence[Mapping[str, Any]] = (),
+        status: Callable[..., None] | None = None,
     ) -> None:
+        """CHANGED (2026-10-09, labels progress): ``status`` is the tell of
+        a live line, as in the section sessions: ``status(action=...)``,
+        ``status(phase=...)``, ``status(waiting=n)``, ``status(tokens=n)``
+        and ``status(notice=...)``. With it, the runner is built under the
+        start steps (section_session.build_signed_in, with the sign-in hint
+        after 20 seconds) and gets the wait hook of the gateway
+        (section_session.set_wait_hook). Without it, the build is as
+        before."""
         if not isinstance(survey_id, str) or not survey_id:
             raise QuestionnaireLabelSessionError("The survey id is missing")
         if not batch:
@@ -401,14 +465,23 @@ class QuestionnaireLabelBatchSession:
             attempt_id=attempt_id,
             output_root=self.output_root,
         )
+        self.status = status
+        self._documents = {
+            str(item.get("id")): Path(item["ref"]).name
+            for item in _manifest_records(self.manifest)
+            if isinstance(item.get("ref"), str)
+        }
+        self._watch_provider()
         factory = runner_factory or readiness_chat.build_runner
-        self.runner = factory(
-            "company",
-            PROMPT.read_text(encoding="utf-8"),
-            self.tools,
-            self.dispatch,
-            observer=self.request_logger,
-        )
+        arguments = ("company", PROMPT.read_text(encoding="utf-8"),
+                     self.tools, self.dispatch)
+        if status is None:
+            self.runner = factory(*arguments, observer=self.request_logger)
+        else:
+            self.runner = section_session.build_signed_in(
+                factory, self._tell, readiness_chat.start_clock(),
+                *arguments, observer=self._observe_request)
+            section_session.set_wait_hook(self.runner, self._tell)
         # CHANGED (2026-10-02, label fill build): no document is attached
         # at open. The model fetches pages with read_questionnaire_pages,
         # which attaches exactly the pages it asks for.
@@ -426,6 +499,31 @@ class QuestionnaireLabelBatchSession:
                 "raw_data_writable": False,
             },
         })
+
+    def _tell(self, **fields: Any) -> None:
+        """Report to the live line. A failed report never stops the batch.
+        Added (2026-10-09, labels progress)."""
+        if self.status is None:
+            return
+        try:
+            self.status(**fields)
+        except Exception:  # noqa: BLE001 - the live line is only a display
+            pass
+
+    def _watch_provider(self) -> None:
+        """Let a search of the questionnaire provider name its page on the
+        live line. Added (2026-10-09, labels progress)."""
+        if self.status is not None:
+            self.questionnaires.progress = lambda text: self._tell(action=text)
+
+    def _observe_request(self, record: Mapping[str, Any]) -> None:
+        """Write the value-free audit row, then tell the tokens of the
+        reply. Added (2026-10-09, labels progress)."""
+        self.request_logger(record)
+        tokens = sum(value for value in (record.get("input_tokens"),
+                                         record.get("output_tokens"))
+                     if isinstance(value, int) and not isinstance(value, bool))
+        self._tell(tokens=tokens)
 
     def _read_pages(self, arguments: Mapping[str, Any]):
         """read_questionnaire_pages within the page budget of the batch."""
@@ -462,6 +560,9 @@ class QuestionnaireLabelBatchSession:
         return False
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]):
+        # CHANGED (2026-10-09, labels progress): the live line names the
+        # tool call.
+        self._tell(action=_action_words(name, arguments, self._documents))
         if self.questionnaires.handles(name):
             if name == "read_questionnaire_pages":
                 return self._read_pages(arguments)
@@ -554,6 +655,7 @@ class QuestionnaireLabelBatchSession:
         self.questionnaires = section_session.QuestionnaireToolProvider(
             {"questionnaires": self.manifest}, self.questionnaire_paths
         )
+        self._watch_provider()
         self.fetched.clear()
         return self._initial_text
 
@@ -676,6 +778,14 @@ def _usage_total(total: dict[str, int], usage: Mapping[str, Any]) -> None:
             total[field] = total.get(field, 0) + number
 
 
+def _proposed_count(document: Mapping[str, Any]) -> int:
+    """The proposals of ``document`` with a proposed variable label, as prep
+    counts them. Added (2026-10-09, labels progress)."""
+    return sum(isinstance(item, Mapping)
+               and item.get("proposed_variable_label") is not None
+               for item in document.get("proposals") or [])
+
+
 def _failed_answers(batch: Sequence[Mapping[str, Any]], text: str) \
         -> list[dict[str, Any]]:
     return [{
@@ -695,6 +805,7 @@ def run_questionnaire_label_proposals(
     batch_size: int = MAX_VARIABLES_PER_BATCH,
     sources: "label_fill_sources.FillSources | None" = None,
     exact_variables: Iterable[tuple[str, str]] = (),
+    progress: Any = None,
 ) -> QuestionnaireLabelResult:
     """Build and atomically publish the current survey-level proposal artifact.
 
@@ -715,7 +826,20 @@ def run_questionnaire_label_proposals(
       starts, and its variables get "The batch did not run".
     - Batch 2 and later get the findings of the earlier batches, and every
       batch gets the findings of earlier runs from the reads log.
+
+    CHANGED (2026-10-09, labels progress): ``progress`` is the display of
+    the fill (prep_screen.LabelFillProgress), or None. The fill calls its
+    methods: ``tell(**fields)`` (the live line of the section sessions),
+    ``fill_planned(variables, batches, size)``, ``batch_started(number,
+    total)``, ``batch_ended(number, total, proposed, not_found,
+    conflicts)``, ``batch_failed(number, total, reason)``,
+    ``batch_not_run(number, total)`` and ``fill_ended(proposed, not_found,
+    stopped, conflicts, batches, requests)``. They get counts, numbers and
+    error types only. Owner, 2026-10-09: "maybe it should provide update on
+    wahts happening like whats in the section agents...".
     """
+    _report(progress, "tell", phase=section_session.PREPARING_SESSION)
+    status = getattr(progress, "tell", None) if progress is not None else None
     survey = Path(survey_root).resolve()
     workbook = Path(workbook_path)
     output = Path(output_dir)
@@ -762,13 +886,16 @@ def run_questionnaire_label_proposals(
     run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f") \
         + "-" + uuid.uuid4().hex[:8]
     batches = list(_partitioned(candidates, batch_size))
+    _report(progress, "fill_planned", len(candidates), len(batches), batch_size)
     failed_in_row = 0
     for number, batch in enumerate(batches, 1):
         if failed_in_row >= MAX_FAILED_BATCHES_IN_ROW:
             failed_answers.extend(_failed_answers(batch, BATCH_NOT_RUN_TEXT))
             failed_batches.append({"number": number, "error": "not run",
                                    "variables": len(batch)})
+            _report(progress, "batch_not_run", number, len(batches))
             continue
+        _report(progress, "batch_started", number, len(batches))
         attempt_id = f"{run_id}-b{number:03d}"
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id):
             raise QuestionnaireLabelSessionError("The label attempt id is invalid")
@@ -788,6 +915,7 @@ def run_questionnaire_label_proposals(
                 runner_factory=runner_factory,
                 document_list=sources.document_list,
                 earlier_findings=_findings_list(findings),
+                status=status,
             )
             document, usage = session.run()
         except Exception as error:  # noqa: BLE001 - the batch fails alone
@@ -802,11 +930,15 @@ def run_questionnaire_label_proposals(
                     _usage_total(usage_total, session.runner.usage())
                 except Exception:  # noqa: BLE001 - a usage read is optional
                     pass
+            _report(progress, "batch_failed", number, len(batches), error_type)
             continue
         failed_in_row = 0
         documents.append(document)
         _add_findings(findings, _proposal_candidates(document))
         _usage_total(usage_total, usage)
+        _report(progress, "batch_ended", number, len(batches),
+                _proposed_count(document), len(document.get("unresolved") or []),
+                len(document.get("conflicts") or []))
     if failed_answers:
         documents.append(questionnaire_labels.build_artifact(
             survey.name,
@@ -883,6 +1015,12 @@ def run_questionnaire_label_proposals(
     # The log line is written in the same run as the artifact, before prep
     # can retire the artifact after its review.
     logged = append_findings_log(log_path, artifact, manifest)
+    unresolved = artifact.get("unresolved") or []
+    stopped = sum(item.get("reason") == "batch_failed" for item in unresolved)
+    _report(progress, "fill_ended", _proposed_count(artifact),
+            len(unresolved) - stopped, stopped,
+            len(artifact.get("conflicts") or []), len(batches),
+            usage_total.get("requests", 0))
     return QuestionnaireLabelResult(
         artifact_path=artifact_path,
         artifact=artifact,

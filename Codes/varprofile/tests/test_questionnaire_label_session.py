@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import Any
 import unittest
 from unittest import mock
 
@@ -854,6 +856,338 @@ class LabelRunTests(unittest.TestCase):
             for sentinel in SENTINELS:
                 self.assertNotIn(sentinel, text)
         self.assertEqual(2, len(result.artifact["proposals"]))
+
+
+# ---------------------------------------------------------------------------
+# the live line of the fill (added 2026-10-09, labels progress)
+# ---------------------------------------------------------------------------
+
+
+class RecordingDisplay:
+    """A display of the fill that keeps each call as (name, values)."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.fail = fail
+        self.notice = None
+
+    def _keep(self, name, values):
+        self.calls.append((name, values))
+        if self.fail:
+            raise RuntimeError("the display broke")
+
+    def tell(self, **fields):
+        if fields.get("notice") and self.notice is not None:
+            self.notice.set()
+        self._keep("tell", fields)
+
+    def fill_planned(self, *values):
+        self._keep("fill_planned", values)
+
+    def batch_started(self, *values):
+        self._keep("batch_started", values)
+
+    def batch_ended(self, *values):
+        self._keep("batch_ended", values)
+
+    def batch_failed(self, *values):
+        self._keep("batch_failed", values)
+
+    def batch_not_run(self, *values):
+        self._keep("batch_not_run", values)
+
+    def fill_ended(self, *values):
+        self._keep("fill_ended", values)
+
+    def events(self):
+        return [(name, values) for name, values in self.calls if name != "tell"]
+
+    def tells(self, batch):
+        """The fields told inside batch ``batch``."""
+        held, inside = [], False
+        for name, values in self.calls:
+            if name == "batch_started":
+                inside = values[0] == batch
+            elif name in {"batch_ended", "batch_failed"}:
+                inside = False
+            elif name == "tell" and inside:
+                held.append(values)
+        return held
+
+
+class LabelFillProgressTests(unittest.TestCase):
+    """The fill reports the batches, the requests and the steps to its
+    display, as the section sessions report to their live line. Owner,
+    2026-10-09: "maybe it should provide update on wahts happening like
+    whats in the section agents...". All data is invented."""
+
+    setUp = LabelRunTests.setUp
+    pdf_id = LabelRunTests.pdf_id
+    csv_id = LabelRunTests.csv_id
+    answer = LabelRunTests.answer
+    run_fill = LabelRunTests.run_fill
+
+    def reading(self, runner, text):
+        runner.call("search_questionnaire", {"query": "SEARCHWORDS"})
+        runner.call("read_questionnaire_pages",
+                    {"document_id": self.pdf_id(), "pages": [1, 2]})
+        runner.call(qls.section_session.FILE_TOOL, {"document_id": self.csv_id()})
+        self.answer(runner, text)
+
+    def test_the_fill_reports_each_batch_and_the_end(self) -> None:
+        display = RecordingDisplay()
+        # Batches: (flag, hhid), (note, q1), (q2).
+        result = self.run_fill(self.reading, batch_size=2, progress=display)
+        # (W) the plan, each batch with its counts, and the end.
+        self.assertEqual([
+            ("fill_planned", (5, 3, 2)),
+            ("batch_started", (1, 3)), ("batch_ended", (1, 3, 1, 1, 0)),
+            ("batch_started", (2, 3)), ("batch_ended", (2, 3, 1, 1, 0)),
+            ("batch_started", (3, 3)), ("batch_ended", (3, 3, 0, 1, 0)),
+            ("fill_ended", (2, 3, 0, 0, 3, 3)),
+        ], display.events())
+        self.assertEqual(("tell", {"phase": "preparing the session"}),
+                         display.calls[0])
+        # (W) the steps of batch 1 in order: the start steps, the tokens of
+        # the reply, and the tool words of the section sessions, with the
+        # page of the search (section_session.SEARCH_LIVE).
+        self.assertEqual([
+            {"phase": "signing in"}, {"phase": "preparing the request"},
+            {"tokens": 120}, {"action": "searching the questionnaire"},
+            {"action": "searching main.pdf · page 1 of 2"},
+            {"action": "reading pages 1-2 of main.pdf"},
+            {"action": "reading dict.csv"},
+            {"action": qls.CHECKING_LABELS},
+        ], display.tells(1))
+        self.assertEqual(2, len(result.artifact["proposals"]))
+        # (C) no search text, wording or label reaches the display.
+        text = json.dumps(display.calls)
+        for held in ("SEARCHWORDS", "Age of the person", "What is your age",
+                     "Household identifier", *SENTINELS):
+            self.assertNotIn(held, text)
+
+    def test_a_stopped_batch_and_a_batch_that_did_not_run(self) -> None:
+        display = RecordingDisplay()
+
+        def action(runner, text):
+            self.answer(runner, text, fail=("note",))
+
+        self.run_fill(action, batch_size=2, progress=display)
+        # (C) the batch that stops is a flag with its error type, and the
+        # other batches go on.
+        self.assertIn(("batch_failed", (2, 3, "RuntimeError")), display.events())
+        self.assertIn(("batch_ended", (3, 3, 0, 1, 0)), display.events())
+        self.assertEqual(("fill_ended", (1, 2, 2, 0, 3, 3)), display.events()[-1])
+
+        display = RecordingDisplay()
+
+        def failing(runner, text):
+            raise RuntimeError("the gateway stopped")
+
+        self.run_fill(failing, batch_size=1, progress=display)
+        # (C) after 3 stopped batches, the 2 others did not run.
+        events = display.events()
+        self.assertEqual([("batch_failed", (n, 5, "RuntimeError"))
+                          for n in (1, 2, 3)],
+                         [item for item in events if item[0] == "batch_failed"])
+        self.assertEqual([("batch_not_run", (4, 5)), ("batch_not_run", (5, 5))],
+                         [item for item in events if item[0] == "batch_not_run"])
+        self.assertEqual(("fill_ended", (0, 0, 5, 0, 5, 3)), events[-1])
+
+    def test_without_a_display_the_runner_is_built_as_before(self) -> None:
+        built = []
+
+        def factory(*args, observer=None):
+            built.append(observer)
+            return ScriptedRunner(args[3], observer, lambda runner, text: None)
+
+        tests = BatchSessionToolTests(methodName="test_18_nothing_is_queued_and_a_rehydrate_reads_again")
+        tests.setUp()
+        self.addCleanup(tests.doCleanups)
+        options = dict(
+            survey_id=tests.survey.name, manifest=tests.manifest,
+            questionnaire_paths=qls.section_session.resolve_questionnaire_paths(
+                tests.survey, {"questionnaires": tests.manifest}),
+            batch=tests.batch, profile_rows=tests.profiles, category_rows=[],
+            reviewed_document=None,
+            request_log_path=tests.survey / "Work" / "r.jsonl",
+            output_root=tests.survey / "Work", attempt_id="b001",
+            runner_factory=factory)
+        plain = qls.QuestionnaireLabelBatchSession(**options)
+        # (C) the observer is the request log itself, as before.
+        self.assertIs(plain.request_logger, built[-1])
+        self.assertIsNone(plain.questionnaires.progress)
+        display = RecordingDisplay()
+        told = qls.QuestionnaireLabelBatchSession(status=display.tell, **options)
+        # (W) with a display, the observer tells the tokens after the log.
+        built[-1]({"request_no": 1, "status": "completed", "input_tokens": 7,
+                   "output_tokens": 3, "tool_calls": [], "outcomes": [],
+                   "empty_reply": False, "elapsed_seconds": 0.1})
+        self.assertEqual(1, told.request_logger.records)
+        self.assertEqual({"tokens": 10}, display.calls[-1][1])
+        self.assertIsNotNone(told.questionnaires.progress)
+
+    def test_a_display_error_never_stops_the_fill(self) -> None:
+        display = RecordingDisplay(fail=True)
+        result = self.run_fill(self.answer, batch_size=2, progress=display)
+        # (C) every call raised, and the fill published its artifact.
+        self.assertEqual(2, len(result.artifact["proposals"]))
+        self.assertEqual((), result.failed_batches)
+        self.assertTrue((self.output / qls.ARTIFACT_NAME).is_file())
+        self.assertEqual("fill_ended", display.calls[-1][0])
+
+    def test_the_sign_in_hint_after_20_seconds(self) -> None:
+        import threading
+
+        display = RecordingDisplay()
+        display.notice = threading.Event()
+
+        def slow(*args, observer=None):
+            # The build waits for the hint, as a sign-in that waits for a
+            # person.
+            self.assertTrue(display.notice.wait(5.0), "no sign-in hint")
+            return ScriptedRunner(args[3], observer, self.answer)
+
+        with mock.patch.object(qls.section_session, "SIGN_IN_HINT_SECONDS",
+                               0.05):
+            qls.run_questionnaire_label_proposals(
+                self.survey, self.book, self.output, runner_factory=slow,
+                progress=display)
+        tells = display.tells(1)
+        # (W) one hint, between "signing in" and "preparing the request".
+        self.assertEqual([{"phase": "signing in"},
+                          {"notice": qls.section_session.SIGN_IN_HINT},
+                          {"phase": "preparing the request"}], tells[:3])
+        self.assertEqual(20, qls.section_session.SIGN_IN_HINT_SECONDS)
+        # (C) a fast build tells no hint.
+        display = RecordingDisplay()
+        self.run_fill(self.answer, progress=display)
+        self.assertFalse(any("notice" in values for name, values
+                             in display.calls if name == "tell"))
+
+
+class WaitingRunner(ScriptedRunner):
+    """A ScriptedRunner with the wait hook of the gateway. Each
+    ``request()`` of the action is one request: the hook says n, the fake
+    clock moves, the reply comes, and the hook says 0."""
+
+    def __init__(self, dispatch, observer, action, clock):
+        super().__init__(dispatch, observer, action)
+        self.clock = clock
+        self.hook = None
+        self.sent = 0
+
+    def set_wait_hook(self, hook):
+        self.hook = hook
+        return True
+
+    def request(self, seconds):
+        self.sent += 1
+        self.hook(self.sent)
+        self.clock.advance(seconds)
+        self.seen.append(("waiting", self.owner.parts()))
+        self.observer({"request_no": self.sent, "status": "completed",
+                       "input_tokens": 50, "output_tokens": 5,
+                       "tool_calls": [], "outcomes": ["dispatched"],
+                       "empty_reply": False, "elapsed_seconds": seconds})
+        self.hook(0)
+
+    def run_turn(self, text, *, retry_text=None):
+        self.turns.append(text)
+        self.action(self, text)
+        return "done"
+
+    def usage(self):
+        return {"requests": self.sent, "input_tokens": 50 * self.sent,
+                "output_tokens": 5 * self.sent}
+
+
+class FakeClock:
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class LabelFillLineTests(unittest.TestCase):
+    """The real display (prep_screen.LabelFillProgress) on a plain screen,
+    with a fake clock. All data is invented."""
+
+    setUp = LabelRunTests.setUp
+    pdf_id = LabelRunTests.pdf_id
+    csv_id = LabelRunTests.csv_id
+    answer = LabelRunTests.answer
+
+    HAND = {"GLD_PILOT": "", "GLD_SCREEN": "", "GLD_PLAIN": "",
+            "GLD_THEME": "", "GLD_GLYPHS": "unicode", "COLUMNS": "100"}
+
+    def test_the_line_names_the_batch_the_request_and_the_step(self) -> None:
+        import io
+
+        import prep_screen
+
+        clock = FakeClock()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.HAND):
+            view = prep_screen.PilotView(Path("S"), Path("S/Work/p"), stream=out)
+            view.open("LABELS")
+            display = prep_screen.LabelFillProgress(
+                view, clock=clock, stamp=lambda: "12:01:10").start()
+            seen = []
+
+            def factory(*args, observer=None):
+                clock.advance(3)
+                seen.append(("sign-in", display.parts()))
+                runner = WaitingRunner(args[3], observer, action, clock)
+                runner.seen, runner.owner = seen, display
+                return runner
+
+            def action(runner, text):
+                runner.request(42)
+                runner.call("read_questionnaire_pages",
+                            {"document_id": self.pdf_id(), "pages": [1, 2]})
+                clock.advance(5)
+                seen.append(("reading", display.parts()))
+                runner.request(12)
+                self.answer(runner, text)
+                clock.advance(1)
+
+            qls.run_questionnaire_label_proposals(
+                self.survey, self.book, self.output, runner_factory=factory,
+                progress=display)
+        # (W) the batch, the request and the step with its seconds, in order.
+        self.assertEqual([
+            ("sign-in", ["batch 1 of 1", "signing in (0:03)"]),
+            ("waiting", ["batch 1 of 1", "request 1",
+                         "waiting for the gateway (0:42)"]),
+            ("reading", ["batch 1 of 1", "request 1",
+                         "reading pages 1-2 of main.pdf (0:05)"]),
+            ("waiting", ["batch 1 of 1", "request 2",
+                         "waiting for the gateway (0:12)"]),
+        ], seen)
+        lines = [line.rstrip() for line in out.getvalue().splitlines()]
+        # (W) the plain form prints one step line for each change, with the
+        # clock time, then the line of the batch and the end line. (C) the
+        # end of a wait prints no line, and a line holds no label.
+        self.assertEqual([
+            "LABELS",
+            "12:01:10    preparing the session",
+            "12:01:10    5 variables need labels: 1 batch of up to 20.",
+            "12:01:10    batch 1 of 1, signing in",
+            "12:01:10    batch 1 of 1, preparing the request",
+            "12:01:10    batch 1 of 1, request 1, waiting for the gateway",
+            "12:01:10    batch 1 of 1, request 1, reading pages 1-2 of main.pdf",
+            "12:01:10    batch 1 of 1, request 2, waiting for the gateway",
+            "12:01:10    batch 1 of 1, request 2, checking the labels",
+            "12:01:10    ok batch 1 of 1: 2 labels proposed, 3 not found (1:03)",
+            "12:01:10    ok Labels done: 2 proposed, 3 not found, 1 batch, "
+            "2 requests (1:03)",
+        ], [line for line in lines if line])
+        self.assertNotIn("Age of the person", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -17,6 +17,73 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: the label review takes "all" (hash: pending)
+
+What changed: the **label review** (GLOSSARY.md) of prep has an answer that
+approves every label at once.
+- The first question names the counts, for example "66 labels are
+  proposed: 12 exact, 54 from the documents (9 marked unsure).", and asks
+  "Type all to accept all 66, exact to accept the 12 exact ones, or Enter to
+  review each label". With no exact label, it offers all and Enter only.
+  Before, the first question offered exact only, and only when a label was
+  exact.
+- Each label asks "[a]ccept, [e]dit, [r]eject, all for the 41 left, or Enter
+  to defer". There, all accepts that label and every later label with no
+  answer yet. The answers of the labels before it stay.
+- The question before the write says how many accepted labels are **marked
+  unsure** (GLOSSARY.md), for example "Ready to record 66 accepted (9 of
+  them marked unsure), 0 edited, 0 rejected, and 0 deferred label(s)." With
+  no such label, that part is left out.
+- The typed yes stays: nothing is written before it. After it, one line
+  says "Wrote 66 label decisions." Back undoes an all as one answer.
+- `--apply-proposed-labels` does not change: it asks nothing and accepts
+  the exact labels only.
+
+Why: the owner, about "Do you want to add labels?" in prep: "it asked me to
+approve each one by one... there should be an option to approve all." The
+owner approved the mockup ("Yes, as shown (Recommended)").
+
+What you will see: one answer, all, and then the typed yes, in place of one
+answer for each label. A long first question takes two lines.
+
+---
+
+## 2026-10-09: the label fill says what it is doing (hash: pending)
+
+What changed: while the label fill of prep runs, its live line says what
+happens, as the live line of the section agents does. Before, it said only
+"waiting for the model" and the time.
+- The line names the batch, the request and the step with its seconds, for
+  example "batch 2 of 4 · request 3 · reading pages 12-15 of q.pdf (0:42)".
+  The steps are the **start steps** (GLOSSARY.md: "signing in", "preparing
+  the request"), "waiting for the gateway" while a request is in flight,
+  and the tool steps ("searching the questionnaire", "reading pages 12-15
+  of q.pdf", "reading dict.xlsx", "checking the labels").
+- The first line says the plan, for example "74 variables need labels: 4
+  batches of up to 20."
+- After each batch one line stays: "ok batch 1 of 4: 18 labels proposed, 2
+  not found (2:10)". A batch that stops gives "flag batch 3 of 4 stopped:
+  GatewayError (1:05)".
+- The fill ends with one line: "ok Labels done: 66 proposed, 8 not found, 4
+  batches, 23 requests (8:40)".
+- A sign-in that takes more than 20 seconds prints "The WB sign-in is slow
+  or waiting. Look for a Microsoft sign-in window (Alt+Tab)."
+- A screen that is not a terminal (a pipe, the mailbox console.log) gets
+  one step line for each change, with the clock time in front.
+- The lines hold names, page numbers, counts and error types only. No label,
+  wording or search text reaches them. Nothing else of the fill changes.
+
+Why: the owner waited a long time on "waiting for the model" and said:
+"maybe it should provide update on wahts happening like whats in the
+section agents...". The owner approved the mockup ("Yes, as shown
+(Recommended)").
+
+What you will see: the LABELS block of prep shows the batch, the request
+and the step of the label fill while it runs, one line for each batch, and
+one end line.
+
+---
+
 ## 2026-10-09: the harmonize-compare page shows five source groups (hash: pending)
 
 What changed: the page of `harmonize-compare` puts each agent variable in

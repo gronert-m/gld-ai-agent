@@ -650,5 +650,237 @@ class EarlierReviewsAndTheBulkRule(unittest.TestCase):
                          variables[("person.dta", "age")]["variable_label"])
 
 
+# Added (2026-10-09, approve all). Six invented variables v1 to v6 of
+# person.dta: v1 and v2 exact, v3 and v4 from the documents with the
+# certainty high, and v5 and v6 from the documents with the certainty
+# medium (marked unsure). Owner, 2026-10-09: "it asked me to approve each
+# one by one... there should be an option to approve all."
+WIDE = ("v1", "v2", "v3", "v4", "v5", "v6")
+
+
+def wide_proposal(variable: str, kind: str) -> dict:
+    """A proposal of ``kind`` exact, sure (high, not exact) or unsure."""
+    exact = kind == "exact"
+    certainty = "medium" if kind == "unsure" else "high"
+    return {
+        "source_dataset": "person.dta",
+        "source_variable": variable,
+        "question": {"document_id": "household-questionnaire", "page": 3,
+                     "question_id": variable if exact else "Q99",
+                     "text_en": f"Question about {variable}?"},
+        "source_binding": {
+            "basis": "exact_question_id" if exact else "semantic_match_for_review",
+            "certainty": certainty},
+        "proposed_variable_label": {"text": f"Invented label of {variable}",
+                                    "certainty": certainty, "limitations": []},
+        "certainty": certainty,
+        "limitations": [],
+    }
+
+
+def wide_artifact(kinds: dict | None = None) -> dict:
+    kinds = kinds or {"v1": "exact", "v2": "exact", "v3": "sure",
+                      "v4": "sure", "v5": "unsure", "v6": "unsure"}
+    return {"schema_version": "2.0", "survey_id": "ZZZ_2025_LFS",
+            "input_revision": {},
+            "proposals": [wide_proposal(name, kinds[name]) for name in WIDE],
+            "conflicts": []}
+
+
+def build_wide_workbook(path: Path) -> Path:
+    book = openpyxl.Workbook()
+    profile = book.active
+    profile.title = workbook_labels.PROFILE_SHEET
+    profile.append(PROFILE_COLUMNS)
+    for name in WIDE:
+        profile.append(["person.dta", name, None, "byte", "continuous"])
+    values = book.create_sheet(workbook_labels.VALUES_SHEET)
+    values.append(VALUE_COLUMNS)
+    book.save(path)
+    book.close()
+    return path
+
+
+class ApproveAllTests(unittest.TestCase):
+    """The answer all at the first question and at one label."""
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.book = build_wide_workbook(Path(holder.name) / "w_harmonizer_workbook.xlsx")
+
+    def run_review(self, answers, document=None, **options):
+        """(result, prompts, said lines). The answers end with EOFError."""
+        pending = list(answers)
+        prompts, said = [], []
+
+        def ask(prompt):
+            prompts.append(prompt)
+            if not pending:
+                raise EOFError
+            return pending.pop(0)
+
+        result = review.review_and_apply(
+            self.book, artifact=document or wide_artifact(), ask=ask,
+            render_table=lambda *_args: None,
+            say=lambda line: said.append(" ".join(str(line).split())),
+            **options)
+        self.assertEqual([], pending, "every scripted answer is used")
+        return result, prompts, said
+
+    def actions(self, result) -> dict:
+        return {tuple(item["key"])[1]: item["action"]
+                for item in result["decisions"]}
+
+    def test_all_at_the_start_accepts_every_label_after_the_typed_yes(self):
+        done = []
+        result, prompts, said = self.run_review(["all", "yes"],
+                                                done=done.append)
+        # (W) the counts, the first question and the typed yes.
+        self.assertEqual("6 labels are proposed: 2 exact, 4 from the "
+                         "documents (2 marked unsure).", said[0])
+        self.assertEqual("  Type all to accept all 6, exact to accept the 2 "
+                         "exact ones, or Enter to review each label: ",
+                         prompts[0])
+        self.assertIn("Ready to record 6 accepted (2 of them marked unsure), "
+                      "0 edited, 0 rejected, and 0 deferred label(s).", said)
+        self.assertEqual("  Type yes to write these label decisions: ",
+                         prompts[1])
+        self.assertEqual(2, len(prompts))
+        self.assertEqual("applied", result["status"])
+        self.assertEqual({"accept": 6, "edit": 0, "reject": 0, "defer": 0},
+                         result["counts"])
+        self.assertEqual(["Wrote 6 label decisions."], done)
+        variables, _ = read_workbook(self.book)
+        self.assertEqual(["Invented label of " + name for name in WIDE],
+                         [variables[("person.dta", name)]["variable_label"]
+                          for name in WIDE])
+
+    def test_nothing_is_written_without_the_typed_yes(self):
+        before = self.book.read_bytes()
+        for answers, status in ((["all", "no"], "not_confirmed"),
+                                (["all", ""], "not_confirmed"),
+                                (["all"], "no_keyboard")):
+            result, _, said = self.run_review(answers)
+            # (C) an all is no write: only the typed yes writes.
+            self.assertEqual(status, result["status"])
+            self.assertFalse(result["confirmed"])
+            self.assertNotIn("Wrote 6 label decisions.", " ".join(said))
+            self.assertEqual(before, self.book.read_bytes())
+
+    def test_all_at_item_5_keeps_the_answers_of_items_1_to_4(self):
+        result, prompts, said = self.run_review(
+            ["", "a", "r", "e", "Edited invented label", "", "all", "yes"])
+        # (W) items 1 to 4 keep their answers, and all accepts 5 and 6.
+        self.assertEqual({"v1": "accept", "v2": "reject", "v3": "edit",
+                          "v4": "defer", "v5": "accept", "v6": "accept"},
+                         self.actions(result))
+        self.assertEqual("  person.dta / v1: [a]ccept, [e]dit, [r]eject, all "
+                         "for the 6 left, or Enter to defer: ", prompts[1])
+        self.assertIn("all for the 2 left", prompts[6])
+        self.assertIn("Ready to record 3 accepted (2 of them marked unsure), "
+                      "1 edited, 1 rejected, and 1 deferred label(s).", said)
+        self.assertIn("Wrote 5 label decisions.", said)
+        variables, _ = read_workbook(self.book)
+        self.assertEqual("Edited invented label",
+                         variables[("person.dta", "v3")]["variable_label"])
+        self.assertIsNone(variables[("person.dta", "v4")]["variable_label"])
+        self.assertEqual("Invented label of v6",
+                         variables[("person.dta", "v6")]["variable_label"])
+
+    def test_the_last_label_offers_no_all(self):
+        _, prompts, _ = self.run_review(["", "a", "a", "a", "a", "a", "a",
+                                         "no"])
+        # (C) one label left: the prompt is the earlier prompt.
+        self.assertEqual("  person.dta / v6: [a]ccept, [e]dit, [r]eject, or "
+                         "Enter to defer: ", prompts[6])
+
+    def test_back_after_all_removes_it_as_one_answer(self):
+        class Back(BaseException):
+            pass
+
+        answers = ["all", "back", "", "a", "a", "all", "back", "r", "all",
+                   "yes"]
+        prompts = []
+
+        def ask(prompt):
+            prompts.append(prompt)
+            answer = answers.pop(0)
+            if answer == "back":
+                raise Back()
+            return answer
+
+        result = review.review_and_apply(
+            self.book, artifact=wide_artifact(), ask=ask,
+            render_table=lambda *_args: None, say=lambda _line: None,
+            back_errors=(Back,))
+        # (W) back at the write question after the first all asks the first
+        # question again; back after the all at v3 asks v3 again, and the
+        # answers of v1 and v2 stay.
+        self.assertEqual({"v1": "accept", "v2": "accept", "v3": "reject",
+                          "v4": "accept", "v5": "accept", "v6": "accept"},
+                         self.actions(result))
+        self.assertEqual(10, len(prompts))
+        self.assertTrue(prompts[2].startswith("  Type all to accept all 6"))
+        self.assertTrue(prompts[7].startswith("  person.dta / v3:"))
+        self.assertEqual("applied", result["status"])
+
+    def test_enter_still_reviews_each_label(self):
+        result, prompts, _ = self.run_review(["", "a", "", "a", "", "a", "",
+                                              "yes"])
+        # (C) Enter at the first question asks every label.
+        self.assertEqual(8, len(prompts))
+        self.assertEqual({"v1": "accept", "v2": "defer", "v3": "accept",
+                          "v4": "defer", "v5": "accept", "v6": "defer"},
+                         self.actions(result))
+
+    def test_the_exact_path_is_unchanged(self):
+        result, prompts, said = self.run_review(["exact", "", "", "", "",
+                                                 "yes"])
+        # (C) exact accepts the 2 exact labels and asks the 4 others.
+        self.assertEqual({"v1": "accept", "v2": "accept", "v3": "defer",
+                          "v4": "defer", "v5": "defer", "v6": "defer"},
+                         self.actions(result))
+        self.assertTrue(prompts[1].startswith("  person.dta / v3:"))
+        self.assertIn("Ready to record 2 accepted, 0 edited, 0 rejected, and "
+                      "4 deferred label(s).", said)
+
+    def test_with_no_exact_label_the_first_question_offers_all_and_enter(self):
+        document = wide_artifact({name: "sure" for name in WIDE})
+        _, prompts, said = self.run_review(["exact", "all", "no"], document)
+        # (W) all and Enter only. (C) exact is not an answer, and no
+        # "marked unsure" part shows with no unsure label.
+        self.assertEqual("6 labels are proposed: 6 from the documents.",
+                         said[0])
+        self.assertEqual("  Type all to accept all 6, or Enter to review each "
+                         "label: ", prompts[0])
+        self.assertIn("Type all or press Enter.", said)
+        self.assertIn("Ready to record 6 accepted, 0 edited, 0 rejected, and "
+                      "0 deferred label(s).", said)
+
+    def test_the_unsure_mark(self):
+        for certainty, mark, unsure in (
+                ("medium", workbook_labels.REVIEWED, True),
+                ("low", workbook_labels.REVIEWED, True),
+                ("high", workbook_labels.REVIEWED, False),
+                ("exact", workbook_labels.RECOVERED, False),
+                ("", workbook_labels.UNSURE, True),
+                ("", workbook_labels.SURE, False)):
+            self.assertEqual(unsure, review.is_unsure(
+                {"certainty": certainty, "proposal_mark": mark}),
+                (certainty, mark))
+
+    def test_apply_all_asks_nothing_and_writes_the_exact_labels_only(self):
+        said = []
+        result = review.review_and_apply(
+            self.book, artifact=wide_artifact(),
+            ask=lambda _prompt: self.fail("apply_all asked a question"),
+            render_table=lambda *_args: None, say=said.append, apply_all=True)
+        # (C) the unattended path does not change.
+        self.assertEqual({"accept": 2, "edit": 0, "reject": 0, "defer": 4},
+                         result["counts"])
+        self.assertEqual([], said)
+
+
 if __name__ == "__main__":
     unittest.main()

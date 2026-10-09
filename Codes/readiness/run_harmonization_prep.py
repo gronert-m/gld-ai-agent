@@ -718,19 +718,21 @@ def _questionnaire_label_workbook(profile: dict | None, override,
 
 def _run_questionnaire_label_proposals(survey: Path, prep_dir: Path,
                                        book: Path, *, runner_factory=None,
-                                       sources=None, exact_variables=()
-                                       ) -> dict:
+                                       sources=None, exact_variables=(),
+                                       progress=None) -> dict:
     """Run the shared proposal session and normalize its result for prep.
 
     ``sources`` is the document list of _label_sources, and
-    ``exact_variables`` the pairs that an exact source labels."""
+    ``exact_variables`` the pairs that an exact source labels.
+    CHANGED (2026-10-09, labels progress): ``progress`` is the live line of
+    the fill (prep_screen.LabelFillProgress), or None."""
     session, _ = _questionnaire_label_modules()
     if session is None:
         return {"status": "unavailable"}
     result = session.run_questionnaire_label_proposals(
         survey, book, Path(prep_dir) / LABELS_FOLDER,
         runner_factory=runner_factory, sources=sources,
-        exact_variables=exact_variables)
+        exact_variables=exact_variables, progress=progress)
     return {
         "status": "proposals_written",
         "artifact": result.artifact,
@@ -763,10 +765,13 @@ def _review_questionnaire_label_proposals(
 
     screen: dict[str, Any] = {}
     if view is not None:
+        # CHANGED (2026-10-09, approve all): the line after the write is
+        # a done mark.
         screen = {"ask": view.review_ask,
                   "say": lambda line: view.dim(" ".join(str(line).split())),
                   "show_items": view.review_items,
-                  "back_errors": (prep_screen._blocks().Back,)}
+                  "back_errors": (prep_screen._blocks().Back,),
+                  "done": lambda line: view.done(" ".join(str(line).split()))}
     else:
         screen = {"ask": ui.ask, "say": lambda line: print("   " + line)}
     result = review.review_and_apply(
@@ -2874,11 +2879,13 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                 )
                 return
             try:
-                if view is not None:
-                    view.fill_start()
+                # CHANGED (2026-10-09, labels progress): the live line of
+                # the fill names the batch, the request and the step.
+                fill_progress = view.fill_start() if view is not None else None
                 questionnaire_outcome = _run_questionnaire_label_proposals(
                     survey, prep_dir, questionnaire_book, sources=sources,
-                    exact_variables=_exact_label_keys(current_label_sources))
+                    exact_variables=_exact_label_keys(current_label_sources),
+                    progress=fill_progress)
             except Exception as exc:  # noqa: BLE001 - a failed call saves nothing
                 say(f"   questionnaire label proposals FAILED: "
                     f"{type(exc).__name__}: {error_text(exc)}",

@@ -574,9 +574,11 @@ class TestTheLabelFillInPrep(unittest.TestCase):
                 "proposals_unsure": []}),
         )
 
-    def run_labels(self, *, fallback=None, runner=None, answer=None):
+    def run_labels(self, *, fallback=None, runner=None, answer=None,
+                   view=None):
         """Run the label step with the real document list. Returns the
-        screen text, the fallback and the runner."""
+        screen text, the fallback and the runner. CHANGED (2026-10-09,
+        labels progress): ``view`` is the vertical screen, or None."""
         fallback = fallback or self.fallback()
         runner = runner or mock.Mock(return_value={
             "status": "proposals_written",
@@ -601,7 +603,8 @@ class TestTheLabelFillInPrep(unittest.TestCase):
                 contextlib.redirect_stdout(output):
             prep.check_and_propose_labels(
                 args, self.survey, self.prep_dir, "wb_gateway",
-                {"status": "built", "workbook": str(self.book)}, None)
+                {"status": "built", "workbook": str(self.book)}, None,
+                view=view)
         return output.getvalue(), fallback, runner
 
     def board(self) -> dict:
@@ -765,6 +768,44 @@ class TestTheLabelFillInPrep(unittest.TestCase):
             "1 variable label proposal(s); 0 conflict(s); 3 unresolved; "
             "1 of 4 batches failed (GatewayError). Its 20 variables stay "
             "open; 1 data export(s) left out", row[2])
+
+    def test_the_fill_gets_the_live_line_of_the_screen(self) -> None:
+        # Added (2026-10-09, labels progress). Owner, 2026-10-09: "maybe it
+        # should provide update on wahts happening like whats in the section
+        # agents...".
+        import prep_screen
+
+        _pdf(self.master / "Doc" / "Questionnaires" / "q.pdf", "Q1. Your age?")
+        view = prep_screen.PilotView(
+            self.survey, self.prep_dir, stream=io.StringIO(),
+            ask=lambda prompt: self.fail(f"a question was asked: {prompt}"))
+        _, _, runner = self.run_labels(view=view)
+        # (W) on the vertical screen, the fill gets the live line.
+        runner.assert_called_once()
+        self.assertIsInstance(runner.call_args.kwargs["progress"],
+                              prep_screen.LabelFillProgress)
+        self.assertIsNone(view.live)
+        # (C) without the vertical screen, the fill gets no display.
+        prep._PREP_BOARD.clear()
+        _, _, runner = self.run_labels()
+        self.assertIsNone(runner.call_args.kwargs["progress"])
+
+    def test_the_display_reaches_the_session(self) -> None:
+        seen = {}
+
+        def run(*args, **kwargs):
+            seen.update(kwargs)
+            return SimpleNamespace(artifact={}, artifact_path=Path("x"),
+                                   candidate_count=0, batch_count=0, usage={})
+
+        display = object()
+        session = SimpleNamespace(run_questionnaire_label_proposals=run)
+        with mock.patch.object(prep, "_questionnaire_label_modules",
+                               return_value=(session, None)):
+            prep._run_questionnaire_label_proposals(
+                self.survey, self.prep_dir, self.book, progress=display)
+        # (W) the display goes to the session as it is.
+        self.assertIs(display, seen["progress"])
 
 
 class TestExactCategoryLabelsReachTheWorkbook(unittest.TestCase):

@@ -610,6 +610,24 @@ the label proposals. The classification and the key agent see it marked
 "proposed from the questionnaire, not in the file". A proposed label that
 only repeats the variable name is no label, and they see no label.
 
+**Label review.** The questions of prep that decide each variable label of
+the label fill. The first question names the counts, for example "66
+labels are proposed: 12 exact, 54 from the documents (9 marked unsure).",
+and takes `all` (accept every label), `exact` (accept the exact labels;
+offered only when a label is exact) or Enter (review each label). Each label
+then asks "[a]ccept, [e]dit, [r]eject, all for the N left, or Enter to
+defer". There, `all` accepts that label and every later label with no answer
+yet. The last label has no `all`. One typed yes at the end writes the
+decisions, and nothing is written before it. Back undoes an `all` as one
+answer. `--apply-proposed-labels` asks nothing and accepts the exact labels
+only. Added on 2026-10-09 (owner: "it asked me to approve each one by
+one... there should be an option to approve all.").
+
+**Marked unsure.** A proposed label whose certainty is medium or low, or
+whose mark is "proposed (unsure)". The **label review** counts these labels
+in its first question and among the accepted labels before the typed yes. An
+exact label is never marked unsure. Added on 2026-10-09.
+
 **Variable profile.** What `variable_profile` returns for one Stata .dta:
 per variable the storage type, the variable label, the display format,
 the value-label set, the counts, the mean, the smallest and the largest
@@ -1569,8 +1587,8 @@ GLD year", is a start step too. The start steps end when request 1 goes to
 the gateway. The live line then says "waiting for the gateway, request 1,
 m:ss". A sign-in that takes more than 20 seconds prints one line: "The WB
 sign-in is slow or waiting. Look for a Microsoft sign-in window (Alt+Tab)."
-The find, the questionnaire read, the fill and each card conversation have
-start steps. Added on 2026-10-08 (owner report: "5 minutes later, it just
+The find, the questionnaire read, the fill, each card conversation and each
+batch of the label fill have start steps (the label fill since 2026-10-09). Added on 2026-10-08 (owner report: "5 minutes later, it just
 showed EDU educat 7 talk wwaiting for the gateway, request 1").
 
 **Whole run.** The run of the whole survey after one yes on the **plan

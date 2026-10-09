@@ -538,14 +538,26 @@ class TestTheReviewQueue(unittest.TestCase):
             view = prep_screen.PilotView(Path("S"), Path("S/Work/p"),
                                          stream=out, ask=script)
         view.open("LABELS")
+        # CHANGED (2026-10-09, approve all): ``done`` as prep gives it
+        # (_review_questionnaire_label_proposals), for the line after the
+        # write.
         result = review.review_and_apply(
             self.book, artifact=tqr.artifact(), ask=view.review_ask,
             say=lambda line: view.dim(" ".join(str(line).split())),
             show_items=view.review_items, is_yes=child_screen.is_yes,
-            back_errors=(blocks.Back,))
+            back_errors=(blocks.Back,),
+            done=lambda line: view.done(" ".join(str(line).split())))
         return result, out.getvalue(), script
 
     def test_the_queue_matches_the_golden(self):
+        # CHANGED (2026-10-09, approve all): the golden P4_label_queue
+        # changes in three places, as the owner approved the mockup ("Yes,
+        # as shown (Recommended)"). A count line and the first question,
+        # which offers all, exact or Enter on two lines, replace "Type exact
+        # to accept the 3 exact labels (Enter reviews each):". The ready
+        # line says "(1 of them marked unsure)", because job has the
+        # certainty medium. The line "ok Wrote 4 label decisions." follows
+        # the typed yes. The counts of the result do not change.
         result, text, _ = self.run_queue(["exact", "a", "yes"])
         sf.golden(self, "P4_label_queue", sf.normalize(text))
         self.assertEqual({"accept": 4, "edit": 0, "reject": 0, "defer": 0},
@@ -579,6 +591,209 @@ class TestTheReviewQueue(unittest.TestCase):
     def test_back_at_the_first_question_goes_to_the_caller(self):
         with self.assertRaises(blocks.Back):
             self.run_queue(["back"])
+
+    def test_all_at_the_first_question_then_the_typed_yes(self):
+        # Added (2026-10-09, approve all). Owner, 2026-10-09: "there
+        # should be an option to approve all."
+        result, text, script = self.run_queue(["all", "yes"])
+        # (W) one answer accepts the 4 labels; the typed yes still writes.
+        self.assertEqual({"accept": 4, "edit": 0, "reject": 0, "defer": 0},
+                         result["counts"])
+        self.assertEqual(2, len(script.prompts))
+        self.assertIn("Ready to record 4 accepted (1 of them marked unsure)",
+                      text)
+        self.assertIn("ok Wrote 4 label decisions.", text)
+
+    def test_all_then_no_writes_nothing(self):
+        before = self.book.read_bytes()
+        result, text, _ = self.run_queue(["all", "no"])
+        # (C) without the typed yes, nothing is written.
+        self.assertEqual("not_confirmed", result["status"])
+        self.assertEqual(before, self.book.read_bytes())
+        self.assertNotIn("Wrote", text)
+
+
+class TestTheLabelFillLine(unittest.TestCase):
+    """The live line of the label fill (prep_screen.LabelFillProgress), with
+    a fake clock. Added (2026-10-09, labels progress). Owner, 2026-10-09:
+    "maybe it should provide update on wahts happening like whats in the
+    section agents...". The numbers are invented."""
+
+    def view(self, *, styled=False, env=None):
+        out = sf.Tty() if styled else io.StringIO()
+        with mock.patch.dict(os.environ, {**HAND, **(env or {})}):
+            view = prep_screen.PilotView(Path("S"), Path("S/Work/p"),
+                                         stream=out)
+        view.open("LABELS")
+        return view, out
+
+    def display(self, view, clock):
+        return prep_screen.LabelFillProgress(
+            view, clock=clock, stamp=lambda: "12:01:10").start()
+
+    @staticmethod
+    def clock():
+        held = {"now": 500.0}
+
+        def now():
+            return held["now"]
+
+        def advance(seconds):
+            held["now"] += seconds
+
+        now.advance = advance
+        return now
+
+    def lines(self, out):
+        return [line.rstrip() for line in sf.visible(out.getvalue()).splitlines()
+                if line.strip()]
+
+    def test_fill_start_returns_the_display(self):
+        view, _ = self.view()
+        shown = view.fill_start()
+        # (W) the fill gets the display. (C) the old words are gone.
+        self.assertIsInstance(shown, prep_screen.LabelFillProgress)
+        self.assertNotIn(child_screen.WAITING, " ".join(shown.parts()))
+        shown.stop()
+
+    def test_the_line_names_the_batch_the_request_and_the_step(self):
+        view, _ = self.view()
+        clock = self.clock()
+        shown = self.display(view, clock)
+        shown.fill_planned(74, 4, 20)
+        shown.batch_started(2, 4)
+        shown.tell(phase="signing in")
+        clock.advance(3)
+        self.assertEqual(["batch 2 of 4", "signing in (0:03)"], shown.parts())
+        shown.tell(phase="preparing the request")
+        shown.tell(waiting=3)
+        clock.advance(42)
+        # (W) the request in flight with its seconds.
+        self.assertEqual(["batch 2 of 4", "request 3",
+                          "waiting for the gateway (0:42)"], shown.parts())
+        shown.tell(tokens=120)
+        shown.tell(waiting=0)
+        shown.tell(action="reading pages 12-15 of q.pdf")
+        clock.advance(7)
+        self.assertEqual(["batch 2 of 4", "request 3",
+                          "reading pages 12-15 of q.pdf (0:07)"],
+                         shown.parts())
+        # (C) a step told again keeps its seconds.
+        shown.tell(action="reading pages 12-15 of q.pdf")
+        clock.advance(1)
+        self.assertEqual("reading pages 12-15 of q.pdf (0:08)",
+                         shown.parts()[-1])
+        # (W) the next batch starts from request 0 and no step.
+        shown.batch_started(3, 4)
+        self.assertEqual(["batch 3 of 4", "0:00"], shown.parts())
+
+    def test_the_plain_form_prints_each_step_with_the_clock_time(self):
+        view, out = self.view()
+        clock = self.clock()
+        shown = self.display(view, clock)
+        shown.fill_planned(74, 4, 20)
+        shown.batch_started(1, 4)
+        shown.tell(phase="signing in")
+        shown.tell(waiting=1)
+        clock.advance(70)
+        shown.tell(tokens=10)
+        shown.tell(waiting=0)
+        shown.tell(action="checking the labels")
+        shown.batch_ended(1, 4, 18, 2)
+        clock.advance(65)
+        shown.batch_started(3, 4)
+        clock.advance(65)
+        shown.batch_failed(3, 4, "GatewayError")
+        shown.batch_not_run(4, 4)
+        shown.fill_ended(18, 2, 40, 1, 4, 9)
+        self.assertEqual([
+            "LABELS",
+            "12:01:10    74 variables need labels: 4 batches of up to 20.",
+            "12:01:10    batch 1 of 4, signing in",
+            "12:01:10    batch 1 of 4, request 1, waiting for the gateway",
+            "12:01:10    batch 1 of 4, request 1, checking the labels",
+            "12:01:10    ok batch 1 of 4: 18 labels proposed, 2 not found (1:10)",
+            "12:01:10    flag batch 3 of 4 stopped: GatewayError (1:05)",
+            "12:01:10    flag batch 4 of 4 did not run: the batches before it "
+            "stopped.",
+            "12:01:10    flag Labels done: 18 proposed, 2 not found, 1 "
+            "conflict, 40 in stopped batches, 4 batches, 9 requests (3:20)",
+        ], self.lines(out))
+
+    def test_a_quiet_screen_adds_the_clock_time_once(self):
+        view, out = self.view(env={"GLD_PILOT": "1"})
+        shown = self.display(view, self.clock())
+        shown.batch_started(1, 2)
+        shown.tell(phase="signing in")
+        lines = self.lines(out)
+        # (C) the screen stamps the line, and the display adds no stamp.
+        self.assertRegex(lines[-1], r"^\d\d:\d\d:\d\d {13}batch 1 of 2, "
+                                    r"signing in$")
+        self.assertNotIn("12:01:10", out.getvalue())
+
+    def test_the_sign_in_hint_prints_one_line(self):
+        import questionnaire_label_session  # it puts harmonization on the path
+
+        section_session = questionnaire_label_session.section_session
+        view, out = self.view()
+        shown = self.display(view, self.clock())
+        shown.batch_started(1, 1)
+        shown.tell(phase="signing in")
+        shown.tell(notice=section_session.SIGN_IN_HINT)
+        # (W) the hint is one plain line; the step stays "signing in".
+        self.assertEqual("12:01:10    " + section_session.SIGN_IN_HINT,
+                         self.lines(out)[-1])
+        self.assertEqual(["batch 1 of 1", "signing in (0:00)"], shown.parts())
+
+    def test_no_batch_says_so(self):
+        view, out = self.view()
+        shown = self.display(view, self.clock())
+        shown.fill_planned(0, 0, 20)
+        shown.fill_ended(0, 0, 0, 0, 0, 0)
+        # (C) no batch line and no step line.
+        self.assertEqual([
+            "LABELS",
+            "12:01:10    No variable needs a label from the documents.",
+            "12:01:10    ok Labels done: 0 proposed, 0 not found, 0 batches, "
+            "0 requests (0:00)"], self.lines(out))
+
+    def test_the_styled_line_keeps_the_marks_above_it(self):
+        view, out = self.view(styled=True)
+        clock = self.clock()
+        shown = self.display(view, clock)
+        self.assertIsNotNone(view.live)
+        shown.batch_started(1, 4)
+        shown.tell(phase="signing in")
+        shown.tell(waiting=1)
+        clock.advance(45)
+        shown.batch_ended(1, 4, 18, 2)
+        shown.fill_ended(18, 2, 0, 0, 4, 1)
+        text = sf.visible(out.getvalue())
+        # (W) the live line redraws in place, and the marks stay.
+        self.assertIn("▶ batch 1 of 4 · request 1 · waiting for the gateway",
+                      text)
+        self.assertIn("✓ batch 1 of 4: 18 labels proposed, 2 not found (0:45)",
+                      text)
+        self.assertIn("✓ Labels done: 18 proposed, 2 not found, 4 batches, "
+                      "1 request (0:45)", text)
+        # (C) no plain step line, and the live line is gone at the end.
+        self.assertNotIn("batch 1 of 4, signing in", text)
+        self.assertIsNone(view.live)
+
+    def test_a_long_step_is_cut_to_the_window(self):
+        view, _ = self.view()
+        clock = self.clock()
+        shown = self.display(view, clock)
+        shown.batch_started(1, 4)
+        shown.tell(action="reading pages 1-48 of " + "a" * 80 + ".pdf")
+        with mock.patch.dict(os.environ, {"COLUMNS": "60"}):
+            parts = shown.text_parts()
+        # (W) the step gets shorter. (C) a short line is not cut.
+        self.assertTrue(parts[-1].endswith("..."))
+        self.assertLessEqual(len(" · ".join(parts)), 54)
+        shown.tell(action="reading pages 1-2 of q.pdf")
+        self.assertEqual("reading pages 1-2 of q.pdf (0:00)",
+                         shown.text_parts()[-1])
 
 
 if __name__ == "__main__":

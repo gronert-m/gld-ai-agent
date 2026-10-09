@@ -284,7 +284,15 @@ vertical screen too.
    the cited row holds the variable name and the label, or when the quoted
    wording follows a printed copy of the question id on the cited page. A
    failed batch is reported on the board, and its variables stay open; the
-   other batches are kept.
+   other batches are kept. While the fill runs, one live line says what
+   happens, as in the section agents: "batch 2 of 4 · request 3 · reading
+   pages 12-15 of q.pdf (0:42)". The steps are the start steps ("signing
+   in", "preparing the request"), "waiting for the gateway" and the tool
+   steps. A sign-in that takes more than 20 seconds prints the sign-in hint.
+   After each batch one line gives its counts, and the fill ends with one
+   line, for example "Labels done: 66 proposed, 8 not found, 4 batches, 23
+   requests (8:40)". A pipe or a log gets one step line for each change, with
+   the clock time.
 
    Before the proposals box, prep prints a line for each file that the reader
    cut and each Technical PDF that does not open. A table that looks like a
@@ -301,7 +309,11 @@ vertical screen too.
    compact proposal table followed by a matching evidence table with the exact
    question, page, match basis, limitations and unresolved mappings. Each item
    can be accepted, edited, rejected or
-   deferred; one typed yes at the end records those decisions. Accepted and
+   deferred; one typed yes at the end records those decisions. The first
+   question names the counts and takes `all`, `exact` (only when an item is
+   exact) or Enter. Each label also offers `all for the N left`. Back undoes
+   an `all` as one answer, and nothing is written before the typed yes.
+   Accepted and
    edited labels enter BLANK workbook cells, rejected labels leave text-free
    tombstones, and deferred labels remain blank and eligible for a later run.
    Once any decisions are confirmed, prep retires the proposal file because

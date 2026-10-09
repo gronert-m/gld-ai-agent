@@ -35,6 +35,14 @@ import workbook_labels
 
 
 REVIEW_RECEIPT_PREFIX = "questionnaire-label-review-"
+# CHANGED (2026-10-09, approve all): the answers that accept every label
+# with no answer yet, at the first question or at one label. Owner,
+# 2026-10-09: "it asked me to approve each one by one... there should be an
+# option to approve all."
+ALL_ANSWERS = {"all", "accept all"}
+EXACT_ANSWERS = {"exact", "all exact"}
+# The certainties of a proposal that the review counts as marked unsure.
+UNSURE_CERTAINTIES = {"medium", "low"}
 
 
 class QuestionnaireLabelReviewError(ValueError):
@@ -371,6 +379,20 @@ def parse_review_action(answer: Any) -> str | None:
     return actions.get(text)
 
 
+def is_unsure(item: Mapping[str, Any]) -> bool:
+    """True for a review item marked unsure: a proposal with the certainty
+    medium or low, or the mark "proposed (unsure)".
+
+    Added (2026-10-09, approve all). An exact item is never unsure: its
+    certainty is high or exact."""
+    return (str(item.get("certainty") or "").casefold() in UNSURE_CERTAINTIES
+            or item.get("proposal_mark") == workbook_labels.UNSURE)
+
+
+def _labels(count: int) -> str:
+    return f"{count:,} label" + ("" if count == 1 else "s")
+
+
 def decisions_for_all(items: Iterable[Mapping[str, Any]],
                       action: str = "accept") -> list[dict]:
     """One explicit decision for every item, used by unattended flags."""
@@ -696,6 +718,7 @@ def review_and_apply(
         receipt_dir: Path | str | None = None,
         show_items: Callable[[list[dict], list[list[str]]], None] | None = None,
         back_errors: tuple[type[BaseException], ...] = (),
+        done: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Review questionnaire labels and apply only the confirmed decisions.
 
@@ -715,6 +738,20 @@ def review_and_apply(
     that back passes is removed, and nothing is written before the typed
     yes of the write question, so back changes no file. At the first
     question of the queue, back goes to the caller.
+
+    CHANGED (2026-10-09, approve all): the first question names the counts
+    ("66 labels are proposed: 12 exact, 54 from the documents (9 marked
+    unsure).") and takes all, exact (only when an item is exact) or Enter.
+    Before, it took exact or Enter, and only when an item was exact. Each
+    label offers "all for the N left": the answer all accepts that label
+    and every later label with no answer yet. Back undoes an all as one
+    answer. The write question counts the accepted labels marked unsure
+    (is_unsure). After the typed yes, ``done`` gets the line "Wrote N
+    label decisions." (``say`` gets it when ``done`` is None). Nothing is
+    written before the typed yes. ``offer_bulk_exact`` False asks no first
+    question, as before. ``apply_all`` does not change. Owner,
+    2026-10-09: "it asked me to approve each one by one... there should be
+    an option to approve all."
     """
     if validate_current is not None:
         validate_current()
@@ -796,56 +833,92 @@ def review_and_apply(
     decisions_by_key: dict[tuple, dict] = {}
     exact = [item for item in items if item["bulk_exact"]]
     # The questions in the order the person answered them, for back:
-    # ("exact", None) or ("item", key). Back removes the last answer and
-    # asks its question again.
-    answered: list[tuple[str, tuple | None]] = []
-    bulk_keys: list[tuple] = []
+    # ("first", keys) or ("item", keys), with the keys that the answer
+    # decided. CHANGED (2026-10-09, approve all): an all decides many keys
+    # with one answer. Back removes the last answer and asks its question
+    # again.
+    answered: list[tuple[str, list[tuple]]] = []
 
     def go_back() -> bool:
         """Remove the last answer. False at the first question."""
         if not answered:
             return False
-        kind, key = answered.pop()
-        if kind == "exact":
-            for held in bulk_keys:
-                decisions_by_key.pop(held, None)
-            bulk_keys.clear()
-        elif key is not None:
-            decisions_by_key.pop(key, None)
+        _, keys = answered.pop()
+        for held in keys:
+            decisions_by_key.pop(held, None)
         return True
 
-    def ask_exact() -> None:
+    def accept(chosen: Iterable[Mapping[str, Any]]) -> list[tuple]:
+        keys = []
+        for decision in decisions_for_all(chosen):
+            decisions_by_key[tuple(decision["key"])] = decision
+            keys.append(tuple(decision["key"]))
+        return keys
+
+    def ask_first() -> None:
+        """The first question: all, exact (when an item is exact) or
+        Enter. CHANGED (2026-10-09, approve all): it was the exact
+        question only."""
+        others = [item for item in items if not item["bulk_exact"]]
+        unsure = sum(is_unsure(item) for item in others)
+        parts = [f"{len(exact):,} exact"] if exact else []
+        if others:
+            parts.append(f"{len(others):,} from the documents"
+                         + (f" ({unsure:,} marked unsure)" if unsure else ""))
+        verb = "is" if len(items) == 1 else "are"
+        say(f"   {_labels(len(items))} {verb} proposed: {', '.join(parts)}.")
+        every = ("the 1 label" if len(items) == 1
+                 else f"all {len(items):,}")
+        if exact:
+            ones = "one" if len(exact) == 1 else "ones"
+            prompt = (f"  Type all to accept {every}, exact to accept the "
+                      f"{len(exact):,} exact {ones}, or Enter to review each "
+                      "label: ")
+            again = "   Type all, exact, or press Enter."
+        else:
+            prompt = (f"  Type all to accept {every}, or Enter to review each "
+                      "label: ")
+            again = "   Type all or press Enter."
         while True:
-            answer = ask(
-                f"  Type exact to accept all {len(exact)} exact, "
-                "conflict-free label(s), or Enter to review every label: "
-            )
-            if not str(answer or "").strip():
-                answered.append(("exact", None))
+            answer = str(ask(prompt) or "").strip().casefold()
+            if not answer:
+                answered.append(("first", []))
                 return
-            if str(answer).strip().casefold() in {"exact", "all exact"}:
-                for decision in decisions_for_all(exact):
-                    decisions_by_key[tuple(decision["key"])] = decision
-                    bulk_keys.append(tuple(decision["key"]))
-                answered.append(("exact", None))
+            if answer in ALL_ANSWERS:
+                answered.append(("first", accept(items)))
                 return
-            say("   Type exact or press Enter.")
+            if exact and answer in EXACT_ANSWERS:
+                answered.append(("first", accept(exact)))
+                return
+            say(again)
 
     def ask_item(item: Mapping[str, Any]) -> None:
         key = tuple(item["key"])
         subject = item["source_variable"]
         if item["kind"] == "category":
             subject += f" = {item['raw_value']}"
+        # CHANGED (2026-10-09, approve all): this label and the later
+        # labels with no answer yet, which an all accepts.
+        position = next(index for index, held in enumerate(items)
+                        if tuple(held["key"]) == key)
+        rest = [held for held in items[position:]
+                if tuple(held["key"]) not in decisions_by_key]
+        offer = (f"all for the {len(rest):,} left, " if len(rest) > 1
+                 else "")
         while True:
             while True:
                 answer = ask(
                     f"  {item['source_dataset']} / {subject}: "
-                    "[a]ccept, [e]dit, [r]eject, or Enter to defer: "
+                    f"[a]ccept, [e]dit, [r]eject, {offer}or Enter to defer: "
                 )
+                if str(answer or "").strip().casefold() in ALL_ANSWERS:
+                    answered.append(("item", accept(rest)))
+                    return
                 action = parse_review_action(answer)
                 if action is not None:
                     break
-                say("   Type a, e, r, or press Enter to defer.")
+                say("   Type a, e, r, all, or press Enter to defer." if offer
+                    else "   Type a, e, r, or press Enter to defer.")
             decision = {"key": key, "action": action}
             if action == "edit":
                 try:
@@ -865,14 +938,16 @@ def review_and_apply(
                     # Back at the replacement label asks the item again.
                     continue
             decisions_by_key[key] = decision
-            answered.append(("item", key))
+            answered.append(("item", [key]))
             return
 
     def next_question() -> tuple[str, Mapping[str, Any] | None] | None:
-        """The first question with no answer, in the order of the queue."""
-        if offer_bulk_exact and exact and not any(
-                kind == "exact" for kind, _ in answered):
-            return ("exact", None)
+        """The first question with no answer, in the order of the queue.
+        CHANGED (2026-10-09, approve all): the first question comes with
+        no exact item too."""
+        if offer_bulk_exact and not any(
+                kind == "first" for kind, _ in answered):
+            return ("first", None)
         for item in items:
             if tuple(item["key"]) not in decisions_by_key:
                 return ("item", item)
@@ -886,8 +961,8 @@ def review_and_apply(
                 if question is None:
                     break
                 try:
-                    if question[0] == "exact":
-                        ask_exact()
+                    if question[0] == "first":
+                        ask_first()
                     else:
                         ask_item(question[1])
                 except catch:
@@ -914,9 +989,14 @@ def review_and_apply(
                 "workbook_result": None,
             }
 
+        # CHANGED (2026-10-09, approve all): the accepted labels marked
+        # unsure, when there are any.
+        unsure = sum(decisions_by_key[tuple(item["key"])]["action"] == "accept"
+                     and is_unsure(item) for item in items)
+        marked = f" ({unsure:,} of them marked unsure)" if unsure else ""
         say(
             "   Ready to record "
-            f"{counts['accept']} accepted, {counts['edit']} edited, "
+            f"{counts['accept']} accepted{marked}, {counts['edit']} edited, "
             f"{counts['reject']} rejected, and {counts['defer']} deferred label(s)."
         )
         try:
@@ -948,6 +1028,13 @@ def review_and_apply(
         workbook_path, proposals, artifact, items, decisions,
         confirmation_source="typed_yes", receipt_dir=receipt_dir,
     )
+    # CHANGED (2026-10-09, approve all): one line after the write.
+    written = counts["accept"] + counts["edit"] + counts["reject"]
+    line = f"Wrote {written:,} label decision{'' if written == 1 else 's'}."
+    if done is not None:
+        done(line)
+    else:
+        say("   " + line)
     return {
         "status": "applied", "confirmed": True,
         "confirmation_source": "typed_yes", "items": items,
