@@ -313,7 +313,11 @@ class CardTests(RouteCase):
         self.assertRegex(text, r"1 no education\s+3  100\.0%")
         self.assertRegex(text, r"not asked \(outside the universe\)\s+1")
         self.assertIn("education-age rule: approved age >= ed_mod_age or blank", text)
-        self.assertRegex(text, r"outside the universe \(approved age < ed_mod_age\)\s+1")
+        # CHANGED: since 1139805 the route table has a GLD column and wraps
+        # long text at words. The row now takes two lines. The count 1 ends
+        # the first line, and "< ed_mod_age)" starts the second line.
+        self.assertRegex(text, r"\n +- +outside the universe \(approved age"
+                               r" +\. missing +1\n +< ed_mod_age\)\n")
         self.assertNotIn(review.EDUCATION_AGE_PENDING, text)
         result = json.loads((root / review.RESULT_RECORD).read_text())
         self.assertEqual({"status": "applied", "rows": 1},
