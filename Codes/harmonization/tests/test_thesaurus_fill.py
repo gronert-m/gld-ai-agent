@@ -278,14 +278,20 @@ class TheCardConversationTests(modes.ModeCase, ThesaurusFolder):
         return opening["evidence"]["thesaurus"]["matches"]["urban"]
 
     def test_change_mode_gets_the_slice_and_writes_its_record(self):
+        # Every talk starts in question mode (cd23a02, no word triggers). The
+        # scripted agent of question mode calls request_change, and the
+        # change session follows with the full context.
         script = modes.Script()
         code, _lines, text = self.run_geo(script, "yes", "a", "s", modes.NOTE, "a")
         self.assertEqual(0, code, text)
         fills = [item for item in script.sessions
                  if item.get("kind") == "section_fill_task"]
         self.assertEqual([URBAN_MATCH], self.match(fills[0]["opening"]))
-        talk, = self.talks(script)
+        question, talk = self.talks(script)
+        self.assertEqual("question", question["opening"]["mode"])
+        self.assertNotIn("thesaurus", json.dumps(question["opening"]))
         self.assertEqual("urban", talk["opening"]["card"]["variable"])
+        self.assertNotIn("mode", talk["opening"])
         self.assertEqual([URBAN_MATCH], self.match(talk["opening"]))
         self.assertIn("thesaurus_changes",
                       submit_properties(talk["tools"])["properties"])
