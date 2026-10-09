@@ -393,6 +393,9 @@ def _numbers(screen: plan_page.Screen, parent: ParentState,
     # card has only the diagnostics of the parent result. Owner, 2026-10-08:
     # "the universe for potential_lf and nlfreason should be the out of
     # labor force".
+    # CHANGED (2026-10-09, the lstatus group): the people of the parent
+    # outside the group who answered the parent's source are not this
+    # card's people, so the card shows no flag of them (group_answers).
     status, words, shown = proposal_review.lstatus_universe(
         proposal, {"diagnostics": diagnostics}, stata=True)
     applied = status == "applied"
@@ -400,7 +403,7 @@ def _numbers(screen: plan_page.Screen, parent: ParentState,
         screen, shown if applied else proposal, total=summary["total_rows"],
         diagnostics=diagnostics, categories=categories,
         other=summary["unexpected_rows"], missing=missing, blank_label="Blank",
-        universe=words if applied else None)
+        universe=words if applied else None, group_answers=False)
 
 
 def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,

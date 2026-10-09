@@ -1065,16 +1065,23 @@ def _check_template_universe(diagnostics: Mapping[str, Any],
 
     Added (2026-10-08, the lstatus universe). CHANGED (2026-10-08, check
     round 1): of a result of any construction, not only of a route
-    result."""
+    result.
+
+    CHANGED (2026-10-09, the lstatus group): a record of this build also
+    holds "answered", the people outside the group whose value the
+    proposal gave before the group rule blanked it, at most "rows". A
+    record of 2026-10-08 has no "answered" and reads as before."""
     held = diagnostics[_TEMPLATE_UNIVERSE]
     rule = group_rule(str(proposal.get("variable")))
     if rule is None or not isinstance(held, Mapping) \
-            or set(held) != {"rule", "rows"} \
+            or set(held) - {"answered"} != {"rule", "rows"} \
             or not isinstance(held.get("rule"), list) \
             or any(isinstance(part, bool) for part in held["rule"]) \
             or held["rule"] != list(rule) \
             or not _summary_count(held.get("rows")) \
-            or held["rows"] > _count(diagnostics.get("out_of_scope_rows")):
+            or held["rows"] > _count(diagnostics.get("out_of_scope_rows")) \
+            or ("answered" in held and (not _summary_count(held["answered"])
+                                        or held["answered"] > held["rows"])):
         raise ProposalReviewError(
             "result.json does not contain a valid template universe")
 
@@ -3876,6 +3883,72 @@ def _share(count: int, asked: int) -> float:
     return round(100 * count / asked, 1) if asked else 0.0
 
 
+# CHANGED (2026-10-09, the lstatus group): the words of the people outside
+# each lstatus group, by the code of the group. The flag of the people
+# outside the group who answered anyway and the review lines of the three
+# universe checks use them. Owner, 2026-10-09: "if there are outside lf or
+# non employed w values we should just show that in the numbers, not add a
+# layer here that would block. Just flag that".
+GROUP_OUTSIDE_WORDS = {1: "outside employment", 2: "outside unemployment",
+                       3: "inside the labor force"}
+# The text of that flag wraps at 50 characters, as in the mockup that the
+# owner approved.
+GROUP_FLAG_WIDTH = 50
+
+
+def flag_fold(screen: plan_page.Screen, kind: str, text: str, width: int) -> list[str]:
+    """One check line that wraps at words and is never cut: the mark and
+    the first piece, then each next piece under the text of the first.
+
+    Added (2026-10-09, the lstatus group). Owner rule since 2026-10-08:
+    "we don't like trunctation.... dont put ...". ``kind`` is "flag" or
+    "fail"."""
+    pieces = _fold(text, width)
+    indent = " " * (len(screen.marks[kind]) + 1)
+    return [_flagged(screen, kind, pieces[0]), *(indent + piece for piece in pieces[1:])]
+
+
+def _answer_names(proposal: Mapping[str, Any]) -> str:
+    """The columns whose answer gives the value of the proposal: the source
+    of a copy or a recode ("s4aq41a3"), else the raw answers that its scope
+    does not read ("h1 or h2"), or "" (Added 2026-10-09, the lstatus
+    group)."""
+    construction = proposal.get("construction")
+    source = construction.get("source_id") if isinstance(construction, Mapping) else None
+    if isinstance(source, str) and source:
+        names = [source]
+    else:
+        scope = proposal.get("scope")
+        read = _condition_sources(scope.get("applies_if")
+                                  if isinstance(scope, Mapping) else None)
+        names = [item["id"] for item in proposal.get("sources") or []
+                 if isinstance(item, Mapping) and item.get("kind") == "raw_answer"
+                 and isinstance(item.get("id"), str) and item["id"] not in read]
+    names = [_terminal_text(name).strip() for name in names]
+    names = [name for name in names if name]
+    if len(names) > 3:
+        return f"{', '.join(names[:3])} or {len(names) - 3} more columns"
+    return names[0] if len(names) == 1 else \
+        (", ".join(names[:-1]) + " or " + names[-1] if names else "")
+
+
+def group_flag_text(proposal: Mapping[str, Any], code: int, count: int) -> str:
+    """The flag of the people outside the lstatus group ``code`` whose
+    value the proposal gave, for example "2,411 people outside employment
+    answered s4aq41a3 (lstatus is not 1 or is blank). The do-file sets them
+    to blank, as for the other job variables."
+
+    Added (2026-10-09, the lstatus group), as the mockup that the owner
+    approved. The flag never blocks [a]."""
+    where = GROUP_OUTSIDE_WORDS.get(code, f"outside lstatus = {code}")
+    names = _answer_names(proposal)
+    verb = (f"answered {names}" if names
+            else "has a value" if count == 1 else "have a value")
+    tail = ", as for the other job variables" if code == 1 else ""
+    return (f"{_people(count, proposal)} {where} {verb} (lstatus is not {code} "
+            f"or is blank). The do-file sets them to blank{tail}.")
+
+
 def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       total: Any, diagnostics: Mapping[str, Any],
                       categories: Sequence[tuple[str, int]], other: int,
@@ -3885,6 +3958,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       before: tuple[Sequence[int], int, int] | None = None,
                       universe: str | None = None,
                       pending: bool = False,
+                      group_answers: bool = True,
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
@@ -3913,7 +3987,21 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     CHANGED (2026-10-08, the lstatus universe, check round 1): ``pending``
     adds UNIVERSE_PENDING under the universe value, on a card with no
     UNIVERSE block (lstatus_universe).
+
+    CHANGED (2026-10-09, the lstatus group): "of which answered anyway"
+    also counts the people outside the lstatus group whose value the
+    proposal gave before the group rule blanked it ("answered" of the
+    template universe), and a flag line follows when they are more than 0
+    (group_flag_text). The flag never blocks [a]. The mark of the line
+    stays for the people outside the scope of the proposal, as before. With
+    ``group_answers`` False (the card of an automatic variable, which
+    copies the diagnostics of its parent) the part of the group does not
+    show.
     """
+    held = diagnostics.get(_TEMPLATE_UNIVERSE) if group_answers else None
+    rule = held.get("rule") if isinstance(held, Mapping) else None
+    group_code = rule[2] if isinstance(rule, list) and len(rule) == 3 else None
+    group_answered = _count(held.get("answered")) if group_code is not None else 0
     outside = _count(diagnostics.get("out_of_scope_rows"))
     undecided = _count(diagnostics.get("scope_unknown_rows"))
     total = _count(total)
@@ -3991,9 +4079,13 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
             lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
         elif answered:
             lines.append(_flagged(screen, "flag",
-                                  f"{_ANSWERED_WORDS}{answered:>14,}"))
+                                  f"{_ANSWERED_WORDS}{answered + group_answered:>14,}"))
         else:
-            lines.append(f"  {_ANSWERED_WORDS}{answered:>14,}")
+            lines.append(f"  {_ANSWERED_WORDS}{group_answered:>14,}")
+        if group_answered:
+            lines += flag_fold(screen, "flag",
+                               group_flag_text(proposal, group_code, group_answered),
+                               GROUP_FLAG_WIDTH)
     if broken:
         lines.append(_flagged(screen, "fail", "The saved counts do not add up"))
     return lines
@@ -6264,7 +6356,11 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     "12 people outside the universe have a value". A plausibility check gives
     its words and count, for example "household size below 1: 2 people".
     ``shown`` names the checks whose count another line of the card shows,
-    for example the band flag "168+ (impossible)" of whours."""
+    for example the band flag "168+ (impossible)" of whours.
+
+    CHANGED (2026-10-09, the lstatus group): a review of one of the three
+    universe checks gives "2 people outside employment have a value
+    (lstatus is not 1 or is blank)", wrapped at words."""
     report = checker.get("report") if isinstance(checker, Mapping) else None
     lines: list[str] = []
     for finding in (report if isinstance(report, Mapping) else {}).get(
@@ -6280,6 +6376,14 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             lines.append(_flagged(screen, "flag",
                                   f"{_people(count, proposal)} outside the universe "
                                   f"{'has' if count == 1 else 'have'} a value"))
+        elif check in checker_layer.LSTATUS_GROUP_CODES:
+            # CHANGED (2026-10-09, the lstatus group): the three universe
+            # checks are review lines with their counts, never a fail.
+            code = checker_layer.LSTATUS_GROUP_CODES[check]
+            lines += flag_fold(screen, "flag", (
+                f"{_people(count, proposal)} {GROUP_OUTSIDE_WORDS[code]} "
+                f"{'has' if count == 1 else 'have'} a value (lstatus is not {code} "
+                "or is blank)"), LINE_LIMIT - CARD_LABEL - 8)
         elif check in _PLAUSIBILITY_WORDS:
             lines.append(_flagged(screen, "flag", f"{_PLAUSIBILITY_WORDS[check]}: "
                                                   f"{_people(count, proposal)}"))

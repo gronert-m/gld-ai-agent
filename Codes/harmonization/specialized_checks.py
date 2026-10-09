@@ -73,7 +73,13 @@ def _group_count(run, check, status):
     blank lstatus is outside every group.
 
     Added (2026-10-09, the lstatus group). The code of the group comes from
-    checker_layer.LSTATUS_GROUP_TABLE, the one table of the groups."""
+    checker_layer.LSTATUS_GROUP_TABLE, the one table of the groups. Each of
+    the three universe checks is a review line with this count, never a
+    fail; without an lstatus column it stays blocked. Owner, 2026-10-02:
+    "It should just show me the numbers rather than deny the coding
+    proposal", and 2026-10-09: "not add a layer here that would block. Just
+    flag that". The group rule of the run blanks these values (the do-file
+    does too), so the count is 0 on a result of the run."""
     code = checker_layer.LSTATUS_GROUP_CODES[check]
     return sum(not missing(v) and not equal(s, code)
                for v, s in zip(run.values, status))
@@ -83,7 +89,8 @@ def _employed(run):
     cols = run.columns('lstatus', check='employed_universe')
     if cols:
         run.count('employed_universe', _group_count(run, 'employed_universe', cols[0]),
-                  'Job variables must be missing outside confirmed employment, including unknown labor status.')
+                  'Job variables must be missing outside confirmed employment, including unknown labor status.',
+                  review=True)
 
 
 # CHANGED (2026-10-02, lighter checks): the value bounds of one variable that
@@ -657,7 +664,8 @@ def _labor(run):
         if cols:
             bad = _group_count(run, 'labor_status_universe', cols[0])
             run.count('labor_status_universe', bad,
-                      'Potential labor force values and nonparticipation reasons require outside-LF status.')
+                      'Potential labor force values and nonparticipation reasons require outside-LF status.',
+                      review=True)
             # CHANGED (2026-10-04, the rule check of potential_lf and
             # nlfreason): the owner's rule, recounted by code (labor_rule).
             _labor_rule(run, cols[0])
@@ -813,7 +821,8 @@ def _interval(run):
         if status:
             run.count('unemployment_duration_universe',
                       _group_count(run, 'unemployment_duration_universe', status[0]),
-                      'Unemployment duration applies only to the unemployed.')
+                      'Unemployment duration applies only to the unemployed.',
+                      review=True)
 
 
 def _hours(run):

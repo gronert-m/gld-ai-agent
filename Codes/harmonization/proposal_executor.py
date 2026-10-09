@@ -1214,6 +1214,23 @@ ROUTE_BLANK = "route_blank_rows"
 TEMPLATE_UNIVERSE = "template_universe"
 
 
+def _route_gives(walk: checker_layer.RouteDiagnostics, interpreter: Any,
+                 row: int, route_columns: Mapping[int, str]) -> int:
+    """1 when the routes give a value to one row, else 0.
+
+    Added (2026-10-09, the lstatus group). ``walk`` is a walk of its own,
+    so its counts are not the counts of the card. A route that takes a
+    column gives the value of the column, and a blank or a declared missing
+    code is no value, as in the row loop of execute_variable."""
+    index, outcome = walk.walk(interpreter, row)
+    if outcome != "assigned":
+        return 0
+    if index in route_columns:
+        value = interpreter.source_value(route_columns[index], row)
+        return int(value is not _UNKNOWN and not _missing(value))
+    return int(not _missing(walk.routes[index]["assign"].get("value")))
+
+
 def _outside_group(variable: str, columns: Mapping[str, Sequence[Any]],
                    ) -> tuple[Optional[tuple], Optional[list[bool]]]:
     """The fixed template line "lstatus != k" of one variable and, for each
@@ -2358,6 +2375,17 @@ def execute_variable(
     group_rule, outside_group = _outside_group(
         variable, {**dependency_values, **approved_values})
     group_rows = 0
+    # CHANGED (2026-10-09, the lstatus group): the people outside the group
+    # whose value the proposal gives before the group rule blanks it
+    # ("answered" of TEMPLATE_UNIVERSE). The card adds them to "of which
+    # answered anyway" and flags them. On a route result no route walks for
+    # them, so a walk of its own gives the count, and no count of the card
+    # changes. Owner, 2026-10-09: "if there are outside lf or non employed w
+    # values we should just show that in the numbers ... Just flag that".
+    group_walk = checker_layer.RouteDiagnostics(
+        routes, proposal_copy.get("questions", [])) \
+        if routed and outside_group is not None else None
+    group_answered = 0
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
@@ -2369,10 +2397,15 @@ def execute_variable(
             answered_anyway_rows += _answered(counted, base_columns, row)
             age_rule_rows += 1
             continue
-        if outside_group is not None and outside_group[row]:
+        outside = outside_group is not None and outside_group[row]
+        if outside:
             out_of_scope_rows += 1
             group_rows += 1
-            if routed or applicable is None:
+            if applicable is None:
+                continue
+            if group_walk is not None:
+                group_answered += _route_gives(group_walk, interpreter, row,
+                                               route_columns)
                 continue
         elif applicable is None:
             scope_unknown_rows += 1
@@ -2408,7 +2441,11 @@ def execute_variable(
                 values[row], counted_row = operation_row(row)
             except constructions.OperationError as error:
                 raise ProposalExecutionError(str(error)) from None
-            unmapped_rows += int(counted_row)
+            # CHANGED (2026-10-09, the lstatus group): the unmapped count
+            # takes the people asked only, so the flag "Observed source
+            # code was not mapped" does not count a person outside the
+            # group, whom the card counts with "not asked".
+            unmapped_rows += int(counted_row) * (not outside)
             continue
         if strategy == "fixed_value_or_metadata":
             values[row] = copy.deepcopy(construction["value"])
@@ -2437,7 +2474,9 @@ def execute_variable(
                 # mapping rows replace the listed codes.
                 values[row] = (value if isinstance(value, str)
                                else _whole_text(value, variable))
-            else:
+            elif not outside:
+                # CHANGED (2026-10-09, the lstatus group): the people asked
+                # only, as for an operation above.
                 unmapped_rows += 1
             continue
         value = _copy_source(base_columns[source_id][row], source, source_kind)
@@ -2497,6 +2536,13 @@ def execute_variable(
     # route result, each route count loses the people that a line cleared,
     # and each line that cleared people gets a count. The values do not
     # change.
+    # CHANGED (2026-10-09, the lstatus group): a person outside the group
+    # with a value here has the value of the proposal, which the group rule
+    # then blanks.
+    if outside_group is not None:
+        group_answered += sum(
+            1 for row in range(row_count)
+            if outside_group[row] and not checker_layer.stata_missing(values[row]))
     cleared_rows: list = []
     values, _cleared, _pending = _apply_fixed_rules(
         variable, values, {**dependency_values, **approved_values},
@@ -2565,9 +2611,13 @@ def execute_variable(
     # CHANGED (2026-10-08, the lstatus universe, check round 1): on every
     # result with the line and the approved lstatus, not only on a route
     # result.
+    # CHANGED (2026-10-09, the lstatus group): and "answered", the people
+    # outside the group whose value the proposal gave before the group rule
+    # blanked it.
     if group_rule is not None:
         display[TEMPLATE_UNIVERSE] = {"rule": list(group_rule),
-                                      "rows": group_rows}
+                                      "rows": group_rows,
+                                      "answered": group_answered}
     if fill_counts is not None:
         display["household_fill"] = fill_counts
     if head_counts is not None:

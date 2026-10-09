@@ -263,7 +263,13 @@ class TheBlankPartCheckTests(unittest.TestCase):
         wrong = list(values)
         wrong[7] = 1
         found = check("potential_lf", lf.potential_lf_routes(), columns, approved, wrong)
-        self.assertEqual("fail", found["labor_status_universe"]["status"])
+        # CHANGED (2026-10-09, the lstatus group): the universe checks are
+        # review lines with their counts, never a fail. Owner, 2026-10-09:
+        # "not add a layer here that would block. Just flag that". The
+        # assertion was "fail"; the count still finds the value outside.
+        self.assertEqual(("review", 1), (found["labor_status_universe"]["status"],
+                                         found["labor_status_universe"]["metrics"]
+                                         ["affected_rows"]))
         columns, approved, _expected = lf.underemployment_rows()
         values = execute(lf.underemployment_routes(), lf.underemployment_rows()) \
             .result.after["underemployment"]
@@ -274,7 +280,13 @@ class TheBlankPartCheckTests(unittest.TestCase):
         wrong[5] = 1  # unemployed
         found = check("underemployment", lf.underemployment_routes(), columns,
                       approved, wrong)
-        self.assertEqual("fail", found["employed_universe"]["status"])
+        # CHANGED (2026-10-09, the lstatus group): the universe checks are
+        # review lines with their counts, never a fail. Owner, 2026-10-09:
+        # "not add a layer here that would block. Just flag that". The
+        # assertion was "fail"; the count still finds the value outside.
+        self.assertEqual(("review", 1), (found["employed_universe"]["status"],
+                                         found["employed_universe"]["metrics"]
+                                         ["affected_rows"]))
 
 
 def profile() -> dict:

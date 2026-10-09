@@ -179,7 +179,13 @@ class ThePotentialLfRuleTests(unittest.TestCase):
                                                rows, values)
         self.assertEqual([{"proposed": 1, "rule": 0, "rows": 1}],
                          finding["metrics"]["differences"])
-        self.assertEqual("fail", found["labor_status_universe"]["status"])
+        # CHANGED (2026-10-09, the lstatus group): the universe checks are
+        # review lines with their counts, never a fail. Owner, 2026-10-09:
+        # "not add a layer here that would block. Just flag that". The
+        # assertion was "fail"; the count still finds the value outside.
+        self.assertEqual(("review", 1), (found["labor_status_universe"]["status"],
+                                         found["labor_status_universe"]["metrics"]
+                                         ["affected_rows"]))
 
     def test_the_codes_of_the_roles_decide(self):
         # A search role with yes and no swapped turns each known rule value:
@@ -283,7 +289,13 @@ class TheNlfreasonOrderTests(unittest.TestCase):
         values[10] = 1
         finding, _values, found = rule_finding("nlfreason", proposal, rows, values)
         self.assertEqual(5, finding["metrics"]["affected_rows"])
-        self.assertEqual("fail", found["labor_status_universe"]["status"])
+        # CHANGED (2026-10-09, the lstatus group): the universe checks are
+        # review lines with their counts, never a fail. Owner, 2026-10-09:
+        # "not add a layer here that would block. Just flag that". The
+        # assertion was "fail"; the count still finds the value outside.
+        self.assertEqual(("review", 1), (found["labor_status_universe"]["status"],
+                                         found["labor_status_universe"]["metrics"]
+                                         ["affected_rows"]))
 
     def test_the_parts_that_code_cannot_check(self):
         # With R1 and R2 only, the order is checked, and the search and

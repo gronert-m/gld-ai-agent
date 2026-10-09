@@ -489,7 +489,11 @@ class TheCardTests(NumberCardCase):
         self.assertEqual(28, sum(item["rows"] for item in diagnostics["route_counts"])
                          + sum(item["rows"] for item in diagnostics["route_blank_rows"])
                          + diagnostics["no_true_route_rows"])
-        self.assertEqual({"rule": ["ne", "lstatus", 1], "rows": 12},
+        # CHANGED (2026-10-09, the lstatus group): and "answered", the 9
+        # people of lstatus 2 whom a route gives a value (the 9 of the old
+        # row "template line: lstatus is not 1"). The record was {"rule",
+        # "rows"}.
+        self.assertEqual({"rule": ["ne", "lstatus", 1], "rows": 12, "answered": 9},
                          diagnostics["template_universe"])
         self.assertEqual(12, diagnostics["out_of_scope_rows"])
 

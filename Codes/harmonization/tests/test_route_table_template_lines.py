@@ -178,7 +178,11 @@ class TheExecutorTests(unittest.TestCase):
         # should be the out of labor force".
         self.assertEqual([{"rule": ["labor_age_known"], "rows": 1}],
                          run.display["template_cleared"])
-        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 3},
+        # CHANGED (2026-10-09, the lstatus group): the record also holds
+        # "answered": the three people outside lstatus 3 each fit a route
+        # (routes 1, 2 and 3 of verifier_rows), so 3. The record was
+        # {"rule", "rows"}.
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 3, "answered": 3},
                          run.display["template_universe"])
         self.assertEqual(3, run.display["out_of_scope_rows"])
         self.assertEqual(1, run.display["no_true_route_rows"])
@@ -197,16 +201,23 @@ class TheExecutorTests(unittest.TestCase):
         # nlfreason has two people outside lstatus 3. The route counts and
         # the values stay. Owner, 2026-10-08: "the universe for potential_lf
         # and nlfreason should be the out of labor force".
+        # CHANGED (2026-10-09, the lstatus group): each record also holds
+        # "answered", the people outside the group whom a route gives a
+        # value. By hand: potential_lf 3 (the employed person, the
+        # unemployed person and the person with no lstatus each answered
+        # look and avail), underemployment 2 and nlfreason 2 (the people of
+        # the old line "lstatus is not k"). The records were {"rule",
+        # "rows"}.
         cases = {
             "potential_lf": (lf.potential_lf_routes(), lf.potential_lf_rows(),
                              [1, 1, 1, 1], [{"rule": ["labor_age_known"], "rows": 1}],
-                             {"rule": ["ne", "lstatus", 3], "rows": 3}),
+                             {"rule": ["ne", "lstatus", 3], "rows": 3, "answered": 3}),
             "underemployment": (lf.underemployment_routes(), lf.underemployment_rows(),
                                 [2, 1], [{"rule": ["labor_age_known"], "rows": 1}],
-                                {"rule": ["ne", "lstatus", 1], "rows": 2}),
+                                {"rule": ["ne", "lstatus", 1], "rows": 2, "answered": 2}),
             "nlfreason": (lf.nlfreason_routes(), lf.nlfreason_rows(),
                           [1, 0, 0, 1, 0, 0, 1, 1, 0, 2], [],
-                          {"rule": ["ne", "lstatus", 3], "rows": 2}),
+                          {"rule": ["ne", "lstatus", 3], "rows": 2, "answered": 2}),
         }
         for variable, (proposal, rows, counts, cleared, group) in cases.items():
             with self.subTest(variable=variable):

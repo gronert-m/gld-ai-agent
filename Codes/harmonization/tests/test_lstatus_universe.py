@@ -172,7 +172,11 @@ class TheExecutorTests(unittest.TestCase):
         self.assertEqual(rows[2], run.result.after["potential_lf"])
         # By hand: two employed people and one unemployed person are outside
         # lstatus 3. They are outside the universe, and no route counts them.
-        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 3},
+        # CHANGED (2026-10-09, the lstatus group): the record also holds
+        # "answered", the people outside the group whose value the routes
+        # give before the line blanks it. By hand: each of the three fits a
+        # route (routes 1, 2 and 3). The record was {"rule", "rows"}.
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 3, "answered": 3},
                          run.display["template_universe"])
         self.assertEqual(3, run.display["out_of_scope_rows"])
         self.assertEqual([1, 1, 0, 1],
@@ -297,7 +301,10 @@ class TheCardTests(UniverseCase):
         self.assertIn(("-", "outside the universe (lstatus != 3)", 2), table)
         self.assertFalse([row for row in table if row[1].startswith("template line")])
         result = self.result(self.root_of("nlfreason"))
-        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2},
+        # CHANGED (2026-10-09, the lstatus group): and "answered". By hand:
+        # the employed person gives R1 = 1 and the unemployed person R2 =
+        # 1, so both have a route value. The record was {"rule", "rows"}.
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2, "answered": 2},
                          result["diagnostics"]["template_universe"])
 
     def test_an_empstat_card_names_the_employed(self):
@@ -477,7 +484,11 @@ class TheRecordTests(UniverseCase):
         path = other / review.RESULT_RECORD
         good = self.result(other)
         # By hand: one employed and one unemployed person.
-        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2},
+        # CHANGED (2026-10-09, the lstatus group): and "answered". By hand:
+        # the employed person has why_na 1, which maps; the unemployed
+        # person has no why_na. The record was {"rule", "rows"}. The cases
+        # below also refuse an "answered" above "rows".
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2, "answered": 1},
                          good["diagnostics"]["template_universe"])
         self.assertEqual("review", review.inspect_attempt(other).next_action)
         # The record of the route result has 3 rows, more than the 2 people
@@ -486,7 +497,11 @@ class TheRecordTests(UniverseCase):
         cases = {"the record of the route result": held,
                  "another rule": {"rule": ["ne", "lstatus", 1], "rows": 2},
                  "an extra key": {**good["diagnostics"]["template_universe"],
-                                  "extra": 1}}
+                                  "extra": 1},
+                 "more answers than people": {"rule": ["ne", "lstatus", 3],
+                                              "rows": 2, "answered": 3},
+                 "an answer count that is no count": {
+                     "rule": ["ne", "lstatus", 3], "rows": 2, "answered": True}}
         for name, record in cases.items():
             with self.subTest(case=name):
                 result = copy.deepcopy(good)
@@ -547,7 +562,10 @@ class TheRecodeTests(UniverseCase):
         # 9 has no mapping. The employed person (R1 = 1) is cleared.
         self.assertEqual([1, 4, N, N, N, N, N, N, N],
                          given.result.after["nlfreason"])
-        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2},
+        # CHANGED (2026-10-09, the lstatus group): and "answered", the
+        # employed person whose R1 gives 1 before the line blanks it. The
+        # record was {"rule", "rows"}.
+        self.assertEqual({"rule": ["ne", "lstatus", 3], "rows": 2, "answered": 1},
                          given.display["template_universe"])
         self.assertEqual(2, given.display["out_of_scope_rows"])
         self.assertEqual(0, given.display["scope_unknown_rows"])

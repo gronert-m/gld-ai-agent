@@ -20,6 +20,8 @@ runs only when GLD_STATA_EXE names a Stata executable.
 """
 from __future__ import annotations
 
+import copy
+import json
 import os
 from pathlib import Path
 import sys
@@ -31,13 +33,22 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import checker_layer as checks  # noqa: E402
+import labor_fixtures as lf  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
+import proposal_runtime as runtime  # noqa: E402
+import schema_catalog as catalog  # noqa: E402
 import specialized_checks  # noqa: E402
 import template_adapter  # noqa: E402
+from test_checker_layer import context, finding  # noqa: E402
+from test_labor_rules import profile  # noqa: E402
+from test_lstatus_universe import (  # noqa: E402
+    EMPLOYED, OUTSIDE_LF, UniverseCase, block, empstat_recode, facts,
+    potential_lf_recode)
 from test_run_stata_parity import unitwage_recode  # noqa: E402
 from test_schema_catalog import age_exact, base, source  # noqa: E402
-from test_template_adapter import render, render_batch  # noqa: E402
+from test_template_adapter import output_schema, render, render_batch  # noqa: E402
+from test_variable_card import pointer, write_json  # noqa: E402
 
 NAN = float("nan")
 GROUP_CHECKS = ("employed_universe", "unemployment_duration_universe",
@@ -302,6 +313,274 @@ class TheStataTests(unittest.TestCase):
         self.assertNotIn(f"\n{parity.PASSED}\n", output)
         self.assertIn("assertion is false", output)
 
+
+class GroupCardCase(UniverseCase):
+    """Checked attempts with chosen column types and approved columns."""
+
+    def group_attempt(self, proposal, columns, approved, types, *, name="a-1",
+                      pins=None):
+        variable = proposal["variable"]
+        root = self.harmonization / "variables" / variable / "attempts" / name
+        write_json(root / "task.json", {
+            "schema_version": "1.0", "variable": variable, "attempt_id": name,
+            "shared_payload": pointer(self.shared, self.shared.relative_to(
+                self.harmonization).as_posix()),
+        })
+        write_json(root / "proposal.json", proposal)
+        write_json(root / "acceptance.json", {
+            "schema_version": "1.0", "status": "accepted", "variable": variable,
+            "proposal": pointer(root / "proposal.json"),
+            "validation": {"schema_valid": True},
+            "accepted_at_utc": "2026-10-09T12:00:00+00:00",
+        })
+        count = len(next(iter(columns.values())))
+        before = {**columns, "hhid": [str(row) for row in range(count)],
+                  "pid": [1] * count}
+        types = {**types, "hhid": "string", "pid": "numeric"}
+        runtime_executor = executor.VariableRuntimeExecutor(
+            proposal, before, column_types=types, categorical_profiles=profile(),
+            approved_columns=approved)
+        checked = runtime.run_submission(
+            {"variable": variable, "proposal": proposal},
+            expected_variable=variable, before=before, available_columns=set(before),
+            expected_survey_id=proposal["survey_id"], expected_row_unit="person",
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            proposal_schema=output_schema(variable), approved_dependencies={},
+            questionnaire_documents={},
+            checker_context={
+                "actual_revision": copy.deepcopy(proposal["input_revision"]),
+                "row_keys": ["hhid", "pid"],
+                "row_key_receipt": {
+                    "input_revision": copy.deepcopy(proposal["input_revision"]),
+                    "row_keys": ["hhid", "pid"], "row_count": count},
+                "approved_columns": sorted(approved),
+            },
+            executor=runtime_executor, column_types=types)
+        self.values = runtime_executor.last_execution.result.after[variable]
+        review.persist_checked_attempt(
+            root, checked, execution_display=runtime_executor.last_execution.display,
+            approved_inputs=pins)
+        return root
+
+    def industry_card(self, industry, lstatus=LSTATUS, **options):
+        """The card of an industry_orig copy of the column s4aq41a3 (the
+        column name of the mockup; the data is invented)."""
+        approved = {} if lstatus is None else {"lstatus": lstatus}
+        root = self.group_attempt(industry_copy(MOCKUP_COLUMN),
+                                  {MOCKUP_COLUMN: industry}, approved,
+                                  {MOCKUP_COLUMN: "string"}, **options)
+        return root, self.card(root)
+
+
+MOCKUP_COLUMN = "s4aq41a3"
+# The flag of the mockup that the owner approved, with the 3 invented people
+# of LSTATUS in place of 2,411.
+FLAG = ["flag 3 people outside employment answered s4aq41a3",
+        "     (lstatus is not 1 or is blank). The do-file sets",
+        "     them to blank, as for the other job variables."]
+
+
+class TheCardTests(GroupCardCase):
+    def test_answers_outside_employment_are_counted_and_flagged(self):
+        root, lines = self.industry_card(INDUSTRY)
+        text = "\n".join(lines)
+        # The universe is the employed. Two of the five invented people are
+        # employed; the unemployed person, the person outside the labor
+        # force and the person with a blank lstatus each answered.
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["2"], facts(lines, "people asked"))
+        numbers = block(lines, "NUMBERS")
+        self.assertIn(f"{review._NOT_ASKED}{3:>8,}", numbers)
+        self.assertIn(f"  {review._ANSWERED_WORDS}{3:>14,}", numbers)
+        # The flag follows the line, and it wraps at words under its text,
+        # as in the mockup.
+        start = numbers.index(f"  {review._ANSWERED_WORDS}{3:>14,}") + 1
+        self.assertEqual(FLAG, numbers[start:start + 3])
+        self.assertNotIn("...", text)
+        # The flag never blocks [a]: the checker passes, so the card offers
+        # [a] (the run tests show the key row).
+        self.assertIn("Ready for your decision", text)
+        self.assertNotIn("Approval is unavailable", text)
+        self.assertIn(json.loads((root / review.CHECKER_RECORD).read_text())["status"],
+                      ("pass", "review"))
+        # The result and the do-file blank the three people.
+        self.assertEqual(["0111", "4711", None, None, None], self.values)
+        rendered = (root / review.RENDERED_BLOCK).read_text()
+        self.assertEqual(1, rendered.count('replace industry_orig = "" if lstatus != 1'))
+        result = json.loads((root / review.RESULT_RECORD).read_text())
+        self.assertEqual({"rule": ["ne", "lstatus", 1], "rows": 3, "answered": 3},
+                         result["diagnostics"]["template_universe"])
+        checker = json.loads((root / review.CHECKER_RECORD).read_text())
+        self.assertEqual("pass", next(item for item in checker["report"]["findings"]
+                                      if item["check"] == "employed_universe")["status"])
+
+    def test_answers_inside_employment_only_give_no_flag(self):
+        industry = ["0111", "4711", "", "", ""]
+        _root, lines = self.industry_card(industry)
+        text = "\n".join(lines)
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["2"], facts(lines, "people asked"))
+        numbers = block(lines, "NUMBERS")
+        self.assertIn(f"{review._NOT_ASKED}{3:>8,}", numbers)
+        self.assertIn(f"  {review._ANSWERED_WORDS}{0:>14,}", numbers)
+        self.assertNotIn("outside employment answered", text)
+        self.assertIn("Ready for your decision", text)
+
+    def test_a_pending_lstatus_shows_the_pending_line(self):
+        _root, lines = self.industry_card(INDUSTRY, lstatus=None)
+        text = "\n".join(lines)
+        self.assertEqual(["everyone", review.UNIVERSE_PENDING],
+                         facts(lines, "universe") + [
+                             line.strip() for line in block(lines, "NUMBERS")
+                             if line.strip() == review.UNIVERSE_PENDING])
+        self.assertEqual(["5"], facts(lines, "people asked"))
+        self.assertNotIn("outside employment", text)
+        self.assertEqual(INDUSTRY, self.values)
+
+    def test_the_empstat_card_names_the_employed_with_the_same_codes(self):
+        columns = {"look": [1.0, 2.0, 1.0, 2.0, 1.0]}
+        root = self.group_attempt(empstat_recode(), columns, {"lstatus": LSTATUS},
+                                  lf.TYPES)
+        lines = self.card(root)
+        text = "\n".join(lines)
+        self.assertEqual([EMPLOYED], facts(lines, "universe"))
+        self.assertEqual(["2"], facts(lines, "people asked"))
+        self.assertEqual([1, 4, None, None, None], self.values)
+        numbers = block(lines, "NUMBERS")
+        # The codes and labels of the contract do not change.
+        self.assertTrue(any(line.startswith("1 Paid employee") for line in numbers),
+                        numbers)
+        self.assertTrue(any(line.startswith("4 Self-employed") for line in numbers),
+                        numbers)
+        flat = " ".join(text.split())
+        self.assertIn("3 people outside employment answered look (lstatus is not 1 "
+                      "or is blank). The do-file sets them to blank, as for the "
+                      "other job variables.", flat)
+        self.assertIn("Ready for your decision", text)
+
+    def test_unempldur_l_and_potential_lf_get_their_own_words(self):
+        columns = {"months": [3.0, 6.0, 12.0, 1.0, 2.0]}
+        root = self.group_attempt(number_copy("unempldur_l", "months"), columns,
+                                  {"lstatus": LSTATUS}, {"months": "numeric"})
+        lines = self.card(root)
+        flat = " ".join("\n".join(lines).split())
+        self.assertEqual(["unemployed (lstatus = 2)"], facts(lines, "universe"))
+        self.assertEqual(["1"], facts(lines, "people asked"))
+        self.assertIn("4 people outside unemployment answered months (lstatus is "
+                      "not 2 or is blank). The do-file sets them to blank.", flat)
+        self.assertNotIn("other job variables", flat)
+        self.assertEqual([None, None, 12.0, None, None], self.values)
+        columns = {"look": [1.0, 2.0, 1.0, 2.0, 1.0]}
+        root = self.group_attempt(potential_lf_recode(), columns,
+                                  {"lstatus": LSTATUS, "age": [30.0] * 5,
+                                   "minlaborage": [15.0] * 5}, lf.TYPES, name="a-2")
+        lines = self.card(root)
+        flat = " ".join("\n".join(lines).split())
+        self.assertEqual([OUTSIDE_LF], facts(lines, "universe"))
+        self.assertEqual(["1"], facts(lines, "people asked"))
+        self.assertIn("4 people inside the labor force answered look (lstatus is "
+                      "not 3 or is blank). The do-file sets them to blank.", flat)
+        self.assertNotIn("other job variables", flat)
+
+    def test_a_non_labor_variable_keeps_its_universe(self):
+        root = self.group_attempt(age_exact(), {"raw_value": [30.0, 40.0, 50.0, 60.0, 70.0]},
+                                  {"lstatus": LSTATUS}, {"raw_value": "numeric"})
+        lines = self.card(root)
+        self.assertEqual(["everyone"], facts(lines, "universe"))
+        self.assertEqual(["5"], facts(lines, "people asked"))
+        self.assertNotIn("outside employment", "\n".join(lines))
+
+    def test_the_unmapped_flag_counts_the_people_asked_only(self):
+        # The invented code 9 has no mapping row. One employed person and
+        # one unemployed person have it.
+        columns = {"look": [9.0, 2.0, 9.0, 2.0, 1.0]}
+        root = self.group_attempt(empstat_recode(), columns, {"lstatus": LSTATUS},
+                                  lf.TYPES)
+        text = "\n".join(self.card(root))
+        self.assertIn("Observed source code was not mapped: 1 row", text)
+        result = json.loads((root / review.RESULT_RECORD).read_text())
+        self.assertEqual(1, result["diagnostics"]["unmapped_rows"])
+        # The other direction: with every person employed, both count.
+        root = self.group_attempt(empstat_recode(), columns, {"lstatus": [1.0] * 5},
+                                  lf.TYPES, name="a-2")
+        self.assertIn("Observed source code was not mapped: 2 rows",
+                      "\n".join(self.card(root)))
+
+
+class TheRouteCardTests(GroupCardCase):
+    def test_a_route_result_counts_the_routes_of_the_people_outside(self):
+        from test_lstatus_universe import empstat_routes, empstat_rows  # noqa: PLC0415
+        columns, approved, expected = empstat_rows()
+        root = self.group_attempt(empstat_routes(), columns, approved, lf.TYPES)
+        lines = self.card(root)
+        self.assertEqual(expected, self.values)
+        result = json.loads((root / review.RESULT_RECORD).read_text())
+        # By hand: the unemployed person says 1 to J1 (route 1), the person
+        # outside the labor force 2 and 2 (route 3), and the person with no
+        # lstatus answers nothing.
+        self.assertEqual({"rule": ["ne", "lstatus", 1], "rows": 3, "answered": 2},
+                         result["diagnostics"]["template_universe"])
+        # The route counts of the card are the people asked only.
+        self.assertEqual([1, 1, 1], [item["rows"] for item in
+                                     result["diagnostics"]["route_counts"]])
+        flat = " ".join("\n".join(lines).split())
+        self.assertIn("2 people outside employment answered look or avail "
+                      "(lstatus is not 1 or is blank).", flat)
+
+
+class TheCheckTests(unittest.TestCase):
+    def test_a_value_outside_the_group_is_a_review_with_its_count(self):
+        for variable, check, status in (
+                ("whours", "employed_universe", [2]),
+                ("unempldur_l", "unemployment_duration_universe", [1]),
+                ("nlfreason", "labor_status_universe", [1])):
+            with self.subTest(variable=variable):
+                report = checks.check_result(
+                    variable, {"raw_value": [1]},
+                    {"raw_value": [1], variable: [1], "lstatus": status},
+                    context=context(1))
+                line = finding(report, check)
+                self.assertEqual(("review", 1),
+                                 (line["status"], line["metrics"]["affected_rows"]))
+
+    def test_a_value_inside_the_group_passes(self):
+        report = checks.check_result(
+            "unempldur_l", {"raw_value": [1]},
+            {"raw_value": [1], "unempldur_l": [1], "lstatus": [2]}, context=context(1))
+        self.assertEqual("pass", finding(report, "unemployment_duration_universe")["status"])
+
+    def test_no_lstatus_keeps_the_blocked_outcome(self):
+        report = checks.check_result("whours", {"raw_value": [1]},
+                                     {"raw_value": [1], "whours": [1]}, context=context(1))
+        self.assertEqual("blocked", finding(report, "employed_universe")["status"])
+
+    def test_a_value_that_is_not_a_number_still_fails_type_domain(self):
+        report = checks.check_result(
+            "unempldur_l", {"raw_value": ["x"]},
+            {"raw_value": ["x"], "unempldur_l": ["x"], "lstatus": [2]},
+            context=context(1))
+        self.assertEqual("fail", finding(report, "type_domain")["status"])
+        self.assertEqual("fail", report["status"])
+
+    def test_the_review_line_shows_the_count_and_the_group_words(self):
+        import plan_page  # noqa: PLC0415
+        lines: list[str] = []
+        screen = plan_page.Screen(say=lines.append, ask=lambda _prompt: None)
+        checker = {"report": {"findings": [
+            {"check": "employed_universe", "status": "review",
+             "metrics": {"affected_rows": 2}},
+            {"check": "unemployment_duration_universe", "status": "review",
+             "metrics": {"affected_rows": 1}},
+            {"check": "labor_status_universe", "status": "review",
+             "metrics": {"affected_rows": 0}}]}}
+        shown = review.check_flag_lines(screen, base("whours"), checker)
+        flat = " ".join(" ".join(shown).split())
+        self.assertIn("flag 2 people outside employment have a value (lstatus is not 1 "
+                      "or is blank)", flat)
+        self.assertIn("flag 1 person outside unemployment has a value (lstatus is not "
+                      "2 or is blank)", flat)
+        self.assertNotIn("inside the labor force", flat)
 
 if __name__ == "__main__":
     unittest.main()
