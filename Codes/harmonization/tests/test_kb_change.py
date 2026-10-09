@@ -1,0 +1,936 @@
+"""Tests for kb_change: the draft, the free chain, the panel, the push and the
+pull request of a knowledge-base change.
+
+Added (2026-10-09, kb-k1k2). The spec is kb-refine-SPEC.md, sections 3, 6 to
+10 and 12 (the K1 and K2 rows). No model and no network. Each test builds a
+small world in a temporary folder:
+
+  * origin.git, a bare repository, plays GitHub for git;
+  * a clone of it plays the running checkout on the laptop. Its credential
+    helper answers with the FAKE token of code_change_fakes.py;
+  * FakeGitHub of Codes/readiness/tests/code_change_fakes.py answers the REST
+    calls from origin.git;
+  * the knowledge base of the world is INVENTED: four pages of empstat and
+    one page of urban, with stub build and audit scripts that write the
+    contracts the way schema_catalog.py and the audit do. The environment
+    value KB_STUB_FAULT makes a stub write one fault, for the C8 tests.
+
+The tests run in both directions: correct work passes, and each fault is
+refused or stopped. One slow test drafts an INVENTED change on a clone of
+this repository with the real chain and the real KB_TESTS. It runs only with
+GLD_KB_SLOW=1 and takes about two minutes.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+HARMONIZATION = HERE.parent
+READINESS = HARMONIZATION.parent / "readiness"
+for _folder in (HARMONIZATION, READINESS, READINESS / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import code_change as cc  # noqa: E402
+import code_change_fakes as fakes  # noqa: E402
+import kb_change as kc  # noqa: E402
+import kb_pages as kp  # noqa: E402
+import ui  # noqa: E402
+
+REAL_GIT = fakes.REAL_GIT
+S = kp.SCHEMA
+DATE = "2026-10-09"
+BRANCH = "kb/2026-10-09-empstat"
+EMPSTAT = "LAB/VAR-empstat.md"
+PROTECTED = "A protected invented rule sentence of empstat."
+RULE = "Map the invented source categories of empstat to the five codes."
+NEW = "An invented stipend of an apprentice is payment evidence."
+# INVENTED messages of the person.
+MESSAGES = ["it coded the paid apprentices as missing. find the gap",
+            "yes, add it to the KB: a stipend counts as pay for an apprentice"]
+FOUND = {"survey": "XYZ_2020_LFS", "variable": "empstat", "card_attempt": 1,
+         "agent": "JOB"}
+needs_git = unittest.skipUnless(REAL_GIT, "git is not installed")
+
+
+def page(variable: str, extra: str = "") -> str:
+    """An INVENTED VAR page with the seven sections of the real pages."""
+    return f"""---
+variable_id: VAR-{variable}
+variable_name: {variable}
+---
+
+## Definition
+
+`{variable}` is an invented variable of the test.
+
+## Conceptual intent
+
+An invented intent of {variable} that no contract reads.
+
+## Construction notes
+
+A protected invented rule sentence of {variable}.
+
+Map the invented source categories of {variable} to the five codes.{extra}
+
+## Consistency checks
+
+- Every populated value of `{variable}` must be an integer from 1 through 5.
+
+## Escalation triggers
+
+- The invented source of {variable} has no categories.
+
+## Common mistakes
+
+- Treating an invented code of {variable} as missing.
+
+## Change log
+
+| Date       | Version | Change        | Authority |
+|------------|---------|---------------|-----------|
+| 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+"""
+
+
+STUB_CATALOG = r'''"""A stub of schema_catalog.py for the KB tests. INVENTED."""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+ROOT = REPO / "Environment Prepping" / "GLD Schema"
+SECTIONS = ("Definition", "Construction notes", "Consistency checks",
+            "Escalation triggers", "Common mistakes")
+FAULT = os.environ.get("KB_STUB_FAULT", "") if (ROOT / "kb-changes").exists() else ""
+
+
+def build():
+    sources = json.loads((ROOT / "schema-sources.json").read_text())
+    policies = json.loads((ROOT / "schema-policies.json").read_text())
+    for variable, path in sources["files"].items():
+        pin = sources["source_overrides"].get(variable, {}).get(
+            "commit", sources["source_commit"])
+        raw = subprocess.check_output(["git", "show", pin + ":" + path], cwd=REPO)
+        body = raw.decode("utf-8").split("\n---\n", 1)[1]
+        guidance = {h: c.strip() for h, c in re.findall(
+            r"^## ([^\n]+)\n(.*?)(?=^## |\Z)", body, re.M | re.S) if h in SECTIONS}
+        sha = hashlib.sha256(raw).hexdigest()
+        contract = {"x-gld": {"source": {"commit": pin, "sha256": sha},
+                              "guidance": guidance,
+                              "semantic_requirements": policies[variable]["requirements"]}}
+        if FAULT == "untouched" and variable == "urban":
+            contract["x-extra"] = "an invented fault"
+        output = {"x-contract": {"source_sha256": sha}}
+        (ROOT / "contract schema" / f"contract_{variable}.json").write_text(
+            json.dumps(contract, ensure_ascii=False, indent=2) + "\n")
+        out = ROOT / "output schema" / f"output_{variable}.json"
+        text = json.dumps(output, indent=2) + "\n"
+        if FAULT == "latin1" and variable == "empstat":
+            out.write_bytes(text.replace("{", '{"note": "café",', 1).encode("latin-1"))
+        elif FAULT == "cr" and variable == "empstat":
+            out.write_bytes(text.replace("\n", "\r").encode("utf-8"))
+        else:
+            out.write_text(text)
+    print("PYTHONUTF8=" + os.environ.get("PYTHONUTF8", ""))
+    print("GIT_FIRST=" + os.environ.get("PATH", "").split(os.pathsep)[0])
+    print(f"Built {len(sources['files'])} contracts and {len(sources['files'])} output schemas.")
+
+
+if "--build" in sys.argv:
+    build()
+elif "--validate" in sys.argv:
+    print("{}")
+else:
+    raise SystemExit("Choose --build or --validate FILE")
+'''
+
+STUB_AUDIT = r'''"""A stub of build_contract_output_audit.py for the KB tests. INVENTED."""
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+FAULT = os.environ.get("KB_STUB_FAULT", "") if (ROOT / "kb-changes").exists() else ""
+sources = json.loads((ROOT / "schema-sources.json").read_text())
+document = {"catalog_guidance_baseline": {"default": sources["source_commit"],
+                                          "variable_overrides": sources["source_overrides"]},
+            "rows": sorted(sources["files"])}
+if FAULT == "audit":
+    document["summary"] = {"an invented fault": 1}
+text = json.dumps(document, indent=2) + "\n"
+path = ROOT / "contract-output-audit.json"
+if "--check" in sys.argv:
+    if not path.exists() or path.read_text() != text:
+        raise SystemExit("Stale audit artifacts: contract-output-audit.json")
+else:
+    path.write_text(text)
+print("{}")
+'''
+
+STUB_TEST = '''"""A stub rule test of the KB tests: it protects one sentence. INVENTED."""
+import unittest
+from pathlib import Path
+
+PAGE = (Path(__file__).resolve().parents[3] / "Environment Prepping" / "GLD Schema"
+        / "LAB" / "VAR-empstat.md")
+
+
+class TheProtectedRuleTests(unittest.TestCase):
+
+    def test_the_protected_sentence_stays(self):
+        self.assertIn("A protected invented rule sentence of empstat.",
+                      PAGE.read_text(encoding="utf-8"))
+'''
+
+POLICIES = {
+    "empstat": {"allowed_strategies": ["direct_copy", "recode_or_standardize"],
+                "requirements": [
+                    {"id": "empstat_rule", "statement": "An invented rule of empstat.",
+                     "source_heading": "Construction notes"},
+                    {"id": "owner_rule", "statement": 'Owner, 2026-10-01: "an invented '
+                     'owner rule of the test". An invented decision.',
+                     "source_heading": "User decision"}],
+                "cautions": []},
+    "urban": {"allowed_strategies": ["direct_copy"],
+              "requirements": [{"id": "urban_rule", "statement": "An invented rule of urban.",
+                                "source_heading": "Construction notes"}],
+              "cautions": []},
+}
+
+
+class KBWorld(fakes.World):
+    """The world of code_change_fakes.py with an INVENTED knowledge base."""
+
+    def __init__(self, tmp: Path):
+        super().__init__(tmp)
+        self.survey = self.tmp / "surveys" / "XYZ_2020_LFS"
+        self.metadata = self.survey / "Work" / "harmonization-readiness" / "metadata"
+        self.work = self.tmp / "localappdata" / "gld-kb-changes"
+        self.ledger = self.tmp / "settings" / kc.LEDGER_NAME
+
+    def build(self) -> "KBWorld":
+        env = dict(os.environ, **self.env)
+        fakes.git(self.tmp, "init", "--quiet", "--bare", str(self.origin), env=env)
+        self.seed.mkdir()
+        fakes.git(self.seed, "init", "--quiet", "-b", "harmonization-2", env=env)
+        files = {
+            ".gitattributes": "* text eol=lf\n",
+            ".gitignore": "__pycache__/\n*.pyc\n",
+            "README.md": "# An invented pipeline\n",
+            f"{S}/LAB/VAR-empstat.md": page("empstat"),
+            f"{S}/LAB/VAR-empstat_2.md": page("empstat_2"),
+            f"{S}/LAB/VAR-empstat_year.md": page("empstat_year"),
+            f"{S}/GEO/VAR-urban.md": page("urban"),
+            f"{S}/build_contract_output_audit.py": STUB_AUDIT,
+            "Codes/harmonization/schema_catalog.py": STUB_CATALOG,
+            "Codes/harmonization/tests/test_stub_kb.py": STUB_TEST,
+            "Codes/harmonization/tests/schema_fixtures/age-exact.json": "{}\n",
+        }
+        fakes.write_files(self.seed, files)
+        (self.seed / S / "contract schema").mkdir(parents=True)
+        (self.seed / S / "output schema").mkdir(parents=True)
+        fakes.git(self.seed, "add", "-A", env=env)
+        fakes.git(self.seed, "commit", "--quiet", "-m", "Pages", env=env)
+        pages = fakes.git(self.seed, "rev-parse", "HEAD", env=env)
+        pin = {"commit": pages, "branch": "harmonization-2"}
+        sources = {"source_commit": pages, "source_branch": "feat/invented",
+                   "source_overrides": {"empstat": pin, "empstat_2": pin, "urban": pin},
+                   "files": {"empstat": f"{S}/LAB/VAR-empstat.md",
+                             "urban": f"{S}/GEO/VAR-urban.md"},
+                   "deferred_variables": {"empstat_2": "Deferred (invented)."}}
+        fakes.write_files(self.seed, {
+            f"{S}/schema-sources.json": json.dumps(sources, indent=2) + "\n",
+            f"{S}/schema-policies.json": json.dumps(POLICIES, indent=2) + "\n"})
+        for script in ("Codes/harmonization/schema_catalog.py",
+                       f"{S}/build_contract_output_audit.py"):
+            args = [sys.executable, script] + (["--build"] if "catalog" in script else [])
+            subprocess.run(args, cwd=str(self.seed), env=env, check=True,
+                           capture_output=True)
+        fakes.git(self.seed, "add", "-A", env=env)
+        fakes.git(self.seed, "commit", "--quiet", "-m", "Pins and contracts", env=env)
+        fakes.git(self.seed, "remote", "add", "origin", str(self.origin), env=env)
+        fakes.git(self.seed, "push", "--quiet", "origin", "harmonization-2", env=env)
+        self.checkout.parent.mkdir(parents=True)
+        fakes.git(self.tmp, "clone", "--quiet", "--branch", "harmonization-2",
+                  str(self.origin), str(self.checkout), env=env)
+        helper = ("!f() { test \"$1\" = get && echo username=x-access-token "
+                  f"&& echo password={fakes.FAKE_TOKEN}; }}; f")
+        fakes.git(self.checkout, "config", "credential.helper", helper, env=env)
+        self.metadata.mkdir(parents=True)
+        self.github = fakes.FakeGitHub(self.origin, self.tmp)
+        return self
+
+
+def stipend(**changes) -> dict:
+    """An INVENTED additive change of the world's empstat page."""
+    change = {
+        "title": "An invented stipend is payment evidence",
+        "gap": [{"file": EMPSTAT, "line": 18, "kind": "missing", "quote": RULE,
+                 "note": "The page names no stipend."}],
+        "person_words": ["a stipend counts as pay for an apprentice"],
+        "reason": "The page names no stipend, so the fill read no payment evidence.",
+        "conflicts": [{"ref": "statement empstat/owner_rule", "treatment": "kept"}],
+        "page_edits": [{"op": "insert_block_after", "file": EMPSTAT, "anchor": RULE,
+                        "text": NEW}],
+        "statement_edits": [],
+    }
+    change.update(changes)
+    return change
+
+
+def _no_real_network(*args, **kwargs):
+    raise AssertionError("a test tried to build the real GitHub opener")
+
+
+@needs_git
+class KBCase(unittest.TestCase):
+    """One world per test, git isolated, the panels and the dim lines recorded."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.world = KBWorld(Path(tmp.name)).build()
+        for patcher in (mock.patch.dict(os.environ, self.world.env),
+                        mock.patch.object(cc, "_default_opener", _no_real_network)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.panels: list = []
+        recorder = mock.patch.object(
+            ui, "confirm_panel",
+            lambda action, lines: self.panels.append((action, list(lines))))
+        recorder.start()
+        self.addCleanup(recorder.stop)
+        self.echoed: list = []
+        self.before = fakes.tree_hash(self.world.checkout)
+
+    def tools(self, *answers, **kwargs) -> kc.KBTools:
+        options = dict(
+            avoid=(self.world.survey,), metadata_dir=self.world.metadata,
+            survey_id="XYZ_2020_LFS", work_dir=self.world.work,
+            ledger_path=self.world.ledger, git_exe=REAL_GIT,
+            repository=fakes.REPOSITORY, opener=self.world.github,
+            confirm=fakes.Keyboard(*(answers or ("yes",))), messages=MESSAGES,
+            provenance=FOUND, survey_words=["q24", "XYZ_2020_LFS"],
+            kb_tests=("test_stub_kb.py",), today=lambda: DATE,
+            sleep=lambda seconds: None, echo=self.echoed.append)
+        options.update(kwargs)
+        return kc.KBTools(self.world.checkout, **options)
+
+    def propose(self, change=None, *answers, **kwargs) -> tuple[kc.KBTools, str]:
+        tools = self.tools(*answers, **kwargs)
+        return tools, tools.dispatch("propose_kb_change", change or stipend())
+
+    def ledger(self) -> list:
+        path = self.world.ledger
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def kinds(self) -> list:
+        return [(e["kind"], e.get("outcome", "done")) for e in self.ledger()]
+
+    def kb_branches(self) -> list:
+        out = fakes.git(self.world.origin, "for-each-ref", "--format=%(refname:short)",
+                        "refs/heads/kb/")
+        return [line for line in out.splitlines() if line]
+
+    def panel_text(self, n=-1) -> str:
+        return "\n".join(self.panels[n][1])
+
+    def assert_checkout_unchanged(self):
+        self.assertEqual(self.before, fakes.tree_hash(self.world.checkout))
+
+    def everything_written(self, tools) -> str:
+        """Every text the tool wrote or showed, for the token test."""
+        texts = [json.dumps(self.panels), json.dumps(self.echoed)]
+        texts += [p.read_text(encoding="utf-8", errors="replace")
+                  for p in self.world.tmp.rglob("*.jsonl")]
+        texts += [p.read_text(encoding="utf-8", errors="replace")
+                  for p in self.world.tmp.rglob("*_log.md")]
+        texts += [pull["body"] for pull in self.world.github.pulls.values()]
+        for request in self.world.github.requests:
+            texts.append(json.dumps(request.get("body")))
+        return "\n".join(texts)
+
+
+class TheReadTests(KBCase):
+
+    def test_a_page_read_shows_the_origin_text_the_family_and_the_lag(self):
+        self.world.push_commit("harmonization-2", {
+            f"{S}/{EMPSTAT}": page("empstat", " An origin-only invented sentence.")},
+            "Change the page on GitHub")
+        text = self.tools().read_knowledge("page", "empstat")
+        lines = text.split("\n")
+        self.assertRegex(lines[0], r"^Knowledge base at origin/harmonization-2 [0-9a-f]{7}, "
+                                   r"fetched now\. This laptop's checkout is 1 commit "
+                                   r"behind it\.$")
+        self.assertIn("The contract of empstat on this laptop equals the one at origin: yes.",
+                      lines)
+        self.assertIn("Family: VAR-empstat.md (pinned, contract), VAR-empstat_2.md (pinned, "
+                      "deferred: no contract), VAR-empstat_year.md (no pin, no contract).",
+                      lines)
+        self.assertIn("In the contract: front matter (1-4), Definition (6), Construction "
+                      "notes (14), Consistency checks (20), Escalation triggers (24), "
+                      "Common mistakes (28). Not in the contract: Conceptual intent (10), "
+                      "Change log (32).", lines)
+        self.assertIn("18| Map the invented source categories of empstat to the five codes. "
+                      "An origin-only invented sentence.", lines)
+        self.assertIn("No contract reads this page (deferred).", lines)
+        self.assertNotIn("An origin-only", (self.world.checkout / S / EMPSTAT).read_text())
+        self.assert_checkout_unchanged()
+
+    def test_statements_and_search(self):
+        tools = self.tools()
+        text = tools.read_knowledge("statements", "empstat")
+        self.assertIn("empstat_rule | Construction notes | An invented rule of empstat.", text)
+        self.assertIn("Strategies: direct_copy, recode_or_standardize.", text)
+        self.assertIn("no policy entry", tools.read_knowledge("statements", "empstat_2"))
+        found = tools.read_knowledge("search", text="INVENTED RULE")
+        self.assertIn("LAB/VAR-empstat.md:16: A protected invented rule sentence of empstat.",
+                      found)
+        self.assertIn("schema-policies.json urban/urban_rule: An invented rule of urban.", found)
+        self.assertIn('Search for "INVENTED RULE": 6 hits.', found)
+        self.assertIn("refused", tools.dispatch("read_knowledge", {"kind": "search",
+                                                                    "text": "ab"}))
+        self.assertIn("refused", tools.dispatch("read_knowledge", {"kind": "page",
+                                                                    "variable": "nothing"}))
+
+    def test_a_failed_fetch_is_no_refusal(self):
+        fakes.git(self.world.checkout, "remote", "set-url", "origin",
+                  str(self.world.tmp / "gone.git"))
+        self.before = fakes.tree_hash(self.world.checkout)
+        text = self.tools().read_knowledge("page", "urban")
+        self.assertIn(", not fetched: git fetch failed:", text.split("\n")[0])
+        self.assertIn("GEO/VAR-urban.md, 36 lines.", text)
+
+
+class TheDraftTests(KBCase):
+
+    def test_a_draft_passes_the_chain_and_a_no_pushes_nothing(self):
+        tools, text = self.propose(None, "no")
+        self.assertIn("did not type yes. Nothing left this laptop.", text)
+        self.assertEqual(1, len(self.panels))
+        action, lines = self.panels[0]
+        self.assertEqual("push the branch and open the pull request", action)
+        self.assertEqual("KNOWLEDGE BASE CHANGE  kb/2026-10-09-empstat  (for future surveys)",
+                         lines[0])
+        shown = "\n".join(lines)
+        for expected in (
+                "What    An invented stipend is payment evidence",
+                'Words   Laptop Person, 2026-10-09: "a stipend counts as pay for an\n'
+                "        apprentice\"",
+                'in your message: "yes, add it to the KB: a stipend counts as pay',
+                "Gap     LAB/VAR-empstat.md:18, missing: The page names no stipend.",
+                "Found   on the empstat card of XYZ_2020_LFS. This card does not change.",
+                "Agents  JOB. Applies to every future survey of empstat.",
+                "Pages   1 page, 1 edit, 1 history row",
+                "  LAB/VAR-empstat.md, Construction notes, after line 18",
+                "  + " + NEW,
+                "  + | 2026-10-09 | 0.1     | An invented stipend is payment evidence |",
+                "Contract of empstat (what the JOB agent reads)",
+                "  Construction notes  1 block added",
+                "  output_empstat.json: source_sha256 only",
+                "The 2 statements of empstat today (read them for a conflict)",
+                "  owner_rule | User decision | Owner, 2026-10-01: \"an invented owner",
+                "The agent's conflicts: statement empstat/owner_rule, kept.",
+                "Checks  base check passed; build 2 of 2; second build no change; audit",
+                "Flags   F1: 2 of 3 empstat pages unchanged (VAR-empstat_2.md,",
+                "Cost    After the merge and a pull: the next run of each survey with",
+                "After   2 commits from harmonization-2 at "):
+            self.assertIn(expected, shown)
+        self.assertRegex(shown, r"pin  [0-9a-f]{7} -> [0-9a-f]{7} \(the page commit\)")
+        self.assertRegex("; ".join(tools.last_draft.checks),
+                         r"^base check passed; build 2 of 2; second build no change; "
+                         r"audit --check passed; fixture valid; page check passed; "
+                         r"1 passed in [\d.]+s \(1 test file\); 7 files, all allowed, "
+                         r"UTF-8, LF$")
+        self.assertNotIn("...", shown)
+        self.assertTrue(all(len(line) <= kc.PANEL_WIDTH for line in lines), shown)
+        self.assertEqual([], self.kb_branches())
+        self.assertEqual([("kb_change_drafted", "done"), ("kb_change_declined", "declined")],
+                         self.kinds())
+        log = (self.world.metadata / "data_log.jsonl").read_text(encoding="utf-8")
+        self.assertIn('"answer": "no"', log)
+        self.assert_checkout_unchanged()
+
+    def test_the_two_commits_the_record_and_the_entry(self):
+        tools, _ = self.propose(None, "no")
+        draft = tools.last_draft
+        git = lambda *a: fakes.git(draft.folder, *a)  # noqa: E731
+        self.assertEqual("2", git("rev-list", "--count", f"{draft.base}..HEAD"))
+        self.assertEqual(f"{S}/{EMPSTAT}", git("diff", "--name-only", draft.base,
+                                               draft.page_commit))
+        self.assertEqual(sorted([
+            f"{S}/contract schema/contract_empstat.json",
+            f"{S}/contract-output-audit.json",
+            f"{S}/kb-changes/2026-10-09-empstat.json",
+            f"{S}/kb-changes/2026-10-09-empstat.md",
+            f"{S}/output schema/output_empstat.json",
+            f"{S}/schema-sources.json"]),
+            sorted(git("diff", "--name-only", draft.page_commit, "HEAD").splitlines()))
+        sources = json.loads(git("show", f"HEAD:{S}/schema-sources.json"))
+        for variable in ("empstat",):
+            self.assertEqual({"commit": draft.page_commit, "branch": "harmonization-2"},
+                             sources["source_overrides"][variable])
+        self.assertEqual(sources["source_overrides"]["urban"]["commit"],
+                         sources["source_commit"])
+        record = json.loads(git("show", f"HEAD:{S}/kb-changes/2026-10-09-empstat.json"))
+        self.assertEqual((draft.base, draft.page_commit, FOUND, "Laptop Person"),
+                         (record["base"], record["page_commit"], record["found"],
+                          record["author"]))
+        self.assertEqual("yes, add it to the KB: a stipend counts as pay for an apprentice",
+                         record["quotes"][0]["sentence"])
+        entry = git("show", f"HEAD:{S}/kb-changes/2026-10-09-empstat.md")
+        self.assertTrue(entry.startswith("# 2026-10-09: An invented stipend is payment "
+                                         "evidence\n\nBranch kb/2026-10-09-empstat. Page "
+                                         f"commit {draft.page_commit[:7]}."), entry)
+        self.assertIn("- LAB/VAR-empstat.md: 1 paragraph added to Construction notes.", entry)
+        self.assertIn(f"- schema-sources.json pins empstat to {draft.page_commit[:7]}.", entry)
+        self.assertIn("What you will see: the contract of `empstat` changes. After a pull, "
+                      "the next run of a survey with saved JOB work asks the rebuild "
+                      "question for JOB once. Other agents get no question.",
+                      " ".join(entry.split()))
+        self.assertTrue(all(len(line) <= 76 for line in entry.split("\n")), entry)
+        log = git("log", "--format=%an <%ae>%n%B", f"{draft.base}..HEAD")
+        self.assertIn("Laptop Person <laptop.person@example.org>", log)
+        self.assertNotIn("co-authored-by", log.lower())
+        self.assertIn("Gap: LAB/VAR-empstat.md:18 (missing): The page names no stipend.", log)
+        self.assertIn('Words: Laptop Person, 2026-10-09: "a stipend counts as pay for an '
+                      'apprentice".', log)
+        self.assertEqual("", git("status", "--porcelain"))
+        self.assertTrue(str(draft.folder).startswith(str(self.world.work)))
+        self.assertEqual("20261009-empstat", draft.folder.name)
+
+    def test_the_chain_gets_utf8_mode_and_the_git_folder_first(self):
+        tools, _ = self.propose(None, "no")
+        output = tools.last_draft.outputs_of_steps["C1"]
+        self.assertIn("PYTHONUTF8=1", output)
+        self.assertIn("GIT_FIRST=" + str(Path(REAL_GIT).resolve().parent), output)
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "x", "PYTHONPATH": "/x"}):
+            env = kc.chain_env(REAL_GIT)
+        self.assertEqual("1", env["PYTHONUTF8"])
+        self.assertEqual(str(Path(REAL_GIT).resolve().parent),
+                         env["PATH"].split(os.pathsep)[0])
+        self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertNotIn("PYTHONPATH", env)
+
+    def test_a_statement_only_change_makes_one_commit(self):
+        tools, text = self.propose(stipend(page_edits=[], statement_edits=[
+            {"op": "add_statement", "variable": "empstat", "id": "stipend_rule",
+             "after_id": "empstat_rule", "source_heading": "User decision",
+             "statement": "An invented stipend is payment evidence."}]), "no")
+        draft = tools.last_draft
+        self.assertIsNone(draft.page_commit)
+        self.assertEqual({}, draft.pins)
+        self.assertEqual("1", fakes.git(draft.folder, "rev-list", "--count",
+                                        f"{draft.base}..HEAD"))
+        self.assertEqual(sorted([f"{S}/contract schema/contract_empstat.json",
+                                 f"{S}/kb-changes/2026-10-09-empstat.json",
+                                 f"{S}/kb-changes/2026-10-09-empstat.md",
+                                 f"{S}/schema-policies.json"]), sorted(draft.files))
+        shown = self.panel_text()
+        self.assertIn("statement stipend_rule, added (User decision):", shown)
+        self.assertIn('Laptop Person, 2026-10-09: "a stipend counts as pay for an', shown)
+        self.assertIn("After   1 commit from harmonization-2", shown)
+
+    def test_the_draft_never_sends_a_forbidden_git_word(self):
+        tools, _ = self.propose()
+        self.assertEqual(1, len(self.world.github.pulls))
+        for call in tools.git().calls:
+            words = call[:call.index("--")] if "--" in call else call
+            self.assertFalse([w for w in words if w in cc.FORBIDDEN_GIT
+                              or w.startswith("+")], call)
+            self.assertNotIn(call[0], ("merge", "reset", "rebase", "branch"))
+
+    def test_c0_stops_on_a_base_with_a_stale_audit(self):
+        audit = f"{S}/contract-output-audit.json"
+        stale = fakes.git(self.world.seed, "show", f"HEAD:{audit}").replace(
+            '"rows"', '"stale": true,\n  "rows"')
+        self.world.push_commit("harmonization-2", {audit: stale}, "A stale audit")
+        tools, text = self.propose()
+        self.assertIn("the KB draft stopped at C0: harmonization-2 itself fails the check: "
+                      "the audit check failed. A code change must rebuild it first. Tell "
+                      "the owner.", text)
+        self.assertEqual([], self.panels)
+        self.assertEqual([], self.kb_branches())
+        self.assertEqual([("kb_change_drafted", "stopped")], self.kinds())
+
+    def test_c7_stops_before_the_question_and_names_the_test(self):
+        tools, text = self.propose(stipend(page_edits=[
+            {"op": "replace_block", "file": EMPSTAT, "anchor": PROTECTED,
+             "text": "A reworded invented rule sentence of empstat."}]))
+        self.assertIn("the KB draft stopped at C7: test_stub_kb.py: 1 failed", text)
+        self.assertIn("test_the_protected_sentence_stays", text)
+        self.assertIn("If the change rewords a sentence that a test protects, add a block",
+                      text)
+        self.assertEqual([], self.panels)
+        self.assertEqual([], self.kb_branches())
+        self.assertTrue(self.echoed[-1].startswith("The KB draft stopped at C7:"),
+                        self.echoed)
+        self.assert_checkout_unchanged()
+
+    def test_c8_refuses_each_fault(self):
+        for fault, expected in (
+                ("untouched", f"{S}/contract schema/contract_urban.json is not a file this "
+                              "change may touch"),
+                ("audit", "contract-output-audit.json changed outside the pins"),
+                ("latin1", f"{S}/output schema/output_empstat.json is not UTF-8"),
+                ("cr", f"{S}/output schema/output_empstat.json holds a CR byte")):
+            with self.subTest(fault=fault), mock.patch.dict(os.environ,
+                                                            {"KB_STUB_FAULT": fault}):
+                tools, text = self.propose(None, "no")
+                self.assertIn("the KB draft stopped at C8:", text)
+                self.assertIn(expected, text)
+        self.assertEqual([], self.panels)
+        self.assertEqual([], self.kb_branches())
+
+    def test_a_refusal_is_one_dim_line_and_makes_no_worktree(self):
+        tools, text = self.propose(stipend(page_edits=[
+            {"op": "insert_block_after", "file": EMPSTAT, "anchor": "five codes",
+             "text": NEW}]))
+        self.assertTrue(text.startswith("refused: R2: the anchor \"five codes\" has 10 "
+                                        "characters"), text)
+        self.assertEqual(["The KB draft was not made: the anchor \"five codes\" has 10 "
+                          "characters, fewer than 20. Send the whole sentence. Nearest "
+                          "block: LAB/VAR-empstat.md:18."], self.echoed)
+        self.assertFalse(self.world.work.exists())
+
+    def test_a_quote_that_is_not_the_persons_is_refused(self):
+        tools, text = self.propose(None, messages=["it coded the apprentices as missing"])
+        self.assertIn("refused: R4:", text)
+        self.assertFalse(self.world.work.exists())
+
+    def test_the_work_folder_may_not_be_in_the_checkout_the_survey_or_onedrive(self):
+        onedrive = self.world.tmp / "OneDrive - Bank"
+        for folder, env in ((self.world.checkout / "drafts", {}),
+                            (self.world.survey / "drafts", {}),
+                            (onedrive / "drafts", {"OneDriveCommercial": str(onedrive)})):
+            with self.subTest(folder=folder.name), mock.patch.dict(os.environ, env):
+                tools, text = self.propose(None, work_dir=folder)
+                self.assertIn("refused: the folder", text)
+                self.assertFalse(folder.exists())
+        self.assertEqual([], self.panels)
+
+    def test_f3_reads_the_base_pages_through_git(self):
+        text = "When q24 lists the five codes, a stipend is payment evidence."
+        self.propose(stipend(page_edits=[
+            {"op": "insert_block_after", "file": EMPSTAT, "anchor": RULE, "text": text}]),
+            "no", survey_words=["q24", "codes", "XYZ_2020_LFS"])
+        shown = " ".join(self.panel_text().split())
+        self.assertIn("F3: words of the survey in the new text, which no page uses today: "
+                      "q24.", shown)
+
+    def test_a_pin_that_is_not_on_this_laptop_is_fetched_by_its_hash(self):
+        other = self.world.push_commit("feat/invented-pins", {"Codes/x.md": "# x\n"},
+                                       "A commit on another branch",
+                                       new_branch_from="harmonization-2")
+        sources = json.loads(self.world.origin_file("harmonization-2",
+                                                    f"{S}/schema-sources.json"))
+        sources["source_commit"] = other
+        audit = {"catalog_guidance_baseline": {"default": other,
+                                               "variable_overrides": sources["source_overrides"]},
+                 "rows": sorted(sources["files"])}
+        self.world.push_commit("harmonization-2", {
+            f"{S}/schema-sources.json": json.dumps(sources, indent=2) + "\n",
+            f"{S}/contract-output-audit.json": json.dumps(audit, indent=2) + "\n"},
+            "Name a default commit of another branch")
+        missing = subprocess.run([REAL_GIT, "cat-file", "-e", f"{other}^{{commit}}"],
+                                 cwd=str(self.world.checkout))
+        self.assertNotEqual(0, missing.returncode)
+        tools, text = self.propose(None, "no")
+        self.assertIn("did not type yes", text)
+        self.assertIn(["fetch", "--quiet", "--no-write-fetch-head", "origin", other],
+                      tools.git().calls)
+        self.assertEqual(0, subprocess.run([REAL_GIT, "cat-file", "-e", f"{other}^{{commit}}"],
+                                           cwd=str(self.world.checkout)).returncode)
+
+    def test_a_second_draft_takes_the_next_name(self):
+        tools, _ = self.propose()
+        self.panels.clear()
+        tools, text = self.propose()
+        self.assertIn("branch kb/2026-10-09-empstat-2", text)
+        self.assertEqual("20261009-empstat-2", tools.last_draft.folder.name)
+        self.assertEqual([BRANCH, BRANCH + "-2"], self.kb_branches())
+
+
+class ThePullRequestTests(KBCase):
+
+    def test_yes_pushes_the_branch_and_opens_one_pull_request(self):
+        tools, text = self.propose()
+        draft = tools.last_draft
+        self.assertEqual([BRANCH], self.kb_branches())
+        self.assertEqual(draft.head, self.world.origin_sha(BRANCH))
+        self.assertEqual(1, len(self.world.github.pulls))
+        pull = self.world.github.pulls[1]
+        self.assertEqual(("harmonization-2", BRANCH, "An invented stipend is payment evidence"),
+                         (pull["base"]["ref"], pull["head"]["ref"], pull["title"]))
+        for expected in ('1. Merge with "Create a merge commit".',
+                         "`python Codes/harmonization/kb_change.py --redraft "
+                         "kb/2026-10-09-empstat`",
+                         "## The person's words", "## The gap", "## Page changes",
+                         "## Checks", "## Cost after the merge",
+                         "- Found: survey XYZ_2020_LFS, variable empstat, card_attempt 1, "
+                         "agent JOB."):
+            self.assertIn(expected, pull["body"])
+        self.assertNotIn("Replaces", pull["body"])
+        self.assertEqual([
+            "Opened pull request #1 into harmonization-2:",
+            f"  https://github.com/{fakes.REPOSITORY}/pull/1",
+            f"  branch {BRANCH}, commits {draft.page_commit[:7]} (pages) and "
+            f"{draft.head[:7]} (pin)",
+            '  The owner merges it with "Create a merge commit". Then pull '
+            "harmonization-2. The card of XYZ_2020_LFS is still the card you see."],
+            text.split("\n"))
+        self.assertEqual([("kb_change_drafted", "done"), ("kb_change_approved", "done"),
+                          ("kb_change_pushed", "done"), ("kb_change_proposed", "done")],
+                         self.kinds())
+        self.assertEqual(1, self.ledger()[-1]["pull_request"])
+        self.assertEqual(fakes.git(self.world.seed, "rev-parse", "HEAD"),
+                         self.world.origin_sha("harmonization-2"))
+        self.assertNotIn(fakes.FAKE_TOKEN, text + self.everything_written(tools))
+        self.assert_checkout_unchanged()
+
+    def test_no_sign_in_gives_the_compare_link(self):
+        fakes.git(self.world.checkout, "config", "--unset", "credential.helper")
+        self.before = fakes.tree_hash(self.world.checkout)
+        tools, text = self.propose()
+        self.assertTrue(text.startswith(f"Pushed {BRANCH}. GitHub did not open the pull "
+                                        "request: the laptop has no saved GitHub sign-in"),
+                        text)
+        self.assertTrue(text.endswith(
+            "Open it here:\n  https://github.com/gronert-m/gld-ai-agent/compare/"
+            f"harmonization-2...{BRANCH}?expand=1"), text)
+        self.assertEqual([BRANCH], self.kb_branches())
+        self.assertEqual({}, self.world.github.pulls)
+        self.assertEqual(("kb_change_proposed", "failed"), self.kinds()[-1])
+
+    def test_a_refused_rest_call_gives_the_compare_link_and_keeps_the_branch(self):
+        self.world.github.pull_answers = [500]
+        tools, text = self.propose()
+        self.assertIn("GitHub did not open the pull request: GitHub refused POST /pulls "
+                      "(HTTP 500)", text)
+        self.assertIn(f"compare/harmonization-2...{BRANCH}?expand=1", text)
+        self.assertEqual([BRANCH], self.kb_branches())
+        self.assertEqual({}, self.world.github.pulls)
+
+    def test_a_refused_push_records_no_push(self):
+        world = self.world
+
+        def answer(prompt):
+            world.push_commit(BRANCH, {"README.md": "# Another writer\n"},
+                              "Another writer", new_branch_from="harmonization-2")
+            return "yes"
+
+        tools, text = self.propose(None, confirm=answer)
+        self.assertIn(f"refused: the push of {BRANCH} failed:", text)
+        self.assertIn("Nothing is on GitHub.", text)
+        self.assertEqual({}, self.world.github.pulls)
+        self.assertNotEqual(tools.last_draft.head, self.world.origin_sha(BRANCH))
+        self.assertIn(("kb_change_pushed", "failed"), self.kinds())
+        self.assertNotIn(("kb_change_pushed", "done"), self.kinds())
+
+    def test_a_moved_base_drafts_again_and_asks_again(self):
+        world = self.world
+        moved = []
+
+        def answer(prompt):
+            if not moved:
+                moved.append(world.push_commit("harmonization-2",
+                                               {"Codes/notes.md": "# Invented notes\n"},
+                                               "Move harmonization-2"))
+            return "yes"
+
+        tools, text = self.propose(None, confirm=answer)
+        self.assertEqual(2, len(self.panels))
+        self.assertIn(f"harmonization-2 moved by 1 commit; the change was applied again on "
+                      f"{moved[0][:7]}.", self.panel_text(1))
+        self.assertIn("Opened pull request #1", text)
+        head = self.world.origin_sha(BRANCH)
+        self.assertEqual(0, subprocess.run(
+            [REAL_GIT, "merge-base", "--is-ancestor", moved[0], head],
+            cwd=str(self.world.origin)).returncode)
+        self.assertEqual("20261009-empstat-2", tools.last_draft.folder.name)
+
+    def test_a_moved_anchor_stops_and_pushes_nothing(self):
+        world = self.world
+
+        def answer(prompt):
+            world.push_commit("harmonization-2", {
+                f"{S}/{EMPSTAT}": page("empstat").replace(RULE, "A rewritten invented rule.")},
+                "Rewrite the rule on GitHub")
+            return "yes"
+
+        tools, text = self.propose(None, confirm=answer)
+        self.assertIn("refused: the page changed on harmonization-2; ask the agent to draft "
+                      "again.", text)
+        self.assertIn("Nothing was pushed.", text)
+        self.assertEqual([], self.kb_branches())
+        self.assertEqual({}, self.world.github.pulls)
+
+    def test_f4_names_the_open_kb_branches_only(self):
+        first = fakes.git(self.world.seed, "rev-list", "--max-parents=0", "HEAD")
+        self.world.push_commit("kb/2026-10-08-urban", {"README.md": "# Open\n"},
+                               "An open KB branch", new_branch_from="harmonization-2")
+        fakes.git(self.world.seed, "push", "--quiet", "origin",
+                  f"{first}:refs/heads/kb/2026-10-07-merged")
+        self.propose(None, "no")
+        shown = self.panel_text()
+        self.assertIn("F4: 1 other open KB branch (kb/2026-10-08-urban).", shown)
+        self.assertNotIn("kb/2026-10-07-merged", shown)
+
+    def test_the_redraft_makes_a_new_branch_that_replaces_the_old_pull_request(self):
+        self.propose()
+        moved = self.world.push_commit("harmonization-2", {"Codes/notes.md": "# Notes\n"},
+                                       "Move harmonization-2")
+        self.panels.clear()
+        tools = self.tools("yes")
+        text = tools.redraft(BRANCH)
+        self.assertEqual([BRANCH, BRANCH + "-2"], self.kb_branches())
+        self.assertEqual(2, len(self.world.github.pulls))
+        self.assertIn("Replaces #1.", self.world.github.pulls[2]["body"])
+        self.assertIn("It replaces #1. Close #1 on GitHub.", text)
+        shown = " ".join(self.panel_text().split())
+        self.assertIn(f"{BRANCH}: harmonization-2 moved by 1 commit.", shown)
+        self.assertIn(f"F4: 1 other open KB branch ({BRANCH}).", shown)
+        self.assertIn(f"Redraft from the record: 1 edit and 0 statements applied again on "
+                      f"{moved[:7]}, new branch {BRANCH}-2.", shown)
+        self.assertEqual("push the new branch and open the pull request", self.panels[0][0])
+        record = json.loads(self.world.origin_file(
+            BRANCH + "-2", f"{S}/kb-changes/2026-10-09-empstat-2.json"))
+        self.assertEqual((BRANCH, FOUND), (record["replaces"], record["found"]))
+        self.assertIn(("kb_change_redrafted", "done"), self.kinds())
+
+    def test_a_declined_redraft_pushes_nothing(self):
+        self.propose()
+        self.panels.clear()
+        text = self.tools("no").redraft(BRANCH)
+        self.assertIn("did not type yes", text)
+        self.assertEqual([BRANCH], self.kb_branches())
+        self.assertEqual(1, len(self.world.github.pulls))
+
+
+class TheDryRunTests(KBCase):
+
+    def test_the_dry_run_drafts_everything_and_never_pushes(self):
+        status, text = self.tools().dry_run(change=stipend(), messages=MESSAGES)
+        self.assertEqual(0, status, text)
+        for expected in ("KB change tool dry run. The change is INVENTED.",
+                         "Result: PASSED. Every step of the chain passed.",
+                         "Times (seconds)", "  C7 ", "  total ",
+                         "In the commits: every file is UTF-8 with LF line ends and no CR "
+                         "byte (C8).",
+                         "In the worktree: 0 of 7 files have CRLF line ends.",
+                         f"GitHub sign-in: found. It can push to {fakes.REPOSITORY} and open "
+                         "a pull request: yes. No pull request was opened.",
+                         "KNOWLEDGE BASE CHANGE  kb/2026-10-09-dry-run"):
+            self.assertIn(expected, text)
+        self.assertEqual([], self.kb_branches())
+        self.assertEqual({}, self.world.github.pulls)
+        self.assertFalse([r for r in self.world.github.requests if r["method"] != "GET"])
+        self.assertEqual([], self.panels)
+        self.assertEqual(("kb_change_dry_run", "done"), self.kinds()[-1])
+        self.assert_checkout_unchanged()
+
+    def test_the_dry_run_reports_a_stop(self):
+        status, text = self.tools().dry_run(change=stipend(page_edits=[
+            {"op": "replace_block", "file": EMPSTAT, "anchor": PROTECTED,
+             "text": "A reworded invented rule sentence of empstat."}]), messages=MESSAGES)
+        self.assertEqual(1, status)
+        self.assertIn("Result: STOPPED. the KB draft stopped at C7:", text)
+        self.assertIn("  C0 ", text)
+
+
+class TheListTests(unittest.TestCase):
+
+    def test_the_kb_test_list_is_complete(self):
+        self.assertEqual([], kc.unlisted_kb_tests(HERE))
+        self.assertEqual([], [n for n in kc.KB_TESTS if not (HERE / n).is_file()])
+
+    def test_a_new_schema_test_that_is_not_in_the_list_is_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "test_new_rule.py").write_text('PATH = "schema-policies.json"\n')
+            (folder / "test_golden_screen.py").write_text('GOLDEN = "golden/x.txt"\n')
+            (folder / "test_other.py").write_text("X = 1\n")
+            (folder / "test_kb_change.py").write_text('X = "VAR-"\n')
+            (folder / "test_kb_pins.py").write_text('X = "VAR-"\n')
+            self.assertEqual(["test_golden_screen.py", "test_new_rule.py"],
+                             kc.unlisted_kb_tests(folder))
+
+    def test_the_kb_files_keep_their_bytes_after_a_rewrite(self):
+        """The pin commit rewrites the two JSON files; only the edited lines change."""
+        root = HARMONIZATION.parents[1] / S
+        for name in ("schema-sources.json", "schema-policies.json"):
+            raw = (root / name).read_bytes()
+            self.assertEqual(raw, (json.dumps(json.loads(raw), indent=2) + "\n").encode())
+
+    def test_the_tools_are_named_and_one_is_gated(self):
+        self.assertEqual(("read_knowledge", "propose_kb_change"), kc.TOOL_NAMES)
+        self.assertEqual(("propose_kb_change",), kc.GATED_TOOL_NAMES)
+
+
+@needs_git
+@unittest.skipUnless(os.environ.get("GLD_KB_SLOW") == "1",
+                     "the slow test runs with GLD_KB_SLOW=1 (about two minutes)")
+class TheRepositoryDryRunTests(unittest.TestCase):
+    """The dry run on a clone of this repository: the real chain and KB_TESTS."""
+
+    def test_an_invented_change_passes_c0_to_c8_on_the_repository(self):
+        repo = HARMONIZATION.parents[1]
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], cwd=str(repo), capture_output=True,
+                                text=True, check=True).stdout.strip()
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(repo),
+                              capture_output=True, text=True, check=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            env = fakes.git_environment(tmp)
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(cc, "_default_opener", _no_real_network):
+                origin = tmp / "origin.git"
+                fakes.git(tmp, "clone", "--quiet", "--bare", common, str(origin))
+                fakes.git(origin, "update-ref", "refs/heads/harmonization-2", head)
+                checkout = tmp / "laptop" / "gld-ai-agent"
+                fakes.git(tmp, "clone", "--quiet", "--branch", "harmonization-2",
+                          str(origin), str(checkout))
+                helper = ("!f() { test \"$1\" = get && echo username=x-access-token "
+                          f"&& echo password={fakes.FAKE_TOKEN}; }}; f")
+                fakes.git(checkout, "config", "credential.helper", helper)
+                github = fakes.FakeGitHub(origin, tmp)
+                echoed = []
+                tools = kc.KBTools(checkout, work_dir=tmp / "work",
+                                   ledger_path=tmp / "kb_changes.jsonl", git_exe=REAL_GIT,
+                                   repository=fakes.REPOSITORY, opener=github,
+                                   today=lambda: DATE, sleep=lambda s: None,
+                                   echo=echoed.append)
+                status, text = tools.dry_run()
+                print(text)
+                self.assertEqual(0, status, text)
+                self.assertIn(f"({len(kc.KB_TESTS)} test files)", text)
+                files = tools.last_draft.files
+                for name in (f"{S}/LAB/VAR-empstat.md", f"{S}/LAB/VAR-empstat_2.md",
+                             f"{S}/schema-sources.json", f"{S}/schema-policies.json",
+                             f"{S}/contract schema/contract_empstat.json",
+                             f"{S}/output schema/output_empstat.json",
+                             f"{S}/contract-output-audit.json"):
+                    self.assertIn(name, files)
+                self.assertEqual(9, len(files), files)
+                self.assertEqual({}, github.pulls)
+
+
+if __name__ == "__main__":
+    unittest.main()
