@@ -1042,17 +1042,19 @@ def group_rule(variable: str) -> tuple | None:
     """The fixed template line ("ne", "lstatus", k) of one variable, for
     example ``replace empstat = . if lstatus != 1``, or None.
 
-    Added (2026-10-08, the lstatus universe)."""
+    Added (2026-10-08, the lstatus universe). CHANGED (2026-10-09, the
+    lstatus group): the rule of the final rules
+    (template_adapter.lstatus_rule), so a variable of an lstatus group
+    with no such template line (industry_orig, occup_orig, unitwage) has
+    its group rule here too."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
         except ImportError:
             import template_adapter  # noqa: PLC0415
-        rules = template_adapter.fixed_rules(variable)
+        return template_adapter.lstatus_rule(variable)
     except (ImportError, ValueError, OSError):
         return None
-    return next((tuple(rule) for rule in rules
-                 if rule[0] == "ne" and rule[1] == "lstatus"), None)
 
 
 def _check_template_universe(diagnostics: Mapping[str, Any],

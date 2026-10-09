@@ -53,7 +53,13 @@ class StataConstructionTests(unittest.TestCase):
              'assert whours == 1 in 1\nassert whours == 2 in 2\nassert missing(whours) in 3/4'),
             ('clear\ninput str10 raw_value\n"0-4"\n"85+"\n"other"\n""\nend\n', age_bands(),
              'assert age == 2 in 1\nassert age == 85 in 2\nassert missing(age) in 3/4'),
-            ('clear\ninput raw_value\n0\n8610\n.\nend\n', industry_original(),
+            # CHANGED (2026-10-09, the lstatus group): the rendered
+            # industry_orig block ends with `replace industry_orig = "" if
+            # lstatus != 1`, so the data holds lstatus, as the do-file does
+            # (the lstatus block comes first). Every invented person is
+            # employed, so the assertions do not change. Before, the data
+            # had raw_value only.
+            ('clear\ninput raw_value lstatus\n0 1\n8610 1\n. 1\nend\n', industry_original(),
              'assert industry_orig == "0" in 1\nassert industry_orig == "8610" in 2\nassert missing(industry_orig) in 3'),
             # CHANGED (2026-09-29, data logic): the owner ruled that in the
             # data logic a blank is its own value (the Stata reading), and a

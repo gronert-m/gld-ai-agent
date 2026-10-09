@@ -62,6 +62,53 @@ for _deferred in DEFERRED:
     REGISTRY[_deferred] = {'scope': 'deferred', 'group': 'deferred',
                            'checks': ('row_stability', 'deferred')}
 
+# CHANGED (2026-10-09, the lstatus group): the GLD universe of each labor
+# variable is one lstatus group. The three universe checks of
+# specialized_checks name the groups, and this one table gives their
+# members. Each row is (check, lstatus code, family of GROUPS, members),
+# and the members are the variables of the family whose handler calls the
+# check; None is every variable of the family:
+# - employed_universe (lstatus = 1): _employed, which _arrangement,
+#   _binary, _wage and _classification call for each variable, _interval
+#   for firmsize_l and firmsize_u, and _hours for whours and whours_2
+#   (t_hours_others and t_hours_total return before it);
+# - unemployment_duration_universe (lstatus = 2): _interval for
+#   unempldur_l and unempldur_u;
+# - labor_status_universe (lstatus = 3): _labor for potential_lf and
+#   nlfreason (lstatus and minlaborage have no such check).
+# lstatus_group gives the group of an active variable only, so the
+# deferred variables (empstat_2, whours_2, ...) have none. A test probes
+# each handler, so the table and the checks cannot differ in silence.
+# Owner, 2026-10-09: "It should just be everyone in lstatus = 1".
+LSTATUS_GROUP_TABLE = (
+    ('employed_universe', 1, 'employment_arrangement', None),
+    ('employed_universe', 1, 'employed_binary', None),
+    ('employed_universe', 1, 'interval_bounds', ('firmsize_l', 'firmsize_u')),
+    ('employed_universe', 1, 'work_time', ('whours', 'whours_2')),
+    ('employed_universe', 1, 'wage', None),
+    ('employed_universe', 1, 'classification', None),
+    ('unemployment_duration_universe', 2, 'interval_bounds',
+     ('unempldur_l', 'unempldur_u')),
+    ('labor_status_universe', 3, 'labor_routing', ('potential_lf', 'nlfreason')),
+)
+# The lstatus code of each of the three checks.
+LSTATUS_GROUP_CODES = {check: code for check, code, _family, _members
+                       in LSTATUS_GROUP_TABLE}
+
+
+def lstatus_group(variable: str) -> tuple[str, int] | None:
+    """(check, lstatus code) of an active variable of an lstatus group
+    (LSTATUS_GROUP_TABLE), or None.
+
+    Added (2026-10-09, the lstatus group)."""
+    entry = REGISTRY.get(variable)
+    if entry is None or entry['scope'] != 'active':
+        return None
+    for check, code, family, members in LSTATUS_GROUP_TABLE:
+        if entry['group'] == family and (members is None or variable in members):
+            return check, code
+    return None
+
 # Condition states shared with ``proposal_executor``. ``UNKNOWN`` is an input
 # that cannot be resolved. ``NOT_APPLICABLE`` is a question that a verified
 # skip says was not asked.

@@ -112,9 +112,13 @@ FIXED_CASES = [
     ("unempldur_l copy", lambda: copy_proposal("unempldur_l", "months", "identity"),
      {"months": [3.0, 6.0, 12.0, 1.0, NAN]}, {"months": "numeric"},
      {"lstatus": [2.0, 1.0, 3.0, NAN, 2.0]}, False),
+    # CHANGED (2026-10-09, the lstatus group): the rendered unitwage block
+    # ends with `replace unitwage = . if lstatus != 1`, so the case gives
+    # the approved lstatus too. Every invented person is employed, so the
+    # rows do not change. Before, the case gave wage_no_compen only.
     ("unitwage recode with a blank wage", unitwage_recode,
      {"period": [1.0, 2.0, 1.0, 2.0]}, {"period": "numeric"},
-     {"wage_no_compen": [90.0, NAN, 50.0, NAN]}, False),
+     {"wage_no_compen": [90.0, NAN, 50.0, NAN], "lstatus": [1.0] * 4}, False),
 ]
 
 
@@ -310,13 +314,22 @@ class RunStataParityTests(unittest.TestCase):
         for name, build, columns, types in CASES:
             proposal = build()
             variable = proposal["variable"]
+            # CHANGED (2026-10-09, the lstatus group): the rendered
+            # industry_orig block ends with `replace industry_orig = "" if
+            # lstatus != 1`. The data holds lstatus, as the do-file does
+            # (the lstatus block comes first), and Python gets the same
+            # approved lstatus. Every invented person is employed, so the
+            # values do not change. Before, neither side had lstatus.
+            employed = {"lstatus": [1.0] * len(next(iter(columns.values())))}
             values = executor.execute_variable(
-                proposal, columns, column_types=types).result.after[variable]
+                proposal, columns, column_types=types,
+                approved_columns=employed).result.after[variable]
             # Each case keeps at least one code with no mapping row.
             mapped = {row["target"] for row in proposal["construction"]["mapping"]}
             kept += sum(value is not None and value not in mapped for value in values)
             block = render(proposal, column_types=types, available_columns=set(columns))
-            text += [f"* case: {name}", *setup_lines(columns, types),
+            text += [f"* case: {name}",
+                     *setup_lines({**columns, **employed}, {**types, "lstatus": "numeric"}),
                      block.rstrip("\n"), *assertion_lines(variable, values)]
         self.assertGreaterEqual(kept, 4)
         text.append(f'display "{PASSED}"')
@@ -424,7 +437,13 @@ class RunStataParityTests(unittest.TestCase):
         wrong = list(values)
         wrong[1] = "0025"
         block = render(proposal, column_types=types, available_columns=set(columns))
-        text = ["clear all", "set more off", *setup_lines(columns, types),
+        # CHANGED (2026-10-09, the lstatus group): the data holds lstatus
+        # for the line `replace industry_orig = "" if lstatus != 1` of the
+        # block. Every invented person is employed. Before, the data had no
+        # lstatus.
+        employed = {"lstatus": [1.0] * len(values)}
+        text = ["clear all", "set more off",
+                *setup_lines({**columns, **employed}, {**types, "lstatus": "numeric"}),
                 block.rstrip("\n"), *assertion_lines("industry_orig", wrong),
                 f'display "{PASSED}"']
         output = run_stata("\n".join(text) + "\n")

@@ -68,11 +68,21 @@ def _lstatus_thresholds(run, age_columns):
             minimum_percent=COVERAGE_MIN_PERCENT)
 
 
+def _group_count(run, check, status):
+    """The people outside the lstatus group of ``check`` with a value: a
+    blank lstatus is outside every group.
+
+    Added (2026-10-09, the lstatus group). The code of the group comes from
+    checker_layer.LSTATUS_GROUP_TABLE, the one table of the groups."""
+    code = checker_layer.LSTATUS_GROUP_CODES[check]
+    return sum(not missing(v) and not equal(s, code)
+               for v, s in zip(run.values, status))
+
+
 def _employed(run):
     cols = run.columns('lstatus', check='employed_universe')
     if cols:
-        run.count('employed_universe', sum(not missing(v) and not equal(s, 1)
-                                           for v, s in zip(run.values, cols[0])),
+        run.count('employed_universe', _group_count(run, 'employed_universe', cols[0]),
                   'Job variables must be missing outside confirmed employment, including unknown labor status.')
 
 
@@ -645,8 +655,7 @@ def _labor(run):
     if run.variable in ('potential_lf', 'nlfreason'):
         cols = run.columns('lstatus', check='labor_status_universe')
         if cols:
-            bad = sum(not missing(v) and not equal(s, 3)
-                      for v, s in zip(run.values, cols[0]))
+            bad = _group_count(run, 'labor_status_universe', cols[0])
             run.count('labor_status_universe', bad,
                       'Potential labor force values and nonparticipation reasons require outside-LF status.')
             # CHANGED (2026-10-04, the rule check of potential_lf and
@@ -803,8 +812,7 @@ def _interval(run):
         status = run.columns('lstatus', check='unemployment_duration_universe')
         if status:
             run.count('unemployment_duration_universe',
-                      sum(not missing(v) and not equal(s, 2)
-                          for v, s in zip(run.values, status[0])),
+                      _group_count(run, 'unemployment_duration_universe', status[0]),
                       'Unemployment duration applies only to the unemployed.')
 
 

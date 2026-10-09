@@ -313,14 +313,62 @@ def education_age_rules(variable: str, template: Template | None = None) -> tupl
         else ()
 
 
+def group_rules(variable: str, template: Template | None = None) -> tuple:
+    """``(("ne", "lstatus", k),)`` for a variable of an lstatus group whose
+    block has no line "lstatus != k", else ``()``.
+
+    Added (2026-10-09, the lstatus group). The group is the group of the
+    universe check of the variable (checker_layer.lstatus_group): employed
+    (1), unemployed (2) or outside the labor force (3). The template block of
+    industry_orig, occup_orig and unitwage has no such line, so their values
+    outside the group stayed. The rendered slot of such a variable ends with
+    the line (_compile_construction), once, so Python and Stata agree. A
+    block with the line keeps it and gets no second one. Owner, 2026-10-09:
+    "It should just be everyone in lstatus = 1", and "Do-file blanks them"."""
+    group = checker_layer.lstatus_group(variable)
+    if group is None:
+        return ()
+    rule = ("ne", "lstatus", group[1])
+    return () if rule in fixed_rules(variable, template) else (rule,)
+
+
+def group_line(variable: str, kind: str) -> str | None:
+    """The do-file line of the group rule of one variable
+    (``replace <v> = . if lstatus != k``, with ``""`` for a text), or None
+    for a variable with no group rule (Added 2026-10-09, the lstatus
+    group)."""
+    rules = group_rules(variable)
+    if not rules:
+        return None
+    blank = '""' if kind == "string" else "."
+    return f"replace {variable} = {blank} if lstatus != {rules[0][2]}"
+
+
 def final_rules(variable: str, template: Template | None = None) -> tuple:
     """The rules that the do-file applies to one variable after its slot:
     the fixed lines of its block (fixed_rules), then the education-age rule
     (education_age_rules).
 
     Added (2026-10-08, the education-age rule). The executor and the checker
-    replay apply these rules, so the Python result equals the do-file."""
-    return fixed_rules(variable, template) + education_age_rules(variable, template)
+    replay apply these rules, so the Python result equals the do-file.
+
+    CHANGED (2026-10-09, the lstatus group): the group rule (group_rules)
+    comes first, because its line ends the slot, before the fixed lines of
+    the block."""
+    return group_rules(variable, template) + fixed_rules(variable, template) \
+        + education_age_rules(variable, template)
+
+
+def lstatus_rule(variable: str) -> tuple | None:
+    """The rule ("ne", "lstatus", k) of the final rules of one variable: the
+    template line, for example ``replace empstat = . if lstatus != 1``, or
+    the group rule (group_rules). None for another variable.
+
+    Added (2026-10-09, the lstatus group). The universe of the card and the
+    executor read this rule, so industry_orig gets the universe "employed
+    (lstatus = 1)" as empstat does."""
+    return next((tuple(rule) for rule in final_rules(variable)
+                 if rule[0] == "ne" and rule[1] == "lstatus"), None)
 
 
 def derivative_diagnostics(template: Template | None = None) -> dict[str, dict]:
@@ -1993,6 +2041,14 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
         if proposal.get("variable") != "lstatus":
             raise ValueError("The labor-age rule belongs to lstatus only")
         body.append("replace lstatus = . if missing(age)")
+    # CHANGED (2026-10-09, the lstatus group): the slot of a variable of an
+    # lstatus group whose block has no line "lstatus != k" (industry_orig,
+    # occup_orig, unitwage) ends with that line, once (group_line). The
+    # executor and the checker replay apply the same rule first
+    # (final_rules). Owner, 2026-10-09: "Do-file blanks them".
+    group = group_line(compiler.variable, compiler.kind)
+    if group is not None:
+        body.append(group)
     return "\n".join(body) + "\n"
 
 

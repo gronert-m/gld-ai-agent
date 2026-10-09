@@ -1226,18 +1226,22 @@ def _outside_group(variable: str, columns: Mapping[str, Sequence[Any]],
     the template line (checker_layer.apply_fixed_rules), so the line clears
     each row that is True here. (None, None) when the block has no such
     line, or when ``columns`` holds no approved lstatus, because the line
-    is then pending."""
+    is then pending.
+
+    CHANGED (2026-10-09, the lstatus group): the rule is the "lstatus != k"
+    rule of the final rules (template_adapter.lstatus_rule): the template
+    line, or the group rule of a variable whose block has no such line
+    (industry_orig, occup_orig, unitwage). Owner, 2026-10-09: "It should
+    just be everyone in lstatus = 1"."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
         except ImportError:
             import template_adapter  # noqa: PLC0415
-        rules = template_adapter.fixed_rules(variable)
+        rule = template_adapter.lstatus_rule(variable)
     except ValueError:
         # _apply_fixed_rules gives the error of a block that cannot run.
         return None, None
-    rule = next((rule for rule in rules
-                 if rule[0] == "ne" and rule[1] == "lstatus"), None)
     if rule is None or rule[1] not in columns:
         return None, None
     return rule, [checker_layer.missing(value)
