@@ -181,6 +181,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
 import approved_columns  # noqa: E402
 import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
+import checker_layer  # noqa: E402
 import child_screen  # noqa: E402
 import code_built  # noqa: E402
 import code_cards  # noqa: E402
@@ -278,12 +279,19 @@ _DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
 # rule (_copied_attempt). Its proposal is a model proposal that runs again
 # with the rule, as the copy of lstatus with the labor-age rule.
 EDUCATION_AGE_COPY = "education_age_rule"
+# CHANGED (2026-10-09, the lstatus group): the origin of the free copy of a
+# result of an lstatus group variable that was saved without the group
+# record (_group_rule_pending), so it runs again with the group rule. Its
+# proposal is a model proposal, as the copy of the education-age rule.
+# Owner, 2026-10-09: "It should just be everyone in lstatus = 1".
+GROUP_RULE_COPY = "lstatus_group_rule"
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
-              reuse_cards.REUSED, EDUCATION_AGE_COPY)
+              reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY)
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
-_PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY)
+_PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
+                   GROUP_RULE_COPY)
 # CHANGED (2026-10-08, the data-minimum candidates): the origins of a
 # minimum-age attempt that the data-minimum step reads (minimum_step): a model
 # proposal (None) and the no-source card of code, whose proposal names no
@@ -701,7 +709,11 @@ def _copied_attempt(
     CHANGED (2026-10-08, the education-age rule): ``variable`` and
     ``origin`` give the copy of an education result with the origin
     EDUCATION_AGE_COPY, so it runs again with the education-age rule
-    (free). The defaults keep the copy of lstatus."""
+    (free). The defaults keep the copy of lstatus.
+
+    CHANGED (2026-10-09, the lstatus group): the origin GROUP_RULE_COPY
+    gives the free copy of a result of an lstatus group variable, so it
+    runs again with the group rule."""
     shared, tasks, _categorical, _assigned = _verified_records(payload, section)
     task = tasks[variable]
     proposal = run_common._read_json(
@@ -780,6 +792,46 @@ def _education_age_pending(attempt: Path) -> bool:
     gate = (result.get("diagnostics") or {}).get(
         proposal_executor.EDUCATION_AGE_GATE)
     return not isinstance(gate, Mapping) or gate.get("status") != "applied"
+
+
+def _group_rule_pending(attempt: Path) -> bool:
+    """True when the saved result of a variable of an lstatus group has no
+    record of the group rule of this build: no template universe (saved
+    before the rule, or with lstatus not approved), or a template universe
+    with no "answered" (saved on 2026-10-08).
+
+    Added (2026-10-09, the lstatus group)."""
+    variable = attempt.parent.parent.name
+    try:
+        if template_adapter.lstatus_rule(variable) is None:
+            return False
+        result = proposal_review._read_result(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    if not isinstance(result, Mapping):
+        return False
+    held = (result.get("diagnostics") or {}).get(proposal_executor.TEMPLATE_UNIVERSE)
+    return not isinstance(held, Mapping) or "answered" not in held
+
+
+def _failed_on_group_checks(attempt: Path) -> bool:
+    """True when the saved checker report of the attempt failed, and each
+    failed or blocked check is one of the three universe checks of the
+    lstatus groups (checker_layer.LSTATUS_GROUP_CODES).
+
+    Added (2026-10-09, the lstatus group). These checks are review lines
+    now, so the free copy of such a result is approvable."""
+    try:
+        checker = proposal_review._read_checker(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    findings = report.get("findings") if isinstance(report, Mapping) else None
+    blocking = [item.get("check") for item in findings or []
+                if isinstance(item, Mapping)
+                and item.get("status") in proposal_review.BLOCKING_STATUSES]
+    return checker.get("status") == "fail" and bool(blocking) \
+        and all(check in checker_layer.LSTATUS_GROUP_CODES for check in blocking)
 
 
 def _origin(attempt: Path | None) -> str | None:
@@ -2229,7 +2281,7 @@ def run_agent(
         model: str | None = None
         origin = _origin(attempt)
         if attempt is not None and origin in {None, "labor_age_rule",
-                                              EDUCATION_AGE_COPY}:
+                                              EDUCATION_AGE_COPY, GROUP_RULE_COPY}:
             model = attempt.name
         elif attempt is not None and origin == "waits_for":
             task = run_common._read_json(attempt / "task.json", "attempt task")
@@ -2255,6 +2307,15 @@ def run_agent(
             _copied_attempt(survey, payload_of(variable), attempt,
                             section=section_of(variable), variable=variable,
                             origin=EDUCATION_AGE_COPY)
+        elif kind == approved_columns.CHANGED and group_copy(attempt):
+            # CHANGED (2026-10-09, the lstatus group): an approval of a
+            # result of an lstatus group variable without the group rule,
+            # whose replay with the rule changed, gets the free copy that
+            # runs with the rule. Its card asks for a new approval. No model
+            # call runs.
+            _copied_attempt(survey, payload_of(variable), attempt,
+                            section=section_of(variable), variable=variable,
+                            origin=GROUP_RULE_COPY)
         elif kind == approved_columns.CHANGED:
             unresolved(variable, "result_changed",
                        f"A new run of the approved {variable} proposal gave "
@@ -2271,6 +2332,14 @@ def run_agent(
         return _origin(attempt) is None \
             and all(name in store for name in schema_catalog.EDUCATION_AGE_INPUTS) \
             and _education_age_pending(attempt)
+
+    def group_copy(attempt: Path) -> bool:
+        """True when a saved model result of a variable of an lstatus group
+        has no record of the group rule, and the store holds the approved
+        lstatus, so the free copy runs it again with the rule (Added
+        2026-10-09, the lstatus group)."""
+        return _origin(attempt) is None and "lstatus" in store \
+            and _group_rule_pending(attempt)
 
     def find_failed(names: list[str], error: BaseException | None = None
                     ) -> None:
@@ -2717,6 +2786,19 @@ def run_agent(
                     _copied_attempt(survey, payload, attempt, section=section)
                     continue
                 return "done"
+            # CHANGED (2026-10-09, the lstatus group): a skipped result of an
+            # lstatus group variable that failed only on one of the three
+            # universe checks gets the free copy with the group rule, so its
+            # card shows again and can be approved. Another skip stays a
+            # skip.
+            if kind == "skip" and attempt is not None \
+                    and attempt.name not in copied \
+                    and group_copy(attempt) and _failed_on_group_checks(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload_of(variable), attempt,
+                                section=section_of(variable), variable=variable,
+                                origin=GROUP_RULE_COPY)
+                continue
             if kind == "skip":
                 return "done"
             # S7 (B2): a version with no attempt gets its code attempt, or
@@ -2820,6 +2902,21 @@ def run_agent(
                 _copied_attempt(survey, payload_of(variable), attempt,
                                 section=section_of(variable), variable=variable,
                                 origin=EDUCATION_AGE_COPY)
+                continue
+            # CHANGED (2026-10-09, the lstatus group): a saved result of an
+            # lstatus group variable with no decision, without the group
+            # record, gets the free copy that runs with the group rule once
+            # lstatus is approved. A result that failed only on one of the
+            # three universe checks is then approvable, because those checks
+            # are review lines now. No model call runs.
+            if state_record.next_action == "review" \
+                    and state_record.decision is None \
+                    and attempt.name not in copied \
+                    and group_copy(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload_of(variable), attempt,
+                                section=section_of(variable), variable=variable,
+                                origin=GROUP_RULE_COPY)
                 continue
             # CHANGED (2026-10-01, B4b item 13): [s] on a model card opens the
             # card conversation. A revised proposal ("revised") is the new
