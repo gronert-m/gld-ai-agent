@@ -1,0 +1,11 @@
+{
+  "id": "20261010-034313-setup-harmonization-2",
+  "command": "setup-harmonization-2",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "Move the harmonization-2 checkout to 3daf12c (POSIX git paths, C7 tests load on Windows) before the third kb-dry-run (free)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-10-10T03:43:13.918577+00:00"
+}
