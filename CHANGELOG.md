@@ -20,6 +20,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: chat replies look the same with every version of rich (hash: pending)
+
+What changed: the chat replies now look the same with every version of the
+rich library, the code that draws the styled screens. This applies to the
+readiness chat, the prep chat and the [s] card conversation. The reply
+uses one fixed set of markdown styles, the styles of rich 13.7.1, in
+`Codes/readiness/ui.py`. rich is not pinned, and no golden file changed.
+
+A plan page test that sees a process start now names the command. For each
+start, the message gives the command, the line of the repository code that
+made the start, and the lines of library code under it. As before, any
+start fails the test.
+
+Why: in the seventh laptop proof (request 20261010-103252-kb-dry-run), 31
+of the 33 C7 files passed. Two files failed on the laptop only. The laptop
+has a newer rich, and newer versions changed the markdown styles. So in
+`test_card_talk_followups.py` the list bullets of a reply were bold white,
+and the approved screen has bold yellow. In `test_plan_page.py`, nine tests
+failed with "the command started a process: subprocess.Popen,
+subprocess.Popen". On the Mac no process starts, and the message did not
+say which code started what. The cause is not known yet.
+
+What you will see: the list bullets of a reply are bold yellow on every
+computer, as on the approved screen. The next laptop proof should pass
+`test_card_talk_followups.py`. `test_plan_page.py` can still fail there,
+because this change does not stop the start. Its message then names each
+command and the code that started it.
+
+---
+
 ## 2026-10-10: the KB draft tests behave on Windows as on the Mac (hash: pending)
 
 What changed: every harmonization test now runs with a console that takes
