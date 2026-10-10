@@ -71,3 +71,9 @@ C7 tests: file 24 of 33 test_own_use_page.py: 12 passed, 6 subtests passed (10.0
 C7 tests: file 25 of 33 test_pad_full.py: started
 C7 tests: file 23 of 33 test_ocusec_international_page.py: 15 passed, 16 subtests passed (19.4 s)
 C7 tests: file 26 of 33 test_plan_page.py: started
+C7 tests: file 4 of 33 test_band_midpoint.py: 18 passed, 14 subtests passed (334.0 s)
+C7 tests: file 27 of 33 test_route_strategy_list.py: started
+C7 tests: file 25 of 33 test_pad_full.py: 17 passed, 25 subtests passed (60.8 s)
+C7 tests: file 28 of 33 test_run_plan_page.py: started
+C7 tests: file 28 of 33 test_run_plan_page.py: 11 passed, 2 subtests passed (51.4 s)
+C7 tests: file 29 of 33 test_schema_catalog.py: started
