@@ -958,6 +958,13 @@ class KBTools:
         - the counts, the failed lines and outputs_of_steps["C7"] are in
           KB_TESTS order, so the result does not depend on which file ends
           first. With workers=1 the run is the same as before.
+
+        CHANGED (2026-10-10, kb-c7-windows): the tail of a failure has, for
+        each failed file in KB_TESTS order, a line "== <file> ==" and the
+        last 40 lines of its output (failed_tails). Before, it was the last
+        40 lines of all failed outputs joined, so K4 run 6 showed only the
+        last failed file and hid a crash. An exit code above 255 shows also
+        in hex (exit_code_text).
         """
         files = [f"{TESTS_DIR}/{name}" for name in self.kb_tests]
         missing = [f for f in files if not (draft.folder / f).is_file()]
@@ -1034,7 +1041,7 @@ class KBTools:
                 + "If the change rewords a sentence that a test protects, add a "
                 "block that says the same thing instead, or ask the owner for a "
                 "code change. The tool never changes a test."),
-                _tail("\n".join(item.output() for item in failed)))
+                failed_tails((item.rel, item.output()) for item in failed))
         draft.tests = f"{summary} ({_plural(len(files), 'test file')})"
         draft.checks.append(draft.tests)
 
@@ -1054,10 +1061,12 @@ class KBTools:
         else:
             item.result = "failed"
             lines = [line.strip() for line in output.splitlines()]
+            # CHANGED (2026-10-10, kb-c7-windows): a code above 255 shows
+            # also in hex, as "exit code 3221225477 (0xC0000005)".
             item.failed_lines = ([line.split(" - ")[0] for line in lines
                                   if line.startswith(("FAILED ", "ERROR "))]
-                                 or [f"{item.name} ended with exit code {code}"])
-            shown = count_text(found[0]) if found else f"exit code {code}"
+                                 or [f"{item.name} ended with {exit_code_text(code)}"])
+            shown = count_text(found[0]) if found else exit_code_text(code)
         self._echo(f"{item.label}: {shown} ({item.took():.1f} s)")
 
     def _c7_timeout(self, late: "_C7File", running: list, started: list,
@@ -1785,6 +1794,45 @@ def no_count_text(code: int, output: str) -> str:
 def _tail(output: str, count: int = 40) -> str:
     lines = str(output or "").rstrip().splitlines()
     return "\n".join(lines[-count:])
+
+
+# The lines of each failed file that a C7 failure keeps.
+FAILED_TAIL_LINES = 40
+
+
+def failed_tails(outputs, cap: int = HANG_TAIL_LINES) -> str:
+    """The tail of a C7 failure: for each failed file, a line "== <file> =="
+    and the last FAILED_TAIL_LINES lines of its output. ``outputs`` are
+    (path, output) pairs in KB_TESTS order. With many failed files, each file
+    keeps fewer lines, so the whole tail stays within ``cap`` lines.
+
+    Added (2026-10-10, kb-c7-windows). Before, the tail was the last 40 lines
+    of all failed outputs joined. In K4 run 6 five files failed, and the tail
+    showed only the last one (test_run_plan_page.py). The crash of
+    test_band_midpoint.py had no line.
+    """
+    outputs = list(outputs)
+    if not outputs:
+        return ""
+    each = max(0, min(FAILED_TAIL_LINES, cap // len(outputs) - 1))
+    lines = []
+    for rel, output in outputs:
+        lines.append(f"== {rel} ==")
+        if each:
+            # _tail(output, 0) would keep every line.
+            lines += _tail(output, each).splitlines()
+    return "\n".join(lines[:cap])
+
+
+def exit_code_text(code) -> str:
+    """The text "exit code N", and for a code above 255 also the code in hex.
+
+    Added (2026-10-10, kb-c7-windows). A crash on Windows ends with a status
+    code that Windows documents in hex: K4 run 6 showed exit code 3221225477,
+    which is 0xC0000005 (an access violation)."""
+    if isinstance(code, int) and code > 255:
+        return f"exit code {code} (0x{code:08X})"
+    return f"exit code {code}"
 
 
 # The words of pytest's count line, in pytest's order (KNOWN_TYPES).

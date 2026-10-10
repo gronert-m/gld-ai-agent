@@ -1311,6 +1311,22 @@ class TheHangTests(unittest.TestCase):
         subprocess.Popen([sys.executable, "-c", PROGRAM, str(FOLDER / (NAME + ".program"))])
         time.sleep(120)
 """
+# Added (2026-10-10, kb-c7-windows): a file whose pytest process ends with
+# no count line, as test_band_midpoint.py did in K4 run 6 (exit code
+# 3221225477). The process ends itself with SIGTERM: a negative exit code on
+# macOS and Linux, exit code 15 on Windows. A crash signal such as SIGABRT
+# would make macOS write a crash report.
+CRASH_TEST = """\"\"\"A stub test file whose pytest process ends at once. INVENTED.\"\"\"
+import os
+import signal
+import unittest
+
+
+class TheCrashTests(unittest.TestCase):
+
+    def test_a_crash(self):
+        os.kill(os.getpid(), signal.SIGTERM)
+"""
 SECONDS_TEXT = re.compile(r"[\d.]+ ?s\b")
 
 
@@ -1513,6 +1529,43 @@ class TheParallelC7Tests(unittest.TestCase):
         self.assertNotIn("C7 tests: file 3 of 3 test_stub_fast_fail.py: started", self.echoed)
         self.assertEqual([f"{kc.TESTS_DIR}/{name}" for name in list(files)[:2]],
                          self.headers(draft))
+
+    def test_a_crash_and_a_failure_both_show_in_the_tail(self):
+        # Added (2026-10-10, kb-c7-windows): in K4 run 6 the tail held the
+        # last 40 lines of all failed outputs joined, so it showed only
+        # test_run_plan_page.py, and the crash of test_band_midpoint.py had no
+        # line. Now each failed file has a header and its own last lines.
+        files = {"test_stub_crash.py": CRASH_TEST, "test_stub_fast_fail.py": FAST_FAIL_TEST,
+                 "test_stub_two.py": TWO_TEST}
+        _, text, _ = self.c7(files, workers=3)
+        message, _, tail = text.partition("\n<output>\n")
+        self.assertRegex(message, r"^the KB draft stopped at C7: test_stub_crash\.py, "
+                                  r"test_stub_fast_fail\.py: 1 failed, 2 passed, 1 skipped, "
+                                  r"1 warning in [\d.]+s\. test_stub_crash\.py ended with exit "
+                                  r"code -?\d+ FAILED Codes/harmonization/tests/"
+                                  r"test_stub_fast_fail\.py::TheFastFailTests::"
+                                  r"test_fails_at_once\. If the change")
+        self.assertRegex("\n".join(self.echoed),
+                         r"file 1 of 3 test_stub_crash\.py: exit code -?\d+ \(\d+\.\d s\)")
+        self.assertTrue(tail.endswith("\n</output>"), tail)
+        tail = tail[:-len("\n</output>")]
+        self.assertEqual([f"{kc.TESTS_DIR}/test_stub_crash.py",
+                          f"{kc.TESTS_DIR}/test_stub_fast_fail.py"],
+                         re.findall(r"^== (\S+) ==$", tail, re.M))
+        crash, _, failed = tail.partition(f"== {kc.TESTS_DIR}/test_stub_fast_fail.py ==")
+        # pytest -v names the test before it runs, so the crashed test shows.
+        self.assertIn("test_stub_crash.py::TheCrashTests::test_a_crash", crash)
+        self.assertIn("an invented failure", failed)
+        self.assertRegex(failed, r"1 failed in [\d.]+s")
+        self.assertNotIn("test_stub_two.py", tail)
+        self.assertLessEqual(len(tail.splitlines()), kc.HANG_TAIL_LINES)
+        # The other direction: without the two failed files, C7 passes as
+        # before, with no message and the same count text.
+        self.echoed.clear()
+        draft, text, _ = self.c7({"test_stub_two.py": TWO_TEST}, workers=3)
+        self.assertEqual("", text)
+        self.assertRegex(draft.tests,
+                         r"^2 passed, 1 skipped, 1 warning in [\d.]+s \(1 test file\)$")
 
 
 class TheDeadlineTests(KBCase):
@@ -1986,6 +2039,68 @@ class TheC7DiagnoseTests(unittest.TestCase):
                          kc.no_count_text(0, ""))
         long_line = "x" * 300
         self.assertTrue(kc.no_count_text(0, long_line).endswith(long_line))
+
+    def test_an_exit_code_above_255_shows_also_in_hex(self):
+        # Added (2026-10-10, kb-c7-windows): K4 run 6 showed exit code
+        # 3221225477. Windows documents its crash codes in hex: 0xC0000005 is
+        # an access violation.
+        self.assertEqual("exit code 3221225477 (0xC0000005)", kc.exit_code_text(3221225477))
+        self.assertEqual("exit code 256 (0x00000100)", kc.exit_code_text(256))
+        # The other direction: a code up to 255 and a signal stay as before.
+        self.assertEqual("exit code 255", kc.exit_code_text(255))
+        self.assertEqual("exit code 1", kc.exit_code_text(1))
+        self.assertEqual("exit code -6", kc.exit_code_text(-6))
+
+    def crashed(self, code: int, output: str):
+        """_c7_end on an INVENTED file that ended with ``code``."""
+        item = kc._C7File(4, 33, f"{kc.TESTS_DIR}/test_x.py", 900, "")
+        item.proc = SimpleNamespace(returncode=code)
+        item._text = output
+        item.started, item.end = 0.0, 129.3
+        echoed = []
+        with tempfile.TemporaryDirectory() as tmp:
+            kc.KBTools(Path(tmp), echo=echoed.append)._c7_end(item)
+        return item, echoed
+
+    def test_a_crashed_file_shows_its_exit_code_also_in_hex(self):
+        item, echoed = self.crashed(3221225477, "an invented line\n")
+        self.assertEqual("failed", item.result)
+        self.assertEqual(["test_x.py ended with exit code 3221225477 (0xC0000005)"],
+                         item.failed_lines)
+        self.assertEqual(["C7 tests: file 4 of 33 test_x.py: exit code 3221225477 "
+                          "(0xC0000005) (129.3 s)"], echoed)
+        # The other direction: exit code 1 with no FAILED line shows as before.
+        item, echoed = self.crashed(1, "an invented line\n")
+        self.assertEqual(["test_x.py ended with exit code 1"], item.failed_lines)
+        self.assertEqual(["C7 tests: file 4 of 33 test_x.py: exit code 1 (129.3 s)"], echoed)
+
+    def test_the_tail_of_failed_files_has_a_header_and_40_lines_each(self):
+        # Added (2026-10-10, kb-c7-windows). INVENTED outputs.
+        def output(name, count):
+            return "\n".join(f"{name} invented line {n}" for n in range(1, count + 1)) + "\n"
+
+        lines = kc.failed_tails([("t/test_a.py", output("a", 100))]).split("\n")
+        self.assertEqual(41, len(lines))
+        self.assertEqual("== t/test_a.py ==", lines[0])
+        self.assertEqual(["a invented line 61", "a invented line 100"], [lines[1], lines[-1]])
+        # A short output keeps every line, and an empty one keeps its header.
+        self.assertEqual("== t/test_a.py ==\nonly line\n== t/test_b.py ==",
+                         kc.failed_tails([("t/test_a.py", "only line\n"),
+                                          ("t/test_b.py", "")]))
+        self.assertEqual("", kc.failed_tails([]))
+        # Four files keep 40 lines each. Five files (as in K4 run 6) keep 39
+        # each, so the tail stays within HANG_TAIL_LINES.
+        for count, each in ((4, 40), (5, 39), (33, 5)):
+            outputs = [(f"t/test_{n:02d}.py", output(f"f{n}", 100)) for n in range(count)]
+            lines = kc.failed_tails(outputs).split("\n")
+            self.assertLessEqual(len(lines), kc.HANG_TAIL_LINES)
+            self.assertEqual([name for name, _ in outputs],
+                             re.findall(r"^== (\S+) ==$", "\n".join(lines), re.M))
+            self.assertEqual(count * (each + 1), len(lines))
+            self.assertEqual(f"f{count - 1} invented line 100", lines[-1])
+        # More files than the cap: the tail still stops at the cap.
+        many = [(f"t/test_{n}.py", "x\n") for n in range(kc.HANG_TAIL_LINES + 50)]
+        self.assertEqual(kc.HANG_TAIL_LINES, len(kc.failed_tails(many).split("\n")))
 
 
 if __name__ == "__main__":

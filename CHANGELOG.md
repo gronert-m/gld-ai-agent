@@ -26,9 +26,17 @@ What changed: every harmonization test now runs with a console that takes
 the theme, as on the Mac. A new file, `Codes/harmonization/tests/conftest.py`,
 does this for each test. A test that checks a console that refuses the theme
 still sets that itself. A stream that is not a terminal still gets the plain
-form. Also, pytest now prints the stack of every thread only when one C7
-test runs longer than 300 seconds (before: 60 seconds). A file limit shorter
-than 900 seconds still gives a third of that limit.
+form.
+
+pytest now prints the stack of every thread only when one C7 test runs
+longer than 300 seconds (before: 60 seconds). A file limit shorter than 900
+seconds still gives a third of that limit.
+
+When C7 fails, the output part of the message now has, for each failed file
+in the order of `KB_TESTS`, a line "== <file> ==" and the last 40 lines of
+that file. With more than four failed files, each file shows fewer lines, so
+the output part stays within 200 lines. An exit code above 255 also shows in
+hex, for example "exit code 3221225477 (0xC0000005)".
 
 Why: in the sixth laptop proof (request 20261010-083256-kb-dry-run), C7 sent
 the output of each test file to a pipe. On Windows, the console of a pipe
@@ -36,16 +44,20 @@ refuses the theme, so the tests of the styled screens got the plain form.
 Four files failed on the laptop only: `test_run_plan_page.py`,
 `test_plan_page.py`, `test_lstatus_snapshot.py` and
 `test_card_talk_followups.py`. On the Mac, the same refusal made 12 tests of
-these files fail, and with the new file they pass. In the same proof, a
-fifth file, `test_band_midpoint.py`, crashed after 129.3 seconds (exit code
-3221225477, an access violation). On the laptop a normal test can run longer
-than 60 seconds, so the stack print came during normal tests. A stack print
-while other threads run is a likely cause of the crash, but this is not
-proven.
+these files fail, and with the new file they pass.
+
+In the same proof, a fifth file, `test_band_midpoint.py`, crashed after
+129.3 seconds (exit code 3221225477, an access violation). On the laptop a
+normal test can run longer than 60 seconds, so the stack print came during
+normal tests. A stack print while other threads run is a likely cause of the
+crash, but this is not proven. The output part of that message showed only
+the last 40 lines of all failed files together. So it showed only
+`test_run_plan_page.py`, and the crash had no line.
 
 What you will see: the next laptop proof should pass these four files. If
-`test_band_midpoint.py` crashes again, the stack print was not the cause.
-The tests on the Mac do not change.
+`test_band_midpoint.py` crashes again, the stack print was not the cause,
+and the message then shows the last lines of that file. The tests on the Mac
+do not change.
 
 ---
 
