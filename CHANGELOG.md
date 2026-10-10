@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: kb-dry-run waits up to 3300 seconds (hash pending)
+
+What changed: the time limit of `kb-dry-run` is now 3300 seconds. It was
+1800 seconds.
+
+Why: the fifth laptop proof (request 20261010-070434-kb-dry-run) measured
+the laptop. The steps before the tests took about 230 seconds, and the
+test files ran 14 to 25 times slower than on the Mac. The dry run of the
+knowledge-base tool now has 3000 seconds, so the wrapper must wait
+longer than that.
+
+What you will see: a slow dry run ends with its own report, and the
+wrapper does not stop it first.
+
+---
+
 ## 2026-10-10: kb-dry-run stops every process it started at its time limit (hash pending)
 
 What changed: when the dry run of the knowledge-base tool passes its limit of

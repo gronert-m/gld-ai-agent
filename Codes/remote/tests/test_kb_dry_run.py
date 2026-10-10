@@ -101,6 +101,17 @@ def test_the_wrapper_reports_a_timeout(tmp_path, capsys):
     assert "did not end" in capsys.readouterr().out
 
 
+# DRY_RUN_SECONDS of Codes/harmonization/kb_change.py on harmonization-2.
+# That file is not on this branch, so the test holds the number.
+KB_CHANGE_DRY_RUN_SECONDS = 3000
+
+
+def test_the_limit_is_above_the_dry_run_and_below_the_watcher():
+    # K4 run 5: the wrapper limit must let the dry run end with its own
+    # report, and the watcher must not stop the wrapper first.
+    assert KB_CHANGE_DRY_RUN_SECONDS < dry.TIMEOUT_SECONDS < watcher.RUN_TIMEOUT_SECONDS
+
+
 def test_run_tree_gives_no_input_and_returns_the_exit_code(tmp_path):
     code = "import sys; data = sys.stdin.read(); sys.exit(3 if data == '' else 4)"
     assert dry.run_tree([sys.executable, "-c", code], cwd=str(tmp_path),

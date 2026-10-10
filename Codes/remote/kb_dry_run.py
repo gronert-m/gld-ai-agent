@@ -31,7 +31,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import setup_harmonization_2 as setup  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
-TIMEOUT_SECONDS = 1800
+# CHANGED (2026-10-10, K4 run 5): 1800 seconds was too short. The laptop
+# ran the steps before C7 in about 230 s and the C7 test files 14 to 25
+# times slower than the Mac. kb_change.py now gives the dry run 3000
+# seconds (DRY_RUN_SECONDS), so this limit is above it. The watcher stops
+# a run after 2 hours.
+TIMEOUT_SECONDS = 3300
 NO_TOOL = ("The harmonization-2 checkout has no {name} at {path}. Run "
            "setup-harmonization-2 first, then kb-dry-run again.")
 TIMED_OUT = ("The dry run did not end in {seconds} seconds, so it was stopped "
