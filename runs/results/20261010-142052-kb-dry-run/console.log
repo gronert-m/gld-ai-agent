@@ -81,3 +81,8 @@ C7 tests: file 29 of 33 test_schema_catalog.py: 29 passed, 354 subtests passed (
 C7 tests: file 30 of 33 test_schema_contract_audit.py: started
 C7 tests: file 27 of 33 test_route_strategy_list.py: 13 passed, 61 subtests passed (104.2 s)
 C7 tests: file 31 of 33 test_template_adapter.py: started
+C7 tests: file 26 of 33 test_plan_page.py: 1 failed, 32 passed, 38 subtests passed (162.6 s)
+C7 tests: file 32 of 33 test_thesaurus.py: started
+C7 tests: file 32 of 33 test_thesaurus.py: 22 passed, 36 subtests passed (8.4 s)
+C7 tests: file 33 of 33 test_weight_rule.py: started
+C7 tests: file 31 of 33 test_template_adapter.py: 27 passed, 56 subtests passed (21.7 s)
