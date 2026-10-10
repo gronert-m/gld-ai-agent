@@ -30,3 +30,56 @@ C7 tests: file 2 of 33 test_apprentice_rule_pages.py: no tests ran (22.4 s)
 C7 tests: file 3 of 33 test_arithmetic.py: started
 C7 tests: file 3 of 33 test_arithmetic.py: no tests ran (53.4 s)
 C7 tests: file 4 of 33 test_band_midpoint.py: started
+C7 tests: file 4 of 33 test_band_midpoint.py: stopped, it did not finish in 300 seconds (301.9 s)
+C7 tests: stopped (438.8 s)
+KB change tool dry run. The change is INVENTED. Nothing is pushed, and no pull request is opened.
+  python: C:\WBG\Python313\python.exe (3.13.7), UTF-8 mode in this process: True
+  git: C:\Program Files\Git\cmd\git.EXE. git on PATH: C:\Program Files\Git\cmd\git.EXE (the same folder).
+  base: origin/harmonization-2 83bc1a3
+
+Times (seconds)
+  fetch           3.9
+  objects         6.2
+  worktree       15.1
+  C0             76.6
+  page commit     1.1
+  C1             23.4
+  C2             48.2
+  C3             49.6
+  C4             27.9
+  C5              0.9
+  C6              1.5
+  C7            438.8
+  total         696.6
+GitHub sign-in: found. It can push to gronert-m/gld-ai-agent and open a pull request: yes. No pull request was opened.
+Result: STOPPED. the KB draft stopped at C7: test_band_midpoint.py did not finish in 300 seconds. 3 of 33 test files passed before it: test_age_domain.py, test_apprentice_rule_pages.py, test_arithmetic.py.
+<output>
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-9.1.1, pluggy-1.6.0 -- C:\WBG\Python313\python.exe
+rootdir: C:\Users\wb510859\AppData\Local\gld-kb-changes\20261010-dry-run
+plugins: anyio-4.14.2, langsmith-0.11.2
+collecting ... collected 18 items
+
+Codes/harmonization/tests/test_band_midpoint.py::TheValueTests::test_the_values PASSED [  5%]
+Codes/harmonization/tests/test_band_midpoint.py::TheBandCheckTests::test_each_problem_stops 
+Codes/harmonization/tests/test_band_midpoint.py::TheBandCheckTests::test_each_problem_stops PASSED [ 11%]
+Codes/harmonization/tests/test_band_midpoint.py::TheBandCheckTests::test_good_bands_pass PASSED [ 16%]
+Codes/harmonization/tests/test_band_midpoint.py::TheBandCheckTests::test_the_approved_empstat_is_needed PASSED [ 22%]
+Codes/harmonization/tests/test_band_midpoint.py::TheSchemaTests::test_a_band_proposal_validates PASSED [ 27%]
+Codes/harmonization/tests/test_band_midpoint.py::TheSchemaTests::test_an_interval_imputation_still_runs_the_interval_block PASSED [ 33%]
+Codes/harmonization/tests/test_band_midpoint.py::TheSchemaTests::test_the_registry_and_the_policies PASSED [ 38%]
+Codes/harmonization/tests/test_band_midpoint.py::TheSchemaTests::test_unitwage_refuses_the_shape PASSED [ 44%]
+Codes/harmonization/tests/test_band_midpoint.py::TheInputTests::test_the_code_inputs PASSED [ 50%]
+Codes/harmonization/tests/test_band_midpoint.py::TheInputTests::test_the_executor_gives_the_values PASSED [ 55%]
+Codes/harmonization/tests/test_band_midpoint.py::TheInputTests::test_the_store_names_empstat_when_it_has_no_approval PASSED [ 61%]
+Codes/harmonization/tests/test_band_midpoint.py::TheLogicTests::test_the_logic_line PASSED [ 66%]
+Codes/harmonization/tests/test_band_midpoint.py::TheLogicTests::test_the_prompt_holds_the_paragraph PASSED [ 72%]
+Codes/harmonization/tests/test_band_midpoint.py::ThePageTests::test_the_contracts_after_the_pin_say_the_same 
+Codes/harmonization/tests/test_band_midpoint.py::ThePageTests::test_the_contracts_after_the_pin_say_the_same PASSED [ 77%]
+Codes/harmonization/tests/test_band_midpoint.py::ThePageTests::test_the_pages_hold_the_rules 
+Codes/harmonization/tests/test_band_midpoint.py::ThePageTests::test_the_pages_hold_the_rules PASSED [ 83%]
+Codes/harmonization/tests/test_band_midpoint.py::ThePageTests::test_the_pinned_pages_do_not_hold_the_rules 
+Codes/harmonization/tests/test_band_midpoint.py::ThePageTests::test_the_pinned_pages_do_not_hold_the_rules PASSED [ 88%]
+Codes/harmonization/tests/test_band_midpoint.py::TheWageRunTests::test_a_skipped_empstat_makes_the_wage_card_wait PASSED [ 94%]
+Codes/harmonization/tests/test_band_midpoint.py::TheWageRunTests::test_the_band_card_and_the_unit_card
+</output>
