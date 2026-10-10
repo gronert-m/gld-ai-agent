@@ -63,6 +63,7 @@ import gld_settings  # noqa: E402
 import kb_pages as kp  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
+from schema_catalog import git_object  # noqa: E402
 
 REPO = HERE.parents[1]
 SCHEMA = kp.SCHEMA
@@ -227,6 +228,29 @@ def git_bytes(git: cc.Git, args, cwd) -> subprocess.CompletedProcess:
                           stdin=subprocess.DEVNULL, timeout=cc.GIT_LOCAL_SECONDS)
 
 
+def status_names(git: cc.Git, args, cwd) -> list[str]:
+    """The file names of "git status --porcelain -z", each name whole.
+
+    Added (2026-10-10, kb-windows-paths). The C0 message damaged the first
+    name: Git.out strips the output, so the first line lost its leading
+    space, and line[3:] then cut the first character of the name field.
+    Without -z, git also puts a name with a space in quotes. With -z, git
+    gives each name whole and with no quotes. After a rename or a copy (R or
+    C), the next field is the old name.
+    """
+    fields = git.run(["status", "--porcelain", "-z", *args], cwd).stdout.split("\0")
+    names = []
+    index = 0
+    while index < len(fields):
+        entry = fields[index]
+        index += 1
+        if len(entry) > 3:
+            names.append(entry[3:])
+            if entry[0] in "RC":
+                index += 1
+    return names
+
+
 def unlisted_kb_tests(folder: Path) -> list[str]:
     """Test files of ``folder`` that read the knowledge base and miss KB_TESTS."""
     found = []
@@ -280,7 +304,7 @@ class GitKnowledge(kp.Knowledge):
         return self._rels
 
     def show(self, path: str) -> str:
-        done = git_bytes(self.git, ["show", f"{self.commit}:{path}"], self.cwd)
+        done = git_bytes(self.git, ["show", git_object(self.commit, path)], self.cwd)
         if done.returncode != 0:
             raise KBError(f"{path} is not in {self.commit[:7]}.")
         return done.stdout.decode("utf-8", errors="replace")
@@ -642,13 +666,14 @@ class KBTools:
         git = self.git()
         done = self._python(folder, env, [CATALOG, "--build"], "C0", draft.times,
                             draft.outputs_of_steps)
-        status = git.out(["status", "--porcelain", "--", SCHEMA], folder)
+        # CHANGED (2026-10-10, kb-windows-paths): status_names gives each
+        # name whole. The message cut a character of the first name.
+        files = status_names(git, ["--", SCHEMA], folder)
         audit = None
-        if done["returncode"] == 0 and not status:
+        if done["returncode"] == 0 and not files:
             audit = self._python(folder, env, [AUDIT, "--check"], "C0", draft.times,
                                  draft.outputs_of_steps)
-        if done["returncode"] != 0 or status or audit["returncode"] != 0:
-            files = [line[3:] for line in status.splitlines()]
+        if done["returncode"] != 0 or files or audit["returncode"] != 0:
             what = (", ".join(files) if files else
                     "the build failed" if done["returncode"] else
                     "the audit check failed")
@@ -821,7 +846,7 @@ class KBTools:
             if git.run(["merge-base", "--is-ancestor", pin, "HEAD"], folder,
                        check=False).returncode:
                 problems.append(f"the pin of {variable} is not in the history of HEAD")
-            shown = git_bytes(git, ["show", f"{pin}:{SCHEMA}/{rel}"], folder)
+            shown = git_bytes(git, ["show", git_object(pin, f"{SCHEMA}/{rel}")], folder)
             tree = (folder / SCHEMA / rel).read_bytes().replace(b"\r\n", b"\n")
             if shown.returncode or shown.stdout != tree:
                 problems.append(f"the page of {variable} at the pin differs from the tree")
@@ -899,7 +924,7 @@ class KBTools:
             if name not in allowed:
                 problems.append(f"{name} is not a file this change may touch")
         for name in names:
-            blob = git_bytes(git, ["show", f"HEAD:{name}"], folder)
+            blob = git_bytes(git, ["show", git_object("HEAD", name)], folder)
             if blob.returncode:
                 problems.append(f"{name} was removed")
                 continue
@@ -909,11 +934,10 @@ class KBTools:
                 problems.append(f"{name} is not UTF-8")
             if b"\r" in blob.stdout:
                 problems.append(f"{name} holds a CR byte")
-        status = git.run(["status", "--porcelain", "--untracked-files=all"],
-                         folder).stdout.strip()
-        if status:
-            problems.append("files changed outside the commits: "
-                            + ", ".join(line[3:] for line in status.splitlines()))
+        # CHANGED (2026-10-10, kb-windows-paths): each name whole, as in C0.
+        changed = status_names(git, ["--untracked-files=all"], folder)
+        if changed:
+            problems.append("files changed outside the commits: " + ", ".join(changed))
         draft.contracts = sorted(
             n.split("contract_", 1)[1][:-len(".json")] for n in names
             if n.startswith(f"{SCHEMA}/contract schema/contract_"))
@@ -924,9 +948,9 @@ class KBTools:
     def _audit_only_pins(self, draft: Draft, pinned: set) -> bool:
         git, folder = self.git(), draft.folder
         try:
-            base = json.loads(git_bytes(git, ["show", f"{draft.base}:{AUDIT_JSON}"],
+            base = json.loads(git_bytes(git, ["show", git_object(draft.base, AUDIT_JSON)],
                                         folder).stdout.decode("utf-8"))
-            head = json.loads(git_bytes(git, ["show", f"HEAD:{AUDIT_JSON}"],
+            head = json.loads(git_bytes(git, ["show", git_object("HEAD", AUDIT_JSON)],
                                         folder).stdout.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return False
@@ -947,9 +971,9 @@ class KBTools:
             return "unchanged"
         git = self.git()
         try:
-            base = json.loads(git_bytes(git, ["show", f"{draft.base}:{path}"],
+            base = json.loads(git_bytes(git, ["show", git_object(draft.base, path)],
                                         draft.folder).stdout.decode("utf-8"))
-            head = json.loads(git_bytes(git, ["show", f"HEAD:{path}"],
+            head = json.loads(git_bytes(git, ["show", git_object("HEAD", path)],
                                         draft.folder).stdout.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return "changed"
@@ -1045,7 +1069,8 @@ class KBTools:
                 here = (self.repo_root / name).read_bytes().replace(b"\r\n", b"\n")
             except OSError:
                 here = None
-            there = git_bytes(self.git(), ["show", f"{kb.commit}:{name}"], self.repo_root)
+            there = git_bytes(self.git(), ["show", git_object(kb.commit, name)],
+                              self.repo_root)
             same = here is not None and there.returncode == 0 and here == there.stdout
             lines.append(f"The contract of {variable} on this laptop equals the one "
                          f"at origin: {'yes' if same else 'no'}.")
@@ -1323,7 +1348,8 @@ class KBTools:
         if not self._has(sha):
             self._retry(["fetch", "--quiet", "--no-write-fetch-head", "origin", sha],
                         self.repo_root)
-        shown = git_bytes(git, ["show", f"{sha}:{RECORDS}/{name}.json"], self.repo_root)
+        shown = git_bytes(git, ["show", git_object(sha, f"{RECORDS}/{name}.json")],
+                          self.repo_root)
         if shown.returncode:
             raise KBError(f"{branch} holds no record {RECORDS}/{name}.json, so it "
                           "cannot be drafted again.")

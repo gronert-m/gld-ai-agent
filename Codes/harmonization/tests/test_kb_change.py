@@ -19,16 +19,27 @@ The tests run in both directions: correct work passes, and each fault is
 refused or stopped. One slow test drafts an INVENTED change on a clone of
 this repository with the real chain and the real KB_TESTS. It runs only with
 GLD_KB_SLOW=1 and takes about two minutes.
+
+CHANGED (2026-10-10, kb-windows-paths): new tests for K4 run 2 (request
+20261010-021158-kb-dry-run). On Windows the audit check stopped, because
+git show got <rev>:<path> with "\\" in the path. TheWindowsObjectNameTests
+give the chain Windows paths and check each git object name. The same tests
+with the old conversion (str) show the exit code 128 of the laptop.
+TheObjectNameRuleTests read the four chain modules and refuse a <rev>:<path>
+that does not come from git_object. TheStatusNameTests and a C0 test check
+that the C0 message names each file whole. No earlier assertion changed.
 """
 from __future__ import annotations
 
+import ast
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +53,7 @@ import code_change as cc  # noqa: E402
 import code_change_fakes as fakes  # noqa: E402
 import kb_change as kc  # noqa: E402
 import kb_pages as kp  # noqa: E402
+import schema_catalog as catalog  # noqa: E402
 import ui  # noqa: E402
 
 REAL_GIT = fakes.REAL_GIT
@@ -294,6 +306,11 @@ def stipend(**changes) -> dict:
 
 def _no_real_network(*args, **kwargs):
     raise AssertionError("a test tried to build the real GitHub opener")
+
+
+def old_status_names(git, args, cwd) -> list:
+    """The status parse of d42c304: Git.out strips the output, then line[3:]."""
+    return [line[3:] for line in git.out(["status", "--porcelain", *args], cwd).splitlines()]
 
 
 @needs_git
@@ -568,6 +585,22 @@ class TheDraftTests(KBCase):
         self.assertEqual([], self.panels)
         self.assertEqual([], self.kb_branches())
         self.assertEqual([("kb_change_drafted", "stopped")], self.kinds())
+
+    def test_c0_names_each_changed_file_whole(self):
+        """Added (2026-10-10, kb-windows-paths). Two INVENTED stale contracts."""
+        names = [f"{S}/contract schema/contract_{v}.json" for v in ("empstat", "urban")]
+        self.world.push_commit("harmonization-2", {name: "{}\n" for name in names},
+                               "Two invented stale contracts")
+        whole = ("the KB draft stopped at C0: harmonization-2 itself fails the check: "
+                 + ", ".join(names) + ". A code change must rebuild it first.")
+        _, text = self.propose()
+        self.assertIn(whole, text)
+        self.assertEqual([("kb_change_drafted", "stopped")], self.kinds())
+        # The parse of d42c304 damages the first name, as on the laptop.
+        with mock.patch.object(kc, "status_names", old_status_names):
+            _, text = self.propose()
+        self.assertNotIn(whole, text)
+        self.assertIn(f'{names[0]}", "{names[1]}"', text)
 
     def test_c7_stops_before_the_question_and_names_the_test(self):
         tools, text = self.propose(stipend(page_edits=[
@@ -891,6 +924,287 @@ class TheListTests(unittest.TestCase):
     def test_the_tools_are_named_and_one_is_gated(self):
         self.assertEqual(("read_knowledge", "propose_kb_change"), kc.TOOL_NAMES)
         self.assertEqual(("propose_kb_change",), kc.GATED_TOOL_NAMES)
+
+
+# Added (2026-10-10, kb-windows-paths): the git object names of the chain.
+REPO = HARMONIZATION.parents[1]
+WINDOWS_PAGE = PureWindowsPath("Environment Prepping\\GLD Schema\\SUR\\VAR-x.md")
+POSIX_PAGE = "Environment Prepping/GLD Schema/SUR/VAR-x.md"
+ISCED_PAGE = f"{S}/SUR/VAR-isced_version.md"
+EMPSTAT_PAGE = f"{S}/{EMPSTAT}"
+CHAIN_MODULES = (kc.AUDIT, kc.CATALOG, "Codes/harmonization/kb_change.py",
+                 "Codes/harmonization/kb_pages.py")
+
+
+def load_audit():
+    """build_contract_output_audit.py as a module, as test_schema_contract_audit does."""
+    spec = importlib.util.spec_from_file_location("kb_windows_audit", REPO / kc.AUDIT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class WindowsFolder:
+    """A folder whose paths come back as Windows gives them.
+
+    relative_to() joins the parts with "\\", as str(Path) does on Windows.
+    "/" gives the real path, so the files are read as before.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def __truediv__(self, name):
+        return self.path / name
+
+    def rglob(self, pattern):
+        return [WindowsFolder(p) for p in self.path.rglob(pattern)]
+
+    def relative_to(self, other):
+        return PureWindowsPath(*self.path.relative_to(other).parts)
+
+
+REAL_CHECK_OUTPUT = subprocess.check_output
+
+
+class GitSpy:
+    """subprocess.check_output that records each git object name."""
+
+    def __init__(self):
+        self.names = []
+
+    def __call__(self, args, **kwargs):
+        if args[:2] == ["git", "show"]:
+            self.names.append(args[2])
+        return REAL_CHECK_OUTPUT(args, **kwargs)
+
+
+GIT_COMMANDS = ("show", "cat-file", "ls-tree", "rev-parse", "log", "diff", "grep",
+                "merge-base", "rev-list", "status", "add", "commit", "worktree",
+                "config", "remote", "blame", "archive", "checkout", "push", "fetch",
+                "ls-remote")
+# A <src>:<dst> of these commands is a refspec, not a git object name.
+REFSPEC_COMMANDS = ("push", "fetch", "ls-remote")
+
+
+def _builds_a_colon(node) -> bool:
+    """An f-string or a "+" of texts that puts a ":" between two parts."""
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(part, ast.Constant) and ":" in str(part.value)
+                   for part in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return any(isinstance(part, ast.Constant) and isinstance(part.value, str)
+                   and ":" in part.value for part in ast.walk(node))
+    return False
+
+
+def object_names(source: str) -> tuple[int, list[str]]:
+    """The git object names of the git argument lists of ``source``.
+
+    Gives the number made by git_object(...) and the text of each one that
+    is made in another way (an f-string or a "+").
+    """
+    made, other = 0, []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.List) or not node.elts:
+            continue
+        words = node.elts
+        if isinstance(words[0], ast.Constant) and words[0].value == "git":
+            words = words[1:]
+        if (not words or not isinstance(words[0], ast.Constant)
+                or words[0].value not in GIT_COMMANDS
+                or words[0].value in REFSPEC_COMMANDS):
+            continue
+        for word in words[1:]:
+            name = (getattr(word.func, "id", None) or getattr(word.func, "attr", None)
+                    if isinstance(word, ast.Call) else None)
+            if name == "git_object":
+                made += 1
+            elif _builds_a_colon(word):
+                other.append(ast.unparse(word))
+    return made, other
+
+
+class TheObjectPathHelperTests(unittest.TestCase):
+
+    def test_a_windows_path_gets_forward_slashes(self):
+        self.assertEqual(POSIX_PAGE, catalog.git_path(WINDOWS_PAGE))
+        self.assertEqual(POSIX_PAGE, catalog.git_path(str(WINDOWS_PAGE)))
+        self.assertEqual("b01a198:" + POSIX_PAGE, catalog.git_object("b01a198", WINDOWS_PAGE))
+
+    def test_a_posix_path_stays_as_it_is(self):
+        self.assertEqual(POSIX_PAGE, catalog.git_path(POSIX_PAGE))
+        self.assertEqual(POSIX_PAGE, catalog.git_path(PurePosixPath(POSIX_PAGE)))
+        self.assertEqual("HEAD:" + POSIX_PAGE, catalog.git_object("HEAD", POSIX_PAGE))
+
+    def test_the_old_conversion_gives_backslashes(self):
+        """str() of a Windows path, the conversion of the K4 run 2 audit."""
+        self.assertEqual("Environment Prepping\\GLD Schema\\SUR\\VAR-x.md", str(WINDOWS_PAGE))
+
+
+@needs_git
+class TheWindowsObjectNameTests(unittest.TestCase):
+    """Each chain function that names a file in a commit, given Windows paths."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.audit = load_audit()
+        cls.sources = json.loads((catalog.ROOT / "schema-sources.json").read_text(
+            encoding="utf-8"))
+
+    def old_conversion(self):
+        """git_path as str(): the object name of the old code."""
+        return mock.patch.object(catalog, "git_path", str)
+
+    def guidance(self):
+        spy = GitSpy()
+        with mock.patch.object(self.audit, "ROOT", WindowsFolder(self.audit.ROOT)), \
+                mock.patch.object(self.audit.subprocess, "check_output", spy):
+            try:
+                return self.audit._guidance_metadata("isced_version", self.sources), spy
+            except subprocess.CalledProcessError as error:
+                return error, spy
+
+    def test_the_audit_reads_a_page_found_with_a_windows_path(self):
+        self.assertNotIn("isced_version", self.sources["files"])
+        (metadata, path), spy = self.guidance()
+        self.assertEqual("isced_version", metadata["variable_name"])
+        self.assertEqual(ISCED_PAGE, path)
+        commit, _ = catalog.guidance_source("isced_version", self.sources)
+        self.assertEqual([f"{commit}:{ISCED_PAGE}"], spy.names)
+
+    def test_the_old_audit_conversion_stops_with_exit_code_128(self):
+        """The K4 run 2 result: git show exits 128 on a backslash path."""
+        with self.old_conversion():
+            error, spy = self.guidance()
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+        self.assertEqual(128, error.returncode)
+        self.assertEqual(1, len(spy.names))
+        self.assertTrue(spy.names[0].endswith(
+            ":Environment Prepping\\GLD Schema\\SUR\\VAR-isced_version.md"), spy.names)
+
+    def test_the_audit_with_windows_paths_gives_the_committed_bytes(self):
+        audit = self.audit
+        with mock.patch.object(audit, "ROOT", WindowsFolder(audit.ROOT)):
+            document = audit.build_document()
+        rendered = {
+            audit.JSON_OUT: json.dumps(document, ensure_ascii=False, indent=2) + "\n",
+            audit.CSV_OUT: audit.render_csv(document),
+            audit.MD_OUT: audit.render_markdown(document)}
+        for path, text in rendered.items():
+            self.assertEqual(path.read_bytes(), text.encode("utf-8"), path.name)
+
+    def windows_sources(self, variable, path):
+        files = dict(self.sources["files"], **{variable: path})
+        return dict(self.sources, files=files)
+
+    def test_the_catalog_reads_a_page_named_with_a_windows_path(self):
+        expected = catalog.load_guidance("empstat", self.sources)
+        windows = PureWindowsPath(EMPSTAT_PAGE)
+        for path in (windows, str(windows)):
+            with self.subTest(path=repr(path)):
+                found = catalog.load_guidance("empstat", self.windows_sources("empstat", path))
+                self.assertEqual(expected, found)
+                self.assertEqual(EMPSTAT_PAGE, found[2]["path"])
+
+    def test_the_old_catalog_conversion_stops_with_exit_code_128(self):
+        sources = self.windows_sources("empstat", str(PureWindowsPath(EMPSTAT_PAGE)))
+        with self.old_conversion(), mock.patch.object(catalog.subprocess, "check_output",
+                                                      GitSpy()) as spy:
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                catalog.load_guidance("empstat", sources)
+        self.assertEqual(128, caught.exception.returncode)
+        self.assertIn("\\GLD Schema\\LAB\\VAR-empstat.md", spy.names[0])
+
+    def test_the_kb_tool_shows_a_file_named_with_a_windows_path(self):
+        head = fakes.git(REPO, "rev-parse", "HEAD")
+        kb = kc.GitKnowledge(cc.Git(REAL_GIT), REPO, head)
+        expected = kb.show(EMPSTAT_PAGE)
+        self.assertIn("variable_name: empstat", expected)
+        self.assertEqual(expected, kb.show(PureWindowsPath(EMPSTAT_PAGE)))
+        with self.old_conversion():
+            with self.assertRaises(kc.KBError) as caught:
+                kb.show(PureWindowsPath(EMPSTAT_PAGE))
+        self.assertIn(f"is not in {head[:7]}", str(caught.exception))
+        self.assertEqual(f"{head}:{str(PureWindowsPath(EMPSTAT_PAGE))}",
+                         kb.git.calls[-1][-1])
+
+
+class TheObjectNameRuleTests(unittest.TestCase):
+    """No chain module builds a <rev>:<path> object name without git_object."""
+
+    # The git object names of each module (the call sites of git_object).
+    EXPECTED = {kc.AUDIT: 5, kc.CATALOG: 1, "Codes/harmonization/kb_change.py": 9,
+                "Codes/harmonization/kb_pages.py": 0}
+
+    def test_every_object_name_of_the_chain_comes_from_git_object(self):
+        self.assertEqual(set(CHAIN_MODULES), set(self.EXPECTED))
+        for rel in CHAIN_MODULES:
+            with self.subTest(module=rel):
+                made, other = object_names((REPO / rel).read_text(encoding="utf-8"))
+                self.assertEqual([], other)
+                self.assertEqual(self.EXPECTED[rel], made)
+
+    def test_the_rule_finds_an_object_name_made_in_the_old_way(self):
+        """INVENTED lines in the forms of d42c304, and the allowed forms."""
+        source = "\n".join([
+            "subprocess.check_output(['git', 'show', f'{commit}:{path}'], cwd=REPO)",
+            "subprocess.check_output(['git', 'show', commit + ':' + path], cwd=REPO)",
+            "git_bytes(git, ['show', f'HEAD:{name}'], folder)",
+            "git.run(['cat-file', '-e', f'{sha}:{path}'], folder)",
+            "git_bytes(git, ['show', git_object('HEAD', name)], folder)",
+            "catalog.git_object(commit, path)",
+            "git.run(['push', 'origin', f'HEAD:refs/heads/{branch}'], folder)",
+            "git.run(['rev-parse', f'{BASE_REF}^{{commit}}'], folder)"])
+        made, other = object_names(source)
+        self.assertEqual(1, made)
+        self.assertEqual(["f'{commit}:{path}'", "commit + ':' + path", "f'HEAD:{name}'",
+                          "f'{sha}:{path}'"], other)
+
+    @needs_git
+    def test_the_rule_finds_the_fifteen_old_object_names_of_d42c304(self):
+        old = "d42c3045"
+        if subprocess.run([REAL_GIT, "cat-file", "-e", old + "^{commit}"], cwd=str(REPO),
+                          capture_output=True).returncode:
+            self.skipTest("d42c304 is not in this clone")
+        found = {}
+        for rel in CHAIN_MODULES:
+            source = fakes.git(REPO, "show", catalog.git_object(old, rel))
+            found[rel] = object_names(source)
+        self.assertEqual({rel: 0 for rel in CHAIN_MODULES},
+                         {rel: made for rel, (made, _) in found.items()})
+        self.assertEqual([5, 1, 9, 0], [len(other) for _, other in found.values()])
+
+
+@needs_git
+class TheStatusNameTests(unittest.TestCase):
+    """status_names gives each name of git status whole (C0 and C8)."""
+
+    def test_each_name_is_whole_and_has_no_quotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            env = fakes.git_environment(tmp)
+            repo = tmp / "repo"
+            repo.mkdir()
+            fakes.git(repo, "init", "--quiet", "-b", "main", env=env)
+            folder = "Env Prep/GLD Schema"
+            fakes.write_files(repo, {f"{folder}/x y.json": "{}\n", f"{folder}/z.json": "{}\n",
+                                     f"{folder}/old.json": "{}\n"})
+            fakes.git(repo, "add", "-A", env=env)
+            fakes.git(repo, "commit", "--quiet", "-m", "Invented files", env=env)
+            fakes.write_files(repo, {f"{folder}/x y.json": "[]\n", f"{folder}/z.json": "[]\n",
+                                     f"{folder}/new file.json": "{}\n"})
+            fakes.git(repo, "mv", f"{folder}/old.json", f"{folder}/re named.json", env=env)
+            git = cc.Git(REAL_GIT)
+            with mock.patch.dict(os.environ, env):
+                names = kc.status_names(git, ["--untracked-files=all", "--", folder], repo)
+                old = old_status_names(git, ["--untracked-files=all", "--", folder], repo)
+        expected = [f"{folder}/re named.json", f"{folder}/x y.json", f"{folder}/z.json",
+                    f"{folder}/new file.json"]
+        self.assertEqual(sorted(expected), sorted(names))
+        self.assertEqual(len(expected), len(names))
+        self.assertNotEqual(sorted(expected), sorted(old))
+        self.assertTrue([n for n in old if n.startswith('"') or n.endswith('"')], old)
 
 
 @needs_git

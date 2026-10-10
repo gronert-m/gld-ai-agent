@@ -20,6 +20,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: the laptop audit check no longer stops on a backslash path (hash: pending)
+
+What changed: every **git object name** (GLOSSARY.md) of the
+knowledge-base chain has "/" in its path on every system.
+- `Codes/harmonization/schema_catalog.py` has two small functions,
+  `git_path()` and `git_object()`. They put "/" between the folder names.
+- `Environment Prepping/GLD Schema/build_contract_output_audit.py` uses
+  them. It found the page of a deferred variable such as `isced_version`
+  with a Windows path, and it gave that path with "\" to `git show`.
+- `schema_catalog.py` and `Codes/harmonization/kb_change.py` use
+  `git_object()` for each file they read from a commit. Their paths had
+  "/" already, so nothing else changes for them.
+- The C0 message of `kb_change.py` names each changed file whole. It cut a
+  character of the first name and put the names in quotes. The C8 message
+  "files changed outside the commits" has the same fix.
+- New tests give the chain Windows paths, and with the old code they show
+  the laptop error. A test reads the four chain modules and finds any file
+  name in a commit that does not come from `git_object()`.
+
+Why: the second laptop proof (K4, request 20261010-021158-kb-dry-run)
+passed the C0 build, and then the audit check stopped. git answered
+"fatal: path 'Environment Prepping\GLD Schema\SUR\VAR-isced_version.md'
+exists on disk, but not in 'b01a198...'" and exited with code 128. The
+path in `<commit>:<path>` must have "/", but Windows writes "\".
+
+What you will see: the audit check of C0 on the laptop no longer stops on
+a backslash path. The next KB dry run (K4 run 3) shows the result. If the
+base check finds changed files, the message names each file in full. On this Mac a build and an audit give the same bytes as before, so no
+contract changes, and no agent asks the rebuild question.
+
+---
+
 ## 2026-10-09: the catalog build and the audit write LF line ends on Windows too (hash: pending)
 
 What changed: every file that the knowledge-base chain writes now has

@@ -493,10 +493,13 @@ def _guidance_metadata(variable, sources):
         candidates = list(ROOT.rglob(f'VAR-{variable}.md'))
         if len(candidates) != 1:
             raise ValueError(f'Expected one guidance file for {variable}, found {len(candidates)}')
-        path = str(candidates[0].relative_to(REPO))
+        # CHANGED (2026-10-10, kb-windows-paths): "/" between the parts on
+        # every system. On Windows str() gave "\", and git show exited 128
+        # (K4 run 2). The path is also the guidance_path of the audit.
+        path = catalog.git_path(candidates[0].relative_to(REPO))
     commit, _branch = catalog.guidance_source(variable, sources)
     raw = subprocess.check_output(
-        ['git', 'show', f"{commit}:{path}"], cwd=REPO)
+        ['git', 'show', catalog.git_object(commit, path)], cwd=REPO)
     text = raw.decode('utf-8')
     match = re.match(r'\A---\s*\n(.*?)\n---\s*\n', text, re.S)
     if not match:
@@ -526,7 +529,8 @@ def extract_official_alignment(official_repo, baseline, variables, sources):
     commit = baseline['commit']
     template_item = baseline['files']['template']
     template_raw = subprocess.check_output(
-        ['git', 'show', f"{commit}:{template_item['path']}"], cwd=official_repo)
+        ['git', 'show', catalog.git_object(commit, template_item['path'])],
+        cwd=official_repo)
     template_text = template_raw.decode('utf-8')
     definitions = _stata_value_definitions(template_text)
     manual_by_module = {
@@ -544,7 +548,8 @@ def extract_official_alignment(official_repo, baseline, variables, sources):
         if manual_key not in manuals:
             item = baseline['files'][manual_key]
             raw = subprocess.check_output(
-                ['git', 'show', f"{commit}:{item['path']}"], cwd=official_repo)
+                ['git', 'show', catalog.git_object(commit, item['path'])],
+                cwd=official_repo)
             manuals[manual_key] = raw.decode('utf-8')
         manual = manuals[manual_key]
         heading_count = len(re.findall(
@@ -917,7 +922,8 @@ def verify_official(repo, baseline):
     if head != baseline['commit']:
         raise ValueError(f'{ref} is {head}, expected {baseline["commit"]}')
     for name, item in baseline['files'].items():
-        raw = subprocess.check_output(['git', 'show', f'{baseline["commit"]}:{item["path"]}'], cwd=repo)
+        raw = subprocess.check_output(
+            ['git', 'show', catalog.git_object(baseline['commit'], item['path'])], cwd=repo)
         digest = hashlib.sha256(raw).hexdigest()
         if digest != item['sha256']:
             raise ValueError(f'Official source hash mismatch for {name}: {digest}')
@@ -941,7 +947,9 @@ def write_or_check(check=False, official_repo=None, adapter_repo=None):
         if head != adapter['commit']:
             raise ValueError('Runtime adapter commit is unavailable')
         for name, item in adapter['files'].items():
-            raw = subprocess.check_output(['git', 'show', f"{adapter['commit']}:{item['path']}"], cwd=adapter_repo)
+            raw = subprocess.check_output(
+                ['git', 'show', catalog.git_object(adapter['commit'], item['path'])],
+                cwd=adapter_repo)
             if hashlib.sha256(raw).hexdigest() != item['sha256']:
                 raise ValueError(f'Runtime adapter source hash mismatch for {name}')
     rendered = {

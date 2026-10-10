@@ -12,7 +12,7 @@ import copy
 import csv
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 import re
 import subprocess
 from typing import NamedTuple
@@ -823,11 +823,34 @@ def guidance_source(variable, sources):
     )
 
 
+def git_path(path):
+    """Return the path of a file inside a commit, with "/" between its parts.
+
+    Added (2026-10-10, kb-windows-paths). On Windows, str() of a Path puts
+    "\\" between the parts, and git show <rev>:<path> then exits 128 (K4 run
+    2). A PurePath gives its as_posix() form. A text gets each "\\" changed
+    to "/", because no file of the repository has a "\\" in its name.
+    """
+    if isinstance(path, PurePath):
+        return path.as_posix()
+    return str(path).replace('\\', '/')
+
+
+def git_object(rev, path):
+    """Return the git object name <rev>:<path> of a file in a commit.
+
+    Added (2026-10-10, kb-windows-paths). Every git object name of the
+    knowledge-base chain comes from this function, so the path has "/" on
+    every system. test_kb_change.py checks the chain modules for this rule.
+    """
+    return f'{rev}:{git_path(path)}'
+
+
 def load_guidance(variable, sources):
     import yaml
-    path = sources['files'][variable]
+    path = git_path(sources['files'][variable])
     commit, _branch = guidance_source(variable, sources)
-    raw = subprocess.check_output(['git', 'show', commit + ':' + path], cwd=REPO)
+    raw = subprocess.check_output(['git', 'show', git_object(commit, path)], cwd=REPO)
     text = raw.decode('utf-8')
     match = re.match(r'\A---\s*\n(.*?)\n---\s*\n', text, re.S)
     if not match:

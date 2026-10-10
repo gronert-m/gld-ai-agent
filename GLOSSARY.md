@@ -4090,3 +4090,12 @@ bytes ("\r\n"), the line end of Windows. The repository keeps every text
 file with LF line ends (`.gitattributes` says `* text eol=lf`). Python on
 Windows writes CRLF line ends unless the code asks for LF
 (`newline="\n"`), so each writer of the knowledge-base chain asks for LF.
+
+**Git object name.** The name of one file in one commit, in the form
+`<commit>:<path>`, for example
+`b01a198:Environment Prepping/GLD Schema/SUR/VAR-isced_version.md`.
+`git show` reads the file with it. The path must have "/" between the
+folder names on every system. Windows writes a path with "\", and git then
+does not find the file (exit code 128). In the knowledge-base chain, each
+git object name comes from `git_object()` of `schema_catalog.py`, which
+puts "/" in the path.
