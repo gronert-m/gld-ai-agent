@@ -174,20 +174,33 @@ class NoProcessTests(unittest.TestCase):
     owner's Windows laptop the message was "subprocess.Popen,
     subprocess.Popen" only. A refused start starts no process, because the
     refusal comes before the start. Only the last test starts one process,
-    after its block."""
+    after its block.
+
+    CHANGED (2026-10-10, kb-c7-win2 round 1): the tests looked for the
+    quoted list items, for example "'-c'". On Windows, subprocess makes
+    one command line from the list (list2cmdline) before the audit event,
+    so the message holds 'C:\\...\\python.exe -c pass' and no "'-c'".
+    The tests now look for each word with a quote or a space on each side
+    (_word). This fits the list form and the command line form."""
+
+    @staticmethod
+    def _word(word: str) -> str:
+        """A regex for one word of the command in the message: '-c' in
+        the list form (macOS, Linux), or -c in the command line (Windows)."""
+        return rf"[' ]{re.escape(word)}[' ]"
 
     def test_a_start_fails_the_block_and_names_the_command_and_the_line(self):
         with self.assertRaises(AssertionError) as caught:
             with fx.no_process():
                 line = sys._getframe().f_lineno + 2
-                with self.assertRaisesRegex(AssertionError, "'-c'"):
+                with self.assertRaisesRegex(AssertionError, self._word("-c")):
                     subprocess.run([sys.executable, "-c", "pass"], check=False)
         message = str(caught.exception)
         self.assertTrue(message.startswith("the command started a process:"),
                         message)
         self.assertIn("subprocess.Popen", message)
-        self.assertIn("'-c'", message)
-        self.assertIn("'pass'", message)
+        self.assertRegex(message, self._word("-c"))
+        self.assertRegex(message, self._word("pass"))
         self.assertIn("repository frame Codes/harmonization/tests/"
                       f"test_plan_page.py:{line};", message)
         # The innermost frame outside the repository is the start itself.
@@ -215,8 +228,8 @@ class NoProcessTests(unittest.TestCase):
                         pass
         lines = str(caught.exception).split("\n")
         self.assertEqual(3, len(lines))
-        self.assertIn("'-c'", lines[1])
-        self.assertIn("'-V'", lines[2])
+        self.assertRegex(lines[1], self._word("-c"))
+        self.assertRegex(lines[2], self._word("-V"))
 
     def test_a_block_with_no_start_passes(self):
         with fx.no_process():
