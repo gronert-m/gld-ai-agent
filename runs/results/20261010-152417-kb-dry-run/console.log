@@ -57,3 +57,13 @@ C7 tests: file 17 of 33 test_labor_rules.py: 22 passed, 13 subtests passed (24.8
 C7 tests: file 18 of 33 test_labor_var_pages.py: started
 C7 tests: file 18 of 33 test_labor_var_pages.py: 15 passed, 24 subtests passed (11.2 s)
 C7 tests: file 19 of 33 test_lstatus_column_index.py: started
+C7 tests: file 19 of 33 test_lstatus_column_index.py: 11 passed, 1 subtests passed (15.2 s)
+C7 tests: file 20 of 33 test_lstatus_snapshot.py: started
+C7 tests: file 20 of 33 test_lstatus_snapshot.py: 1 passed, 9 subtests passed (20.7 s)
+C7 tests: file 21 of 33 test_minimum_age_pages.py: started
+C7 tests: file 21 of 33 test_minimum_age_pages.py: 7 passed, 14 subtests passed (8.6 s)
+C7 tests: file 22 of 33 test_minimum_ages.py: started
+C7 tests: file 16 of 33 test_kb_pins.py: 12 passed (104.6 s)
+C7 tests: file 23 of 33 test_ocusec_international_page.py: started
+C7 tests: file 5 of 33 test_card_talk_followups.py: 41 passed, 8 skipped, 22 subtests passed (242.6 s)
+C7 tests: file 24 of 33 test_own_use_page.py: started
