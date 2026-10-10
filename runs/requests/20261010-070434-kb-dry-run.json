@@ -1,0 +1,11 @@
+{
+  "id": "20261010-070434-kb-dry-run",
+  "command": "kb-dry-run",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "K4, fifth run: the KB dry run after 8d376b6; a hanging test now prints its stack (free: no model call, no push, no pull request)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-10-10T07:04:34.995503+00:00"
+}

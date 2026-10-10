@@ -1,0 +1,11 @@
+{
+  "id": "20261010-070433-setup-harmonization-2",
+  "command": "setup-harmonization-2",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "Move the harmonization-2 checkout to 8d376b6 (stack dump of a hanging C7 test, subtest counts) before kb-dry-run run 5 (free)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-10-10T07:04:33.714645+00:00"
+}
