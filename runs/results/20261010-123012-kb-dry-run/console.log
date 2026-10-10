@@ -53,3 +53,5 @@ C7 tests: file 13 of 33 test_hsize_count.py: 12 passed (27.3 s)
 C7 tests: file 16 of 33 test_kb_pins.py: started
 C7 tests: file 15 of 33 test_industry_groups.py: 11 passed, 2980 subtests passed (10.8 s)
 C7 tests: file 17 of 33 test_labor_rules.py: started
+C7 tests: file 17 of 33 test_labor_rules.py: 22 passed, 13 subtests passed (48.0 s)
+C7 tests: file 18 of 33 test_labor_var_pages.py: started
