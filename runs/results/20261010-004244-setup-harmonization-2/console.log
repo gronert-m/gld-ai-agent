@@ -1,0 +1,50 @@
+1. Fetched harmonization-2 from origin: it is at af87eb7.
+2. Moved the checkout C:\Users\wb510859\GitHub\gld-ai-agent-h2 forward from ba3a2af to af87eb7.
+3. Writing the launchers with C:\Users\wb510859\GitHub\gld-ai-agent-h2\Codes\remote\setup_shortcuts.py.
+   wrote harmonization.bat, harmonization-prep.bat, harmonization-readiness.bat, harmonize-compare.bat, survey-board.bat, wba.bat into C:\Users\wb510859\AppData\Local\Microsoft\WindowsApps
+   Open a NEW window (PowerShell or cmd); the commands are on the PATH.
+4. Showing the plan page of C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1 with the input closed.
+   App works only on the World Bank network. It does not work outside the World Bank network, even on the VPN.
+   This run will use model tokens. Choose the sign-in to the gateway: [a] App or [d] Desktop.
+   Type a or d. Enter keeps Desktop:
+   No person is at the keyboard, so the gateway sign-in is Desktop, the default, because WB_AUTH_METHOD is not set.
+
+   20:43:20 GLD HARMONIZATION - THA_2003_LFS-Q1 - plan
+
+   -- the saved run ---------------------------------------------------
+   20:44:06 The run reuses this saved work for free:
+   20:44:06   SUR   9 decided cards
+   20:44:06   DEM   nothing: a code update changed its GLD contracts or variables
+   20:44:06   GEO   nothing: a code update changed its GLD contracts or variables
+   20:44:06   EDU   nothing: a code update changed its GLD contracts or variables
+   20:44:06   LS    nothing: a code update changed its GLD contracts or variables
+   20:44:06   JOB   nothing: a code update changed its GLD contracts or variables
+   20:44:06   IND   nothing: a code update changed its GLD contracts or variables
+   20:44:06 No saved work for OCC and WAGE.
+   20:44:06 at most 200 requests in this run
+   20:44:06 Type "start fresh" to set the saved run aside and start from scratch.
+
+   -- the documents that each agent reads when it asks ----------------
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Education.xls                read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Part1-5.xls                  read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Provincial.xls               read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-Q4.xls  read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial.xls     read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Records1-5-Q2.xls            read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Records1-5-Q3.xls            read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-Records1-5-Q4.xls            read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_DataLayout-WorkCharacteristics.xls      read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_Q-Household.xls                         read when the agent asks
+   20:44:06 THA_2003_LFS-Q1_Q-Q2.pdf                                12 pages, read when an agent asks
+   20:44:06 THA_2003_LFS-Q1_Q-Q3.pdf                                11 pages, read when an agent asks
+   20:44:06 THA_2003_LFS-Q1_Q-Q4.pdf                                11 pages, read when an agent asks
+   20:44:06 Doc/Technical                                           5 files, read when an agent asks
+   20:44:06 13 files and 34 pages are listed for every agent. After yes, a separate question asks you to
+   20:44:06 confirm them.
+
+   -- the assembled dataset -------------------------------------------
+   20:44:06 213,993 rows, 62 columns, one row per person
+
+   Continue where you left off at int_year? Type yes to continue the run for THA_2003_LFS-Q1; any other response spawns an agent.
+   20:44:06 Nothing ran.
+Done. Open a NEW window and type: harmonization "<folder>"
