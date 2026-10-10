@@ -1,0 +1,11 @@
+{
+  "id": "20261010-060801-kb-dry-run",
+  "command": "kb-dry-run",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "K4, fourth run: the KB dry run after 83bc1a3; the wrapper now ends the whole process tree (free: no model call, no push, no pull request)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-10-10T06:08:01.878792+00:00"
+}
