@@ -289,9 +289,14 @@ class GoldenPageTests(_Survey):
 def windows_screen(text: str, root: Path) -> str:
     """The screen of the Mac as Windows prints it: each path under the
     temporary folder has a backslash between its parts after the folder.
-    The folder itself stays, so rooted() still finds it."""
+    The folder itself stays, so rooted() still finds it.
+
+    CHANGED (2026-10-10, kb-c7-win3 round 1): the path after the folder
+    started only with '/'. On Windows the screen already has a backslash
+    there, so the helper did not find the path. It now finds a path that
+    starts with '/' or a backslash, and gives a Windows screen unchanged."""
     for form in (str(Path(root).resolve()), str(root)):
-        path = re.compile(re.escape(form) + r"(/[^\s'\"\x1b]*)")
+        path = re.compile(re.escape(form) + r"([/\\][^\s'\"\x1b]*)")
         if path.search(text):
             return path.sub(
                 lambda found: form + found.group(1).replace("/", "\\"), text)
@@ -349,8 +354,13 @@ class WindowsGoldenPageTests(_Survey):
         golden = (GOLDEN / f"{state}_{form}.txt").read_text(encoding="utf-8")
         _code, text = run_page(self.survey(state), self.schema, form, "yes")
         shown = windows_screen(text, self.root)
+        # CHANGED (2026-10-10, kb-c7-win3 round 1): the helper also asserted
+        # that the Windows form differs from the screen. On Windows the
+        # screen is already in the Windows form, so the two are equal, and
+        # the assertion failed in each test of this class. The assertion
+        # below still makes sure that the screen has a Windows path. On the
+        # Mac the screen has no backslash path, so the forms still differ.
         self.assertIn("\\GEO_2024_LFS\\", shown)
-        self.assertNotEqual(text, shown)
         return golden, shown
 
     def test_a_windows_screen_of_each_assembled_state_is_its_golden(self):
