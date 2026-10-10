@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-10-10T15:26:09.339906+00:00",
-  "updated_at": "2026-10-10T15:41:19.271602+00:00",
-  "state": "running",
+  "updated_at": "2026-10-10T15:41:24.516011+00:00",
+  "state": "completed",
   "watcher_pid": 46888,
   "push_logs": true,
   "command": [
@@ -13,10 +13,12 @@
     "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1"
   ],
   "pid": 37452,
-  "elapsed_seconds": 909.89,
+  "elapsed_seconds": 915.072,
   "console_bytes": 12542,
   "last_output_at": "2026-10-10T15:41:19+00:00",
   "output_scan_truncated": false,
   "last_output": "Result: PASSED. Every step of the chain passed.",
-  "last_output_truncated": false
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-10-10T15:41:24.516011+00:00"
 }
