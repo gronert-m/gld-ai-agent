@@ -171,12 +171,13 @@ def test_the_windows_kill_uses_taskkill_and_then_kills_the_child(monkeypatch):
             return -9
 
     def failing_run(command, **kwargs):
-        calls.append(command[0])
+        calls.append(list(command))
         raise OSError("taskkill missing")
     import pathlib
     monkeypatch.setattr(dry.os, "name", "nt")
     monkeypatch.setattr(dry, "Path", pathlib.PureWindowsPath)
     monkeypatch.setattr(dry.subprocess, "run", failing_run)
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
     dry._kill_tree(FakeProc())
-    assert calls[0].lower().endswith("taskkill.exe")
+    assert calls[0] == [r"C:\Windows\System32\taskkill.exe", "/PID", "4242", "/T", "/F"]
     assert calls[1] == "kill"
