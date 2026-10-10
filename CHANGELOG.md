@@ -35,6 +35,12 @@ knowledge-base chain has "/" in its path on every system.
 - The C0 message of `kb_change.py` names each changed file whole. It cut a
   character of the first name and put the names in quotes. The C8 message
   "files changed outside the commits" has the same fix.
+- `Codes/harmonization/tests/test_card_talk_followups.py` is one of the
+  test files of C7. It now loads on Windows. Windows has no `pty` and no
+  `termios`, so the file stopped at its imports there. Two tests of a real
+  terminal need them and skip on Windows. Six tests press Ctrl-C with
+  `os.kill`, which on Windows ends the whole test run, so they skip on
+  Windows too. On the Mac all 48 tests of the file run as before.
 - New tests give the chain Windows paths, and with the old code they show
   the laptop error. A test reads the four chain modules and finds any file
   name in a commit that does not come from `git_object()`.
@@ -43,12 +49,16 @@ Why: the second laptop proof (K4, request 20261010-021158-kb-dry-run)
 passed the C0 build, and then the audit check stopped. git answered
 "fatal: path 'Environment Prepping\GLD Schema\SUR\VAR-isced_version.md'
 exists on disk, but not in 'b01a198...'" and exited with code 128. The
-path in `<commit>:<path>` must have "/", but Windows writes "\".
+path in `<commit>:<path>` must have "/", but Windows writes "\". A search
+of the chain for other faults that show only on Windows found the C7 test
+file above.
 
 What you will see: the audit check of C0 on the laptop no longer stops on
-a backslash path. The next KB dry run (K4 run 3) shows the result. If the
-base check finds changed files, the message names each file in full. On this Mac a build and an audit give the same bytes as before, so no
-contract changes, and no agent asks the rebuild question.
+a backslash path, and C7 can load each of its test files there. The next
+KB dry run (K4 run 3) shows the result. If the base check finds changed
+files, the message names each file in full. On this Mac a build and an
+audit give the same bytes as before, so no contract changes, and no agent
+asks the rebuild question.
 
 ---
 

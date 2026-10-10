@@ -87,14 +87,30 @@ import json
 import os
 from pathlib import Path
 import re
-import pty
 import signal
 import sys
-import termios
 import threading
 import time
 import unittest
 from unittest import mock
+
+# CHANGED (2026-10-10, kb-windows-paths): C7 of the KB chain runs this file
+# on the Windows laptop. Windows has no pty and no termios, so the two
+# imports stopped the whole file there. TheRealTerminalTests need them and
+# skip on Windows. On Windows, os.kill(pid, SIGINT) sends no Ctrl-C:
+# Python ends the process (TerminateProcess, exit code 2), and the whole
+# test run stops. The six tests that press Ctrl-C with os.kill skip on
+# Windows. On the Mac every test runs as before.
+try:
+    import pty
+    import termios
+except ImportError:
+    pty = termios = None
+WINDOWS = sys.platform == "win32"
+presses_ctrl_c = unittest.skipIf(
+    WINDOWS, "os.kill(pid, SIGINT) ends the whole process on Windows")
+needs_a_pty = unittest.skipIf(
+    pty is None or termios is None, "Windows has no pty and no termios")
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
@@ -1137,6 +1153,7 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertEqual(["interrupted", "interrupted", "completed"],
                          [row["status"] for row in self.log_rows()])
 
+    @presses_ctrl_c
     def test_a_ctrl_c_while_the_cut_waits_for_a_tool_stops_the_run(self):
         script = self.new_script()
         script.cut_calls = invalid_submission
@@ -1194,6 +1211,7 @@ class TheStopOneMessageTests(GeoTalkCase):
                          "tool end" in script.events)
         return code, text, at_return
 
+    @presses_ctrl_c
     def test_a_ctrl_c_while_a_tool_runs_logs_its_request_first(self):
         script = self.new_script()
 
@@ -1217,6 +1235,7 @@ class TheStopOneMessageTests(GeoTalkCase):
                          [row["status"] for row in self.log_rows()])
         self.assertEqual(1, len(self.attempts("subnatid1")))
 
+    @presses_ctrl_c
     def test_a_ctrl_c_while_the_cut_waits_for_a_tool_logs_its_request(self):
         script = self.new_script()
 
@@ -1232,6 +1251,7 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertEqual(["interrupted"],
                          [row["status"] for row in self.log_rows()])
 
+    @presses_ctrl_c
     def test_a_second_ctrl_c_stops_the_wait_for_a_tool_at_once(self):
         # The other direction: the wait for the tool does not hold the run.
         # A second Ctrl-C stops the run at once, while the tool still runs.
@@ -1276,6 +1296,7 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertNotIn("interrupted", text)
         self.assertIn("subnatid1 approved", text)
 
+    @presses_ctrl_c
     def test_a_ctrl_c_while_the_agent_works_stops_the_run(self):
         script = self.new_script()
         script.late = late_changes
@@ -1302,6 +1323,7 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertEqual(["interrupted", "interrupted"],
                          [row["status"] for row in self.log_rows()])
 
+    @presses_ctrl_c
     def test_a_ctrl_c_with_no_key_source_stops_the_run(self):
         # With no terminal, the turn runs in the main thread, and a Ctrl-C
         # stops the run too.
@@ -1586,6 +1608,7 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertEqual(set(), sessions[0]._evidence_reads)
 
 
+@needs_a_pty
 class TheRealTerminalTests(GeoTalkCase):
     """Escape on a real pseudo-terminal (escape_keys.PosixKeys): a lone
     Escape cuts, an arrow key and a letter do not, and the terminal mode
