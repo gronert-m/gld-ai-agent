@@ -87,3 +87,70 @@ C7 tests: file 32 of 33 test_thesaurus.py: 22 passed, 36 subtests passed (8.4 s)
 C7 tests: file 33 of 33 test_weight_rule.py: started
 C7 tests: file 31 of 33 test_template_adapter.py: 27 passed, 56 subtests passed (21.7 s)
 C7 tests: file 22 of 33 test_minimum_ages.py: 30 passed, 3 skipped, 2 subtests passed (259.2 s)
+C7 tests: file 33 of 33 test_weight_rule.py: 38 passed, 22 subtests passed (174.6 s)
+C7 tests: file 30 of 33 test_schema_contract_audit.py: 13 passed, 31 subtests passed (248.1 s)
+C7 tests: stopped (681.3 s)
+KB change tool dry run. The change is INVENTED. Nothing is pushed, and no pull request is opened.
+  python: C:\WBG\Python313\python.exe (3.13.7), UTF-8 mode in this process: True
+  git: C:\Program Files\Git\cmd\git.EXE. git on PATH: C:\Program Files\Git\cmd\git.EXE (the same folder).
+  base: origin/harmonization-2 31e5c2b
+
+Times (seconds)
+  fetch           4.2
+  objects         7.7
+  worktree        6.2
+  C0             68.2
+  page commit     1.1
+  C1             22.5
+  C2             43.3
+  C3             41.8
+  C4             19.9
+  C5              0.7
+  C6              1.2
+  C7            681.3
+  total         903.3
+GitHub sign-in: found. It can push to gronert-m/gld-ai-agent and open a pull request: yes. No pull request was opened.
+Result: STOPPED. the KB draft stopped at C7: test_plan_page.py: 1 failed, 670 passed, 12 skipped, 5894 subtests passed in 2003.30s. FAILED Codes/harmonization/tests/test_plan_page.py::AssembledDatasetTests::test_an_unreadable_header_leaves_the_counts_out. If the change rewords a sentence that a test protects, add a block that says the same thing instead, or ask the owner for a code change. The tool never changes a test.
+<output>
+== Codes/harmonization/tests/test_plan_page.py ==
+                ^^^^^^^^^^^^^^^^^^^^
+
+Codes\harmonization\tests\test_plan_page.py:640: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+Codes\harmonization\tests\test_plan_page.py:514: in section
+    lines = self.plain_lines(survey, code)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Codes\harmonization\tests\test_plan_page.py:159: in plain_lines
+    with fx.no_process():
+         ^^^^^^^^^^^^^^^
+C:\WBG\Python313\Lib\contextlib.py:148: in __exit__
+    next(self.gen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    @contextlib.contextmanager
+    def no_process():
+        """Refuse every process start while the block runs. An audit hook
+        sees each start, also one that the code catches. So the block also
+        fails at its end when the code started a process. The message has one
+        line for each start (_start_text)."""
+        if not _REFUSING["hooked"]:
+            sys.addaudithook(_refuse_start)
+            _REFUSING["hooked"] = True
+        _REFUSING["started"] = []
+        _REFUSING["on"] = True
+        try:
+            yield
+        finally:
+            _REFUSING["on"] = False
+        if _REFUSING["started"]:
+>           raise AssertionError("the command started a process:\n"
+                                 + "\n".join(_REFUSING["started"]))
+E           AssertionError: the command started a process:
+E           subprocess.Popen 'C:\\WINDOWS\\system32\\cmd.exe /c "ver"'; repository frame Codes/harmonization/plan_page.py:553; outside frames pyreadstat/pyreadstat.py:518 > <frozen importlib._bootstrap>:1360 > <frozen importlib._bootstrap>:1331 > <frozen importlib._bootstrap>:935 > <frozen importlib._bootstrap_external>:1026 > <frozen importlib._bootstrap>:488 > pandas/__init__.py:34 > <frozen importlib._bootstrap>:1360 > <frozen importlib._bootstrap>:1331 > <frozen importlib._bootstrap>:935 > <frozen importlib._bootstrap_external>:1026 > <frozen importlib._bootstrap>:488 > compat/__init__.py:18 > <frozen importlib._bootstrap>:1360 > <frozen importlib._bootstrap>:1331 > <frozen importlib._bootstrap>:935 > <frozen importlib._bootstrap_external>:1026 > <frozen importlib._bootstrap>:488 > compat/_constants.py:19 > Lib/platform.py:1110 > Lib/platform.py:999 > Lib/platform.py:450 > Lib/platform.py:417 > Lib/platform.py:287 > Lib/subprocess.py:472 > Lib/subprocess.py:554 > Lib/subprocess.py:1039 > Lib/subprocess.py:1550
+E           subprocess.Popen 'C:\\WINDOWS\\system32\\cmd.exe /c "ver"'; repository frame Codes/harmonization/plan_page.py:553; outside frames pyreadstat/pyreadstat.py:518 > <frozen importlib._bootstrap>:1360 > <frozen importlib._bootstrap>:1331 > <frozen importlib._bootstrap>:935 > <frozen importlib._bootstrap_external>:1026 > <frozen importlib._bootstrap>:488 > pandas/__init__.py:34 > <frozen importlib._bootstrap>:1360 > <frozen importlib._bootstrap>:1331 > <frozen importlib._bootstrap>:935 > <frozen importlib._bootstrap_external>:1026 > <frozen importlib._bootstrap>:488 > compat/__init__.py:18 > <frozen importlib._bootstrap>:1360 > <frozen importlib._bootstrap>:1331 > <frozen importlib._bootstrap>:935 > <frozen importlib._bootstrap_external>:1026 > <frozen importlib._bootstrap>:488 > compat/_constants.py:19 > Lib/platform.py:1110 > Lib/platform.py:999 > Lib/platform.py:450 > Lib/platform.py:417 > Lib/platform.py:287 > Lib/subprocess.py:472 > Lib/subprocess.py:554 > Lib/subprocess.py:1039 > Lib/subprocess.py:1550
+
+Codes\harmonization\tests\plan_fixtures.py:205: AssertionError
+=========================== short test summary info ===========================
+FAILED Codes/harmonization/tests/test_plan_page.py::AssembledDatasetTests::test_an_unreadable_header_leaves_the_counts_out
+======== 1 failed, 32 passed, 38 subtests passed in 157.17s (0:02:37) =========
+</output>
