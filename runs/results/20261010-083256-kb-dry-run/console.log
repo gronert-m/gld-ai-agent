@@ -35,3 +35,17 @@ C7 tests: file 3 of 33 test_arithmetic.py: 47 passed, 108 subtests passed (58.3 
 C7 tests: file 7 of 33 test_crosswalk.py: started
 C7 tests: file 7 of 33 test_crosswalk.py: 24 passed, 58 subtests passed (20.9 s)
 C7 tests: file 8 of 33 test_data_logic.py: started
+C7 tests: file 8 of 33 test_data_logic.py: 32 passed, 1 skipped, 26 subtests passed (22.8 s)
+C7 tests: file 9 of 33 test_ed_mod_age_rule.py: started
+C7 tests: file 9 of 33 test_ed_mod_age_rule.py: 4 passed, 2 subtests passed (9.1 s)
+C7 tests: file 10 of 33 test_hhid_rule.py: started
+C7 tests: file 6 of 33 test_constructions.py: 46 passed, 81 subtests passed (71.7 s)
+C7 tests: file 11 of 33 test_household_fill.py: started
+C7 tests: file 10 of 33 test_hhid_rule.py: 3 passed, 101 subtests passed (8.7 s)
+C7 tests: file 12 of 33 test_household_head.py: started
+C7 tests: file 4 of 33 test_band_midpoint.py: exit code 3221225477 (129.3 s)
+C7 tests: file 13 of 33 test_hsize_count.py: started
+C7 tests: file 11 of 33 test_household_fill.py: 27 passed, 19 subtests passed (27.3 s)
+C7 tests: file 14 of 33 test_icls_rule.py: started
+C7 tests: file 12 of 33 test_household_head.py: 38 passed, 30 subtests passed (27.1 s)
+C7 tests: file 15 of 33 test_industry_groups.py: started
