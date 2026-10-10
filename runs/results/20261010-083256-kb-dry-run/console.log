@@ -65,3 +65,9 @@ C7 tests: file 21 of 33 test_minimum_age_pages.py: 7 passed, 14 subtests passed 
 C7 tests: file 22 of 33 test_minimum_ages.py: started
 C7 tests: file 20 of 33 test_lstatus_snapshot.py: 4 failed, 1 passed, 5 subtests passed (21.1 s)
 C7 tests: file 23 of 33 test_ocusec_international_page.py: started
+C7 tests: file 23 of 33 test_ocusec_international_page.py: 15 passed, 16 subtests passed (16.8 s)
+C7 tests: file 24 of 33 test_own_use_page.py: started
+C7 tests: file 24 of 33 test_own_use_page.py: 12 passed, 6 subtests passed (10.0 s)
+C7 tests: file 25 of 33 test_pad_full.py: started
+C7 tests: file 16 of 33 test_kb_pins.py: 12 passed (103.1 s)
+C7 tests: file 26 of 33 test_plan_page.py: started
