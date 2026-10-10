@@ -46,13 +46,25 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     laptop. On Windows, taskkill /T ends the whole tree. Elsewhere the
     child runs in its own process group, and the group gets SIGKILL."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                       stdin=subprocess.DEVNULL, capture_output=True,
-                       timeout=60)
+        # The pattern of console_capture._stop_process: the absolute path of
+        # taskkill, and the direct child is still stopped if taskkill fails.
+        taskkill = (Path(os.environ.get("SystemRoot", r"C:\Windows"))
+                    / "System32" / "taskkill.exe")
+        try:
+            subprocess.run([str(taskkill), "/PID", str(proc.pid), "/T", "/F"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
+            pass
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
             pass
     try:
         proc.wait(timeout=10)

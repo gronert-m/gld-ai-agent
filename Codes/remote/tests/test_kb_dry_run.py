@@ -128,3 +128,55 @@ def test_a_timeout_ends_the_child_and_the_grandchild(tmp_path):
         time.sleep(0.1)
     else:
         pytest.fail("the grandchild still runs after the timeout")
+
+
+def test_run_tree_starts_the_child_with_no_input_in_its_own_group(tmp_path, monkeypatch):
+    # CHANGED (2026-10-10, tree kill): the wrapper test asserted
+    # stdin=DEVNULL on the runner call. The runner is now run_tree, which
+    # starts the process itself, so this test records the Popen arguments
+    # and asserts DEVNULL there, with the own process group or session.
+    seen = {}
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            seen.update(kwargs)
+            self.pid = 4242
+
+        def wait(self, timeout=None):
+            return 0
+    monkeypatch.setattr(dry.subprocess, "Popen", FakePopen)
+    assert dry.run_tree(["x"], cwd=str(tmp_path), timeout=5) == 0
+    assert seen["stdin"] is subprocess.DEVNULL
+    if dry.os.name == "nt":
+        assert seen["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        assert seen["start_new_session"] is True
+
+
+def test_the_windows_kill_uses_taskkill_and_then_kills_the_child(monkeypatch):
+    calls = []
+
+    class FakeProc:
+        pid = 4242
+        killed = False
+
+        def poll(self):
+            return None if not self.killed else -9
+
+        def kill(self):
+            self.killed = True
+            calls.append("kill")
+
+        def wait(self, timeout=None):
+            return -9
+
+    def failing_run(command, **kwargs):
+        calls.append(command[0])
+        raise OSError("taskkill missing")
+    import pathlib
+    monkeypatch.setattr(dry.os, "name", "nt")
+    monkeypatch.setattr(dry, "Path", pathlib.PureWindowsPath)
+    monkeypatch.setattr(dry.subprocess, "run", failing_run)
+    dry._kill_tree(FakeProc())
+    assert calls[0].lower().endswith("taskkill.exe")
+    assert calls[1] == "kill"
