@@ -49,3 +49,19 @@ C7 tests: file 11 of 33 test_household_fill.py: 27 passed, 19 subtests passed (2
 C7 tests: file 14 of 33 test_icls_rule.py: started
 C7 tests: file 12 of 33 test_household_head.py: 38 passed, 30 subtests passed (27.1 s)
 C7 tests: file 15 of 33 test_industry_groups.py: started
+C7 tests: file 13 of 33 test_hsize_count.py: 12 passed (24.4 s)
+C7 tests: file 16 of 33 test_kb_pins.py: started
+C7 tests: file 14 of 33 test_icls_rule.py: 4 passed, 2 subtests passed (12.7 s)
+C7 tests: file 17 of 33 test_labor_rules.py: started
+C7 tests: file 15 of 33 test_industry_groups.py: 11 passed, 2980 subtests passed (11.7 s)
+C7 tests: file 18 of 33 test_labor_var_pages.py: started
+C7 tests: file 18 of 33 test_labor_var_pages.py: 15 passed, 24 subtests passed (10.7 s)
+C7 tests: file 19 of 33 test_lstatus_column_index.py: started
+C7 tests: file 17 of 33 test_labor_rules.py: 22 passed, 13 subtests passed (21.8 s)
+C7 tests: file 20 of 33 test_lstatus_snapshot.py: started
+C7 tests: file 19 of 33 test_lstatus_column_index.py: 11 passed, 1 subtests passed (15.4 s)
+C7 tests: file 21 of 33 test_minimum_age_pages.py: started
+C7 tests: file 21 of 33 test_minimum_age_pages.py: 7 passed, 14 subtests passed (8.2 s)
+C7 tests: file 22 of 33 test_minimum_ages.py: started
+C7 tests: file 20 of 33 test_lstatus_snapshot.py: 4 failed, 1 passed, 5 subtests passed (21.1 s)
+C7 tests: file 23 of 33 test_ocusec_international_page.py: started
