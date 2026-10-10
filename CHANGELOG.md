@@ -20,6 +20,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: the KB draft tests behave on Windows as on the Mac (hash: pending)
+
+What changed: every harmonization test now runs with a console that takes
+the theme, as on the Mac. A new file, `Codes/harmonization/tests/conftest.py`,
+does this for each test. A test that checks a console that refuses the theme
+still sets that itself. A stream that is not a terminal still gets the plain
+form.
+
+Why: in the sixth laptop proof (request 20261010-083256-kb-dry-run), C7 sent
+the output of each test file to a pipe. On Windows, the console of a pipe
+refuses the theme, so the tests of the styled screens got the plain form.
+Four files failed on the laptop only: `test_run_plan_page.py`,
+`test_plan_page.py`, `test_lstatus_snapshot.py` and
+`test_card_talk_followups.py`. On the Mac, the same refusal made 12 tests of
+these files fail, and with the new file they pass.
+
+What you will see: the next laptop proof should pass these four files. The
+tests on the Mac do not change.
+
+---
+
 ## 2026-10-10: the KB draft runs its test files four at a time (hash: pending)
 
 What changed: in the knowledge-base chain, C7 now runs the test files of
