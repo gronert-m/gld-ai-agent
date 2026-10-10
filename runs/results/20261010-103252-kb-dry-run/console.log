@@ -75,3 +75,11 @@ C7 tests: file 4 of 33 test_band_midpoint.py: 18 passed, 14 subtests passed (336
 C7 tests: file 27 of 33 test_route_strategy_list.py: started
 C7 tests: file 25 of 33 test_pad_full.py: 17 passed, 25 subtests passed (60.0 s)
 C7 tests: file 28 of 33 test_run_plan_page.py: started
+C7 tests: file 28 of 33 test_run_plan_page.py: 11 passed, 2 subtests passed (52.7 s)
+C7 tests: file 29 of 33 test_schema_catalog.py: started
+C7 tests: file 29 of 33 test_schema_catalog.py: 29 passed, 354 subtests passed (33.3 s)
+C7 tests: file 30 of 33 test_schema_contract_audit.py: started
+C7 tests: file 26 of 33 test_plan_page.py: 9 failed, 22 passed, 22 subtests passed (144.0 s)
+C7 tests: file 31 of 33 test_template_adapter.py: started
+C7 tests: file 27 of 33 test_route_strategy_list.py: 13 passed, 61 subtests passed (106.8 s)
+C7 tests: file 32 of 33 test_thesaurus.py: started
