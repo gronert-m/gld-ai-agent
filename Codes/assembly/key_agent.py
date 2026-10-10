@@ -1069,6 +1069,9 @@ class KeySession:
                 continue
             named = {entry["variable"] for entry in self.universes[name]}
             roles = {}
+            if int(found.get("schema_version") or 0) >= 2 \
+                    and "dup_seq" in (found.get("resolved_key") or []):
+                roles["dup_seq"] = key_columns.PERSON_DISAMBIGUATOR
             for rule in found.get("rules") or []:
                 for column in rule.get("columns") or []:
                     roles[column] = rule.get("role") or key_columns.VISIT

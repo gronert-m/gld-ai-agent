@@ -594,7 +594,8 @@ ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
                   "describe_datasets", "measure_key", "explain_duplicates",
                   "compare_columns", "measure_link", "set_assembly_step",
                   "set_merge_keep", "write_assembly_do", "run_assembly_do",
-                  "read_duplicate_rules", "set_duplicate_rules")
+                  "read_duplicate_rules", "set_duplicate_rules",
+                  "read_duplicate_buckets", "set_duplicate_bucket_ruling")
 
 # The assembly verbs belong to harmonization-prep. A chat opened from the
 # readiness stage knows that stage exists and never starts its work:
@@ -697,7 +698,8 @@ PLAN_TIER_ONE = ("read_assembly_plan", "read_classification",
 PLAN_MENU_GROUPS = {name: group for group, names in (
     ("Keys and duplicates", ("explain_duplicates", "compare_columns",
                              "measure_link", "read_duplicate_rules",
-                             "set_duplicate_rules")),
+                             "set_duplicate_rules", "read_duplicate_buckets",
+                             "set_duplicate_bucket_ruling")),
     ("Look at the data", ("value_shapes", "profile_dataset",
                           "compare_datasets", "tabulate_column",
                           "preview_rows", "variable_profile",
@@ -2129,7 +2131,7 @@ GATED_TOOLS = frozenset({
     "convert_nesstar_to_dta",
     # The prep chat's gated verbs: four that write and the Stata run.
     "set_assembly_step", "set_merge_keep", "write_assembly_do",
-    "run_assembly_do", "set_duplicate_rules",
+    "run_assembly_do", "set_duplicate_rules", "set_duplicate_bucket_ruling",
     # The code-change verbs: a pull request, and a merge on GitHub.
     "propose_code_change", "merge_code_change",
 })

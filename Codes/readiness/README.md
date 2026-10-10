@@ -433,19 +433,23 @@ vertical screen too.
    the step.
    When no key of a dataset is unique, the key record keeps the best key
    the agent measured, and the uniqueness table shows that row yellow
-   and FLAGGED with its duplicate count. Then the **duplicate step**
-   asks its own question: an agent reads the nature of the duplicates of
-   each best key with counts only, and submits rules the code measures:
-   drop the exact copies, add a visit or period column to the key (a
-   rotation panel), keep the most complete row (the same person answered
-   twice), or number the rows in `dup_seq` (different people share a
-   key). The screen shows a duplicates table after the uniqueness table,
-   and `duplicate-resolution.md` and `.json` go into
-   `Work/harmonization-prep`. `--duplicates-live` authorizes the calls;
-   `--no-duplicates` skips the step, and a run with no person at the
-   keyboard takes no. The joins come after the duplicate step, measured
-   on the data after the rules, and Stata runs the rules in
-   `assembly.do`, section 1.3, before each dataset is used.
+   and FLAGGED with its duplicate count. Then the **duplicate step** runs
+   a free local scan. Code certifies exact copies, compares the surviving
+   rows pair by pair, and groups duplicate groups with the same measured
+   pattern into buckets. One bounded agent classifies each bucket as a
+   rotation panel, the same person, different people (including twins),
+   or unclear. Code owns the fixed row action and never deletes a row from
+   a different-people, twin, or unclear bucket. Unclear buckets still get
+   a stable technical `dup_seq`, so assembly can continue while the screen
+   stays yellow and `pid` is marked provisional. If only exact copies
+   remain, no billable duplicate agent starts. The screen separates a
+   unique storage key from a complete identity review.
+   `duplicate-resolution.md`, `.json`, and the value-free action maps go
+   into `Work/harmonization-prep`. `--duplicates-live` authorizes at most
+   eight model requests per affected dataset; three refused answers with
+   no progress stop the session. `--no-duplicates` skips billable review.
+   The joins are measured after the accepted actions, and standalone
+   `assembly.do` applies the saved action maps in section 1.3.
    An `X` dataset gets no key search and is not merged; the
    plan and `assembly.do` show it as "not relevant to GLD (X): <reason>".
    The key agent's view shows the proposed labels with the same mark as

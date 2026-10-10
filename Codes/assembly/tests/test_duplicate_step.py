@@ -464,7 +464,7 @@ class TestTheFourNatures(Shared):
     def test_exact_copies_are_dropped(self):
         record = found_of(self.result, "exact.dta")
         self.assertEqual(dup().RESOLVED, record["status"])
-        self.assertEqual(["drop_exact"],
+        self.assertEqual(["bucket_actions"],
                          [rule["rule"] for rule in record["rules"]])
         self.assertEqual([6], [s["rows_dropped"] for s in record["steps"]])
         self.assertEqual((36, 30, 0), (record["rows"], record["rows_after"],
@@ -549,10 +549,15 @@ class TestTheFourNatures(Shared):
                 self.assertTrue(record["reason"])
                 self.assertTrue(record["nature"])
                 tools = [step["tool"] for step in record["path"]]
-                self.assertEqual("submit_rules", tools[-1])
-                self.assertIn("duplicate_groups", tools)
-                self.assertTrue(all(step["reason"]
-                                    for step in record["path"]))
+                if int(record.get("schema_version") or 0) >= 2:
+                    self.assertEqual([], tools)
+                    self.assertEqual(6, record["bucket_resolution"]
+                                     ["exact_copies"])
+                else:
+                    self.assertEqual("submit_rules", tools[-1])
+                    self.assertIn("duplicate_groups", tools)
+                    self.assertTrue(all(step["reason"]
+                                        for step in record["path"]))
                 resolution = key_of(self.result, name)[
                     "duplicate_resolution"]
                 self.assertEqual(record["resolved_key"],
@@ -623,21 +628,11 @@ class TestARuleSetThatLeavesDuplicatesIsRefused(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             built = run_four(Path(tmp), script=script)
         record = found_of(built["result"], "twice.dta")
-        self.assertEqual(dup().NOT_RESOLVED, record["status"])
-        refusal = record["attempts"][0]["refusal"]
-        self.assertIn("the resolved key hhid pid still repeats in 5 row(s) "
-                      "of 5 group(s)", refusal)
-        self.assertIn("Before: 35 row(s), 5 duplicate row(s) in 5 group(s)",
-                      refusal)
-        self.assertIn("rule 1, drop_exact, drops 0 row(s) and leaves 5 "
-                      "duplicate row(s)", refusal)
-        self.assertEqual([], record["rules"])
-        self.assertIsNone(key_agent.resolution_of(
-            key_of(built["result"], "twice.dta")))
-        rows, notes = dup().table_rows(built["result"]["duplicates"])
-        twice = next(row for row in rows if row[0][0] == "twice.dta")
-        self.assertEqual(("5 FLAGGED", "yellow"), twice[4])
-        self.assertIn("no rule set was accepted", " ".join(notes))
+        self.assertEqual(dup().RESOLVED, record["status"])
+        self.assertFalse(record["identity_review_complete"])
+        self.assertTrue(record["provisional_pid"])
+        self.assertEqual(["hhid", "pid", "dup_seq"], record["resolved_key"])
+        self.assertEqual(35, record["rows_after"])
         # The other datasets are resolved all the same.
         self.assertEqual(dup().RESOLVED,
                          found_of(built["result"], "exact.dta")["status"])
@@ -707,7 +702,9 @@ class TestTheRulesRunInSection13(Shared):
         master = lines.index('use "`path_in_stata\'/persons.dta", clear')
         self.assertEqual('display "GLD_DUP 1 BEGIN"', lines[master + 1])
         for wanted in (
-                "duplicates drop",
+                "keep if _gld_keep == 1",
+                "assert _gld_keep == 1 if inlist(_gld_type, "
+                '"different_people", "different_people_twins", "unclear")',
                 "bysort hhid pid (_dup_nm _dup_hasdate intdate _dup_row): "
                 "keep if _n == _N",
                 "quietly replace _dup_nm = _dup_nm + 1 if !missing(educ) & "
@@ -719,13 +716,16 @@ class TestTheRulesRunInSection13(Shared):
             with self.subTest(line=wanted):
                 self.assertIn(wanted, lines)
         # A using dataset is prepared into a tempfile, then merged.
-        drop = lines.index("duplicates drop")
+        drop = lines.index("keep if _gld_keep == 1")
         self.assertEqual('use "`path_in_stata\'/exact.dta", clear',
-                         lines[drop - 4])
-        self.assertEqual("preserve", lines[drop - 5])
-        self.assertLess(drop, lines.index('save "`using1\'"'))
-        self.assertLess(lines.index('save "`using1\'"'),
-                        lines.index('merge m:1 hhid pid using "`using1\'"'))
+                         lines[drop - 17])
+        self.assertEqual("preserve", lines[drop - 18])
+        saved = next(index for index, line in enumerate(lines[drop + 1:], drop + 1)
+                     if line.startswith('save "`using'))
+        merged = next(index for index, line in enumerate(lines[saved + 1:], saved + 1)
+                      if line.startswith("merge "))
+        self.assertLess(drop, saved)
+        self.assertLess(saved, merged)
 
     def test_the_guard_and_the_lint_accept_the_rule_lines(self):
         code, refusal = stata_run.code_to_run(self.text())
@@ -736,7 +736,8 @@ class TestTheRulesRunInSection13(Shared):
     def test_the_guard_refuses_anything_else(self):
         text = self.text()
         bad_inside = text.replace(
-            "duplicates drop\n", "duplicates drop\nkeep if age > 30\n", 1)
+            "keep if _gld_keep == 1\n",
+            "keep if _gld_keep == 1\nkeep if age > 30\n", 1)
         bad_outside = text.replace(
             "display \"GLD_FINAL", "duplicates drop\ndisplay \"GLD_FINAL", 1)
         no_end = text.replace(
@@ -758,9 +759,10 @@ class TestTheRulesRunInSection13(Shared):
         self.assertIn("Duplicate rules. Stata runs them right after each "
                       "dataset is loaded:", panel)
         self.assertIn("exact.dta, best key hhid pid, 6 duplicate row(s), "
-                      "exact copies:", panel)
-        self.assertIn("1. drop_exact: drop the rows that repeat another row "
-                      "in every column; it drops 6 row(s).", panel)
+                      "exact copies certified by code:", panel)
+        self.assertIn("1. bucket_actions: apply the reviewed action of each "
+                      "duplicate group; protected and unclear groups keep "
+                      "every row; it drops 6 row(s).", panel)
         self.assertIn("twice.dta, best key hhid pid, 5 duplicate row(s), "
                       "the same person answered twice:", panel)
         self.assertIn("it drops 5 row(s)", panel)
@@ -781,7 +783,8 @@ class TestTheRulesRunInSection13(Shared):
         plan = assembly._plan_view(self.result)
         outcome = {"duplicates": [
             {"n": 1, "rules": [{"rule": 1, "dropped": 0}], "left": 0},
-            {"n": 2, "rules": [{"rule": 1, "dropped": 4}], "left": 2}]}
+            {"n": 2, "rules": [{"rule": 1, "dropped": 4}], "left": 2},
+            {"n": 4, "rules": [{"rule": 1, "dropped": 4}], "left": 2}]}
         rows = dup().stata_rows(plan, outcome)
         exact = next(row for row in rows if row[0][0] == "exact.dta")
         self.assertEqual(("6", "yellow"), exact[2])
@@ -874,8 +877,8 @@ class TestAFolderNameIsNotARuleLine(unittest.TestCase):
                     final, 'noisily di "GLD_DUP 2 RULE 1 DROPPED 0"\n'
                     + final, 1),
                 "inside": text.replace(
-                    "duplicates drop\n", "duplicates drop\nkeep if age > "
-                    "30\n", 1),
+                    "keep if _gld_keep == 1\n",
+                    "keep if _gld_keep == 1\nkeep if age > 30\n", 1),
                 "no end": text.replace(
                     'display "GLD_DUP 2 LEFT " string(r(N) - '
                     'r(unique_value), "%20.0f")\n', "", 1),
@@ -1053,12 +1056,12 @@ class TestTheDuplicatesTableAndTheReports(Shared):
         cells = {row[0][0]: [cell[0] for cell in row] for row in rows}
         self.assertEqual(["twice.dta", "5", "the same person answered twice",
                           "1. keep_most_complete, tie: later intdate (-5)",
-                          "0", "[4]"], cells["twice.dta"])
+                          "0", "[3]"], cells["twice.dta"])
         self.assertTrue(all(cell[1] == "green" for row in rows
                             for cell in row))
         title, notes = self.built["ui"].notes[0]
-        self.assertEqual("Notes (4)", title)
-        self.assertIn("twice.dta: the person traits agree", notes[3])
+        self.assertEqual("Notes (3)", title)
+        self.assertIn("twice.dta: the person traits agree", notes[2])
 
     def test_the_reports_in_the_prep_folder(self):
         out = self.built["out"]
@@ -1072,9 +1075,9 @@ class TestTheDuplicatesTableAndTheReports(Shared):
         self.assertIn("- Resolved key: `hhid pid round`, 60 row(s), 0 "
                       "duplicate row(s).", text)
         plan = json.loads((out / assembly.JSON_NAME).read_text())
-        self.assertEqual(["persons.dta", "exact.dta", "twice.dta",
-                          "people.dta"],
-                         [e["dataset"] for e in plan["duplicate_rules"]])
+        self.assertEqual({"persons.dta", "exact.dta", "twice.dta",
+                          "people.dta"},
+                         {e["dataset"] for e in plan["duplicate_rules"]})
         self.assertEqual([1, 2, 3, 4],
                          [e["n"] for e in plan["duplicate_rules"]])
         self.assertIn("duplicate-resolution.md", assembly.OUTPUT_NAMES)
@@ -1237,7 +1240,7 @@ class TestTheStepAsksFirst(unittest.TestCase):
 
         seen = {}
 
-        def capture(args, survey, out_root, durable):
+        def capture(args, survey, out_root, durable, **_options):
             seen["duplicates_live"] = args.duplicates_live
             return 0
 
@@ -1263,9 +1266,10 @@ class TestTheStepAsksFirst(unittest.TestCase):
             lines = "\n".join(dup().consent_lines(session, "wb_gateway"))
         self.assertEqual(["persons.dta", "exact.dta"], session.targets)
         self.assertIn("BILLABLE", lines)
-        self.assertIn(f"The worst case is "
-                      f"{(dup().REQUESTS_PER_DATASET + 24) * 2} sends", lines)
-        self.assertIn("No data value is sent", lines)
+        self.assertIn("at most 16 actual model requests", lines)
+        self.assertIn("Three consecutive refused answers", lines)
+        self.assertIn("including names", lines)
+        self.assertIn("provider-side session", lines)
         import readiness_chat  # noqa: PLC0415
 
         readiness_chat.assert_no_gated_tools(dup().TOOL_SCHEMAS)
@@ -1452,7 +1456,7 @@ class TestTheFourNaturesInRealStata(unittest.TestCase):
 
     def test_the_screen_showed_the_stata_counts(self):
         text = self.built["ui"].text()
-        self.assertIn("exact.dta | 1. drop_exact | 6 | 6 | 0", text)
+        self.assertIn("exact.dta | 1. bucket actions | 6 | 6 | 0", text)
         self.assertIn("twice.dta | 1. keep_most_complete, tie: later intdate "
                       "| 5 | 5 | 0", text)
 
@@ -1816,9 +1820,10 @@ class TestTheBestKeyStaysInTheReport(unittest.TestCase):
                 self.assertEqual(keys[name]["duplicates"],
                                  rules[name]["duplicates"])
                 self.assertEqual(keys[name]["key"], rules[name]["key"])
-        self.assertIn("drop_exact", (self.built["out"]
-                                     / "duplicate-resolution.md")
-                      .read_text(encoding="utf-8"))
+        report = (self.built["out"] / "duplicate-resolution.md") \
+            .read_text(encoding="utf-8")
+        self.assertIn("exact copies certified by code", report)
+        self.assertIn("no model request was needed", report)
 
     def test_the_prep_chat_can_change_those_rules(self):
         """Both directions: the chat changes the rules of a dataset whose

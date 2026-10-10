@@ -71,6 +71,8 @@ When `hhid` is wholly unavailable but the source contains only a within-househol
 
 Do not convert identifiers through floating-point values or scientific notation. Except for the documented running-number fallback above, do not generate `pid` from row order or unstable sequential grouping.
 
+When harmonization-prep proves that distinct retained person records share the best source key, it may add the content-stable technical component `dup_seq` as a **person disambiguator**. This component belongs in `pid` but never in `hhid`. It must be derived from a canonical ordering of the retained row contents rather than source-file row order. If the duplicate bucket is unresolved, the resulting `pid` is provisional and release-specific: it provides uniqueness for processing but must not be used for longitudinal linkage or compared across releases. The duplicate-resolution report must keep that limitation visible.
+
 In panel data, prefer a stable source person identifier over `hhid` plus household-member number because people may change households. Preserve stable `pid` across waves and use (`pid`, `wave`) as the person-wave record key. If no stable panel-person identifier exists, do not claim longitudinal person linkage.
 
 If no defensible source or synthetic person identifier can be constructed, leave `pid` entirely missing and document the limitation. This produces a review warning rather than invalidating supported aggregate analysis.

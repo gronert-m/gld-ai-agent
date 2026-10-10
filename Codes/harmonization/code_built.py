@@ -100,6 +100,7 @@ HOUSEHOLD_ROLES = ("household", "sampling unit", "stratum", "area type",
                    "geography", "interview")
 PERIOD_ROLE = "period"
 PERSON_ROLE = "person line"
+DISAMBIGUATOR_ROLE = "person disambiguator"
 SEPARATOR = "-"
 
 
@@ -378,7 +379,8 @@ class KeyPlan:
 
     @property
     def hhid_parts(self) -> tuple[KeyPart, ...]:
-        return tuple(part for part in self.parts if part.role != PERSON_ROLE)
+        return tuple(part for part in self.parts
+                     if part.role not in (PERSON_ROLE, DISAMBIGUATOR_ROLE))
 
     @property
     def pid_parts(self) -> tuple[KeyPart, ...]:
@@ -479,18 +481,23 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
             roles.setdefault(item["variable"], str(item.get("role") or "").strip())
     for column in key:
         role = roles.get(column, "")
-        if role not in (*HOUSEHOLD_ROLES, PERIOD_ROLE, PERSON_ROLE):
+        if role not in (*HOUSEHOLD_ROLES, PERIOD_ROLE, PERSON_ROLE,
+                        DISAMBIGUATOR_ROLE):
             return (f"prep gave the key part {column} the role {role}" if role
                     else f"prep gave the key part {column} no role")
     if not any(roles[column] == "household" for column in key):
         return "prep found no household part in the confirmed key"
     period = [column for column in key if roles[column] == PERIOD_ROLE]
     person = [column for column in key if roles[column] == PERSON_ROLE]
+    disambiguators = [column for column in key
+                      if roles[column] == DISAMBIGUATOR_ROLE]
     if len(period) > 1:
         return "prep found more than one period part in the confirmed key"
     if len(person) != 1:
         return ("prep found more than one person-line part in the confirmed key"
                 if person else "prep found no person-line part in the confirmed key")
+    if len(disambiguators) > 1:
+        return "prep found more than one person-disambiguator part in the confirmed key"
     types = dict(column_types or {})
     widths: dict[str, int] = {}
     for column in key:
@@ -506,6 +513,8 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
         *household,
         *(KeyPart(column, PERIOD_ROLE, PERIOD_ROLE, widths[column]) for column in period),
         *(KeyPart(column, PERSON_ROLE, PERSON_ROLE, widths[column]) for column in person),
+        *(KeyPart(column, DISAMBIGUATOR_ROLE, DISAMBIGUATOR_ROLE,
+                  widths[column]) for column in disambiguators),
     ]))
 
 

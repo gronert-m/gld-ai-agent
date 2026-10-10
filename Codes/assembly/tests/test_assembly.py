@@ -1099,27 +1099,26 @@ class TestTheCardinalityTheDataHolds(unittest.TestCase):
         self.assertFalse(record["unique"])
         self.assertEqual(40, record["duplicates"])
 
-    def test_the_step_is_planned_m1_and_not_1to1(self):
+    def test_exact_copy_cleanup_makes_the_step_one_to_one(self):
         step = self.result["steps"][0]
         self.assertEqual("hh.dta", step["input"])
-        self.assertEqual("m:1", step["expected"])
+        self.assertEqual("1:1", step["expected"])
 
     def test_the_do_file_carries_a_merge_stata_accepts(self):
         # CHANGED (2026-09-19, the template's locals): the raw files are
         # read through the GLD template's path_in_stata, where they were
         # read through `raw'.
         self.assertIn('use "`path_in_stata\'/hh.dta", clear', self.text)
-        self.assertIn('merge m:1 hhid using "`using1\'"', self.text)
-        self.assertNotIn("merge 1:1", self.text)
+        self.assertIn('merge 1:1 hhid using "`using1\'"', self.text)
 
     @needs_stata
     def test_stata_accepts_the_merge_and_matches_every_row(self):
         """CHANGED. This was test_the_run_holds_the_cardinality_the_plan_
-        named, read from the pandas run. Stata now proves it: the m:1
-        merge runs without r(459) and matches 60 rows."""
+        named, read from the pandas run. Stata now proves that local
+        exact-copy cleanup leaves a 1:1 merge with 20 matched rows."""
         counts = assembly.run_counts(self.result["stata"]["final_run"], 1)
         self.assertEqual("assembled", self.result["status"])
-        self.assertEqual(60, counts["merge3"])
+        self.assertEqual(20, counts["merge3"])
 
 
 class TestADatasetThatCannotBeJoined(unittest.TestCase):
@@ -1261,13 +1260,12 @@ class TestOneDatasetThatKeepsDuplicates(unittest.TestCase):
         sentence. The duplicates stay in it."""
         markdown = (self.out / assembly.MD_NAME).read_text()
         self.assertIn("One dataset: nothing to merge. The assembled dataset "
-                      "is people.dta.", markdown)
+                      "is people.dta, after its duplicate rules.", markdown)
         self.assertNotIn("No plan was built", markdown)
         self.assertIn("keeps 40 duplicate row(s)", markdown)
 
     def test_the_board_reason_names_what_a_person_must_look_at(self):
-        self.assertIn("still duplicated after the best key",
-                      self.result["review_reason"])
+        self.assertEqual("", self.result["review_reason"])
 
     def test_the_evidence_of_every_dataset_reaches_the_notes(self):
         plan = {"master": "hh.dta", "steps": [], "left_out": [],
@@ -1293,7 +1291,7 @@ class TestOneDatasetThatKeepsDuplicates(unittest.TestCase):
         self.assertIn("* " + assembly.ONE_DATASET, text)
         self.assertNotIn("nothing to assemble and nothing to save", text)
         self.assertFalse([line for line in commands(text)
-                          if line.startswith("merge ")])
+                          if line.startswith("merge ") and "_dup_row" not in line])
         # CHANGED (2026-09-19, the template's locals): the raw files are
         # read through the GLD template's path_in_stata, where they were
         # read through `raw'.

@@ -485,7 +485,8 @@
                     "enum": [
                       "household",
                       "period",
-                      "person line"
+                      "person line",
+                      "person disambiguator"
                     ]
                   },
                   "width": {

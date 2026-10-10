@@ -69,6 +69,7 @@ them.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -1875,6 +1876,130 @@ class PrepTools:
                        + json.dumps(out, indent=2, default=str)
                        + "\n</report>")
 
+    def read_duplicate_buckets(self, dataset: str = "") -> str:
+        """Read bucket types, counts and reasons without raw values."""
+        blob, problem = self._load_report(assembly.JSON_NAME)
+        if blob is None:
+            return problem
+        records = [record for record in
+                   (blob.get("duplicates") or {}).get("datasets") or []
+                   if not dataset or record.get("dataset") == dataset]
+        rows = []
+        for record in records:
+            scan = record.get("bucket_resolution") or {}
+            if not scan:
+                continue
+            rows.append({
+                "dataset": record.get("dataset"),
+                "storage_key_unique": record.get("storage_key_unique"),
+                "identity_review_complete": record.get(
+                    "identity_review_complete"),
+                "provisional_pid": record.get("provisional_pid"),
+                "exact_copies": scan.get("exact_copies"),
+                "buckets": [{
+                    "bucket_id": bucket.get("bucket_id"),
+                    "groups": bucket.get("groups"), "rows": bucket.get("rows"),
+                    "signature": bucket.get("signature"),
+                    "ruling": bucket.get("ruling"),
+                } for bucket in scan.get("buckets") or []],
+            })
+        if dataset and not rows:
+            return f"{dataset} has no v2 duplicate buckets."
+        return _capped('<report name="duplicate buckets">\n'
+                       + json.dumps(rows, indent=2, default=str)
+                       + "\n</report>")
+
+    def set_duplicate_bucket_ruling(self, dataset: str = "",
+                                    bucket_id: str = "", kind: str = "",
+                                    confidence: str = "", reason: str = "",
+                                    period_columns=None, confirm=input) -> str:
+        """Change one bucket ruling after an exact typed confirmation."""
+        if self.prep_dir is None:
+            return _NO_METADATA
+        result, problem = self._load_report(assembly.JSON_NAME)
+        if result is None:
+            return problem
+        step_record = dict(result.get("duplicates") or {})
+        old = next((record for record in step_record.get("datasets") or []
+                    if record.get("dataset") == dataset), None)
+        if old is None or not old.get("bucket_resolution"):
+            return f"{dataset or 'that dataset'} has no v2 duplicate buckets. Nothing changed."
+        base = self.base_reader()
+        scan = json.loads(json.dumps(old["bucket_resolution"], default=str))
+        try:
+            previous = next(bucket for bucket in scan["buckets"]
+                            if bucket["bucket_id"] == bucket_id).get("ruling")
+            duplicate_agent.duplicate_buckets.rule_bucket(
+                base.frame(dataset), scan, bucket_id, kind, confidence,
+                reason, list(period_columns or []))
+            duplicate_agent.duplicate_buckets.finalize(base.frame(dataset), scan)
+        except (StopIteration, ValueError, AssertionError) as exc:
+            return f"refused: {exc}. Nothing changed."
+        key_record = next((record for record in result.get("keys") or []
+                           if record.get("dataset") == dataset), None)
+        if not key_record:
+            return f"{dataset} has no key record. Nothing changed."
+        session = duplicate_agent.DuplicateSession(base, [key_record])
+        session.bucket_scans[dataset] = scan
+        session.accepted[dataset] = {"bucket_scan": scan}
+        new = session.record_for(dataset)
+        new["set_by"] = "person via prep chat"
+        preview_entry = duplicate_agent.plan_entry(new)
+        preview_entry["action_map"] = {
+            "path": f"{duplicate_agent.ACTION_DIR}/{dataset}.csv",
+            "rows": len(scan.get("actions") or [])}
+        plan = plan_of(result)
+        entries = dict(self.duplicate_entries())
+        entries[dataset] = preview_entry
+        plan["duplicate_rules"] = duplicate_agent.ordered_entries(
+            entries, plan.get("master") or "", plan.get("steps") or [])
+        reader = duplicate_agent.ResolvedReader(base, entries)
+        rebuild_step_details(plan, reader)
+        measured = assembly.measure_plan(plan, reader, result.get("keys") or [])
+        problems = measured["m_to_m"] + measured["no_overlap"] + measured["broken"]
+        if problems:
+            return ("refused: the changed bucket makes the assembly unsafe: "
+                    + "; ".join(f"{item['input']}: {item['error']}"
+                                for item in problems) + ". Nothing changed.")
+        old_type = (previous or {}).get("type") or "unruled"
+        ruling = next(bucket for bucket in scan["buckets"]
+                      if bucket["bucket_id"] == bucket_id)["ruling"]
+        lines = [f"CHANGE DUPLICATE BUCKET {bucket_id} of {dataset}:",
+                 f"  {old_type} -> {ruling['type']} ({ruling['confidence']})",
+                 f"  Reason: {ruling['reason']}",
+                 f"  Rows after: {scan['rows_after']}; rows removed: "
+                 f"{scan['rows_dropped']}.",
+                 "  The action map, reports and assembly.do will be rebuilt; "
+                 "earlier Stata results become stale."]
+        if not ui.gate_confirm(f"change duplicate bucket {bucket_id}", lines,
+                               confirm):
+            return "the person at the keyboard did not confirm; nothing changed."
+        records = [new if record.get("dataset") == dataset else record
+                   for record in step_record.get("datasets") or []]
+        step_record["datasets"] = records
+        duplicate_agent.write_reports(step_record, self.prep_dir)
+        entries[dataset] = duplicate_agent.plan_entry(new)
+        plan["duplicate_rules"] = duplicate_agent.ordered_entries(
+            entries, plan.get("master") or "", plan.get("steps") or [])
+        for name in PLAN_FIELDS:
+            result[name] = plan[name]
+        result["duplicates"] = step_record
+        result["keys"] = [dict(record, duplicate_resolution=new)
+                          if record.get("dataset") == dataset else record
+                          for record in result.get("keys") or []]
+        result["stata"] = {"status": "not run since a bucket changed",
+                           "check_run": None, "final_run": None}
+        result["saved"] = ""
+        assembly.write_reports(result, self.prep_dir)
+        do_path = self.prep_dir / assembly.DO_NAME
+        do_path.write_text(assembly.do_file_text(
+            plan, self.stata_dir, assembly.stata_run.durable_save_dir(self.root),
+            self.root.name), encoding="utf-8")
+        self._rules_cache = None
+        return (f"set: {dataset} bucket {bucket_id} is {ruling['type']}. "
+                "The action map, reports and assembly.do were refreshed; "
+                "run_assembly_do will ask before running Stata.")
+
     def set_duplicate_rules(self, dataset: str = "", rules=None,
                             nature: str = "", reason: str = "",
                             confirm=input) -> str:
@@ -2286,6 +2411,29 @@ class PrepTools:
             return "its text is not the text the plan gives"
         return ""
 
+    def _duplicate_inputs_problem(self, plan: dict) -> str:
+        """Why a v2 source or action map changed since bucket approval."""
+        for entry in plan.get("duplicate_rules") or []:
+            if int(entry.get("schema_version") or 0) < 2:
+                continue
+            source = Path(self.stata_dir) / str(entry.get("dataset") or "")
+            action = self.prep_dir / str((entry.get("action_map") or {}).get(
+                "path") or "")
+            expected_source = str((entry.get("bucket_resolution") or {}).get(
+                "source_sha256") or "")
+            expected_action = str((entry.get("action_map") or {}).get(
+                "sha256") or "")
+            for label, path, expected in (("source dataset", source,
+                                           expected_source),
+                                          ("duplicate action map", action,
+                                           expected_action)):
+                if not path.is_file() or not expected:
+                    return f"the {label} of {entry.get('dataset')} is missing"
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                if digest != expected:
+                    return f"the {label} of {entry.get('dataset')} changed"
+        return ""
+
     def run_assembly_do(self, confirm=input) -> str:
         """Run assembly.do once in Stata, and read the counts from its log.
 
@@ -2323,6 +2471,10 @@ class PrepTools:
             return (f"there is no {assembly.DO_NAME} yet. Write it first "
                     "with write_assembly_do, then ask again.")
         fresh = self._freshness(result)
+        changed = self._duplicate_inputs_problem(plan)
+        if changed:
+            return (f"The duplicate resolution is stale: {changed}. Rerun "
+                    "harmonization-prep before Stata. Nothing ran.")
         survey = str(result.get("survey") or "")
         text = do_path.read_text(encoding="utf-8", errors="replace")
         why = ("it was written for an older plan"
@@ -2455,6 +2607,16 @@ class PrepTools:
                                      args.get("columns_b") or [])
         if name == "read_duplicate_rules":
             return self.read_duplicate_rules(str(args.get("dataset") or ""))
+        if name == "read_duplicate_buckets":
+            return self.read_duplicate_buckets(str(args.get("dataset") or ""))
+        if name == "set_duplicate_bucket_ruling":
+            return self.set_duplicate_bucket_ruling(
+                str(args.get("dataset") or ""),
+                str(args.get("bucket_id") or ""),
+                str(args.get("type") or ""),
+                str(args.get("confidence") or ""),
+                str(args.get("reason") or ""), args.get("period_columns"),
+                confirm=ui.ask)
         if name == "set_duplicate_rules":
             return self.set_duplicate_rules(str(args.get("dataset") or ""),
                                             args.get("rules"),
@@ -2656,11 +2818,13 @@ TOOL_NAMES = ("read_classification", "read_assembly_plan",
               "describe_datasets", "measure_key", "explain_duplicates",
               "compare_columns", "measure_link", "set_assembly_step",
               "set_merge_keep", "write_assembly_do", "run_assembly_do",
-              "read_duplicate_rules", "set_duplicate_rules")
+              "read_duplicate_rules", "set_duplicate_rules",
+              "read_duplicate_buckets", "set_duplicate_bucket_ruling")
 
 # The five that stop and wait for a typed yes at the keyboard.
 GATED_NAMES = ("set_assembly_step", "set_merge_keep", "write_assembly_do",
-               "run_assembly_do", "set_duplicate_rules")
+               "run_assembly_do", "set_duplicate_rules",
+               "set_duplicate_bucket_ruling")
 
 
 def tool_schemas() -> list[dict]:
@@ -2905,6 +3069,29 @@ def tool_schemas() -> list[dict]:
                 "dataset": {"type": "string",
                             "description": "one dataset; omit for all"}},
                 "required": []},
+        },
+        {
+            "name": "read_duplicate_buckets",
+            "description": ("Read the v2 duplicate buckets: their measured "
+                            "patterns, group and row counts, ruling, confidence "
+                            "and reason. It returns no raw values."),
+            "input_schema": {"type": "object", "properties": {
+                "dataset": {"type": "string"}}, "required": []},
+        },
+        {
+            "name": "set_duplicate_bucket_ruling",
+            "description": ("Change one duplicate bucket ruling after a typed "
+                            "yes. Code rechecks deletion safety and the assembly, "
+                            "then refreshes the action map, reports and assembly.do."),
+            "input_schema": {"type": "object", "properties": {
+                "dataset": {"type": "string"},
+                "bucket_id": {"type": "string"},
+                "type": {"type": "string", "enum": list(
+                    duplicate_agent.duplicate_buckets.TYPES)},
+                "confidence": {"type": "string", "enum": ["sure", "unsure"]},
+                "reason": {"type": "string"},
+                "period_columns": {"type": "array", "items": {"type": "string"}}},
+                "required": ["dataset", "bucket_id", "type", "confidence", "reason"]},
         },
         {
             "name": "set_duplicate_rules",

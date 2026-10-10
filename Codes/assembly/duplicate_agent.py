@@ -60,6 +60,8 @@ pipeline asks before the step, and its own share for each dataset.
 """
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 import re
 import sys
@@ -69,6 +71,7 @@ from typing import Any
 
 import key_columns
 import key_tools
+import duplicate_buckets
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -134,7 +137,8 @@ STEP_FAILED = "failed"
 # The reports of the step, in the prep folder.
 JSON_NAME = "duplicate-resolution.json"
 MD_NAME = "duplicate-resolution.md"
-OUTPUT_NAMES = (JSON_NAME, MD_NAME)
+ACTION_DIR = "duplicate-actions"
+OUTPUT_NAMES = (JSON_NAME, MD_NAME, ACTION_DIR)
 
 NO_REASON = "no reason given"
 
@@ -684,6 +688,9 @@ def _keep_most_complete(work, key: list[str], spec: dict, date_column: str):
 
 def resolved_frame(frame, entry: dict):
     """The frame after one dataset's accepted rules, in memory."""
+    if int(entry.get("schema_version") or 0) >= 2 \
+            and entry.get("bucket_resolution"):
+        return duplicate_buckets.apply(frame, entry["bucket_resolution"])
     return apply_rules(frame, list(entry.get("key") or []),
                        list(entry.get("rules") or []))["frame"]
 
@@ -768,49 +775,27 @@ class ResolvedReader:
 # ---------------------------------------------------------------------------
 
 
-SYSTEM = """You look at the duplicates that the best key of a dataset
-leaves, and you decide what they are. For each dataset in the session you
-submit one rule set with submit_rules. You never see a data value: every
-tool answers with counts, column names, label texts and shapes.
+SYSTEM = """You classify buckets of duplicate groups. Code has already
+removed exact copies for measurement, compared the remaining rows pair by
+pair, and grouped identical measured patterns into buckets. Work on one
+dataset at a time.
 
-The natures of duplicates, and the rule for each:
-1. Exact copies: rows that repeat another row in every column. Rule
-   drop_exact.
-2. A rotation panel or repeated visits: the same person in two visits,
-   rounds or periods. The visit, the round, the period or the interview
-   date differs inside the groups. Rule add_to_key with that column.
-   Nothing is dropped.
-3. The same person answered twice: the person traits agree (age, sex, the
-   household ID, the location), the visit, round and period do not
-   differ, and the answers differ. Rule keep_most_complete: the row with
-   the most non-missing values stays. Name the text tokens that mean
-   missing (for example "NA", "N/A", "-") and the value labels that mean
-   missing (for example "Don't know"), from describe_dataset and
-   value_shapes. Name the interview date for the tie-break when there is
-   one.
-4. Different people share a key: the person traits differ inside the
-   groups. Rule add_sequence: dup_seq numbers the rows 1, 2, 3 inside each
-   group, and it is 1 for a row whose key is unique. It joins the key.
+Call build_duplicate_buckets first. Then call submit_bucket_ruling once for
+each bucket. The allowed types are exact_copy, rotation_panel, same_person,
+different_people, different_people_twins and unclear. Explain the measured
+basis. Confidence is sure or unsure. For rotation_panel name the period,
+visit or date columns that distinguish the records.
 
-How to work:
-1. Call duplicate_groups first: the groups, their sizes and the exact
-   copies.
-2. Call varying_columns: the columns that differ inside the groups.
-3. Call period_columns on the columns you read as the interview date, the
-   visit, the round or the period. Rule out a rotation panel first.
-4. Call person_traits on the columns you read as age, sex, the household
-   ID and the location.
-5. Call completeness with your missing tokens and labels, and the date.
-6. Call submit_rules with the rules in the order they apply, the nature in
-   a few words, and your reason. The code applies the rules, measures the
-   result, and accepts them only when no duplicate of the resolved key
-   remains. When it refuses, read why and submit again.
+Use open_group only when aggregate evidence cannot decide a bucket. It can
+show selected raw values, including names, because the person explicitly
+accepted that privacy risk. Open no more than three groups from one bucket.
+Never ask for unrelated columns. A mixed bucket should be unclear unless an
+opened example supplies a sound bucket-level ruling.
 
-Rules can combine: drop_exact first, then a rule for the rest. The tools
-take drop_exact_first to measure the groups that remain after it.
-keep_most_complete is refused when a visit, round or period column you
-named varies inside the groups: that is a panel, so use add_to_key.
-Give a reason with every call. Counts are the whole conversation."""
+Code chooses and enforces the action. It drops exact copies first; an unsure
+same-person ruling cannot delete; different people, twins and unclear never
+delete. When every bucket is ruled, code builds the unique technical storage
+key. An unclear bucket stays yellow even when that storage key is unique."""
 
 
 def _key_arg() -> dict:
@@ -838,6 +823,37 @@ def _common(extra: dict | None = None, required=("dataset", "reason")
 _COLUMNS = {"type": "array", "items": {"type": "string"}}
 
 TOOL_SCHEMAS = [
+    {"name": "build_duplicate_buckets",
+     "description": ("Measure every duplicate group locally, remove exact "
+                     "copies for comparison, and show the value-free bucket "
+                     "inventory and proposed evidence-column roles."),
+     "input_schema": {"type": "object", "properties": {
+         "dataset": {"type": "string"}}, "required": ["dataset"]}},
+    {"name": "open_group",
+     "description": ("Open one exceptional group from a bucket. This is the "
+                     "only tool that returns selected raw values and can "
+                     "return names. Use only when bucket evidence is "
+                     "insufficient."),
+     "input_schema": {"type": "object", "properties": {
+         "dataset": {"type": "string"},
+         "bucket_id": {"type": "string"},
+         "group_token": {"type": "string"},
+         "columns": dict(_COLUMNS, description="at most 12 necessary columns"),
+         "reason": {"type": "string"}},
+         "required": ["dataset", "bucket_id", "group_token", "columns", "reason"]}},
+    {"name": "submit_bucket_ruling",
+     "description": ("Classify one bucket. Code validates the ruling and "
+                     "finalizes the dataset automatically after the last "
+                     "bucket. Accepted rulings are saved immediately."),
+     "input_schema": {"type": "object", "properties": {
+         "dataset": {"type": "string"},
+         "bucket_id": {"type": "string"},
+         "type": {"type": "string", "enum": list(duplicate_buckets.TYPES)},
+         "confidence": {"type": "string", "enum": ["sure", "unsure"]},
+         "reason": {"type": "string"},
+         "period_columns": dict(_COLUMNS, description=(
+             "required for rotation_panel; columns that distinguish visits"))},
+         "required": ["dataset", "bucket_id", "type", "confidence", "reason"]}},
     {"name": "duplicate_groups",
      "description": (
          "The duplicate groups of a key in one dataset: the number of "
@@ -962,6 +978,8 @@ class DuplicateSession:
 
     def __init__(self, reader, records: list[dict], *,
                  roles: dict | None = None, clock=time.monotonic,
+                 persist_dir: Path | None = None,
+                 previous_result: dict | None = None,
                  requests_per_dataset: int = REQUESTS_PER_DATASET,
                  measurements_per_dataset: int = MEASUREMENTS_PER_DATASET,
                  seconds_per_dataset: float = SECONDS_PER_DATASET,
@@ -999,6 +1017,127 @@ class DuplicateSession:
         # storage types. Every place that asks whether a column holds
         # text reads this one answer.
         self._text: dict[str, list[str]] = {}
+        self.bucket_scans: dict[str, dict] = {}
+        self.persist_dir = Path(persist_dir) if persist_dir else None
+        self.consecutive_refusals = 0
+        self.stop_after_refusals = False
+        self.migration: dict[str, dict] = {}
+        if previous_result:
+            self._migrate(previous_result)
+
+    def _migrate(self, previous_result: dict) -> None:
+        """Recertify safe v1 rules locally; leave risky rules for the model."""
+        old = {str(item.get("dataset")): item
+               for item in previous_result.get("datasets") or []}
+        for dataset in self.targets:
+            prior = old.get(dataset)
+            if not prior or prior.get("status") != RESOLVED:
+                continue
+            names = [str(rule.get("rule")) for rule in prior.get("rules") or []]
+            safe = set(names) <= {DROP_EXACT, ADD_TO_KEY} and bool(names)
+            if not safe:
+                self.migration[dataset] = {"status": "risky_rerun",
+                                           "previous_rules": names}
+                continue
+            scan = duplicate_buckets.build(
+                self.reader.frame(dataset), self.best_key(dataset),
+                list(self.reader.columns(dataset)), dataset)
+            source = Path(self.reader.path(dataset))
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            scan["source_sha256"] = digest
+            scan["source_size"] = source.stat().st_size
+            add = next((rule for rule in prior.get("rules") or []
+                        if rule.get("rule") == ADD_TO_KEY), None)
+            try:
+                if add:
+                    for bucket in scan["buckets"]:
+                        duplicate_buckets.rule_bucket(
+                            self.reader.frame(dataset), scan,
+                            bucket["bucket_id"], "rotation_panel", "sure",
+                            "Recertified from the previous documented period rule.",
+                            list(add.get("columns") or []))
+                elif scan["buckets"]:
+                    raise ValueError("rows remain after exact copies")
+                duplicate_buckets.finalize(self.reader.frame(dataset), scan)
+            except (ValueError, AssertionError):
+                self.migration[dataset] = {"status": "risky_rerun",
+                                           "previous_rules": names}
+                continue
+            self.bucket_scans[dataset] = scan
+            self.accepted[dataset] = {"bucket_scan": scan}
+            self.migration[dataset] = {"status": "recertified_locally",
+                                       "previous_rules": names}
+
+    def _scan(self, dataset: str) -> dict:
+        """Build and bind one local scan, hashing the source only once."""
+        if dataset in self.bucket_scans:
+            return self.bucket_scans[dataset]
+        scan = duplicate_buckets.build(
+            self.reader.frame(dataset), self.best_key(dataset),
+            list(self.reader.columns(dataset)), dataset)
+        source = Path(self.reader.path(dataset))
+        digest = hashlib.sha256()
+        with source.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        scan["source_sha256"] = digest.hexdigest()
+        scan["source_size"] = source.stat().st_size
+        self.bucket_scans[dataset] = scan
+        return scan
+
+    def prepare_local_scans(self) -> None:
+        """Measure before consent and finish exact-copy-only inputs locally."""
+        for dataset in self.targets:
+            if self.done(dataset):
+                continue
+            scan = self._scan(dataset)
+            if scan["buckets"]:
+                continue
+            duplicate_buckets.finalize(self.reader.frame(dataset), scan)
+            self.accepted[dataset] = {"bucket_scan": scan}
+        if self.accepted:
+            self._checkpoint()
+
+    def _checkpoint(self) -> None:
+        """Persist accepted bucket rulings before another paid request."""
+        if self.persist_dir is None:
+            return
+        self.persist_dir.mkdir(parents=True, exist_ok=True)
+        path = self.persist_dir / JSON_NAME
+        temporary = path.with_suffix(".json.tmp")
+        datasets = []
+        for name in self.targets:
+            record = self.record_for(name)
+            scan = self.bucket_scans.get(name)
+            # A valid ruling belongs on disk immediately, even while other
+            # buckets in the dataset are still open. record_for becomes a
+            # resolved record only after finalize(), so preserve the partial
+            # value-free scan explicitly during that interval.
+            if scan is not None and "bucket_resolution" not in record:
+                record["schema_version"] = duplicate_buckets.SCHEMA_VERSION
+                record["bucket_resolution"] = scan
+            datasets.append(record)
+        payload = {"schema_version": duplicate_buckets.SCHEMA_VERSION,
+                   "status": "in_progress", "datasets": datasets}
+        temporary.write_text(json.dumps(payload, indent=2, default=str),
+                             encoding="utf-8")
+        temporary.replace(path)
+
+    def should_stop(self) -> bool:
+        if self.stop_after_refusals:
+            return True
+        if self.focus:
+            return int(self._spent(self.focus).get("requests", 0)) \
+                >= self.requests_per_dataset
+        return False
+
+    def _refusal(self) -> None:
+        self.consecutive_refusals += 1
+        if self.consecutive_refusals >= 3:
+            self.stop_after_refusals = True
+
+    def _progressed(self) -> None:
+        self.consecutive_refusals = 0
 
     def text_columns(self, dataset: str) -> list[str]:
         """The columns of one dataset that hold text, by storage type."""
@@ -1346,6 +1485,107 @@ class DuplicateSession:
         return max(0, self.measurements_per_dataset
                    - int(self._spent(dataset).get("measurements", 0)))
 
+    # -- bucket workflow -------------------------------------------------
+
+    def build_duplicate_buckets(self, dataset: str) -> str:
+        problem = self._check_dataset(dataset)
+        if problem:
+            self._refusal()
+            return problem
+        if dataset not in self.bucket_scans:
+            try:
+                self._scan(dataset)
+            except ValueError as exc:
+                self._refusal()
+                return f"build_duplicate_buckets refused: {exc}."
+            self._step(dataset, "build_duplicate_buckets", [],
+                       "measure every duplicate group",
+                       f"{len(self.bucket_scans[dataset]['buckets'])} bucket(s)")
+            self._progressed()
+            if not self.bucket_scans[dataset]["buckets"]:
+                duplicate_buckets.finalize(self.reader.frame(dataset),
+                                           self.bucket_scans[dataset])
+                self.accepted[dataset] = {
+                    "bucket_scan": self.bucket_scans[dataset]}
+                self._checkpoint()
+        return json.dumps(duplicate_buckets.public_inventory(
+            self.bucket_scans[dataset]), indent=2, default=str)
+
+    def open_group(self, dataset: str, bucket_id: str, group_token: str,
+                   columns, reason: str) -> str:
+        problem = self._check_dataset(dataset)
+        if problem:
+            self._refusal()
+            return problem
+        if dataset not in self.bucket_scans:
+            self._refusal()
+            return "Call build_duplicate_buckets for this dataset first."
+        scan = self.bucket_scans[dataset]
+        bucket = next((item for item in scan["buckets"]
+                       if item["bucket_id"] == bucket_id), None)
+        if bucket is None or group_token not in bucket["group_tokens"]:
+            self._refusal()
+            return "open_group refused: that group is not in that bucket."
+        opened_here = [token for token in scan.get("opened_groups", [])
+                       if token in bucket["group_tokens"]]
+        if group_token not in opened_here and len(opened_here) >= 3:
+            self._refusal()
+            return "open_group refused: this bucket's limit of 3 groups is spent."
+        try:
+            answer = duplicate_buckets.open_group(
+                self.reader.frame(dataset), scan, group_token,
+                [str(column) for column in columns or []])
+        except ValueError as exc:
+            self._refusal()
+            return f"open_group refused: {exc}."
+        self._step(dataset, "open_group", list(columns or []), reason,
+                   f"opened {group_token}")
+        self._progressed()
+        return json.dumps(answer, indent=2, default=str)
+
+    def submit_bucket_ruling(self, dataset: str, bucket_id: str,
+                             kind: str, confidence: str, reason: str,
+                             period_columns=None) -> str:
+        problem = self._check_dataset(dataset)
+        if problem:
+            self._refusal()
+            return problem
+        if dataset not in self.bucket_scans:
+            self._refusal()
+            return "Call build_duplicate_buckets for this dataset first."
+        scan = self.bucket_scans[dataset]
+        try:
+            ruling = duplicate_buckets.rule_bucket(
+                self.reader.frame(dataset), scan, bucket_id, kind,
+                confidence, reason, list(period_columns or []))
+        except ValueError as exc:
+            self._step(dataset, "submit_bucket_ruling", [], reason,
+                       "refused: " + str(exc))
+            self._refusal()
+            return f"submit_bucket_ruling refused: {exc}."
+        self._step(dataset, "submit_bucket_ruling", ruling.get("period_columns"),
+                   reason, f"accepted {bucket_id} as {ruling['type']}")
+        self._progressed()
+        open_ids = [item["bucket_id"] for item in scan["buckets"]
+                    if not item.get("ruling")]
+        if open_ids:
+            self._checkpoint()
+            return (f"accepted {bucket_id} as {ruling['type']} "
+                    f"({confidence}). Still open: {', '.join(open_ids)}.")
+        try:
+            duplicate_buckets.finalize(self.reader.frame(dataset), scan)
+        except (ValueError, AssertionError) as exc:
+            self._refusal()
+            return f"the bucket set could not be finalized: {exc}."
+        unclear = sum(item["ruling"]["type"] == "unclear"
+                      for item in scan["buckets"])
+        self.accepted[dataset] = {"bucket_scan": scan}
+        self._checkpoint()
+        return (f"accepted {bucket_id} as {ruling['type']}. The technical "
+                f"storage key is unique after {scan['rows_dropped']} row "
+                f"removal(s); {unclear} bucket(s) remain unclear. "
+                + self.open_tail())
+
     # -- the rules ---------------------------------------------------------
 
     def check_rules(self, dataset: str, rules) -> tuple[list[dict], str]:
@@ -1503,6 +1743,18 @@ class DuplicateSession:
         first = bool(args.get("drop_exact_first"))
         reason = str(args.get("reason") or "")
         try:
+            if name == "build_duplicate_buckets":
+                return self.build_duplicate_buckets(dataset)
+            if name == "open_group":
+                return self.open_group(dataset, str(args.get("bucket_id") or ""),
+                                       str(args.get("group_token") or ""),
+                                       args.get("columns"), reason)
+            if name == "submit_bucket_ruling":
+                return self.submit_bucket_ruling(
+                    dataset, str(args.get("bucket_id") or ""),
+                    str(args.get("type") or ""),
+                    str(args.get("confidence") or ""), reason,
+                    args.get("period_columns"))
             if name == "duplicate_groups":
                 return self.duplicate_groups(dataset, args.get("key"), reason,
                                              first)
@@ -1533,6 +1785,7 @@ class DuplicateSession:
                                          reason)
             return f"unknown tool: {name}"
         except Exception as exc:  # noqa: BLE001 - surfaced, never a crash
+            self._refusal()
             return f"tool {name} failed: {type(exc).__name__}"
 
     # -- the record --------------------------------------------------------
@@ -1554,9 +1807,50 @@ class DuplicateSession:
             "attempts": [dict(a) for a in self.attempts.get(dataset) or []],
             "path": [dict(step) for step in self.paths.get(dataset) or []],
             "share": dict(self.spend.get(dataset) or {}),
+            **({"migration": dict(self.migration[dataset])}
+               if dataset in self.migration else {}),
         }
         accepted = self.accepted.get(dataset)
         if accepted and not status:
+            if accepted.get("bucket_scan"):
+                scan = accepted["bucket_scan"]
+                rulings = [item["ruling"] for item in scan["buckets"]]
+                unclear = sum(item["type"] == "unclear" for item in rulings)
+                exact = int(scan.get("exact_copies") or 0)
+                if rulings:
+                    nature = "bucketed duplicate groups"
+                    reason = (f"{len(rulings)} bucket(s) classified; "
+                              f"{unclear} remain unclear")
+                else:
+                    nature = "exact copies certified by code"
+                    reason = (f"{exact} exact-copy row(s) certified locally; "
+                              "no model request was needed")
+                record.update({
+                    "schema_version": duplicate_buckets.SCHEMA_VERSION,
+                    "status": RESOLVED,
+                    "nature": nature,
+                    "reason": reason,
+                    "rules": [{"rule": "bucket_actions"}],
+                    "resolved_key": list(scan.get("technical_key") or
+                                         self.best_key(dataset)),
+                    "steps": [{"number": 1, "rule": "bucket_actions",
+                               "rows_before": len(self.reader.frame(dataset)),
+                               "rows_dropped": scan["rows_dropped"],
+                               "rows_after": scan["rows_after"],
+                               "duplicates_left": 0,
+                               "key": list(scan.get("technical_key") or
+                                           self.best_key(dataset))}],
+                    "rows_after": scan["rows_after"],
+                    "duplicates_after": 0,
+                    "storage_key_unique": True,
+                    "identity_review_complete": scan["identity_review_complete"],
+                    "provisional_pid": not scan["identity_review_complete"],
+                    "bucket_resolution": scan,
+                    "columns": [{"name": str(column),
+                                 "text": str(column) in set(self.text_columns(dataset))}
+                                for column in self.reader.frame(dataset).columns],
+                })
+                return record
             found = accepted["found"]
             frame = self.reader.frame(dataset)
             text = set(self.text_columns(dataset))
@@ -1616,8 +1910,7 @@ def _view_lines(reader, dataset: str) -> list[str]:
 def opening_prompt(session: DuplicateSession, survey_id: str) -> str:
     lines = [f"Survey {survey_id}. The key agent found the best key of each "
              "dataset. These datasets keep duplicates on their best key. "
-             "Decide the nature of the duplicates of each one, and submit "
-             "its rules with submit_rules.", ""]
+             "Build their local buckets and classify every bucket.", ""]
     for name in session.targets:
         record = session.records.get(name) or {}
         lines.append(f"{name}: {record.get('rows', 0)} rows. Its best key is "
@@ -1633,7 +1926,8 @@ def opening_prompt(session: DuplicateSession, survey_id: str) -> str:
               f"{session.measurements_per_dataset} measurements. "
               "describe_dataset and value_shapes are free.",
               "", "Work in this order: " + ", ".join(session.targets) + ".",
-              f"Start with {session.targets[0]} now."
+              f"Start with {session.targets[0]} by calling "
+              "build_duplicate_buckets now."
               if session.targets else ""]
     return "\n".join(lines)
 
@@ -1648,8 +1942,8 @@ def focus_prompt(session: DuplicateSession, name: str) -> str:
         lines += [f"  {number}. " + ", ".join(attempt["rules"]) + ": "
                   + attempt["refusal"]
                   for number, attempt in enumerate(attempts, 1)]
-    lines.append(f"Its share has {session.share_left(name)} left. Submit "
-                 "its rules with submit_rules.")
+    lines.append(f"Its share has {session.share_left(name)} left. Build its "
+                 "buckets if needed and submit every bucket ruling.")
     rest = [other for other in session.targets
             if other != name and not session.done(other)]
     if rest:
@@ -1692,10 +1986,13 @@ def run_duplicate_agent(session: DuplicateSession, runner,
     set. Returns the records and what the session spent.
     """
     caps = survey_caps(len(session.targets))
-    ceiling = (caps["worst_case_sends"] if max_requests is None
+    ceiling = (caps["max_requests"] if max_requests is None
                else int(max_requests))
     turn_cap = caps["max_turns"] if max_turns is None else int(max_turns)
     session.requests_used = lambda: _requests_of(runner)
+    configure = getattr(runner, "configure_limits", None)
+    if configure is not None:
+        configure(max_requests=ceiling, should_stop=session.should_stop)
     result: dict[str, Any] = {"survey": survey_id, "status": STEP_DONE,
                               "datasets": [], "errors": [], "turns": 0,
                               "requests": 0, "measurements": 0,
@@ -1722,6 +2019,9 @@ def run_duplicate_agent(session: DuplicateSession, runner,
                 break
             if _requests_of(runner) >= ceiling:
                 stop = f"the model request cap of {ceiling}"
+                break
+            if session.should_stop():
+                stop = "three consecutive refused answers with no progress"
                 break
             text = opening if first else focus_prompt(session, name)
             first = False
@@ -1751,6 +2051,21 @@ def run_duplicate_agent(session: DuplicateSession, runner,
                 break
         if stop:
             break
+    # A bounded session must still produce a safe, usable storage key.
+    # Every bucket the model did not rule becomes unclear; code keeps all
+    # rows and gives them a stable technical sequence.
+    for name, scan in session.bucket_scans.items():
+        if session.done(name):
+            continue
+        for bucket in scan["buckets"]:
+            if not bucket.get("ruling"):
+                duplicate_buckets.rule_bucket(
+                    session.reader.frame(name), scan, bucket["bucket_id"],
+                    "unclear", "unsure",
+                    "The session ended before this bucket received a ruling.")
+        duplicate_buckets.finalize(session.reader.frame(name), scan)
+        session.accepted[name] = {"bucket_scan": scan}
+        session._checkpoint()
     result["datasets"] = [session.record_for(name)
                           for name in session.targets]
     for record in result["datasets"]:
@@ -1813,10 +2128,12 @@ def resolutions(result: dict | None) -> dict[str, dict]:
 def plan_entry(record: dict) -> dict[str, Any]:
     """What the plan and the do-file keep of one resolved dataset."""
     return {name: (json.loads(json.dumps(record.get(name), default=str)))
-            for name in ("dataset", "key", "resolved_key", "rules", "nature",
+            for name in ("schema_version", "dataset", "key", "resolved_key", "rules", "nature",
                          "reason", "columns", "steps", "rows", "duplicates",
                          "duplicate_groups", "rows_after",
-                         "duplicates_after")}
+                         "duplicates_after", "storage_key_unique",
+                         "identity_review_complete", "provisional_pid",
+                         "bucket_resolution", "action_map")}
 
 
 def ordered_entries(entries: dict[str, dict], master: str,
@@ -1889,6 +2206,9 @@ def _count_condition(column: dict, spec: dict) -> str:
 def rule_sentence(rule: dict) -> str:
     """One rule in words, for the do-file, the panel and the reports."""
     name = rule.get("rule")
+    if name == "bucket_actions":
+        return ("bucket_actions: apply the reviewed action of each duplicate "
+                "group; protected and unclear groups keep every row")
     if name == DROP_EXACT:
         return "drop_exact: drop the rows that repeat another row in every column"
     if name == ADD_TO_KEY:
@@ -1920,6 +2240,8 @@ def rule_sentence(rule: dict) -> str:
 def rule_short(rule: dict) -> str:
     """One rule in a few words, for a table cell."""
     name = str(rule.get("rule"))
+    if name == "bucket_actions":
+        return "bucket actions"
     if name == ADD_TO_KEY:
         return f"add_to_key {' '.join(rule.get('columns') or [])}"
     if name == ADD_SEQUENCE:
@@ -1941,6 +2263,51 @@ def do_lines(entry: dict) -> list[str]:
     number = int(entry.get("n") or 1)
     name = str(entry["dataset"])
     key = [str(c) for c in entry.get("key") or []]
+    if int(entry.get("schema_version") or 0) >= 2:
+        action = entry.get("action_map") or {}
+        relative = str(action.get("path") or "")
+        expected = int(action.get("rows") or entry.get("rows") or 0)
+        resolved_key = [str(column) for column in
+                        entry.get("resolved_key") or key]
+        needs_sequence = DUP_SEQ in resolved_key
+        if not relative:
+            raise ValueError(f"{name} has bucket rulings but no action map")
+        lines = _comment(
+            f"Duplicate buckets of {name}. Exact copies were handled first; "
+            "the remaining groups were classified separately. Different "
+            "people, twins and unclear groups are protected from deletion.")
+        lines += [f'display "GLD_DUP {number} BEGIN"',
+                  f'display "GLD_DUP {number} ROWS " {_count("_N")}',
+                  f"generate long {ROW_HELPER} = _n",
+                  f"assert _N == {expected}",
+                  f"tempfile gld_dup_source{number} gld_dup_actions{number}",
+                  f'save "`gld_dup_source{number}\'"',
+                  f'import delimited using "`path_prep\'/{relative}", clear '
+                  "varnames(1) stringcols(_all)",
+                  "destring _gld_source_row _gld_keep _gld_dup_seq, replace",
+                  f"rename _gld_source_row {ROW_HELPER}",
+                  f"isid {ROW_HELPER}",
+                  f"assert _N == {expected}",
+                  f'save "`gld_dup_actions{number}\'"',
+                  f'use "`gld_dup_source{number}\'", clear',
+                  f'merge 1:1 {ROW_HELPER} using "`gld_dup_actions{number}\'", '
+                  "assert(3) nogen",
+                  'assert _gld_keep == 1 if inlist(_gld_type, '
+                  '"different_people", "different_people_twins", "unclear")',
+                  "local gld_rows = _N",
+                  "keep if _gld_keep == 1"]
+        if needs_sequence:
+            lines.append(f"generate long {DUP_SEQ} = _gld_dup_seq")
+        lines += [
+                  "drop _gld_keep _gld_dup_seq _gld_bucket "
+                  f"_gld_group _gld_type {ROW_HELPER}",
+                  f'display "GLD_DUP {number} RULE 1 DROPPED " '
+                  + _count("`gld_rows' - _N"),
+                  f'display "GLD_DUP {number} AFTER " {_count("_N")}',
+                  f"quietly duplicates report {' '.join(resolved_key)}",
+                  f'display "GLD_DUP {number} LEFT " '
+                  + _count("r(N) - r(unique_value)")]
+        return lines
     held = [dict(c) for c in entry.get("columns") or []]
     lines = _comment(
         f"Duplicate rules of {name}, from the duplicate step. Its best key "
@@ -2041,6 +2408,20 @@ BLOCK_LINES = [re.compile(pattern) for pattern in (
     rf"drop {ROW_HELPER}",
     r'display "GLD_DUP \d+ AFTER " string\(_N, "%20\.0f"\)',
     rf"quietly duplicates report {_NAMES}",
+    r"assert _N == [0-9]+",
+    r"tempfile gld_dup_source[0-9]+ gld_dup_actions[0-9]+",
+    r'save "`gld_dup_source[0-9]+\'"',
+    r'import delimited using "`path_prep\'/duplicate-actions/[0-9A-Za-z_.-]+\.csv", clear varnames\(1\) stringcols\(_all\)',
+    r"destring _gld_source_row _gld_keep _gld_dup_seq, replace",
+    rf"rename _gld_source_row {ROW_HELPER}",
+    rf"isid {ROW_HELPER}",
+    r'save "`gld_dup_actions[0-9]+\'"',
+    r'use "`gld_dup_source[0-9]+\'", clear',
+    rf'merge 1:1 {ROW_HELPER} using "`gld_dup_actions[0-9]+\'", assert\(3\) nogen',
+    r'assert _gld_keep == 1 if inlist\(_gld_type, "different_people", "different_people_twins", "unclear"\)',
+    r"keep if _gld_keep == 1",
+    rf"generate long {_SEQ} = _gld_dup_seq",
+    rf"drop _gld_keep _gld_dup_seq _gld_bucket _gld_group _gld_type {ROW_HELPER}",
 )]
 # Outside a block, a line may name dup_seq in a key, and nothing else of
 # the rules: no duplicates command, no helper and no GLD_DUP line.
@@ -2248,6 +2629,12 @@ def reason_note(record: dict) -> str:
     """The footnote of one dataset: the agent's reason, or why there are no
     rules."""
     name = record.get("dataset")
+    if record.get("status") == RESOLVED and int(record.get("schema_version") or 0) >= 2:
+        review = ("complete" if record.get("identity_review_complete")
+                  else "incomplete; unclear buckets remain yellow")
+        return (f"{name}: the technical storage key is unique. Identity "
+                f"review is {review}. The resolved key is "
+                f"{' '.join(record.get('resolved_key') or [])}.")
     if record.get("status") == RESOLVED:
         return (f"{name}: {str(record.get('reason') or NO_REASON).rstrip('.')}."
                 f" The resolved key is "
@@ -2270,7 +2657,8 @@ def table_rows(result: dict) -> tuple[list[list[Any]], list[str]]:
     rows, notes = [], []
     for record in (result or {}).get("datasets") or []:
         done = record.get("status") == RESOLVED
-        style = "green" if done else "yellow"
+        reviewed = bool(record.get("identity_review_complete", done))
+        style = "green" if done and reviewed else "yellow"
         notes.append(reason_note(record))
         left = (record.get("duplicates_after") if done
                 else record.get("duplicates"))
@@ -2285,6 +2673,70 @@ def table_rows(result: dict) -> tuple[list[list[Any]], list[str]]:
 
 def render(result: dict, ui: Any) -> None:
     """The duplicates table and its notes, after the uniqueness table."""
+    v2 = [record for record in (result or {}).get("datasets") or []
+          if int(record.get("schema_version") or 0) >= 2]
+    if v2:
+        for record in v2:
+            scan = record.get("bucket_resolution") or {}
+            buckets = list(scan.get("buckets") or [])
+            unclear = [bucket for bucket in buckets
+                       if (bucket.get("ruling") or {}).get("type") == "unclear"
+                       or (bucket.get("ruling") or {}).get("confidence") == "unsure"]
+            if unclear:
+                ui.styled(
+                    f"   DUPLICATE REVIEW COMPLETE WITH FLAGS: "
+                    f"{sum(int(b.get('groups') or 0) for b in unclear)} "
+                    "group(s) need review. No row from them was deleted.",
+                    "yellow")
+            else:
+                ui.styled("   DUPLICATE REVIEW COMPLETE", "green")
+            ui.styled(
+                f"   {record.get('dataset')}: {scan.get('exact_copies', 0)} "
+                f"exact-copy row(s) removed; {record.get('rows_after', 0)} "
+                f"row(s) kept; {len(buckets)} agent bucket(s).", "dim")
+            ordered = sorted(buckets, key=lambda bucket: (
+                0 if ((bucket.get("ruling") or {}).get("type") == "unclear"
+                      or (bucket.get("ruling") or {}).get("confidence") == "unsure")
+                else 1, str(bucket.get("bucket_id") or "")))
+            shown = ordered if len(ordered) <= 10 else ordered[:10]
+            bucket_rows = []
+            actions = {"rotation_panel": "keep all",
+                       "same_person": "keep best",
+                       "different_people": "keep all",
+                       "different_people_twins": "keep all",
+                       "unclear": "keep all; flag"}
+            for bucket in shown:
+                ruling = bucket.get("ruling") or {}
+                kind = str(ruling.get("type") or "unruled")
+                style = ("yellow" if kind == "unclear"
+                         or ruling.get("confidence") == "unsure" else "green")
+                bucket_rows.append([
+                    (str(bucket.get("bucket_id") or ""), style),
+                    (kind.replace("_", " "), style),
+                    (str(ruling.get("confidence") or "-"), style),
+                    (str(bucket.get("groups") or 0), style),
+                    (str(bucket.get("rows") or 0), style),
+                    (actions.get(kind, "flag"), style)])
+            if bucket_rows:
+                ui.flat_table(["ID", "decision", "confidence", "groups",
+                               "rows", "action"], bucket_rows,
+                              justify={"groups": "right", "rows": "right"})
+            if len(ordered) > len(shown):
+                ui.styled(f"   {len(ordered) - len(shown)} more bucket(s) are "
+                          "in duplicate-resolution.md.", "dim")
+            ui.styled(
+                "   Storage key unique: "
+                + ("yes" if record.get("storage_key_unique") else "no"),
+                "green" if record.get("storage_key_unique") else "yellow")
+            ui.styled(
+                "   Identity review complete: "
+                + ("yes" if record.get("identity_review_complete") else "no"),
+                "green" if record.get("identity_review_complete") else "yellow")
+        legacy = [record for record in (result or {}).get("datasets") or []
+                  if int(record.get("schema_version") or 0) < 2]
+        if not legacy:
+            return
+        result = {**result, "datasets": legacy}
     rows, notes = table_rows(result)
     status = (result or {}).get("status")
     if not rows:
@@ -2311,12 +2763,12 @@ def markdown(result: dict) -> str:
             .replace("|", "\\|")
 
     lines = ["# Duplicate resolution", "",
-             "The duplicate step reads the duplicates that the best key of "
-             "each dataset leaves, with counts only, and submits one rule "
-             "set per dataset. The code applies the rules in memory and "
-             "accepts them only when no duplicate of the resolved key "
-             "remains. Stata runs the rules in `assembly.do`, section 1.3, "
-             "before each dataset is used.", "",
+             "Code certifies exact copies, measures the remaining duplicate "
+             "groups locally, and groups matching patterns into buckets. "
+             "The agent classifies each bucket; code chooses and checks the "
+             "fixed row action. Protected and unclear buckets never lose a "
+             "row. Stata applies the saved action map in `assembly.do`, "
+             "section 1.3, before each dataset is used.", "",
              f"- Survey: `{cell(result.get('survey'))}`",
              f"- Status: `{cell(result.get('status'))}`",
              f"- Stop: {cell(result.get('stop_reason'))}", "",
@@ -2357,6 +2809,24 @@ def markdown(result: dict) -> str:
                              f"| {step['rows_before']} | {step['rows_dropped']} "
                              f"| {step['rows_after']} "
                              f"| {step['duplicates_left']} |")
+            scan = record.get("bucket_resolution") or {}
+            if scan:
+                lines += ["", "### Buckets", "",
+                          f"- Storage key unique: "
+                          f"`{'yes' if record.get('storage_key_unique') else 'no'}`.",
+                          f"- Identity review complete: "
+                          f"`{'yes' if record.get('identity_review_complete') else 'no'}`.",
+                          f"- Provisional pid: "
+                          f"`{'yes' if record.get('provisional_pid') else 'no'}`.",
+                          "", "| Bucket | Groups | Rows | Type | Confidence | Reason |",
+                          "|---|---:|---:|---|---|---|"]
+                for bucket in scan.get("buckets") or []:
+                    ruling = bucket.get("ruling") or {}
+                    lines.append(
+                        f"| {cell(bucket.get('bucket_id'))} | {bucket.get('groups', 0)} "
+                        f"| {bucket.get('rows', 0)} | {cell(ruling.get('type'))} "
+                        f"| {cell(ruling.get('confidence'))} "
+                        f"| {cell(ruling.get('reason'))} |")
         else:
             lines.append("- " + cell(reason_note(record)))
         attempts = record.get("attempts") or []
@@ -2386,40 +2856,83 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    action_dir = out_dir / "duplicate-actions"
+    action_paths: list[Path] = []
+    for record in result.get("datasets") or []:
+        scan = record.get("bucket_resolution") or {}
+        actions = scan.get("actions") or []
+        if not actions:
+            continue
+        action_dir.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^0-9A-Za-z_.-]+", "_", str(record["dataset"]))
+        action_path = action_dir / f"{safe}.csv"
+        fields = ("_gld_source_row", "_gld_keep", "_gld_dup_seq",
+                  "_gld_bucket", "_gld_group", "_gld_type")
+        with action_path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields,
+                                    extrasaction="ignore")
+            writer.writeheader()
+            for action in actions:
+                writer.writerow({
+                    "_gld_source_row": action["source_row"],
+                    "_gld_keep": action["keep"],
+                    "_gld_dup_seq": action["dup_seq"],
+                    "_gld_bucket": action["bucket_id"],
+                    "_gld_group": action["group_token"],
+                    "_gld_type": action["type"],
+                })
+        digest = hashlib.sha256(action_path.read_bytes()).hexdigest()
+        record["action_map"] = {
+            "path": f"duplicate-actions/{action_path.name}",
+            "sha256": digest, "rows": len(actions),
+            "resolution_revision": scan.get("resolution_revision", "")}
+        action_paths.append(action_path)
     json_path = out_dir / JSON_NAME
     json_path.write_text(durable_text(json.dumps(report(result), indent=2,
                                                  default=str)),
                          encoding="utf-8")
     md_path = out_dir / MD_NAME
     md_path.write_text(durable_text(markdown(result)), encoding="utf-8")
-    return {"duplicates_json": json_path, "duplicates_md": md_path}
+    return {"duplicates_json": json_path, "duplicates_md": md_path,
+            **{f"duplicate_action_{number}": path
+               for number, path in enumerate(action_paths, 1)}}
 
 
 def consent_lines(session: DuplicateSession, backend: str) -> list[str]:
     """What the person reads before the step spends anything."""
-    caps = survey_caps(len(session.targets))
-    names = ", ".join(session.targets)
+    pending = [name for name in session.targets if not session.done(name)]
+    caps = survey_caps(len(pending))
+    names = ", ".join(pending)
+    summaries = []
+    for name in pending:
+        scan = session.bucket_scans.get(name) or {}
+        groups = sum(int(bucket.get("groups") or 0)
+                     for bucket in scan.get("buckets") or [])
+        summaries.append(
+            f"  {name}: {scan.get('exact_copies', 0)} exact-copy row(s); "
+            f"{groups} group(s) in {len(scan.get('buckets') or [])} "
+            "reasoning bucket(s).")
     return [
+        "FREE LOCAL DUPLICATE SCAN COMPLETE", "",
+        *summaries, "",
         f"This step sends data to {backend} and the calls are BILLABLE.", "",
-        f"  One bounded agent session reads the duplicates of the best key "
-        f"of each of the {len(session.targets)} dataset(s) that keep "
-        f"duplicates: {names}.",
-        "  It reasons about their nature and submits rules for each one: "
-        "drop the exact copies, add a visit or period column to the key, "
-        f"keep the most complete row, or number the rows in {DUP_SEQ}. The "
-        "code measures each rule set and accepts it only when no duplicate "
-        "of the resolved key remains.", "",
-        "Column names, labels, value-label texts, value shapes and counts "
-        "only. No data value is sent, and the agent has no tool that "
-        "returns one.", "",
+        f"  One bounded agent session reviews the duplicate buckets in "
+        f"{len(pending)} dataset(s): {names}.",
+        "  Code drops exact copies for comparison and measures each remaining "
+        "group locally. The agent classifies buckets as a rotation panel, "
+        "the same person, different people (including twins), or unclear. "
+        "Code chooses and checks the action.", "",
+        "  PRIVACY: aggregate bucket summaries contain no raw values. If the "
+        "agent cannot decide, open_group may send selected raw values, "
+        "including names, to the model provider. Those values can enter the "
+        "provider-side session. Durable reports never store those values.", "",
         f"The caps: each dataset gets its own share of at most "
         f"{REQUESTS_PER_DATASET} model requests and "
         f"{MEASUREMENTS_PER_DATASET} measurements. For these "
-        f"{len(session.targets)} dataset(s) that is at most "
-        f"{caps['max_requests']} model requests. The worst case is "
-        f"{caps['worst_case_sends']} sends: a share is read before each "
-        f"turn, and the turn that crosses it can still run up to "
-        f"{MAX_TOOL_ROUNDS_PER_TURN} tool rounds.", "",
-        "The rules run in Stata, in assembly.do, section 1.3. Python saves "
-        "no dataset. A no keeps the duplicates, and the uniqueness table "
-        "keeps them FLAGGED."]
+        f"{len(pending)} dataset(s) that is at most "
+        f"{caps['max_requests']} actual model requests. Three consecutive "
+        "refused answers with no progress stop the session; remaining "
+        "buckets become unclear.", "",
+        "The approved row actions run in Stata, in assembly.do, section 1.3. "
+        "Python saves no dataset. A no keeps the duplicates, and the "
+        "uniqueness table keeps them FLAGGED."]
