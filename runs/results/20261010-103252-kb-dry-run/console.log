@@ -88,3 +88,110 @@ C7 tests: file 33 of 33 test_weight_rule.py: started
 C7 tests: file 31 of 33 test_template_adapter.py: 27 passed, 56 subtests passed (23.9 s)
 C7 tests: file 22 of 33 test_minimum_ages.py: 30 passed, 3 skipped, 2 subtests passed (257.8 s)
 C7 tests: file 33 of 33 test_weight_rule.py: 38 passed, 22 subtests passed (169.6 s)
+C7 tests: file 30 of 33 test_schema_contract_audit.py: 13 passed, 31 subtests passed (242.4 s)
+C7 tests: stopped (677.2 s)
+KB change tool dry run. The change is INVENTED. Nothing is pushed, and no pull request is opened.
+  python: C:\WBG\Python313\python.exe (3.13.7), UTF-8 mode in this process: True
+  git: C:\Program Files\Git\cmd\git.EXE. git on PATH: C:\Program Files\Git\cmd\git.EXE (the same folder).
+  base: origin/harmonization-2 6e2958d
+
+Times (seconds)
+  fetch           3.2
+  objects         5.3
+  worktree        6.8
+  C0             65.0
+  page commit     1.0
+  C1             20.1
+  C2             41.9
+  C3             43.0
+  C4             20.2
+  C5              0.7
+  C6              1.3
+  C7            677.2
+  total         889.7
+GitHub sign-in: found. It can push to gronert-m/gld-ai-agent and open a pull request: yes. No pull request was opened.
+Result: STOPPED. the KB draft stopped at C7: test_card_talk_followups.py, test_plan_page.py: 10 failed, 659 passed, 12 skipped, 5877 subtests passed in 1981.36s. test_card_talk_followups.py ended with exit code 1 FAILED Codes/harmonization/tests/test_plan_page.py::AssembledDatasetTests::test_an_unreadable_header_leaves_the_counts_out. If the change rewords a sentence that a test protects, add a block that says the same thing instead, or ask the owner for a code change. The tool never changes a test.
+<output>
+== Codes/harmonization/tests/test_card_talk_followups.py ==
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_an_error_in_the_worker_ends_the_talk_and_stops_the_keys PASSED [ 60%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_an_escape_cancels_one_message_and_the_talk_goes_on PASSED [ 62%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_no_escape_gives_the_reply_of_the_blocked_turn PASSED [ 64%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_the_next_message_waits_for_the_cut_request PASSED [ 66%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_the_submission_of_a_cut_message_comes_back PASSED [ 68%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_two_escapes_cut_two_messages PASSED [ 70%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_with_no_error_the_reply_of_the_blocked_turn_is_accepted PASSED [ 72%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_with_no_key_source_write_readme_runs_in_the_turn PASSED [ 75%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_without_a_cut_the_worker_sends_its_next_request PASSED [ 77%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_without_the_fence_the_late_reply_changes_the_card PASSED [ 79%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_without_the_restore_the_submission_stays_used PASSED [ 81%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_without_the_rewind_the_late_reply_stays_in_the_chain PASSED [ 83%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheStopOneMessageTests::test_write_readme_asks_in_the_main_thread_with_the_keys_stopped PASSED [ 85%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheRealTerminalTests::test_a_lone_escape_cuts_and_the_mode_comes_back SKIPPED [ 87%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheRealTerminalTests::test_an_arrow_key_and_a_letter_do_not_cut SKIPPED [ 89%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheChatRunnerChainTests::test_rewind_drops_the_cut_turn PASSED [ 91%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheShortTextTableTests::test_a_longer_list_or_a_longer_value_keeps_the_counts 
+Codes/harmonization/tests/test_card_talk_followups.py::TheShortTextTableTests::test_a_longer_list_or_a_longer_value_keeps_the_counts PASSED [ 93%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheShortTextTableTests::test_the_card_shows_the_values_and_the_model_gets_none PASSED [ 95%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheShortTextTableTests::test_the_saved_summary_is_checked 
+Codes/harmonization/tests/test_card_talk_followups.py::TheShortTextTableTests::test_the_saved_summary_is_checked PASSED [ 97%]
+Codes/harmonization/tests/test_card_talk_followups.py::TheShortTextTableTests::test_wave_with_two_values_tabulates PASSED [100%]
+
+================================== FAILURES ===================================
+_ TheGoldenScreensTests.test_the_screens_match_their_golden_files (name='talk-screen-styled.txt') _
+
+self = <test_card_talk_followups.TheGoldenScreensTests testMethod=test_the_screens_match_their_golden_files>
+
+    def test_the_screens_match_their_golden_files(self):
+        for name, text in golden_texts().items():
+            with self.subTest(name=name):
+>               self.assertEqual((GOLDEN / name).read_text(encoding="utf-8"),
+                                 text, f"{name} differs from its golden file")
+E               AssertionError: '  \x[710 chars]x1b[1;33m • \x1b[0m1 Alpha                    [1061 chars]0m\n' != '  \x[710 chars]x1b[1m • \x1b[0m1 Alpha                       [1052 chars]0m\n'
+E               Diff is 2126 characters long. Set self.maxDiff to None to see it. : talk-screen-styled.txt differs from its golden file
+
+Codes\harmonization\tests\test_card_talk_followups.py:265: AssertionError
+=========================== short test summary info ===========================
+SUBFAILED(name='talk-screen-styled.txt') Codes/harmonization/tests/test_card_talk_followups.py::TheGoldenScreensTests::test_the_screens_match_their_golden_files
+=== 1 failed, 40 passed, 8 skipped, 21 subtests passed in 244.37s (0:04:04) ===
+== Codes/harmonization/tests/test_plan_page.py ==
+    lines = self.plain_lines(survey, code)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Codes\harmonization\tests\test_plan_page.py:146: in plain_lines
+    with fx.no_process():
+         ^^^^^^^^^^^^^^^
+C:\WBG\Python313\Lib\contextlib.py:148: in __exit__
+    next(self.gen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    @contextlib.contextmanager
+    def no_process():
+        """Refuse every process start while the block runs. An audit hook
+        sees each start, also one that the code catches. So the block also
+        fails at its end when the code started a process."""
+        if not _REFUSING["hooked"]:
+            sys.addaudithook(_refuse_start)
+            _REFUSING["hooked"] = True
+        _REFUSING["started"] = []
+        _REFUSING["on"] = True
+        try:
+            yield
+        finally:
+            _REFUSING["on"] = False
+        if _REFUSING["started"]:
+>           raise AssertionError("the command started a process: "
+                                 + ", ".join(_REFUSING["started"]))
+E           AssertionError: the command started a process: subprocess.Popen, subprocess.Popen
+
+Codes\harmonization\tests\plan_fixtures.py:145: AssertionError
+=========================== short test summary info ===========================
+SUBFAILED(state='prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='encoded') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='partial') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='none_prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+SUBFAILED(state='encoded') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+SUBFAILED(state='partial') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+SUBFAILED(state='none_prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+FAILED Codes/harmonization/tests/test_plan_page.py::AssembledDatasetTests::test_an_unreadable_header_leaves_the_counts_out
+======== 9 failed, 22 passed, 22 subtests passed in 137.81s (0:02:17) =========
+</output>
