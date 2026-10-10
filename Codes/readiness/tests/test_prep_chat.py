@@ -236,11 +236,12 @@ class TestTheStageRule(unittest.TestCase):
                 self.assertNotEqual(rc.PREP_STAGE_REPLY, answer, name)
                 self.assertNotIn("unknown tool", answer, name)
                 self.assertNotIn("tool " + name + " failed", answer, name)
-                if name == "set_duplicate_rules":
+                if name in ("set_duplicate_rules",
+                            "set_duplicate_bucket_ruling"):
                     self.assertIn("Nothing changed", answer, name)
                 elif name in prep_tools.GATED_NAMES:
                     self.assertIn("did not confirm", answer, name)
-        self.assertEqual(len(prep_tools.GATED_NAMES) - 1,
+        self.assertEqual(len(prep_tools.GATED_NAMES) - 2,
                          len(keyboard.prompts))
 
     def test_the_prep_prompt_names_the_tables_and_the_rules(self):

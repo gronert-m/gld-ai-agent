@@ -157,6 +157,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -1817,8 +1818,13 @@ def duplicates_row(result: dict) -> tuple[str, str] | None:
     if not records:
         return None
     resolved = [r for r in records if r.get("status") == "resolved"]
+    unclear = [r for r in resolved
+               if r.get("identity_review_complete") is False]
+    v2 = any(int(record.get("schema_version") or 0) >= 2
+             for record in records)
     finding = (f"{len(records)} dataset(s) with duplicates; "
-               f"{len(resolved)} resolved by rules")
+               f"{len(resolved)} "
+               + ("with a unique storage key" if v2 else "resolved by rules"))
     if resolved:
         finding += ": " + "; ".join(
             str(r["dataset"]) + " " + "+".join(
@@ -1826,7 +1832,11 @@ def duplicates_row(result: dict) -> tuple[str, str] | None:
             for r in resolved)
     if len(resolved) < len(records):
         finding += "; " + str(found.get("stop_reason") or "not resolved")
-    return ("ok" if len(resolved) == len(records) else "review"), finding
+    if unclear:
+        finding += (f"; {len(unclear)} dataset(s) keep unclear identity "
+                    "buckets (provisional pid)")
+    return ("ok" if len(resolved) == len(records) and not unclear
+            else "review"), finding
 
 
 def duplicate_callback(module, args: argparse.Namespace,
@@ -1975,6 +1985,14 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     questions and the result lines of the mock (4.1 and 4.2). assembly.run
     then prints through prep_screen.AssemblyView.
     """
+    previous_duplicates = None
+    previous_path = Path(prep_dir) / "duplicate-resolution.json"
+    if previous_path.is_file():
+        try:
+            previous_duplicates = json.loads(previous_path.read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            previous_duplicates = None
     try:
         _remove_current_outputs(prep_dir, ASSEMBLY_OUTPUTS)
     except OSError as exc:
@@ -2117,6 +2135,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
                             reader=reader, session=session,
                             survey_root=survey, ui=shown,
                             proposed_labels=proposed,
+                            previous_duplicates=previous_duplicates,
                             duplicates=duplicate_callback(
                                 module, args, backend,
                                 shown if view is not None else None),
@@ -2270,7 +2289,11 @@ def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
 def _remove_current_outputs(prep_dir: Path, names) -> None:
     """Invalidate only replaceable results; keep caches and append-only logs."""
     for name in names:
-        (Path(prep_dir) / name).unlink(missing_ok=True)
+        path = Path(prep_dir) / name
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def _retire_questionnaire_proposal_for_new_profile(

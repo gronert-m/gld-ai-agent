@@ -120,6 +120,19 @@ class TheKeyPlanTests(unittest.TestCase):
         self.assertEqual(["HH"], plan.household_keys)
         self.assertEqual([], plan.period_keys)
 
+    def test_duplicate_sequence_enters_pid_but_never_hhid(self):
+        key = ["HH", "LINE", "dup_seq"]
+        roles = {"HH": "household", "LINE": "person line",
+                 "dup_seq": "person disambiguator"}
+        before = {"HH": [7, 7], "LINE": [1, 1], "dup_seq": [1, 2]}
+        plan = code_built.key_plan([master(key, roles)], before)
+        self.assertIsInstance(plan, code_built.KeyPlan)
+        self.assertEqual(["HH"], plan.household_keys)
+        self.assertEqual(["HH", "LINE", "dup_seq"], plan.person_keys)
+        self.assertEqual(["HH"], [part.column for part in plan.hhid_parts])
+        self.assertEqual(["HH", "LINE", "dup_seq"],
+                         [part.column for part in plan.pid_parts])
+
     def test_each_unclear_key_gives_its_reason(self):
         cases = {
             "no file": (None, "prep wrote no readable unique-id-findings.json"),

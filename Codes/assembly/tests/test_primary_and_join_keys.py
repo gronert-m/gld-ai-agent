@@ -1513,9 +1513,9 @@ class TestTheStructuralClassifications(unittest.TestCase):
         self.assertEqual("persons.dta", master)
         self.assertIn("survey file", reason)
 
-    def test_a_lookup_that_repeats_its_code_is_not_joined(self):
-        """The classification says industry lookup, and the data says the
-        code repeats. The data wins: no unique key, no join."""
+    def test_an_exactly_repeated_lookup_is_cleaned_then_joined(self):
+        """The second lookup copy is identical, so local code removes it
+        and the cleaned lookup can join on its code."""
         with tempfile.TemporaryDirectory() as tmp:
             def build(root):
                 survey = lf.build_industry(root)
@@ -1528,19 +1528,14 @@ class TestTheStructuralClassifications(unittest.TestCase):
             built = assemble(Path(tmp), build, lf.ind_stata_dir,
                              lf.IND_ANSWER)
         result = built["result"]
-        self.assertEqual([], result["steps"])
-        # CHANGED (2026-09-19, every U dataset needs a join). The lookup
-        # was left out with its key status. The join the key agent
-        # submits repeats the code on both sides, so submit_join refuses
-        # it as m:m, and the plan names the lookup in no_join.
+        self.assertEqual([lf.IND_LOOKUP],
+                         [step["input"] for step in result["steps"]])
+        self.assertEqual("m:1", result["steps"][0]["expected"])
         record = next(k for k in result["keys"]
                       if k["dataset"] == lf.IND_LOOKUP)
         self.assertEqual("candidates_measured_not_unique", record["status"])
-        gone = result["no_join"][0]
-        self.assertEqual(lf.IND_LOOKUP, gone["dataset"])
-        self.assertEqual("no_join", gone["status"])
-        self.assertIn("unsafe_many_to_many",
-                      {a["status"] for a in gone["attempts"]})
+        self.assertEqual([], result["no_join"])
+        self.assertEqual(16, record["duplicate_resolution"]["rows_after"])
 
 
 # ---------------------------------------------------------------------------

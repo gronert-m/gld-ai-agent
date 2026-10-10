@@ -1343,7 +1343,7 @@ def strategy_shapes(variable, policy=None):
     return shapes
 
 
-def operation_shape(name):
+def operation_shape(name, variable=None):
     """The output-schema shape of one operation of the closed set.
 
     Added (2026-10-01, B2 new constructions). Each shape has the strategy
@@ -1406,9 +1406,11 @@ def operation_shape(name):
                                  'rule). Use it only when every padded code is in '
                                  'the code list of the version.'))
     elif name == 'concatenate_padded':
+        roles = (*KEY_PART_ROLES, 'person disambiguator') \
+            if variable == 'pid' else KEY_PART_ROLES
         shape = obj({**head,
                      'parts': arr(obj({'source_id': TEXT,
-                                       'role': {'enum': list(KEY_PART_ROLES)},
+                                       'role': {'enum': list(roles)},
                                        'width': {'type': 'integer', 'minimum': 1,
                                                  'maximum': 32}}), 1),
                      'separator': {'const': '-'}, **common})
@@ -2083,7 +2085,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']
                                                    if not (s == 'calculation_or_derivation'
                                                            and 'arithmetic' in operations)]
-                        + [operation_shape(name) for name in operations]},
+                        + [operation_shape(name, variable) for name in operations]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':preserve_and_compare,
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))

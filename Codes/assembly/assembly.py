@@ -85,6 +85,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -988,6 +989,25 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
                        + f", at the {grain or 'unknown'} level"),
             "join": step_join(join),
         }
+        # A person-level module joined without an independent person
+        # discriminator belongs only to the first retained person of a
+        # shared-key group. Broadcasting it to later people would invent
+        # answers. Household modules keep their normal fan-out.
+        if grain == "person" and duplicate_agent.DUP_SEQ in source_of \
+                and duplicate_agent.DUP_SEQ not in left \
+                and duplicate_agent.DUP_SEQ not in right:
+            brought = using_columns(step, reader) - set(source_of) - set(left)
+            step["person_module_first_only"] = sorted(brought)
+            resolution = resolved.get(source) or {}
+            actions = ((resolution.get("bucket_resolution") or {})
+                       .get("actions") or [])
+            step["person_module_unfilled_groups"] = sorted({
+                str(action.get("group_token"))
+                for action in actions
+                if int(action.get("keep") or 0) == 1
+                and int(action.get("dup_seq") or 0) > 1
+                and action.get("group_token")
+            })
         if left != list(join["master_columns"]):
             # The key agent named the columns of another U dataset, and
             # that dataset's merge renamed them. The step joins on the
@@ -1233,7 +1253,12 @@ def plan_fingerprint(plan: dict, keep: bool = True) -> str:
                             "leading_zero_mismatch")}
                        for fix in step.get("fixes") or []],
              "columns_not_filled": [left.get("column") for left
-                                    in step.get("columns_not_filled") or []]}
+                                    in step.get("columns_not_filled") or []],
+             **({"person_module_first_only": list(
+                     step.get("person_module_first_only") or []),
+                 "person_module_unfilled_groups": list(
+                     step.get("person_module_unfilled_groups") or [])}
+                if step.get("person_module_first_only") else {})}
             for step in plan.get("steps") or []],
         "left_out": sorted(str(gone.get("dataset"))
                            for gone in plan.get("left_out") or []),
@@ -1254,10 +1279,40 @@ def plan_fingerprint(plan: dict, keep: bool = True) -> str:
             {"dataset": entry.get("dataset"),
              "key": list(entry.get("key") or []),
              "rules": entry.get("rules") or [],
-             "resolved_key": list(entry.get("resolved_key") or [])}
+             "resolved_key": list(entry.get("resolved_key") or []),
+             "source_sha256": (entry.get("bucket_resolution") or {}).get(
+                 "source_sha256", ""),
+             "action_sha256": (entry.get("action_map") or {}).get(
+                 "sha256", ""),
+             "resolution_revision": (entry.get("action_map") or {}).get(
+                 "resolution_revision", "")}
             for entry in plan["duplicate_rules"]]
     text = json.dumps(shape, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def duplicate_inputs_problem(plan: dict, stata_dir: Path,
+                             prep_dir: Path) -> str:
+    """Return a value-free stale-input reason for v2 duplicate actions."""
+    for entry in plan.get("duplicate_rules") or []:
+        if int(entry.get("schema_version") or 0) < 2:
+            continue
+        source = Path(stata_dir) / str(entry.get("dataset") or "")
+        action = Path(prep_dir) / str((entry.get("action_map") or {}).get(
+            "path") or "")
+        expected_source = str((entry.get("bucket_resolution") or {}).get(
+            "source_sha256") or "")
+        expected_action = str((entry.get("action_map") or {}).get(
+            "sha256") or "")
+        for label, path, expected in (("source dataset", source,
+                                       expected_source),
+                                      ("duplicate action map", action,
+                                       expected_action)):
+            if not path.is_file() or not expected:
+                return f"the {label} of {entry.get('dataset')} is missing"
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                return f"the {label} of {entry.get('dataset')} changed"
+    return ""
 
 
 def _extra_shape(step: dict, keep: bool = True) -> dict:
@@ -1851,6 +1906,18 @@ def _do_step(step: dict, rules: dict | None = None) -> list[str]:
         lines.append(f"replace {column} = {spare[column]} if _merge == 2")
     for column in both:
         lines.append(f"drop {spare[column]}")
+    first_only = list(step.get("person_module_first_only") or [])
+    if first_only:
+        lines += _comment_lines(
+            "This person module has no independent discriminator. Its values "
+            "go only to dup_seq 1; later people sharing the source key stay "
+            "missing and are named in the duplicate report.", "*   ")
+        for column in first_only:
+            lines += [f"capture confirm string variable {column}",
+                      f"if !_rc replace {column} = \"\" if _merge == 3 & "
+                      f"{duplicate_agent.DUP_SEQ} > 1",
+                      f"else replace {column} = . if _merge == 3 & "
+                      f"{duplicate_agent.DUP_SEQ} > 1"]
     for side in (1, 2, 3):
         lines.append(f"quietly count if _merge == {side}")
         lines.append(f'display "GLD_STEP {number} MERGE{side} " '
@@ -2336,6 +2403,13 @@ def _step_sentences(plan: dict, step: dict, outcome: dict | None,
     if key_record and key_record.get("rows_with_a_missing_key_value"):
         said.append(f"{key_record['rows_with_a_missing_key_value']} row(s) of "
                     f"{step['input']} have a missing value in a key column.")
+    groups = list(step.get("person_module_unfilled_groups") or [])
+    if step.get("person_module_first_only"):
+        named = ", ".join(groups) if groups else "the later retained people"
+        said.append(
+            f"{step['input']} is a person module with no independent person "
+            f"discriminator. Its values go only to dup_seq 1; {named} keep "
+            "missing values for this module.")
     if outcome and not outcome.get("ok") \
             and outcome.get("last_step") == step["n"]:
         said.append(failure_sentence(plan, outcome))
@@ -3093,7 +3167,9 @@ def render_joins(result: dict, ui: Any = None) -> None:
 
 
 def duplicate_step(survey_id: str, reader, records: list[dict],
-                   roles: dict[str, str], duplicates, shown) -> dict:
+                   roles: dict[str, str], duplicates, shown, *,
+                   out_dir: Path | None = None,
+                   previous_result: dict | None = None) -> dict:
     """The duplicate step, between the uniqueness table and the joins.
 
     For each dataset whose best key leaves duplicates, the agent reads
@@ -3112,7 +3188,14 @@ def duplicate_step(survey_id: str, reader, records: list[dict],
             records, duplicate_agent.NO_DUPLICATES, "", survey_id)
         duplicate_agent.render(found, shown)
         return found
-    session = duplicate_agent.DuplicateSession(reader, records, roles=roles)
+    session = duplicate_agent.DuplicateSession(
+        reader, records, roles=roles, persist_dir=out_dir,
+        previous_result=previous_result)
+    session.prepare_local_scans()
+    if session.targets and all(session.done(name) for name in session.targets):
+        found = duplicate_agent.run_duplicate_agent(session, object(), survey_id)
+        duplicate_agent.render(found, shown)
+        return found
     runner = None
     why = "no duplicate agent was given to this run, so no model call was made"
     if duplicates is not None:
@@ -3317,7 +3400,10 @@ def remove_stale_outputs(out_dir: Path) -> list[str]:
     for name in OUTPUT_NAMES:
         path = out_dir / name
         if path.exists():
-            path.unlink()
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
             removed.append(name)
     return removed
 
@@ -3770,7 +3856,7 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         reader=None, session=None, survey_root: Path | None = None,
         ui: Any = None,
         proposed_labels: dict[str, dict[str, str]] | None = None,
-        duplicates=None, say=None,
+        duplicates=None, say=None, previous_duplicates: dict | None = None,
         back_errors: tuple[type[BaseException], ...] = ()) -> dict[str, Any]:
     """The whole step for one survey: the keys, the duplicates, the joins,
     the plan, the do-file, Stata.
@@ -3928,9 +4014,22 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
 
     # 3. The duplicate step, with its own consent.
     found = duplicate_step(survey_id, reader, keyed["datasets"], roles,
-                           duplicates, shown)
-    result["duplicates"] = duplicate_agent.report(found)
+                           duplicates, shown, out_dir=out_dir,
+                           previous_result=previous_duplicates)
     duplicate_agent.write_reports(found, out_dir)
+    # assembly.do resolves path_prep from the survey itself and must run
+    # without Python.  Keep its action sidecars there even when a caller
+    # writes reports to a temporary or shortened output directory.
+    durable_prep = ((Path(survey_root) if survey_root
+                     else resolved(stata_dir).parents[2])
+                    / "Work" / "harmonization-prep")
+    source_actions = Path(out_dir) / duplicate_agent.ACTION_DIR
+    durable_actions = durable_prep / duplicate_agent.ACTION_DIR
+    if source_actions.is_dir() and source_actions.resolve() != durable_actions.resolve():
+        durable_actions.mkdir(parents=True, exist_ok=True)
+        for action_path in source_actions.glob("*.csv"):
+            shutil.copy2(action_path, durable_actions / action_path.name)
+    result["duplicates"] = duplicate_agent.report(found)
     done = duplicate_agent.resolutions(found)
     work = (duplicate_agent.ResolvedReader(reader, {
         name: duplicate_agent.plan_entry(record)
@@ -4024,6 +4123,8 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     result["do_file"] = durable_text(do_path)
 
     outcome = None
+    stale_duplicate_inputs = duplicate_inputs_problem(plan, raw_dir,
+                                                       durable_prep)
     if plan.get("no_join"):
         # Every U dataset joins the master, or Stata does not start: an
         # assembled dataset that left one out would read as the survey.
@@ -4043,6 +4144,10 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     elif confirm is None or ask is None:
         result["status"] = "planned"
         result["stata"]["status"] = "declined"
+    elif stale_duplicate_inputs:
+        result["status"] = "planned"
+        result["stata"]["status"] = "stale_duplicate_inputs"
+        result["review_reason"] = stale_duplicate_inputs
     else:
         def show_table(check: dict, title: str) -> None:
             rows, notes = screen(plan, check, agent["datasets"])

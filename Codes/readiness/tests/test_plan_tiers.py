@@ -79,7 +79,8 @@ OWNER_TIER_ONE = {"read_assembly_plan", "read_classification",
 OWNER_MENU = {
     "Keys and duplicates": ["explain_duplicates", "compare_columns",
                             "measure_link", "read_duplicate_rules",
-                            "set_duplicate_rules"],
+                            "set_duplicate_rules", "read_duplicate_buckets",
+                            "set_duplicate_bucket_ruling"],
     "Look at the data": ["value_shapes", "profile_dataset",
                          "compare_datasets", "tabulate_column",
                          "preview_rows", "variable_profile",
@@ -127,9 +128,13 @@ ARGUMENTS = {
                      "file_b": "changwad_subnatid2_prev.dta",
                      "columns_b": ["subnatid2"]},
     "read_duplicate_rules": {},
+    "read_duplicate_buckets": {},
     "set_duplicate_rules": {"dataset": "lfs461.dta",
                             "rules": [{"rule": "drop_exact"}],
                             "nature": "invented", "reason": "invented"},
+    "set_duplicate_bucket_ruling": {
+        "dataset": "lfs461.dta", "bucket_id": "B1",
+        "type": "unclear", "confidence": "unsure", "reason": "invented"},
     "value_shapes": {"path": DTA, "column": "remark"},
     "profile_dataset": {"path": DTA},
     "compare_datasets": {"path_a": DTA, "path_b": XWALK},
@@ -297,12 +302,12 @@ class TierTests(_Plan):
                           for name in names}, rc.PLAN_MENU_GROUPS)
         self.assertEqual(list(OWNER_MENU), list(dict.fromkeys(
             rc.PLAN_MENU_GROUPS.values())))
-        self.assertEqual(50, len(rc.PLAN_MENU_GROUPS))
+        self.assertEqual(52, len(rc.PLAN_MENU_GROUPS))
         self.assertFalse(OWNER_TIER_ONE & set(rc.PLAN_MENU_GROUPS))
 
     def test_the_plan_stage_sends_exactly_nine_tools(self):
         tools, _, sent, _, _ = self.mount()
-        self.assertEqual(64, len(tools))
+        self.assertEqual(66, len(tools))
         self.assertEqual(OWNER_TIER_ONE | set(OWNER_MENU_NAMES),
                          {tool["name"] for tool in tools})
         self.assertEqual(16, len(sent))
@@ -335,7 +340,7 @@ class TierTests(_Plan):
         self.assertEqual(rc.MENU_HEADING, lines[0])
         listed = [line[2:].split(":", 1)[0] for line in lines
                   if line.startswith("- ")]
-        self.assertEqual(50, len(listed))
+        self.assertEqual(52, len(listed))
         self.assertEqual(collections.Counter(OWNER_MENU_NAMES),
                          collections.Counter(listed))
         groups = [line[:-1] for line in lines[1:] if not line.startswith("- ")]
@@ -699,7 +704,7 @@ class OtherStageTests(_Plan):
                                  stage="prep", code_changes=True,
                                  prep_dir=self.prep_dir)
         plan, _, _, _, _ = self.mount()
-        self.assertEqual(64, len(prep))
+        self.assertEqual(66, len(prep))
         self.assertEqual(plan, prep)
 
 

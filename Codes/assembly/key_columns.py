@@ -119,9 +119,10 @@ INTERVIEW = "interview"
 VISIT = "visit"
 PERIOD = "period"
 PERSON_LINE = "person line"
+PERSON_DISAMBIGUATOR = "person disambiguator"
 
 ROLES = (SAMPLING_UNIT, STRATUM, AREA_TYPE, GEOGRAPHY, HOUSEHOLD, INTERVIEW,
-         VISIT, PERIOD, PERSON_LINE)
+         VISIT, PERIOD, PERSON_LINE, PERSON_DISAMBIGUATOR)
 
 # The domain codes. They never identify a person. They key a lookup of
 # their own kind and they join a survey file to it.
@@ -151,6 +152,8 @@ ROLE_SENTENCE = {
     PERIOD: "the period slice: month, quarter, wave, week, year",
     PERSON_LINE: "the roster line number inside the household, which is the "
                  "person serial",
+    PERSON_DISAMBIGUATOR: "a content-stable technical suffix that separates "
+                          "retained people who share the best source key",
     INDUSTRY_CODE: "an industry code",
     OCCUPATION_CODE: "an occupation code",
     EDUCATION_CODE: "an education code",
@@ -175,6 +178,8 @@ ROLE_EXAMPLES = {
     PERIOD: "month, quarter, wave, week, year",
     PERSON_LINE: "the roster line number inside the household, the person "
                  "serial",
+    PERSON_DISAMBIGUATOR: "a content-stable technical person suffix from the "
+                          "duplicate review",
     INDUSTRY_CODE: "an industry code that keys an industry lookup or joins "
                    "one",
     OCCUPATION_CODE: "an occupation code that keys an occupation lookup or "
@@ -185,7 +190,7 @@ ROLE_EXAMPLES = {
 
 # The role that makes a key a PERSON key. Everything else keys a household
 # or an interview.
-PERSON_ROLES = frozenset({PERSON_LINE})
+PERSON_ROLES = frozenset({PERSON_LINE, PERSON_DISAMBIGUATOR})
 
 # The four kinds of flag. A flag never stops a column.
 PERSON_FLAG = "characteristic of the person"

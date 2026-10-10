@@ -768,6 +768,11 @@
         "id": "availability",
         "statement": "An available pid must cover every record; if no defensible source or synthetic identifier exists, leave it entirely missing with a review warning.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "duplicate_disambiguator",
+        "statement": "When harmonization-prep proves that retained person records share the best source key, include its content-stable dup_seq person disambiguator in pid but never in hhid. If the bucket is unclear, mark pid provisional and release-specific and forbid longitudinal linkage.",
+        "source_heading": "Construction notes"
       }
     ],
     "family": "identifier",
@@ -777,7 +782,8 @@
     ],
     "cautions": [
       "hhid is a preferred construction input, not a universal prerequisite.",
-      "wave is a uniqueness dependency only for period records; synthetic ids change if the finalized order changes."
+      "wave is a uniqueness dependency only for period records; synthetic ids change if the finalized order changes.",
+      "A person disambiguator must be content-stable rather than based on source row order; an unclear bucket remains an identity warning even when pid is technically unique."
     ],
     "literal_constraints": {
       "schema": {

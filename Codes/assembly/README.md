@@ -1078,124 +1078,73 @@ proves that the storage type decides which column holds text, in memory,
 in the do-file and in real Stata.
 
 
-## `duplicate_agent.py`
+## `duplicate_agent.py` and `duplicate_buckets.py`
 
-The owner's words: "after the uniqueness table, and before the assembly we
-need to sort out the nature of the duplicates (this should use llm
-reasoning) ... that process should be agentic, and the agent should be
-given tools to assess this".
+The duplicate review separates **technical key uniqueness** from the question
+of who the rows represent. It no longer assigns one rule to every duplicate
+in a dataset.
 
-For each dataset whose best key leaves duplicates, an agent reads the
-duplicates with counts only and submits one rule set. The code applies the
-rules in memory, measures the result, and accepts them only when no
-duplicate of the resolved key remains. Python saves no dataset: Stata
-runs the rules in `assembly.do`.
+Before any billable request, local code compares the duplicate groups and
+removes exact copies from the reasoning input. It measures age, sex,
+relationship, locally normalized name agreement, periods and dates, agreement
+across other answers, and row completeness. Location is not treated as a
+person trait. Groups with the same measured pattern form a bucket; a mixed
+group of three or more rows gets its own bucket. The model receives the
+value-free bucket inventory and classifies each bucket as `rotation_panel`,
+`same_person`, `different_people`, `different_people_twins`, or `unclear`.
 
-### The natures and the rules
+The fixed actions are:
 
-| nature | what the counts show | rule |
-|---|---|---|
-| exact copies | rows repeat another row in every column | `drop_exact` |
-| a rotation panel or repeated visits | a date, visit, round or period column varies inside the groups | `add_to_key` with that column; nothing is dropped |
-| the same person answered twice | the person traits agree, the visit, round and period do not vary, the answers differ | `keep_most_complete` |
-| different people share a key | a person trait differs inside the groups | `add_sequence` |
-
-The rules apply in the order the agent gives. Rules can combine:
-`drop_exact` first, then a rule for the groups that remain.
-
-- `keep_most_complete` keeps, in each group, the row with the most
-  non-missing values. Missing is a system missing value, a Stata extended
-  missing value, empty or blank text, a text token the agent names
-  (`missing_tokens`, such as "NA", compared trimmed and in capitals), a
-  code whose value label the agent names (`missing_labels`, such as
-  "Don't know", matched in every numeric column's label set), and a code
-  it names directly (`missing_codes`). On a tie the later value of the
-  date column it names stays, a row with no date never wins over a row
-  with one, and on a full tie the last row of the file stays. The rule is
-  REFUSED when a visit, round or period column the agent named varies
-  inside the groups: that is a measured fact of a panel. The columns are
-  the rule's `panel_columns` and each column the agent measured with
-  `period_columns`, the tie-break date left aside. A rule with no such
-  column needs `no_panel_column_reason`. A date held as text is refused
-  for the tie-break.
-- Which column holds text is the file's own storage type
-  (`is_text_column` and `text_columns`): a column is text only when its
-  type starts with `str`. The pandas type cannot answer this, because
-  pyreadstat gives every `byte`, `int` or `long` column that holds a
-  missing value the object type, which is the type a text column gets,
-  and real GLD data is compressed to those types. One decision serves the
-  count in memory, the missing spec the rule carries (`missing["text"]`),
-  the tie-break date, the label search and the count line the do-file
-  writes, so Stata reads the same columns as text. A frame with no file
-  behind it falls back to the pandas type.
-- `add_sequence` makes `dup_seq` (the constant `DUP_SEQ`, which the owner
-  may rename): 1 for every row whose key is unique, and 1, 2, 3 inside
-  each group, in the file's row order. It joins the key.
-- `add_to_key` refuses a column with fractional values, the one block of
-  `key_columns`.
-
-### The tools
-
-Counts only. Each counting tool takes an optional `key` (the best key by
-default), `drop_exact_first` to measure the groups that remain after
-`drop_exact`, and the agent's `reason`, and counts one measurement.
-
-| tool | what it answers |
+| ruling | action enforced by code |
 |---|---|
-| `duplicate_groups` | the groups, their sizes, the rows in them, the rows that are exact copies of another row, the groups of copies only |
-| `varying_columns` | which columns vary inside the groups, and in how many groups each one varies |
-| `period_columns` | for the columns the agent names as a date, a visit, a round or a period: in how many groups each one varies |
-| `person_traits` | for the columns the agent names as person traits: in how many groups they agree and differ |
-| `completeness` | in how many groups one row is the most complete and in how many a tie remains, the cells each token and code matches, and how many ties the later date breaks |
-| `describe_dataset` | the file header: names, types, labels and value labels; free |
-| `value_shapes` | the shapes of the values, a letter as A and a digit as 9; free |
-| `submit_rules` | applies the rules in memory and accepts them only when no duplicate remains; the answer gives the counts before and after and the rows each rule drops |
+| exact copy, certified by code | keep the first identical row and drop later copies |
+| rotation panel | keep all rows and retain the accepted period evidence |
+| same person, sure | keep the unique most-complete row; a trusted later date may break a tie |
+| different people or twins | keep every row and assign a stable `dup_seq` |
+| unclear, or an unsure destructive ruling | keep every row, assign `dup_seq`, and flag the identity review yellow |
 
-The record of each dataset keeps the rules, the nature and the reason in
-the agent's words, the resolved key, the counts of each rule, every
-refused rule set with its measured reason, and the path of every call.
+Code refuses deletion from different-people, twin, and unclear buckets. A
+same-person tie becomes unclear; file order cannot choose the winner. `dup_seq`
+is ranked by the content of the retained rows rather than their source order.
+It is a technical person disambiguator: it enters `pid`, never `hhid`. If an
+unclear bucket needs it, the resulting `pid` is provisional and must not be
+used for longitudinal linkage.
 
-### The session, the consent and the budget
+The normal tools are `build_duplicate_buckets`, `open_group`, and
+`submit_bucket_ruling`. Aggregate reasoning sends no respondent values.
+`open_group` is the sole exception: within its limit it can send selected raw
+values, including names, after the consent screen has warned that those values
+may enter the provider-side session. Durable reports never store the opened
+values. The older count and whole-dataset rule tools remain available only to
+read and migrate version-1 results.
 
-The agent runs on the readiness chat loop (`build_runner`). Each dataset
-has its own share: at most 8 model requests, 20 measurements, 120 seconds
-and 2 turns (`REQUESTS_PER_DATASET` and the others). The worst case is
-(8 + 24) sends per dataset. The step asks its own question before it
-spends anything (`consent_lines`); `harmonization-prep --duplicates-live`
-answers yes and `--no-duplicates` answers no, and a run with no person at
-the keyboard takes no. Without a yes nothing is sent, and each best key
-keeps its duplicates, FLAGGED.
+Each dataset has a hard ceiling of eight model requests. Three consecutive
+refused answers with no progress stop the session. Every accepted bucket is
+checkpointed immediately. If the session ends, each unruled bucket becomes
+unclear, keeps all rows, and receives a stable technical sequence. An old
+exact-copy or documented-period result is recertified locally; destructive or
+sequence-based legacy results return to the normal billable review after the
+usual typed `yes`.
 
-### Stata
+`duplicate-resolution.json` and `.md` store the value-free measurements,
+rulings, reasons, confidence, source fingerprint, and separate statuses for
+storage-key uniqueness and identity-review completeness. Prep also writes one
+value-free CSV action map per dataset under `duplicate-actions/`. The generated
+`assembly.do` imports that map, verifies one action for every source row,
+refuses deletion from protected bucket types, applies the recorded keep action
+and `dup_seq`, and asserts the resulting key is unique. The ordinary Python
+run verifies the source and action-map hashes before Stata starts.
 
-`do_lines` writes the block of one dataset. For `drop_exact`, `duplicates
-drop`. For `add_to_key`, nothing: the key grows. For `keep_most_complete`,
-a count of the non-missing values of each row with the agent's tokens and
-codes, then `bysort <key> (_dup_nm _dup_hasdate <date> _dup_row): keep if
-_n == _N`, then the helper columns go. For `add_sequence`, a stable row
-number, then `bysort <key> (_dup_row): generate long dup_seq = _n`. The
-block ends with `duplicates report` on the resolved key and its `LEFT`
-count. `block_problems` is part of the guard (`stata_run.code_to_run`):
-inside a block it accepts only these lines, and outside a block it
-refuses a `duplicates` command, a helper column, a `GLD_DUP` line and a
-new `dup_seq`. Outside a block it reads each line without its quoted
-texts, so a path under a folder named `duplicates`, `_dup_old` or
-`GLD_DUP` is accepted. A `display` statement is the exception: a
-`GLD_DUP` in its quotes is refused, because `display` writes it to the
-log as a marker line. Inside a block, a variable name follows Stata's
-rule for Unicode names: the first character is a letter of any script or
-an underscore, and every character after it is an ASCII letter, an ASCII
-digit, an underscore or a character outside ASCII. So `año` and a Thai
-name with a combining vowel sign are accepted, and a name with an ASCII
-operator, bracket or quote is refused.
+A person-level module that lacks its own discriminator is not broadcast to all
+people sharing the source key: only `dup_seq == 1` receives its values, and the
+later retained people stay missing. Household modules still fan out normally.
+The prep chat can read buckets with `read_duplicate_buckets` and can change one
+ruling with `set_duplicate_bucket_ruling`; changing it requires an exact typed
+`yes`, reruns the safety measurements, rebuilds the action map and do-file, and
+marks earlier Stata output stale.
 
-`ResolvedReader` gives each dataset after its rules, in memory, to the
-joins, the plan and the prep chat, so they measure what Stata merges.
-
-The reports are `duplicate-resolution.md` and `duplicate-resolution.json`
-in the prep folder, `Work/harmonization-prep`. The plan keeps the rules of
-each dataset it reads under `duplicate_rules`, in the order of the
-do-file, and its fingerprint changes when a rule changes.
+`ResolvedReader` applies the same accepted actions in memory before joins are
+measured, so the Python plan and standalone Stata assembly use the same rows.
 
 ## `prep_tools.py`
 

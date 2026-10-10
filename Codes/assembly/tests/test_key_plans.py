@@ -275,7 +275,7 @@ PLANS_AT_6FA9853 = {
         "master_key": ["hhid"],
         "append_key": ["hhid"],
         "steps": [
-            ["merge", "hh.dta", ["hhid"], ["hhid"], "m:1", None],
+            ["merge", "hh.dta", ["hhid"], ["hhid"], "1:1", None],
         ],
         "left_out": [],
         "no_join": [],
