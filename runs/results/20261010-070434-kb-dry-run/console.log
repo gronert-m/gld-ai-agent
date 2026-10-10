@@ -26,3 +26,7 @@ C7 tests: started
 C7 tests: file 1 of 33 test_age_domain.py: started
 C7 tests: file 1 of 33 test_age_domain.py: 25 passed, 31 subtests passed (51.3 s)
 C7 tests: file 2 of 33 test_apprentice_rule_pages.py: started
+C7 tests: file 2 of 33 test_apprentice_rule_pages.py: 11 passed, 1710 subtests passed (12.1 s)
+C7 tests: file 3 of 33 test_arithmetic.py: started
+C7 tests: file 3 of 33 test_arithmetic.py: 47 passed, 108 subtests passed (44.1 s)
+C7 tests: file 4 of 33 test_band_midpoint.py: started
