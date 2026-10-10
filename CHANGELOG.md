@@ -20,6 +20,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: the catalog build and the audit write LF line ends on Windows too (hash: pending)
+
+What changed: every file that the knowledge-base chain writes now has
+**LF line ends** (GLOSSARY.md) on every system.
+- `Codes/harmonization/schema_catalog.py --build` writes each contract and
+  each output schema with LF line ends.
+- `Environment Prepping/GLD Schema/build_contract_output_audit.py` writes
+  its four files (the audit JSON, CSV and Markdown, and the extract of the
+  official manual and template) with LF line ends.
+- `Codes/harmonization/kb_change.py` writes the lines of its ledger,
+  `kb_changes.jsonl`, with LF line ends. It wrote the pages, the two policy
+  files and the KB record with LF line ends already.
+- A new test emulates the writes of Windows on any system. It runs the
+  build, the audit and one **KB dry run** of an INVENTED change in a copy
+  of the repository. The files must have the bytes of the commit, and git
+  status must be clean. Without the LF setting, the same test shows the
+  laptop result.
+
+Why: the laptop proof (K4, request 20261010-004434-kb-dry-run) stopped at
+C0, the base check. After the build on harmonization-2 itself, git status
+listed all 51 contracts and all 51 output schemas as changed. Python on
+Windows writes **CRLF line ends** in a text file, unless the code asks for
+LF. The repository says `* text eol=lf`, so git status lists a file whose
+only change is its line ends, although git diff shows nothing.
+
+What you will see: a catalog rebuild on Windows no longer marks every
+contract as changed. The laptop proof can pass C0. On this Mac the build
+gives the same bytes as before, so no contract changes, and no agent asks
+the rebuild question.
+
+---
+
 ## 2026-10-09: the knowledge-base tool drafts, checks and proposes a KB change (hash: pending)
 
 What changed: a new tool for a **KB change** (GLOSSARY.md). No conversation

@@ -956,8 +956,12 @@ def write_or_check(check=False, official_repo=None, adapter_repo=None):
         if changed:
             raise SystemExit('Stale audit artifacts: ' + ', '.join(changed))
     else:
+        # CHANGED (2026-10-09, kb-lf-writes): LF line ends on every system,
+        # because a text write on Windows gives CRLF and .gitattributes says
+        # eol=lf.
         for path, text in rendered.items():
-            path.write_text(text)
+            with path.open('w', encoding='utf-8', newline='\n') as stream:
+                stream.write(text)
     return document
 
 

@@ -2134,7 +2134,11 @@ def build():
         for folder,prefix,document in [('contract schema','contract_',contract),('output schema','output_',output)]:
             destination=ROOT/folder/(prefix+variable+'.json')
             destination.parent.mkdir(exist_ok=True)
-            destination.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
+            # CHANGED (2026-10-09, kb-lf-writes): LF line ends on every system.
+            # A text write on Windows gives CRLF, and under "* text eol=lf"
+            # git status then lists every contract as changed (K4 stopped at C0).
+            with destination.open('w',encoding='utf-8',newline='\n') as stream:
+                stream.write(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
     print(f'Built {len(rows)} contracts and {len(rows)} output schemas.')
 
 

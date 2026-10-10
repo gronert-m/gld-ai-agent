@@ -111,7 +111,9 @@ KB_TESTS = (
     "test_template_adapter.py", "test_thesaurus.py", "test_weight_rule.py")
 # The tests of this tool. They read fixed commits and temporary
 # repositories, never the current knowledge base, so C7 does not run them.
-KB_TOOL_TESTS = ("test_kb_pages.py", "test_kb_change.py")
+# CHANGED (2026-10-09, kb-lf-writes): test_kb_lf_writes.py checks the line
+# ends of the writers in a clone. It checks no rule of the knowledge base.
+KB_TOOL_TESTS = ("test_kb_pages.py", "test_kb_change.py", "test_kb_lf_writes.py")
 KB_TEST_WORDS = ("schema-sources", "schema-policies", "source_overrides",
                  "load_guidance", "guidance_source", "semantic_requirements",
                  "x-gld", "contract schema", "VAR-", "golden/")
@@ -475,7 +477,8 @@ class KBTools:
         try:
             path = self._ledger()
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as handle:
+            # CHANGED (2026-10-09, kb-lf-writes): LF line ends on Windows too.
+            with path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except Exception:  # noqa: BLE001
             pass

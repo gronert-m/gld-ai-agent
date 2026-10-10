@@ -4083,3 +4083,10 @@ drafts one INVENTED KB change with the whole free chain and pushes nothing.
 It prints the time of each step, the line ends and the UTF-8 check of the
 changed files, the git on PATH, and whether the GitHub sign-in can open a
 pull request. It opens none.
+
+**LF line ends, CRLF line ends.** The bytes that end each line of a text
+file. LF is one byte ("\n"), the line end of the Mac and Linux. CRLF is two
+bytes ("\r\n"), the line end of Windows. The repository keeps every text
+file with LF line ends (`.gitattributes` says `* text eol=lf`). Python on
+Windows writes CRLF line ends unless the code asks for LF
+(`newline="\n"`), so each writer of the knowledge-base chain asks for LF.
