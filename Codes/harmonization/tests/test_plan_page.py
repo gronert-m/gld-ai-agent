@@ -29,6 +29,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -165,6 +166,64 @@ class ScreenInputTests(unittest.TestCase):
                                   ask=lambda _prompt: None)
         self.assertIsNone(screen.ask("prompt"))
         self.assertFalse(screen.asking)
+
+
+class NoProcessTests(unittest.TestCase):
+    """Added (2026-10-10, kb-c7-win2): the message of fx.no_process names
+    each refused start with its command and its frames. In K4 run 7 on the
+    owner's Windows laptop the message was "subprocess.Popen,
+    subprocess.Popen" only. A refused start starts no process, because the
+    refusal comes before the start. Only the last test starts one process,
+    after its block."""
+
+    def test_a_start_fails_the_block_and_names_the_command_and_the_line(self):
+        with self.assertRaises(AssertionError) as caught:
+            with fx.no_process():
+                line = sys._getframe().f_lineno + 2
+                with self.assertRaisesRegex(AssertionError, "'-c'"):
+                    subprocess.run([sys.executable, "-c", "pass"], check=False)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("the command started a process:"),
+                        message)
+        self.assertIn("subprocess.Popen", message)
+        self.assertIn("'-c'", message)
+        self.assertIn("'pass'", message)
+        self.assertIn("repository frame Codes/harmonization/tests/"
+                      f"test_plan_page.py:{line};", message)
+        # The innermost frame outside the repository is the start itself.
+        self.assertRegex(message, r"outside frames .*subprocess\.py:\d+$")
+
+    def test_a_caught_start_still_fails_the_block(self):
+        with self.assertRaises(AssertionError) as caught:
+            with fx.no_process():
+                try:
+                    os.system("invented-command --invented-flag")
+                except AssertionError:
+                    pass
+        message = str(caught.exception)
+        self.assertIn("os.system 'invented-command --invented-flag'", message)
+        self.assertIn("test_plan_page.py:", message)
+
+    def test_each_start_has_its_own_line(self):
+        with self.assertRaises(AssertionError) as caught:
+            with fx.no_process():
+                for flag in ("-c", "-V"):
+                    try:
+                        subprocess.run([sys.executable, flag, "pass"],
+                                       check=False)
+                    except AssertionError:
+                        pass
+        lines = str(caught.exception).split("\n")
+        self.assertEqual(3, len(lines))
+        self.assertIn("'-c'", lines[1])
+        self.assertIn("'-V'", lines[2])
+
+    def test_a_block_with_no_start_passes(self):
+        with fx.no_process():
+            self.assertEqual(3, len("abc"))
+        # After the block, a start is not refused.
+        done = subprocess.run([sys.executable, "-c", "pass"], check=False)
+        self.assertEqual(0, done.returncode)
 
 
 class GoldenPageTests(_Survey):

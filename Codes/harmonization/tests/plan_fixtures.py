@@ -37,6 +37,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -115,23 +116,82 @@ def answering(stream: io.StringIO, *answers: str | None):
     return limited(ask, len(answers) + 1)
 
 
-# The audit events of a process start.
-_STARTS = ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn",
-           "os.spawn", "os.fork", "os.forkpty", "os.startfile")
+# The audit events of a process start, each with the place of the command
+# in the audit arguments. os.fork and os.forkpty have no command.
+_STARTS = {"subprocess.Popen": 1, "os.system": 0, "os.exec": 1,
+           "os.posix_spawn": 1, "os.spawn": 2, "os.fork": None,
+           "os.forkpty": None, "os.startfile": 0}
 _REFUSING = {"on": False, "hooked": False, "started": []}
+# The root of the repository: this file is Codes/harmonization/tests.
+_REPOSITORY = Path(__file__).resolve().parents[3]
 
 
-def _refuse_start(event: str, _args: tuple) -> None:
+def _in_repository(filename: str) -> str | None:
+    """The path of a code file from the repository root, or None when the
+    file is outside the repository."""
+    if not filename or filename.startswith("<"):
+        return None
+    try:
+        path = str(Path(filename).resolve())
+    except (OSError, RuntimeError, ValueError):
+        return None
+    root = str(_REPOSITORY) + os.sep
+    if not os.path.normcase(path).startswith(os.path.normcase(root)):
+        return None
+    return path[len(root):].replace(os.sep, "/")
+
+
+def _start_text(event: str, args: tuple, frame) -> str:
+    """One refused start: the event, the command, the innermost frame
+    inside the repository, and the frames outside the repository below
+    it, the innermost last. A frame shows as the file and the line. A file
+    outside the repository shows as its folder and its name."""
+    place = _STARTS[event]
+    text = event
+    if place is not None and len(args) > place:
+        command = args[place]
+        # os.system gives bytes on macOS and Linux, and a str on Windows.
+        if isinstance(command, bytes):
+            command = os.fsdecode(command)
+        text += f" {command!r}"
+    inside = "none"
+    outside: list[str] = []
+    while frame is not None:
+        filename = frame.f_code.co_filename
+        where = _in_repository(filename)
+        if where is not None:
+            inside = f"{where}:{frame.f_lineno}"
+            break
+        outside.insert(0, "/".join(Path(filename).parts[-2:])
+                       + f":{frame.f_lineno}")
+        frame = frame.f_back
+    return (f"{text}; repository frame {inside}; outside frames "
+            + (" > ".join(outside) or "none"))
+
+
+def _refuse_start(event: str, args: tuple) -> None:
+    """CHANGED (2026-10-10, kb-c7-win2): the record of a refused start was
+    the event name only. In K4 run 7 on the owner's Windows laptop the plan
+    page tests failed with "subprocess.Popen, subprocess.Popen", and on the
+    Mac no process starts. The record now names the command and the frames
+    (_start_text), so the laptop shows which code started what. The rule
+    did not change: the start fails at once, and the block fails at its
+    end."""
     if _REFUSING["on"] and event in _STARTS:
-        _REFUSING["started"].append(event)
-        raise AssertionError(f"the command started a process ({event})")
+        try:
+            text = _start_text(event, args, sys._getframe(1))
+        except Exception as error:  # noqa: BLE001 - the refusal must still come
+            text = f"{event} (no detail: {error!r})"
+        _REFUSING["started"].append(text)
+        raise AssertionError(f"the command started a process ({text})")
 
 
 @contextlib.contextmanager
 def no_process():
     """Refuse every process start while the block runs. An audit hook
     sees each start, also one that the code catches. So the block also
-    fails at its end when the code started a process."""
+    fails at its end when the code started a process. The message has one
+    line for each start (_start_text)."""
     if not _REFUSING["hooked"]:
         sys.addaudithook(_refuse_start)
         _REFUSING["hooked"] = True
@@ -142,8 +202,8 @@ def no_process():
     finally:
         _REFUSING["on"] = False
     if _REFUSING["started"]:
-        raise AssertionError("the command started a process: "
-                             + ", ".join(_REFUSING["started"]))
+        raise AssertionError("the command started a process:\n"
+                             + "\n".join(_REFUSING["started"]))
 
 
 def build_schema(root: Path) -> Path:
