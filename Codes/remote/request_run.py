@@ -35,6 +35,12 @@ proxy, the package index and outbound HTTPS. With --arg=--install it also
 runs a small FastAPI server on 127.0.0.1 from a temporary Python
 environment, which it deletes at the end. The survey slot must be a
 folder that exists, but the check does not read it.
+
+kb-dry-run is free and changes no survey file. It runs the dry run of the
+knowledge-base change tool (kb_change.py --dry-run) in the harmonization-2
+checkout: one INVENTED change, the whole chain of checks, no push and no
+pull request. The survey slot must be a folder that exists, but the dry
+run does not read it.
 """
 from __future__ import annotations
 
@@ -57,7 +63,7 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check",
-            "fastapi-check")
+            "fastapi-check", "kb-dry-run")
 
 
 def main(argv: list[str] | None = None) -> int:

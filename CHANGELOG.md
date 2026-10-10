@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-09: a mailbox command for the dry run of the knowledge-base tool (hash pending)
+
+What changed: the mailbox has a new command, `kb-dry-run`. It runs the dry
+run of the knowledge-base change tool (`kb_change.py --dry-run`) in the
+harmonization-2 checkout of the laptop. The dry run drafts one INVENTED
+change in a separate worktree, runs every check, and prints the panel, the
+times, the checks of the generated files and whether the GitHub sign-in can
+open a pull request. It pushes nothing, opens no pull request and makes no
+model call. When the checkout has no `kb_change.py`, the command says to run
+`setup-harmonization-2` first.
+
+Why: the owner chose to prove the tool on the laptop before the agents get
+it (step K4 of the plan, "Yes, build and push (Recommended)", 2026-10-09).
+
+What you will see: a request for `kb-dry-run` brings back the dry-run
+report in `console.log`. Nothing changes in any survey folder.
+
+---
+
 ## 2026-10-07: a mailbox check for FastAPI on the laptop (hash pending)
 
 What changed: the mailbox has a new command, `fastapi-check`. It shows the

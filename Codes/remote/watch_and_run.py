@@ -154,13 +154,18 @@ def _launchers() -> dict[str, list[str]]:
         "fastapi-check":
             [sys.executable, str(codes / "remote" / "fastapi_check.py"),
              "--no-report"],
+        # Added (2026-10-09, step K4 of the knowledge-base change tool):
+        # the free dry run of kb_change.py in the harmonization-2 checkout.
+        "kb-dry-run":
+            [sys.executable, str(codes / "remote" / "kb_dry_run.py")],
     }
 
 
 # Maintenance commands act on this machine's own setup, not on a
 # survey: no --no-chat, and no survey reports to carry back.
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
-                                  "setup-harmonization-2", "fastapi-check"})
+                                  "setup-harmonization-2", "fastapi-check",
+                                  "kb-dry-run"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -222,6 +227,8 @@ ALLOWED_REQUEST_FLAGS = {
     # --install puts the packages into a temporary environment that the
     # check deletes at the end, so the user's own packages do not change.
     "fastapi-check": frozenset({"--install", "--server"}),
+    # The dry run takes no flag: it always drafts the same INVENTED change.
+    "kb-dry-run": frozenset(),
 }
 
 
