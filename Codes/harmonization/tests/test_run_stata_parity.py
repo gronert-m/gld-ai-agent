@@ -41,6 +41,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent):
@@ -58,6 +59,20 @@ from test_variable_executor import copy_proposal, industry_recode  # noqa: E402
 
 NAN = float("nan")
 PASSED = "RUN_PARITY_PASSED"
+
+
+def stata_batch_flag(system: str = os.name) -> str:
+    """The batch flag of Stata: "/e" on Windows, "-b" elsewhere.
+
+    CHANGED (2026-10-10, kb-c7-progress): C7 of the KB chain runs this file
+    on the Windows laptop. "-b" is the batch flag of the Mac and Linux. On
+    Windows, "/e" runs the do-file and exits, and "/b" waits for a dialog
+    (stata_exec._batch_command of Codes/readiness uses the same flags). With
+    GLD_STATA_EXE set on Windows, a Stata test of this file could wait until
+    its time limit (60 seconds) and fail. On the Mac nothing changes.
+    """
+    return "/e" if system == "nt" else "-b"
+
 
 # (name, proposal, columns, column types)
 CASES = [
@@ -292,7 +307,7 @@ def run_stata(text: str) -> str:
         folder = Path(directory)
         dofile = folder / "parity.do"
         dofile.write_text(text, encoding="utf-8")
-        subprocess.run([os.environ["GLD_STATA_EXE"], "-b", "do", str(dofile)],
+        subprocess.run([os.environ["GLD_STATA_EXE"], stata_batch_flag(), "do", str(dofile)],
                        cwd=folder, check=True, timeout=60, capture_output=True)
         log = folder / "parity.log"
         deadline = time.monotonic() + 30
@@ -449,6 +464,30 @@ class RunStataParityTests(unittest.TestCase):
         output = run_stata("\n".join(text) + "\n")
         self.assertNotIn(f"\n{PASSED}\n", output)
         self.assertIn("assertion is false", output)
+
+
+class StataBatchFlagTests(unittest.TestCase):
+    """Added (2026-10-10, kb-c7-progress): the batch flag of each system.
+    No Stata runs: subprocess.run is a fake that writes an INVENTED log."""
+
+    def test_windows_gets_e_and_the_mac_keeps_b(self):
+        self.assertEqual("/e", stata_batch_flag("nt"))
+        self.assertEqual("-b", stata_batch_flag("posix"))
+
+    def test_run_stata_passes_the_flag_of_this_system(self):
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(list(args))
+            (Path(kwargs["cwd"]) / "parity.log").write_text(f"\n{PASSED}\n")
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.dict(os.environ, {"GLD_STATA_EXE": "invented-stata"}), \
+                mock.patch.object(subprocess, "run", fake_run):
+            output = run_stata("display 1\n")
+        flag = "/e" if os.name == "nt" else "-b"
+        self.assertEqual(["invented-stata", flag, "do"], calls[0][:3])
+        self.assertIn(f"\n{PASSED}\n", output)
 
 
 if __name__ == "__main__":
