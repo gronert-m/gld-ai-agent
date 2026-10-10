@@ -11,3 +11,7 @@ C0 base check: passed (75.4 s)
 page commit: started
 page commit: done (1.3 s)
 C1 build: started
+C1 build: passed (25.1 s)
+C2 audit write: started
+C2 audit write: passed (50.0 s)
+C3 audit check: started
