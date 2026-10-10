@@ -20,6 +20,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: the KB draft runs its test files four at a time (hash: pending)
+
+What changed: in the knowledge-base chain, C7 now runs the test files of
+`KB_TESTS` at the same time, four at a time (half of the processors of the
+computer, at most four). Each file still has its own pytest process and its
+own time limit. The files start in the order of the list. The line of each
+file still names the file, but the lines of the files can now mix. A file
+that fails does not stop the other files. A file that does not end in time
+stops C7 at once and ends every file that still runs. The stop message also
+names the files that it stopped. The counts and the outputs keep the order
+of the list, so the result is the same for every order in which the files
+end. The time limits also changed: one file has 900 seconds (before: 300),
+all of C7 has 2400 seconds (before: 1200), and the whole dry run has 3000
+seconds (before: 1650). The mailbox command `kb-dry-run` now stops after
+3300 seconds.
+
+Why: in the fifth laptop proof (request 20261010-070434-kb-dry-run), the
+laptop ran the C7 test files 14 to 25 times slower than the Mac. One file
+at a time, C7 needed about 40 minutes on the laptop. On the Mac, three runs
+of the four-at-a-time C7 on a clean draft passed, and the draft had no
+changed or new file after each run.
+
+What you will see: the next laptop proof shows the C7 lines of several files
+mixed, and C7 should end sooner. That proof measures how much sooner.
+
+---
+
 ## 2026-10-10: a C7 test that hangs shows where it waits (hash: pending)
 
 What changed: in the knowledge-base chain, each C7 test file now runs with

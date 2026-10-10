@@ -43,12 +43,14 @@ import contextlib
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import date as _date, datetime, timezone
@@ -93,12 +95,28 @@ STEP_SECONDS = 600
 # each test file and each git command gets the time that is left. After it,
 # the sign-in check needs at most SIGN_IN_SECONDS (git credential fill, 30
 # seconds, and one GitHub request, 30 seconds), so the report comes before
-# the 1800 seconds of the wrapper. The slowest C7 file on the Mac takes
-# about 27 seconds (test_schema_contract_audit.py, 365 git commands), and
-# Windows starts a process much more slowly, so FILE_SECONDS has a margin.
-FILE_SECONDS = 300
-TEST_SECONDS = 1200
-DRY_RUN_SECONDS = 1650
+# the time limit of the wrapper.
+# CHANGED (2026-10-10, kb-c7-parallel): the limits come from K4 run 5
+# (2026-10-10, request 20261010-070434-kb-dry-run). The laptop ran the C7
+# files 14 to 25 times slower than the Mac: test_age_domain.py 51.3 s (Mac
+# 2.0 s), test_apprentice_rule_pages.py 12.1 s (0.8 s), test_arithmetic.py
+# 44.1 s (3.1 s), and test_band_midpoint.py did not end in 300 s (14.3 s).
+# On the Mac the 33 files take 129.3 s one at a time. The largest are
+# test_schema_contract_audit.py 27.5 s and test_card_talk_followups.py
+# 19.8 s, so a file can need about 700 s on the laptop (27.5 s x 25). With
+# one file at a time, C7 needs about 35 to 40 minutes there. The steps
+# before C7 took about 230 s (C0 75.4, C1 25.1, C2 50.0, C3 47.5, C4 24.7).
+# C7 now runs C7_WORKERS files at a time. FILE_SECONDS was 300,
+# TEST_SECONDS was 1200, and DRY_RUN_SECONDS was 1650. The wrapper
+# (kb_dry_run.py, TIMEOUT_SECONDS) now stops after 3300 seconds, and
+# DRY_RUN_SECONDS + SIGN_IN_SECONDS ends before it.
+FILE_SECONDS = 900
+TEST_SECONDS = 2400
+DRY_RUN_SECONDS = 3000
+# Added (2026-10-10, kb-c7-parallel): the C7 files that run at the same
+# time: half of the processors, and at most 4. The files share the disk and
+# the processors, so one file can take longer than when it runs alone.
+C7_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
 SIGN_IN_SECONDS = 60
 RETRY_SECONDS = 5
 MAX_MOVES = 3
@@ -421,8 +439,8 @@ class KBTools:
                  confirm=None, messages=None, provenance=None,
                  survey_words=None, paid_requests=None, kb_tests=None,
                  test_seconds: int | None = None,
-                 file_seconds: int | None = None, today=None,
-                 sleep=time.sleep, echo=None) -> None:
+                 file_seconds: int | None = None, workers: int | None = None,
+                 today=None, sleep=time.sleep, echo=None) -> None:
         self.repo_root = cc._plain_resolve(Path(repo_root or REPO))
         self.avoid = tuple(Path(p) for p in avoid if p)
         self.metadata_dir = Path(metadata_dir) if metadata_dir else None
@@ -443,6 +461,8 @@ class KBTools:
         self.kb_tests = tuple(kb_tests) if kb_tests else KB_TESTS
         self.test_seconds = test_seconds or TEST_SECONDS
         self.file_seconds = file_seconds or FILE_SECONDS
+        # Added (2026-10-10, kb-c7-parallel): the C7 files at the same time.
+        self.workers = max(1, int(workers or C7_WORKERS))
         # The end of the dry run (time.monotonic), and the step that runs.
         self._deadline: float | None = None
         self._step_name = ""
@@ -920,6 +940,24 @@ class KBTools:
         - a failed file does not stop the next files, as in the one run, and
           the message has the same form as before;
         - the count line sums the count lines of the files, in pytest's order.
+
+        CHANGED (2026-10-10, kb-c7-parallel): the files run in parallel
+        processes, ``self.workers`` at a time (C7_WORKERS), as spec section
+        14 item 12 says. In K4 run 5 the laptop ran the files 14 to 25 times
+        slower than the Mac, and one file at a time needed about 40 minutes.
+        The rules above stay, and:
+
+        - the files start in KB_TESTS order, and each file gets its limit
+          when it starts. The lines of the files can interleave, and each
+          line names its file;
+        - a timeout ends the process tree of every running file. The message
+          also names the files that it stopped;
+        - when the time runs out before a file can start, no more file
+          starts. The running files end, and then the message names that
+          file, as before;
+        - the counts, the failed lines and outputs_of_steps["C7"] are in
+          KB_TESTS order, so the result does not depend on which file ends
+          first. With workers=1 the run is the same as before.
         """
         files = [f"{TESTS_DIR}/{name}" for name in self.kb_tests]
         missing = [f for f in files if not (draft.folder / f).is_file()]
@@ -928,75 +966,128 @@ class KBTools:
                              + " are not at the base.")
         env = dict(env, PYTHONUNBUFFERED="1")
         end = time.monotonic() + self.test_seconds
-        total, counts, seconds = len(files), {}, 0.0
-        passed, failed, failed_lines, failed_outputs, outputs = [], [], [], [], []
+        total = len(files)
+        events: queue.Queue = queue.Queue()
+        waiting = list(enumerate(files, 1))
+        started: list[_C7File] = []
+        running: list[_C7File] = []
+        blocked = None
         try:
-            for number, rel in enumerate(files, 1):
-                name = rel.rsplit("/", 1)[-1]
-                label = f"C7 tests: file {number} of {total} {name}"
-                limit, why = self._file_limit(end)
-                if limit < 1:
-                    raise StepFailed("C7", f"{why} ran out before {name}. "
-                                     + _files_so_far(passed, failed, total))
-                self._echo(f"{label}: started")
-                start = time.monotonic()
-                # CHANGED (2026-10-10, K4 run 4): a test hung on the laptop and
-                # the run showed only the test name. faulthandler_timeout makes
-                # pytest print the stack of every thread when one test runs
-                # longer than dump_after(limit), so the stop shows the line
-                # where the test waits, also for the last test of a file.
-                done = cc.run_bounded([sys.executable, "-m", "pytest", "-v", "-p",
-                                       "no:cacheprovider", "-o",
-                                       f"faulthandler_timeout={dump_after(limit)}",
-                                       rel], draft.folder, env, limit)
-                took = time.monotonic() - start
-                output = done["output"]
-                outputs.append(f"== {rel} ==\n{output}")
-                if done["timed_out"]:
-                    self._echo(f"{label}: stopped, it did not finish in {limit} "
-                               f"seconds ({took:.1f} s)")
-                    raise StepFailed("C7", (
-                        f"{name} did not finish in {limit} seconds"
-                        + (f", the time left of {why}" if why else "") + ". "
-                        + _files_so_far(passed, failed, total)),
-                        _tail(output, HANG_TAIL_LINES))
-                found = pytest_counts(output)
-                if found:
-                    for word, count in found[0].items():
-                        counts[word] = counts.get(word, 0) + count
-                    seconds += found[1]
-                code = done["returncode"]
-                # Exit code 5: pytest found no test in the file.
-                if code in (0, 5):
-                    passed.append(name)
-                    # CHANGED (2026-10-10, K4 run 4): three files said "no tests
-                    # ran" on the laptop. With no count line, say so and show
-                    # the exit code and the last line of the output.
-                    shown = (count_text(found[0]) if found else
-                             no_count_text(code, output))
-                else:
-                    failed.append(name)
-                    failed_outputs.append(output)
-                    lines = [line.strip() for line in output.splitlines()]
-                    failed_lines += ([line.split(" - ")[0] for line in lines
-                                      if line.startswith(("FAILED ", "ERROR "))]
-                                     or [f"{name} ended with exit code {code}"])
-                    shown = count_text(found[0]) if found else f"exit code {code}"
-                self._echo(f"{label}: {shown} ({took:.1f} s)")
+            while True:
+                now = time.monotonic()
+                late = [i for i in running if i.end is None and i.deadline <= now]
+                if late:
+                    self._c7_timeout(min(late, key=lambda i: (i.deadline, i.number)),
+                                     running, started, total)
+                while waiting and blocked is None and len(running) < self.workers:
+                    number, rel = waiting[0]
+                    limit, why = self._file_limit(end)
+                    if limit < 1:
+                        blocked = (rel.rsplit("/", 1)[-1], why)
+                        break
+                    waiting.pop(0)
+                    item = _C7File(number, total, rel, limit, why)
+                    self._echo(f"{item.label}: started")
+                    # CHANGED (2026-10-10, K4 run 4): a test hung on the laptop
+                    # and the run showed only the test name.
+                    # faulthandler_timeout makes pytest print the stack of every
+                    # thread when one test runs longer than dump_after(limit),
+                    # so the stop shows the line where the test waits, also for
+                    # the last test of a file.
+                    item.start([sys.executable, "-m", "pytest", "-v", "-p",
+                                "no:cacheprovider", "-o",
+                                f"faulthandler_timeout={dump_after(limit)}", rel],
+                               draft.folder, env, events)
+                    started.append(item)
+                    running.append(item)
+                if not running:
+                    break
+                nearest = min(item.deadline for item in running)
+                try:
+                    item = events.get(timeout=max(0.0, nearest - time.monotonic()))
+                except queue.Empty:
+                    continue
+                running.remove(item)
+                self._c7_end(item)
+            if blocked:
+                ended = [item for item in started if item.result]
+                raise StepFailed("C7", f"{blocked[1]} ran out before {blocked[0]}. "
+                                 + _files_so_far(*_passed_failed(ended), total))
         finally:
-            draft.outputs_of_steps["C7"] = "\n".join(outputs)
+            for item in running:
+                item.stop()
+            draft.outputs_of_steps["C7"] = "\n".join(
+                f"== {item.rel} ==\n{item.output()}" for item in started)
+        counts, seconds = {}, 0.0
+        for item in started:
+            if item.found:
+                for word, count in item.found[0].items():
+                    counts[word] = counts.get(word, 0) + count
+                seconds += item.found[1]
+        failed = [item for item in started if item.result == "failed"]
         summary = (f"{count_text(counts)} in {seconds:.2f}s" if counts else
                    "no pytest count line" if failed else "no tests ran")
         if failed:
             raise StepFailed("C7", (
-                ", ".join(sorted(failed)) + ": " + summary + ". "
-                + " ".join(failed_lines) + ". "
+                ", ".join(sorted(item.name for item in failed)) + ": " + summary + ". "
+                + " ".join(line for item in failed for line in item.failed_lines) + ". "
                 + "If the change rewords a sentence that a test protects, add a "
                 "block that says the same thing instead, or ask the owner for a "
                 "code change. The tool never changes a test."),
-                _tail("\n".join(failed_outputs)))
+                _tail("\n".join(item.output() for item in failed)))
         draft.tests = f"{summary} ({_plural(len(files), 'test file')})"
         draft.checks.append(draft.tests)
+
+    def _c7_end(self, item: "_C7File") -> None:
+        """The result and the end line of a C7 file that ended by itself."""
+        output = item.output()
+        found = pytest_counts(output)
+        code = item.proc.returncode
+        item.found = found
+        # Exit code 5: pytest found no test in the file.
+        if code in (0, 5):
+            item.result = "passed"
+            # CHANGED (2026-10-10, K4 run 4): three files said "no tests
+            # ran" on the laptop. With no count line, say so and show the
+            # exit code and the last line of the output.
+            shown = count_text(found[0]) if found else no_count_text(code, output)
+        else:
+            item.result = "failed"
+            lines = [line.strip() for line in output.splitlines()]
+            item.failed_lines = ([line.split(" - ")[0] for line in lines
+                                  if line.startswith(("FAILED ", "ERROR "))]
+                                 or [f"{item.name} ended with exit code {code}"])
+            shown = count_text(found[0]) if found else f"exit code {code}"
+        self._echo(f"{item.label}: {shown} ({item.took():.1f} s)")
+
+    def _c7_timeout(self, late: "_C7File", running: list, started: list,
+                    total: int) -> None:
+        """Stop C7: ``late`` did not end in its limit. Ends the process tree
+        of every running file, then raises StepFailed with the names."""
+        for item in running:
+            item.stop()
+        self._echo(f"{late.label}: stopped, it did not finish in {late.limit} "
+                   f"seconds ({late.took():.1f} s)")
+        others = []
+        for item in running:
+            if item is late:
+                continue
+            if item.stopped:
+                others.append(item.name)
+                self._echo(f"{item.label}: stopped, because {late.name} did not "
+                           f"finish in time ({item.took():.1f} s)")
+            else:
+                # It ended by itself before the stop came.
+                self._c7_end(item)
+        running.clear()
+        ended = [item for item in started if item.result]
+        raise StepFailed("C7", (
+            f"{late.name} did not finish in {late.limit} seconds"
+            + (f", the time left of {late.why}" if late.why else "") + ". "
+            + _files_so_far(*_passed_failed(ended), total)
+            + (f" It also stopped {_plural(len(others), 'file')} that still ran: "
+               + ", ".join(others) + "." if others else "")),
+            _tail(late.output(), HANG_TAIL_LINES))
 
     def _file_limit(self, end: float) -> tuple[int, str]:
         """The limit of the next C7 file, and what set it ("" for its own)."""
@@ -1743,6 +1834,95 @@ def _files_so_far(passed: list, failed: list, total: int) -> str:
     if failed:
         text += f" {_plural(len(failed), 'file')} failed: " + ", ".join(failed) + "."
     return text
+
+
+def _passed_failed(items) -> tuple[list, list]:
+    """The names of the ended C7 files that passed, and of the files that
+    failed. ``items`` are in KB_TESTS order, so the names are too."""
+    return ([item.name for item in items if item.result == "passed"],
+            [item.name for item in items if item.result == "failed"])
+
+
+class _C7File:
+    """One C7 test file in its own pytest process.
+
+    Added (2026-10-10, kb-c7-parallel). The process starts as
+    code_change.run_bounded starts a program: no stdin, its own session
+    (its own process group on Windows), and the end of its output kept up to
+    cc.MAX_OUTPUT_BYTES. run_bounded waits for one program. Here a thread
+    puts the file on ``events`` when its process ends, so C7 can wait for
+    several files at once. stop() ends the whole process tree with
+    cc._kill_tree, as a timeout of run_bounded does.
+    """
+
+    def __init__(self, number: int, total: int, rel: str, limit: int, why: str):
+        self.number, self.rel, self.limit, self.why = number, rel, limit, why
+        self.name = rel.rsplit("/", 1)[-1]
+        self.label = f"C7 tests: file {number} of {total} {self.name}"
+        self.proc = None
+        self.started = self.deadline = 0.0
+        self.end: float | None = None
+        self.stopped = False
+        # Set when the file ends by itself: "passed" or "failed", the
+        # counts and seconds of pytest_counts, and the FAILED lines.
+        self.result = ""
+        self.found = None
+        self.failed_lines: list = []
+        self._buf = bytearray()
+        self._reader = None
+        self._text = None
+
+    def start(self, argv, cwd, env, events: queue.Queue) -> None:
+        kwargs = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            kwargs["start_new_session"] = True
+        self.started = time.monotonic()
+        self.deadline = self.started + self.limit
+        self.proc = subprocess.Popen(argv, cwd=str(cwd), env=env,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, **kwargs)
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        threading.Thread(target=self._wait, args=(events,), daemon=True).start()
+
+    def _read(self) -> None:
+        while True:
+            chunk = self.proc.stdout.read(65536)
+            if not chunk:
+                break
+            self._buf.extend(chunk)
+            if len(self._buf) > cc.MAX_OUTPUT_BYTES:
+                # Keep the end: the count line is at the end.
+                del self._buf[:len(self._buf) - cc.MAX_OUTPUT_BYTES]
+
+    def _wait(self, events: queue.Queue) -> None:
+        self.proc.wait()
+        self.end = time.monotonic()
+        events.put(self)
+
+    def took(self) -> float:
+        return (self.end or time.monotonic()) - self.started
+
+    def stop(self) -> None:
+        """End the process tree of a file that still runs."""
+        if self.proc is None or self.end is not None or self.stopped:
+            return
+        self.stopped = True
+        cc._kill_tree(self.proc)
+        try:
+            self.proc.wait(timeout=cc.KILL_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def output(self) -> str:
+        """The output of the file. Call it after the process ended."""
+        if self._text is None:
+            if self._reader is not None:
+                self._reader.join(timeout=5)
+            self._text = bytes(self._buf).decode("utf-8", errors="replace")
+        return self._text
 
 
 def _lines_kept(plan: kp.Plan, rel: str, text: str) -> bool:

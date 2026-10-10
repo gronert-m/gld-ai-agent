@@ -4072,8 +4072,10 @@ question: the base builds to itself (C0), the build, the audit, a second
 build, the fixture, the page check, the tests that read the knowledge base
 (`KB_TESTS`) and the check of the allowed files and bytes. No step calls a
 model. A failed step stops the draft, and nothing leaves the laptop. C7
-runs each test file in its own pytest process, with 300 seconds for one
-file and 1200 seconds for all files.
+runs each test file in its own pytest process, with 900 seconds for one
+file and 2400 seconds for all files. Up to four files run at the same time
+(half of the processors, at most four). The files start in the order of
+`KB_TESTS`, and the counts and the outputs keep that order.
 
 **Progress line.** One line of the free chain on the screen: the name of a
 step and "started", or the name and the end with the seconds, for example
@@ -4093,9 +4095,9 @@ drafts one INVENTED KB change with the whole free chain and pushes nothing.
 It prints the time of each step, the line ends and the UTF-8 check of the
 changed files, the git on PATH, and whether the GitHub sign-in can open a
 pull request. It opens none. While it runs, it prints a **progress line**
-for each step at once. It has 1650 seconds from the fetch to C8, so it
+for each step at once. It has 3000 seconds from the fetch to C8, so it
 stops itself and reports before the mailbox command `kb-dry-run` stops it
-at 1800 seconds.
+at 3300 seconds.
 
 **LF line ends, CRLF line ends.** The bytes that end each line of a text
 file. LF is one byte ("\n"), the line end of the Mac and Linux. CRLF is two

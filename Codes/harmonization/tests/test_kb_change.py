@@ -40,6 +40,17 @@ two files equals the count line of one pytest run. TheLimitTests add the
 limits. The stub catalog has one more INVENTED fault, "slow" (C1 sleeps).
 Two more INVENTED stub test files exist only in the tests that push them.
 No earlier assertion changed.
+
+CHANGED (2026-10-10, kb-c7-parallel): C7 runs its files in parallel
+processes. TheParallelC7Tests run KBTools._c7 on INVENTED stub files: all
+files pass when they run at the same time, and one worker runs one file
+after the other; a failed file does not stop the others; a timeout ends the
+process tree of every running file (pid checks); an interrupt ends them
+too; the counts, the failed lines and the outputs keep the list order when
+the files end in another order, and one worker gives the same message; no
+time left lets the running files end. The existing C7 tests pass unchanged
+with the default workers. One assertion changed: the wrapper limit of
+TheLimitTests is 3300 seconds, not 1800 (see its CHANGED note).
 """
 from __future__ import annotations
 
@@ -54,6 +65,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -1226,6 +1238,283 @@ class TheC7FileTests(KBCase):
                          r"1 warning \(\d+\.\d s\)")
 
 
+# Added (2026-10-10, kb-c7-parallel): stub test files for the parallel C7.
+# Each one is INVENTED. KB_STUB_PIDS names a folder for the files that the
+# stubs write.
+SLEEP_TEST = """\"\"\"A stub test file that passes after 3 seconds. INVENTED.\"\"\"
+import time
+import unittest
+
+
+class TheSleepTests(unittest.TestCase):
+
+    def test_after_a_sleep(self):
+        time.sleep(3)
+        self.assertTrue(True)
+"""
+SLEEP_FAIL_TEST = (SLEEP_TEST
+                   .replace("passes after 3 seconds", "fails after 3 seconds")
+                   .replace("self.assertTrue(True)",
+                            "self.fail('an invented failure after a sleep')"))
+FAST_FAIL_TEST = """\"\"\"A stub test file that fails at once. INVENTED.\"\"\"
+import unittest
+
+
+class TheFastFailTests(unittest.TestCase):
+
+    def test_fails_at_once(self):
+        self.fail("an invented failure")
+"""
+# Two of these pass only when they run at the same time: each one writes a
+# mark and waits up to 10 seconds for the mark of another file.
+MEET_TEST = """\"\"\"A stub test file that passes only while another file runs. INVENTED.\"\"\"
+import os
+import time
+import unittest
+from pathlib import Path
+
+NAME = Path(__file__).stem
+FOLDER = Path(os.environ["KB_STUB_PIDS"])
+
+
+class TheMeetTests(unittest.TestCase):
+
+    def test_another_file_runs_at_the_same_time(self):
+        (FOLDER / (NAME + ".here")).write_text("here")
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            if [p for p in FOLDER.glob("*.here") if p.stem != NAME]:
+                return
+            time.sleep(0.05)
+        self.fail("no other file ran at the same time")
+"""
+# A file that writes the pid of its pytest process, starts a program that
+# writes its own pid, and hangs.
+HANG_TEST = """\"\"\"A stub test file that starts a program and hangs. INVENTED.\"\"\"
+import os
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+NAME = Path(__file__).stem
+FOLDER = Path(os.environ["KB_STUB_PIDS"])
+PROGRAM = ("import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); "
+           "time.sleep(120)")
+
+
+class TheHangTests(unittest.TestCase):
+
+    def test_a_hang(self):
+        (FOLDER / (NAME + ".pytest")).write_text(str(os.getpid()))
+        subprocess.Popen([sys.executable, "-c", PROGRAM, str(FOLDER / (NAME + ".program"))])
+        time.sleep(120)
+"""
+SECONDS_TEXT = re.compile(r"[\d.]+ ?s\b")
+
+
+class TheParallelC7Tests(unittest.TestCase):
+    """C7 runs its test files in parallel processes (spec section 14 item 12).
+
+    Added (2026-10-10, kb-c7-parallel). Each test runs KBTools._c7 on a
+    folder with INVENTED stub test files, as kb_tests= names them. Nothing
+    else of the chain runs.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.echoed: list = []
+
+    def c7(self, files: dict, workers: int, echo=None, **kwargs):
+        """Run C7 on ``files`` (name: text) in a new folder. Returns the
+        draft, the stop text ("" when C7 passed) and the seconds."""
+        folder = Path(tempfile.mkdtemp(dir=self.root))
+        self.marks = folder / "marks"
+        self.marks.mkdir()
+        for name, text in files.items():
+            path = folder / kc.TESTS_DIR / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        tools = kc.KBTools(folder, kb_tests=tuple(files), workers=workers,
+                           git_exe=REAL_GIT or "git", echo=echo or self.echoed.append,
+                           **kwargs)
+        draft = SimpleNamespace(folder=folder, outputs_of_steps={}, checks=[], tests="")
+        env = dict(kc.chain_env(REAL_GIT or "git"), KB_STUB_PIDS=str(self.marks))
+        start = time.monotonic()
+        try:
+            tools._c7(draft, env)
+            text = ""
+        except kc.StepFailed as why:
+            text = str(why)
+        return draft, text, time.monotonic() - start
+
+    def pid(self, name: str) -> int:
+        path = self.marks / name
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            text = path.read_text() if path.exists() else ""
+            if text.strip():
+                return int(text)
+            time.sleep(0.05)
+        self.fail(f"{name} was not written")
+
+    def headers(self, draft) -> list:
+        return re.findall(r"^== (\S+) ==$", draft.outputs_of_steps["C7"], re.M)
+
+    def test_the_worker_count(self):
+        self.assertEqual(max(1, min(4, (os.cpu_count() or 2) // 2)), kc.C7_WORKERS)
+        self.assertTrue(1 <= kc.C7_WORKERS <= 4)
+        self.assertEqual(kc.C7_WORKERS, kc.KBTools(self.root).workers)
+        self.assertEqual(1, kc.KBTools(self.root, workers=1).workers)
+
+    def test_files_run_at_the_same_time_and_all_pass(self):
+        files = {"test_stub_meet_a.py": MEET_TEST, "test_stub_meet_b.py": MEET_TEST,
+                 "test_stub_two.py": TWO_TEST}
+        draft, text, _ = self.c7(files, workers=3)
+        self.assertEqual("", text)
+        self.assertRegex(draft.tests,
+                         r"^4 passed, 1 skipped, 1 warning in [\d.]+s \(3 test files\)$")
+        # The three files start before the first one ends.
+        self.assertEqual([f"C7 tests: file {n} of 3 {name}: started"
+                          for n, name in enumerate(files, 1)], self.echoed[:3])
+        self.assertEqual(6, len(self.echoed))
+        self.assertEqual([f"{kc.TESTS_DIR}/{name}" for name in files], self.headers(draft))
+
+    def test_one_worker_runs_one_file_at_a_time(self):
+        # The other direction: with one worker the first file waits for
+        # another file in vain and fails, and the lines come one file after
+        # the other, as before the parallel run.
+        files = {"test_stub_meet_a.py": MEET_TEST, "test_stub_meet_b.py": MEET_TEST}
+        _, text, _ = self.c7(files, workers=1)
+        self.assertIn("the KB draft stopped at C7: test_stub_meet_a.py: 1 failed, 1 passed",
+                      text)
+        self.assertIn("no other file ran at the same time", text)
+        self.assertEqual(["C7 tests: file 1 of 2 test_stub_meet_a.py: started",
+                          "C7 tests: file 1 of 2 test_stub_meet_a.py: 1 failed",
+                          "C7 tests: file 2 of 2 test_stub_meet_b.py: started",
+                          "C7 tests: file 2 of 2 test_stub_meet_b.py: 1 passed"],
+                         [line.split(" (")[0] for line in self.echoed])
+
+    def test_a_failed_file_does_not_stop_the_other_files(self):
+        files = {"test_stub_fast_fail.py": FAST_FAIL_TEST, "test_stub_sleep.py": SLEEP_TEST,
+                 "test_stub_two.py": TWO_TEST}
+        draft, text, _ = self.c7(files, workers=3)
+        self.assertRegex(text, r"^the KB draft stopped at C7: test_stub_fast_fail\.py: "
+                               r"1 failed, 3 passed, 1 skipped, 1 warning in [\d.]+s\. "
+                               r"FAILED Codes/harmonization/tests/test_stub_fast_fail\.py::"
+                               r"TheFastFailTests::test_fails_at_once\. If the change")
+        lines = "\n".join(self.echoed)
+        self.assertRegex(lines, r"file 1 of 3 test_stub_fast_fail\.py: 1 failed \(")
+        self.assertRegex(lines, r"file 2 of 3 test_stub_sleep\.py: 1 passed \(")
+        self.assertRegex(lines, r"file 3 of 3 test_stub_two\.py: 2 passed, 1 skipped, "
+                                r"1 warning \(")
+        self.assertEqual([f"{kc.TESTS_DIR}/{name}" for name in files], self.headers(draft))
+
+    def test_a_timeout_stops_every_file_and_no_process_stays(self):
+        files = {"test_stub_two.py": TWO_TEST, "test_stub_hang_a.py": HANG_TEST,
+                 "test_stub_hang_b.py": HANG_TEST}
+        pids = []
+
+        def echo(line):
+            # Read the pids before the stop: the files exist by then.
+            if "stopped, it did not finish" in line:
+                pids.extend(self.pid(f"test_stub_hang_{x}.{kind}")
+                            for x in "ab" for kind in ("pytest", "program"))
+            self.echoed.append(line)
+
+        draft, text, took = self.c7(files, workers=3, file_seconds=6, echo=echo)
+        self.assertLess(took, 6 + 40)
+        self.assertIn("the KB draft stopped at C7: test_stub_hang_a.py did not finish in 6 "
+                      "seconds. 1 of 3 test files passed before it: test_stub_two.py. It "
+                      "also stopped 1 file that still ran: test_stub_hang_b.py.\n<output>",
+                      text)
+        # The tail is the output of the file that did not end.
+        self.assertIn("test_stub_hang_a.py::TheHangTests::test_a_hang", text)
+        self.assertNotIn("test_stub_hang_b.py::", text)
+        self.assertEqual(4, len(pids))
+        for pid in pids:
+            self.assertTrue(_gone(pid), f"the process {pid} still runs")
+        lines = "\n".join(self.echoed)
+        self.assertRegex(lines, r"file 2 of 3 test_stub_hang_a\.py: stopped, it did not "
+                                r"finish in 6 seconds \(\d+\.\d s\)")
+        self.assertRegex(lines, r"file 3 of 3 test_stub_hang_b\.py: stopped, because "
+                                r"test_stub_hang_a\.py did not finish in time \(\d+\.\d s\)")
+        self.assertEqual([f"{kc.TESTS_DIR}/{name}" for name in files], self.headers(draft))
+
+    def test_an_interrupt_ends_every_running_file(self):
+        files = {"test_stub_sleep.py": SLEEP_TEST, "test_stub_hang_a.py": HANG_TEST}
+        pids = []
+
+        def echo(line):
+            self.echoed.append(line)
+            if "test_stub_sleep.py: 1 passed" in line:
+                pids.extend(self.pid(f"test_stub_hang_a.{kind}")
+                            for kind in ("pytest", "program"))
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.c7(files, workers=2, echo=echo)
+        self.assertEqual(2, len(pids))
+        for pid in pids:
+            self.assertTrue(_gone(pid), f"the process {pid} still runs")
+
+    def test_the_result_keeps_the_order_of_the_list_when_files_end_in_another_order(self):
+        files = {"test_stub_sleep.py": SLEEP_TEST, "test_stub_two.py": TWO_TEST}
+        results = {}
+        for workers in (2, 1):
+            self.echoed.clear()
+            draft, text, _ = self.c7(files, workers=workers)
+            self.assertEqual("", text)
+            ends = [line.split(": ")[1].split(" of ")[0] for line in self.echoed
+                    if not line.endswith(": started")]
+            results[workers] = (SECONDS_TEXT.sub("S", draft.tests), self.headers(draft), ends)
+        # With two workers the second file ends first.
+        self.assertEqual(["file 2", "file 1"], results[2][2])
+        self.assertEqual(["file 1", "file 2"], results[1][2])
+        self.assertEqual("3 passed, 1 skipped, 1 warning in S (2 test files)", results[2][0])
+        self.assertEqual(results[1][:2], results[2][:2])
+
+    def test_a_failure_message_keeps_the_order_of_the_list(self):
+        files = {"test_stub_sleep_fail.py": SLEEP_FAIL_TEST,
+                 "test_stub_fast_fail.py": FAST_FAIL_TEST}
+        texts = {}
+        for workers in (2, 1):
+            self.echoed.clear()
+            _, text, _ = self.c7(files, workers=workers)
+            texts[workers] = SECONDS_TEXT.sub("S", text.split("\n<output>")[0])
+        self.assertEqual(
+            "the KB draft stopped at C7: test_stub_fast_fail.py, test_stub_sleep_fail.py: "
+            "2 failed in S. FAILED Codes/harmonization/tests/test_stub_sleep_fail.py::"
+            "TheSleepTests::test_after_a_sleep FAILED Codes/harmonization/tests/"
+            "test_stub_fast_fail.py::TheFastFailTests::test_fails_at_once. If the change "
+            "rewords a sentence that a test protects, add a block that says the same thing "
+            "instead, or ask the owner for a code change. The tool never changes a test.",
+            texts[2])
+        self.assertEqual(texts[1], texts[2])
+
+    def test_no_time_left_lets_the_running_files_end_and_names_the_next_file(self):
+        files = {"test_stub_sleep.py": SLEEP_TEST, "test_stub_two.py": TWO_TEST,
+                 "test_stub_fast_fail.py": FAST_FAIL_TEST}
+        real = kc.KBTools._file_limit
+        calls = []
+
+        def limit(tools, end):
+            calls.append(1)
+            return real(tools, end) if len(calls) < 3 else (0, "the C7 budget of 9 seconds")
+
+        with mock.patch.object(kc.KBTools, "_file_limit", limit):
+            draft, text, _ = self.c7(files, workers=2)
+        self.assertEqual("the KB draft stopped at C7: the C7 budget of 9 seconds ran out "
+                         "before test_stub_fast_fail.py. 2 of 3 test files passed before "
+                         "it: test_stub_sleep.py, test_stub_two.py.", text)
+        self.assertNotIn("C7 tests: file 3 of 3 test_stub_fast_fail.py: started", self.echoed)
+        self.assertEqual([f"{kc.TESTS_DIR}/{name}" for name in list(files)[:2]],
+                         self.headers(draft))
+
+
 class TheDeadlineTests(KBCase):
     """The dry run stops itself before the wrapper and still reports."""
 
@@ -1264,8 +1553,13 @@ class TheLimitTests(unittest.TestCase):
 
     def test_the_dry_run_and_the_sign_in_check_end_before_the_wrapper(self):
         # The mailbox wrapper kb_dry_run.py (harmonization-prep-2) stops the
-        # dry run after 1800 seconds.
-        self.assertLess(kc.DRY_RUN_SECONDS + kc.SIGN_IN_SECONDS, 1800)
+        # dry run after TIMEOUT_SECONDS.
+        # CHANGED (2026-10-10, kb-c7-parallel): the wrapper limit is 3300, not
+        # 1800. The main session raised TIMEOUT_SECONDS of kb_dry_run.py on
+        # harmonization-prep-2 to 3300, because K4 run 5 showed that C7 needs
+        # far more time on the laptop. The rule of the test stays: the dry
+        # run and the sign-in check end before the wrapper.
+        self.assertLess(kc.DRY_RUN_SECONDS + kc.SIGN_IN_SECONDS, 3300)
         self.assertLessEqual(kc.FILE_SECONDS, kc.TEST_SECONDS)
         self.assertLess(kc.TEST_SECONDS, kc.DRY_RUN_SECONDS)
         self.assertLess(kc.STEP_SECONDS, kc.DRY_RUN_SECONDS)
