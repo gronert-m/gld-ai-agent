@@ -7,3 +7,7 @@ objects (pinned commits and KB branches): done (6.0 s)
 worktree: started
 worktree: done (10.2 s)
 C0 base check: started
+C0 base check: passed (75.4 s)
+page commit: started
+page commit: done (1.3 s)
+C1 build: started
