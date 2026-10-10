@@ -43,3 +43,15 @@ C7 tests: file 6 of 33 test_constructions.py: 46 passed, 81 subtests passed (70.
 C7 tests: file 11 of 33 test_household_fill.py: started
 C7 tests: file 10 of 33 test_hhid_rule.py: 3 passed, 101 subtests passed (9.6 s)
 C7 tests: file 12 of 33 test_household_head.py: started
+C7 tests: file 11 of 33 test_household_fill.py: 27 passed, 19 subtests passed (28.5 s)
+C7 tests: file 13 of 33 test_hsize_count.py: started
+C7 tests: file 12 of 33 test_household_head.py: 38 passed, 30 subtests passed (27.0 s)
+C7 tests: file 14 of 33 test_icls_rule.py: started
+C7 tests: file 14 of 33 test_icls_rule.py: 4 passed, 2 subtests passed (9.4 s)
+C7 tests: file 15 of 33 test_industry_groups.py: started
+C7 tests: file 13 of 33 test_hsize_count.py: 12 passed (19.3 s)
+C7 tests: file 16 of 33 test_kb_pins.py: started
+C7 tests: file 15 of 33 test_industry_groups.py: 11 passed, 2980 subtests passed (13.9 s)
+C7 tests: file 17 of 33 test_labor_rules.py: started
+C7 tests: file 17 of 33 test_labor_rules.py: 22 passed, 13 subtests passed (27.5 s)
+C7 tests: file 18 of 33 test_labor_var_pages.py: started
