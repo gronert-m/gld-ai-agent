@@ -20,6 +20,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: a C7 test that hangs shows where it waits (hash: pending)
+
+What changed: in the knowledge-base chain, each C7 test file now runs with
+pytest's `faulthandler_timeout`, 30 seconds before the limit of the file. A
+test that still runs then prints the stack of every thread, and the stop
+message keeps the last 200 lines of the output, so the stack is in the
+report. A C7 file with no pytest count line now shows "no tests collected"
+(exit code 5) or "no pytest count line", with its exit code and its last
+line. Before, both cases said "no tests ran".
+
+Why: in the fourth laptop proof (request 20261010-060801-kb-dry-run),
+`test_band_midpoint.py::TheWageRunTests::test_the_band_card_and_the_unit_card`
+did not finish in 300 seconds on Windows. On the Mac it takes 6 seconds.
+The run named the test but not the line where it waited. Three files also
+said "no tests ran" after 22 to 61 seconds.
+
+What you will see: the next laptop proof shows the line where a hanging test
+waits, and the real end of each file with no count line.
+
+---
+
 ## 2026-10-10: the KB dry run shows each step as it runs and stops itself in time (hash: pending)
 
 What changed:

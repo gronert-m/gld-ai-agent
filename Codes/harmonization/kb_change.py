@@ -940,8 +940,14 @@ class KBTools:
                                      + _files_so_far(passed, failed, total))
                 self._echo(f"{label}: started")
                 start = time.monotonic()
+                # CHANGED (2026-10-10, K4 run 4): a test hung on the laptop and
+                # the run showed only the test name. faulthandler_timeout makes
+                # pytest print the stack of every thread before the limit, so
+                # the stop shows the line where the test waits.
                 done = cc.run_bounded([sys.executable, "-m", "pytest", "-v", "-p",
-                                       "no:cacheprovider", rel], draft.folder, env, limit)
+                                       "no:cacheprovider", "-o",
+                                       f"faulthandler_timeout={dump_after(limit)}",
+                                       rel], draft.folder, env, limit)
                 took = time.monotonic() - start
                 output = done["output"]
                 outputs.append(f"== {rel} ==\n{output}")
@@ -951,7 +957,8 @@ class KBTools:
                     raise StepFailed("C7", (
                         f"{name} did not finish in {limit} seconds"
                         + (f", the time left of {why}" if why else "") + ". "
-                        + _files_so_far(passed, failed, total)), _tail(output))
+                        + _files_so_far(passed, failed, total)),
+                        _tail(output, HANG_TAIL_LINES))
                 found = pytest_counts(output)
                 if found:
                     for word, count in found[0].items():
@@ -961,7 +968,11 @@ class KBTools:
                 # Exit code 5: pytest found no test in the file.
                 if code in (0, 5):
                     passed.append(name)
-                    shown = count_text(found[0]) if found else "no tests ran"
+                    # CHANGED (2026-10-10, K4 run 4): three files said "no tests
+                    # ran" on the laptop. With no count line, say so and show
+                    # the exit code and the last line of the output.
+                    shown = (count_text(found[0]) if found else
+                             no_count_text(code, output))
                 else:
                     failed.append(name)
                     failed_outputs.append(output)
@@ -1645,6 +1656,25 @@ class KBTools:
 def _message(text: str) -> str:
     return "\n".join(line for line in text.splitlines()
                      if not re.match(r"(?i)\s*co-authored-by\s*:", line)) + "\n"
+
+
+# The lines of output that a C7 stop on a timeout keeps: enough for the
+# stack of every thread that faulthandler prints (K4 run 4).
+HANG_TAIL_LINES = 200
+
+
+def dump_after(limit: float) -> int:
+    """The seconds after which pytest prints the stacks of a test that still
+    runs: 30 seconds before the limit of the file, and at least 10."""
+    return max(10, int(limit) - 30)
+
+
+def no_count_text(code: int, output: str) -> str:
+    """The progress text of a C7 file with no pytest count line."""
+    lines = [line.strip() for line in str(output or "").splitlines() if line.strip()]
+    last = lines[-1] if lines else "(no output)"
+    what = "no tests collected" if code == 5 else "no pytest count line"
+    return f"{what}, exit code {code}; last line: {last}"
 
 
 def _tail(output: str, count: int = 40) -> str:

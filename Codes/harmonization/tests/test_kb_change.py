@@ -1133,6 +1133,19 @@ class TheC7FileTests(KBCase):
         self.assertEqual([("kb_change_drafted", "stopped")], self.kinds())
         self.assert_checkout_unchanged()
 
+    def test_a_hang_prints_the_stack_of_the_test_before_the_limit(self):
+        # Added (2026-10-10, K4 run 4): faulthandler_timeout prints where the
+        # test waits, and the stop message keeps that stack.
+        self.push(SLOW)
+        path = self.pid_file()
+        _, text = self.propose(None, kb_tests=("test_stub_kb.py", "test_stub_slow.py"),
+                               file_seconds=16)
+        self.assertIn("did not finish in 16 seconds", text)
+        self.assertIn("Timeout (0:00:10)!", text)
+        self.assertRegex(text, r"test_stub_slow\.py\", line \d+ in "
+                               r"test_a_program_that_never_ends")
+        self.assertTrue(_gone(self.read_pid(path)), "the program still runs")
+
     def test_the_c7_budget_cuts_a_file_and_says_so(self):
         self.push(SLOW)
         self.pid_file()
@@ -1625,3 +1638,23 @@ class TheRepositoryDryRunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheC7DiagnoseTests(unittest.TestCase):
+    """Added (2026-10-10, K4 run 4): the stack dump time and the text of a
+    file with no pytest count line. INVENTED outputs."""
+
+    def test_the_dump_comes_30_seconds_before_the_limit_and_after_10_at_least(self):
+        self.assertEqual(270, kc.dump_after(300))
+        self.assertEqual(10, kc.dump_after(16))
+        self.assertEqual(10, kc.dump_after(5))
+
+    def test_a_file_with_no_count_line_shows_its_exit_code_and_last_line(self):
+        self.assertEqual(
+            "no tests collected, exit code 5; last line: no tests ran in 0.01s",
+            kc.no_count_text(5, "collected 0 items\n\n===== no tests ran in 0.01s =====\n"
+                                .replace("===== ", "").replace(" =====", "")))
+        self.assertEqual("no pytest count line, exit code 0; last line: (no output)",
+                         kc.no_count_text(0, ""))
+        long_line = "x" * 300
+        self.assertTrue(kc.no_count_text(0, long_line).endswith(long_line))
