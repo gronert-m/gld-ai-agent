@@ -88,3 +88,124 @@ C7 tests: file 33 of 33 test_weight_rule.py: started
 C7 tests: file 31 of 33 test_template_adapter.py: 27 passed, 56 subtests passed (31.3 s)
 C7 tests: file 22 of 33 test_minimum_ages.py: 30 passed, 3 skipped, 2 subtests passed (264.7 s)
 C7 tests: file 33 of 33 test_weight_rule.py: 38 passed, 22 subtests passed (173.2 s)
+C7 tests: file 30 of 33 test_schema_contract_audit.py: 13 passed, 31 subtests passed (253.6 s)
+C7 tests: passed (687.5 s)
+pin commit: started
+pin commit: done (1.1 s)
+C8 allowed files: started
+C8 allowed files: passed (4.8 s)
+KB change tool dry run. The change is INVENTED. Nothing is pushed, and no pull request is opened.
+  python: C:\WBG\Python313\python.exe (3.13.7), UTF-8 mode in this process: True
+  git: C:\Program Files\Git\cmd\git.EXE. git on PATH: C:\Program Files\Git\cmd\git.EXE (the same folder).
+  base: origin/harmonization-2 d8dd13d
+  worktree: C:\Users\wb510859\AppData\Local\gld-kb-changes\20261010-dry-run-7
+
+  KNOWLEDGE BASE CHANGE  kb/2026-10-10-dry-run-7  (for future surveys)
+  What    INVENTED dry run: a stipend is payment evidence
+  Words   Angelo Santos, 2026-10-10: "a stipend counts as pay for an
+          apprentice"
+          in your message: "INVENTED dry run message: a stipend counts as pay
+          for an apprentice"
+  Gap     LAB/VAR-empstat.md:134, missing: INVENTED: the dry run needs one
+          gap.
+  Found   No card changes.
+  Agents  JOB. Applies to every future survey of empstat.
+
+  Pages   2 pages, 2 edits, 2 history rows
+    LAB/VAR-empstat.md, Common mistakes, after line 143
+    + - INVENTED dry run: treating a stipend of an apprentice as no payment
+      evidence.
+    LAB/VAR-empstat.md, Change log
+    + | 2026-10-10 | 0.1     | INVENTED dry run: a stipend is payment evidence
+      | User decision |
+    LAB/VAR-empstat_2.md: the same 1 edit (also_on) and 1 history row
+
+  Contract of empstat (what the JOB agent reads)
+    Common mistakes     1 block added
+    statement invented_dry_run_stipend, added (User decision):
+      Angelo Santos, 2026-10-10: "a stipend counts as pay for an apprentice".
+      INVENTED dry run: a stipend of an apprentice is payment evidence.
+    pin  bd9baeb -> edfec5e (the page commit)
+    output_empstat.json: source_sha256 only
+
+  The 8 statements of empstat today (read them for a conflict)
+    job_universe | Consistency checks | Populate empstat only for lstatus = 1
+      within the labour age universe and the questionnaire route for the
+      primary job in the seven-day reference family; do not fill from another
+      job or annual period.
+    job_trigger | Construction notes | Resolve the primary job using the
+      survey main-job definition; do not substitute secondary or
+      occasional-job status.
+    category_meaning | Construction notes | Map the questionnaire/codebook
+      meaning of every observed category, not numeric similarity. Document
+      conflicts and every excluded or missing category.
+    correction_scope | Construction notes | Corrections require evidence for
+      the same job and seven-day period. Employer status needs hired
+      employees, not establishment size, partners, household members or people
+      supervised.
+    correction_evidence | Construction notes | Incorporation, paid/unpaid
+      status, family relationship, or an apprentice, trainee or intern title
+      alone is insufficient; preserve the best supported status mapping and
+      flag absent correction evidence. The exception is apprentice_by_payment:
+      for an apprentice, trainee or intern, payment evidence gives code 1 or
+      code 2, and a title with no payment evidence stays missing.
+    apprentice_by_payment | User decision | Owner, 2026-10-08: "paid
+      apprentices and trainees should be paid employees" and "unpaid is code 2
+      obviously. If just saying apprentice, then we should leave that
+      missing". A paid apprentice, trainee or intern is code 1 (Paid
+      employee). An unpaid apprentice, trainee or intern is code 2 (Non-paid
+      employee). When the source says only apprentice, trainee or intern and
+      gives no payment evidence, empstat is missing, not code 2 or code 5.
+      Payment evidence for the same job is the questionnaire's payment or wage
+      question, a pay category, or an answer option that says paid or unpaid.
+      This approved decision overrides the rule of the GLD Labor manual that
+      maps every apprentice to code 2.
+    other_not_missing | Construction notes | Code 5 is only a genuine
+      populated unclassifiable work arrangement, never unknown, refused,
+      not-applicable or missing.
+    preserve_provided | User decision | If a supplied column named empstat or
+      a supplied equivalent is available, verify it before retention; preserve
+      it separately when reconstructing and request an independent comparison
+      only when both constructions are possible.
+
+  Pin of empstat_2  bd9baeb -> edfec5e (no contract)
+    The agent's conflicts: none named.
+
+  Checks  base check passed; build 51 of 51; second build no change; audit
+          --check passed; fixture valid; page check passed; 671 passed, 12
+          skipped, 5894 subtests passed in 2002.72s (33 test files); 9 files,
+          all allowed, UTF-8, LF
+  Flags   F1: 2 of 4 empstat pages unchanged (VAR-empstat_year.md,
+          VAR-empstat_2_year.md); changed pages that no contract reads:
+          VAR-empstat_2.md (deferred: no contract).
+          F5: the agent names no conflict with the existing statements.
+  Cost    After the merge and a pull: the next run of each survey with saved
+          JOB work asks the paid rebuild question for JOB once. Up to 11
+          decided JOB cards of that survey are not reused. Other agents: no
+          question.
+  After   2 commits from harmonization-2 at d8dd13d, a push of the new branch,
+          a pull request into harmonization-2. Nothing merges. The running
+          checkout does not change.
+
+Times (seconds)
+  fetch           3.6
+  objects         5.7
+  worktree        7.0
+  C0             64.7
+  page commit     1.0
+  C1             20.2
+  C2             41.8
+  C3             42.2
+  C4             20.0
+  C5              0.8
+  C6              1.3
+  C7            687.5
+  pin commit      1.1
+  C8              4.8
+  total         906.6
+Generated and changed files
+  9 files changed: Environment Prepping/GLD Schema/LAB/VAR-empstat.md, Environment Prepping/GLD Schema/LAB/VAR-empstat_2.md, Environment Prepping/GLD Schema/contract schema/contract_empstat.json, Environment Prepping/GLD Schema/contract-output-audit.json, Environment Prepping/GLD Schema/kb-changes/2026-10-10-dry-run-7.json, Environment Prepping/GLD Schema/kb-changes/2026-10-10-dry-run-7.md, Environment Prepping/GLD Schema/output schema/output_empstat.json, Environment Prepping/GLD Schema/schema-policies.json, Environment Prepping/GLD Schema/schema-sources.json
+  In the commits: every file is UTF-8 with LF line ends and no CR byte (C8).
+  In the worktree: 0 of 9 files have CRLF line ends. Git stores LF.
+GitHub sign-in: found. It can push to gronert-m/gld-ai-agent and open a pull request: yes. No pull request was opened.
+Result: PASSED. Every step of the chain passed.
