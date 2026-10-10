@@ -17,3 +17,10 @@ C2 audit write: passed (48.2 s)
 C3 audit check: started
 C3 audit check: passed (49.6 s)
 C4 second build: started
+C4 second build: passed (27.9 s)
+C5 fixture: started
+C5 fixture: passed (0.9 s)
+C6 page check: started
+C6 page check: passed (1.5 s)
+C7 tests: started
+C7 tests: file 1 of 33 test_age_domain.py: started
