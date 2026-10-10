@@ -88,3 +88,69 @@ C7 tests: file 33 of 33 test_weight_rule.py: started
 C7 tests: file 31 of 33 test_template_adapter.py: 27 passed, 56 subtests passed (33.9 s)
 C7 tests: file 22 of 33 test_minimum_ages.py: 30 passed, 3 skipped, 2 subtests passed (346.2 s)
 C7 tests: file 33 of 33 test_weight_rule.py: 38 passed, 22 subtests passed (211.1 s)
+C7 tests: file 30 of 33 test_schema_contract_audit.py: 13 passed, 31 subtests passed (302.1 s)
+C7 tests: stopped (894.5 s)
+KB change tool dry run. The change is INVENTED. Nothing is pushed, and no pull request is opened.
+  python: C:\WBG\Python313\python.exe (3.13.7), UTF-8 mode in this process: True
+  git: C:\Program Files\Git\cmd\git.EXE. git on PATH: C:\Program Files\Git\cmd\git.EXE (the same folder).
+  base: origin/harmonization-2 1e6e0a4
+
+Times (seconds)
+  fetch           4.7
+  objects         9.7
+  worktree       21.1
+  C0             92.5
+  page commit     2.1
+  C1             29.3
+  C2             65.8
+  C3             55.1
+  C4             28.4
+  C5              1.4
+  C6              1.7
+  C7            894.5
+  total        1214.2
+GitHub sign-in: found. It can push to gronert-m/gld-ai-agent and open a pull request: yes. No pull request was opened.
+Result: STOPPED. the KB draft stopped at C7: test_plan_page.py: 8 failed, 665 passed, 12 skipped, 5878 subtests passed in 2612.30s. test_plan_page.py ended with exit code 1. If the change rewords a sentence that a test protects, add a block that says the same thing instead, or ask the owner for a code change. The tool never changes a test.
+<output>
+== Codes/harmonization/tests/test_plan_page.py ==
+            with self.subTest(state=state):
+                self.setUp()
+>               self.check(state, "styled")
+
+Codes\harmonization\tests\test_plan_page.py:258: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+Codes\harmonization\tests\test_plan_page.py:245: in check
+    golden_screen(self.root, self.survey(state), self.schema, state,
+Codes\harmonization\tests\test_plan_page.py:117: in golden_screen
+    case.assertEqual(golden, rooted(text, root),
+E   AssertionError: '\n\x[1325 chars]root>/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GL[386 chars]es\n' != '\n\x[1325 chars]root>\\GEO_2024_LFS\\GEO_2024_LFS_V01_M_V01_A_[392 chars]es\n'
+E   Diff is 1940 characters long. Set self.maxDiff to None to see it. : partial styled: the screen differs from the golden file
+_ GoldenPageTests.test_every_state_in_the_styled_form (state='none_prepped') __
+
+self = <test_plan_page.GoldenPageTests testMethod=test_every_state_in_the_styled_form>
+
+    def test_every_state_in_the_styled_form(self):
+        for state in fx.STATES:
+            with self.subTest(state=state):
+                self.setUp()
+>               self.check(state, "styled")
+
+Codes\harmonization\tests\test_plan_page.py:258: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+Codes\harmonization\tests\test_plan_page.py:245: in check
+    golden_screen(self.root, self.survey(state), self.schema, state,
+Codes\harmonization\tests\test_plan_page.py:117: in golden_screen
+    case.assertEqual(golden, rooted(text, root),
+E   AssertionError: '\n\x[1181 chars]root>/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GL[386 chars]es\n' != '\n\x[1181 chars]root>\\GEO_2024_LFS\\GEO_2024_LFS_V01_M_V01_A_[392 chars]es\n'
+E   Diff is 1813 characters long. Set self.maxDiff to None to see it. : none_prepped styled: the screen differs from the golden file
+=========================== short test summary info ===========================
+SUBFAILED(state='prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='encoded') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='partial') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='none_prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_plain_form
+SUBFAILED(state='prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+SUBFAILED(state='encoded') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+SUBFAILED(state='partial') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+SUBFAILED(state='none_prepped') Codes/harmonization/tests/test_plan_page.py::GoldenPageTests::test_every_state_in_the_styled_form
+======== 8 failed, 27 passed, 22 subtests passed in 194.20s (0:03:14) =========
+</output>
