@@ -28,3 +28,5 @@ C7 tests: file 1 of 33 test_age_domain.py: no tests ran (61.1 s)
 C7 tests: file 2 of 33 test_apprentice_rule_pages.py: started
 C7 tests: file 2 of 33 test_apprentice_rule_pages.py: no tests ran (22.4 s)
 C7 tests: file 3 of 33 test_arithmetic.py: started
+C7 tests: file 3 of 33 test_arithmetic.py: no tests ran (53.4 s)
+C7 tests: file 4 of 33 test_band_midpoint.py: started
