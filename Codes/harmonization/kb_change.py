@@ -942,8 +942,9 @@ class KBTools:
                 start = time.monotonic()
                 # CHANGED (2026-10-10, K4 run 4): a test hung on the laptop and
                 # the run showed only the test name. faulthandler_timeout makes
-                # pytest print the stack of every thread before the limit, so
-                # the stop shows the line where the test waits.
+                # pytest print the stack of every thread when one test runs
+                # longer than dump_after(limit), so the stop shows the line
+                # where the test waits, also for the last test of a file.
                 done = cc.run_bounded([sys.executable, "-m", "pytest", "-v", "-p",
                                        "no:cacheprovider", "-o",
                                        f"faulthandler_timeout={dump_after(limit)}",
@@ -1663,10 +1664,16 @@ def _message(text: str) -> str:
 HANG_TAIL_LINES = 200
 
 
+# pytest starts the faulthandler timer again for each test, so the dump of a
+# test that starts late in a file must come well before the limit of the file.
+DUMP_SECONDS = 60
+
+
 def dump_after(limit: float) -> int:
-    """The seconds after which pytest prints the stacks of a test that still
-    runs: 30 seconds before the limit of the file, and at least 10."""
-    return max(10, int(limit) - 30)
+    """The seconds that one test may run before pytest prints the stack of
+    every thread: DUMP_SECONDS, or a third of a shorter file limit, and at
+    least 5. A dump does not fail the test."""
+    return max(5, min(DUMP_SECONDS, int(limit) // 3))
 
 
 def no_count_text(code: int, output: str) -> str:
@@ -1684,6 +1691,7 @@ def _tail(output: str, count: int = 40) -> str:
 
 # The words of pytest's count line, in pytest's order (KNOWN_TYPES).
 _COUNT_WORDS = ("failed", "passed", "skipped", "deselected", "xfailed", "xpassed",
+                "subtests failed", "subtests passed", "subtests skipped",
                 "warning", "error")
 
 
@@ -1703,6 +1711,8 @@ def pytest_counts(output: str):
     for part in head.split(", "):
         number, word = part.split(" ", 1)
         word = {"warnings": "warning", "errors": "error"}.get(word, word)
+        if word.startswith("subtest "):
+            word = "subtests " + word[len("subtest "):]
         counts[word] = counts.get(word, 0) + int(number)
     return counts, float(tail.split("s", 1)[0])
 

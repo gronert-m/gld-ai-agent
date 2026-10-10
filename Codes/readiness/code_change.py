@@ -155,8 +155,11 @@ Desktop."""
 
 # pytest's own last line: counts, then "in <seconds>s", for example
 # "3 passed, 1 skipped in 0.42s".
+# CHANGED (2026-10-10, K4 run 4): pytest 9 on the laptop adds the counts of
+# subTest, for example "18 passed, 7 subtests passed in 61.10s"; the line did
+# not match, and three C7 files said "no tests ran".
 PYTEST_COUNT_LINE = re.compile(
-    r"^(\d+ (passed|failed|skipped|errors?|xfailed|xpassed|deselected|"
+    r"^(\d+ (subtests? )?(passed|failed|skipped|errors?|xfailed|xpassed|deselected|"
     r"warnings?)(, )?)+ in [\d.]+s( \(\d+:\d+:\d+\))?$")
 
 class CodeChangeError(Exception):

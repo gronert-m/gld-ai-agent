@@ -264,6 +264,13 @@ class TheTwoTests(unittest.TestCase):
         self.fail("never runs")
 '''
 SLOW = "Codes/harmonization/tests/test_stub_slow.py"
+SLOW_LATE = "Codes/harmonization/tests/test_stub_late.py"
+# Added (2026-10-10): a slow test, then a hang that starts 8 seconds into the
+# file. INVENTED.
+SLOW_LATE_TEST = SLOW_TEST.replace("""    def test_a_program_that_never_ends(self):""", """    def test_a_slow_test(self):
+        time.sleep(8)
+
+    def test_b_hang(self):""")
 TWO = "Codes/harmonization/tests/test_stub_two.py"
 
 POLICIES = {
@@ -1090,7 +1097,7 @@ class TheC7FileTests(KBCase):
     """C7 runs each test file in its own pytest process."""
 
     def push(self, *files):
-        stubs = {SLOW: SLOW_TEST, TWO: TWO_TEST}
+        stubs = {SLOW: SLOW_TEST, TWO: TWO_TEST, SLOW_LATE: SLOW_LATE_TEST}
         self.world.push_commit("harmonization-2", {f: stubs[f] for f in files},
                                "INVENTED stub test files")
         self.before = fakes.tree_hash(self.world.checkout)
@@ -1141,9 +1148,23 @@ class TheC7FileTests(KBCase):
         _, text = self.propose(None, kb_tests=("test_stub_kb.py", "test_stub_slow.py"),
                                file_seconds=16)
         self.assertIn("did not finish in 16 seconds", text)
-        self.assertIn("Timeout (0:00:10)!", text)
+        self.assertIn("Timeout (0:00:05)!", text)
         self.assertRegex(text, r"test_stub_slow\.py\", line \d+ in "
                                r"test_a_program_that_never_ends")
+        self.assertTrue(_gone(self.read_pid(path)), "the program still runs")
+
+    def test_a_hang_after_a_slow_test_still_prints_its_stack(self):
+        # The checker of 470ec515: pytest starts the dump timer again for each
+        # test, so a hang that starts late in a file must still dump before
+        # the limit. The slow test runs 8 seconds, the limit is 30, and the
+        # dump comes 10 seconds into the hanging test.
+        self.push(SLOW_LATE)
+        path = self.pid_file()
+        _, text = self.propose(None, kb_tests=("test_stub_kb.py", "test_stub_late.py"),
+                               file_seconds=30)
+        self.assertIn("did not finish in 30 seconds", text)
+        self.assertIn("Timeout (0:00:10)!", text)
+        self.assertRegex(text, r"test_stub_late\.py\", line \d+ in test_b_hang")
         self.assertTrue(_gone(self.read_pid(path)), "the program still runs")
 
     def test_the_c7_budget_cuts_a_file_and_says_so(self):
@@ -1636,18 +1657,22 @@ class TheRepositoryDryRunTests(unittest.TestCase):
                 self.assertEqual({}, github.pulls)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TheC7DiagnoseTests(unittest.TestCase):
     """Added (2026-10-10, K4 run 4): the stack dump time and the text of a
     file with no pytest count line. INVENTED outputs."""
 
-    def test_the_dump_comes_30_seconds_before_the_limit_and_after_10_at_least(self):
-        self.assertEqual(270, kc.dump_after(300))
-        self.assertEqual(10, kc.dump_after(16))
-        self.assertEqual(10, kc.dump_after(5))
+    def test_the_dump_comes_after_60_seconds_or_a_third_of_a_short_limit(self):
+        self.assertEqual(60, kc.dump_after(300))
+        self.assertEqual(10, kc.dump_after(30))
+        self.assertEqual(5, kc.dump_after(16))
+        self.assertEqual(5, kc.dump_after(3))
+
+    def test_a_count_line_with_subtests_is_read(self):
+        found = kc.pytest_counts("x\n=== 18 passed, 7 subtests passed in 61.10s (0:01:01) ===\n")
+        self.assertEqual(({"passed": 18, "subtests passed": 7}, 61.10), found)
+        self.assertEqual("18 passed, 7 subtests passed", kc.count_text(found[0]))
+        self.assertIsNotNone(kc.pytest_counts("1 failed, 2 passed, 1 subtest failed in 0.5s"))
+        self.assertIsNone(kc.pytest_counts("no tests ran in 0.01s"))
 
     def test_a_file_with_no_count_line_shows_its_exit_code_and_last_line(self):
         self.assertEqual(
@@ -1658,3 +1683,7 @@ class TheC7DiagnoseTests(unittest.TestCase):
                          kc.no_count_text(0, ""))
         long_line = "x" * 300
         self.assertTrue(kc.no_count_text(0, long_line).endswith(long_line))
+
+
+if __name__ == "__main__":
+    unittest.main()

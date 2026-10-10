@@ -23,10 +23,12 @@ written for a person, not for a programmer. The rules:
 ## 2026-10-10: a C7 test that hangs shows where it waits (hash: pending)
 
 What changed: in the knowledge-base chain, each C7 test file now runs with
-pytest's `faulthandler_timeout`, 30 seconds before the limit of the file. A
-test that still runs then prints the stack of every thread, and the stop
-message keeps the last 200 lines of the output, so the stack is in the
-report. A C7 file with no pytest count line now shows "no tests collected"
+pytest's `faulthandler_timeout`. When one test runs longer than 60 seconds
+(or a third of a shorter file limit), pytest prints the stack of every
+thread. The dump does not fail the test. The stop message keeps the last 200
+lines of the output, so the stack is in the report. pytest 9 also adds the
+counts of `subTest` ("7 subtests passed") to its count line, and the chain
+now reads that line. A C7 file with no pytest count line now shows "no tests collected"
 (exit code 5) or "no pytest count line", with its exit code and its last
 line. Before, both cases said "no tests ran".
 
