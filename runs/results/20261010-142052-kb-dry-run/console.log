@@ -35,3 +35,11 @@ C7 tests: file 3 of 33 test_arithmetic.py: 47 passed, 108 subtests passed (57.1 
 C7 tests: file 7 of 33 test_crosswalk.py: started
 C7 tests: file 7 of 33 test_crosswalk.py: 24 passed, 58 subtests passed (20.8 s)
 C7 tests: file 8 of 33 test_data_logic.py: started
+C7 tests: file 8 of 33 test_data_logic.py: 32 passed, 1 skipped, 26 subtests passed (20.6 s)
+C7 tests: file 9 of 33 test_ed_mod_age_rule.py: started
+C7 tests: file 9 of 33 test_ed_mod_age_rule.py: 4 passed, 2 subtests passed (11.8 s)
+C7 tests: file 10 of 33 test_hhid_rule.py: started
+C7 tests: file 6 of 33 test_constructions.py: 46 passed, 81 subtests passed (70.0 s)
+C7 tests: file 11 of 33 test_household_fill.py: started
+C7 tests: file 10 of 33 test_hhid_rule.py: 3 passed, 101 subtests passed (9.6 s)
+C7 tests: file 12 of 33 test_household_head.py: started
