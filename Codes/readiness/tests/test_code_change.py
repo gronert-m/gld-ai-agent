@@ -1359,5 +1359,155 @@ class TestTheDocsNameWhatTheTestRunCanReach(unittest.TestCase):
             self.assertIn("saved GitHub sign-in", flat, name)
 
 
+# Added (2026-10-10, kb-c7-progress). A child that starts a grandchild that
+# writes its pid and sleeps. INVENTED programs, no network.
+GRANDCHILD = "import os, sys, time\n" \
+    "open(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(120)\n"
+CHILD = "import subprocess, sys, time\n" \
+    "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])\n" \
+    "print('child started', flush=True)\ntime.sleep(120)\n"
+
+
+def _alive(pid: int) -> bool:
+    """Whether the process ``pid`` still runs. os.kill(pid, 0) would end the
+    process on Windows, so Windows asks tasklist."""
+    if sys.platform == "win32":
+        import subprocess  # noqa: PLC0415
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+                             capture_output=True, text=True).stdout
+        return f'"{pid}"' in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _gone(pid: int, seconds: float = 10.0) -> bool:
+    """Whether ``pid`` ends within ``seconds``. A killed process can stay
+    listed for a moment until its new parent collects it."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if not _alive(pid):
+            return True
+        time.sleep(0.1)
+    return not _alive(pid)
+
+
+def _read_pid(path: Path, seconds: float = 20.0) -> int:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        text = path.read_text() if path.exists() else ""
+        if text.strip():
+            return int(text)
+        time.sleep(0.05)
+    raise AssertionError("the grandchild did not start")
+
+
+def _old_kill_tree(proc) -> None:
+    """_kill_tree of 3daf12c: the plain kill only when taskkill raises."""
+    import signal  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class TestATimeoutEndsTheProcessTree(unittest.TestCase):
+    """run_bounded: a timeout ends the child and the grandchild it started.
+
+    Added (2026-10-10, kb-c7-progress). C7 of the KB chain runs each test
+    file through run_bounded. A test file that starts a program and hangs
+    must not leave that program running after the timeout."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.pid_file = self.tmp / "grandchild.pid"
+
+    def tree(self) -> list:
+        return [sys.executable, "-c", CHILD, GRANDCHILD, str(self.pid_file)]
+
+    def test_the_child_and_the_grandchild_end(self):
+        start = time.monotonic()
+        done = cc.run_bounded(self.tree(), self.tmp, dict(os.environ), 6)
+        self.assertTrue(done["timed_out"])
+        self.assertIn("child started", done["output"])
+        self.assertLess(time.monotonic() - start, 6 + cc.KILL_SECONDS)
+        self.assertTrue(_gone(_read_pid(self.pid_file)))
+
+    def test_a_kill_of_the_child_alone_leaves_the_grandchild(self):
+        # The other direction: the check above can see a grandchild that
+        # still runs. A plain kill ends the child only.
+        import subprocess  # noqa: PLC0415
+        proc = subprocess.Popen(self.tree(), cwd=str(self.tmp),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        pid = _read_pid(self.pid_file)
+        proc.kill()
+        proc.wait()
+        self.assertFalse(_gone(pid, 1.0))
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            import signal  # noqa: PLC0415
+            os.kill(pid, signal.SIGKILL)
+        self.assertTrue(_gone(pid))
+
+    def test_a_taskkill_that_fails_still_ends_the_child(self):
+        # On Windows taskkill can end with an exit code and no exception.
+        # The child must still end, and run_bounded must return.
+        import subprocess  # noqa: PLC0415
+        real_run = subprocess.run
+        calls = []
+
+        def failing_taskkill(args, **kwargs):
+            if args and args[0] == "taskkill":
+                calls.append(list(args))
+                return subprocess.CompletedProcess(args, 128, b"", b"ERROR")
+            return real_run(args, **kwargs)
+
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        with mock.patch.object(cc.sys, "platform", "win32"), \
+                mock.patch.object(cc.subprocess, "run", failing_taskkill):
+            start = time.monotonic()
+            done = cc.run_bounded(sleeper, self.tmp, dict(os.environ), 2)
+        self.assertTrue(done["timed_out"])
+        self.assertEqual("taskkill", calls[0][0])
+        self.assertIn("/T", calls[0])
+        self.assertIsNotNone(done["returncode"])
+        self.assertLess(time.monotonic() - start, 2 + cc.KILL_SECONDS)
+
+    def test_the_old_kill_left_the_child_after_a_failed_taskkill(self):
+        # The other direction: the kill of 3daf12c leaves the child alive.
+        import subprocess  # noqa: PLC0415
+        real_run = subprocess.run
+
+        def failing_taskkill(args, **kwargs):
+            if args and args[0] == "taskkill":
+                return subprocess.CompletedProcess(args, 128, b"", b"ERROR")
+            return real_run(args, **kwargs)
+
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                stdin=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(subprocess, "run", failing_taskkill):
+            _old_kill_tree(proc)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
+
+
 if __name__ == "__main__":
     unittest.main()

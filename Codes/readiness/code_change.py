@@ -105,6 +105,8 @@ PROTECTED_BRANCHES = ("main",)
 
 GIT_LOCAL_SECONDS = 120
 GIT_NETWORK_SECONDS = 300
+# The wait for taskkill and for the end of a killed child (run_bounded).
+KILL_SECONDS = 30
 MAX_ANSWER_CHARS = 20_000
 MAX_TAIL_LINES = 40
 MAX_TAIL_CHARS = 4_000
@@ -467,17 +469,27 @@ class GitHubClient:
 
 
 def _kill_tree(proc) -> None:
+    """Kill the child and every process it started.
+
+    CHANGED (2026-10-10, kb-c7-progress): taskkill gets a time limit, and
+    the child itself is killed after it in every case, as calc._kill_tree
+    does. Before, a taskkill that failed with no exception (an exit code
+    only) left the child alive, and run_bounded then waited for it with no
+    time limit.
+    """
     try:
         if sys.platform == "win32":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                           capture_output=True)
+                           capture_output=True, stdin=subprocess.DEVNULL,
+                           timeout=KILL_SECONDS)
         else:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except Exception:  # noqa: BLE001 - the fallback below still runs
-        try:
-            proc.kill()
-        except Exception:  # noqa: BLE001
-            pass
+    except Exception:  # noqa: BLE001 - the plain kill below still runs
+        pass
+    try:
+        proc.kill()
+    except Exception:  # noqa: BLE001 - the child has ended already
+        pass
 
 
 def run_bounded(argv, cwd, env, timeout) -> dict:
@@ -515,7 +527,10 @@ def run_bounded(argv, cwd, env, timeout) -> dict:
     except subprocess.TimeoutExpired:
         timed_out = True
         _kill_tree(proc)
-        proc.wait()
+        try:
+            proc.wait(timeout=KILL_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
     thread.join(timeout=5)
     return {"returncode": proc.returncode, "timed_out": timed_out,
             "output": bytes(buf).decode("utf-8", errors="replace")}
