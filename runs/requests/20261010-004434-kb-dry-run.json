@@ -1,0 +1,11 @@
+{
+  "id": "20261010-004434-kb-dry-run",
+  "command": "kb-dry-run",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "K4: the free laptop proof of the knowledge-base change tool (kb_change.py --dry-run): one invented change, the whole chain, no push, no pull request, no model call",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-10-10T00:44:34.744046+00:00"
+}
