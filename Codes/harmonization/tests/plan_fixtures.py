@@ -35,9 +35,11 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import importlib
 import io
 import json
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -121,7 +123,7 @@ def answering(stream: io.StringIO, *answers: str | None):
 _STARTS = {"subprocess.Popen": 1, "os.system": 0, "os.exec": 1,
            "os.posix_spawn": 1, "os.spawn": 2, "os.fork": None,
            "os.forkpty": None, "os.startfile": 0}
-_REFUSING = {"on": False, "hooked": False, "started": []}
+_REFUSING = {"on": False, "hooked": False, "started": [], "warm": False}
 # The root of the repository: this file is Codes/harmonization/tests.
 _REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -186,12 +188,35 @@ def _refuse_start(event: str, args: tuple) -> None:
         raise AssertionError(f"the command started a process ({text})")
 
 
+def _warm_up() -> None:
+    """Run the one-time library setup of the plan page before a block
+    refuses process starts.
+
+    CHANGED (2026-10-10, K4 run 9): on the owner's Windows laptop, the first
+    import of pandas (through pyreadstat, plan_page.py:553) asked
+    platform.uname() for the Windows version. The WMI query of platform
+    failed there, so platform ran 'cmd.exe /c "ver"', and no_process refused
+    that start. The command itself started no process. Only this one-time
+    setup runs before the block; the block still refuses every start of the
+    command, as before."""
+    if _REFUSING["warm"]:
+        return
+    platform.uname()
+    for name in ("pandas", "pyreadstat"):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            pass
+    _REFUSING["warm"] = True
+
+
 @contextlib.contextmanager
 def no_process():
     """Refuse every process start while the block runs. An audit hook
     sees each start, also one that the code catches. So the block also
     fails at its end when the code started a process. The message has one
     line for each start (_start_text)."""
+    _warm_up()
     if not _REFUSING["hooked"]:
         sys.addaudithook(_refuse_start)
         _REFUSING["hooked"] = True

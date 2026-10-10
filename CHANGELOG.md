@@ -20,6 +20,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: the plan page tests load pandas before they forbid process starts (hash: pending)
+
+What changed: the plan page tests check that the plan page starts no other
+program. Before that check begins, the test fixture now asks Python's
+`platform` module for the system version one time, and it loads `pandas`
+and `pyreadstat`. The check itself did not change: a program that the plan
+page starts still fails the test. The change is in the tests only
+(`Codes/harmonization/tests/plan_fixtures.py`).
+
+Why: in the ninth laptop proof (request 20261010-142052-kb-dry-run), 32 of
+the 33 C7 files passed. One plan page test failed on the laptop only. The
+new message of the test named the cause: the first load of `pandas` (through
+`pyreadstat`) asked `platform` for the Windows version, and on the laptop
+`platform` answered by running `cmd.exe /c "ver"`. The plan page did not
+start that program. This is also the cause of the two starts of the seventh
+proof. The Mac has an older `pandas`, which does not ask `platform`, so the
+Mac never showed the fault.
+
+What you will see: nothing changes on the screen. The next laptop proof
+should pass all 33 C7 files.
+
+---
+
 ## 2026-10-10: the plan page tests compare the survey path the same way on Windows and on the Mac (hash: pending)
 
 What changed: the plan page tests now compare the path of the assembled
