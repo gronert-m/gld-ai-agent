@@ -265,6 +265,24 @@ class TheGoldenScreensTests(unittest.TestCase):
                 self.assertEqual((GOLDEN / name).read_text(encoding="utf-8"),
                                  text, f"{name} differs from its golden file")
 
+    def test_the_styled_talk_screen_is_the_same_with_a_newer_rich(self):
+        # Added (2026-10-10, kb-c7-win2). In K4 run 7 the owner's Windows
+        # laptop had a newer rich, and this golden failed: the list bullets
+        # were bold, and the golden has bold yellow. newer_rich() gives the
+        # markdown defaults of that version. On origin/harmonization-2, which
+        # has no reply theme, this test fails.
+        try:
+            import rich  # noqa: F401, PLC0415
+        except ImportError:
+            self.skipTest("rich is needed")
+        from test_reply_theme import newer_rich  # noqa: PLC0415 - readiness
+        golden = (GOLDEN / "talk-screen-styled.txt").read_text(encoding="utf-8")
+        with newer_rich():
+            text = talk_screen("styled")
+        self.assertIn("\x1b[1;33m • \x1b[0m1 Alpha", text)
+        self.assertEqual(golden, text,
+                         "talk-screen-styled.txt differs with a newer rich")
+
 
 # ---------------------------------------------------------------------------
 # item 5 and item 8: the question, the label and the reply

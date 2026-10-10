@@ -43,7 +43,10 @@ def _rich():
                 return None
             from rich.console import Console  # noqa: PLC0415
 
-            _console = Console()
+            # CHANGED (2026-10-10, kb-c7-win2): the console takes
+            # reply_theme(), so chat_reply looks the same with every rich
+            # version.
+            _console = Console(theme=reply_theme())
         except Exception:
             _console = False
             return None
@@ -53,6 +56,49 @@ def _rich():
 def force_plain() -> None:
     global _console
     _console = False
+
+
+# The markdown styles of a reply: the defaults of rich 13.7.1, the version
+# of the approved screens. Added (2026-10-10, kb-c7-win2). rich is not
+# pinned, and newer versions changed these defaults. For example, the list
+# bullet was bold yellow and is now bold. So on the owner's Windows laptop
+# (K4 run 7, request 20261010-103252-kb-dry-run) the golden file
+# talk-screen-styled.txt failed. The keys that only newer versions have
+# (the markdown tables and kbd) keep the default of each version.
+REPLY_STYLES = {
+    "markdown.paragraph": "none",
+    "markdown.text": "none",
+    "markdown.em": "italic",
+    "markdown.emph": "italic",
+    "markdown.strong": "bold",
+    "markdown.code": "bold cyan on black",
+    "markdown.code_block": "cyan on black",
+    "markdown.block_quote": "magenta",
+    "markdown.list": "cyan",
+    "markdown.item": "none",
+    "markdown.item.bullet": "bold yellow",
+    "markdown.item.number": "bold yellow",
+    "markdown.hr": "yellow",
+    "markdown.h1.border": "none",
+    "markdown.h1": "bold",
+    "markdown.h2": "bold underline",
+    "markdown.h3": "bold",
+    "markdown.h4": "bold dim",
+    "markdown.h5": "underline",
+    "markdown.h6": "italic",
+    "markdown.h7": "dim italic",
+    "markdown.link": "bright_blue",
+    "markdown.link_url": "underline blue",
+    "markdown.s": "strike",
+}
+
+
+def reply_theme():
+    """The rich theme of each console that shows reply_panel: REPLY_STYLES
+    over the defaults of the installed rich."""
+    from rich.theme import Theme  # noqa: PLC0415
+
+    return Theme(REPLY_STYLES)
 
 
 def banner(text: str) -> None:

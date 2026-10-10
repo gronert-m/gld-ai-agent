@@ -1261,7 +1261,12 @@ def panel_lines(reply: str, width: int) -> list[str] | None:
     """The reply as ui.chat_reply shows it: the markdown in a dim panel,
     as ANSI lines of ``width`` characters. None when rich is missing.
     Control characters are removed first. Added (2026-10-02, conversation
-    reply)."""
+    reply).
+
+    CHANGED (2026-10-10, kb-c7-win2): the console takes ui.reply_theme(),
+    the markdown styles of rich 13.7.1. With a newer rich the list bullets
+    were bold, not bold yellow, and talk-screen-styled.txt failed on the
+    owner's Windows laptop."""
     try:
         from rich.console import Console  # noqa: PLC0415
         import ui  # noqa: PLC0415 - Codes/readiness
@@ -1272,7 +1277,7 @@ def panel_lines(reply: str, width: int) -> list[str] | None:
     buffer = io.StringIO()
     console = Console(file=buffer, width=width, force_terminal=True,
                       color_system="standard", highlight=False, emoji=False,
-                      legacy_windows=False)
+                      legacy_windows=False, theme=ui.reply_theme())
     console.print(ui.reply_panel(text))
     return buffer.getvalue().rstrip("\n").split("\n")
 
