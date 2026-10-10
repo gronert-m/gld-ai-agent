@@ -1955,8 +1955,17 @@ class TheC7DiagnoseTests(unittest.TestCase):
     """Added (2026-10-10, K4 run 4): the stack dump time and the text of a
     file with no pytest count line. INVENTED outputs."""
 
-    def test_the_dump_comes_after_60_seconds_or_a_third_of_a_short_limit(self):
-        self.assertEqual(60, kc.dump_after(300))
+    def test_the_dump_comes_after_300_seconds_or_a_third_of_a_short_limit(self):
+        # CHANGED (2026-10-10, kb-c7-windows): DUMP_SECONDS is 300, not 60.
+        # In K4 run 6 the 60-second dump came during normal tests of the
+        # laptop, and test_band_midpoint.py crashed (likely cause, not
+        # proven). The name said "60_seconds", and dump_after(300) was 60. It
+        # is now a third of 300. The formula did not change.
+        self.assertEqual(300, kc.DUMP_SECONDS)
+        self.assertEqual(300, kc.dump_after(kc.FILE_SECONDS))
+        self.assertEqual(300, kc.dump_after(900))
+        self.assertEqual(300, kc.dump_after(2400))
+        self.assertEqual(100, kc.dump_after(300))
         self.assertEqual(10, kc.dump_after(30))
         self.assertEqual(5, kc.dump_after(16))
         self.assertEqual(5, kc.dump_after(3))

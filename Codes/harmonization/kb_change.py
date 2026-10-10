@@ -1757,7 +1757,14 @@ HANG_TAIL_LINES = 200
 
 # pytest starts the faulthandler timer again for each test, so the dump of a
 # test that starts late in a file must come well before the limit of the file.
-DUMP_SECONDS = 60
+# CHANGED (2026-10-10, kb-c7-windows): it was 60. In K4 run 6 a normal test
+# of the laptop ran longer than 60 seconds, so the dump came during normal
+# tests, and test_band_midpoint.py ended with exit code 3221225477
+# (0xC0000005, an access violation) after 129.3 seconds. A dump of the
+# stack of every thread while other threads run is a likely cause, but this
+# is not proven. With 300, dump_after(FILE_SECONDS) is 300, and the dump
+# comes only for a test that runs 5 minutes (a hang).
+DUMP_SECONDS = 300
 
 
 def dump_after(limit: float) -> int:
