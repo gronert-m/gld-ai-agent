@@ -1,1 +1,40 @@
 Running C:\Users\wb510859\GitHub\gld-ai-agent-h2\Codes\harmonization\kb_change.py --dry-run. It is free: no model call, no push and no pull request.
+KB change tool dry run. The change is INVENTED. Nothing is pushed, and no pull request is opened.
+  python: C:\WBG\Python313\python.exe (3.13.7), UTF-8 mode in this process: True
+  git: C:\Program Files\Git\cmd\git.EXE. git on PATH: C:\Program Files\Git\cmd\git.EXE (the same folder).
+  base: origin/harmonization-2 d42c304
+
+Times (seconds)
+  fetch           3.5
+  objects         6.3
+  worktree        9.9
+  C0             24.2
+  total          47.4
+GitHub sign-in: found. It can push to gronert-m/gld-ai-agent and open a pull request: yes. No pull request was opened.
+Result: STOPPED. the KB draft stopped at C0: harmonization-2 itself fails the check: the audit check failed. A code change must rebuild it first. Tell the owner.
+<output>
+fatal: path 'Environment Prepping\GLD Schema\SUR\VAR-isced_version.md' exists on disk, but not in 'b01a19839ebaf2536302f80a61e8eca653316109'
+Traceback (most recent call last):
+  File "C:\Users\wb510859\AppData\Local\gld-kb-changes\20261009-dry-run-2\Environment Prepping\GLD Schema\build_contract_output_audit.py", line 979, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\wb510859\AppData\Local\gld-kb-changes\20261009-dry-run-2\Environment Prepping\GLD Schema\build_contract_output_audit.py", line 974, in main
+    doc = write_or_check(args.check, args.official_repo, args.adapter_repo)
+  File "C:\Users\wb510859\AppData\Local\gld-kb-changes\20261009-dry-run-2\Environment Prepping\GLD Schema\build_contract_output_audit.py", line 937, in write_or_check
+    document = build_document(alignment)
+  File "C:\Users\wb510859\AppData\Local\gld-kb-changes\20261009-dry-run-2\Environment Prepping\GLD Schema\build_contract_output_audit.py", line 676, in build_document
+    metadata, guidance_path = _guidance_metadata(variable, sources)
+                              ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\wb510859\AppData\Local\gld-kb-changes\20261009-dry-run-2\Environment Prepping\GLD Schema\build_contract_output_audit.py", line 498, in _guidance_metadata
+    raw = subprocess.check_output(
+        ['git', 'show', f"{commit}:{path}"], cwd=REPO)
+  File "C:\WBG\Python313\Lib\subprocess.py", line 472, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+               **kwargs).stdout
+               ^^^^^^^^^
+  File "C:\WBG\Python313\Lib\subprocess.py", line 577, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['git', 'show', 'b01a19839ebaf2536302f80a61e8eca653316109:Environment Prepping\\GLD Schema\\SUR\\VAR-isced_version.md']' returned non-zero exit status 128.
+</output>
