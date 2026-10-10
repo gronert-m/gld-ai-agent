@@ -4071,7 +4071,17 @@ a KB change there.
 question: the base builds to itself (C0), the build, the audit, a second
 build, the fixture, the page check, the tests that read the knowledge base
 (`KB_TESTS`) and the check of the allowed files and bytes. No step calls a
-model. A failed step stops the draft, and nothing leaves the laptop.
+model. A failed step stops the draft, and nothing leaves the laptop. C7
+runs each test file in its own pytest process, with 300 seconds for one
+file and 1200 seconds for all files.
+
+**Progress line.** One line of the free chain on the screen: the name of a
+step and "started", or the name and the end with the seconds, for example
+"C0 base check: passed (24.2 s)". The end is "passed" for a check, "done"
+for a git step (the fetch, the worktree, a commit) and "stopped" when the
+step stops the draft. C7 also prints a progress line for each test file,
+for example "C7 tests: file 5 of 33 test_x.py: 12 passed (3.1 s)". A
+stopped run shows how far it got.
 
 **Redraft.** A new draft of a recorded KB change from the newest
 harmonization-2, on a new branch. Use it when a KB pull request conflicts:
@@ -4082,7 +4092,10 @@ until the typed yes.
 drafts one INVENTED KB change with the whole free chain and pushes nothing.
 It prints the time of each step, the line ends and the UTF-8 check of the
 changed files, the git on PATH, and whether the GitHub sign-in can open a
-pull request. It opens none.
+pull request. It opens none. While it runs, it prints a **progress line**
+for each step at once. It has 1650 seconds from the fetch to C8, so it
+stops itself and reports before the mailbox command `kb-dry-run` stops it
+at 1800 seconds.
 
 **LF line ends, CRLF line ends.** The bytes that end each line of a text
 file. LF is one byte ("\n"), the line end of the Mac and Linux. CRLF is two

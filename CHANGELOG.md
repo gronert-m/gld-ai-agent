@@ -20,6 +20,58 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: the KB dry run shows each step as it runs and stops itself in time (hash: pending)
+
+What changed:
+- `Codes/harmonization/kb_change.py` prints a **progress line**
+  (GLOSSARY.md) when each step of the free chain starts and when it ends,
+  with the seconds, for example "C0 base check: passed (24.2 s)". The KB
+  dry run prints each line at once, so the output of the mailbox command
+  shows how far a stopped run got. A KB draft in a chat shows the same
+  lines as dim lines.
+- C7 runs each test file of `KB_TESTS` in its own pytest process. A line
+  names each file when it starts and when it ends, for example "C7 tests:
+  file 5 of 33 test_x.py: 12 passed (3.1 s)". Each file has 300 seconds,
+  and all files of C7 have 1200 seconds (before: 1800 seconds for the one
+  run of all files). A file that does not end in time stops C7. The
+  message names the file, its time limit and the files that passed, and
+  the last lines of its output name the test that ran. A failed file does
+  not stop the next files, and its message has the same form as before.
+  When every file passes, the count line adds up the files, so the checks
+  and the panel look as before.
+- The KB dry run has 1650 seconds from the fetch to C8. Each step, each
+  test file and each git command gets the time that is left. Then the dry
+  run stops itself and prints its report (the times and the sign-in
+  check) before the mailbox command stops it at 1800 seconds.
+- `Codes/readiness/code_change.py` ends the child after taskkill in every
+  case, and it waits for the end with a time limit of 30 seconds. Before,
+  a taskkill that failed with an exit code only left the child alive, and
+  the wait had no limit.
+- Two test helpers gave Stata the flag "-b" on every system:
+  `Codes/harmonization/tests/test_skip_aware_routes.py` and
+  `Codes/harmonization/tests/test_run_stata_parity.py`. Six C7 tests use
+  them when `GLD_STATA_EXE` is set. On Windows they now use "/e", which
+  runs the do-file and exits. On Windows, "/b" waits for a dialog.
+
+Why: the third laptop proof (K4 run 3, request 20261010-034315-kb-dry-run)
+passed the early steps and then ran until the mailbox command stopped it
+at 1800 seconds (exit code 124). Its output held only the two lines of the
+mailbox command, because the dry run printed its report only at the end.
+C7 had the same limit as the mailbox command, 1800 seconds, so the mailbox
+command always stopped first, and nothing named the step or the test file.
+A search of the C7 test files and the modules they import for code that
+can hang only on Windows found the Stata flag above. It found no other
+certain cause.
+
+What you will see: the next KB dry run on the laptop (K4 run 4) prints a
+line for each step and each C7 test file while it runs. If a test file
+hangs, C7 stops after 300 seconds for that file and names it, and the dry
+run still prints its whole report before 1800 seconds. When every step
+passes, the result looks as before. On this Mac the 33 C7 files take
+about 2 minutes one by one.
+
+---
+
 ## 2026-10-10: the laptop audit check no longer stops on a backslash path (hash: pending)
 
 What changed: every **git object name** (GLOSSARY.md) of the

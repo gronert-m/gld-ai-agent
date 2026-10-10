@@ -39,6 +39,7 @@ The tools are not mounted in a conversation yet. Build K3 mounts them in [s].
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -82,7 +83,23 @@ FIXTURE = "Codes/harmonization/tests/schema_fixtures/age-exact.json"
 TESTS_DIR = "Codes/harmonization/tests"
 GENERATED = ("contract schema", "output schema")
 STEP_SECONDS = 600
-TEST_SECONDS = 1800
+# CHANGED (2026-10-10, kb-c7-progress): C7 runs each test file in its own
+# pytest process. FILE_SECONDS is the limit of one file, and TEST_SECONDS is
+# the limit of all files of C7. TEST_SECONDS was 1800, the limit of the one
+# pytest run of all files. The mailbox wrapper of the dry run (kb_dry_run.py
+# on harmonization-prep-2) also stops after 1800 seconds, so on the laptop
+# the wrapper always stopped first, and nothing named the step or the file.
+# DRY_RUN_SECONDS is the time of the dry run from the fetch to C8: each step,
+# each test file and each git command gets the time that is left. After it,
+# the sign-in check needs at most SIGN_IN_SECONDS (git credential fill, 30
+# seconds, and one GitHub request, 30 seconds), so the report comes before
+# the 1800 seconds of the wrapper. The slowest C7 file on the Mac takes
+# about 27 seconds (test_schema_contract_audit.py, 365 git commands), and
+# Windows starts a process much more slowly, so FILE_SECONDS has a margin.
+FILE_SECONDS = 300
+TEST_SECONDS = 1200
+DRY_RUN_SECONDS = 1650
+SIGN_IN_SECONDS = 60
 RETRY_SECONDS = 5
 MAX_MOVES = 3
 MAX_ANSWER_CHARS = 200_000
@@ -223,9 +240,27 @@ def git_bytes(git: cc.Git, args, cwd) -> subprocess.CompletedProcess:
         raise cc.CodeChangeError("this tool never forces, resets or rewrites "
                                  "history.")
     git.calls.append(list(args))
+    cap = getattr(git, "cap", None)
     return subprocess.run([git.exe, "-c", "gc.auto=0", *args], cwd=str(cwd),
                           env=cc.git_env(), capture_output=True,
-                          stdin=subprocess.DEVNULL, timeout=cc.GIT_LOCAL_SECONDS)
+                          stdin=subprocess.DEVNULL,
+                          timeout=cap(cc.GIT_LOCAL_SECONDS) if cap else cc.GIT_LOCAL_SECONDS)
+
+
+class BoundedGit(cc.Git):
+    """cc.Git whose commands end by the deadline of a dry run.
+
+    Added (2026-10-10, kb-c7-progress). ``cap`` gives the time limit of one
+    command: its own limit, or the time that is left of the dry run when
+    that is less. Outside a dry run, ``cap`` gives the command's own limit.
+    """
+
+    def __init__(self, exe: str, cap) -> None:
+        super().__init__(exe)
+        self.cap = cap
+
+    def run(self, args, cwd, *, timeout=cc.GIT_LOCAL_SECONDS, **kwargs):
+        return super().run(args, cwd, timeout=self.cap(timeout), **kwargs)
 
 
 def status_names(git: cc.Git, args, cwd) -> list[str]:
@@ -385,7 +420,8 @@ class KBTools:
                  repository: str | None = None, github=None, opener=None,
                  confirm=None, messages=None, provenance=None,
                  survey_words=None, paid_requests=None, kb_tests=None,
-                 test_seconds: int | None = None, today=None,
+                 test_seconds: int | None = None,
+                 file_seconds: int | None = None, today=None,
                  sleep=time.sleep, echo=None) -> None:
         self.repo_root = cc._plain_resolve(Path(repo_root or REPO))
         self.avoid = tuple(Path(p) for p in avoid if p)
@@ -406,6 +442,10 @@ class KBTools:
         self._paid_requests = paid_requests
         self.kb_tests = tuple(kb_tests) if kb_tests else KB_TESTS
         self.test_seconds = test_seconds or TEST_SECONDS
+        self.file_seconds = file_seconds or FILE_SECONDS
+        # The end of the dry run (time.monotonic), and the step that runs.
+        self._deadline: float | None = None
+        self._step_name = ""
         self._today = today
         self._sleep = sleep
         self._echo = echo or (lambda text: ui.styled(text, "dim"))
@@ -449,7 +489,9 @@ class KBTools:
                 raise KBError("git was not found: not on PATH and not in GitHub "
                               "Desktop's folder. Install GitHub Desktop, or set "
                               f"{cc.GIT_SETTING} to the path of git.exe.")
-            self._git = cc.Git(exe)
+            # CHANGED (2026-10-10, kb-c7-progress): each command ends by the
+            # deadline of a dry run.
+            self._git = BoundedGit(exe, self._cap)
         return self._git
 
     def repository(self) -> str:
@@ -640,16 +682,67 @@ class KBTools:
             number += 1
         return folder
 
+    # -- the time and the progress lines ------------------------------------
+
+    def _left(self) -> int | None:
+        """The whole seconds left of the dry run, or None outside a dry run."""
+        if self._deadline is None:
+            return None
+        return int(self._deadline - time.monotonic())
+
+    def _out_of_time(self) -> str:
+        return (f"the dry run used its {DRY_RUN_SECONDS} seconds, so it stops "
+                "here and reports.")
+
+    def _cap(self, seconds):
+        """The limit of one command: its own limit, or the seconds left of
+        the dry run when they are fewer. Raises StepFailed when none is left.
+        """
+        left = self._left()
+        if left is None:
+            return seconds
+        if left < 1:
+            raise StepFailed(self._step_name or "a git command", self._out_of_time())
+        return min(seconds, left)
+
+    @contextlib.contextmanager
+    def _step(self, key: str, label: str, times: dict, word: str = "passed"):
+        """One step: a line when it starts and a line when it ends.
+
+        Added (2026-10-10, kb-c7-progress). The end line has the seconds,
+        for example "C0 base check: passed (24.2 s)", or "stopped" when the
+        step raises. The seconds also go into ``times[key]``, the Times
+        table of the dry run.
+        """
+        left = self._left()
+        if left is not None and left < 1:
+            raise StepFailed(key, self._out_of_time())
+        self._step_name = key
+        self._echo(f"{label}: started")
+        start = time.monotonic()
+        ended = "stopped"
+        try:
+            yield
+            ended = word
+        finally:
+            seconds = time.monotonic() - start
+            times[key] = times.get(key, 0.0) + seconds
+            self._step_name = ""
+            self._echo(f"{label}: {ended} ({seconds:.1f} s)")
+
     # -- the chain ----------------------------------------------------------
 
-    def _python(self, folder: Path, env: dict, args, step: str, times: dict,
-                outputs: dict, timeout: int = STEP_SECONDS) -> dict:
-        start = time.monotonic()
-        done = cc.run_bounded([sys.executable, *args], folder, env, timeout)
-        times[step] = times.get(step, 0.0) + time.monotonic() - start
+    def _python(self, folder: Path, env: dict, args, step: str, outputs: dict,
+                timeout: int = STEP_SECONDS) -> dict:
+        # CHANGED (2026-10-10, kb-c7-progress): the time goes into the Times
+        # table through _step, and a dry run gives the step the time left.
+        limit = self._cap(timeout)
+        done = cc.run_bounded([sys.executable, *args], folder, env, limit)
         outputs[step] = done["output"]
         if done["timed_out"]:
-            raise StepFailed(step, f"it did not finish in {timeout} seconds.",
+            why = ("" if limit >= timeout else
+                   f", the time left of the {DRY_RUN_SECONDS} seconds of the dry run")
+            raise StepFailed(step, f"it did not finish in {limit} seconds{why}.",
                              _tail(done["output"]))
         return done
 
@@ -664,14 +757,14 @@ class KBTools:
     def _c0(self, folder: Path, env: dict, draft: Draft) -> None:
         """The base check: the base builds to itself and its audit is current."""
         git = self.git()
-        done = self._python(folder, env, [CATALOG, "--build"], "C0", draft.times,
+        done = self._python(folder, env, [CATALOG, "--build"], "C0",
                             draft.outputs_of_steps)
         # CHANGED (2026-10-10, kb-windows-paths): status_names gives each
         # name whole. The message cut a character of the first name.
         files = status_names(git, ["--", SCHEMA], folder)
         audit = None
         if done["returncode"] == 0 and not files:
-            audit = self._python(folder, env, [AUDIT, "--check"], "C0", draft.times,
+            audit = self._python(folder, env, [AUDIT, "--check"], "C0",
                                  draft.outputs_of_steps)
         if done["returncode"] != 0 or files or audit["returncode"] != 0:
             what = (", ".join(files) if files else
@@ -685,80 +778,87 @@ class KBTools:
 
     def _draft(self, plan: kp.Plan, base: str, name: str, *, found=None,
                replaces=None, times=None) -> Draft:
-        """Steps 4 to 7 of spec section 6 and the chain C0 to C8."""
+        """Steps 4 to 7 of spec section 6 and the chain C0 to C8.
+
+        CHANGED (2026-10-10, kb-c7-progress): each step prints a line when it
+        starts and a line when it ends (_step), so a stopped run shows how
+        far it got. The keys of the Times table stay the same.
+        """
         git = self.git()
         folder = self._new_folder(name)
         draft = Draft(plan=plan, name=name, folder=folder, base=base,
                       found=dict(found or {}), replaces=replaces,
                       times=times if times is not None else {})
-        start = time.monotonic()
-        folder.parent.mkdir(parents=True, exist_ok=True)
-        git.run(["worktree", "add", "--quiet", "--detach", str(folder), base],
-                self.repo_root, timeout=cc.GIT_NETWORK_SECONDS)
-        draft.times["worktree"] = time.monotonic() - start
+        times, outputs = draft.times, draft.outputs_of_steps
+        with self._step("worktree", "worktree", times, "done"):
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            git.run(["worktree", "add", "--quiet", "--detach", str(folder), base],
+                    self.repo_root, timeout=cc.GIT_NETWORK_SECONDS)
         env = chain_env(git.exe)
-        self._c0(folder, env, draft)
+        with self._step("C0", "C0 base check", times):
+            self._c0(folder, env, draft)
         user = self._author(folder)
         if plan.pages:
-            start = time.monotonic()
-            for rel, text in plan.pages.items():
-                write_lf(folder / SCHEMA / rel, text)
-            git.run(["add", "--", *[f"{SCHEMA}/{rel}" for rel in plan.pages]], folder)
-            git.run(["commit", "--quiet", "--file", "-"], folder,
-                    input_text=_message(self._page_message(draft, user)))
-            draft.page_commit = git.out(["rev-parse", "HEAD"], folder)
-            draft.times["page commit"] = time.monotonic() - start
+            with self._step("page commit", "page commit", times, "done"):
+                for rel, text in plan.pages.items():
+                    write_lf(folder / SCHEMA / rel, text)
+                git.run(["add", "--", *[f"{SCHEMA}/{rel}" for rel in plan.pages]], folder)
+                git.run(["commit", "--quiet", "--file", "-"], folder,
+                        input_text=_message(self._page_message(draft, user)))
+                draft.page_commit = git.out(["rev-parse", "HEAD"], folder)
         self._write_pins_and_record(draft, user)
-        outputs = draft.outputs_of_steps
-        done = self._python(folder, env, [CATALOG, "--build"], "C1", draft.times, outputs)
-        if done["returncode"] != 0:
-            raise StepFailed("C1", "the build failed.", _tail(done["output"]))
-        built = re.search(r"Built (\d+) contracts", done["output"])
-        draft.checks.append(f"build {built.group(1)} of {built.group(1)}" if built
-                            else "build passed")
-        first = self._generated(folder)
-        done = self._python(folder, env, [AUDIT], "C2", draft.times, outputs)
-        if done["returncode"] != 0:
-            raise StepFailed("C2", "the audit write failed.", _tail(done["output"]))
-        done = self._python(folder, env, [AUDIT, "--check"], "C3", draft.times, outputs)
-        if done["returncode"] != 0:
-            raise StepFailed("C3", "the audit check failed.", _tail(done["output"]))
-        done = self._python(folder, env, [CATALOG, "--build"], "C4", draft.times, outputs)
-        second = self._generated(folder)
-        changed = sorted(n for n in set(first) | set(second)
-                         if first.get(n) != second.get(n))
-        if done["returncode"] != 0 or changed:
-            raise StepFailed("C4", "a second build gave other files: "
-                             + (", ".join(changed) or "the build failed") + ".",
-                             _tail(done["output"]))
-        draft.checks.append("second build no change")
-        draft.checks.append("audit --check passed")
-        done = self._python(folder, env, [CATALOG, "--validate", FIXTURE], "C5",
-                            draft.times, outputs)
-        if done["returncode"] != 0:
-            raise StepFailed("C5", "the fixture age-exact.json is not valid.",
-                             _tail(done["output"]))
-        draft.checks.append("fixture valid")
-        start = time.monotonic()
-        problems = self.page_check(draft)
-        draft.times["C6"] = time.monotonic() - start
-        if problems:
-            raise StepFailed("C6", "; ".join(problems) + ".")
-        draft.checks.append("page check passed")
-        self._c7(draft, env)
-        start = time.monotonic()
-        git.run(["add", "-A", "--", SCHEMA], folder)
-        git.run(["commit", "--quiet", "--file", "-"], folder,
-                input_text=_message(self._pin_message(draft, user)))
-        draft.head = git.out(["rev-parse", "HEAD"], folder)
-        draft.times["pin commit"] = time.monotonic() - start
-        start = time.monotonic()
-        problems = self.allowed_check(draft)
-        draft.times["C8"] = time.monotonic() - start
-        if problems:
-            raise StepFailed("C8", "; ".join(problems) + ".")
-        draft.checks.append(f"{_plural(len(draft.files), 'file')}, all allowed, "
-                            "UTF-8, LF")
+        with self._step("C1", "C1 build", times):
+            done = self._python(folder, env, [CATALOG, "--build"], "C1", outputs)
+            if done["returncode"] != 0:
+                raise StepFailed("C1", "the build failed.", _tail(done["output"]))
+            built = re.search(r"Built (\d+) contracts", done["output"])
+            draft.checks.append(f"build {built.group(1)} of {built.group(1)}" if built
+                                else "build passed")
+            first = self._generated(folder)
+        with self._step("C2", "C2 audit write", times):
+            done = self._python(folder, env, [AUDIT], "C2", outputs)
+            if done["returncode"] != 0:
+                raise StepFailed("C2", "the audit write failed.", _tail(done["output"]))
+        with self._step("C3", "C3 audit check", times):
+            done = self._python(folder, env, [AUDIT, "--check"], "C3", outputs)
+            if done["returncode"] != 0:
+                raise StepFailed("C3", "the audit check failed.", _tail(done["output"]))
+        with self._step("C4", "C4 second build", times):
+            done = self._python(folder, env, [CATALOG, "--build"], "C4", outputs)
+            second = self._generated(folder)
+            changed = sorted(n for n in set(first) | set(second)
+                             if first.get(n) != second.get(n))
+            if done["returncode"] != 0 or changed:
+                raise StepFailed("C4", "a second build gave other files: "
+                                 + (", ".join(changed) or "the build failed") + ".",
+                                 _tail(done["output"]))
+            draft.checks.append("second build no change")
+            draft.checks.append("audit --check passed")
+        with self._step("C5", "C5 fixture", times):
+            done = self._python(folder, env, [CATALOG, "--validate", FIXTURE], "C5",
+                                outputs)
+            if done["returncode"] != 0:
+                raise StepFailed("C5", "the fixture age-exact.json is not valid.",
+                                 _tail(done["output"]))
+            draft.checks.append("fixture valid")
+        with self._step("C6", "C6 page check", times):
+            problems = self.page_check(draft)
+            if problems:
+                raise StepFailed("C6", "; ".join(problems) + ".")
+            draft.checks.append("page check passed")
+        with self._step("C7", "C7 tests", times):
+            self._c7(draft, env)
+        with self._step("pin commit", "pin commit", times, "done"):
+            git.run(["add", "-A", "--", SCHEMA], folder)
+            git.run(["commit", "--quiet", "--file", "-"], folder,
+                    input_text=_message(self._pin_message(draft, user)))
+            draft.head = git.out(["rev-parse", "HEAD"], folder)
+        with self._step("C8", "C8 allowed files", times):
+            problems = self.allowed_check(draft)
+            if problems:
+                raise StepFailed("C8", "; ".join(problems) + ".")
+            draft.checks.append(f"{_plural(len(draft.files), 'file')}, all allowed, "
+                                "UTF-8, LF")
         self.last_draft = draft
         return draft
 
@@ -804,33 +904,97 @@ class KBTools:
         write_lf(folder / RECORDS / f"{draft.name}.md", entry_text(draft))
 
     def _c7(self, draft: Draft, env: dict) -> None:
+        """C7: each test file of KB_TESTS in its own pytest process.
+
+        CHANGED (2026-10-10, kb-c7-progress). Before, one pytest run took all
+        files with the limit of 1800 seconds. The mailbox wrapper of the dry
+        run has the same limit, so on the laptop the wrapper stopped first,
+        and nothing named the step or the file. Now:
+
+        - each file has its own limit (FILE_SECONDS), and the files share
+          TEST_SECONDS and the time left of a dry run;
+        - a line names each file when it starts and when it ends;
+        - a timeout stops C7 at once. The message names the file, its limit
+          and the files that passed. Its tail shows the last lines of that
+          file, and pytest -v names each test before it runs;
+        - a failed file does not stop the next files, as in the one run, and
+          the message has the same form as before;
+        - the count line sums the count lines of the files, in pytest's order.
+        """
         files = [f"{TESTS_DIR}/{name}" for name in self.kb_tests]
         missing = [f for f in files if not (draft.folder / f).is_file()]
         if missing:
             raise StepFailed("C7", "the test file(s) " + ", ".join(missing)
                              + " are not at the base.")
-        done = self._python(draft.folder, env,
-                            ["-m", "pytest", "-q", "-p", "no:cacheprovider", *files],
-                            "C7", draft.times, draft.outputs_of_steps,
-                            timeout=self.test_seconds)
-        lines = [line.strip() for line in done["output"].splitlines() if line.strip()]
-        summary = next((line.strip("= ") for line in reversed(lines)
-                        if cc.PYTEST_COUNT_LINE.match(line.strip("= "))),
-                       lines[-1] if lines else "no output")
-        if done["returncode"] != 0:
-            failed = [line.split(" - ")[0] for line in lines
-                      if line.startswith(("FAILED ", "ERROR "))]
-            names = sorted({f.split()[1].split("::")[0].split("/")[-1] for f in failed
-                            if len(f.split()) > 1})
+        env = dict(env, PYTHONUNBUFFERED="1")
+        end = time.monotonic() + self.test_seconds
+        total, counts, seconds = len(files), {}, 0.0
+        passed, failed, failed_lines, failed_outputs, outputs = [], [], [], [], []
+        try:
+            for number, rel in enumerate(files, 1):
+                name = rel.rsplit("/", 1)[-1]
+                label = f"C7 tests: file {number} of {total} {name}"
+                limit, why = self._file_limit(end)
+                if limit < 1:
+                    raise StepFailed("C7", f"{why} ran out before {name}. "
+                                     + _files_so_far(passed, failed, total))
+                self._echo(f"{label}: started")
+                start = time.monotonic()
+                done = cc.run_bounded([sys.executable, "-m", "pytest", "-v", "-p",
+                                       "no:cacheprovider", rel], draft.folder, env, limit)
+                took = time.monotonic() - start
+                output = done["output"]
+                outputs.append(f"== {rel} ==\n{output}")
+                if done["timed_out"]:
+                    self._echo(f"{label}: stopped, it did not finish in {limit} "
+                               f"seconds ({took:.1f} s)")
+                    raise StepFailed("C7", (
+                        f"{name} did not finish in {limit} seconds"
+                        + (f", the time left of {why}" if why else "") + ". "
+                        + _files_so_far(passed, failed, total)), _tail(output))
+                found = pytest_counts(output)
+                if found:
+                    for word, count in found[0].items():
+                        counts[word] = counts.get(word, 0) + count
+                    seconds += found[1]
+                code = done["returncode"]
+                # Exit code 5: pytest found no test in the file.
+                if code in (0, 5):
+                    passed.append(name)
+                    shown = count_text(found[0]) if found else "no tests ran"
+                else:
+                    failed.append(name)
+                    failed_outputs.append(output)
+                    lines = [line.strip() for line in output.splitlines()]
+                    failed_lines += ([line.split(" - ")[0] for line in lines
+                                      if line.startswith(("FAILED ", "ERROR "))]
+                                     or [f"{name} ended with exit code {code}"])
+                    shown = count_text(found[0]) if found else f"exit code {code}"
+                self._echo(f"{label}: {shown} ({took:.1f} s)")
+        finally:
+            draft.outputs_of_steps["C7"] = "\n".join(outputs)
+        summary = (f"{count_text(counts)} in {seconds:.2f}s" if counts else
+                   "no pytest count line" if failed else "no tests ran")
+        if failed:
             raise StepFailed("C7", (
-                (", ".join(names) + ": " if names else "") + summary + ". "
-                + (" ".join(failed) + ". " if failed else "")
+                ", ".join(sorted(failed)) + ": " + summary + ". "
+                + " ".join(failed_lines) + ". "
                 + "If the change rewords a sentence that a test protects, add a "
                 "block that says the same thing instead, or ask the owner for a "
                 "code change. The tool never changes a test."),
-                _tail(done["output"]))
+                _tail("\n".join(failed_outputs)))
         draft.tests = f"{summary} ({_plural(len(files), 'test file')})"
         draft.checks.append(draft.tests)
+
+    def _file_limit(self, end: float) -> tuple[int, str]:
+        """The limit of the next C7 file, and what set it ("" for its own)."""
+        options = [(int(self.file_seconds), ""),
+                   (int(end - time.monotonic()),
+                    f"the C7 budget of {self.test_seconds} seconds")]
+        left = self._left()
+        if left is not None:
+            options.append((left, f"the {DRY_RUN_SECONDS} seconds of the dry run"))
+        return min(options, key=lambda option: option[0])
 
     # -- C6 -------------------------------------------------------------------
 
@@ -1399,7 +1563,13 @@ class KBTools:
                 f"pull request: {'yes' if can else 'no'}. No pull request was opened.")
 
     def dry_run(self, change=None, messages=None) -> tuple[int, str]:
-        """--dry-run: the whole chain on an INVENTED change, with no push (K4)."""
+        """--dry-run: the whole chain on an INVENTED change, with no push (K4).
+
+        CHANGED (2026-10-10, kb-c7-progress): each step prints a line when it
+        starts and a line when it ends. The chain has DRY_RUN_SECONDS in all.
+        Each step and each command gets the time that is left, so the dry run
+        stops itself and reports before the mailbox wrapper stops it.
+        """
         out = ["KB change tool dry run. The change is INVENTED. Nothing is pushed, "
                "and no pull request is opened."]
         out.append(f"  python: {sys.executable} ({sys.version.split()[0]}), "
@@ -1409,6 +1579,10 @@ class KBTools:
         status = 1
         result = ""
         start_all = time.monotonic()
+        self._deadline = start_all + DRY_RUN_SECONDS
+        self._echo(f"KB dry run: started. Each step prints a line when it starts and "
+                   f"when it ends. The dry run stops itself after {DRY_RUN_SECONDS} "
+                   "seconds and reports.")
         try:
             git = self.git()
             on_path = shutil.which("git")
@@ -1417,19 +1591,18 @@ class KBTools:
             out.append(f"  git: {git.exe}. git on PATH: {on_path or 'no'}"
                        + (" (the same folder)." if same else
                           ". The chain puts the folder of the chosen git first on PATH."))
-            start = time.monotonic()
-            base = self.fetch()
-            times["fetch"] = time.monotonic() - start
+            with self._step("fetch", "fetch", times, "done"):
+                base = self.fetch()
             out.append(f"  base: origin/{BASE_BRANCH} {base[:7]}")
             kb = GitKnowledge(git, self.repo_root, base)
             author = self._author(self.repo_root)
             plan = kp.plan_change(change or dry_run_change(kb), kb,
                                   messages=list(messages or DRY_RUN_MESSAGES),
                                   author=author, date=self.today())
-            start = time.monotonic()
-            self.ensure_objects(kb)
-            heads = self.kb_heads()
-            times["objects"] = time.monotonic() - start
+            with self._step("objects", "objects (pinned commits and KB branches)",
+                            times, "done"):
+                self.ensure_objects(kb)
+                heads = self.kb_heads()
             name = self.free_name(plan.date, "dry-run", heads)
             draft = self._draft(plan, base, name, found={"agent": "dry run"}, times=times)
             draft.flags = plan.flags + self._open_branch_flag(heads, base, draft.branch)
@@ -1444,6 +1617,8 @@ class KBTools:
             result = f"STOPPED. {why}"
         except Exception as exc:  # noqa: BLE001 - the dry run reports, never crashes
             result = f"STOPPED. {type(exc).__name__}: {exc}"
+        finally:
+            self._deadline = None
         out.append("")
         out.append("Times (seconds)")
         for step, seconds in times.items():
@@ -1475,6 +1650,59 @@ def _message(text: str) -> str:
 def _tail(output: str, count: int = 40) -> str:
     lines = str(output or "").rstrip().splitlines()
     return "\n".join(lines[-count:])
+
+
+# The words of pytest's count line, in pytest's order (KNOWN_TYPES).
+_COUNT_WORDS = ("failed", "passed", "skipped", "deselected", "xfailed", "xpassed",
+                "warning", "error")
+
+
+def pytest_counts(output: str):
+    """The counts and the seconds of pytest's own last line, or None.
+
+    Added (2026-10-10, kb-c7-progress). "3 passed, 1 warning in 0.42s" gives
+    ({"passed": 3, "warning": 1}, 0.42).
+    """
+    lines = [line.strip().strip("= ") for line in str(output or "").splitlines()]
+    line = next((text for text in reversed(lines) if cc.PYTEST_COUNT_LINE.match(text)),
+                None)
+    if line is None:
+        return None
+    head, _, tail = line.rpartition(" in ")
+    counts: dict = {}
+    for part in head.split(", "):
+        number, word = part.split(" ", 1)
+        word = {"warnings": "warning", "errors": "error"}.get(word, word)
+        counts[word] = counts.get(word, 0) + int(number)
+    return counts, float(tail.split("s", 1)[0])
+
+
+def count_text(counts: dict) -> str:
+    """The counts in the order and the words of pytest: "1 failed, 3 passed"."""
+    words = [w for w in _COUNT_WORDS if counts.get(w)]
+    words += [w for w in counts if w not in _COUNT_WORDS and counts[w]]
+    return ", ".join(f"{counts[w]} {w}" + ("s" if w in ("warning", "error")
+                                            and counts[w] != 1 else "")
+                     for w in words)
+
+
+def print_now(text: str) -> None:
+    """One line on the console at once.
+
+    Added (2026-10-10, kb-c7-progress). The mailbox command runs the dry
+    run with its output in a pipe or a file. There Python keeps the printed
+    lines until the end, so a stopped run showed no line of its steps.
+    """
+    print(text, flush=True)
+
+
+def _files_so_far(passed: list, failed: list, total: int) -> str:
+    """The C7 files before a stop: how many passed, their names, the failed."""
+    text = (f"{len(passed)} of {total} test files passed before it"
+            + (": " + ", ".join(passed) if passed else "") + ".")
+    if failed:
+        text += f" {_plural(len(failed), 'file')} failed: " + ", ".join(failed) + "."
+    return text
 
 
 def _lines_kept(plan: kp.Plan, rel: str, text: str) -> bool:
@@ -1816,7 +2044,8 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(errors="replace")
     except (AttributeError, ValueError):
         pass
-    tools = KBTools(REPO, echo=print)
+    # CHANGED (2026-10-10, kb-c7-progress): each line goes out at once.
+    tools = KBTools(REPO, echo=print_now)
     if args.dry_run:
         status, text = tools.dry_run()
         print(cc._clean(text))

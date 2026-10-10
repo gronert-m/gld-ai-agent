@@ -28,6 +28,18 @@ with the old conversion (str) show the exit code 128 of the laptop.
 TheObjectNameRuleTests read the four chain modules and refuse a <rev>:<path>
 that does not come from git_object. TheStatusNameTests and a C0 test check
 that the C0 message names each file whole. No earlier assertion changed.
+
+CHANGED (2026-10-10, kb-c7-progress): new tests for K4 run 3 (request
+20261010-034315-kb-dry-run). The dry run ran until the mailbox wrapper
+stopped it at 1800 seconds, and nothing named the step. TheProgressTests
+check the line at the start and the end of each step. TheC7FileTests run
+each test file in its own pytest process: a file that starts a program and
+hangs stops C7 with its name, and the program ends; the C7 budget and the
+dry-run deadline cut a step, and the report still comes; the count line of
+two files equals the count line of one pytest run. TheLimitTests add the
+limits. The stub catalog has one more INVENTED fault, "slow" (C1 sleeps).
+Two more INVENTED stub test files exist only in the tests that push them.
+No earlier assertion changed.
 """
 from __future__ import annotations
 
@@ -35,9 +47,11 @@ import ast
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
@@ -120,6 +134,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -130,6 +145,8 @@ FAULT = os.environ.get("KB_STUB_FAULT", "") if (ROOT / "kb-changes").exists() el
 
 
 def build():
+    if FAULT == "slow":
+        time.sleep(60)
     sources = json.loads((ROOT / "schema-sources.json").read_text())
     policies = json.loads((ROOT / "schema-policies.json").read_text())
     for variable, path in sources["files"].items():
@@ -207,6 +224,47 @@ class TheProtectedRuleTests(unittest.TestCase):
         self.assertIn("A protected invented rule sentence of empstat.",
                       PAGE.read_text(encoding="utf-8"))
 '''
+
+# Added (2026-10-10, kb-c7-progress): a C7 file that starts a program and
+# hangs, and a C7 file with two passes, a skip and a warning. INVENTED.
+SLOW_TEST = '''"""A stub test file that starts a program and hangs. INVENTED."""
+import os
+import subprocess
+import sys
+import time
+import unittest
+
+PROGRAM = ("import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); "
+           "time.sleep(120)")
+
+
+class TheSlowTests(unittest.TestCase):
+
+    def test_a_program_that_never_ends(self):
+        subprocess.Popen([sys.executable, "-c", PROGRAM, os.environ["KB_STUB_PID"]])
+        time.sleep(120)
+'''
+
+TWO_TEST = '''"""A stub test file: two passes, a skip and a warning. INVENTED."""
+import unittest
+import warnings
+
+
+class TheTwoTests(unittest.TestCase):
+
+    def test_one(self):
+        self.assertTrue(True)
+
+    def test_two(self):
+        warnings.warn("an invented warning")
+        self.assertTrue(True)
+
+    @unittest.skip("an invented skip")
+    def test_three(self):
+        self.fail("never runs")
+'''
+SLOW = "Codes/harmonization/tests/test_stub_slow.py"
+TWO = "Codes/harmonization/tests/test_stub_two.py"
 
 POLICIES = {
     "empstat": {"allowed_strategies": ["direct_copy", "recode_or_standardize"],
@@ -895,6 +953,315 @@ class TheDryRunTests(KBCase):
         self.assertEqual(1, status)
         self.assertIn("Result: STOPPED. ValueError:", text)
         self.assertIn("GitHub sign-in: found.", text)
+
+
+# Added (2026-10-10, kb-c7-progress): the progress lines, C7 per file and the
+# time limits.
+SECONDS = r"\(\d+\.\d s\)"
+STEPS = (("worktree", "done"), ("C0 base check", "passed"), ("page commit", "done"),
+         ("C1 build", "passed"), ("C2 audit write", "passed"),
+         ("C3 audit check", "passed"), ("C4 second build", "passed"),
+         ("C5 fixture", "passed"), ("C6 page check", "passed"))
+
+
+def _alive(pid: int) -> bool:
+    """Whether the process ``pid`` still runs. os.kill(pid, 0) would end it
+    on Windows, so Windows asks tasklist."""
+    if sys.platform == "win32":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+                             capture_output=True, text=True).stdout
+        return f'"{pid}"' in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _gone(pid: int, seconds: float = 10.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if not _alive(pid):
+            return True
+        time.sleep(0.1)
+    return not _alive(pid)
+
+
+class TheProgressTests(KBCase):
+    """Each step prints a line when it starts and a line when it ends."""
+
+    def assert_lines(self, lines, expected):
+        """``expected`` holds regular expressions, one for each line, in order."""
+        self.assertEqual(len(expected), len(lines), "\n".join(lines))
+        for line, pattern in zip(lines, expected):
+            self.assertRegex(line, "^" + pattern + "$")
+
+    def chain(self, c7):
+        expected = []
+        for label, word in STEPS:
+            expected += [re.escape(label) + ": started",
+                         re.escape(label) + f": {word} " + SECONDS]
+        expected += ["C7 tests: started", *c7]
+        return expected
+
+    def test_a_draft_prints_each_step_in_order_with_seconds(self):
+        self.propose(None, "no")
+        self.assertTrue(self.echoed[0].startswith("drafting the KB change: "))
+        self.assert_lines(self.echoed[1:], self.chain([
+            "C7 tests: file 1 of 1 test_stub_kb.py: started",
+            "C7 tests: file 1 of 1 test_stub_kb.py: 1 passed " + SECONDS,
+            "C7 tests: passed " + SECONDS,
+            "pin commit: started", "pin commit: done " + SECONDS,
+            "C8 allowed files: started", "C8 allowed files: passed " + SECONDS]))
+
+    def test_the_dry_run_prints_the_fetch_and_the_objects_first(self):
+        status, text = self.tools().dry_run(change=stipend(), messages=MESSAGES)
+        self.assertEqual(0, status, text)
+        self.assertEqual("KB dry run: started. Each step prints a line when it starts "
+                         f"and when it ends. The dry run stops itself after "
+                         f"{kc.DRY_RUN_SECONDS} seconds and reports.", self.echoed[0])
+        self.assert_lines(self.echoed[1:5], [
+            "fetch: started", "fetch: done " + SECONDS,
+            re.escape("objects (pinned commits and KB branches)") + ": started",
+            re.escape("objects (pinned commits and KB branches)") + ": done " + SECONDS])
+        self.assertEqual("worktree: started", self.echoed[5])
+        self.assertRegex(self.echoed[-1], "^C8 allowed files: passed " + SECONDS + "$")
+        # The Times table keeps its keys and its order.
+        table = text.split("Times (seconds)\n", 1)[1].split("\n  total")[0]
+        keys = [line[2:14].strip() for line in table.split("\n")]
+        self.assertEqual(["fetch", "objects", "worktree", "C0", "page commit", "C1",
+                          "C2", "C3", "C4", "C5", "C6", "C7", "pin commit", "C8"],
+                         keys)
+
+    def test_a_failed_step_prints_stopped(self):
+        self.propose(stipend(page_edits=[
+            {"op": "replace_block", "file": EMPSTAT, "anchor": PROTECTED,
+             "text": "A reworded invented rule sentence of empstat."}]))
+        self.assert_lines(self.echoed[1:-1], self.chain([
+            "C7 tests: file 1 of 1 test_stub_kb.py: started",
+            "C7 tests: file 1 of 1 test_stub_kb.py: 1 failed " + SECONDS,
+            "C7 tests: stopped " + SECONDS]))
+        self.assertTrue(self.echoed[-1].startswith("The KB draft stopped at C7:"))
+
+    def test_the_command_line_prints_each_line_at_once(self):
+        with mock.patch.object(kc, "KBTools") as tools:
+            tools.return_value.dry_run.return_value = (0, "report")
+            with mock.patch("sys.stdout"):
+                self.assertEqual(0, kc.main(["--dry-run"]))
+        self.assertIs(kc.print_now, tools.call_args.kwargs["echo"])
+
+
+class TheFlushTests(unittest.TestCase):
+    """A line of print_now reaches a pipe before the program ends."""
+
+    PROGRAM = ("import sys, time; sys.path[:0] = {folders!r}; import kb_change as kc; "
+               "{call}('C0 base check: started'); time.sleep(30)")
+
+    def first_line(self, call: str):
+        import queue  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        folders = [str(HARMONIZATION), str(READINESS)]
+        proc = subprocess.Popen(
+            [sys.executable, "-c", self.PROGRAM.format(folders=folders, call=call)],
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        lines: queue.Queue = queue.Queue()
+        threading.Thread(target=lambda: lines.put(proc.stdout.readline()),
+                         daemon=True).start()
+        try:
+            return lines.get(timeout=15)
+        except queue.Empty:
+            return None
+
+    def test_print_now_reaches_the_pipe_at_once(self):
+        self.assertEqual("C0 base check: started\n", self.first_line("kc.print_now"))
+
+    def test_a_plain_print_waits_in_the_buffer(self):
+        # The other direction: this is why the console of K4 run 3 held no
+        # line of the dry run.
+        self.assertIsNone(self.first_line("print"))
+
+
+class TheC7FileTests(KBCase):
+    """C7 runs each test file in its own pytest process."""
+
+    def push(self, *files):
+        stubs = {SLOW: SLOW_TEST, TWO: TWO_TEST}
+        self.world.push_commit("harmonization-2", {f: stubs[f] for f in files},
+                               "INVENTED stub test files")
+        self.before = fakes.tree_hash(self.world.checkout)
+
+    def pid_file(self) -> Path:
+        path = self.world.tmp / "program.pid"
+        patcher = mock.patch.dict(os.environ, {"KB_STUB_PID": str(path)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return path
+
+    def read_pid(self, path: Path) -> int:
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            text = path.read_text() if path.exists() else ""
+            if text.strip():
+                return int(text)
+            time.sleep(0.05)
+        self.fail("the program of the stub test did not start")
+
+    def test_a_file_past_its_limit_stops_c7_with_its_name_and_its_program_ends(self):
+        self.push(SLOW)
+        path = self.pid_file()
+        start = time.monotonic()
+        tools, text = self.propose(None, kb_tests=("test_stub_kb.py", "test_stub_slow.py"),
+                                   file_seconds=5)
+        self.assertLess(time.monotonic() - start, 60)
+        self.assertIn("the KB draft stopped at C7: test_stub_slow.py did not finish in 5 "
+                      "seconds. 1 of 2 test files passed before it: test_stub_kb.py.", text)
+        # pytest -v names the test that ran when the time ended.
+        self.assertIn("test_stub_slow.py::TheSlowTests::test_a_program_that_never_ends",
+                      text)
+        self.assertTrue(_gone(self.read_pid(path)), "the program still runs")
+        self.assertIn("C7 tests: file 2 of 2 test_stub_slow.py: started", self.echoed)
+        self.assertRegex("\n".join(self.echoed),
+                         r"C7 tests: file 2 of 2 test_stub_slow\.py: stopped, it did not "
+                         r"finish in 5 seconds \(\d+\.\d s\)")
+        self.assertEqual([], self.panels)
+        self.assertEqual([], self.kb_branches())
+        self.assertEqual([("kb_change_drafted", "stopped")], self.kinds())
+        self.assert_checkout_unchanged()
+
+    def test_the_c7_budget_cuts_a_file_and_says_so(self):
+        self.push(SLOW)
+        self.pid_file()
+        _, text = self.propose(None, kb_tests=("test_stub_kb.py", "test_stub_slow.py"),
+                               file_seconds=60, test_seconds=6)
+        self.assertRegex(text, r"the KB draft stopped at C7: test_stub_slow\.py did not "
+                               r"finish in \d seconds, the time left of the C7 budget of "
+                               r"6 seconds\. 1 of 2 test files passed before it: "
+                               r"test_stub_kb\.py\.")
+
+    def test_a_budget_with_no_time_left_names_the_next_file(self):
+        self.push(TWO)
+        real = kc.KBTools._file_limit
+        answers = []
+
+        def limit(tools, end):
+            answers.append(real(tools, end))
+            return answers[-1] if len(answers) == 1 else (0, "the C7 budget of 9 seconds")
+
+        with mock.patch.object(kc.KBTools, "_file_limit", limit):
+            _, text = self.propose(None, kb_tests=("test_stub_kb.py", "test_stub_two.py"))
+        self.assertIn("the KB draft stopped at C7: the C7 budget of 9 seconds ran out "
+                      "before test_stub_two.py. 1 of 2 test files passed before it: "
+                      "test_stub_kb.py.", text)
+        self.assertNotIn("C7 tests: file 2 of 2 test_stub_two.py: started", self.echoed)
+
+    def test_two_files_give_the_count_line_of_one_pytest_run(self):
+        self.push(TWO)
+        tools, _ = self.propose(None, "no", kb_tests=("test_stub_kb.py", "test_stub_two.py"))
+        self.assertRegex(tools.last_draft.tests,
+                         r"^3 passed, 1 skipped, 1 warning in [\d.]+s \(2 test files\)$")
+        self.assertEqual(1, len(self.panels))
+        self.assertIn(tools.last_draft.tests, self.panel_text().replace("\n        ", " "))
+        # The other direction: one pytest run of both files gives the same counts.
+        one = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+             "Codes/harmonization/tests/test_stub_kb.py", TWO],
+            cwd=str(tools.last_draft.folder), capture_output=True, text=True,
+            env=kc.chain_env(REAL_GIT))
+        counts, _ = kc.pytest_counts(one.stdout)
+        self.assertEqual(kc.count_text(counts),
+                         tools.last_draft.tests.split(" in ")[0])
+        self.assertEqual("3 passed, 1 skipped, 1 warning", kc.count_text(counts))
+
+    def test_a_failed_file_does_not_stop_the_next_file(self):
+        self.push(TWO)
+        _, text = self.propose(stipend(page_edits=[
+            {"op": "replace_block", "file": EMPSTAT, "anchor": PROTECTED,
+             "text": "A reworded invented rule sentence of empstat."}]),
+            kb_tests=("test_stub_kb.py", "test_stub_two.py"))
+        self.assertRegex(text, r"the KB draft stopped at C7: test_stub_kb\.py: 1 failed, "
+                               r"2 passed, 1 skipped, 1 warning in [\d.]+s\. FAILED Codes/"
+                               r"harmonization/tests/test_stub_kb\.py::TheProtectedRuleTests"
+                               r"::test_the_protected_sentence_stays\. If the change rewords")
+        self.assertRegex("\n".join(self.echoed),
+                         r"C7 tests: file 2 of 2 test_stub_two\.py: 2 passed, 1 skipped, "
+                         r"1 warning \(\d+\.\d s\)")
+
+
+class TheDeadlineTests(KBCase):
+    """The dry run stops itself before the wrapper and still reports."""
+
+    def test_a_slow_step_ends_at_the_deadline_and_the_report_comes(self):
+        start = time.monotonic()
+        with mock.patch.object(kc, "DRY_RUN_SECONDS", 15), \
+                mock.patch.dict(os.environ, {"KB_STUB_FAULT": "slow"}):
+            status, text = self.tools().dry_run(change=stipend(), messages=MESSAGES)
+        self.assertLess(time.monotonic() - start, 15 + 20)
+        self.assertEqual(1, status)
+        self.assertRegex(text, r"Result: STOPPED\. the KB draft stopped at C1: it did not "
+                               r"finish in \d+ seconds, the time left of the 15 seconds of "
+                               r"the dry run\.")
+        self.assertIn("\n  C1 ", text)
+        self.assertIn("GitHub sign-in: found.", text)
+        self.assertRegex("\n".join(self.echoed), r"C1 build: stopped \(\d+\.\d s\)")
+        self.assertEqual(("kb_change_dry_run", "failed"), self.kinds()[-1])
+
+    def test_no_time_left_stops_before_the_next_step(self):
+        with mock.patch.object(kc, "DRY_RUN_SECONDS", 0):
+            status, text = self.tools().dry_run(change=stipend(), messages=MESSAGES)
+        self.assertEqual(1, status)
+        self.assertIn("Result: STOPPED. the KB draft stopped at fetch: the dry run used "
+                      "its 0 seconds, so it stops here and reports.", text)
+        self.assertIn("GitHub sign-in: found.", text)
+        self.assertFalse(self.world.work.exists())
+
+    def test_the_deadline_ends_with_the_dry_run(self):
+        tools = self.tools()
+        tools.dry_run(change=stipend(), messages=MESSAGES)
+        self.assertIsNone(tools._deadline)
+        self.assertEqual(cc.GIT_LOCAL_SECONDS, tools._cap(cc.GIT_LOCAL_SECONDS))
+
+
+class TheLimitTests(unittest.TestCase):
+
+    def test_the_dry_run_and_the_sign_in_check_end_before_the_wrapper(self):
+        # The mailbox wrapper kb_dry_run.py (harmonization-prep-2) stops the
+        # dry run after 1800 seconds.
+        self.assertLess(kc.DRY_RUN_SECONDS + kc.SIGN_IN_SECONDS, 1800)
+        self.assertLessEqual(kc.FILE_SECONDS, kc.TEST_SECONDS)
+        self.assertLess(kc.TEST_SECONDS, kc.DRY_RUN_SECONDS)
+        self.assertLess(kc.STEP_SECONDS, kc.DRY_RUN_SECONDS)
+        # The sign-in check: git credential fill and one GitHub request.
+        import inspect  # noqa: PLC0415
+        self.assertIn("timeout=30", inspect.getsource(cc.credential_token))
+        self.assertIn("timeout=30", inspect.getsource(cc.GitHubClient._request))
+        self.assertGreaterEqual(kc.SIGN_IN_SECONDS, 30 + 30)
+
+    def test_each_command_gets_the_time_left_of_the_dry_run(self):
+        tools = kc.KBTools(HARMONIZATION.parents[1], git_exe=REAL_GIT or "git")
+        self.assertEqual(600, tools._cap(600))
+        tools._deadline = time.monotonic() + 50.5
+        self.assertEqual(50, tools._cap(600))
+        self.assertEqual(20, tools._cap(20))
+        tools._deadline = time.monotonic() - 1
+        with self.assertRaises(kc.StepFailed):
+            tools._cap(20)
+        self.assertEqual(tools._cap, tools.git().cap)
+
+    def test_the_count_line_is_parsed_and_written_as_pytest_does(self):
+        self.assertEqual(({"failed": 1, "passed": 3, "warning": 2}, 0.42),
+                         kc.pytest_counts("x\n1 failed, 3 passed, 2 warnings in 0.42s\n"))
+        self.assertEqual(({"passed": 668, "skipped": 4}, 109.52), kc.pytest_counts(
+            "==== 668 passed, 4 skipped in 109.52s (0:01:49) ====\n"))
+        self.assertIsNone(kc.pytest_counts("no tests ran in 0.01s\n"))
+        self.assertEqual("1 passed, 1 warning, 2 errors",
+                         kc.count_text({"error": 2, "passed": 1, "warning": 1}))
+        self.assertEqual("2 failed, 1 passed, 2 warnings, 1 error",
+                         kc.count_text({"passed": 1, "error": 1, "warning": 2, "failed": 2}))
 
 
 class TheListTests(unittest.TestCase):
