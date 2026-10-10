@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-10-10T14:22:14.570526+00:00",
-  "updated_at": "2026-10-10T14:29:18.146363+00:00",
+  "updated_at": "2026-10-10T14:30:18.651796+00:00",
   "state": "running",
   "watcher_pid": 23400,
   "push_logs": true,
@@ -13,10 +13,10 @@
     "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1"
   ],
   "pid": 40540,
-  "elapsed_seconds": 423.541,
-  "console_bytes": 3103,
-  "last_output_at": "2026-10-10T14:29:16+00:00",
+  "elapsed_seconds": 484.045,
+  "console_bytes": 3699,
+  "last_output_at": "2026-10-10T14:30:15+00:00",
   "output_scan_truncated": false,
-  "last_output": "C7 tests: file 18 of 33 test_labor_var_pages.py: started",
+  "last_output": "C7 tests: file 22 of 33 test_minimum_ages.py: started",
   "last_output_truncated": false
 }
