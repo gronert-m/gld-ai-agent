@@ -75,7 +75,7 @@ def test_the_wrapper_runs_the_dry_run_of_the_h2_checkout(tmp_path, capsys):
     tool = tmp_path / "gld-ai-agent-h2" / "Codes" / "harmonization" / "kb_change.py"
     assert seen["command"] == [sys.executable, str(tool), "--dry-run"]
     assert seen["kwargs"]["cwd"] == str(tmp_path / "gld-ai-agent-h2")
-    assert seen["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert seen["kwargs"]["timeout"] == dry.TIMEOUT_SECONDS
     assert "free" in capsys.readouterr().out
 
 
@@ -99,3 +99,32 @@ def test_the_wrapper_reports_a_timeout(tmp_path, capsys):
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
     assert dry.main([], runner=run, repo=repo) == 124
     assert "did not end" in capsys.readouterr().out
+
+
+def test_run_tree_gives_no_input_and_returns_the_exit_code(tmp_path):
+    code = "import sys; data = sys.stdin.read(); sys.exit(3 if data == '' else 4)"
+    assert dry.run_tree([sys.executable, "-c", code], cwd=str(tmp_path),
+                        timeout=30) == 3
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="POSIX process groups")
+def test_a_timeout_ends_the_child_and_the_grandchild(tmp_path):
+    marker = tmp_path / "grandchild.pid"
+    grandchild = ("import time, pathlib, os; "
+                  f"pathlib.Path({str(marker)!r}).write_text(str(os.getpid())); "
+                  "time.sleep(60)")
+    child = ("import subprocess, sys, time; "
+             f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]); "
+             "time.sleep(60)")
+    with pytest.raises(subprocess.TimeoutExpired):
+        dry.run_tree([sys.executable, "-c", child], cwd=str(tmp_path), timeout=3)
+    pid = int(marker.read_text())
+    import os, time
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the grandchild still runs after the timeout")

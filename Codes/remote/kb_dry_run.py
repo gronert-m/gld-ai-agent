@@ -21,6 +21,8 @@ proof through a mailbox command before the tool reaches the agents.
 """
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +34,43 @@ REPO = Path(__file__).resolve().parents[2]
 TIMEOUT_SECONDS = 1800
 NO_TOOL = ("The harmonization-2 checkout has no {name} at {path}. Run "
            "setup-harmonization-2 first, then kb-dry-run again.")
-TIMED_OUT = "The dry run did not end in {seconds} seconds, so it was stopped."
+TIMED_OUT = ("The dry run did not end in {seconds} seconds, so it was stopped "
+             "with every process it started.")
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """End the process and every process it started.
+
+    CHANGED (2026-10-10, K4 run 3): the dry run ran past the limit, and only
+    the first process stopped; its pytest child could keep running on the
+    laptop. On Windows, taskkill /T ends the whole tree. Elsewhere the
+    child runs in its own process group, and the group gets SIGKILL."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=60)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_tree(command: list[str], *, cwd: str, timeout: float) -> int:
+    """Run ``command`` with no input, wait at most ``timeout`` seconds, and
+    end its whole process tree on a timeout (then raise TimeoutExpired)."""
+    extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+             if os.name == "nt" else {"start_new_session": True})
+    proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, **extra)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        raise
 
 
 def tool_path(repo: Path = REPO) -> Path:
@@ -41,7 +79,7 @@ def tool_path(repo: Path = REPO) -> Path:
             / "kb_change.py")
 
 
-def main(argv: list[str] | None = None, runner=subprocess.run,
+def main(argv: list[str] | None = None, runner=run_tree,
          repo: Path = REPO) -> int:
     """Run the dry run and return its exit code. The arguments (the
     survey slot of the request) are not read."""
@@ -53,15 +91,14 @@ def main(argv: list[str] | None = None, runner=subprocess.run,
           "and no pull request.", flush=True)
     try:
         result = runner([sys.executable, str(tool), "--dry-run"],
-                        cwd=str(tool.parents[2]), stdin=subprocess.DEVNULL,
-                        timeout=TIMEOUT_SECONDS)
+                        cwd=str(tool.parents[2]), timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         print(TIMED_OUT.format(seconds=TIMEOUT_SECONDS), flush=True)
         return 124
     except OSError as error:
         print(f"The dry run did not start: {error}", flush=True)
         return 127
-    return int(result.returncode)
+    return int(getattr(result, "returncode", result))
 
 
 if __name__ == "__main__":

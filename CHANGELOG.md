@@ -17,6 +17,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: kb-dry-run stops every process it started at its time limit (hash pending)
+
+What changed: when the dry run of the knowledge-base tool passes its limit of
+1800 seconds, `kb-dry-run` now stops the dry run and every process that the
+dry run started. On Windows it uses `taskkill /T`. Before, it stopped only the
+first process, so a test run under it could keep running on the laptop.
+
+Why: the third laptop proof (request 20261010-034315-kb-dry-run) ran past the
+limit. Only the first process stopped.
+
+What you will see: after a stop, no Python or pytest process of the dry run
+keeps running. The message says that every process was stopped.
+
+---
+
 ## 2026-10-09: a mailbox command for the dry run of the knowledge-base tool (hash pending)
 
 What changed: the mailbox has a new command, `kb-dry-run`. It runs the dry
