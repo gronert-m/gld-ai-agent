@@ -1,0 +1,6 @@
+1. Fetched harmonization-2 from origin: it is at 1e6e0a4.
+2. Moved the checkout C:\Users\wb510859\GitHub\gld-ai-agent-h2 forward from 6e2958d to 1e6e0a4.
+3. Writing the launchers with C:\Users\wb510859\GitHub\gld-ai-agent-h2\Codes\remote\setup_shortcuts.py.
+   wrote harmonization.bat, harmonization-prep.bat, harmonization-readiness.bat, harmonize-compare.bat, survey-board.bat, wba.bat into C:\Users\wb510859\AppData\Local\Microsoft\WindowsApps
+   Open a NEW window (PowerShell or cmd); the commands are on the PATH.
+4. Showing the plan page of C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1 with the input closed.
