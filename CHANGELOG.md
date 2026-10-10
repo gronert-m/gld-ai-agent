@@ -20,6 +20,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-10: the plan page tests compare the survey path the same way on Windows and on the Mac (hash: pending)
+
+What changed: the plan page tests now compare the path of the assembled
+dataset the same way on Windows and on the Mac. Before a test compares a
+screen with its golden file, it writes `<root>` for the test folder. It now
+also writes `/` between the parts of each path under `<root>`. A backslash
+anywhere else on the screen stays. The change is in the tests only
+(`Codes/harmonization/tests/test_plan_page.py`). The plan page itself does
+not change, and no golden file changed.
+
+Why: in the eighth laptop proof (request 20261010-123012-kb-dry-run), 32 of
+the 33 C7 files passed. In `test_plan_page.py`, eight golden checks failed
+on the laptop only. Windows shows the path as
+`<root>\GEO_2024_LFS\...\assembled.dta`, and the golden files hold
+`<root>/GEO_2024_LFS/.../assembled.dta`. The page is correct: a Windows
+person sees a Windows path. `test_run_plan_page.py` passed on the laptop,
+because its page shows the dataset without the path.
+
+The seventh laptop proof saw two process starts in the plan page tests. The
+eighth proof saw none. The cause is still not known. If a start happens
+again, the message of the test names the command and the code that started
+it.
+
+What you will see: nothing changes on the screen. The next laptop proof
+should pass `test_plan_page.py`.
+
+---
+
 ## 2026-10-10: chat replies look the same with every version of rich (hash: pending)
 
 What changed: the chat replies now look the same with every version of the
