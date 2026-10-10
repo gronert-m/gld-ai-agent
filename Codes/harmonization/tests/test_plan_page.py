@@ -47,6 +47,9 @@ import plan_page  # noqa: E402
 GOLDEN = HERE / "golden"
 # The temporary folder of a test, as the golden files show it.
 ROOT_MARK = "<root>"
+# A path under the temporary folder after rooted(): ROOT_MARK and the
+# characters up to the first space, quote or escape code.
+ROOT_PATH = re.compile(re.escape(ROOT_MARK) + r"[^\s'\"\x1b]*")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 YELLOW_BILLABLE = "\x1b[33mbillable\x1b[0m"
 PROMPT = plan_page.PROMPT.format(name=fx.SURVEY)
@@ -94,10 +97,19 @@ def run_page(survey: Path, schema: Path, form: str,
 
 
 def rooted(text: str, root: Path) -> str:
-    """The screen with the temporary folder replaced by ROOT_MARK."""
+    """The screen with the temporary folder replaced by ROOT_MARK, and '/'
+    between the parts of each path under it.
+
+    CHANGED (2026-10-10, kb-c7-win3): the helper also turns each backslash
+    into '/' in a path that starts at ROOT_MARK (ROOT_PATH). In K4 run 8 on
+    the owner's Windows laptop, the screen showed the assembled dataset as
+    <root>\\GEO_2024_LFS\\...\\assembled.dta, and the golden files hold
+    <root>/GEO_2024_LFS/.../assembled.dta. The page is correct: a Windows
+    person sees a Windows path. A backslash outside such a path stays."""
     for form in (str(Path(root).resolve()), str(root)):
         text = text.replace(form, ROOT_MARK)
-    return text
+    return ROOT_PATH.sub(lambda found: found.group(0).replace("\\", "/"),
+                         text)
 
 
 def yes_code(state: str) -> int:
@@ -272,6 +284,89 @@ class GoldenPageTests(_Survey):
         # CHANGED (2026-09-26, short intro): the test also asserted the
         # line "country code GEO and the year 2024". That line was in
         # "what leaves this machine", and the owner removed the section.
+
+
+def windows_screen(text: str, root: Path) -> str:
+    """The screen of the Mac as Windows prints it: each path under the
+    temporary folder has a backslash between its parts after the folder.
+    The folder itself stays, so rooted() still finds it."""
+    for form in (str(Path(root).resolve()), str(root)):
+        path = re.compile(re.escape(form) + r"(/[^\s'\"\x1b]*)")
+        if path.search(text):
+            return path.sub(
+                lambda found: form + found.group(1).replace("/", "\\"), text)
+    return text
+
+
+class RootedTests(unittest.TestCase):
+    """Added (2026-10-10, kb-c7-win3): rooted() gives each path under the
+    temporary folder with '/' between its parts. In K4 run 8 on the
+    owner's Windows laptop, the eight golden subtests of the assembled
+    states failed. The screen showed the dataset path as
+    <root>\\GEO_2024_LFS\\...\\assembled.dta, and the golden files hold
+    <root>/GEO_2024_LFS/.../assembled.dta. A backslash outside such a
+    path stays. The roots and the paths here are invented."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_a_windows_path_after_the_root_uses_slashes(self):
+        text = f"11:23:45 {self.root}\\GEO_2024_LFS\\a.dta\n"
+        self.assertEqual("11:23:45 <root>/GEO_2024_LFS/a.dta\n",
+                         rooted(text, self.root))
+
+    def test_a_styled_windows_path_keeps_its_escape_codes(self):
+        text = f"  \x1b[2m{self.root}\\GEO_2024_LFS\\a.dta\x1b[0m\n"
+        self.assertEqual("  \x1b[2m<root>/GEO_2024_LFS/a.dta\x1b[0m\n",
+                         rooted(text, self.root))
+
+    def test_a_backslash_outside_the_root_path_stays(self):
+        text = (f'use "{self.root}\\GEO_2024_LFS\\a.dta", clear\n'
+                'use "C:\\Data\\b.dta", clear\n'
+                'keep if regexm(x, "^\\d+$")\n'
+                f"{self.root}\\a.dta \\ b\n")
+        self.assertEqual('use "<root>/GEO_2024_LFS/a.dta", clear\n'
+                         'use "C:\\Data\\b.dta", clear\n'
+                         'keep if regexm(x, "^\\d+$")\n'
+                         "<root>/a.dta \\ b\n",
+                         rooted(text, self.root))
+
+    def test_a_mac_path_after_the_root_stays_the_same(self):
+        text = f"{self.root}/GEO_2024_LFS/a.dta\n"
+        self.assertEqual("<root>/GEO_2024_LFS/a.dta\n",
+                         rooted(text, self.root))
+
+
+class WindowsGoldenPageTests(_Survey):
+    """Added (2026-10-10, kb-c7-win3): a screen as Windows prints it
+    (windows_screen) matches the same golden file as the Mac screen, and a
+    Windows screen with another file still differs."""
+
+    def windows(self, state: str, form: str) -> tuple[str, str]:
+        """The golden file and the Windows form of the screen."""
+        golden = (GOLDEN / f"{state}_{form}.txt").read_text(encoding="utf-8")
+        _code, text = run_page(self.survey(state), self.schema, form, "yes")
+        shown = windows_screen(text, self.root)
+        self.assertIn("\\GEO_2024_LFS\\", shown)
+        self.assertNotEqual(text, shown)
+        return golden, shown
+
+    def test_a_windows_screen_of_each_assembled_state_is_its_golden(self):
+        for state in fx.ASSEMBLED_STATES:
+            for form in ("plain", "styled"):
+                with self.subTest(state=state, form=form):
+                    self.setUp()
+                    golden, shown = self.windows(state, form)
+                    self.assertEqual(golden, rooted(shown, self.root))
+
+    def test_a_windows_screen_with_another_file_still_differs(self):
+        golden, shown = self.windows("prepped", "plain")
+        other = shown.replace("\\assembled.dta", "\\other.dta")
+        self.assertNotEqual(shown, other)
+        self.assertNotEqual(golden, rooted(other, self.root))
+        self.assertIn("<root>/GEO_2024_LFS/", rooted(other, self.root))
 
 
 # ---------------------------------------------------------------------------
