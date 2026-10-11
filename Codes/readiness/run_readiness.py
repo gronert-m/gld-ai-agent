@@ -180,6 +180,9 @@ def ensure_dependencies(auto_install: bool = True) -> None:
                if importlib.util.find_spec(module) is None]
     if not missing:
         return
+    if os.environ.get("GLD_INSTALL_ROOT"):
+        sys.exit("This GLD installation is missing packages. Run gld doctor. "
+                 "The installed release never adds unpinned packages during a survey run.")
     if not auto_install:
         sys.exit("missing packages: " + " ".join(missing)
                  + f"\nInstall them with: pip install {' '.join(missing)}")

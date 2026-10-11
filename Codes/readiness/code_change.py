@@ -73,6 +73,7 @@ import gld_settings
 import pipeline_source
 import runlog
 import ui
+from managed_source import development_root, ensure_development
 from short_paths import resolved as _plain_resolve
 
 TOOL_NAMES = ("start_code_change", "read_code_file", "write_code_file",
@@ -699,8 +700,11 @@ class CodeChangeTools:
                  test_seconds: int | None = None,
                  allow_main: bool | None = None,
                  log_kind: str = "data") -> None:
-        self.repo_root = _plain_resolve(repo_root or pipeline_source.REPO_ROOT)
+        running_root = _plain_resolve(repo_root or pipeline_source.REPO_ROOT)
+        self.repo_root = _plain_resolve(development_root(running_root))
         self.avoid = tuple(Path(p) for p in avoid if p)
+        if self.repo_root != running_root:
+            self.avoid += (running_root,)
         # The folder of the survey log a consent is recorded in, and which
         # log it is: the data log of the readiness folder for wba, and the
         # prep log of Work/harmonization-prep for the prep agent.
@@ -774,6 +778,7 @@ class CodeChangeTools:
                     "git was not found: not on PATH and not in GitHub "
                     "Desktop's folder. Install GitHub Desktop, or set "
                     f"{GIT_SETTING} to the path of git.exe.")
+            ensure_development(self.repo_root, exe)
             self._git = Git(exe)
         return self._git
 

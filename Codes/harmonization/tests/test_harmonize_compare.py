@@ -276,6 +276,13 @@ class RefusalTests(CommandCase):
         pair = fx.make_pair(self.root)
         self.assert_refused((pair.reference,), "Give two survey folders", pair)
 
+    def test_help_is_free_and_needs_no_survey(self):
+        with mock.patch.object(harmonize_compare, "check", side_effect=AssertionError("must not read data")):
+            for flag in ("--help", "-h"):
+                code, lines = self.command(flag)
+                self.assertEqual(code, 0)
+                self.assertIn("harmonize-compare", self.flat(lines))
+
 
 class AnswerKeyTests(CommandCase):
 
