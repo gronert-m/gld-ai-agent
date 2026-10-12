@@ -263,12 +263,15 @@ def bat_text(python, bootstrap, command):
     invocation = f'"{python}" "{bootstrap}" {command} %*'
     if command in ("harmonization", "harmonize-compare"):
         invocation = 'start "" /wait /b ' + invocation
-    # cmd reads the whole block before Python starts. Uninstall can then
-    # remove or restore this launcher without cmd trying to reopen it.
-    # CALL expands ERRORLEVEL after Python exits, rather than when cmd first
-    # reads the block. Preserve failure codes as well as successful uninstall.
-    return (f"@echo off\r\nrem {MARKER}\r\nchcp 65001 >nul\r\n"
-            f"setlocal DisableDelayedExpansion\r\n(\r\n{invocation}\r\ncall exit /b %%ERRORLEVEL%%\r\n)\r\n")
+    prefix = (f"@echo off\r\nrem {MARKER}\r\nchcp 65001 >nul\r\n"
+              "setlocal DisableDelayedExpansion\r\n")
+    if command == "gld":
+        # Uninstall returns 0 or 1 and can remove or restore this BAT file.
+        # Read its entire invocation and exit before Python starts; literal
+        # exit codes avoid an early ERRORLEVEL expansion in this block.
+        prefix += (f'if /i "%~1"=="uninstall" (\r\n{invocation}\r\n'
+                   "if errorlevel 1 exit /b 1\r\nexit /b 0\r\n)\r\n")
+    return prefix + f"{invocation}\r\nexit /b %ERRORLEVEL%\r\n"
 
 
 def install_launchers(root, target, bootstrap_python):
