@@ -60,8 +60,10 @@ def main():
             [str(python), str(installed / "Codes/harmonization/harmonize.py"),
              str(base / "no-survey-here"), "--export-do", "--plain"],
             env=env, capture_output=True, text=True, timeout=60)
-        if export_check.returncode != 1 or "Export stopped:" not in export_check.stdout:
-            raise SystemExit("The installed exporter did not reject a missing survey cleanly.")
+        if export_check.returncode != 1 or "Do-file export stopped:" not in export_check.stdout:
+            raise SystemExit("The installed exporter did not reject a missing survey cleanly.\n"
+                             f"Exit: {export_check.returncode}\n"
+                             f"{export_check.stdout}{export_check.stderr}")
         subprocess.run([str(python), "-m", "unittest", "discover", "-s",
                         str(repo / "Codes/harmonization/tests"), "-p", "test_export_*.py", "-v"],
                        env=env, check=True)
