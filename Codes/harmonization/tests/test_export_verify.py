@@ -283,6 +283,21 @@ class TestFullExportStata(unittest.TestCase):
         self.assertNotIn(verify.ROW_TOKEN, target.read_text())
         with self.assertRaises(verify.ExportVerificationError):
             verify.publish_export(result)
+        # Run the published bytes unchanged, with Stata alone. This covers
+        # the real directory creation and final save omitted by the verifier.
+        import subprocess
+        import pandas as pd
+        completed = subprocess.run(
+            verify.stata_exec._batch_command(os.environ["GLD_STATA_EXE"], target.name),
+            cwd=target.parent, capture_output=True, timeout=60)
+        self.assertEqual(0, completed.returncode)
+        self.assertEqual([], verify.stata_exec._r_codes(target.with_suffix(".log")))
+        produced = output / target.with_suffix(".dta").name
+        self.assertTrue(produced.is_file())
+        actual, _ = verify._read(produced)
+        reference, _ = verify._read(Path(report["final_path"]))
+        self.assertFalse(any(name.startswith("_gld_export_") for name in actual))
+        pd.testing.assert_frame_equal(reference[list(actual)], actual, check_dtype=False)
 
 
 if __name__ == "__main__":
