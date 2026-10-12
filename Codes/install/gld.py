@@ -256,7 +256,7 @@ def prepare(root, source, bootstrap_python):
         raise
 
 
-def bat_text(python, bootstrap, command):
+def bat_text(python, bootstrap, command, *, forward_uninstall=True):
     for value in (str(python), str(bootstrap)):
         if any(c in value for c in ('"', '\r', '\n', '%')):
             raise InstallError("The Python or installation path cannot contain quotes, newlines or %. ")
@@ -265,12 +265,12 @@ def bat_text(python, bootstrap, command):
         invocation = 'start "" /wait /b ' + invocation
     prefix = (f"@echo off\r\nrem {MARKER}\r\nchcp 65001 >nul\r\n"
               "setlocal DisableDelayedExpansion\r\n")
-    if command == "gld":
-        # Uninstall returns 0 or 1 and can remove or restore this BAT file.
-        # Read its entire invocation and exit before Python starts; literal
-        # exit codes avoid an early ERRORLEVEL expansion in this block.
-        prefix += (f'if /i "%~1"=="uninstall" (\r\n{invocation}\r\n'
-                   "if errorlevel 1 exit /b 1\r\nexit /b 0\r\n)\r\n")
+    if command == "gld" and forward_uninstall:
+        # Invoking another BAT without CALL transfers control to it. The
+        # helper is outside PATH and survives uninstall, so cmd never resumes
+        # the gld.bat file that Python removes or restores.
+        helper = Path(bootstrap).with_name("uninstall.bat")
+        prefix += f'if /i "%~1"=="uninstall" "{helper}" %*\r\n'
     return prefix + f"{invocation}\r\nexit /b %ERRORLEVEL%\r\n"
 
 
@@ -281,6 +281,10 @@ def install_launchers(root, target, bootstrap_python):
     history = read_json(history_path) if history_path.exists() else {}
     planned = {}
     before = {}
+    helper = root / "uninstall.bat"
+    before[helper] = helper.read_bytes() if helper.exists() else None
+    planned[helper] = bat_text(bootstrap_python, root / "launcher.py", "gld",
+                               forward_uninstall=False).encode("utf-8")
     for name in ["gld", *COMMANDS]:
         path = target / (name + ".bat")
         data = bat_text(bootstrap_python, root / "launcher.py", name).encode("utf-8")

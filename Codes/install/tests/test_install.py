@@ -158,7 +158,9 @@ class InstallTests(unittest.TestCase):
                           "Path(__file__).with_name('trial.bat').unlink()\n"
                           "raise SystemExit(int(sys.argv[-1]))\n", encoding="utf-8")
         batch = self.root / "trial.bat"
-        for expected in (0, 1):
+        (self.root / "uninstall.bat").write_bytes(
+            gld.bat_text(sys.executable, script, "gld", forward_uninstall=False).encode("utf-8"))
+        for expected in (0, 1, 2, 37):
             with self.subTest(expected=expected):
                 batch.write_bytes(gld.bat_text(sys.executable, script, "gld").encode("utf-8"))
                 result = subprocess.run(["cmd.exe", "/d", "/c", "trial.bat", "uninstall", str(expected)],
@@ -296,6 +298,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), previous)
         self.assertFalse((target / "gld.bat").exists())
         self.assertFalse((self.root / "launchers.json").exists())
+        self.assertFalse((self.root / "uninstall.bat").exists())
 
 
 if __name__ == "__main__":
