@@ -1,6 +1,13 @@
 name: Windows installer checks
 on:
   workflow_dispatch:
+  push:
+    branches: [installer]
+    paths:
+      - 'install.py'
+      - 'Codes/install/**'
+      - 'Codes/readiness/managed_source.py'
+      - '.github/workflows/windows-install.yml'
   pull_request:
     paths:
       - 'install.py'
