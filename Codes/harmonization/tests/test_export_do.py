@@ -1,0 +1,243 @@
+"""Approved export selection, replay, placeholders and collision boundaries.
+
+The integration fixture uses scripted model responses and tiny invented data.
+No gateway or real survey is involved.
+"""
+from dataclasses import replace
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for folder in (HERE, HERE.parent):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import approved_columns
+import assembly
+import code_cards
+import export_do
+import payload_builder
+import proposal_review
+import run_common
+import run_fixtures as rf
+import section_run
+import survey_run
+import template_adapter
+from test_automatic_run import AutomaticRunCase
+
+
+class ExportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixture = AutomaticRunCase()
+        cls.fixture.setUp()
+        case = cls.fixture.case
+        # The generic payload fixture's unused fake merge is unnecessary here:
+        # persons.dta already contains exactly the approved assembled rows.
+        plan_path = case.prep / "assembly-plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["steps"] = []
+        plan["stata"]["final_run"]["plan_fingerprint"] = assembly.plan_fingerprint(plan)
+        plan_path.write_text(json.dumps(plan, indent=2) + "\n")
+        script = rf.RunScript()
+        script.proposals["age"] = lambda opening: rf.age_copy()
+        ask, lines, held = cls.fixture.answers(*rf.card_answers())
+        code = survey_run.run(cls.fixture.survey, say=lines.append, ask=ask,
+                              runner_factory=script.factory)
+        if code != 0 or held:
+            raise AssertionError("\n".join(lines))
+        cls.result = export_do.export_survey(cls.fixture.survey)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fixture.doCleanups()
+
+    def restore_after(self, path):
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        return original
+
+    def test_different_payloads_and_code_built_attempts_are_included(self):
+        self.assertTrue({"year", "survname", "age", "urban", "subnatid1", "minlaborage", "lstatus", "icls_v"}
+                        <= set(self.result.included), self.result.pending)
+        revisions = {record.payload.revision for record in self.result.records}
+        self.assertGreaterEqual(len(revisions), 4)
+        self.assertEqual(set(self.result.included), set(export_do.replay_export(self.result)))
+        self.assertEqual("ready_for_verification", self.result.status, self.result.pending)
+        self.assertFalse(self.result.programs_path.exists())
+
+    def test_full_template_has_missing_placeholders_and_keeps_labels(self):
+        text = self.result.path.read_text()
+        self.assertIn('gen strL hhid = ""', text)
+        self.assertIn('gen double weight = .', text)
+        self.assertIn('capture drop weight', text)
+        self.assertIn('label var weight', text)
+        self.assertEqual(1, text.count(export_do.ASSEMBLY_END))
+        self.assertEqual(1, text.count(export_do.FINAL_KEEP_MARKER))
+        self.assertEqual(1, text.count(export_do.FINAL_SAVE_MARKER))
+        executable = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+        self.assertNotIn('[Elements]', executable)
+        self.assertIn('9: Final steps', text)
+        self.assertNotRegex(text, r'\*</_\w+_>}')
+        self.assertIn(export_do.output_setup(self.result.output_dirs), text)
+        self.assertIn('Preserve raw value labels', text)
+
+    def test_new_export_does_not_overwrite_prior_candidate(self):
+        before = self.result.path.read_bytes()
+        other = export_do.export_survey(self.fixture.survey)
+        self.assertNotEqual(other.path, self.result.path)
+        self.assertEqual(before, self.result.path.read_bytes())
+        self.assertEqual(before, other.path.read_bytes())
+
+    def test_current_pointer_not_historical_approval_selects_output(self):
+        pointer = self.fixture.work / 'variables' / 'urban' / 'current.json'
+        original = self.restore_after(pointer)
+        current = json.loads(original)
+        current['attempt_id'] = 'missing-new-attempt'
+        current['attempt_ref'] = 'variables/urban/attempts/missing-new-attempt'
+        pointer.write_text(json.dumps(current))
+        result = export_do.export_survey(self.fixture.survey)
+        self.assertNotIn('urban', result.included)
+        self.assertEqual('draft', result.status)
+        self.assertIn('urban', result.pending)
+        with self.assertRaises(export_do.ExportError):
+            export_do.replay_export(self.result)
+
+    def test_changed_skip_decision_invalidates_export_snapshot(self):
+        pointer = json.loads((self.fixture.work / 'variables' / 'weight' / 'current.json').read_text())
+        path = self.fixture.work / pointer['attempt_ref'] / 'skip.json'
+        self.restore_after(path)
+        path.write_text(path.read_text() + ' ')
+        with self.assertRaisesRegex(export_do.ExportError, 'decision or input changed'):
+            export_do.replay_export(self.result)
+
+    def test_decision_created_during_selection_stops_the_candidate(self):
+        pointer = json.loads((self.fixture.work / 'variables' / 'weight' / 'current.json').read_text())
+        approval = self.fixture.work / pointer['attempt_ref'] / 'approval.json'
+        self.assertFalse(approval.exists())
+        self.addCleanup(lambda: approval.unlink(missing_ok=True))
+        compose = export_do._compose
+
+        def changed(*args, **kwargs):
+            text = compose(*args, **kwargs)
+            approval.write_text('{}')
+            return text
+
+        with mock.patch.object(export_do, '_compose', side_effect=changed):
+            with self.assertRaisesRegex(export_do.ExportError, 'changed while'):
+                export_do.export_survey(self.fixture.survey)
+
+    def test_corrupt_saved_block_is_not_exported(self):
+        record = next(r for r in self.result.records if r.variable == 'urban')
+        path = record.attempt / 'rendered-block.do'
+        self.restore_after(path)
+        path.write_text(path.read_text() + '\nreplace urban = 999\n')
+        result = export_do.export_survey(self.fixture.survey)
+        self.assertNotIn('urban', result.included)
+        self.assertEqual('draft', result.status)
+
+    def test_incomplete_or_stale_approval_is_not_reused(self):
+        record = next(r for r in self.result.records if r.variable == 'lstatus')
+        approval = record.attempt / 'approval.json'
+        saved = json.loads(self.restore_after(approval))
+        saved['identity']['approval_scope'] = 'routing_only'
+        approval.write_text(json.dumps(saved))
+        result = export_do.export_survey(self.fixture.survey)
+        self.assertNotIn('lstatus', result.included)
+        self.assertEqual('draft', result.status)
+
+    def test_preserved_aliases_survive_final_keep_and_order(self):
+        template = template_adapter.Template.from_path()
+        record = next(r for r in self.result.records if r.variable == 'age')
+        aliases = export_do._preservations((record,), self.result.columns, template)
+        self.assertTrue(aliases)
+        text = self.result.path.read_text()
+        keep = next(line for line in text.splitlines() if line.lstrip().startswith('keep countrycode'))
+        order = next(line for line in text.splitlines() if line.lstrip().startswith('order countrycode'))
+        for alias in aliases:
+            self.assertIn(alias, keep.split())
+            self.assertIn(alias, order.split())
+
+    def test_automatic_approval_matches_current_parent_and_formula(self):
+        pointer = self.fixture.work / 'variables' / 'educat7' / 'current.json'
+        self.restore_after(pointer)
+        attempt = self.fixture.educat7()
+        payload = payload_builder.load_current_payload(self.fixture.survey, section='EDU')
+        section_run._execute_and_persist(self.fixture.survey, payload, attempt, section='EDU')
+        proposal_review.save_approval(attempt, review_acknowledged=True)
+        identity = approved_columns.approval_identity(attempt)
+        values, _ = approved_columns.replay(self.fixture.survey, payload, attempt,
+                                            store=approved_columns.ApprovedColumns(), section='EDU')
+        parent = code_cards.ParentState('educat7', 'approved', attempt.name,
+                                        values=values, identity=identity)
+        shared, _ = payload_builder.load_verified_payload_records(payload, ['educat7'])
+        columns = run_common._load_columns(payload)
+        keys = tuple(shared['scope']['row_key'])
+        inputs = code_cards.AutomaticInputs(self.fixture.survey.name,
+                    payload.input_revision, keys, {name: columns[name] for name in keys}, len(values))
+        folder = code_cards.write_records(self.fixture.survey, 'educat5', parent, inputs)
+        result = code_cards._read(folder / code_cards.RESULT)
+        checker = code_cards._read(folder / code_cards.CHECKER)
+        code_cards._save(folder, code_cards.APPROVAL, {
+            'schema_version':'1.0', 'decision':'approve',
+            'decided_at_utc':proposal_review._utc_now(), 'variable':'educat5',
+            'review_acknowledged':True, 'checker_status':checker['status'],
+            'result_revision':result['result_revision'], 'parent':'educat7',
+            'parent_result_revision':identity['result_revision'],
+            'derivation':code_cards._pointer(folder / code_cards.DERIVATION),
+            'result':code_cards._pointer(folder / code_cards.RESULT),
+            'checker':code_cards._pointer(folder / code_cards.CHECKER)})
+        exported = export_do.export_survey(self.fixture.survey)
+        self.assertIn('educat5', exported.included, exported.pending)
+        self.assertIn('Education-age correction awaits approved age and ed_mod_age.',
+                      exported.path.read_text())
+        self.assertIn('educat5', export_do.replay_export(exported))
+        block = folder / code_cards.BLOCK
+        self.restore_after(block)
+        block.write_text(block.read_text() + '\n* changed\n')
+        refused = export_do.export_survey(self.fixture.survey)
+        self.assertNotIn('educat5', refused.included)
+
+
+class ComposeTests(unittest.TestCase):
+    def test_merge_keep_is_not_the_final_keep(self):
+        template = template_adapter.Template.from_path()
+        pending = dict.fromkeys(template.blocks, 'outside active scope')
+        setup, _, _ = export_do.template_locals.lines(
+            Path('/tmp/TST_2024_LFS/TST_2024_LFS_V01_M/Data/Stata'),
+            Path('/tmp/TST_2024_LFS/TST_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly'))
+        text = export_do._compose(template, (), pending, (), setup,
+                                 'use "raw.dta", clear\nkeep if inlist(_merge, 1, 3)', {})
+        self.assertEqual(1, text.count(export_do.FINAL_KEEP_MARKER))
+        self.assertIn('keep if inlist(_merge, 1, 3)', text)
+
+    def test_cross_block_raw_source_is_restored_around_only_its_consumer(self):
+        template = template_adapter.Template.from_path()
+        pending = dict.fromkeys(template.blocks, 'skipped')
+        proposal = {'sources':[{'id':'age','kind':'raw_answer'}],
+                    'preserve_and_compare':{'preserved_names':[]}}
+        record = export_do.ExportRecord('urban', Path('/tmp/attempt'), None, 'GEO',
+                    proposal, {}, '*<_urban_>\ngen urban = age\n*</_urban_>', 'r')
+        text = export_do._compose(template, (record,), pending, ('age',), [], 'use raw, clear', {})
+        block = text[text.index('tempvar gld_export_hold_'):text.index('*</_urban_>')]
+        self.assertIn("clonevar age = `gld_export_raw_0'", block)
+        self.assertIn('gen urban = age', block)
+        self.assertIn("rename `gld_export_hold_0' age", text)
+        dependency = replace(record, inputs=('age',))
+        text = export_do._compose(template, (dependency,), pending, ('age',), [], 'use raw, clear', {})
+        self.assertNotIn('tempvar gld_export_hold_', text)
+
+    def test_alias_collisions_fail_before_writing(self):
+        template = template_adapter.Template.from_path()
+        proposal = {'preserve_and_compare':{'preserved_names':[{'source_id':'x','name':'provided'}]}}
+        record = export_do.ExportRecord('age', Path('/tmp/attempt'), None, 'DEM', proposal, {}, '', 'r')
+        with self.assertRaises(export_do.ExportError):
+            export_do._preservations((record, replace(record, variable='urban')), (), template)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2,16 +2,20 @@ name: Windows installer checks
 on:
   workflow_dispatch:
   push:
-    branches: [installer]
+    branches: [harmonization-2, installer]
     paths:
       - 'install.py'
       - 'Codes/install/**'
+      - 'Codes/assembly/**'
+      - 'Codes/harmonization/**'
       - 'Codes/readiness/managed_source.py'
       - '.github/workflows/windows-install.yml'
   pull_request:
     paths:
       - 'install.py'
       - 'Codes/install/**'
+      - 'Codes/assembly/**'
+      - 'Codes/harmonization/**'
       - 'Codes/readiness/managed_source.py'
       - '.github/workflows/windows-install.yml'
 permissions:

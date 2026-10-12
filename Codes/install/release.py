@@ -13,7 +13,7 @@ from gld import COMMANDS, InstallError, VERSION, atomic_json, verify_release
 RUNTIME_SUFFIXES = {".py", ".json", ".yaml", ".yml", ".do", ".ado", ".csv", ".txt"}
 ROOT_FILES = {"install.py", "README.md", "SECURITY.md", "CHANGELOG.md", ".gitattributes",
               "Codes/install/requirements.lock", "Codes/install/requirements.in"}
-DOCS = {"docs/windows-install.md", "docs/setup-guide.md"}
+DOCS = {"docs/windows-install.md", "docs/setup-guide.md", "Codes/harmonization/export-do.md"}
 
 
 def included(name):

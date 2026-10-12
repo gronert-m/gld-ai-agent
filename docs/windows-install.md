@@ -8,8 +8,10 @@ receive the orchestration code need the separate cloud runner.
 
 Version `0.1.0-rc1` is the first installation candidate for the internal team.
 The commands below download the prepared package from `gld-stable`. The
-`installer` branch holds its development code and is not the installation
-source. A development checkout without `release.json` is deliberately refused.
+installer code is now maintained together with the pipeline on
+`harmonization-2`; `installer` was the first package's development branch.
+Neither is the installation source. A development checkout without
+`release.json` is deliberately refused.
 
 The package is for a first test on a managed Windows laptop. Automated Windows
 checks cannot establish whether the Bank's application-control policy allows
@@ -103,6 +105,11 @@ A merged code change does not change the installed release; it must be included
 in a later published release. Creating the development checkout downloads the
 development repository and its history. Routine installation uses only the
 curated release history.
+
+The standalone do-file exporter is a later source addition. Version
+`0.1.0-rc1` does not contain `harmonization --export-do`; consult the next
+release's notes before using it from an installed command. The source
+workflow is described in the [export guide](../Codes/harmonization/export-do.md).
 
 ## Maintainer release checks
 

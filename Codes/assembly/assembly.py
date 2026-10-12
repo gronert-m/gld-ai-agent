@@ -1496,6 +1496,75 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
     return "\n".join(lines)
 
 
+def compact_assembly(plan: dict) -> str:
+    """Section 1.3's body for the final harmonization do-file.
+
+    The caller defines ``path_in_stata`` and handles the final save. This
+    renderer reads the approved plan without changing it or calling a
+    model. It requires a complete plan and an explicit keep rule for
+    every merge; the exporter checks the saved run and its fingerprint.
+    A bare ``build_plan`` result is accepted, but a result carrying a
+    status must be assembled. Invalid plans raise ``ValueError``.
+
+    Transformations come from the same step and duplicate renderers as
+    the diagnostic prep do-file. Temporary saves remain where a using
+    dataset needs preparation; prep reports and the assembled save do
+    not belong in this body.
+    """
+    if not isinstance(plan, dict):
+        raise ValueError("The assembly plan must be an object.")
+    if "status" in plan and plan["status"] != "assembled":
+        raise ValueError("The assembly plan has not been assembled.")
+    if not plan.get("master") or not plan.get("master_key"):
+        raise ValueError("The assembly plan needs a master and its key.")
+    if any(plan.get(name) for name in
+           ("incomplete", "no_join", "left_out", "reason")):
+        raise ValueError("The assembly plan is incomplete.")
+    steps = plan.get("steps") or []
+    if not isinstance(steps, list):
+        raise ValueError("The assembly steps must be a list.")
+    merging = False
+    for number, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or step.get("n") != number:
+            raise ValueError("The assembly steps must be numbered in order.")
+        if not step.get("input"):
+            raise ValueError(f"Assembly step {number} needs its input.")
+        operation = step.get("operation")
+        if operation not in ("append", "merge"):
+            raise ValueError(f"Assembly step {number} has an unknown operation.")
+        if operation == "append":
+            if merging:
+                raise ValueError("Assembly appends must precede merges.")
+            continue
+        merging = True
+        left, right = step_keys(step)
+        if not left or len(left) != len(right):
+            raise ValueError(f"Assembly step {number} needs matching join keys.")
+        if step.get("expected") not in (ONE_TO_ONE, MANY_TO_ONE, ONE_TO_MANY):
+            raise ValueError(f"Assembly step {number} has an invalid cardinality.")
+        if step_keep(step) is None:
+            raise ValueError(f"Assembly step {number} needs an approved keep rule.")
+    for entry in duplicate_agent.read_by_plan(plan):
+        if not entry.get("key") or not entry.get("resolved_key") \
+                or not entry.get("rules"):
+            raise ValueError("The assembly plan has incomplete duplicate rules.")
+        if any(rule.get("rule") not in duplicate_agent.RULES
+               for rule in entry["rules"]):
+            raise ValueError("The assembly plan has an unknown duplicate rule.")
+
+    master = plan["master"]
+    lines = [f"* Load the master dataset, {master}.",
+             f'use "`path_in_stata\'/{master}", clear']
+    rules = duplicate_agent.entry_of(plan, master)
+    if rules:
+        lines += duplicate_agent.do_lines(rules, diagnostics=False)
+    lines.append("")
+    for step in steps:
+        lines += _do_step(step, duplicate_agent.entry_of(plan, step["input"]),
+                          diagnostics=False)
+    return "\n".join(lines)
+
+
 def fix_sentence(fix: dict) -> str:
     """What is wrong with one key column, and what is done about it.
 
@@ -1774,19 +1843,23 @@ def _rename_command(renamed: list[tuple[str, str]]) -> str:
     return f"rename ({old}) ({new})"
 
 
-def _do_step(step: dict, rules: dict | None = None) -> list[str]:
+def _do_step(step: dict, rules: dict | None = None, *,
+             diagnostics: bool = True) -> list[str]:
     """One step's comment and its Stata code, with its count lines.
 
     ``rules`` is the input's duplicate rules (``duplicate_agent.
     entry_of``). A dataset with rules is prepared into a tempfile: it is
-    loaded, its rules run, and then it is appended or merged.
+    loaded, its rules run, and then it is appended or merged. With
+    ``diagnostics=False`` the same transformations run without the prep
+    counts and report commentary.
     """
     left_key, _ = step_keys(step)
     keys = " ".join(left_key)
     number = step["n"]
     lines = [f"* Step {number}. "
              + ("Append" if step["operation"] == "append" else "Merge")
-             + f" {step['input']}: {step['reason']}."]
+             + f" {step['input']}"
+             + (f": {step['reason']}" if step.get("reason") else "") + "."]
     fixes = step.get("fixes") or []
     both = list(step.get("columns_in_both") or [])
     spare = _using_names(number, both)
@@ -1799,12 +1872,13 @@ def _do_step(step: dict, rules: dict | None = None) -> list[str]:
     unfilled = [left["column"] for left in step.get("columns_not_filled")
                 or []] if step["operation"] == "merge" else []
     if step["operation"] == "merge" and step.get("join"):
-        lines += _comment_lines(join_step_sentence(step), "*   ")
+        if diagnostics:
+            lines += _comment_lines(join_step_sentence(step), "*   ")
         if renamed:
             names = ", ".join(f"{r} becomes {l}" for r, l in renamed)
             lines.append("*   The using file's key is renamed before the "
                          f"merge: {names}.")
-    elif renamed:
+    elif renamed and diagnostics:
         lines += _comment_lines(link_sentence(step), "*   ")
     for column in dropped:
         lines.append("*   " + dropped_column_sentence(step, column))
@@ -1814,13 +1888,14 @@ def _do_step(step: dict, rules: dict | None = None) -> list[str]:
         lines.append("*   " + shared_column_sentence(step, column))
     for left in step.get("columns_not_filled") or []:
         lines.append("*   " + unfilled_column_sentence(step, left))
-    lines.append(f'display "GLD_STEP {number} BEGIN"')
+    if diagnostics:
+        lines.append(f'display "GLD_STEP {number} BEGIN"')
     if fixes or both or renamed or dropped or unfilled or rules:
         lines.append(f"tempfile using{number}")
         lines.append("preserve")
         lines.append(f'use "`path_in_stata\'/{step["input"]}", clear')
         if rules:
-            lines += duplicate_agent.do_lines(rules)
+            lines += duplicate_agent.do_lines(rules, diagnostics=diagnostics)
         if dropped or unfilled:
             lines.append("drop " + " ".join(dropped + unfilled))
         if renamed:
@@ -1837,11 +1912,13 @@ def _do_step(step: dict, rules: dict | None = None) -> list[str]:
     else:
         source = f'"`path_in_stata\'/{step["input"]}"'
     if step["operation"] == "append":
-        lines.append("local gld_rows = _N")
+        if diagnostics:
+            lines.append("local gld_rows = _N")
         lines.append(f"append using {source}")
-        lines.append(f'display "GLD_STEP {number} APPEND " '
-                     + _count("_N - `gld_rows'"))
-        lines.append(f'display "GLD_STEP {number} ROWS " {_count("_N")}')
+        if diagnostics:
+            lines.append(f'display "GLD_STEP {number} APPEND " '
+                         + _count("_N - `gld_rows'"))
+            lines.append(f'display "GLD_STEP {number} ROWS " {_count("_N")}')
         lines.append("")
         return lines
     lines.append(f"merge {step['expected']} {keys} using {source}")
@@ -1851,11 +1928,12 @@ def _do_step(step: dict, rules: dict | None = None) -> list[str]:
         lines.append(f"replace {column} = {spare[column]} if _merge == 2")
     for column in both:
         lines.append(f"drop {spare[column]}")
-    for side in (1, 2, 3):
-        lines.append(f"quietly count if _merge == {side}")
-        lines.append(f'display "GLD_STEP {number} MERGE{side} " '
-                     + _count("r(N)"))
-    lines.append(f'display "GLD_STEP {number} ROWS " {_count("_N")}')
+    if diagnostics:
+        for side in (1, 2, 3):
+            lines.append(f"quietly count if _merge == {side}")
+            lines.append(f'display "GLD_STEP {number} MERGE{side} " '
+                         + _count("r(N)"))
+        lines.append(f'display "GLD_STEP {number} ROWS " {_count("_N")}')
     keep = step_keep(step)
     if keep:
         lines.append(f"* The keep rule of step {number}, typed by the "
@@ -1865,7 +1943,8 @@ def _do_step(step: dict, rules: dict | None = None) -> list[str]:
         lines.append(f"* No keep rule is chosen for step {number} yet, so "
                      "every row stays.")
     lines.append("drop _merge")
-    lines.append(f'display "GLD_STEP {number} KEPT " {_count("_N")}')
+    if diagnostics:
+        lines.append(f'display "GLD_STEP {number} KEPT " {_count("_N")}')
     lines.append("")
     return lines
 

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from gld import COMMANDS
+from gld import COMMANDS, current, env_python, release_dir
 from release import export
 
 
@@ -41,10 +41,30 @@ def main():
         for command in COMMANDS:
             subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                             f"{command} --help; exit $LASTEXITCODE"], env=env, check=True)
+        export_help = subprocess.run(
+            ["cmd.exe", "/d", "/c", "harmonization", "--help"],
+            env=env, check=True, capture_output=True, text=True)
+        if "--export-do" not in export_help.stdout:
+            raise SystemExit("The installed harmonization command lacks --export-do.")
         subprocess.run(["cmd.exe", "/d", "/c", "gld", "--version"], env=env, check=True)
         doctor = subprocess.run(["cmd.exe", "/d", "/c", "gld", "doctor"], env=env)
         if doctor.returncode != 2:
             raise SystemExit(f"Expected doctor to report missing setup (2), got {doctor.returncode}")
+        # Exercise the exporter on both supported Windows Python versions,
+        # using the installed dependencies and synthetic saved approvals.
+        # Tests requiring licensed Stata skip when it is unavailable in CI.
+        root = local / "GLD"
+        python = env_python(release_dir(root, current(root)["active"]))
+        installed = release_dir(root, current(root)["active"]) / "code"
+        export_check = subprocess.run(
+            [str(python), str(installed / "Codes/harmonization/harmonize.py"),
+             str(base / "no-survey-here"), "--export-do", "--plain"],
+            env=env, capture_output=True, text=True, timeout=60)
+        if export_check.returncode != 1 or "Export stopped:" not in export_check.stdout:
+            raise SystemExit("The installed exporter did not reject a missing survey cleanly.")
+        subprocess.run([str(python), "-m", "unittest", "discover", "-s",
+                        str(repo / "Codes/harmonization/tests"), "-p", "test_export_*.py", "-v"],
+                       env=env, check=True)
         subprocess.run(["cmd.exe", "/d", "/c", "gld", "uninstall"], env=env, check=True)
         if (local / "GLD/current.json").exists():
             raise SystemExit("Uninstall did not deactivate the installation.")

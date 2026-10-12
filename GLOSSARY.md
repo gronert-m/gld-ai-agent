@@ -3319,6 +3319,25 @@ these three numbers before the approval. For an intermediate helper,
 the statistic explicitly names the helper and says "before later
 transforms"; it does not claim to be the final target's statistic.
 
+## The whole-survey do-file export
+
+**Do-file export.** `harmonization "<folder>" --export-do` combines the
+saved prep assembly and current approved variable blocks in the standard
+GLD template. It calls no model. The whole-survey review also offers it
+after the last card.
+
+**Export candidate.** The complete Stata program saved under
+`Work/harmonization/export/<attempt>`, with its report and manifest. It is
+a draft while active variables still need a decision or a valid
+construction. Explicit skips and variables outside the run's scope receive
+missing values. The template may remove columns that are entirely missing.
+
+**Export verification.** Local Stata runs of the compact assembly and
+candidate, with output redirected into Work. Code compares their datasets
+with the confirmed assembly and approved Python results, aligned by the
+unique assembly key. Only a complete candidate that passes can be copied
+to Programs. The exact destination is never overwritten.
+
 ## The fidelity run
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of

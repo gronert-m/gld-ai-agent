@@ -24,6 +24,11 @@ The system is organized around two layers: a standing context that encodes the G
 
 ## Codes
 
+- `Codes/harmonization/harmonize.py`: `harmonization "<survey>"` runs the
+  survey review. `harmonization "<survey>" --export-do` combines saved
+  approved constructions with the prep assembly in one Stata do-file,
+  checks its values locally and publishes a complete verified candidate
+  to Programs. See the [export guide](Codes/harmonization/export-do.md).
 - `Codes/harmonization/harmonize_compare.py`: the free command
   `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
   variables of a new year with a year that has a GLD do-file, gives each GLD

@@ -20,6 +20,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-12: export the approved survey to one Stata do-file (hash: pending)
+
+What changed: `harmonization "<folder>" --export-do` combines the approved
+prep assembly and variable blocks in the standard GLD template. The whole
+survey run also offers this after review. Prep's progress messages are
+left out; transformations that affect the data are retained. The exporter
+uses saved work and makes no model calls.
+
+Why: reviewing separate variable cards did not produce a complete program
+that could be run in Stata alone. A combined program also needs a check
+that its assembly, variable order and template cleanup preserve the
+approved values.
+
+What you will see: a candidate and report under Work/harmonization/export.
+Local Stata checks compare actual datasets with the approved assembly and
+Python results. A complete candidate that passes goes to Programs without
+overwriting an existing destination. Unresolved or unverified work stays
+in Work. Explicitly skipped variables stay missing. This source change
+requires a later installation release; it is not in 0.1.0-rc1.
+
+---
+
 ## 2026-10-10: the plan page tests load pandas before they forbid process starts (hash: pending)
 
 What changed: the plan page tests check that the plan page starts no other
