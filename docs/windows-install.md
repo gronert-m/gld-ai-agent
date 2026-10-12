@@ -4,9 +4,12 @@ This installer is for the internal team. It installs the local GLD suite and
 exposes its Python code to the person who installs it. Clients who must not
 receive the orchestration code need the separate cloud runner.
 
-## First installation package
+## Current installation package
 
-Version `0.1.0-rc1` is the first installation candidate for the internal team.
+Version `0.1.0-rc2` is the current installation candidate for the internal team.
+It replaces the package whose installation guide was edited after packaging,
+which caused the installer to report “Release file failed its check.” It also
+includes the approved do-file export and automatic Stata test-run changes.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
 `harmonization-2`; `installer` was the first package's development branch.
@@ -21,12 +24,24 @@ the environment, or whether a person's Stata and gateway access work.
 
 Use PowerShell on a prepared laptop with IT-approved **64-bit Python 3.12 or
 3.13**, Git on PATH, Stata, and access to the private repository. Authenticate
-with your own GitHub account before cloning. Never put a token in the URL.
+with your own GitHub account before cloning.
 
 ```powershell
 git -c core.autocrlf=false clone --depth 1 --branch gld-stable https://github.com/gronert-m/gld-ai-agent.git "$env:LOCALAPPDATA\GLD\source"
 python "$env:LOCALAPPDATA\GLD\source\install.py"
 ```
+
+If the earlier installation stopped at the release-file check, the source
+folder already exists. Update that download and rerun setup instead of cloning
+again:
+
+```powershell
+git -c core.autocrlf=false -C "$env:LOCALAPPDATA\GLD\source" pull --ff-only origin gld-stable
+python "$env:LOCALAPPDATA\GLD\source\install.py"
+```
+
+If the Git command reports an error, stop before the second command; keep any
+local edits. A successful existing installation can use `gld update` instead.
 
 If your approved Python is not on PATH, replace `python` on the second line
 with its full executable path, for example
@@ -106,16 +121,14 @@ in a later published release. Creating the development checkout downloads the
 development repository and its history. Routine installation uses only the
 curated release history.
 
-Automatic do-file finalization is a later source addition. In that source
-flow, a completed whole-survey review creates and tests the do-file;
+Starting with `0.1.0-rc2`, a completed whole-survey review creates and tests the do-file;
 `harmonization "<survey>" --export-do` does the same from saved approvals.
 Failed checks may start billable repair, bounded separately at 10 requests,
 3 repair drafts and 3 consecutive requests without progress. Complete
 verified files go to Programs; drafts and reports stay under
 `Work/harmonization/full-test-run`. Section-only runs do not finalize
 automatically. Version `0.1.0-rc1` contains neither automatic finalization
-nor `--export-do`; consult the next release's notes before using them from
-an installed command. See the
+nor `--export-do`. See the
 [export guide](../Codes/harmonization/export-do.md).
 
 ## Maintainer release checks
@@ -130,7 +143,7 @@ an installed command. See the
    on both Python 3.12 and 3.13. It installs in an isolated test location and
    makes no gateway calls.
 3. Export the release with
-   `python Codes/install/release.py --version 0.1.0-rc1 --output C:\Temp\gld-release --note "First Windows installer candidate"`.
+   `python Codes/install/release.py --version 0.1.0-rc2 --output C:\Temp\gld-release --note "Windows installer candidate with automatic do-file testing"`.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
    results, test fixtures, logs, secrets, skills and design documents.
@@ -141,11 +154,19 @@ an installed command. See the
    Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
    A real survey run is a separate, normally approved billable test.
 5. Publish the tested tree to a **separate release history** on `gld-stable`
-   and give that same commit an immutable tag `gld-v0.1.0-rc1`. For the first
+   and give that same commit an immutable tag, such as `gld-v0.1.0-rc2`. For the first
    release, use a new Git repository initialized from the export; do not branch
    from the development history. Later releases descend from the previous
    release commit. Never rewrite a tag or reuse a version number. Push is a
    maintainer action; neither the exporter nor the installer publishes.
+
+Every packaged file, including this guide, has a checksum in `release.json`.
+Make edits on the development branch, then export a new version. Do not edit
+files directly on `gld-stable` or refresh checksums under an existing version.
+The **Published release checks** workflow verifies the actual package and
+installs it on Windows with Python 3.12 and 3.13. Wait for both jobs to pass on
+the release pull request before merging it, and verify a fresh clone after
+publication. This workflow is included in the curated release tree.
 
 The package is a managed checkout, not a refactor of every Python import or a
 frozen executable. The catalog's pinned guidance pages are bundled as exact

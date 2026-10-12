@@ -25,7 +25,8 @@ def fixture(code, version="0.1.0"):
     files = {**{name: 'print("help")\n' for name in gld.COMMANDS.values()},
              "install.py": "# installer\n", "Codes/install/gld.py": "# manager\n",
              "Codes/install/launcher.py": "# launcher\n", "Codes/install/probe.py": "# probe\n",
-             "Codes/install/requirements.lock": "rich==13.7.1\n"}
+             "Codes/install/requirements.lock": "rich==13.7.1\n",
+             "docs/windows-install.md": "# Windows installation\n\nUse the published release.\n"}
     for name, data in files.items():
         path = code / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +55,17 @@ class InstallTests(unittest.TestCase):
         (self.old / "code/install.py").write_text("changed")
         with self.assertRaisesRegex(gld.InstallError, "failed its check"):
             gld.verify_release(self.old / "code")
+
+    def test_documentation_only_change_invalidates_release(self):
+        code = self.old / "code"
+        original_manifest = (code / "release.json").read_bytes()
+        self.assertEqual(gld.verify_release(code)["version"], "0.1.0")
+        (code / "docs/windows-install.md").write_text(
+            "# Revised installation instructions\n", encoding="utf-8")
+        self.assertEqual((code / "release.json").read_bytes(), original_manifest)
+        with self.assertRaisesRegex(gld.InstallError,
+                                    r"Release file failed its check: docs/windows-install\.md"):
+            gld.verify_release(code)
 
     def test_manifest_escape_refused(self):
         manifest = gld.read_json(self.old / "code/release.json")
@@ -243,12 +255,14 @@ class InstallTests(unittest.TestCase):
 
     def test_package_release_allowlist(self):
         for path in (*gld.COMMANDS.values(), "Codes/readiness/prompts/brief.md",
+                     ".github/workflows/release-integrity.yml", "docs/windows-install.md",
                      "Codes/harmonization/templates/template.do",
                      "Environment Prepping/GLD Schema/output schema/output_age.json",
                      "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
                      "Environment Prepping/blocking_conditions.yaml"):
             self.assertTrue(release_export.included(path), path)
         for path in ("runs/results/a/console.log", "GEO/raw.dta", "credentials.env",
+                     ".github/workflows/windows-install.yml",
                      "Codes/readiness/tests/fixtures/data.dta", "skills/a/SKILL.md",
                      "Codes/harmonization/tests/test_a.py", "Environment Prepping/build_specs/build.md",
                      "Environment Prepping/harmonization_block_design.md", "All_skills_in_one.docx"):

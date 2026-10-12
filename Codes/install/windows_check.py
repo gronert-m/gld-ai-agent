@@ -1,4 +1,4 @@
-"""CI-only Windows installation proof, in a temporary LOCALAPPDATA."""
+"""Install a development export or the exact published checkout in isolation."""
 from __future__ import annotations
 
 import os
@@ -15,15 +15,21 @@ def main():
     if sys.platform != "win32":
         raise SystemExit("This check must run on Windows.")
     repo = Path(__file__).resolve().parents[2]
+    published = (repo / "release.json").is_file()
     with tempfile.TemporaryDirectory(prefix="GLD installer CI é ") as scratch:
         base = Path(scratch)
-        source = base / "release source"
-        export(repo, source, "0.0.0-ci", ["Installer CI fixture; do not publish."])
-        for args in (["init", "-b", "gld-stable"], ["add", "."],
-                     ["-c", "user.name=GLD CI", "-c", "user.email=gld-ci@example.invalid",
-                      "commit", "-m", "CI release"]):
-            subprocess.run(["git", "-c", "core.autocrlf=false", "-C", str(source), *args],
-                           check=True, stdout=subprocess.DEVNULL)
+        if published:
+            # Rebuilding would hide a stale release manifest. Install the
+            # committed package exactly as a person's fresh clone receives it.
+            source = repo
+        else:
+            source = base / "release source"
+            export(repo, source, "0.0.0-ci", ["Installer CI fixture; do not publish."])
+            for args in (["init", "-b", "gld-stable"], ["add", "."],
+                         ["-c", "user.name=GLD CI", "-c", "user.email=gld-ci@example.invalid",
+                          "commit", "-m", "CI release"]):
+                subprocess.run(["git", "-c", "core.autocrlf=false", "-C", str(source), *args],
+                               check=True, stdout=subprocess.DEVNULL)
         local = base / "Local AppData"
         bin_dir = local / "Microsoft/WindowsApps"
         bin_dir.mkdir(parents=True)
@@ -64,9 +70,11 @@ def main():
             raise SystemExit("The installed exporter did not reject a missing survey cleanly.\n"
                              f"Exit: {export_check.returncode}\n"
                              f"{export_check.stdout}{export_check.stderr}")
-        subprocess.run([str(python), "-m", "unittest", "discover", "-s",
-                        str(repo / "Codes/harmonization/tests"), "-p", "test_export_*.py", "-v"],
-                       env=env, check=True)
+        if not published:
+            # Tests belong to the development tree, not the installed package.
+            subprocess.run([str(python), "-m", "unittest", "discover", "-s",
+                            str(repo / "Codes/harmonization/tests"), "-p", "test_export_*.py", "-v"],
+                           env=env, check=True)
         subprocess.run(["cmd.exe", "/d", "/c", "gld", "uninstall"], env=env, check=True)
         if (local / "GLD/current.json").exists():
             raise SystemExit("Uninstall did not deactivate the installation.")
