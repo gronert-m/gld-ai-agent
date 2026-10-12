@@ -19,7 +19,7 @@ the environment, or whether a person's Stata and gateway access work.
 
 Use PowerShell on a prepared laptop with IT-approved **64-bit Python 3.12 or
 3.13**, Git on PATH, Stata, and access to the private repository. Authenticate
-with your own GitHub account before cloning. Never put a token in the URL.
+with your own GitHub account before cloning.
 
 ```powershell
 git -c core.autocrlf=false clone --depth 1 --branch gld-stable https://github.com/gronert-m/gld-ai-agent.git "$env:LOCALAPPDATA\GLD\source"
