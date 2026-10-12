@@ -35,11 +35,17 @@ def main():
         # missing personal setup reported separately from installation failure.
         if result.returncode != 2:
             raise SystemExit(f"Expected installed/incomplete setup (2), got {result.returncode}")
+        # Resolve the commands through PATH, exactly as a person does in
+        # PowerShell. Passing a quoted path inside a Python argv list adds
+        # backslash escapes that cmd.exe treats as literal path characters.
         for command in COMMANDS:
-            subprocess.run(["cmd.exe", "/d", "/c", f'"{bin_dir / (command + ".bat")}" --help'],
-                           env=env, check=True)
-        subprocess.run(["cmd.exe", "/d", "/c", f'"{bin_dir / "gld.bat"}" --version'], env=env, check=True)
-        subprocess.run(["cmd.exe", "/d", "/c", f'"{bin_dir / "gld.bat"}" uninstall'], env=env, check=True)
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            f"{command} --help; exit $LASTEXITCODE"], env=env, check=True)
+        subprocess.run(["cmd.exe", "/d", "/c", "gld", "--version"], env=env, check=True)
+        doctor = subprocess.run(["cmd.exe", "/d", "/c", "gld", "doctor"], env=env)
+        if doctor.returncode != 2:
+            raise SystemExit(f"Expected doctor to report missing setup (2), got {doctor.returncode}")
+        subprocess.run(["cmd.exe", "/d", "/c", "gld", "uninstall"], env=env, check=True)
         if (local / "GLD/current.json").exists():
             raise SystemExit("Uninstall did not deactivate the installation.")
         print("Windows install, command dispatch and uninstall passed. No paid calls.")
