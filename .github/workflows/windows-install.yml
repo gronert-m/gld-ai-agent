@@ -9,7 +9,10 @@ on:
       - 'Codes/assembly/**'
       - 'Codes/harmonization/**'
       - 'Codes/readiness/managed_source.py'
+      - 'docs/**'
+      - '.gitattributes'
       - '.github/workflows/windows-install.yml'
+      - '.github/workflows/release-integrity.yml'
   pull_request:
     paths:
       - 'install.py'
@@ -17,7 +20,10 @@ on:
       - 'Codes/assembly/**'
       - 'Codes/harmonization/**'
       - 'Codes/readiness/managed_source.py'
+      - 'docs/**'
+      - '.gitattributes'
       - '.github/workflows/windows-install.yml'
+      - '.github/workflows/release-integrity.yml'
 permissions:
   contents: read
 jobs:

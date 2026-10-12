@@ -20,6 +20,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-12: correct the Windows installation package (hash: pending)
+
+What changed: installation candidate 0.1.0-rc2 includes the latest do-file
+export and Stata test-run changes, with a new manifest covering every packaged
+file. The installation guide explains how to retry a stopped installation.
+Release checks now verify and install the actual published checkout on both
+supported Windows Python versions, and documentation changes trigger checks.
+
+Why: the installation guide was edited directly on gld-stable after rc1 was
+packaged. Its checksum no longer matched, so setup correctly stopped. Updating
+the old manifest would also break update checks for people already using rc1.
+
+What you will see: the corrected package passes the release-file check and
+continues setup. Existing users can use gld update. A stopped installation can
+pull the corrected package into its source folder and rerun install.py. The
+original release tag and strict file checks remain intact.
+
 ## 2026-10-12: finish the survey with a logged Stata test run (hash: pending)
 
 What changed: after the last GLD variable is reviewed, harmonization
