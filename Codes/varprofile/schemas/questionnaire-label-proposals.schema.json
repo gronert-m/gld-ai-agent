@@ -1,0 +1,197 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:varprofile:questionnaire-label-proposals:2.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "survey_id",
+    "input_revision",
+    "proposals",
+    "unresolved",
+    "conflicts"
+  ],
+  "properties": {
+    "schema_version": {"const": "2.0"},
+    "survey_id": {"type": "string", "minLength": 1},
+    "input_revision": {"$ref": "#/$defs/input_revision"},
+    "proposals": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/proposal"}
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/unresolved"}
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/conflict"}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "input_revision": {
+      "type": "object",
+      "required": [
+        "profile_rows_sha256",
+        "category_rows_sha256",
+        "questionnaire_manifest_sha256",
+        "reviewed_labels_sha256"
+      ],
+      "properties": {
+        "profile_rows_sha256": {"$ref": "#/$defs/sha256"},
+        "category_rows_sha256": {"$ref": "#/$defs/sha256"},
+        "questionnaire_manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "reviewed_labels_sha256": {
+          "oneOf": [
+            {"$ref": "#/$defs/sha256"},
+            {"type": "null"}
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "question": {
+      "type": "object",
+      "required": [
+        "document_id",
+        "page",
+        "question_id",
+        "text_en",
+        "text_original",
+        "translation_status"
+      ],
+      "properties": {
+        "document_id": {"type": "string", "minLength": 1},
+        "page": {"type": "integer", "minimum": 1},
+        "question_id": {
+          "oneOf": [
+            {"type": "string", "minLength": 1},
+            {"type": "null"}
+          ]
+        },
+        "text_en": {"type": "string", "minLength": 1},
+        "text_original": {
+          "oneOf": [
+            {"type": "string", "minLength": 1},
+            {"type": "null"}
+          ]
+        },
+        "translation_status": {
+          "enum": ["source_english", "translated_to_english"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "source_binding": {
+      "type": "object",
+      "required": ["basis", "evidence", "certainty"],
+      "properties": {
+        "basis": {
+          "enum": [
+            "exact_question_id",
+            "documented_link",
+            "questionnaire_metadata",
+            "semantic_match_for_review",
+            "human_confirmed"
+          ]
+        },
+        "evidence": {"type": "string", "minLength": 1},
+        "certainty": {"enum": ["high", "medium", "low"]}
+      },
+      "additionalProperties": false
+    },
+    "label_candidate": {
+      "type": "object",
+      "required": ["text", "certainty", "limitations"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 80},
+        "certainty": {"enum": ["high", "medium", "low"]},
+        "limitations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false
+    },
+    "proposal": {
+      "type": "object",
+      "required": [
+        "source_dataset",
+        "source_variable",
+        "question",
+        "source_binding",
+        "proposed_variable_label",
+        "certainty",
+        "limitations"
+      ],
+      "properties": {
+        "source_dataset": {"type": "string", "minLength": 1},
+        "source_variable": {"type": "string", "minLength": 1},
+        "question": {"$ref": "#/$defs/question"},
+        "source_binding": {"$ref": "#/$defs/source_binding"},
+        "proposed_variable_label": {"$ref": "#/$defs/label_candidate"},
+        "certainty": {"enum": ["high", "medium", "low"]},
+        "limitations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false
+    },
+    "unresolved": {
+      "type": "object",
+      "required": [
+        "source_dataset",
+        "source_variable",
+        "reason",
+        "needed_evidence"
+      ],
+      "properties": {
+        "source_dataset": {"type": "string", "minLength": 1},
+        "source_variable": {"type": "string", "minLength": 1},
+        "reason": {
+          "enum": [
+            "no_question_found",
+            "ambiguous_question_match",
+            "questionnaire_unreadable",
+            "already_decided",
+            "batch_failed"
+          ]
+        },
+        "needed_evidence": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "conflict": {
+      "type": "object",
+      "required": [
+        "source_dataset",
+        "source_variable",
+        "reason",
+        "candidates"
+      ],
+      "properties": {
+        "source_dataset": {"type": "string", "minLength": 1},
+        "source_variable": {"type": "string", "minLength": 1},
+        "reason": {"const": "answers_disagree"},
+        "candidates": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "oneOf": [
+              {"$ref": "#/$defs/proposal"},
+              {"$ref": "#/$defs/unresolved"}
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

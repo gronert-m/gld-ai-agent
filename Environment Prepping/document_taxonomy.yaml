@@ -1,0 +1,307 @@
+# We do this because we want every document to have the same kind of name, so
+# that a person can find it quickly and the computer can put it in the right
+# folder. Without one shared list, the same kind of document could be named in
+# many different ways, or an unfamiliar file could be dropped into the "Other"
+# pile and lost. This list adds to the GFFS naming rules, and it does not
+# replace them.
+#
+# Every type also carries an auto_file_risk key. It says what a wrong choice
+# costs us for that type, and the filing gate reads it. A low risk type is filed
+# on its own even when the model says certainty is review, because the worst that
+# happens is a cheap rename inside the same folder, and a person's time costs
+# more than that. A high risk type is filed on its own only when the model says
+# certainty is sure, because a wrong choice there is expensive and can sit
+# unnoticed for a long time. Certainty not_applicable always goes to a person,
+# whatever the risk, because it means we could not judge the file at all. The
+# unknown and unreadable hatches carry auto_file: never and are always a person's
+# decision. A blocking condition still overrides every one of these rules.
+
+version: 1
+destinations: [Questionnaires, Technical]
+auto_file_risk_levels: [low, high]
+
+types:
+  # This is the survey form itself, the sheet of questions that people answer.
+  - type_code: questionnaire
+    filename_prefix: "Q-"
+    destination: Questionnaires
+    definition: The actual survey instrument answered by respondents.
+    include_when: The file contains the questions put to respondents.
+    exclude_when: It only describes or maps the questionnaire, rather than being the questionnaire itself.
+    aliases: [cuestionario, questionnaire, enquete]
+    filename_examples: [GEO_2024_LFS_Q-Main.pdf, GEO_2024_LFS_Q-Household.pdf]
+    # This is the costliest mistake we can make. If we misfile the instrument it
+    # becomes invisible, and the person harmonizing the data either stalls or
+    # rebuilds the question wording from memory. So we only file it on our own
+    # when the model is sure.
+    auto_file_risk: high
+
+  # This file shows how the questions on the form line up with the columns in
+  # the data. It says which variable each question became and where that
+  # variable sits in the data file. It is not the questionnaire itself, so it
+  # never takes the "Q-" prefix. The GFFS naming rules already show a file of
+  # this kind, ETH_2022_LFS_DataLayout.xlsx, sitting in the Questionnaires
+  # folder, so we keep it there too. GFFS gives it no prefix, so we added the
+  # "DataLayout-" label ourselves to mark it clearly. A file that only maps
+  # questions to variables, sometimes called a variable map, goes here as well.
+  # We did not make a second type for it, because in practice the two are hard
+  # to tell apart and splitting them would only add guesswork.
+  - type_code: data_layout
+    filename_prefix: "DataLayout-"
+    destination: Questionnaires
+    definition: >
+      A file that maps questionnaire items to dataset variables and to the
+      positions those variables take in the data file.
+    include_when: It lines up questions or items with the variables and positions they take in the data.
+    exclude_when: It describes the final variables and their value codes without tying them back to questionnaire items, which makes it a codebook.
+    aliases: [data layout, record layout, variable map, layout de datos, structure des donnees]
+    filename_examples: [GEO_2024_LFS_DataLayout-Main.xlsx]
+    # If we mix this up with a codebook the file still sits in the same folder
+    # with a clear name, and fixing it is a rename. That is cheap, so we file it
+    # on our own even when the model asks for a review.
+    auto_file_risk: low
+
+  # These are the other papers field staff carry alongside the form. They help
+  # us read the questionnaire or follow the survey flow, but none of them is the
+  # questionnaire itself. Refusal sheets, show cards and flash cards, listing
+  # and control sheets, skip logic and survey flow diagrams, and small
+  # interviewer aids all belong here. None of them may take the "Q-" prefix,
+  # because we keep that prefix for the form people actually answer. A full
+  # interviewer or enumerator manual is not one of these. A manual stays as the
+  # manual type and goes to the Technical folder.
+  # To be confirmed. This name is not in the GFFS rules yet. GFFS does show one
+  # file of this kind, ETH_2022_LFS_SkipLogic.pdf, in the Questionnaires folder,
+  # and we added this label so that the whole group has one clear mark.
+  - type_code: questionnaire_support
+    filename_prefix: "QSup-"
+    destination: Questionnaires
+    definition: >
+      A field instrument that goes with the questionnaire and helps us
+      understand the questionnaire or the survey flow, but that is not the
+      questionnaire itself.
+    include_when: >
+      The file is a refusal sheet, a show card or flash card, a listing or
+      control sheet, a skip logic or survey flow diagram, or another aid the
+      interviewer uses alongside the form.
+    exclude_when: >
+      It is the questionnaire itself, or it is a full interviewer or enumerator
+      manual, which we file as the manual type in the Technical folder.
+    aliases: [show card, flash card, refusal sheet, listing sheet, control sheet, skip logic, survey flow, tarjeta de respuestas, fiche de passage]
+    filename_examples: [GEO_2024_LFS_QSup-ShowCards.pdf, GEO_2024_LFS_QSup-SkipLogic.pdf]
+    # These are aids, not the form itself. A wrong label here leaves the file in
+    # the Questionnaires folder next to the form, where anyone looking for it
+    # will still see it, and the fix is a rename.
+    auto_file_risk: low
+
+  # These are the survey's regular result reports that come out every year,
+  # every three months, or every month.
+  # If a report does not name a month or a quarter, on its front page or in its
+  # text, we treat it as an annual report.
+  - type_code: annual_report
+    filename_prefix: "AR-"
+    destination: Technical
+    definition: An annual results or indicator report from the survey.
+    default_when: No month or quarter is named on the front page or in the text, so the report is treated as annual.
+    aliases: [annual report, informe anual]
+    filename_examples: [GEO_2024_LFS_AR-MainFindings.pdf]
+    # Calling a quarterly report annual costs us a rename in the same Technical
+    # folder. Nothing downstream reads the report, so we file it on our own even
+    # when the model asks for a review.
+    auto_file_risk: low
+
+  - type_code: quarterly_report
+    filename_prefix: "QR-"
+    destination: Technical
+    definition: A quarterly results or indicator report from the survey.
+    filename_examples: [GEO_2024_LFS_QR-Q1Findings.pdf]
+    # Same as the annual report. A wrong period label is a rename in the same
+    # folder and nothing downstream depends on it.
+    auto_file_risk: low
+
+  - type_code: monthly_report
+    filename_prefix: "MR-"
+    destination: Technical
+    definition: A monthly results or indicator report from the survey.
+    filename_examples: [GEO_2024_LFS_MR-JanFindings.pdf]
+    # Same as the other two reports. Getting the period wrong is cheap to fix and
+    # the file is still where a reader would look for it.
+    auto_file_risk: low
+
+  # This document explains how the survey was designed and carried out.
+  # To be confirmed. This name is not in the GFFS rules yet. GFFS keeps
+  # methodology in the Technical folder but gives it no prefix, so we added this
+  # label so that a methodology document is marked on its own.
+  - type_code: methodology
+    filename_prefix: "Methodology-"
+    destination: Technical
+    definition: General survey methodology or design documentation.
+    include_when: It describes methodology, fieldwork, or implementation.
+    filename_examples: [GEO_2024_LFS_Methodology-Main.pdf]
+    # Methodology and sampling papers sit side by side in the Technical folder and
+    # they overlap in what they say. Swapping the two labels costs a rename and
+    # nothing more.
+    auto_file_risk: low
+
+  # This document explains how the sample was chosen, which includes the sample
+  # design, the list people were drawn from, the weighting, and any rotation.
+  # To be confirmed. This name is not in the GFFS rules yet. We added it so that
+  # a sampling document has its own clear label instead of being mixed in with
+  # the reports.
+  - type_code: sampling
+    filename_prefix: "Sampling-"
+    destination: Technical
+    definition: Sample design, frame, weighting, or rotation documentation.
+    filename_examples: [GEO_2024_LFS_Sampling-Design.pdf]
+    # The other half of the same pair. If we call a sampling paper methodology it
+    # is still in the Technical folder and the fix is a rename.
+    auto_file_risk: low
+
+  # This is the guide that field staff use when they interview people.
+  # To be confirmed. This name is not in the GFFS rules yet. We added it so that
+  # a field manual has its own clear label.
+  - type_code: manual
+    filename_prefix: "Manual-"
+    destination: Technical
+    definition: An interviewer, enumerator, or field manual.
+    filename_examples: [GEO_2024_LFS_Manual-Interviewer.pdf]
+    # A manual is a long document and it is easy to confuse with a methodology
+    # paper. Either way it lands in the Technical folder, so a wrong label is a
+    # rename and not a loss.
+    auto_file_risk: low
+
+  # A codebook, also called a data dictionary, lists every variable in the data
+  # and explains what each one means and what its codes stand for.
+  # To be confirmed. This name is not in the GFFS rules yet. We added the
+  # codebook type because a codebook is common, and without it a codebook would
+  # end up in the "Other" pile. A .dcf file counts as a codebook, and we
+  # recognise it by its file ending. For now we keep it under the Doc folder as
+  # a codebook. We know it could also sit under the Data folder, because a .dcf
+  # is often read by the computer and not by a person, so this placement may
+  # change.
+  - type_code: codebook
+    filename_prefix: "Codebook-"
+    destination: Technical
+    definition: >
+      A data dictionary or codebook: a reference listing each variable in the
+      dataset with its meaning, value codes, and value labels. Includes
+      machine-readable dictionary files such as .dcf.
+    match_extensions: [".dcf"]
+    include_when: It documents the dataset's variables and their coded values, or it is a .dcf file.
+    exclude_when: It maps questionnaire items to variables, rather than describing the final variables and their values.
+    aliases: [codebook, code book, data dictionary, diccionario de variables, dictionnaire]
+    filename_examples: [GEO_2024_LFS_Codebook-Main.dcf, GEO_2024_LFS_Codebook-Main.pdf]
+    # A codebook and a data layout are hard to tell apart, and we already know it.
+    # If we pick the wrong one of the two the file keeps a clear name and a person
+    # can rename it later.
+    auto_file_risk: low
+
+  # These are the standard code lists that name industries, occupations, and
+  # regions. They come straight from the GFFS rules.
+  - type_code: industry_classification_isic
+    filename_prefix: "ISIC-R#-"
+    destination: Technical
+    definition: >
+      An ISIC industry code list. '#' is the revision, decimals allowed
+      (ISIC-R3.1-). A conversion or correspondence table between versions or
+      classifications is not this type, because it names no single revision.
+    applies_to_variables: [industry*]
+    filename_examples: [GEO_2024_LFS_ISIC-R4-CodeList.xlsx]
+    # The revision number goes into the filename, and the industry variables are
+    # built from it. A wrong revision reads as a real answer and quietly corrupts
+    # the industry variables, so we only file this on our own when the model is
+    # sure.
+    auto_file_risk: high
+
+  - type_code: industry_classification_other
+    filename_prefix: "Ind-Class-"
+    destination: Technical
+    definition: >
+      An industry classification not based on ISIC, including a conversion or
+      correspondence table between classifications or their versions, even
+      when one side is ISIC.
+    applies_to_variables: [industry*]
+    filename_examples: [GEO_2024_LFS_Ind-Class-NationalSectors.pdf]
+    # This one carries no version token, so there is no version to get wrong. A
+    # mislabel is a rename in the Technical folder.
+    auto_file_risk: low
+
+  - type_code: occupation_classification_isco
+    filename_prefix: "ISCO-####-"
+    destination: Technical
+    definition: >
+      An ISCO occupation classification. The four digits are the version year
+      (ISCO-2008-). A conversion or correspondence table between versions or
+      classifications is not this type, because it names no single version.
+    applies_to_variables: [occup*]
+    filename_examples: [GEO_2024_LFS_ISCO-2008-OccupationCodes.pdf]
+    # The version year goes into the filename, and the occupation variables are
+    # built from it. A wrong year looks right and quietly corrupts the occupation
+    # variables, so we only file this on our own when the model is sure.
+    auto_file_risk: high
+
+  - type_code: occupation_classification_other
+    filename_prefix: "Occ-Class-"
+    destination: Technical
+    definition: >
+      An occupation classification not based on ISCO, including a conversion
+      or correspondence table between classifications or their versions, even
+      when one side is ISCO.
+    applies_to_variables: [occup*]
+    filename_examples: [GEO_2024_LFS_Occ-Class-National.pdf]
+    # No version token here either, so nothing downstream is built from the label.
+    # A mislabel is a rename in the Technical folder.
+    auto_file_risk: low
+
+  - type_code: subnational_classification
+    filename_prefix: "Subnat-Class-"
+    destination: Technical
+    definition: A subnational region or district geographic classification.
+    applies_to_variables: [subnatid*]
+    filename_examples: [GEO_2024_LFS_Subnat-Class-RegionCodes.xlsx]
+    # A region code list carries no version token in its name. If we label it
+    # wrongly it still sits in the Technical folder and a rename puts it right.
+    auto_file_risk: low
+
+# These are the fallbacks. We use one of them when none of the types above fits,
+# so that a file is never forced into the wrong type.
+escape_hatches:
+  # We use this when a file can be read and belongs here, but no standard type
+  # fits it. We number these files Other-01, Other-02, and so on.
+  # The folder is not fixed for this type. An unfamiliar file is just as likely
+  # to sit on the questionnaire side as on the technical side, and forcing every
+  # one of them into Technical puts questionnaire papers in the wrong place. So
+  # the AI chooses the folder, and it may choose either of the two allowed
+  # folders listed in destination_options. When the AI cannot tell which folder
+  # is right, we fall back to Technical. The destination field below is only
+  # that fallback. It is not a fixed answer, and the AI's choice wins over it.
+  - type_code: other
+    filename_prefix: "Other-"
+    destination_options: [Questionnaires, Technical]
+    destination_chosen_by: ai
+    destination: Technical
+    destination_note: The AI's chosen destination decides. Technical is only the fallback used when the choice is unclear.
+    definition: Readable and relevant, but no standard type fits.
+    auto_file: allowed
+    # We already read the file and we already know no standard type fits it. The
+    # numbered Other name says exactly that, so a review value costs us nothing
+    # here and a person can move the file later at the price of a rename.
+    auto_file_risk: low
+
+  # We use this when we cannot tell what the file is, or when two types fit it
+  # equally well. In that case a person makes the decision, not the computer.
+  - type_code: unknown
+    definition: Purpose cannot be determined, or two types fit equally.
+    # We never file this on our own. We do not know what the file is, so there is
+    # no name we could give it that would be honest, and no risk level would make
+    # filing it safe. A person decides, whatever the certainty value says.
+    auto_file: never
+
+  # We use this when the file is broken, locked, empty, or in a format we cannot
+  # open, so we are not able to classify it at all.
+  - type_code: unreadable
+    definition: Corrupt, encrypted, empty, or unsupported.
+    # We could not judge this file at all, so the certainty is not_applicable and
+    # there is nothing to weigh. We never file it on our own. A person opens it
+    # and decides.
+    certainty: not_applicable
+    auto_file: never

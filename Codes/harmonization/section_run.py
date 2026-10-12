@@ -1,0 +1,3804 @@
+"""Run or resume one agent of the harmonization run.
+
+Added (2026-09-30, GEO section run). The owner's go-ahead: "Ok i would rather
+build that now than use a variable session."
+
+CHANGED (2026-09-30, B1 run loop): this module runs one agent of the agent
+table (schema_catalog.AGENTS). survey_run.py runs the 9 agents in order with
+run_agent(). The one-agent command is for tests and reruns:
+
+    python3 Codes/harmonization/harmonize.py <survey folder> --section GEO
+
+After the plan page and its yes, one agent does these steps:
+
+1. It builds or loads the payload of the agent. Each agent has its own
+   current pointer, so one payload does not replace another.
+2. It reads the saved state of each variable of the agent.
+3. The find session runs once per payload revision (billable, within its
+   request limit). Its result is saved and reused on a rerun. CHANGED
+   (2026-10-04, find variables): it covers only the find variables of the
+   agent, the variables that go to the model (run_agent, step 12). The
+   labor-status agent (LS) makes no model find when the survey has a
+   document: code builds its find from the questionnaire extract
+   (questionnaire_extract.find_from_extract). CHANGED (2026-10-05, option
+   B): with no document, or with an extract that holds no question, the LS
+   find is a model find from the column index, as for every other agent.
+4. The fill session runs once for the variables that need a proposal
+   (billable, within its request limit). The evidence is trimmed to the shortlist
+   of the find. A variable that the find marks ``no_source``, and a variable
+   whose fill gives no proposal, get an unresolved proposal from code, with
+   no model call. A failed find gives each variable of the agent an
+   unresolved card, and the run goes on (decision D5).
+5. For each variable in card order: the local Python executor and the
+   Stata block, the checks, the card and the decision. [a] or [k] moves to
+   the next variable. [s] on a model card opens a conversation with the
+   variable's agent (card_conversation.talk, B4b item 13). On the cards
+   that code rules decide, the "waits for" cards and the local-failure
+   card, [s] asks for a note as before. CHANGED (2026-10-05, option B):
+   lstatus is a variable of the LS fill and gets its card between the
+   cards of minlaborage and icls_v. It ran on its own route path
+   (lstatus_pilot.run).
+
+A rerun skips every saved step and starts at the first variable with no
+decision. A skip counts as a decision, for every variable, lstatus
+included. The end line gives the decisions, the requests and the tokens.
+No line holds a data value: names, labels, codes and counts only.
+
+CHANGED (2026-09-30, B1 run loop): approved results feed later cards (spec
+R5). After [a], the run keeps the approved column in memory
+(approved_columns.py). A later payload lists the approvals of the earlier
+agents. The executor and the checker of a later card get the approved
+columns of its parents (schema_catalog.NEEDS). A variable whose parent is
+decided and not approved gets an unresolved card from code, with no model
+call (decision D3). On a rerun, each approval is replayed for free and
+compared with approval.json. The one-agent command replays the approvals of
+the earlier agents and writes nothing for them.
+
+CHANGED (2026-10-01, B4a items 1 to 3): stopping and resuming. Owner (the
+investigation fixes 1 to 3, approved with "yes approve"). With the start
+check of the command (run_start.StartCheck), a saved payload that no longer
+loads is rebuilt only for an agent that the person named in the rebuild
+question; another one stops the run with its cause (decision D8). A direct
+call with no start check keeps the old silent rebuild. A rerun shows
+"replaying, free" while it loads the saved payload and replays each
+approved card. A gateway error (HTTP 429, 500, 502, 503 or 504, a
+connection error or a timeout) in a paid step stops the run with one line
+that names the agent, the step and the status: "Run the command again to
+retry it." The receipt of the interrupted fill says "interrupted", so the
+rerun repeats that fill by itself.
+
+CHANGED (2026-10-03, hotfix): [s] never runs a find or a questionnaire
+read. It uses the held or saved find (saved_find_of), and with none the
+conversation works from the card and the message (owner: "Thats wrong"
+about a new find). The compare build had the same rule; the stack keeps
+the hotfix code.
+
+CHANGED (2026-10-03, compare): when the run asked the benchmark questions,
+[s] on the lstatus card with a note that asks to compare runs one
+comparison session (benchmark_compare.compare_card) in place of the retry.
+Owner, 2026-10-03: "so i can ask it, can you compare our estimates with the
+official report or ILOSTAT?". The card keeps its attempt, and it shows again
+with its COMPARE rows. Another note is the retry of before. (CHANGED
+2026-10-04, lstatus fix A1: the lstatus card opens the card conversation,
+which compares as on every card. The note and this session are gone from the
+run.)
+
+CHANGED (2026-10-04, code compare): before a card of a variable of the
+shortlist shows (Codes/benchmarks/shortlist.py), code computes its stored
+comparison (stored_compare.refresh), so the card shows the COMPARE block
+"stored series, computed by code (no tokens)" with no model request. Owner,
+2026-10-04: "its just code i dont understand why its using reasoning? its
+just code you can run". A run that asked no benchmark question computes
+nothing new. The comparison of the lstatus card starts its live line after
+the token question (before_turn). (The lstatus fix A1 removed that
+comparison from the run: [s] on the lstatus card opens the card
+conversation, which asks the token question first. The lstatus card gets
+its stored comparison in route_review.)
+
+CHANGED (2026-10-03, retry question): the start check asks whether to run
+a failed find again when its agent has find_failed cards with no decision
+and no saved find (run_start.confirm_retry). Owner, 2026-10-03, to the
+question "should a run ask 'The DEM find failed. Run it again? (billable)'
+at the start?": "yes". After a yes, the pre-pass of the agent puts those
+cards into the fill batch, as the refill from a saved find does, so the
+find runs (paid; for LS, the questionnaire read) and the fill gives the
+cards. With no yes, nothing changes and no request starts.
+
+CHANGED (2026-10-04, lstatus fix A1 and A2). Owner, 2026-10-04: "Can you fix
+lstatus? its still based on the old system i think... then the spawn agent
+still ask what should the agent change". The review of lstatus
+(scratchpad/lsreview/REPORT.md, option A) found that the lstatus card kept
+the pilot loop of 2026-09-29.
+
+1. [s] on every lstatus card (the model card, the fill_failed and
+   result_changed cards, and the free copy card labor_age_rule) opens the
+   card conversation with the LAB payload. It replaces the note and the
+   one-message comparison of the lstatus card. A question gets an answer,
+   and a change gives a revised card with no automatic revision. [s] on
+   the lstatus card that waits for a parent says why no agent runs.
+2. The questionnaire read of LS runs only in the pre-pass of the agent (for
+   the find of the batch, or for an lstatus session of this pass), or after
+   a yes to the retry question. The lstatus session and [s] never read. A
+   read that failed earlier, with its find_failed cards, waits for the retry
+   question. A failed lstatus session shows its reason and its requests.
+
+CHANGED (2026-10-05, option B). The lstatus review (2026-10-04), option B:
+"move lstatus onto the normal LS fill with the coming routes". The owner,
+2026-10-05: "yes, we have to make that fix, add that... but please push the
+whole thing". lstatus is a payload variable of LS (schema_catalog.AGENTS), so
+the LS fill fills minlaborage, lstatus and icls_v. The LAB payload, the
+route step, the lstatus session, its live line and its automatic revision
+are gone (lstatus_pilot.py is gone; its shared helpers are in
+run_common.py). These parts stay as code: the labor-age rule and its wait
+(_execute_lstatus, NEEDS), the free copy of a routing-only approval
+(_copied_attempt), the provided comparison, the labor universe in the LS
+fill evidence, the route executor of lstatus and its row-unit gate. The LS
+find: with a document, the questionnaire read and the find that code builds
+from the extract; with no document, the model find from the column index.
+The LS fill evidence holds the column index. [s] on every lstatus card opens
+the card conversation, and [s] on the lstatus card that waits for a parent
+says why no agent runs.
+
+CHANGED (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
+version pairs on one card"). Owner, 2026-10-04: "1 2 6 7 ... I think pretty
+much they are all important". At the card of industrycat_isic or
+occup_isco, code sets the version from the executed codes (pair_step),
+writes the version attempt and runs its free local stages. The card shows
+the version, and one decision decides both. A version that code cannot set
+keeps its own unresolved card after the partner card.
+
+CHANGED (2026-10-07, harmonize-compare, part B). Owner, 2026-10-06: "it only
+needs the one that are not recyclable, and it creates the variable cards
+built by the harmonization from there". When the survey has a current reuse
+plan (<Work>/harmonization/reuse/plan.json of harmonize-compare), each agent
+writes the reused attempts of its variables right after the code attempts
+and before the pre-pass (reuse_attempts, reuse_cards.build_attempts). A
+reused attempt has the origin "reused". It is past the proposal stage, so
+it leaves the fill batch, and find_variables leaves it out of the find. Its
+card shows like a model card, with [a] [s] [k] [c]: [s] opens the
+conversation with the agent (_TALK_FROM), and a parent with no approval
+gives "waits for", as for a model card. A survey with no plan file runs as
+before.
+"""
+from __future__ import annotations
+
+import copy
+from datetime import datetime, timezone
+import functools
+import hashlib
+import inspect
+import json
+from pathlib import Path
+import sys
+from typing import Any, Callable, Mapping, Sequence
+import uuid
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import approved_columns  # noqa: E402
+import benchmark_tools  # noqa: E402
+import card_conversation  # noqa: E402
+import checker_layer  # noqa: E402
+import child_screen  # noqa: E402
+import code_built  # noqa: E402
+import code_cards  # noqa: E402
+import constructions  # noqa: E402
+import data_checks  # noqa: E402
+import document_access  # noqa: E402
+import escape_keys  # noqa: E402
+import payload_builder  # noqa: E402
+import plan_choices  # noqa: E402
+import plan_page  # noqa: E402
+import progress  # noqa: E402
+import proposal_executor  # noqa: E402
+import proposal_review  # noqa: E402
+import proposal_runtime  # noqa: E402
+import questionnaire_extract  # noqa: E402
+import resume_scan  # noqa: E402
+import reuse_cards  # noqa: E402
+import route_chain  # noqa: E402
+import run_common  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_session  # noqa: E402
+import stored_compare  # noqa: E402
+import template_adapter  # noqa: E402
+
+INTERRUPTED = 130
+REVIEW_PENDING = 2
+# CHANGED (2026-09-30, B1 run loop): every agent of the agent table can run.
+# Spec R3: "`--section <code>` runs one agent, for tests and reruns."
+SECTIONS = schema_catalog.AGENT_CODES
+AGENT = "section-run"
+# The limitation text of an unresolved proposal from code, by its origin.
+# CHANGED (2026-09-30, B1 run loop): spec R6 adds four reasons: the find
+# failed, the parent is not approved, the construction cannot run yet, and
+# the approved result changed. The unresolved card shows each one.
+_NEEDED = {
+    "no_source": "A column or a question that holds this variable.",
+    "fill_failed": "A valid proposal from a new fill ([s] on the card).",
+    # CHANGED (2026-10-03, hotfix): [s] no longer runs the find (the text
+    # was "A valid find result. [s] runs the find again."). A rerun runs no
+    # find either: it fills the card only from a saved find (the pre-pass of
+    # run_agent).
+    # CHANGED (2026-10-03, retry question): the text was "A valid find
+    # result. A rerun fills this card when a find is saved." With no saved
+    # find, a rerun now asks to run the find again (run_start.confirm_retry).
+    # Owner, 2026-10-03: "yes".
+    "find_failed": ("A valid find result. A rerun loads a saved find or "
+                    "asks to run it again."),
+    "waits_for": "An approved result of the parent variable.",
+    "cannot_run": "The build that runs this construction.",
+    "result_changed": "A new approval of the new result.",
+    # CHANGED (2026-10-01, B2 new constructions): spec S2, "When prep's
+    # findings are not clear (no household role, no confirmed key, or several
+    # candidates), code builds nothing. hhid and pid then get an unresolved
+    # card that names the problem."
+    "keys_unclear": ("A confirmed unique key from harmonization-prep with a "
+                     "household part and one person-line part."),
+    # CHANGED (2026-10-01, B4a item 5): a fill that stopped at its request
+    # limit, or after 3 requests with no progress, before it finished this
+    # variable. Owner, 2026-10-01: "we need to know if the variable is
+    # missing because its not looked at."
+    "fill_stopped": "A fill that reaches this variable ([s] on the card).",
+    # CHANGED (2026-10-06, Escape stops one variable): a variable that the
+    # person stopped with Escape during the fill. Owner, 2026-10-06: "Yes,
+    # create a key to stop one variable".
+    "person_stopped": "A new fill with your note ([s] on the card).",
+}
+# CHANGED (2026-10-01, B2 new constructions): the variables whose checker
+# context takes the keys of the B2 key plan (decision B2-D32).
+# CHANGED (2026-10-04, build D2a): and hsize, whose household checks group
+# the rows by hhid and the period part of the key.
+_KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q", "hsize")
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the origins of a
+# current attempt of industrycat10 or occup after which code derives the
+# variable, when its detailed variable and the version are approved (spec
+# S7). A cannot_run card counts only when the gate wrote it for a model
+# construction (task.json "strategy"), so a card that the derivation step
+# writes itself never starts the step again.
+# CHANGED (2026-10-01, B4a item 5): fill_stopped counts as fill_failed did,
+# because a stopped fill now writes fill_stopped in place of fill_failed.
+_DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
+                "result_changed")
+# CHANGED (2026-10-01, B4b item 13): the origins of a card on which [s] opens
+# a conversation with the agent (decision B4b-D8): a model card (None) and
+# the unresolved cards of the reasons no_source, find_failed, fill_failed,
+# fill_stopped, cannot_run and result_changed. Owner, 2026-10-01: "lets just
+# do A... then that convesatoin agent can also revise the proposal".
+# CHANGED (2026-10-04, lstatus fix A1): and the free copy card of lstatus
+# (labor_age_rule), whose proposal is a model proposal that runs again with
+# the labor-age rule.
+# CHANGED (2026-10-07, harmonize-compare, part B): and the reused card of
+# the reuse plan (reuse_cards.REUSED). Design section 5.3: "Add "reused" to
+# _TALK_FROM, so [s] opens the card conversation."
+# CHANGED (2026-10-08, the education-age rule): the origin of the free copy
+# of an education result that was saved with the rule pending or before the
+# rule (_copied_attempt). Its proposal is a model proposal that runs again
+# with the rule, as the copy of lstatus with the labor-age rule.
+EDUCATION_AGE_COPY = "education_age_rule"
+# CHANGED (2026-10-09, the lstatus group): the origin of the free copy of a
+# result of an lstatus group variable that was saved without the group
+# record (_group_rule_pending), so it runs again with the group rule. Its
+# proposal is a model proposal, as the copy of the education-age rule.
+# Owner, 2026-10-09: "It should just be everyone in lstatus = 1".
+GROUP_RULE_COPY = "lstatus_group_rule"
+_TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
+              "cannot_run", "result_changed", "labor_age_rule",
+              reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY)
+# CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
+# proposal meets the parent check (decision D3) like a model proposal.
+_PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
+                   GROUP_RULE_COPY)
+# CHANGED (2026-10-08, the data-minimum candidates): the origins of a
+# minimum-age attempt that the data-minimum step reads (minimum_step): a model
+# proposal (None) and the no-source card of code, whose proposal names no
+# column. Owner, 2026-10-08: "it will check the minimum age, it should just
+# present that".
+_MINIMUM_FROM = (None, "no_source")
+# CHANGED (2026-10-04, lstatus fix A1, F8): the line of [s] on the lstatus
+# card that waits for a parent. No agent runs and no note is saved. Before,
+# [s] asked for a note, said "Agent revision requested", and wrote the same
+# card again.
+WAITS_NO_AGENT = ("{variable} waits for {names}. No agent runs until "
+                  "{them} an approved result.")
+# CHANGED (2026-10-05, option B): SESSION_FAILED, the flag line of a failed
+# lstatus session (lstatus fix A2, F13), is gone with that session. A failed
+# lstatus proposal is a failed fill, as for every variable.
+_FAILED_FILL = "The fill gave no valid proposal for this variable."
+# CHANGED (2026-10-01, B4a item 2): the stop line of a gateway error. Owner
+# (the investigation fixes 1 and 2, approved with "yes approve"): "The stop
+# line names the agent, the step and the HTTP status, and says "Run the
+# command again to retry it.""
+GATEWAY_STOP = ("The {agent} {step} stopped: the gateway gave {fault}. Run the "
+                "command again to retry it.")
+# CHANGED (2026-10-03, hotfix): the dim line of [s] when no find is held or
+# saved. [s] then runs no find and no read.
+NO_SAVED_FIND = ("No saved find for {agent}: the agent works from the card "
+                 "and your message.")
+# CHANGED (2026-10-04, find variables): the dim line of a variable that goes
+# to the model when the find of its agent does not cover it. That happens
+# when prep or the folder names change after the find was saved, with the
+# same payload, or when a later build sends a variable to the model. The run
+# starts no new find; the variable gets an entry with no question
+# (covering).
+NOT_IN_FIND = ("The {agent} find does not cover {variable}, so the agent gets "
+               "no question of the find for it.")
+GATEWAY_STOP_NO_STEP = ("The run stopped: the gateway gave {fault}. Run the "
+                        "command again to retry it.")
+# CHANGED (2026-10-06, Escape stops one variable). Owner, 2026-10-05: "so
+# lets say the model is running for a variabel and i want this to stop. how
+# do i do taht", and 2026-10-06: "Yes, create a key to stop one variable".
+# While a fill runs, Escape asks which variable to stop (ask_stop). KEYS
+# gives the key source of each fill (None when stdin is not a terminal), as
+# card_conversation.KEYS does for the [s] conversation. A stopped variable
+# gets the unresolved card of the origin person_stopped: [s] asks for a note
+# and runs one small fill (billable), and [k] skips. A rerun treats that
+# card as a skipped card. Ctrl-C (Ctrl-Break on Windows) still stops the run.
+KEYS: Callable[[], Any] = escape_keys.terminal_keys
+PERSON_STOPPED = proposal_review.PERSON_STOPPED
+STOP_HELP = "Esc stops one variable of this fill."
+STOP_CHOICE = "Stop which variable? {choices} (Enter goes back): "
+STOP_ONE = "Stop {variable}? Type yes to stop it (Enter goes back): "
+STOP_NUMBER = "Type a number from 1 to {count}, or press Enter to go back."
+STOP_NONE = "Nothing was stopped."
+STOPPED_GO_ON = "{variable} stopped. The other variables go on."
+STOPPED_LAST = "{variable} stopped. No variable is left, so the fill stops."
+STOP_TOO_LATE = "{variable} is not open now. Nothing was stopped."
+PERSON_STOP_ISSUE = "You stopped this variable during the fill."
+NO_REVISED_STOPPED = "No revised {variable} proposal: you stopped it."
+
+
+def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
+    """The stop question of Escape during a fill: the variable to stop, or
+    None.
+
+    Added (2026-10-06, Escape stops one variable). With two or more open
+    variables, one line numbers them, and the person types a number. Enter
+    alone, a line with no printable character (an Escape and Enter) and the
+    end of input go back. Another answer gives one line and asks again. With
+    one open variable, only a typed yes stops it, and any other answer goes
+    back. A Ctrl-C at the question goes up and stops the run."""
+    names = [str(name) for name in names]
+    if not names:
+        return None
+
+    def typed(prompt: str) -> str | None:
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            return None
+        return proposal_review._terminal_text(answer).strip()
+
+    if len(names) == 1:
+        answer = typed(STOP_ONE.format(variable=names[0]))
+        return names[0] if answer is not None \
+            and answer.casefold() == "yes" else None
+    choices = "  ".join(f"{number} {name}"
+                        for number, name in enumerate(names, 1))
+    while True:
+        answer = typed(STOP_CHOICE.format(choices=choices))
+        if not answer:
+            return None
+        # CHANGED (2026-10-06, check round 1): a digit that int() does not
+        # read ("²", "①") or a number of more than 4,300 digits asks again.
+        # Before, its ValueError stopped the run.
+        try:
+            number = int(answer) if answer.isdecimal() else 0
+        except ValueError:
+            number = 0
+        if 1 <= number <= len(names):
+            return names[number - 1]
+        screen.mark("fail", STOP_NUMBER.format(count=len(names)), whole=True)
+
+
+def _takes_stop(fill: Callable) -> bool:
+    """True when the fill takes the key source and the stop question (the
+    default fill does; a fill of a test may not). Added (2026-10-06, Escape
+    stops one variable)."""
+    try:
+        parameters = inspect.signature(fill).parameters
+    except (TypeError, ValueError):
+        return False
+    return "keys" in parameters and "stop_question" in parameters
+
+
+# Decision D4: the error types of a receipt written before B4a that a
+# gateway error caused. Such a receipt counts as an interruption, so the
+# rerun repeats its fill.
+_LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
+                                    "APIConnectionError", "APITimeoutError"})
+# CHANGED (2026-10-01, B4a item 3): the stop of decision D8.
+REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
+
+
+class SectionRunError(run_common.RunError):
+    """The section run cannot continue safely. The message is value-free."""
+
+
+class RebuildNotConfirmed(SectionRunError):
+    """A saved payload stopped loading after the start check, and the
+    person did not agree to rebuild it (B4a item 3, decision D8)."""
+
+
+def _failed_receipt(failure: Mapping[str, Any] | None) -> bool:
+    """Whether a failure receipt gives the card fill_failed.
+
+    Added (2026-10-01, B4a item 2). A receipt with the status "failed"
+    does, except a receipt written before B4a whose error type is a gateway
+    error (decision D4): that one is an interruption, and the rerun repeats
+    the fill. An "interrupted" receipt never does."""
+    if not isinstance(failure, Mapping) or failure.get("status") != "failed":
+        return False
+    return failure.get("error_type") not in _LEGACY_GATEWAY_ERRORS
+
+
+class RunState:
+    """The state that the agents of one harmonization run share.
+
+    Added (2026-09-30, B1 run loop). ``usage`` is the one counter of the
+    requests and the tokens of the whole run (spec R3: "One counter serves
+    all agents. A reused saved step counts 0 requests."). ``payloads`` gives
+    the payload of each variable whose agent ran, so the summary line can
+    find its current attempt. ``attempt`` is the attempt of the card that is
+    open, for the "Saved work" line after a safe failure.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved`` holds the approved result
+    columns of the run in memory (spec R5, approved_columns.py).
+
+    CHANGED (2026-10-01, B4a items 1 to 3): ``rebuild`` holds the agents
+    whose saved payload the person agreed to rebuild (None: a direct call,
+    which keeps the silent rebuild). ``resume`` is the saved run of the
+    start check (resume_scan.ResumeScan). ``paid_step`` is (agent, step)
+    while a paid step runs, so a gateway stop can name them.
+
+    CHANGED (2026-10-03, retry question): ``retry`` holds the agents whose
+    failed find the person agreed to run again at the start
+    (run_start.StartCheck.retry). Empty: no find runs again.
+    """
+
+    def __init__(self) -> None:
+        self.usage: dict[str, int] = {"requests": 0, "tokens": 0}
+        self.payloads: dict[str, payload_builder.PayloadBuild] = {}
+        self.attempt: Path | None = None
+        self.approved = approved_columns.ApprovedColumns()
+        self.rebuild: frozenset[str] | None = None
+        self.resume: Any = None
+        self.paid_step: tuple[str, str] | None = None
+        self.retry: frozenset[str] = frozenset()
+        # CHANGED (2026-10-07, harmonize-compare, part B): the lines of a
+        # reuse plan that is not used, said once in a run.
+        self.reuse_said: set[str] = set()
+        # CHANGED (2026-10-07, final guard check, B4): the calculation
+        # binding of the run (section_session.bind_calculations). A change
+        # that a calculation makes turns the tool off for the whole run.
+        self.calc: Any = None
+
+
+def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
+    """The stop line of a gateway error, or None for another error.
+
+    Added (2026-10-01, B4a item 2). It names the agent and the step of
+    ``state.paid_step`` and the fault (for example "HTTP 500")."""
+    fault = section_session.gateway_fault(error)
+    if fault is None:
+        return None
+    if state.paid_step is None:
+        return GATEWAY_STOP_NO_STEP.format(fault=fault)
+    agent, step = state.paid_step
+    return GATEWAY_STOP.format(agent=agent, step=step, fault=fault)
+
+
+def _agent(section: str) -> schema_catalog.Agent:
+    for agent in schema_catalog.AGENTS:
+        if agent.code == section:
+            return agent
+    raise SectionRunError(f"The agent {section} is not in the agent table.")
+
+
+def payload_variables(section: str) -> tuple[str, ...]:
+    """The variables of the payload of one agent: its variables in card
+    order.
+
+    CHANGED (2026-10-05, option B): every variable of the agent. Before, the
+    variable of the route path (lstatus) had its own payload (LAB)."""
+    return tuple(_agent(str(section).upper()).variables)
+
+
+def _load_or_build_payload(
+    survey: Path,
+    *,
+    section: str,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+    approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    rebuild: Any = None,
+) -> payload_builder.PayloadBuild:
+    """The current payload of the agent, or a new build when it is stale
+    or its tasks differ from the payload variables of the agent.
+
+    CHANGED (2026-10-01, B4a item 3): ``rebuild`` is the set of agents
+    that the person agreed to rebuild at the start check. When a saved
+    pointer exists and its payload does not load (or its tasks differ), an
+    agent outside the set stops the run with REBUILD_MIDRUN and its cause.
+    Nothing is rebuilt (decision D8). With ``rebuild`` None (a direct call)
+    the old silent rebuild stays. A missing pointer is a first build and
+    needs no yes.
+
+    CHANGED (2026-09-30, B1 run loop): the variables come from the agent
+    table, without the route variable (CHANGED 2026-10-05, option B: with
+    every variable of the agent, lstatus included). A new build holds the
+    identities of
+    the complete approvals of the earlier agents (``approved_dependencies``),
+    so a fill can declare a dependency on them (spec R5). A current payload
+    whose tasks match is reused as it is, whatever approvals it holds, so its
+    saved attempts stay valid. Decision D4: the run does not reopen them."""
+    variables = payload_variables(section)
+    if not variables:
+        raise SectionRunError(f"The section {section} has no active variable.")
+    if confirmation is None:
+        try:
+            confirmation = plan_choices.confirmed_dataset_confirmation(survey)
+        except plan_choices.DatasetError as error:
+            raise SectionRunError(str(error)) from None
+    try:
+        current = payload_builder.load_current_payload(
+            survey, confirmation=confirmation, section=section)
+        if tuple(current.task_paths) == variables:
+            return current
+        problem = payload_builder.PayloadBuildError(
+            "The payload tasks differ from the agent variables.", cause="code",
+            detail=resume_scan.VARIABLES_CHANGED)
+    except payload_builder.PayloadBuildError as error:
+        problem = error
+    if rebuild is not None and section not in rebuild \
+            and resume_scan.pointer_exists(survey, section):
+        raise RebuildNotConfirmed(REBUILD_MIDRUN.format(
+            code=section, cause=resume_scan.cause_text(
+                getattr(problem, "cause", None), getattr(problem, "detail", None))))
+    return payload_builder.build_and_persist_payload(
+        survey, section=section, assigned_variables=variables,
+        approved_dependencies=dict(approved_dependencies or {}),
+        confirmation=confirmation)
+
+
+def _verified_records(payload: payload_builder.PayloadBuild, section: str):
+    """The shared payload, the tasks and the categorical profile, after the
+    manifest check and the categorical profile hash check (the find's own
+    check)."""
+    return questionnaire_extract._verified_find_inputs(payload, section)
+
+
+def _unresolved_attempt(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    variable: str,
+    *,
+    section: str,
+    origin: str,
+    reason: str | None,
+    waits_for: str | None = None,
+    strategy: str | None = None,
+    model_attempt: str | None = None,
+    sources: list[Mapping[str, Any]] | None = None,
+    logic: str | None = None,
+) -> Path:
+    """Write an unresolved proposal from code in a new attempt, with its
+    task.json and the moved current.json, as a model attempt has them.
+
+    The execute step writes acceptance.json through the recovery path. The
+    checker gives ``blocked`` for the mapping of an unresolved proposal, so
+    the card cannot be approved. [k] and [s] work as on any card.
+
+    CHANGED (2026-09-30, B1 run loop): task.json can also hold ``waits_for``
+    (the parent name), ``strategy`` (the construction that cannot run yet)
+    and ``model_attempt`` (the id of the model attempt that stays in its
+    folder, so that build B2 can use it). ``sources`` are the assembled
+    source columns of that model proposal, so the card names them.
+
+    CHANGED (2026-10-01, B2 new constructions): ``logic`` is the reason of
+    an operation that cannot run, for example "the operation
+    concatenate_padded is built by code only". The card shows it as its
+    LOGIC line. It holds a column name at most, never a value. Stage 2 of B2
+    also writes the problem of prep's key in it, for the origin keys_unclear
+    (for example "prep found no household part in the confirmed key").
+    """
+    if origin not in _NEEDED:
+        raise SectionRunError("The origin of the unresolved proposal is unknown.")
+    shared, tasks, _categorical, _assigned = _verified_records(payload, section)
+    task = tasks[variable]
+    schema = task["output"]["schema"]
+    version = ((schema.get("properties") or {}).get("schema_version") or {}).get(
+        "const", schema_catalog.PROPOSAL_SCHEMA_VERSION)
+    issue = " ".join(str(reason or "").split())[:300] or _FAILED_FILL
+    proposal = {
+        "schema_version": version,
+        "variable": variable,
+        "survey_id": shared["survey"]["id"],
+        "input_revision": copy.deepcopy(payload.input_revision),
+        "shared_payload_sha256": task["shared_payload"]["sha256"],
+        "status": "unresolved",
+        "scope": {"row_unit": shared["scope"]["row_unit"],
+                  "applies_if": {"always": True}, "reference_period": None},
+        "dependencies": [], "dependency_revisions": {},
+        "sources": [copy.deepcopy(dict(item)) for item in sources or []],
+        "evidence": [], "questions": [], "bindings": [],
+        "construction": None, "domain": None,
+        "preserve_and_compare": {
+            "provided_source_ids": [], "preserved_names": [],
+            "comparison": "not_needed",
+            "reason": "An unresolved proposal has no result to compare.",
+        },
+        "limitations": [{"affected_refs": [], "issue": issue,
+                         "needed_evidence": _NEEDED[origin]}],
+    }
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
+    validated, _validation = proposal_runtime.validate_submission(
+        {"variable": variable, "proposal": proposal}, **inputs)
+    root = run_common._harmonization_root(survey)
+    attempts = root / "variables" / variable / "attempts"
+    attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
+                  + f"{variable}-{origin.replace('_', '-')}-"
+                  + uuid.uuid4().hex[:8])
+    attempt = attempts / attempt_id
+    section_session._assert_confined_output(attempt, root)
+    attempts.mkdir(parents=True, exist_ok=True)
+    section_session._assert_confined_output(attempt, root)
+    attempt.mkdir(exist_ok=False)
+    started = datetime.now(timezone.utc).isoformat()
+    section_session._atomic_json(attempt / "task.json", {
+        "schema_version": "1.0",
+        "attempt_id": attempt_id,
+        "agent": AGENT,
+        "variable": variable,
+        "payload_revision": payload.revision,
+        "shared_payload": section_session._artifact_pointer(
+            Path(payload.shared_path), root),
+        "variable_task": section_session._artifact_pointer(
+            Path(payload.task_paths[variable]), root),
+        "started_at_utc": started,
+        "section": section,
+        "origin": origin,
+        **({"waits_for": waits_for} if waits_for else {}),
+        **({"strategy": strategy} if strategy else {}),
+        **({"model_attempt": model_attempt} if model_attempt else {}),
+        **({"logic": logic} if logic else {}),
+    }, root=root)
+    section_session._atomic_json(attempt / "proposal.json", validated, root=root)
+    section_session._atomic_json(attempts.parent / "current.json", {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": attempt_id,
+        "attempt_ref": attempt.relative_to(root).as_posix(),
+        "payload_revision": payload.revision,
+        "task": {
+            "ref": (attempt / "task.json").relative_to(root).as_posix(),
+            "sha256": section_session._sha256(attempt / "task.json"),
+        },
+        "started_at_utc": started,
+    }, root=root)
+    return attempt
+
+
+def _copied_attempt(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    variable: str = "lstatus",
+    origin: str = "labor_age_rule",
+) -> Path:
+    """Copy a saved lstatus proposal into a new attempt from code, so that it
+    runs again with the labor-age rule (free).
+
+    Added (2026-09-30, B1 run loop). Decision D1: "after age (DEM) and
+    minlaborage are approved, the run applies the GLD labor-age rule to
+    lstatus ... Then the lstatus approval is complete". A saved lstatus result
+    with the rule pending cannot change, so the copy holds the same proposal
+    in a new attempt. task.json has the origin ``labor_age_rule``,
+    ``copied_from`` and ``revision_of``, so no automatic revision runs. The
+    copy is valid for the same lstatus payload only.
+
+    CHANGED (2026-10-05, option B): the payload is the LS payload of
+    ``section``, and task.json names that section. It was the LAB payload.
+    The rule and the copy do not change.
+
+    CHANGED (2026-10-08, the education-age rule): ``variable`` and
+    ``origin`` give the copy of an education result with the origin
+    EDUCATION_AGE_COPY, so it runs again with the education-age rule
+    (free). The defaults keep the copy of lstatus.
+
+    CHANGED (2026-10-09, the lstatus group): the origin GROUP_RULE_COPY
+    gives the free copy of a result of an lstatus group variable, so it
+    runs again with the group rule."""
+    shared, tasks, _categorical, _assigned = _verified_records(payload, section)
+    task = tasks[variable]
+    proposal = run_common._read_json(
+        attempt / "proposal.json",
+        "labor-status proposal" if variable == "lstatus" else f"{variable} proposal")
+    if proposal.get("variable") != variable:
+        raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
+    validated, _validation = proposal_runtime.validate_submission(
+        {"variable": variable, "proposal": proposal}, **inputs)
+    root = run_common._harmonization_root(survey)
+    attempts = root / "variables" / variable / "attempts"
+    attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
+                  + f"{variable}-{origin.replace('_', '-')}-" + uuid.uuid4().hex[:8])
+    copy_root = attempts / attempt_id
+    section_session._assert_confined_output(copy_root, root)
+    copy_root.mkdir(exist_ok=False)
+    started = datetime.now(timezone.utc).isoformat()
+    section_session._atomic_json(copy_root / "task.json", {
+        "schema_version": "1.0",
+        "attempt_id": attempt_id,
+        "agent": AGENT,
+        "variable": variable,
+        "payload_revision": payload.revision,
+        "shared_payload": section_session._artifact_pointer(
+            Path(payload.shared_path), root),
+        "variable_task": section_session._artifact_pointer(
+            Path(payload.task_paths[variable]), root),
+        "started_at_utc": started,
+        "section": section,
+        "origin": origin,
+        "copied_from": attempt.name,
+        "revision_of": attempt.name,
+    }, root=root)
+    section_session._atomic_json(copy_root / "proposal.json", validated, root=root)
+    section_session._atomic_json(attempts.parent / "current.json", {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": attempt_id,
+        "attempt_ref": copy_root.relative_to(root).as_posix(),
+        "payload_revision": payload.revision,
+        "task": {
+            "ref": (copy_root / "task.json").relative_to(root).as_posix(),
+            "sha256": section_session._sha256(copy_root / "task.json"),
+        },
+        "started_at_utc": started,
+    }, root=root)
+    return copy_root
+
+
+def _labor_age_pending(attempt: Path) -> bool:
+    """True when the saved lstatus result of the attempt has the labor-age
+    rule pending."""
+    try:
+        result = proposal_review._read_result(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    gate = ((result or {}).get("diagnostics") or {}).get("labor_age_gate")
+    return isinstance(gate, Mapping) and gate.get("status") == "pending_dependencies"
+
+
+def _education_age_pending(attempt: Path) -> bool:
+    """True when the saved result of a variable of the education-age rule
+    has the rule pending, or was saved before the rule and has no record of
+    it (Added 2026-10-08, the education-age rule)."""
+    variable = attempt.parent.parent.name
+    try:
+        if not template_adapter.education_age_rules(variable):
+            return False
+        result = proposal_review._read_result(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    if not isinstance(result, Mapping):
+        return False
+    gate = (result.get("diagnostics") or {}).get(
+        proposal_executor.EDUCATION_AGE_GATE)
+    return not isinstance(gate, Mapping) or gate.get("status") != "applied"
+
+
+def _group_rule_pending(attempt: Path) -> bool:
+    """True when the saved result of a variable of an lstatus group has no
+    record of the group rule of this build: no template universe (saved
+    before the rule, or with lstatus not approved), or a template universe
+    with no "answered" (saved on 2026-10-08).
+
+    Added (2026-10-09, the lstatus group)."""
+    variable = attempt.parent.parent.name
+    try:
+        if template_adapter.lstatus_rule(variable) is None:
+            return False
+        result = proposal_review._read_result(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    if not isinstance(result, Mapping):
+        return False
+    held = (result.get("diagnostics") or {}).get(proposal_executor.TEMPLATE_UNIVERSE)
+    return not isinstance(held, Mapping) or "answered" not in held
+
+
+def _failed_on_group_checks(attempt: Path) -> bool:
+    """True when the saved checker report of the attempt failed, and each
+    failed or blocked check is one of the three universe checks of the
+    lstatus groups (checker_layer.LSTATUS_GROUP_CODES).
+
+    Added (2026-10-09, the lstatus group). These checks are review lines
+    now, so the free copy of such a result is approvable."""
+    try:
+        checker = proposal_review._read_checker(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        return False
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    findings = report.get("findings") if isinstance(report, Mapping) else None
+    blocking = [item.get("check") for item in findings or []
+                if isinstance(item, Mapping)
+                and item.get("status") in proposal_review.BLOCKING_STATUSES]
+    return isinstance(checker, Mapping) and checker.get("status") == "fail" \
+        and bool(blocking) \
+        and all(check in checker_layer.LSTATUS_GROUP_CODES for check in blocking)
+
+
+def _origin(attempt: Path | None) -> str | None:
+    """The origin of an attempt from code, or None for a model attempt."""
+    if attempt is None:
+        return None
+    try:
+        task = run_common._read_json(attempt / "task.json", "attempt task")
+    except run_common.RunError:
+        return None
+    origin = task.get("origin")
+    return origin if isinstance(origin, str) else None
+
+
+def _current_proposals(survey: Path, payload: payload_builder.PayloadBuild,
+                       variable: str, names: Sequence[str]
+                       ) -> dict[str, Mapping[str, Any]]:
+    """The proposals of the current attempts of ``names`` under the same
+    payload, for the data minimum of ed_mod_age or minlaborage, else {}.
+
+    Added (2026-10-07, the later list, item b). A variable with no current
+    attempt of this payload, or with no readable proposal, is left out. The
+    read never stops the run: the record only adds a flag.
+
+    CHANGED (2026-10-08, the data-minimum candidates): minlaborage reads
+    the lstatus proposal too, for the candidates of its data minimum
+    (proposal_executor.DATA_MINIMUM_PROPOSALS). It was ed_mod_age only."""
+    if variable not in proposal_executor.MINIMUM_AGE_VARIABLES:
+        return {}
+    found: dict[str, Mapping[str, Any]] = {}
+    for name in names:
+        try:
+            attempt = run_common._current_attempt(survey, payload, variable=name)
+            if attempt is None or not (attempt / "proposal.json").is_file():
+                continue
+            proposal = run_common._read_json(attempt / "proposal.json",
+                                             f"{name} proposal")
+        except (run_common.RunError, OSError, ValueError):
+            continue
+        if isinstance(proposal, Mapping) and proposal.get("variable") == name:
+            found[name] = proposal
+    return found
+
+
+def _data_minimum_inputs(survey: Path, payload: payload_builder.PayloadBuild,
+                         section: str, variable: str
+                         ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, Any]]]:
+    """The current proposals that the data minimum of ``variable`` reads, and
+    its candidate columns (proposal_executor.data_minimum_candidates).
+
+    Added (2026-10-08, the data-minimum candidates). Owner, 2026-10-08: "it
+    needs to identfiy out of all the candidates it addressed during the
+    fill, it will check the minimum age, it should just present that". The
+    candidates come from the current proposals and from the shortlist of the
+    saved find. A find that does not load gives no shortlist. The read never
+    stops the run and never starts a model request. Names only."""
+    others = _current_proposals(
+        survey, payload, variable,
+        proposal_executor.DATA_MINIMUM_PROPOSALS.get(variable, ()))
+    try:
+        saved = questionnaire_extract.load_saved_find(survey, payload,
+                                                      section=section)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        saved = None
+    shortlist = saved.get("shortlist") if isinstance(saved, Mapping) else None
+    return others, proposal_executor.data_minimum_candidates(variable, others,
+                                                             shortlist)
+
+
+def _data_minimum_origin(attempt: Path) -> str | None:
+    """The place of the column of a code attempt of a minimum age that code
+    picked from the candidates (task.json data_minimum_origin), else None
+    (Added 2026-10-08, the data-minimum candidates)."""
+    try:
+        task = run_common._read_json(attempt / "task.json", "attempt task")
+    except run_common.RunError:
+        return None
+    found = task.get("data_minimum_origin")
+    return found if task.get("origin") == code_built.CODE_BUILT \
+        and isinstance(found, str) and found else None
+
+
+def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[str, Any]:
+    """The person keys and the period keys of the assembled dataset, for
+    the key checks of wave. Names only.
+
+    Added (2026-09-30, B1 run loop). Spec R5: "The key checks of wave get
+    person_keys and period_keys from unique-id-findings.json." The person
+    keys are the confirmed unique key of the master dataset, when each key
+    is an assembled column. The period keys hold the shared period column of
+    the assembly plan when it is in that key. With no file, no key goes in,
+    and the check stays blocked.
+
+    CHANGED (2026-10-07, the later list, item d): the period keys are the
+    parts of the person keys whose prep role is period
+    (payload_builder.period_key_columns), the rule of the payload scope and
+    of the key plan of hhid and pid. They were the shared period column of
+    the assembly plan, so the wave check and the payload could name two
+    different period keys. The master record is the one of
+    payload_builder.prep_master_records, so a key that the duplicate step
+    resolved counts too."""
+    # CHANGED (2026-10-01, B2 new constructions): the trusted file read is
+    # code_built.findings_masters, which the B2 key plan also reads (B2 plan,
+    # R5). The rule here does not change: the first master record.
+    masters = code_built.findings_masters(survey)
+    if not masters:
+        return {}
+    record = masters[0]
+    key = record.get("candidate_key")
+    keys: list[str] | None = None
+    if record.get("status") == "unique_primary_key_found" \
+            and isinstance(key, list) and key \
+            and all(isinstance(name, str) and name in payload.available_columns
+                    for name in key):
+        keys = list(key)
+    if keys is None:
+        return {}
+    period = payload_builder.period_key_columns(masters, keys)
+    return {"person_keys": keys, "period_keys": period}
+
+
+def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
+                shared: Mapping[str, Any], *,
+                proposal: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The checker context keys of build B2 for one variable.
+
+    Added (2026-10-01, B2 new constructions). The six survey constants get
+    ``metadata_expected``, the folder values (spec S1), so the check
+    metadata_value compares each value with the folder. hhid, pid, weight
+    and weight_q get the keys of the B2 key plan when prep's key is clear
+    (decision B2-D32): ``period_keys`` for all four, and ``person_keys``,
+    ``household_keys`` and, for pid, ``unique_pid`` for hhid and pid. These
+    keys come after the B1 keys, so they win. wave keeps the B1 keys. With
+    no clear key, every variable keeps the B1 keys. Names only.
+
+    CHANGED (2026-10-01, B4b item 16): weight and weight_q get the key
+    ``weight_rule``, the facts of code_built.weight_facts for the source
+    column of the proposal (the source of a copy, of a retained column or of
+    divide_by_periods). Owner, 2026-10-01: "compare the sums with the
+    population of the weight's universe". The facts hold sums and ratios
+    only."""
+    found: dict[str, Any] = {}
+    if variable in code_built.CONSTANTS:
+        found["metadata_expected"] = code_built.expected_constants(survey)
+    if variable in _KEY_PLAN_VARIABLES:
+        plan = code_built.key_plan(code_built.findings_masters(survey), before,
+                                   run_common._column_types(shared))
+        if isinstance(plan, code_built.KeyPlan):
+            found["period_keys"] = plan.period_keys
+            if variable in code_built.KEYS:
+                found["person_keys"] = plan.person_keys
+                found["household_keys"] = plan.household_keys
+                if variable == "pid":
+                    found["unique_pid"] = True
+    if variable in schema_catalog.WEIGHT_VARIABLES and isinstance(proposal, Mapping):
+        construction = proposal.get("construction")
+        source = construction.get("source_id") if isinstance(construction, Mapping) else None
+        if isinstance(source, str):
+            facts = code_built.weight_facts(survey, shared, before, source)
+            if facts is not None:
+                found["weight_rule"] = facts
+    return found
+
+
+def _documented_version(survey: Path, payload: payload_builder.PayloadBuild,
+                        section: str, detail: Mapping[str, Any]
+                        ) -> tuple[str | None, str | None]:
+    """The version that a checked document of the approved detailed proposal
+    names, and the words of its evidence (code_built.documented_version).
+
+    Added (2026-10-01, B3, R2). The page texts come from the trusted shared
+    payload and the saved find, as for the checker (_runtime_inputs). The
+    labels are the variable label and the effective label of each payload
+    column. An error of a page read gives no page text. This step makes no
+    paid request."""
+    shared, _tasks, _categorical, _assigned = _verified_records(payload, section)
+    try:
+        saved = questionnaire_extract.load_saved_find(survey, payload, section=section)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        saved = None
+    try:
+        documents = run_common._questionnaire_text(survey, shared, detail, saved)
+    except run_common.RunError:
+        documents = {}
+    labels: dict[str, list[str]] = {}
+    for column in shared.get("columns") or []:
+        if isinstance(column, Mapping) and isinstance(column.get("variable"), str):
+            labels[column["variable"]] = [
+                text for text in (column.get("variable_label"),
+                                  column.get("effective_variable_label"))
+                if isinstance(text, str) and text]
+    return code_built.documented_version(detail, documents, labels)
+
+
+def _classification_context(variable: str, proposal: Mapping[str, Any],
+                            saved: Mapping[str, Any] | None,
+                            attempt: Path | None) -> dict[str, Any]:
+    """The checker context keys of the industry and occupation cards.
+
+    Added (2026-10-01, B2 new constructions, stage 3). Spec S7: "give the
+    classification_reference check its reference from the bundled lists, so
+    it no longer shows "blocked"". industrycat_isic and occup_isco get
+    ``classification_reference`` (the declared version and its bundled list)
+    and ``classification_candidate_columns`` (the saved find shortlist of the
+    variable, decision B2-D19). A derived industrycat10 or occup that
+    compares with a broad column gets ``comparison_maps``: the map of the
+    model's broad proposal, which task.json names (``model_attempt``). Codes,
+    names and versions only."""
+    found: dict[str, Any] = {}
+    kind = code_built.CLASSIFICATION_OF.get(variable)
+    if kind is not None:
+        domain = proposal.get("domain")
+        revision = domain.get("target_revision") if isinstance(domain, Mapping) else None
+        lists = constructions.classifications.code_lists(kind)
+        if isinstance(revision, str) and revision in lists:
+            found["classification_reference"] = {
+                "revision": revision, "codes": sorted(lists[revision])}
+        entry = ((saved or {}).get("shortlist") or {}).get(variable) \
+            if isinstance(saved, Mapping) else None
+        if isinstance(entry, Mapping):
+            columns = entry.get("columns") if not entry.get("no_source") else []
+            found["classification_candidate_columns"] = sorted(
+                str(name) for name in columns or [] if isinstance(name, str))
+    # CHANGED (2026-10-01, B3, R2): a version card whose task.json holds the
+    # documented version (version_step) gets it as the trusted value of the
+    # check metadata_value. Owner: "Yes, the documented version wins!"
+    if variable in schema_catalog.CODE_DERIVED and attempt is not None:
+        documented = proposal_review._task_record(attempt).get("documented_version")
+        # CHANGED (2026-10-04, build D2b): the target version of a crosswalk
+        # table is a trusted value too (task.json table_version).
+        documented = documented or proposal_review._task_record(attempt).get(
+            "table_version")
+        if isinstance(documented, str) and documented:
+            found["metadata_expected"] = {variable: documented}
+    compare = proposal.get("preserve_and_compare")
+    provided = compare.get("provided_source_ids") if isinstance(compare, Mapping) else None
+    if variable in schema_catalog.CODE_INPUTS and attempt is not None \
+            and constructions.operation_of(proposal.get("construction")) \
+            in constructions.DERIVED_OPERATIONS and provided:
+        task = proposal_review._task_record(attempt)
+        model = task.get("model_attempt")
+        if isinstance(model, str) and model and "/" not in model and model != ".." \
+                and (attempt.parent / model / "proposal.json").is_file():
+            model_proposal = run_common._read_json(
+                attempt.parent / model / "proposal.json", "model proposal")
+            maps = {}
+            for source in provided:
+                rows = code_built.model_map(model_proposal, source)
+                if rows is not None:
+                    maps[source] = rows
+            if maps:
+                found["comparison_maps"] = maps
+    return found
+
+
+def _runtime_inputs(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    proposal: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    task: Mapping[str, Any],
+    *,
+    section: str,
+    variable: str,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved_names: Sequence[str] = (),
+    attempt: Path | None = None,
+) -> dict[str, Any]:
+    """The trusted runtime inputs of one variable.
+
+    The quotes are checked against the page text and the saved find only.
+    This step never starts a find, so it never makes a paid request.
+
+    CHANGED (2026-09-30, B1 run loop): the refusal of a dependency is gone
+    (spec R5). ``approved_names`` are the approved columns that the executor
+    takes outside the declared dependencies; the checker reads only these
+    names as trusted columns (the context key ``approved_columns``). The
+    context also gets the keys of the key checks (_key_context).
+
+    CHANGED (2026-10-01, B2 new constructions): the context key
+    ``column_formats`` holds the trusted display format of each column, for
+    the date operations of the executor and the checker. It stays in the
+    checker context, because run_submission takes no such parameter.
+
+    CHANGED (2026-10-01, B2 new constructions, stage 3): the keys of the
+    industry and occupation cards (_classification_context). ``attempt`` is
+    the attempt of the proposal, so a derived card finds the model's map."""
+    inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                           variable=variable)
+    before = column_loader() if column_loader is not None \
+        else run_common._load_columns(payload)
+    try:
+        saved = questionnaire_extract.load_saved_find(survey, payload,
+                                                      section=section)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        saved = None
+    scope = shared["scope"]
+    inputs.update({
+        "before": before,
+        "checker_context": {
+            "actual_revision": payload.input_revision,
+            "row_keys": list(scope["row_key"]),
+            "row_key_receipt": {
+                "input_revision": payload.input_revision,
+                "row_keys": list(scope["row_key"]),
+                "row_count": scope["row_count"],
+            },
+            "evidence_documents": run_common._questionnaire_text(
+                survey, shared, proposal, saved),
+            "approved_columns": sorted(str(name) for name in approved_names),
+            "column_formats": run_common._column_formats(shared),
+            **_key_context(survey, payload),
+            **_b2_context(survey, variable, before, shared, proposal=proposal),
+            **_classification_context(variable, proposal, saved, attempt),
+        },
+        "column_types": run_common._column_types(shared),
+    })
+    return inputs
+
+
+def _execute_and_persist(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    status: Callable[..., None] | None = None,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved: approved_columns.ApprovedColumns | None = None,
+    pins: Mapping[str, str] | None = None,
+) -> proposal_review.ResumeState:
+    """Validate, execute and check one saved proposal, then persist aggregates.
+
+    CHANGED (2026-10-04, build D2b): ``pins`` are more result revisions for
+    ``approved_inputs`` of result.json. The version of the pair card pins
+    the result of its partner attempt, which [a] then approves with it, so
+    a later new approval of the partner makes the version stale (decision
+    D4), as before the pair card.
+
+    The Stata block must write the proposal (render_required=True), so no
+    person can approve a number that the do-file cannot make.
+
+    CHANGED (2026-10-01, B1 run loop, verifier round 2): an unresolved
+    proposal does not need its block, because a person cannot approve its
+    card. Spec R6: "One short card for every unresolved case". The template
+    refuses an unresolved block over an assembled column with the name of
+    the variable (for example a raw weight). The saved block is then one
+    Stata comment, and the card shows its LOGIC reason.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved`` is the store of the
+    approved columns of the run. The executor takes the declared dependencies
+    and the parents of the variable (schema_catalog.NEEDS) from it, and the
+    store keeps the result column for [a]. result.json records the
+    revisions of those columns (``approved_inputs``).
+
+    CHANGED (2026-10-05, option B): an lstatus attempt runs _execute_lstatus,
+    the step of lstatus_pilot._execute_and_persist: the lstatus executor, the
+    labor-age rule and the block that may not write every route."""
+    variable = attempt.parent.parent.name
+    if variable == LSTATUS:
+        return _execute_lstatus(survey, payload, attempt, section=section,
+                                status=status, column_loader=column_loader,
+                                approved=approved)
+    shared, tasks, categorical, _assigned = _verified_records(payload, section)
+    if variable not in tasks:
+        raise SectionRunError(f"The {section} payload has no {variable} task.")
+    task = tasks[variable]
+    proposal, proposal_sha256 = run_common._read_json_snapshot(
+        attempt / "proposal.json", f"{variable} proposal")
+    if proposal.get("variable") != variable:
+        raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
+    if not (attempt / section_session.ACCEPTANCE_RECEIPT).exists():
+        inputs = run_common._validation_inputs(payload, proposal, shared, task,
+                                               variable=variable)
+        validated, validation = proposal_runtime.validate_submission(
+            {"variable": variable, "proposal": proposal}, **inputs)
+        if validated != proposal:
+            raise SectionRunError(
+                f"Local validation returned a different {variable} proposal.")
+        run_common._recover_acceptance(
+            attempt, validation, proposal_sha256=proposal_sha256,
+            variable=variable)
+    else:
+        run_common._verify_acceptance(attempt, proposal_sha256,
+                                      variable=variable)
+    chosen = (approved.inputs_for(variable, proposal) if approved is not None
+              else approved_columns.NO_INPUTS)
+    inputs = _runtime_inputs(survey, payload, proposal, shared, task,
+                             section=section, variable=variable,
+                             column_loader=column_loader,
+                             approved_names=tuple(chosen.approved_columns),
+                             attempt=attempt)
+    # CHANGED (2026-10-01, B1 run loop, verifier round 1): an approved
+    # column takes the place of the assembled column with its name, as in
+    # the do-file after the earlier block. The executor and the checker read
+    # the same columns.
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    # dependency takes that place too.
+    inputs["before"] = proposal_executor.columns_for_block(
+        inputs["before"], chosen.approved_columns,
+        dependency_columns=chosen.dependency_columns)
+    executor = proposal_executor.VariableRuntimeExecutor(
+        proposal, inputs["before"], copy_inputs=False,
+        dependency_columns=dict(chosen.dependency_columns),
+        dependency_revisions=dict(chosen.dependency_revisions),
+        approved_columns=dict(chosen.approved_columns),
+        column_types=inputs["column_types"], categorical_profiles=categorical,
+        column_formats=inputs["checker_context"]["column_formats"])
+    tell = status or (lambda **_: None)
+
+    def run_block(block: str) -> Any:
+        tell(action=f"calculating {variable} for "
+                    f"{shared['scope']['row_count']:,} rows")
+        execution = executor(block)
+        tell(action="running checks")
+        return execution
+
+    checked = proposal_runtime.run_submission(
+        {"variable": variable, "proposal": proposal},
+        executor=run_block,
+        defensive_copy_before=False,
+        render_required=proposal.get("status") != "unresolved",
+        **inputs,
+    )
+    if executor.last_execution is None:
+        raise SectionRunError(f"The restricted {variable} executor returned no result.")
+    result = executor.last_execution.result
+    if approved is not None:
+        approved.hold(attempt, variable, result.after[variable],
+                      result.result_revision)
+    display = executor.last_execution.display
+    if variable in proposal_executor.MINIMUM_AGE_VARIABLES:
+        # CHANGED (2026-10-04, the minimum ages): the youngest approved age
+        # with an answer in the column that the proposal names. Owner,
+        # 2026-10-04: "it should still show unresolved, BUT somewhere it
+        # should show the minimum age with non-missing values". It is a
+        # display only: the result and its pins do not change, and a
+        # skipped age gives no "waits for age" card.
+        # CHANGED (2026-10-07, the later list, item b): the current
+        # proposals of school, educat7 and educat_orig too, so the record
+        # names the attainment variable when the column of ed_mod_age is the
+        # attainment question.
+        # CHANGED (2026-10-08, the data-minimum candidates): a proposal that
+        # names no column gets the candidates that code picks, and so does
+        # a code attempt whose column code picked (task.json
+        # data_minimum_origin). So a resolved card keeps its cross-check.
+        # A proposal that names its own column keeps the record of before.
+        others, candidates = _data_minimum_inputs(survey, payload, section,
+                                                  variable)
+        origin = _data_minimum_origin(attempt)
+        named = proposal_executor.data_minimum_source(proposal) is not None
+        display = {**display, proposal_executor.DATA_MINIMUM:
+                   proposal_executor.data_minimum(
+                       proposal, inputs["before"],
+                       approved.column("age") if approved is not None else None,
+                       others=others,
+                       candidates=candidates if origin is not None or not named
+                       else None,
+                       origin=origin)}
+    if variable in schema_catalog.ROUTE_VARIABLES:
+        # CHANGED (2026-10-04, routes build, addition C): the classification
+        # of the saved find ("one question" or "several questions"), read
+        # again on each run. A card conversation attempt that changed it
+        # names the person. Owner, 2026-10-04: "it should first classify if
+        # this is a multi-varianle of multi-qeuestion resopnse".
+        try:
+            saved = questionnaire_extract.load_saved_find(survey, payload,
+                                                          section=section)
+        except (section_session.SectionSessionError, OSError, ValueError,
+                AttributeError, TypeError, KeyError):
+            saved = None
+        record = route_chain.classification_record(saved, variable, proposal,
+                                                   attempt.name)
+        if record is not None:
+            display = {**display, proposal_review.CLASSIFICATION: record}
+    return proposal_review.persist_checked_attempt(
+        attempt, checked, execution_display=display,
+        approved_inputs={**dict(pins or {}), **dict(chosen.pins)})
+
+
+# CHANGED (2026-10-05, option B): the variable with the labor-age rule, the
+# provided comparison and the free copy (decision D1).
+LSTATUS = "lstatus"
+
+
+def _lstatus_runtime_inputs(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    proposal: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    task: Mapping[str, Any],
+    *,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved_names: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The trusted runtime inputs of an lstatus proposal: the validation
+    inputs with the row units person and person_period, the assembled
+    columns, and the checker context.
+
+    Moved (2026-10-05, option B) from lstatus_pilot._runtime_inputs, with no
+    change to the rule. A quote matches the page text or the saved
+    questionnaire extract (questionnaire_extract.saved_extract), as before.
+    The columns come from the column loader of the run when it is given.
+
+    CHANGED (2026-09-30, B1 run loop): the refusal of a dependency is gone.
+    Spec R5: "Remove the two refusals (section_run.py:216,
+    lstatus_pilot.py:527) and pass the dependency columns and revisions to
+    both executors." ``approved_names`` are the approved columns that the
+    executor takes outside the declared dependencies (decision D1: age and
+    minlaborage). The checker reads only these names as trusted columns
+    (the context key ``approved_columns``)."""
+    inputs = run_common._validation_inputs(payload, proposal, shared, task)
+    scope = shared["scope"]
+    row_count = scope["row_count"]
+    before = column_loader() if column_loader is not None \
+        else run_common._load_columns(payload)
+    try:
+        extract = questionnaire_extract.saved_extract(
+            survey, payload, shared, task)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        # A quote then matches the page text only, as before.
+        extract = None
+    inputs.update({
+        "before": before,
+        "checker_context": {
+            "actual_revision": payload.input_revision,
+            "row_keys": list(scope["row_key"]),
+            "row_key_receipt": {
+                "input_revision": payload.input_revision,
+                "row_keys": list(scope["row_key"]),
+                "row_count": row_count,
+            },
+            "evidence_documents": run_common._questionnaire_text(
+                survey, shared, proposal, extract),
+            "approved_columns": sorted(str(name) for name in approved_names),
+        },
+        "column_types": run_common._column_types(shared),
+    })
+    return inputs
+
+
+def _execute_lstatus(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    status: Callable[..., None] | None = None,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved: approved_columns.ApprovedColumns | None = None,
+) -> proposal_review.ResumeState:
+    """Validate, execute and check one saved lstatus proposal, then persist
+    aggregates.
+
+    Moved (2026-10-05, option B) from lstatus_pilot._execute_and_persist,
+    with no change to the rule. The lstatus review (2026-10-04), option B:
+    "B must keep these parts as code: The labor-age rule and its wait (D1
+    and D3). Only lstatus_pilot._execute_and_persist sets labor_age_rule."
+    The payload is the LS payload; it was the LAB payload. The payload
+    records come through the manifest check of the lstatus task
+    (run_common._payload_records), as before. ``section`` names the agent of
+    the attempt. The columns come from the column loader of the run when it
+    is given.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved`` is the store of the
+    approved columns of the run (approved_columns.ApprovedColumns). The
+    executor takes the approved age and minlaborage, and the run applies the
+    labor-age rule in Python and in the Stata block. Decision D1: "after age
+    (DEM) and minlaborage are approved, the run applies the GLD labor-age
+    rule to lstatus". The store keeps the result column for [a]."""
+    shared, task = run_common._payload_records(payload)
+    proposal, proposal_sha256 = run_common._read_json_snapshot(
+        attempt / "proposal.json", "labor-status proposal"
+    )
+    acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
+    if not acceptance_path.exists():
+        validation_inputs = run_common._validation_inputs(payload, proposal,
+                                                          shared, task)
+        validated, validation = proposal_runtime.validate_submission(
+            {"variable": LSTATUS, "proposal": proposal},
+            **validation_inputs,
+        )
+        if validated != proposal:
+            raise SectionRunError(
+                "Local validation returned a different labor-status proposal."
+            )
+        run_common._recover_acceptance(
+            attempt, validation, proposal_sha256=proposal_sha256
+        )
+    else:
+        run_common._verify_acceptance(attempt, proposal_sha256)
+    chosen = (approved.inputs_for(LSTATUS, proposal) if approved is not None
+              else None)
+    dependency_columns = dict(chosen.dependency_columns) if chosen else {}
+    approved_names = dict(chosen.approved_columns) if chosen else {}
+    inputs = _lstatus_runtime_inputs(survey, payload, proposal, shared, task,
+                                     column_loader=column_loader,
+                                     approved_names=tuple(approved_names))
+    # CHANGED (2026-10-01, B1 run loop, verifier round 1): the approved age
+    # takes the place of a raw column age, as in the do-file after the age
+    # block (`clonevar age_orig = age`, `drop age`, `rename ... age`). The
+    # executor and the checker read the same columns.
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    # dependency takes that place too.
+    inputs["before"] = proposal_executor.columns_for_block(
+        inputs["before"], approved_names,
+        dependency_columns=dependency_columns)
+    executor = proposal_executor.LstatusRuntimeExecutor(
+        proposal, inputs["before"], copy_inputs=False,
+        dependency_columns=dependency_columns,
+        dependency_revisions=dict(chosen.dependency_revisions) if chosen else {},
+        approved_columns=approved_names,
+    )
+    labor_age_rule = {"age", "minlaborage"} <= {*dependency_columns,
+                                                 *approved_names}
+    tell = status or (lambda **_: None)
+
+    def run_routes(block: str) -> Any:
+        tell(action=f"applying routes to {shared['scope']['row_count']:,} rows")
+        execution = executor(block)
+        tell(action="running checks")
+        return execution
+
+    # CHANGED (2026-09-29, check cleanup): the Stata template may not write
+    # every route. The labor-status executor ignores the block, so the run
+    # continues and the card shows the reason as one note.
+    checked = proposal_runtime.run_submission(
+        {"variable": LSTATUS, "proposal": proposal},
+        executor=run_routes,
+        defensive_copy_before=False,
+        render_required=False,
+        labor_age_rule=labor_age_rule,
+        **inputs,
+    )
+    if executor.last_execution is None:
+        raise SectionRunError(
+            "The restricted labor-status executor returned no result."
+        )
+    result = executor.last_execution.result
+    if approved is not None:
+        approved.hold(attempt, LSTATUS, result.after[LSTATUS],
+                      result.result_revision)
+    return proposal_review.persist_checked_attempt(
+        attempt,
+        checked,
+        execution_display=executor.last_execution.display,
+        approved_inputs=dict(chosen.pins) if chosen else None,
+    )
+
+
+def _cannot_run(
+    attempt: Path,
+    *,
+    column_formats: Mapping[str, str] | None = None,
+) -> tuple[str, list[dict[str, Any]], str | None] | None:
+    """The strategy of a proposal that the runtime cannot run, with its
+    assembled source columns and the reason of an operation, or None.
+
+    Added (2026-09-30, B1 run loop). Spec R6: "A model proposal whose
+    strategy is outside the four that run gets this card. Keep the model
+    proposal in its attempt, so that B2 can use it." An unresolved proposal
+    has no construction, so it runs as before.
+
+    CHANGED (2026-10-01, B2 new constructions): the runnable gate of the B2
+    plan (section 1.4). A model construction runs when its strategy is one
+    of the four and it has no operation, or when its operation is not
+    code-only. A code attempt (origin code_built) runs with its code-only
+    operation. A date operation runs only on a Stata daily date or datetime
+    column (``column_formats``, the trusted display formats). The third
+    value is the reason of an operation for task.json ``logic``, or None
+    for a strategy outside the four."""
+    proposal = run_common._read_json(attempt / "proposal.json",
+                                     "attempt proposal")
+    construction = proposal.get("construction")
+    if not isinstance(construction, Mapping):
+        return None
+    strategy = construction.get("strategy")
+    sources = [dict(item) for item in proposal.get("sources") or []
+               if isinstance(item, Mapping)
+               and item.get("kind") in {"raw_answer", "provided_classification"}]
+    operation = constructions.operation_of(construction)
+    if operation is not None:
+        known = schema_catalog.OPERATIONS.get(operation)
+        if known is None:
+            return str(strategy), sources, None
+        if known.code_only and _origin(attempt) != "code_built":
+            return str(strategy), sources, constructions.code_only_reason(operation)
+        if operation in constructions.DATE_OPERATIONS:
+            source = construction.get("source_id")
+            if constructions.date_kind((column_formats or {}).get(source)) is None:
+                return str(strategy), sources, constructions.not_a_date(str(source))
+        return None
+    if strategy in section_session.EXECUTABLE_STRATEGIES:
+        return None
+    # CHANGED (2026-10-04, routes for every category variable): the routes
+    # of a category variable run (section_session.route_variables). The
+    # routes of another variable still get this card. Owner, 2026-10-04: "yes
+    # do that".
+    # CHANGED (2026-10-05, the number routes): the routes of firmsize_l,
+    # firmsize_u and wage_no_compen run too. The comment named
+    # wage_no_compen as a variable whose routes get this card.
+    if strategy == section_session.ROUTE_STRATEGY and \
+            section_session.route_variables([str(proposal.get("variable"))]):
+        return None
+    return str(strategy), sources, None
+
+
+def _failure_record(attempt: Path) -> dict[str, Any] | None:
+    """The failure.json of a model attempt, or None when it has none."""
+    path = attempt / "failure.json"
+    if not path.is_file():
+        return None
+    return run_common._read_json(path, "attempt failure receipt")
+
+
+def parent_state(survey: Path, state: RunState,
+                 parent: str) -> code_cards.ParentState | None:
+    """The decision of the parent of an automatic variable, or None while
+    the parent is open.
+
+    Added (2026-10-01, B2 new constructions). Spec S4: "A parent that is
+    skipped or unresolved makes it unresolved". The parent is approved when
+    its column is in the store of the run (state.approved). Else the class
+    of its current attempt decides: skipped or unresolved. The card loop and
+    the counts call this one function, so both give the same record id."""
+    payload = state.payloads.get(parent)
+    if payload is None:
+        return None
+    attempt = run_common._current_attempt(survey, payload, variable=parent)
+    if attempt is None:
+        return None
+    if parent in state.approved:
+        proposal = run_common._read_json(attempt / "proposal.json",
+                                         "attempt proposal")
+        result = proposal_review._read_result(attempt) or {}
+        diagnostics = result.get("diagnostics")
+        return code_cards.ParentState(
+            name=parent, decision="approved", attempt=attempt.name,
+            values=state.approved.column(parent),
+            identity=state.approved.identity(parent), proposal=proposal,
+            diagnostics=diagnostics if isinstance(diagnostics, Mapping) else None)
+    kind = proposal_review.outcome(attempt)
+    if kind in {"skipped", "unresolved"}:
+        return code_cards.ParentState(name=parent, decision=kind,
+                                      attempt=attempt.name)
+    return None
+
+
+def automatic_names(variables: Sequence[str]) -> list[str]:
+    """The automatic variables whose parent is in ``variables``, in card
+    order (Added 2026-10-01, B2 new constructions)."""
+    return [child for name in variables
+            for child in schema_catalog.AUTOMATIC_AFTER.get(name, ())]
+
+
+def count_outcomes(survey: Path, state: RunState,
+                   variables: tuple[str, ...] | list[str]) -> dict[str, int]:
+    """The counts of approved, skipped, unresolved and open variables.
+
+    Added (2026-09-30, B1 run loop). A variable whose agent did not run, or
+    whose saved state cannot be read, is open. Spec R6: "The counts keep
+    unresolved apart from skipped."
+
+    CHANGED (2026-10-01, B2 new constructions): an automatic variable counts
+    from its records in code_cards: an approval is approved, a skip of a
+    card with a result is skipped, a skip of a "waits for" card is
+    unresolved, and no decision is open (B2 plan, section 3.4).
+    """
+    counts = {"approved": 0, "skipped": 0, "unresolved": 0, "open": 0}
+    for variable in variables:
+        parent = constructions.AUTOMATIC_PARENT.get(variable)
+        if parent is not None:
+            kind = "open"
+            try:
+                found = parent_state(survey, state, parent)
+                if found is not None:
+                    kind = code_cards.automatic_outcome(survey, variable, found)
+            except (run_common.RunError,
+                    proposal_review.ProposalReviewError, OSError, ValueError):
+                kind = "open"
+            counts[kind] += 1
+            continue
+        payload = state.payloads.get(variable)
+        kind = "open"
+        if payload is not None:
+            try:
+                found = run_common._current_attempt(survey, payload,
+                                                    variable=variable)
+                if found is not None:
+                    kind = proposal_review.outcome(found)
+            except (run_common.RunError,
+                    proposal_review.ProposalReviewError, OSError, ValueError):
+                kind = "open"
+        counts[kind] += 1
+    return counts
+
+
+def counts_text(counts: Mapping[str, int], stale: int = 0) -> str:
+    """"N approved, N skipped, N unresolved, N open".
+
+    CHANGED (2026-09-30, B1 run loop): decision D4. A stale approval is a
+    part of the approved count, and "(N stale)" follows that count when N is
+    above 0."""
+    approved = f"{counts['approved']} approved"
+    if stale > 0:
+        approved += f" ({stale} stale)"
+    return (f"{approved}, {counts['skipped']} skipped, "
+            f"{counts['unresolved']} unresolved, {counts['open']} open")
+
+
+def stale_count(state: RunState, variables: Sequence[str]) -> int:
+    """The stale approvals among the variables (decision D4)."""
+    return len(set(variables) & state.approved.stale)
+
+
+def end_line(screen: plan_page.Screen, survey: Path, section: str,
+             state: RunState) -> None:
+    """The end line of the one-agent command.
+
+    CHANGED (2026-09-30, B1 run loop): spec R6, "The counts keep unresolved
+    apart from skipped." The counts cover the variables of the agent.
+
+    CHANGED (2026-10-01, B2 new constructions): and the automatic variables
+    whose parent is in the agent (B2 plan, section 3.4)."""
+    own = _agent(section).variables
+    variables = [*own, *automatic_names(own)]
+    counts = count_outcomes(survey, state, variables)
+    screen.mark("done" if not counts["open"] else "flag", screen.sep.join([
+        f"{section}: {counts_text(counts, stale_count(state, variables))}",
+        progress.count(state.usage["requests"], "request"),
+        progress.tokens_text(state.usage["tokens"]) or "0 tokens",
+    ]), whole=True)
+
+
+def run_agent(
+    survey: Path,
+    section: str,
+    *,
+    screen: plan_page.Screen,
+    state: RunState,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+    runner_factory: Callable | None = None,
+    build_payload: Callable = _load_or_build_payload,
+    find: Callable = questionnaire_extract.find_or_load,
+    fill: Callable = section_session.run_section_fill,
+    execute_and_persist: Callable = _execute_and_persist,
+    inspect_attempt: Callable = proposal_review.inspect_attempt,
+    review_attempt: Callable = proposal_review.review_attempt,
+    review_failed_attempt: Callable = proposal_review.review_failed_attempt,
+    persist_failed_attempt: Callable = proposal_review.persist_failed_attempt,
+    load_review_feedback: Callable = section_session.load_review_feedback,
+    read_questionnaire: Callable = questionnaire_extract.read_or_load,
+    extract_find: Callable = questionnaire_extract.find_from_extract,
+    talk: Callable = card_conversation.talk,
+) -> str:
+    """Run or resume one agent of the harmonization run.
+
+    Added (2026-09-30, B1 run loop). It returns "done" when every variable
+    of the agent has a decision and "paused" when a card waits for a
+    decision. A Ctrl-C and an error go up to the caller, which prints the
+    end texts. ``state`` holds the one request counter of the run.
+
+    CHANGED (2026-10-05, option B): the agent LS has one payload with
+    minlaborage, lstatus and icls_v. With a document, its questionnaire read
+    runs at most once in the agent, and its extract gives the find of the
+    agent (extract_find); a failed read is not read again. With no document,
+    or an extract with no question, the LS find is the model find. Before,
+    lstatus had its own LAB payload and its own route step (lstatus_pilot.run)
+    with its own session. CHANGED (2026-10-03, hotfix):
+    [s] on a card whose find failed no longer reads again; it uses a saved
+    find or extract, or talks with no find. A find_failed card with no
+    decision gets its fill in the pre-pass when the find of the agent is
+    held or its file (for LS, the extract) loads; with none, nothing
+    changes and no request starts. CHANGED (2026-10-03, retry question):
+    with none and a yes to the retry question (``state.retry``), the card
+    gets its fill too, after the find (for LS, the read) runs in the
+    pre-pass.
+
+    CHANGED (2026-09-30, B1 run loop): spec R5, approved results feed later
+    cards. ``state.approved`` holds the approved columns of the run.
+
+    1. The payload of the agent is built with the identities of the complete
+       approvals of the earlier agents.
+    2. Each variable of the agent with an approval is replayed in card order
+       (free). An equal revision adds its column to the store. Another
+       revision gives an unresolved card ("the approved result changed").
+    3. Decision D3: a variable whose parent (schema_catalog.NEEDS) is decided
+       and not approved gets an unresolved card from code ("waits for
+       lstatus") and leaves the fill batch, with no model call. The check
+       runs before every fill and before every card, [s] included. lstatus
+       waits for age and minlaborage.
+    4. After [a], the store keeps the executed column.
+    5. Decision D1: a saved lstatus result with the labor-age rule pending
+       gets a free copy (_copied_attempt) when age and minlaborage are
+       approved, so its approval can be complete.
+
+    CHANGED (2026-10-01, B2 new constructions): three steps of build B2.
+
+    6. Before the fill, each code-built variable (schema_catalog.CODE_BUILT)
+       with no current attempt gets its code attempt: a survey constant from
+       the folder names (spec S1), and hhid and pid from the confirmed key of
+       harmonization-prep (spec S2). A constant whose folder name does not
+       fit gets no attempt, so it joins the fill batch. hhid and pid with an
+       unclear key get the unresolved card keys_unclear, with no model call.
+    7. The constants and the keys are group cards: each member runs its free
+       local stages, then one card shows the group, and one decision saves
+       one record per member (B2 plan, section 1.3).
+    8. After the card of a parent, each automatic variable of
+       schema_catalog.AUTOMATIC_AFTER gets its card from code_cards (spec
+       S4): the card computed by code, or "waits for <parent>".
+
+    CHANGED (2026-10-01, B2 new constructions, stage 3): spec S7.
+
+    9. isic_version and isco_version leave the fill batch. At their card,
+       an approved partner gives a code attempt with the version of the
+       full-match rule (version_step); a partner that is not approved gives
+       "waits for <partner>".
+    10. At the card of industrycat10 and occup, an approved detailed variable
+        and an approved version give a code attempt that derives the
+        variable (derive_step). An approved detailed variable with a version
+        that is not approved gives "waits for <version>". A detailed
+        variable that is not approved leaves the model's broad map as the
+        card (the broad fallback).
+
+    CHANGED (2026-10-04, build D2a): 11. hsize leaves the fill batch. At its
+    card an approved hhid gives a code attempt with the count of each
+    household (count_step); a hhid that is not approved gives "waits for
+    hhid".
+
+    CHANGED (2026-10-04, find variables): 12. The find covers only the
+    find variables of the agent (find_variables): its payload variables less
+    the versions (CODE_DERIVED), hsize (CODE_COUNTED) and each code-built
+    variable that code builds (constants_by_code, keys_by_code). A survey
+    constant whose folder name does not fit, and hhid and pid with an
+    unclear key, stay in the find, because the model fills them (the
+    constant in the fill batch, the keys after [s] with a note). No code
+    reads the find entry of a variable that leaves. A held or saved find
+    that does not cover a variable that goes to the model starts no new
+    find: the fill or the conversation gets an entry for it with no question
+    (covering) and one dim line. Owner, 2026-10-04: "Ok make sure that the
+    find also does not happen for the 8 of the 14 SUR variables... that
+    indeed doesnt make sense!"
+
+    CHANGED (2026-10-01, B4b item 13): ``talk`` runs the card conversation.
+    [s] on a model card opens it (decision B4b-D8, the guards of
+    conversation_for). A revised proposal that the runtime accepts becomes
+    the current attempt, and its card comes back with its keys.
+    """
+    section = str(section).upper()
+    survey = Path(survey).resolve()
+    # CHANGED (2026-10-02, document access): a bad GLD_ATTACH_MAX_PAGES
+    # stops the run before any request.
+    import session_limits  # noqa: PLC0415
+
+    try:
+        session_limits.attach_max_pages()
+    except ValueError:
+        raise SectionRunError(session_limits.ATTACH_ERROR) from None
+    agent = _agent(section)
+    variables = agent.variables
+    # CHANGED (2026-10-05, option B): the agent whose find code builds from
+    # the questionnaire read (LS). It replaces the route variable of the
+    # agent (lstatus).
+    extract_agent = agent.extract_find
+    own = payload_variables(section)
+    live = run_common._LiveLine(screen, label=section)
+    live.checked_words = "result checked"
+    default_checks = execute_and_persist is _execute_and_persist
+    usage = state.usage
+    store = state.approved
+    # CHANGED (2026-10-02, benchmarks): compute_shares reads the approved
+    # weight and age of the run from this store.
+    benchmark_tools.bind_store(survey, store)
+    # CHANGED (2026-10-04, checks): count_where and household_check read the
+    # approved results of the run, and the survey of the prep key, from this
+    # binding. Owner, 2026-10-04: "ok do 1 and 2".
+    data_checks.bind_run(survey, store)
+
+    # CHANGED (2026-10-07, final guard check, B4): the WARNING line of a
+    # calculation that changed survey files is one flag line on the screen
+    # of the run, in the find, the fill and the card conversation. The off
+    # state of the binding holds for the whole run.
+    def calc_warning(text: str) -> None:
+        held_line = live.held
+        if not held_line:
+            live.hold()
+        try:
+            screen.mark("flag", text, whole=True)
+        finally:
+            if not held_line:
+                live.release()
+
+    state.calc = section_session.bind_calculations(
+        survey, getattr(state, "calc", None), calc_warning)
+    held: dict[str, Any] = {}
+    payload: Any = None
+    # CHANGED (2026-10-06, Escape stops one variable): the attempt names of
+    # the cards of the variables that the person stopped in this run.
+    fresh: set[str] = set()
+
+    def tell(**fields: Any) -> None:
+        tokens = fields.get("tokens")
+        if tokens is not None:
+            usage["requests"] += 1
+            usage["tokens"] += max(int(tokens), 0)
+        live.tell(**fields)
+
+    def refresh_stored(root: Path) -> None:
+        """The stored comparison of a card, before it shows (Added
+        2026-10-04, code compare). A failure leaves the card as it was."""
+        if benchmark_tools.context_of(survey) is None:
+            return
+        variable = Path(root).parent.parent.name
+        try:
+            stored_compare.refresh(survey, payload_of(variable), root,
+                                   section=section_of(variable),
+                                   column_loader=loader_of(variable))
+        except Exception:  # noqa: BLE001 - the card shows with no stored part
+            pass
+
+    def before_review(review: Callable, finish: Callable[[], None], *,
+                      stored: bool = False) -> Callable:
+        # CHANGED (2026-10-01, B4b item 13): the keyword options (the
+        # ``converse`` callback of a card) go to the review.
+        # CHANGED (2026-10-04, code compare): a card that shows a result gets
+        # its stored comparison first.
+        def call(root: Path, *, screen: plan_page.Screen, **options: Any):
+            finish()
+            if stored:
+                refresh_stored(root)
+            return review(root, screen=screen, **options)
+        return call
+
+    review_card = before_review(review_attempt, live.done, stored=True)
+    review_failure = before_review(review_failed_attempt, live.close)
+    # CHANGED (2026-10-04, build D2b): the pair card needs a review that
+    # takes ``pair`` (proposal_review.review_attempt does). A review of a
+    # test that does not take it keeps the cards of before.
+    try:
+        pair_review = "pair" in inspect.signature(review_attempt).parameters
+    except (TypeError, ValueError):
+        pair_review = False
+
+    def check(survey: Path, payload: Any, root: Path,
+              pins: Mapping[str, str] | None = None) -> Any:
+        variable = root.parent.parent.name
+        live.label = f"{section} {variable}"
+        live.step("checking", "reading the assembled dataset")
+        # CHANGED (2026-10-05, option B): lstatus runs here too, with the
+        # labor-age rule (_execute_and_persist gives it _execute_lstatus).
+        if default_checks:
+            # CHANGED (2026-10-04, build D2b): the pins of a version of the
+            # pair card (pair_step).
+            return execute_and_persist(survey, payload, root, section=section,
+                                       status=tell, column_loader=held["columns"],
+                                       approved=store,
+                                       **({"pins": pins} if pins else {}))
+        return execute_and_persist(survey, payload, root)
+
+    # CHANGED (2026-10-05, option B): one payload, one section and one
+    # column loader for every variable of the agent. lstatus had the LAB
+    # payload, the section LAB and the columns of that payload.
+    def payload_of(_variable: str) -> Any:
+        return payload
+
+    def section_of(_variable: str) -> str:
+        return section
+
+    def loader_of(_variable: str) -> Callable[[], Mapping[str, Any]]:
+        return held["columns"]
+
+    def formats_of(_variable: str) -> dict[str, str]:
+        """The trusted display formats of the payload columns (B2)."""
+        if "formats" not in held:
+            shared, _tasks, _categorical, _assigned = _verified_records(
+                payload, section)
+            held["formats"] = run_common._column_formats(shared)
+        return held["formats"]
+
+    def state_of(variable: str):
+        found = run_common._current_attempt(survey, payload_of(variable),
+                                            variable=variable)
+        return found, (inspect_attempt(found) if found is not None else None)
+
+    def decided(state_record: Any) -> str | None:
+        if state_record is None:
+            return None
+        if state_record.decision == "approve" \
+                and state_record.next_action == "complete":
+            return "approve"
+        if state_record.decision == "skip":
+            return "skip"
+        # CHANGED (2026-10-06, Escape stops one variable): the card of a
+        # variable that the person stopped, with no decision, counts as a
+        # skipped card. The card of a stop of this run shows once (fresh).
+        root = getattr(state_record, "attempt_root", None)
+        if state_record.decision is None and root is not None \
+                and Path(root).name not in fresh \
+                and proposal_review.stopped_by_person(root):
+            return "skip"
+        return None
+
+    def proposal_of(attempt: Path | None) -> Mapping[str, Any] | None:
+        if attempt is None or not (attempt / "proposal.json").is_file():
+            return None
+        return run_common._read_json(attempt / "proposal.json",
+                                     "attempt proposal")
+
+    def route_read(*, status: Callable | None = None,
+                   before_read: Callable | None = None) -> Any:
+        """The questionnaire read of the LS payload, at most once. None when
+        the survey has no document.
+
+        A failed read keeps its error, so a second call raises it again with
+        no new request. CHANGED (2026-10-05, option B): the read runs for
+        the payload of the agent (LS). It ran for the LAB payload."""
+        if "read_error" in held:
+            raise held["read_error"]
+        if "extract" not in held:
+            # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
+            # stop. The earlier step comes back after a normal return.
+            earlier = state.paid_step
+            state.paid_step = (section, "questionnaire read")
+            try:
+                held["extract"] = read_questionnaire(
+                    survey, payload, runner_factory=runner_factory,
+                    status=status, before_read=before_read,
+                    **say_option(read_questionnaire,
+                                 questionnaire_extract.read_or_load))
+            except questionnaire_extract.SavedExtractError:
+                raise
+            except Exception as error:
+                held["read_error"] = error
+                raise
+            state.paid_step = earlier
+        return held["extract"]
+
+    def say_option(given: Callable, default: Callable) -> dict[str, Any]:
+        """The ``say`` of the default find and read (document access): the
+        line of a log write that fails is one flag line."""
+        if given is not default:
+            return {}
+        return {"say": lambda text: screen.mark("flag", text, whole=True)}
+
+    def dim_option(given: Callable, default: Callable) -> dict[str, Any]:
+        """The ``dim`` of the default find (Added 2026-10-05, find check):
+        the line of the entries that the find check dropped is one dim
+        line, after the live line closes."""
+        if given is not default:
+            return {}
+
+        def dim(text: str) -> None:
+            live.close()
+            screen.dim(text)
+
+        return {"dim": dim}
+
+    def ask_exports() -> None:
+        """CHANGED (2026-10-02, document access): before the first find or
+        read of the process, the one question about the Doc/Technical tables
+        that look like data exports, and the flag lines of the document
+        list (document_access.confirm_exports)."""
+        if "documents_asked" in held:
+            return
+        held["documents_asked"] = True
+        try:
+            shared, _tasks, _categorical, _assigned = _verified_records(
+                payload, section)
+        except Exception:  # noqa: BLE001 - the find gives the real error
+            return
+        document_access.confirm_exports(survey, shared, screen,
+                                        before_ask=live.close)
+
+    def model_find() -> Mapping[str, Any]:
+        """The find session of the agent, or its saved find (find_or_load).
+
+        CHANGED (2026-10-04, find variables): the find covers the find
+        variables only."""
+        return find(
+            survey, payload, section=section,
+            variables=find_variables(),
+            runner_factory=runner_factory, status=tell,
+            before_find=lambda: live.step("find", child_screen.WAITING),
+            **say_option(find, questionnaire_extract.find_or_load),
+            **dim_option(find, questionnaire_extract.find_or_load))
+
+    def the_find() -> Mapping[str, Any]:
+        if "find" not in held:
+            live.label = section
+            ask_exports()
+            # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
+            # stop, cleared after a normal return.
+            state.paid_step = (section, "find")
+            if not extract_agent:
+                held["find"] = model_find()
+            else:
+                # CHANGED (2026-10-05, option B): the LS find follows the
+                # owner's order. The read takes the file names of
+                # Doc/Questionnaires and the files of Doc/Technical
+                # (read_or_load gives None with no document, and since
+                # 2026-10-07 with codebooks only). With a
+                # document, code builds the find from the extract. With no
+                # document, or an extract with no question, the find is the
+                # model find from the column index, as for every other
+                # agent. Owner, 2026-10-04: "if no questionnaire, then it
+                # should imply the route based on the missing, or near
+                # missing responses". Before, LS got find_failed cards with
+                # the reason "no document" (F12), and an extract with no
+                # question left its cards with no exit (F29).
+                extract = route_read(status=tell, before_read=lambda: live.step(
+                    "reading the questionnaire", child_screen.WAITING))
+                if has_questions(extract):
+                    held["find"] = extract_find(
+                        survey, payload, extract, section=section,
+                        extract_revision=payload.revision)
+                else:
+                    state.paid_step = (section, "find")
+                    held["find"] = model_find()
+            state.paid_step = None
+        return held["find"]
+
+    def saved_find_of() -> Mapping[str, Any] | None:
+        """The find of [s] with no model request (Added 2026-10-03,
+        hotfix): the held find, else the saved find of the payload, else
+        (for LS) the find that code builds from the saved extract. None
+        when none loads. A saved find or extract that does not validate
+        stops the run, as in found_or_failed. Another error of these free
+        steps gives None, and the conversation says its own line.
+
+        CHANGED (2026-10-05, option B): LS reads its saved find first (the
+        find from the extract, or its model find), then its saved extract.
+        The extract belongs to the LS payload; it belonged to the LAB
+        payload."""
+        if "find" in held:
+            return held["find"]
+        try:
+            found = questionnaire_extract.load_saved_find(
+                survey, payload, section=section)
+            if found is None and extract_agent:
+                extract = saved_extract_of()
+                if not has_questions(extract):
+                    return None
+                found = extract_find(
+                    survey, payload, extract, section=section,
+                    extract_revision=payload.revision)
+        except (questionnaire_extract.SavedFindError,
+                questionnaire_extract.SavedExtractError):
+            raise
+        except section_session.SectionSessionError:
+            return None
+        if found is not None:
+            held["find"] = found
+        return found
+
+    def has_questions(extract: Any) -> bool:
+        """True when an extract holds a question with an id (Added
+        2026-10-05, option B). Code builds the LS find only from such an
+        extract (find_from_extract)."""
+        return isinstance(extract, Mapping) and any(
+            isinstance(item, Mapping) and item.get("id")
+            for item in extract.get("questions") or [])
+
+    def labor_universe() -> Mapping[str, Any] | None:
+        """The printed labor universe of the LS extract, from the held or
+        the saved extract (free), or None (Added 2026-10-05, option B). The
+        LS fill and the conversation of an LS card get it in the evidence.
+        A saved extract that does not validate stops the run, as in
+        saved_find_of."""
+        if not extract_agent:
+            return None
+        extract = held.get("extract")
+        if extract is None:
+            try:
+                extract = saved_extract_of()
+            except questionnaire_extract.SavedExtractError:
+                raise
+            except section_session.SectionSessionError:
+                return None
+        universe = extract.get("labor_universe") if isinstance(extract, Mapping) \
+            else None
+        return universe if isinstance(universe, Mapping) else None
+
+    def constants_by_code() -> dict[str, tuple[dict[str, Any], str]]:
+        """The proposal and the basis of each survey constant of the agent
+        that code builds from the folder names (spec S1), read once. A
+        constant whose folder name does not fit, or whose <name>_src is also
+        a column, has none, so it joins the fill batch.
+
+        Added (2026-10-04, find variables) from code_attempts, so that
+        code_attempts and find_variables read one plan."""
+        if "constants_by_code" not in held:
+            found: dict[str, tuple[dict[str, Any], str]] = {}
+            names = [name for name in variables if name in code_built.CONSTANTS]
+            if names:
+                columns = set(payload.available_columns)
+                values = code_built.survey_constants(survey)
+                for name in names:
+                    value, basis = values[name]
+                    if value is None:
+                        continue
+                    proposal = code_built.constant_proposal(
+                        payload, name, value, basis, section=section,
+                        columns=columns)
+                    if proposal is not None:
+                        found[name] = (proposal, basis)
+            held["constants_by_code"] = found
+        return held["constants_by_code"]
+
+    def keys_by_code() -> tuple[Any, dict[str, dict[str, Any]], dict[str, str]]:
+        """hhid and pid from the confirmed key of prep (spec S2), read once:
+        the key plan (code_built.KeyPlan, or the reason that the key is not
+        clear), the proposal of each key that code builds, and the problem of
+        each key that code cannot build.
+
+        Added (2026-10-04, find variables) from code_attempts, so that
+        code_attempts and find_variables read one plan."""
+        if "keys_by_code" not in held:
+            names = [name for name in variables if name in code_built.KEYS]
+            plan: Any = None
+            built: dict[str, dict[str, Any]] = {}
+            problems: dict[str, str] = {}
+            if names:
+                shared = _verified_records(payload, section)[0]
+                plan = code_built.key_plan(code_built.findings_masters(survey),
+                                           held["columns"](),
+                                           run_common._column_types(shared))
+                proposals = (code_built.key_proposals(
+                    plan, payload, section=section,
+                    columns=set(payload.available_columns))
+                    if isinstance(plan, code_built.KeyPlan) else {})
+                for name in names:
+                    proposal = proposals.get(name)
+                    if proposal is not None:
+                        built[name] = proposal
+                    else:
+                        problems[name] = plan if isinstance(plan, str) \
+                            else f"the assembled data holds {name} and {name}_src"
+            held["keys_by_code"] = (plan, built, problems)
+        return held["keys_by_code"]
+
+    def find_variables() -> list[str]:
+        """The find variables of the agent, in card order: its payload
+        variables less the versions (CODE_DERIVED) and hsize (CODE_COUNTED),
+        which code sets at their cards, and less each code-built variable
+        that code builds (constants_by_code, keys_by_code).
+
+        Added (2026-10-04, find variables). No code reads the find entry of
+        a variable that leaves: the constants card and the keys card read
+        the folder names and prep's key, version_step reads the approved
+        partner and its proposal, and count_step reads the approved hhid. A
+        constant whose folder name does not fit and a key that code cannot
+        build stay, because the model fills them."""
+        if "find_variables" not in held:
+            built = set(constants_by_code())
+            if any(name in code_built.KEYS for name in own):
+                built |= set(keys_by_code()[1])
+            # CHANGED (2026-10-07, harmonize-compare, part B): a variable
+            # whose current attempt is a reused card leaves the find.
+            built |= {name for name in own
+                      if _origin(state_of(name)[0]) == reuse_cards.REUSED}
+            held["find_variables"] = [
+                name for name in own
+                if name not in schema_catalog.CODE_DERIVED
+                and name not in schema_catalog.CODE_COUNTED
+                and name not in built]
+        return held["find_variables"]
+
+    def covering(found: Mapping[str, Any],
+                 names: Sequence[str]) -> Mapping[str, Any]:
+        """``found`` with an entry for each of ``names``.
+
+        Added (2026-10-04, find variables). A name that the find does not
+        cover gets the entry of card_conversation.card_find: the assembled
+        source columns of the proposal of its card (none when it has no
+        proposal) and no question, with one dim line (NOT_IN_FIND). That
+        happens when a variable goes to the model that the held or saved
+        find does not cover: prep or the folder names changed after the
+        find was saved, with the same payload revision, or a later build
+        sends a variable to the model. No new find runs. The fill and the conversation still read every column and
+        page that they need with their tools.
+
+        CHANGED (2026-10-04, find check round 1): a card with no model
+        attempt behind it gives the source columns of its own proposal. The
+        failure card of a code attempt (for example a hhid whose execution
+        failed) and the cannot_run card of a code attempt are such cards.
+        Before, model_attempt_of gave None for them, so the entry had no
+        column. A card from code with no source (keys_unclear) still gives
+        none.
+
+        CHANGED (2026-10-05, find check round 2): when the card gives no
+        column and code builds the variable (schema_catalog.CODE_BUILT), the
+        entry holds the source columns of the code proposal of the plan
+        (code_plan_of). Three cards gave no column before: a result_changed
+        card (its chain stops at the code attempt), a fill_failed or
+        fill_stopped card after an [s] fill, and the interrupted model
+        attempt of an [s] fill that the rerun repeats (no proposal yet). A
+        key that is not clear has no code proposal, so it still gives none."""
+        shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
+        shortlist = shortlist if isinstance(shortlist, Mapping) else {}
+        missing = [name for name in names
+                   if not isinstance(shortlist.get(name), Mapping)]
+        if not missing:
+            return found
+        live.close()
+        shared = _verified_records(payload, section)[0]
+        result = dict(found)
+        result["shortlist"] = dict(shortlist)
+        for name in missing:
+            attempt = state_of(name)[0]
+            proposal = proposal_of(model_attempt_of(attempt) or attempt)
+            entry = card_conversation.card_find(
+                name, proposal, shared)["shortlist"][name]
+            if not entry["columns"] and name in schema_catalog.CODE_BUILT:
+                entry = card_conversation.card_find(
+                    name, code_plan_of(name), shared)["shortlist"][name]
+            result["shortlist"][name] = entry
+            screen.dim(NOT_IN_FIND.format(agent=section, variable=name))
+        return result
+
+    def code_plan_of(name: str) -> Mapping[str, Any] | None:
+        """The code proposal of a code-built variable from the plan that
+        find_variables reads (constants_by_code, keys_by_code), or None when
+        code does not build it. Added (2026-10-05, find check round 2)."""
+        if name in code_built.KEYS:
+            return keys_by_code()[1].get(name)
+        built = constants_by_code().get(name)
+        return built[0] if built is not None else None
+
+    def unresolved(variable: str, origin: str, reason: str | None,
+                   **fields: Any) -> Path:
+        # CHANGED (2026-10-06, Escape stops one variable): it returns the
+        # attempt.
+        return _unresolved_attempt(survey, payload_of(variable), variable,
+                                   section=section_of(variable), origin=origin,
+                                   reason=reason, **fields)
+
+    def waits(variable: str, names: Sequence[str],
+              attempt: Path | None = None) -> None:
+        """Decision D3: an unresolved card from code that names the parents
+        with no approved result. A model attempt stays in its folder, and
+        task.json names it."""
+        text = approved_columns.names_text(names)
+        model: str | None = None
+        origin = _origin(attempt)
+        if attempt is not None and origin in {None, "labor_age_rule",
+                                              EDUCATION_AGE_COPY, GROUP_RULE_COPY}:
+            model = attempt.name
+        elif attempt is not None and origin == "waits_for":
+            task = run_common._read_json(attempt / "task.json", "attempt task")
+            model = task.get("model_attempt") if isinstance(
+                task.get("model_attempt"), str) else None
+        unresolved(variable, "waits_for",
+                   f"{text} {'has' if len(names) == 1 else 'have'} no approved "
+                   "result.", waits_for=text, model_attempt=model)
+
+    def adopt(variable: str, attempt: Path) -> str:
+        """Put the approved column of one attempt in the store, or write the
+        unresolved card of a changed result or of a parent with no
+        approval."""
+        kind, names = approved_columns.adopt(
+            survey, payload_of(variable), attempt, store=store,
+            section=section_of(variable), column_loader=loader_of(variable))
+        if kind == approved_columns.CHANGED and education_age_copy(attempt):
+            # CHANGED (2026-10-08, the education-age rule): an approval of an
+            # education result without the rule, now that age and ed_mod_age
+            # are approved, gets the free copy that runs with the rule. Its
+            # card asks for a new approval. Before, it got the card "the
+            # approved result changed", whose [s] is a paid conversation.
+            _copied_attempt(survey, payload_of(variable), attempt,
+                            section=section_of(variable), variable=variable,
+                            origin=EDUCATION_AGE_COPY)
+        elif kind == approved_columns.CHANGED and group_copy(attempt):
+            # CHANGED (2026-10-09, the lstatus group): an approval of a
+            # result of an lstatus group variable without the group rule,
+            # whose replay with the rule changed, gets the free copy that
+            # runs with the rule. Its card asks for a new approval. No model
+            # call runs.
+            _copied_attempt(survey, payload_of(variable), attempt,
+                            section=section_of(variable), variable=variable,
+                            origin=GROUP_RULE_COPY)
+        elif kind == approved_columns.CHANGED:
+            unresolved(variable, "result_changed",
+                       f"A new run of the approved {variable} proposal gave "
+                       "another result.", model_attempt=attempt.name)
+        elif kind == approved_columns.WAITS:
+            waits(variable, names, attempt)
+        return kind
+
+    def education_age_copy(attempt: Path) -> bool:
+        """True when a saved model result of a variable of the education-age
+        rule has the rule pending or no record of it, and the store now
+        holds the approved age and ed_mod_age, so the free copy runs it
+        again with the rule (Added 2026-10-08, the education-age rule)."""
+        return _origin(attempt) is None \
+            and all(name in store for name in schema_catalog.EDUCATION_AGE_INPUTS) \
+            and _education_age_pending(attempt)
+
+    def group_copy(attempt: Path) -> bool:
+        """True when a saved model result of a variable of an lstatus group
+        has no record of the group rule, and the store holds the approved
+        lstatus, so the free copy runs it again with the rule (Added
+        2026-10-09, the lstatus group)."""
+        return _origin(attempt) is None and "lstatus" in store \
+            and _group_rule_pending(attempt)
+
+    def find_failed(names: list[str], error: BaseException | None = None
+                    ) -> None:
+        """D5: each variable gets an unresolved card, and the run goes on.
+
+        CHANGED (2026-10-03, hotfix): one dim line under the flag gives the
+        reason (questionnaire_extract.failure_reason): the requests, the
+        submissions and the error codes of the last check, with no data
+        value. The unresolved card keeps the same reason in NOTES. Owner,
+        2026-10-03: "So i got this issue sayinh EDM find gave no valid
+        result. Its variables get unresoled cards... Why does that happen"
+        and "I think it didnt even make an effort"."""
+        live.close()
+        reason = (questionnaire_extract.failure_reason(error)
+                  if error is not None else None)
+        screen.mark("flag", f"The {section} find gave no valid result. Its "
+                    "variables get unresolved cards.", whole=True)
+        if reason:
+            screen.dim(f"Reason: {reason}.", 4)
+        for name in names:
+            unresolved(name, "find_failed",
+                       f"The {section} find gave no valid result"
+                       + (f": {reason}." if reason else "."))
+
+    def found_or_failed(names: list[str]) -> Mapping[str, Any] | None:
+        """The find, or None after the unresolved cards of a failed find.
+
+        A saved find or a saved extract that does not validate stops the
+        run, so a second paid step never runs without the person knowing.
+
+        CHANGED (2026-10-01, B4a item 2): a gateway error stops the run in
+        place of the D5 unresolved cards. The approved default: "a gateway
+        error in a find stops the run, in place of the D5 unresolved
+        cards"."""
+        try:
+            return the_find()
+        except (questionnaire_extract.SavedFindError,
+                questionnaire_extract.SavedExtractError):
+            raise
+        except Exception as error:  # noqa: BLE001 - D5: unresolved cards, then go on
+            if section_session.gateway_fault(error) is not None:
+                raise
+            state.paid_step = None
+            find_failed(names, error)
+            return None
+
+    def open_without_proposal(variable: str) -> bool:
+        _found, state_record = state_of(variable)
+        return state_record is None or state_record.next_action == "proposal"
+
+    def failed_fill_card(variable: str, failure: Mapping[str, Any]) -> None:
+        """The card of a failed fill from its receipt.
+
+        CHANGED (2026-10-01, B4a item 5): a receipt with a stop (a rerun
+        after a stop between the receipt and the card) gives the card
+        fill_stopped, "not looked at" or "not finished". Another failed
+        receipt gives fill_failed, as before."""
+        # CHANGED (2026-10-06, Escape stops one variable): a receipt of a
+        # variable that the person stopped gives its card, which a rerun
+        # treats as a skipped card.
+        if failure.get("stopped_by") == section_session.STOPPED_BY_PERSON:
+            person_card(variable, fresh_card=False)
+            return
+        stop = failure.get("stop")
+        if isinstance(stop, str) and stop in section_session.FILL_STOPS:
+            # CHANGED (2026-10-08, JOB fill of 20): the text names the fill
+            # limit of the agent.
+            stopped_card(variable, section_session.fill_stop_logic(
+                stop, bool(failure.get("looked_at")),
+                session_limits.fill_requests(section)))
+            return
+        unresolved(variable, "fill_failed", failure.get("reason"))
+
+    def person_card(variable: str, *, fresh_card: bool) -> None:
+        """The unresolved card of a variable that the person stopped with
+        Escape during the fill (origin person_stopped). A card of a stop of
+        this run shows once (``fresh_card``); a rerun treats the card with
+        no decision as a skipped card. Added (2026-10-06, Escape stops one
+        variable)."""
+        attempt = unresolved(variable, PERSON_STOPPED, PERSON_STOP_ISSUE)
+        if fresh_card:
+            fresh.add(attempt.name)
+
+    def stopped_by_person(variable: str) -> bool:
+        """True when the failure receipt of the current attempt says that
+        the person stopped the variable (Added 2026-10-06)."""
+        attempt = state_of(variable)[0]
+        failure = _failure_record(attempt) if attempt is not None else None
+        return isinstance(failure, Mapping) \
+            and failure.get("stopped_by") == section_session.STOPPED_BY_PERSON
+
+    def stop_question(names: list[str], stop: Callable[[str], bool]) -> None:
+        """Escape during the fill, in the main thread (ask_stop). The live
+        line holds while the person answers, and the fill goes on. A
+        Ctrl-C at the question goes up and stops the run. Added
+        (2026-10-06, Escape stops one variable)."""
+        live.hold()
+        name = ask_stop(screen, names)
+        if name is None:
+            screen.dim(STOP_NONE)
+        elif not stop(name):
+            screen.mark("flag", STOP_TOO_LATE.format(variable=name), whole=True)
+        else:
+            screen.mark("flag", (STOPPED_GO_ON if len(names) > 1
+                                 else STOPPED_LAST).format(variable=name),
+                        whole=True)
+        live.release()
+
+    def stopped_card(variable: str, logic: str) -> None:
+        """B4a item 5: the unresolved card of a variable that a stopped fill
+        left open. The LOGIC line is the logic text, and the limitation is
+        the same text as a sentence."""
+        unresolved(variable, "fill_stopped", f"{logic[:1].upper()}{logic[1:]}.",
+                   logic=logic)
+
+    def the_fill(names: list[str], note: str | None = None,
+                 given: Mapping[str, Any] | None = None
+                 ) -> tuple[dict[str, str], str | None, dict[str, str]]:
+        """Run one fill; return the variables with no proposal and why.
+
+        CHANGED (2026-10-01, B4a item 5): it also returns the stop of the
+        fill (a key of section_session.FILL_STOPS, or None) and the
+        variables that the stop left open, with their LOGIC text.
+
+        CHANGED (2026-10-03, hotfix): ``given`` is the find of an [s] fill
+        with a note (saved_find_of, or the card find). With None, the fill
+        uses the_find as before.
+
+        CHANGED (2026-10-04, find variables): fill_and_mark passes
+        ``given`` for every fill, after covering, so each variable of the
+        batch has an entry."""
+        found = the_find() if given is None else given
+        # CHANGED (2026-10-06, Escape stops one variable): the key source of
+        # the fill and its help line, when the fill takes them and stdin is
+        # a terminal.
+        options: dict[str, Any] = {}
+        keys = KEYS() if _takes_stop(fill) else None
+        if keys is not None:
+            options.update(keys=keys, stop_question=stop_question)
+            screen.dim(STOP_HELP)
+        live.label = section
+        live.step("fill", child_screen.WAITING)
+        before = {name: state_of(name)[0] for name in names}
+        if extract_agent:
+            universe = labor_universe()
+            if universe is not None:
+                options["labor_universe"] = universe
+            # CHANGED (2026-10-05, option B): the LS fill fills lstatus,
+            # whose columns the find from the extract does not shortlist,
+            # so its evidence holds the column index, as the opening of the
+            # lstatus session held it.
+            options["column_index"] = True
+        # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
+        state.paid_step = (section, "fill")
+        try:
+            result = fill(survey, payload, section=section, variables=names,
+                          find=found, runner_factory=runner_factory,
+                          column_loader=held["columns"], review_feedback=note,
+                          status=tell, **options)
+            state.paid_step = None
+            stop = getattr(result, "stop", None)
+            stopped = dict(getattr(result, "stopped", None) or {})
+            if stop not in section_session.FILL_STOPS:
+                stop, stopped = None, {}
+            return dict(result.failed), stop, stopped
+        except section_session.SectionSessionError as error:
+            state.paid_step = None
+            if any(state_of(name)[0] == before[name] for name in names):
+                # The fill stopped before its attempts existed, so another
+                # fill would stop in the same way.
+                raise
+            # Each variable of the batch has its failure.json. An accepted
+            # proposal stays; the others get an unresolved card.
+            return ({name: str(error) for name in names
+                     if open_without_proposal(name)}, None, {})
+
+    def fill_and_mark(names: list[str], note: str | None = None,
+                      given: Mapping[str, Any] | None = None) -> None:
+        if given is None:
+            found = found_or_failed(names)
+            if found is None:
+                return
+            # CHANGED (2026-10-04, find variables): every fill gets an entry
+            # for each of its variables (covering), also a fill that the
+            # card loop starts. Before, every variable was in the find.
+            given = covering(found, names)
+        failed, stop, stopped = the_fill(names, note, given)
+        # CHANGED (2026-10-06, Escape stops one variable): the variables that
+        # the person stopped, from their receipts.
+        by_person = [name for name in failed
+                     if name not in stopped and stopped_by_person(name)]
+        for name, reason in failed.items():
+            # CHANGED (2026-10-01, B4a item 5): a variable that the stop left
+            # open gets the card fill_stopped ("not looked at" or "not
+            # finished"). Another failed variable gets fill_failed as before.
+            if name in stopped:
+                stopped_card(name, stopped[name])
+            elif name in by_person:
+                person_card(name, fresh_card=True)
+            else:
+                unresolved(name, "fill_failed", reason)
+        # CHANGED (2026-10-01, B4a item 5): with a stop, the end line of the
+        # fill is a flag that says which limit stopped it.
+        # CHANGED (2026-10-08, JOB fill of 20): the text names the fill
+        # limit of the agent, 20 for JOB.
+        limit = (section_session.fill_stop_text(
+            stop, session_limits.fill_requests(section))
+                 if stop is not None else None)
+        # CHANGED (2026-10-06, Escape stops one variable): the line counts
+        # the variables that the person stopped, when there are any.
+        mine = f", {len(by_person)} stopped by you" if by_person else ""
+        if note is None and limit is not None:
+            screen.mark("flag", f"{section} proposals received: "
+                        f"{len(names) - len(failed)} of {len(names)}{mine}. "
+                        f"{limit[:1].upper()}{limit[1:]}.", whole=True)
+        elif note is None:
+            screen.mark("done", f"{section} proposals received: "
+                        f"{len(names) - len(failed)} of {len(names)}{mine}",
+                        whole=True)
+        elif limit is not None:
+            screen.mark("flag", f"No revised {names[0]} proposal: {limit}.",
+                        whole=True)
+        elif by_person:
+            screen.mark("flag", NO_REVISED_STOPPED.format(variable=names[0]),
+                        whole=True)
+        elif not failed:
+            screen.mark("done", f"Revised {names[0]} proposal received", whole=True)
+
+    def saved_extract_of() -> Mapping[str, Any] | None:
+        """The questionnaire extract of the LS payload with no model request
+        (Added 2026-10-04, lstatus fix A2): the held extract, else the saved
+        extract, else None. A saved extract that does not validate stops the
+        run (SavedExtractError), as in saved_find_of. A held None means that
+        the survey has no document (read_or_load).
+
+        CHANGED (2026-10-05, option B): the extract of the payload of the
+        agent (LS). It was the extract of the LAB payload."""
+        if "extract" in held:
+            return held["extract"]
+        shared, task = questionnaire_extract._payload_records(payload)
+        extract = questionnaire_extract.saved_extract(survey, payload, shared, task)
+        if extract is not None:
+            held["extract"] = extract
+            held.pop("read_error", None)
+        return extract
+
+    # CHANGED (2026-10-05, option B): extract_for_route, route_needs_session,
+    # read_failed_before, route_pre_read and route_find are gone. They gave
+    # the lstatus session its extract and its read in the pre-pass, and the
+    # lstatus card its conversation find. lstatus is filled in the LS fill
+    # now, so the read runs in the find of the agent (the_find) before the
+    # fill, and the conversation of every LS card takes the find of the
+    # agent (saved_find_of).
+
+    def with_card_columns(found: Mapping[str, Any], variable: str,
+                          card: Path) -> Mapping[str, Any]:
+        """``found`` where the entry of an LS variable with no column holds
+        the source columns of the proposal of its card (card_conversation.
+        card_find).
+
+        Added (2026-10-05, option B). The LS find from the extract
+        shortlists no column. The conversation of the lstatus card then
+        still shows the profiles of the columns that its routes read, as
+        the conversation of the lstatus fix did (card_conversation.
+        extract_find). Another agent, an entry with columns and an entry
+        with no_source do not change."""
+        shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
+        entry = shortlist.get(variable) if isinstance(shortlist, Mapping) else None
+        if not extract_agent or not isinstance(entry, Mapping) \
+                or entry.get("no_source") or entry.get("columns"):
+            return found
+        shared = _verified_records(payload, section)[0]
+        columns = card_conversation.card_find(
+            variable, proposal_of(model_attempt_of(card)), shared
+        )["shortlist"][variable]["columns"]
+        if not columns:
+            return found
+        result = dict(found)
+        result["shortlist"] = dict(shortlist)
+        result["shortlist"][variable] = {**dict(entry), "columns": list(columns)}
+        return result
+
+    def conversation_for(variable: str, attempt: Path
+                         ) -> Callable[[Path], bool] | None:
+        """The [s] callback of a card: the card conversation, or None when
+        [s] keeps the note (B4b item 13, decision B4b-D8).
+
+        [s] keeps the note on a card whose origin is not in _TALK_FROM
+        (every "waits for" card and every card from code), on a card whose
+        variable has a parent with no approval (CHECKER K2: the parents of
+        the model proposal, operation inputs included), on isic_version and
+        isco_version, and on industrycat10 and occup when the detailed
+        variable is approved, because code rules decide those cards. The
+        broad fallback card (no approved detailed code) opens a
+        conversation.
+
+        CHANGED (2026-10-04, lstatus fix A1): the lstatus card opens the
+        conversation too. Before, [s] on it asked "What should the agent
+        change?", and each note bought a new paid session that saw neither
+        the card nor the earlier proposal. Owner, 2026-10-04: "the spawn
+        agent still ask what should the agent change, you need to do a deep
+        review of lstatus somethings wrong there".
+
+        CHANGED (2026-10-05, option B): the conversation of an lstatus card
+        gets the LS payload, the find of the agent (with the source columns
+        of the card, with_card_columns), the printed labor universe and the
+        column index, as every LS card does. It never reads."""
+        # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
+        if variable in schema_catalog.CODE_DERIVED \
+                or variable in schema_catalog.CODE_COUNTED:
+            return None
+        # CHANGED (2026-10-05, the minimum ages from the data): the card of a
+        # minimum age that code took from the data opens the conversation,
+        # so the person can give a documented age. A documented age wins.
+        if _origin(attempt) not in _TALK_FROM and not from_data(attempt):
+            return None
+        if store.missing(variable, proposal_of(model_attempt_of(attempt))):
+            return None
+        detail = schema_catalog.CODE_INPUTS.get(variable)
+        if detail is not None and detail in store:
+            return None
+
+        def converse(card: Path) -> bool:
+            # CHANGED (2026-10-03, hotfix): [s] never starts a find or a
+            # questionnaire read. Owner, 2026-10-03: "when i spawned an
+            # agent, it just started readin g the questionnaire files and
+            # started doing the find again? Thats wrong". It uses the held
+            # find, else the saved find or extract (free). With none, the
+            # conversation opens with the card facts and the columns only.
+            # Before, a missing find ran the find again (for LS, the read).
+            # The talk question must not wait under a live line that still
+            # ticks (the old [s] left "checking the find result" running
+            # over the question).
+            live.close()
+            options: dict[str, Any] = {}
+            found = saved_find_of()
+            if found is None:
+                screen.dim(NO_SAVED_FIND.format(agent=section))
+            else:
+                # CHANGED (2026-10-04, find variables): a find that does
+                # not cover the variable gives it the entry of its card.
+                found = with_card_columns(covering(found, [variable]),
+                                          variable, card)
+            universe = labor_universe()
+            if universe is not None:
+                options["labor_universe"] = universe
+            if extract_agent:
+                # CHANGED (2026-10-05, option B): the column index, as in
+                # the LS fill.
+                options["column_index"] = True
+
+            def before_turn() -> None:
+                live.label = f"{section} {variable}"
+                live.step("talk", child_screen.WAITING)
+
+            # CHANGED (2026-10-02, write_readme): the conversation offers
+            # the gated note tool when the survey has its readiness
+            # metadata folder. The live line stops for the panel and the
+            # typed yes, and starts again after the answer.
+            readme = card_conversation.readme_tool(
+                survey, screen, pause=live.close, resume=before_turn)
+            if readme is not None:
+                options["readme"] = readme
+            # CHANGED (2026-10-07, calculation tool): the typed yes of a
+            # calculation with a calculation flag, with the same pause of
+            # the live line.
+            options["calc_ask"] = card_conversation.calc_asker(
+                screen, pause=live.close, resume=before_turn)
+            earlier = state.paid_step
+            try:
+                return talk(survey, payload_of(variable), variable=variable,
+                            card_attempt=card, section=section_of(variable),
+                            find=found, column_loader=loader_of(variable),
+                            runner_factory=runner_factory, screen=screen,
+                            status=tell, before_turn=before_turn,
+                            after_turn=live.close, **options)
+            finally:
+                # B4a's gateway stop reads the paid step. A failed turn does
+                # not stop the run, so no paid step stays open.
+                state.paid_step = earlier
+
+        return converse
+
+    def show_card(variable: str, attempt: Path, state_record: Any,
+                  converse: Callable[[Path], bool] | None = None):
+        """The free local stages and the card of one attempt.
+
+        CHANGED (2026-10-01, B4b item 13): ``converse`` is the [s] callback
+        of the card (conversation_for), or None.
+
+        CHANGED (2026-10-04, build D2b): the card of industrycat_isic or
+        occup_isco gets its version (pair_step) after its free local
+        stages, so one decision decides both."""
+        review = (functools.partial(review_card, converse=converse)
+                  if converse is not None else review_card)
+        if variable in code_built.VERSION_OF and pair_review:
+            review = with_pair(variable, review)
+        action = state_record.next_action
+        if action in {"acceptance", "execution", "result", "checker"}:
+            return run_common._execute_then_review(
+                survey, payload_of(variable), attempt, screen=screen,
+                execute_and_persist=check,
+                review_attempt=review,
+                persist_failed_attempt=persist_failed_attempt,
+                review_failed_attempt=review_failure,
+            )
+        if action == "review" or (action == "complete"
+                                  and state_record.failure_stage is None):
+            return review(attempt, screen=screen)
+        if action in {"failure_review", "complete"}:
+            return review_failure(attempt, screen=screen)
+        raise SectionRunError(f"The {variable} attempt has an unknown state.")
+
+    def the_card(variable: str) -> str:
+        """The card loop of one variable: "done" after a decision, or
+        "paused".
+
+        CHANGED (2026-10-05, option B): lstatus has its card here, as every
+        variable has. Two steps of the route step of before stay for
+        lstatus. Decision D1: a saved lstatus result with the labor-age rule
+        pending (a routing-only approval, or a result with no decision) gets
+        a free copy (_copied_attempt) when age and minlaborage are approved,
+        so that its approval can be complete. And [s] on its card that waits
+        for a parent says why no agent runs (waits_converse, F8)."""
+        copied: set[str] = set()
+        while True:
+            attempt, state_record = state_of(variable)
+            state.attempt = attempt
+            kind = decided(state_record)
+            if kind == "approve":
+                if variable in store:
+                    return "done"
+                outcome = adopt(variable, attempt)
+                if outcome in {approved_columns.CHANGED, approved_columns.WAITS}:
+                    continue
+                if variable == LSTATUS \
+                        and outcome == approved_columns.PENDING \
+                        and not store.missing(variable) \
+                        and _origin(attempt) != "labor_age_rule" \
+                        and attempt.name not in copied \
+                        and _labor_age_pending(attempt):
+                    # A routing-only approval: the copy runs with the rule.
+                    copied.add(attempt.name)
+                    _copied_attempt(survey, payload, attempt, section=section)
+                    continue
+                return "done"
+            # CHANGED (2026-10-09, the lstatus group): a skipped result of an
+            # lstatus group variable that failed only on one of the three
+            # universe checks gets the free copy with the group rule, so its
+            # card shows again and can be approved. Another skip stays a
+            # skip.
+            if kind == "skip" and attempt is not None \
+                    and state_record.decision == "skip" \
+                    and attempt.name not in copied \
+                    and group_copy(attempt) and _failed_on_group_checks(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload_of(variable), attempt,
+                                section=section_of(variable), variable=variable,
+                                origin=GROUP_RULE_COPY)
+                continue
+            if kind == "skip":
+                return "done"
+            # S7 (B2): a version with no attempt gets its code attempt, or
+            # the card that waits for its partner.
+            if variable in schema_catalog.CODE_DERIVED and attempt is None:
+                version_step(variable)
+                continue
+            # CHANGED (2026-10-04, build D2b): a version attempt of the pair
+            # card that the pair decision did not decide. A partner with no
+            # approval gives "waits for <partner>", and a version of another
+            # partner attempt is built again from the approved partner, with
+            # its own card. A version whose result could not be approved
+            # shows its own card.
+            if variable in schema_catalog.CODE_DERIVED and attempt is not None \
+                    and _origin(attempt) == code_built.CODE_BUILT:
+                paired = proposal_review._task_record(attempt).get("paired_with")
+                if isinstance(paired, str) and paired:
+                    partner = schema_catalog.VERSION_PARTNERS[variable]
+                    if partner not in store:
+                        waits(variable, [partner], attempt)
+                        continue
+                    current = state_of(partner)[0]
+                    if current is None or current.name != paired:
+                        version_step(variable, attempt)
+                        continue
+            # CHANGED (2026-10-04, build D2a): hsize with no attempt gets its
+            # code attempt (the count of the approved hhid), or the card that
+            # waits for hhid.
+            if variable in schema_catalog.CODE_COUNTED and attempt is None:
+                count_step(variable)
+                continue
+            if attempt is None or state_record is None:
+                raise SectionRunError(f"The {variable} attempt is missing.")
+            # CHANGED (2026-10-05, the minimum ages from the data): a
+            # minlaborage or ed_mod_age proposal whose documents state no
+            # minimum age gets its value from the data (minimum_step).
+            if minimum_step(variable, attempt, state_record):
+                continue
+            # S7 (B2): industrycat10 and occup by code when the detailed
+            # variable and its version are approved. Else the model's broad
+            # map is the card (the broad fallback).
+            if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
+                    and derive_step(variable, attempt):
+                continue
+            # D3: a parent that is decided and not approved. A model
+            # proposal (or a copy) then gets the card from code, and the
+            # model attempt stays. A card from code is unresolved already;
+            # its [s] meets the same check below.
+            if _origin(attempt) in _PARENT_CHECKED:
+                missing = store.missing(variable, proposal_of(attempt))
+                if missing:
+                    waits(variable, missing, attempt)
+                    continue
+            action = state_record.next_action
+            if action == "proposal":
+                failure = _failure_record(attempt)
+                # CHANGED (2026-10-01, B4a item 2): an interrupted receipt
+                # (and a receipt of a gateway error before B4a) repeats the
+                # fill; only a failed one gives the card (decision D4).
+                if _failed_receipt(failure):
+                    failed_fill_card(variable, failure)
+                else:
+                    fill_and_mark([variable], load_review_feedback(
+                        attempt, variable=variable,
+                        payload_revision=payload.revision))
+                continue
+            if action in {"acceptance", "execution"}:
+                refused = _cannot_run(attempt, column_formats=formats_of(variable))
+                if refused is not None:
+                    strategy, sources, logic = refused
+                    words, build = schema_catalog.STRATEGY_BUILDS.get(
+                        strategy, ("a construction", "a later build"))
+                    reason = (f"{logic[:1].upper()}{logic[1:]}." if logic
+                              else f"The proposal needs {words}, which {build} runs.")
+                    unresolved(variable, "cannot_run", reason,
+                               strategy=strategy, model_attempt=attempt.name,
+                               sources=sources, logic=logic)
+                    continue
+            # CHANGED (2026-10-05, option B): decision D1 for a result with
+            # no decision, as in the route step of before: the copy runs
+            # with the labor-age rule.
+            if variable == LSTATUS \
+                    and state_record.next_action == "review" \
+                    and state_record.decision is None \
+                    and _origin(attempt) != "labor_age_rule" \
+                    and attempt.name not in copied \
+                    and _labor_age_pending(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload, attempt, section=section)
+                continue
+            # CHANGED (2026-10-08, the education-age rule): a saved education
+            # result with no decision, without the rule, gets the free copy
+            # that runs with the rule once age and ed_mod_age are approved.
+            # Before, the card showed the saved numbers with everyone in
+            # the universe.
+            if state_record.next_action == "review" \
+                    and state_record.decision is None \
+                    and attempt.name not in copied \
+                    and education_age_copy(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload_of(variable), attempt,
+                                section=section_of(variable), variable=variable,
+                                origin=EDUCATION_AGE_COPY)
+                continue
+            # CHANGED (2026-10-09, the lstatus group): a saved result of an
+            # lstatus group variable with no decision, without the group
+            # record, gets the free copy that runs with the group rule once
+            # lstatus is approved. A result that failed only on one of the
+            # three universe checks is then approvable, because those checks
+            # are review lines now. No model call runs.
+            if state_record.next_action == "review" \
+                    and state_record.decision is None \
+                    and attempt.name not in copied \
+                    and group_copy(attempt):
+                copied.add(attempt.name)
+                _copied_attempt(survey, payload_of(variable), attempt,
+                                section=section_of(variable), variable=variable,
+                                origin=GROUP_RULE_COPY)
+                continue
+            # CHANGED (2026-10-01, B4b item 13): [s] on a model card opens the
+            # card conversation. A revised proposal ("revised") is the new
+            # current attempt, so the loop shows its card.
+            converse = conversation_for(variable, attempt)
+            # CHANGED (2026-10-05, option B): [s] on the lstatus card that
+            # waits for a parent says why no agent runs (F8), as in the route
+            # step of before.
+            if variable == LSTATUS and _origin(attempt) == "waits_for":
+                missing = store.missing(variable)
+                if missing:
+                    converse = waits_converse(missing)
+            decision = show_card(variable, attempt, state_record, converse)
+            if decision.decision in {"approve", "skip", "revised"}:
+                continue
+            if decision.decision == "none":
+                return "paused"
+            if decision.decision != "retry" or not decision.instructions:
+                raise SectionRunError(
+                    f"The {variable} review returned an unknown decision.")
+            # C6: the D3 check runs before the [s] fill too. While a parent
+            # has no approval, [s] gives the same card with no model call.
+            # CHANGED (2026-10-01, B4b item 17, CHECKER K2): the check reads
+            # the proposal of the model attempt, so an operation input
+            # counts too. [s] on "waits for empstat" then gives the same
+            # card with no request, as [s] on "waits for lstatus" does.
+            missing = store.missing(variable,
+                                    proposal_of(model_attempt_of(attempt)))
+            if missing:
+                waits(variable, missing, attempt)
+                continue
+            # S7 (B2): [s] on the card of a version or of a derived variable
+            # meets the code rule first, with no model call.
+            if variable in schema_catalog.CODE_DERIVED:
+                version_step(variable, attempt)
+                continue
+            # CHANGED (2026-10-04, build D2a): [s] on the hsize card counts
+            # again, with no model call.
+            if variable in schema_catalog.CODE_COUNTED:
+                count_step(variable, attempt)
+                continue
+            if variable in schema_catalog.CODE_INPUTS and derive_step(variable, attempt):
+                continue
+            # [s] with a note (a card that keeps the note, or a retry.json of
+            # an earlier build): one small fill for this variable with the
+            # note. CHANGED (2026-10-03, hotfix): the fill uses the held or
+            # saved find (saved_find_of). With none, it runs no find and no
+            # read: the fill gets the find of the card (card_find) and the
+            # dim line NO_SAVED_FIND. Before, a missing find ran the find
+            # again (for LS, the read). Owner, 2026-10-03: "when i spawned
+            # an agent, it just started readin g the questionnaire files
+            # and started doing the find again? Thats wrong".
+            given = saved_find_of()
+            if given is None:
+                screen.dim(NO_SAVED_FIND.format(agent=section))
+                shared, _tasks, _categorical, _assigned = _verified_records(
+                    payload, section)
+                given = card_conversation.card_find(
+                    variable, proposal_of(model_attempt_of(attempt)), shared)
+            else:
+                # CHANGED (2026-10-04, find variables): a find that does not
+                # cover the variable (for example hhid with no code attempt
+                # and a key that is not clear) gives it the entry of its
+                # card. Before, every variable was in the find.
+                given = covering(given, [variable])
+            fill_and_mark([variable], decision.instructions, given)
+
+    def code_unresolved(variable: str, problem: str,
+                        attempt: Path | None = None) -> None:
+        """An unresolved card from code with the problem as its LOGIC line.
+        A model attempt stays in its folder, and task.json names it."""
+        model = attempt.name if attempt is not None and _origin(attempt) is None \
+            else None
+        unresolved(variable, "cannot_run", f"{problem[:1].upper()}{problem[1:]}.",
+                   logic=problem, model_attempt=model)
+
+    def version_step(variable: str, attempt: Path | None = None) -> None:
+        """S7: the code attempt of isic_version or isco_version from the
+        approved codes of its partner (the full-match rule), or the card that
+        waits for the partner (B2 plan, section 4.2).
+
+        CHANGED (2026-10-01, B3, R2): a version that a checked document of
+        the partner names wins (_documented_version). task.json then holds
+        it in ``documented_version``."""
+        partner = schema_catalog.VERSION_PARTNERS[variable]
+        if partner not in store:
+            waits(variable, [partner], attempt)
+            return
+        detail = proposal_of(state_of(partner)[0])
+        if detail is None:
+            raise SectionRunError(f"The approved {partner} has no proposal.")
+        # CHANGED (2026-10-01, B3, R2): the documented version wins. Owner:
+        # "Yes, the documented version wins!"
+        # CHANGED (2026-10-04, build D2b): version_choice, version_problem
+        # and version_fields hold the rule, so the pair card (pair_step)
+        # sets the same version.
+        choice = version_choice(partner, detail, store.column(partner) or [])
+        proposal = code_built.version_proposal(
+            payload, variable, choice, section=section,
+            columns=set(payload.available_columns))
+        if proposal is None:
+            code_unresolved(variable, version_problem(variable, partner, choice))
+            return
+        fields = version_fields(choice)
+        try:
+            code_built.write_code_attempt(
+                survey, payload, variable, proposal, section=section,
+                basis=f"set by code from the codes of the approved {partner}",
+                fields=fields or None)
+        except (ValueError, run_common.RunError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})")
+
+    def version_choice(partner: str, detail: Mapping[str, Any],
+                       values: Sequence[Any]) -> code_built.VersionChoice:
+        """The version of a detailed result: the documented version first,
+        then the rule of code_built.version_rule (Added 2026-10-04, build
+        D2b, from version_step)."""
+        documented, evidence = _documented_version(survey, payload, section, detail)
+        return code_built.version_rule(partner, detail, held["columns"](), values,
+                                       documented=documented, evidence=evidence)
+
+    def version_problem(variable: str, partner: str,
+                        choice: code_built.VersionChoice) -> str:
+        """Why code builds no version proposal (Added 2026-10-04, build D2b,
+        from version_step)."""
+        if choice.version is not None:
+            return f"the assembled data holds {variable} and {variable}_src"
+        return (f"no version fully matches the {partner} codes, and its proposal "
+                "declares none")
+
+    def version_fields(choice: code_built.VersionChoice,
+                       **extra: Any) -> dict[str, Any] | None:
+        """The task.json fields of a version attempt: the flag, the
+        documented version and, for a crosswalk, the target version of the
+        table (table_version, the trusted value of metadata_value). Added
+        2026-10-04, build D2b."""
+        fields: dict[str, Any] = {"flag": choice.flag} if choice.flag else {}
+        if choice.documented:
+            fields["documented_version"] = choice.documented
+        if choice.source == code_built.CROSSWALK_SOURCE and choice.version:
+            fields["table_version"] = choice.version
+        fields.update(extra)
+        return fields or None
+
+    def executed_column(partner: str, root: Path) -> list[Any] | None:
+        """The executed column of a partner attempt before its decision:
+        the column that this pass executed, else a free replay. None when the
+        replay fails. Added 2026-10-04, build D2b."""
+        found = store.held(root, partner)
+        if found is not None:
+            return list(found[0])
+        try:
+            values, _revision = approved_columns.replay(
+                survey, payload, root, store=store, section=section,
+                column_loader=held["columns"])
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError,
+                run_common.RunError, ValueError, KeyError):
+            return None
+        return values
+
+    def pair_step(partner: str, root: Path) -> proposal_review.VersionPair | None:
+        """The version of the card of ``partner`` (industrycat_isic or
+        occup_isco), or None when the card has no version line.
+
+        Added (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D:
+        "The version pairs on one card"). Owner, 2026-10-04: "1 2 6 7 ... I
+        think pretty much they are all important". Code sets the version
+        from the executed codes of the partner attempt, as version_step does
+        after an approval. When code can set it, the version attempt is
+        written at once (task.json paired_with: the partner attempt) and
+        runs its free local stages, so [c] shows its block and [a] approves
+        it with the partner. An attempt of the same partner attempt is used
+        again. When code cannot set the version, the pair has no attempt
+        and a reason, and the version keeps its own card. A version that
+        already has a decision, and an unresolved partner, give None."""
+        variable = code_built.VERSION_OF[partner]
+        if variable not in variables:
+            return None
+        found, record = state_of(variable)
+        if decided(record) is not None:
+            return None
+        detail = proposal_of(root)
+        if not isinstance(detail, Mapping) or detail.get("status") == "unresolved":
+            return None
+        values = executed_column(partner, root)
+        if values is None:
+            return proposal_review.VersionPair(
+                variable, None, reason=f"code could not read the {partner} codes again")
+        choice = version_choice(partner, detail, values)
+        proposal = code_built.version_proposal(
+            payload, variable, choice, section=section,
+            columns=set(payload.available_columns))
+        if proposal is None:
+            return proposal_review.VersionPair(
+                variable, None, reason=version_problem(variable, partner, choice))
+        if found is None or _origin(found) != code_built.CODE_BUILT \
+                or proposal_review._task_record(found).get("paired_with") != root.name:
+            try:
+                found = code_built.write_code_attempt(
+                    survey, payload, variable, proposal, section=section,
+                    basis=f"set by code from the codes of {partner}, on the "
+                          f"{partner} card",
+                    fields=version_fields(choice, paired_with=root.name))
+            except (ValueError, run_common.RunError) as error:
+                return proposal_review.VersionPair(
+                    variable, None, reason=f"code could not build a valid {variable} "
+                                           f"proposal ({type(error).__name__})")
+            record = inspect_attempt(found)
+        if record is not None and record.next_action in {
+                "acceptance", "execution", "result", "checker"}:
+            # The version result pins the result of the partner attempt, as
+            # it pins the approved partner after version_step.
+            revision = (proposal_review._read_result(root) or {}).get("result_revision")
+            pins = {partner: revision} if isinstance(revision, str) else None
+            try:
+                check(survey, payload, found, pins=pins)
+            except (proposal_executor.ProposalExecutionError,
+                    proposal_runtime.ProposalConstructionError) as error:
+                persist_failed_attempt(found, stage="execution", error=error)
+                return proposal_review.VersionPair(
+                    variable, None, reason=f"code could not run the {variable} block")
+            record = inspect_attempt(found)
+        if record is None or record.next_action != "review":
+            return proposal_review.VersionPair(
+                variable, None, reason=f"the {variable} result is not ready for review")
+        construction = (proposal_of(found) or {}).get("construction") or {}
+        checker = proposal_review._read_checker(found) or {}
+        return proposal_review.VersionPair(
+            variable, found, value=construction.get("value"),
+            source=code_built.version_source(choice, detail), basis=choice.basis,
+            flag=choice.flag, status=checker.get("status"))
+
+    def with_pair(partner: str, review: Callable) -> Callable:
+        """The review of the partner card with its version (pair_step), only
+        while the partner attempt waits for its review: an attempt with a
+        saved decision gets no new version attempt. Added 2026-10-04, build
+        D2b."""
+        def call(root: Path, *, screen: plan_page.Screen, **options: Any):
+            if inspect_attempt(root).next_action == "review":
+                pair = pair_step(partner, root)
+                if pair is not None:
+                    options["pair"] = pair
+            return review(root, screen=screen, **options)
+        return call
+
+    def count_step(variable: str, attempt: Path | None = None) -> None:
+        """The code attempt of hsize: the count of the approved hhid
+        (schema_catalog.CODE_COUNTED), or the card that waits for hhid.
+
+        Added (2026-10-04, build D2a). Owner, 2026-10-04: "1 2 6 7" (build
+        D, item 2: "hsize: a count per household"). No model call."""
+        key = schema_catalog.CODE_COUNTED[variable]
+        if key not in store:
+            waits(variable, [key], attempt)
+            return
+        proposal = code_built.count_proposal(
+            payload, variable, section=section,
+            columns=set(payload.available_columns))
+        if proposal is None:
+            code_unresolved(variable, f"the assembled data holds {variable} and "
+                            f"{variable}_src", attempt)
+            return
+        try:
+            code_built.write_code_attempt(survey, payload, variable, proposal,
+                                          section=section,
+                                          basis=code_built.COUNT_BASIS)
+        except (ValueError, run_common.RunError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+
+    def model_attempt_of(attempt: Path | None) -> Path | None:
+        """The model attempt behind the current attempt of a broad variable:
+        the attempt itself for a model attempt, else the attempt that
+        task.json names in model_attempt, at most three links back. A card
+        from code (for example "the approved result changed") keeps the
+        model's map for the comparison this way."""
+        for _link in range(3):
+            if attempt is None:
+                return None
+            if _origin(attempt) is None:
+                return attempt
+            task = run_common._read_json(attempt / "task.json", "attempt task")
+            name = task.get("model_attempt")
+            if not isinstance(name, str) or not name or "/" in name or name == "..":
+                return None
+            attempt = attempt.parent / name
+            if not attempt.is_dir():
+                return None
+        return None
+
+    def from_data(attempt: Path | None) -> bool:
+        """True for a code attempt of a minimum age from the data (the
+        operation data_minimum). Added (2026-10-05, the minimum ages from
+        the data)."""
+        if attempt is None or _origin(attempt) != code_built.CODE_BUILT:
+            return False
+        proposal = proposal_of(attempt)
+        construction = proposal.get("construction") \
+            if isinstance(proposal, Mapping) else None
+        return isinstance(construction, Mapping) \
+            and construction.get("operation") == proposal_executor.DATA_MINIMUM
+
+    def minimum_step(variable: str, attempt: Path, state_record: Any) -> bool:
+        """The minimum age from the data: a code attempt with the operation
+        data_minimum, or the card that says why code cannot take it. It
+        returns True when it wrote an attempt.
+
+        Added (2026-10-05, the minimum ages from the data). Owner,
+        2026-10-05: "if its not in the quesitonnaire in one go, we just look
+        at the minimum value where the education or labor questona are non
+        missing", and the choice "Use the data minimum". The step reads a
+        model proposal of minlaborage or ed_mod_age with no decision that is
+        unresolved with the reason "the questionnaire states no minimum age"
+        or "no document states a minimum age". When age is approved and the
+        column that the proposal names has an answer, code writes the
+        attempt, and its card says "from the data". Else the model card
+        stays, and its data minimum line says why (no column named, age not
+        approved, the column not in the data, or nobody with an answer). A
+        proposal with a documented age is not read: a documented age wins.
+        No model call.
+
+        CHANGED (2026-10-07, the later list, item c): the step reads the
+        state of the proposal (proposal_review.minimum_age_unstated: the
+        proposal is unresolved and holds no value), not the words of its
+        limitation. An agent that wrote other words got no value from the
+        data. The basis keeps the words when they match, else it says
+        NO_STATED_AGE.
+
+        CHANGED (2026-10-08, the data-minimum candidates): a proposal that
+        names no column gets the column of the first candidate with an
+        answer: for ed_mod_age the school proposal, the find shortlist of
+        school, then the find shortlist of ed_mod_age; for minlaborage the
+        find shortlist of minlaborage, then the lstatus proposal. The basis
+        and task.json (data_minimum_origin) name the place of the column.
+        With no candidate with an answer, the model card stays and names the
+        candidates. Before, the card stayed with "no column ... is named".
+        The no-source card of code (the find named no column for the
+        variable, so no fill ran) names no column either, so it gets the
+        same step; its card showed the same "no column ... is named" line."""
+        if variable not in proposal_executor.MINIMUM_AGE_VARIABLES \
+                or _origin(attempt) not in _MINIMUM_FROM \
+                or state_record.failure_stage is not None:
+            return False
+        proposal = proposal_of(attempt)
+        if not isinstance(proposal, Mapping) \
+                or not proposal_review.minimum_age_unstated(proposal):
+            return False
+        age = store.column(schema_catalog.DATA_MINIMUM_AGE)
+        if age is None:
+            return False
+        # CHANGED (2026-10-08, the data-minimum candidates): a proposal that
+        # names no column gets the column of the first candidate with an
+        # answer (_data_minimum_inputs). Owner, 2026-10-08: "it will check
+        # the minimum age, it should just present that". A proposal that
+        # names its own column keeps it.
+        candidates = None
+        if proposal_executor.data_minimum_source(proposal) is None:
+            candidates = _data_minimum_inputs(survey, payload, section, variable)[1]
+        found = proposal_executor.data_minimum(proposal, loader_of(variable)(), age,
+                                               candidates=candidates)
+        if found.get("status") != "counted":
+            return False
+        origin = found.get("origin")
+        candidate = next((item for item in candidates or []
+                          if origin and item["column"] == found["column"]), None)
+        try:
+            built = code_built.data_minimum_proposal(
+                payload, variable, proposal, section=section,
+                columns=set(payload.available_columns), candidate=candidate)
+        except run_common.RunError as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+            return True
+        if built is None:
+            code_unresolved(variable, f"the assembled data holds {variable} and "
+                            f"{variable}_src", attempt)
+            return True
+        try:
+            code_built.write_code_attempt(
+                survey, payload, variable, built, section=section,
+                basis=code_built.data_minimum_basis(
+                    str(found["column"]), found.get("question"),
+                    proposal_review.minimum_age_reason(proposal)
+                    or proposal_review.NO_STATED_AGE, origin=origin),
+                fields={"model_attempt": attempt.name,
+                        **({"data_minimum_origin": origin} if origin else {})})
+        except (ValueError, run_common.RunError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+        return True
+
+    def derive_source(attempt: Path) -> bool:
+        """True when the current attempt of a broad variable is one after
+        which code derives it (_DERIVE_FROM)."""
+        origin = _origin(attempt)
+        if origin in _DERIVE_FROM:
+            return True
+        if origin == "cannot_run":
+            task = run_common._read_json(attempt / "task.json", "attempt task")
+            return isinstance(task.get("strategy"), str) and bool(task["strategy"])
+        return False
+
+    def derive_step(variable: str, attempt: Path | None) -> bool:
+        """S7: industrycat10 or occup by code from the approved detailed
+        variable and its approved version. It returns True when it wrote an
+        attempt, and False for the broad fallback (no approved detailed
+        code: the model's proposal is the card, decision B2-D27)."""
+        detail_name = schema_catalog.CODE_INPUTS[variable]
+        version_name = code_built.VERSION_OF[detail_name]
+        if detail_name not in store:
+            return False
+        if version_name not in store:
+            waits(variable, [version_name], attempt)
+            return True
+        versions = {value for value in store.column(version_name) or []
+                    if isinstance(value, str) and value}
+        allowed = (schema_catalog.ISIC_VERSIONS if variable == "industrycat10"
+                   else schema_catalog.ISCO_DERIVED_VERSIONS)
+        if len(versions) != 1:
+            code_unresolved(variable, f"the approved {version_name} does not hold "
+                            "one version", attempt)
+            return True
+        version = versions.pop()
+        if version not in allowed:
+            code_unresolved(variable, code_built.ISCO_RULE_LIMIT
+                            if variable == "occup" else
+                            f"the approved {version_name} is not an ISIC version",
+                            attempt)
+            return True
+        detail = proposal_of(state_of(detail_name)[0])
+        if detail is None:
+            raise SectionRunError(f"The approved {detail_name} has no proposal.")
+        model_root = model_attempt_of(attempt)
+        model = proposal_of(model_root)
+        broad = code_built.broad_map(model, detail)
+        proposal = code_built.derived_proposal(
+            payload, variable, detail, version, section=section,
+            columns=set(payload.available_columns), broad=broad)
+        if proposal is None:
+            code_unresolved(variable, f"the assembled data holds {variable} and "
+                            f"{variable}_src", attempt)
+            return True
+        try:
+            code_built.write_code_attempt(
+                survey, payload, variable, proposal, section=section,
+                basis=code_built.derived_basis(variable, version),
+                fields={"model_attempt": model_root.name} if model_root is not None
+                else None)
+        except (ValueError, run_common.RunError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+        return True
+
+    def code_attempts() -> None:
+        """Step 6: the code attempts of the code-built variables with no
+        current attempt (B2 plan, section 3.1, the SUR agent step)."""
+        names = [name for name in variables if name in schema_catalog.CODE_BUILT
+                 and state_of(name)[0] is None]
+        if not names:
+            return
+        # CHANGED (2026-10-04, find variables): the proposals come from
+        # constants_by_code and keys_by_code, which find_variables reads too.
+        # The attempts do not change.
+        constants = [name for name in names if name in code_built.CONSTANTS]
+        if constants:
+            built = constants_by_code()
+            for name in constants:
+                if name in built:
+                    proposal, basis = built[name]
+                    code_built.write_code_attempt(survey, payload, name, proposal,
+                                                  section=section, basis=basis)
+        keys = [name for name in names if name in code_built.KEYS]
+        if not keys:
+            return
+        plan, proposals, problems = keys_by_code()
+        for name in keys:
+            proposal = proposals.get(name)
+            if proposal is not None:
+                code_built.write_code_attempt(
+                    survey, payload, name, proposal, section=section,
+                    basis=code_built.key_basis(plan, name),
+                    fields=code_built.key_fields(plan))
+                continue
+            problem = problems[name]
+            unresolved(name, "keys_unclear", f"{problem[:1].upper()}{problem[1:]}.",
+                       logic=problem)
+
+    def reuse_attempts() -> None:
+        """The reused attempts of the agent from the reuse plan (Added
+        2026-10-07, harmonize-compare, part B). After the code attempts and
+        before the pre-pass, so a reused variable does not join the fill
+        batch. A variable whose card code cannot build goes to its agent,
+        and one flag line says why. A plan that is not used gives its line
+        once in the run. No model call."""
+        built, refused, problem = reuse_cards.build_attempts(
+            survey, payload, section=section, variables=own,
+            has_attempt=lambda name: state_of(name)[0] is not None)
+        if problem and problem not in state.reuse_said:
+            state.reuse_said.add(problem)
+            live.close()
+            screen.mark("flag", problem, whole=True)
+        if built:
+            live.close()
+            screen.dim(f"{section}: code built {len(built)} reused "
+                       f"card{'s' if len(built) != 1 else ''} from the reuse "
+                       f"plan: {', '.join(built)}.")
+        for name, reason in refused:
+            live.close()
+            screen.mark("flag", f"{name} goes to its agent: code cannot build "
+                        f"its reused card, because {reason}.", whole=True)
+
+    def group_step(members: Sequence[str]) -> str:
+        """Step 7: the free local stages of each member with a code attempt
+        and no decision, then one group card. "paused" at the end of input.
+
+        A member whose execution fails, or that cannot run, leaves the group
+        and gets its own card in the_card."""
+        roots: list[Path] = []
+        for name in members:
+            if name not in variables:
+                continue
+            attempt, record = state_of(name)
+            if attempt is None or record is None or decided(record) is not None \
+                    or _origin(attempt) != code_built.CODE_BUILT:
+                continue
+            if record.next_action in {"acceptance", "execution", "result", "checker"}:
+                if _cannot_run(attempt, column_formats=formats_of(name)) is not None:
+                    continue
+                try:
+                    check(survey, payload, attempt)
+                except (proposal_executor.ProposalExecutionError,
+                        proposal_runtime.ProposalConstructionError) as error:
+                    persist_failed_attempt(attempt, stage="execution", error=error)
+                    continue
+                attempt, record = state_of(name)
+            if record is not None and record.next_action == "review" \
+                    and record.decision is None:
+                roots.append(attempt)
+        if not roots:
+            return "done"
+        live.done()
+        state.attempt = roots[0]
+        return code_cards.review_group(roots, screen=screen)
+
+    def automatic_inputs() -> code_cards.AutomaticInputs:
+        """The trusted row keys of the automatic checks, read once."""
+        if "automatic" not in held:
+            shared = _verified_records(payload, section)[0]
+            keys = tuple(shared["scope"]["row_key"])
+            columns = held["columns"]()
+            held["automatic"] = code_cards.AutomaticInputs(
+                survey_id=shared["survey"]["id"],
+                input_revision=payload.input_revision, row_keys=keys,
+                key_columns={name: columns[name] for name in keys},
+                row_count=shared["scope"]["row_count"])
+        return held["automatic"]
+
+    def automatic(child: str, parent: str) -> str:
+        """Step 8: the card of one automatic variable after its parent."""
+        found = parent_state(survey, state, parent)
+        if found is None:
+            raise SectionRunError(f"The {parent} card has no decision.")
+        live.done()
+        state.attempt = None
+        return code_cards.automatic_step(survey, child, found,
+                                         inputs=automatic_inputs(), screen=screen)
+
+    # CHANGED (2026-10-05, option B): route_review is gone. Every lstatus
+    # card shows through show_card, with the stored comparison
+    # (review_card) and the card conversation (conversation_for).
+
+    def waits_converse(names: Sequence[str]) -> Callable[[Path], bool]:
+        """[s] on the lstatus card that waits for a parent: one flag line,
+        no request and no note (Added 2026-10-04, lstatus fix A1, F8). The
+        key row of the same card comes back."""
+        text = approved_columns.names_text(names)
+
+        def converse(_card: Path) -> bool:
+            live.close()
+            screen.mark("flag", WAITS_NO_AGENT.format(
+                variable=LSTATUS, names=text,
+                them="it has" if len(names) == 1 else "they have"), whole=True)
+            return False
+
+        return converse
+
+    # CHANGED (2026-10-05, option B): the_route_step is gone. It ran the
+    # lstatus session of the pilot loop (lstatus_pilot.run) between the
+    # cards of minlaborage and icls_v. lstatus has its card in the_card.
+
+    try:
+        # CHANGED (2026-10-01, B4a item 1): a rerun whose saved payload is
+        # current says "replaying, free". Owner, 2026-10-01: "The replay
+        # lines say "replaying, free"."
+        resumed = state.resume.agent(section) if state.resume is not None else None
+        if resumed is not None and resumed.payloads \
+                and resumed.payloads[0].state == "current":
+            live.step("replaying, free", "loading the saved payload")
+        else:
+            live.step("building the payload", "reading the assembled dataset")
+        options: dict[str, Any] = {"approved_dependencies": store.complete()}
+        if confirmation is not None:
+            options["confirmation"] = confirmation
+        # CHANGED (2026-10-01, B4a item 3): the agents that the person agreed
+        # to rebuild (decision D8). A custom builder gets no new keyword.
+        if build_payload is _load_or_build_payload and state.rebuild is not None:
+            options["rebuild"] = state.rebuild
+        payload = build_payload(survey, section=section, **options)
+        for name in own:
+            state.payloads[name] = payload
+        held["columns"] = run_common._column_loader(payload)
+        # CHANGED (2026-10-05, option B): no second payload. The LAB payload
+        # of lstatus (section LAB, current.json) is no longer built or read;
+        # lstatus is a task of the payload of the agent.
+
+        # The approvals of an earlier pass, in card order (free).
+        # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
+        # approved card, "<variable>, approved card <i> of <n>".
+        replayed = [variable for variable in variables
+                    if variable not in store
+                    and decided(state_of(variable)[1]) == "approve"]
+        for number, variable in enumerate(replayed, 1):
+            attempt, state_record = state_of(variable)
+            if variable not in store and decided(state_record) == "approve":
+                live.step("replaying, free", f"{variable}, approved card "
+                          f"{number} of {len(replayed)}")
+                adopt(variable, attempt)
+
+        # Step 6 (B2): the code attempts, before the pre-pass, so a variable
+        # with a code attempt does not join the fill batch.
+        code_attempts()
+        # CHANGED (2026-10-07, harmonize-compare, part B): the reused
+        # attempts of the reuse plan, next to the code attempts.
+        reuse_attempts()
+
+        # The variables that need a model proposal before the cards. A
+        # parent with no decision is open: its card comes first, so its
+        # dependents stay in the batch. A variable whose card waits for a
+        # parent is not open for its own dependents, so D3 goes down the
+        # chain (lstatus, then industrycat_isic, then isic_version).
+        open_names = {name for name in variables if not decided(state_of(name)[1])}
+        if LSTATUS in variables and LSTATUS not in store:
+            found, state_record = state_of(LSTATUS)
+            if decided(state_record) == "approve" and _labor_age_pending(found):
+                # A routing-only lstatus approval can still get its free
+                # copy with the labor-age rule in this pass (D1).
+                open_names.add(LSTATUS)
+        batch: list[str] = []
+        small: list[tuple[str, str]] = []
+        # CHANGED (2026-10-05, option B): lstatus takes the steps of every
+        # variable here, so it joins the fill batch of LS. It had its own
+        # route session and its own read in the pre-pass.
+        for variable in variables:
+            if variable not in open_names:
+                continue
+            attempt, state_record = state_of(variable)
+            if state_record is not None and state_record.next_action != "proposal":
+                # CHANGED (2026-10-03, hotfix): a find_failed card with no
+                # decision goes back into the fill batch when the find of the
+                # agent is held or its file loads (saved_find_of, free). The
+                # fill is paid as normal. With no saved find, nothing changes
+                # and no request starts. Owner, 2026-10-03: "so its weird
+                # because find worked? and it still didnt save".
+                # CHANGED (2026-10-03, retry question): the card also goes
+                # into the batch when the person agreed at the start to run
+                # the failed find of the agent again (state.retry). The
+                # found_or_failed below then runs that find once (paid).
+                # Owner: "yes".
+                if _origin(attempt) == "find_failed" \
+                        and state_record.decision is None \
+                        and (saved_find_of() is not None
+                             or section in state.retry):
+                    missing = store.missing(variable, open_names=open_names)
+                    if missing:
+                        waits(variable, missing, attempt)
+                        open_names.discard(variable)
+                    else:
+                        batch.append(variable)
+                    continue
+                if _origin(attempt) in _PARENT_CHECKED and store.missing(
+                        variable, proposal_of(attempt), open_names=open_names):
+                    open_names.discard(variable)
+                continue
+            # D3: a parent that is decided and not approved. The variable
+            # leaves the batch, so an agent with no variable left makes no
+            # find and no fill.
+            missing = store.missing(variable, open_names=open_names)
+            if missing:
+                waits(variable, missing, attempt)
+                open_names.discard(variable)
+                continue
+            if attempt is None:
+                # CHANGED (2026-10-01, B2 new constructions, stage 3): code
+                # sets isic_version and isco_version at their card, so they
+                # leave the fill batch (B2 plan, section 4.2).
+                # CHANGED (2026-10-04, build D2a): code counts hsize at its
+                # card, so it leaves the fill batch too.
+                if variable not in schema_catalog.CODE_DERIVED \
+                        and variable not in schema_catalog.CODE_COUNTED:
+                    batch.append(variable)
+                continue
+            failure = _failure_record(attempt)
+            # CHANGED (2026-10-01, B4a item 2): an interrupted receipt goes
+            # back into the fill batch, so the rerun repeats the interrupted
+            # fill (decision D4).
+            if _failed_receipt(failure):
+                # The model attempt keeps its failure.json with the reason.
+                failed_fill_card(variable, failure)
+                continue
+            note = load_review_feedback(attempt, variable=variable,
+                                        payload_revision=payload.revision)
+            if note:
+                small.append((variable, note))
+            else:
+                batch.append(variable)
+        if batch or small:
+            needed = [*batch, *(name for name, _note in small)]
+            # CHANGED (2026-10-04, find variables): the find variables are
+            # read before the find, so an error of prep's key file stops
+            # the run as in code_attempts, and gives no find_failed card.
+            find_variables()
+            found = found_or_failed(needed)
+            if found is not None:
+                # CHANGED (2026-10-04, find variables): a variable that the
+                # held or saved find does not cover gets an entry with no
+                # question (covering), and no new find runs. Before, every
+                # variable was in the find.
+                found = covering(found, needed)
+                for variable in list(batch):
+                    entry = found["shortlist"][variable]
+                    if entry.get("no_source"):
+                        batch.remove(variable)
+                        unresolved(variable, "no_source", entry.get("reason"))
+                if batch:
+                    fill_and_mark(batch, None, found)
+                for variable, note in small:
+                    fill_and_mark([variable], note, found)
+        shown: set[tuple[str, ...]] = set()
+        for variable in variables:
+            # Step 7 (B2): a group card at its first member.
+            for members in (code_built.CONSTANTS, code_built.KEYS):
+                if variable in members and members not in shown:
+                    shown.add(members)
+                    if group_step(members) == "paused":
+                        return "paused"
+            if the_card(variable) == "paused":
+                return "paused"
+            # Step 8 (B2): the automatic cards after their parent.
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                if automatic(child, variable) == "paused":
+                    return "paused"
+        state.attempt = None
+        return "done"
+    finally:
+        live.close()
+
+
+def replay_earlier(
+    survey: Path,
+    section: str,
+    *,
+    state: RunState,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+) -> None:
+    """Rebuild the approved columns of the agents before one agent (free).
+
+    Added (2026-09-30, B1 run loop). The one-agent command (``--section``)
+    needs the approved results of the earlier agents, for example lstatus
+    for JOB. It loads their current payloads and never builds one. It
+    writes nothing. A variable of an earlier agent whose payload does not
+    load, or whose replay fails, counts as not approved.
+    """
+    store = state.approved
+    loaders: dict[str, Callable[[], Mapping[str, Any]]] = {}
+
+    def loaded(code: str, variables: tuple[str, ...]):
+        try:
+            found = payload_builder.load_current_payload(
+                survey, confirmation=confirmation, section=code)
+        except payload_builder.PayloadBuildError:
+            return None
+        return found if tuple(found.task_paths) == variables else None
+
+    # CHANGED (2026-10-05, option B): every variable of an agent replays
+    # from the payload of its agent; lstatus replayed from the LAB payload.
+    for agent in schema_catalog.AGENTS:
+        if agent.code == section:
+            return
+        own = loaded(agent.code, payload_variables(agent.code))
+        for variable in agent.variables:
+            payload = own
+            if payload is None or variable in store:
+                continue
+            key = json.dumps(payload.input_revision, sort_keys=True)
+            loader = loaders.setdefault(key, run_common._column_loader(payload))
+            try:
+                attempt = run_common._current_attempt(survey, payload,
+                                                      variable=variable)
+                if attempt is None:
+                    continue
+                approved_columns.adopt(
+                    survey, payload, attempt, store=store,
+                    section=agent.code, column_loader=loader)
+            except (run_common.RunError,
+                    proposal_review.ProposalReviewError,
+                    section_session.SectionSessionError, OSError, ValueError):
+                continue
+
+
+def run(
+    survey_dir: Path | str,
+    *,
+    section: str,
+    screen: plan_page.Screen | None = None,
+    say: Callable[[str], None] = print,
+    ask: Callable[[str], str | None] | None = None,
+    runner_factory: Callable | None = None,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+    start: Any = None,
+    **injectables: Any,
+) -> int:
+    """Run or resume one agent (``--section <code>``). The return value is
+    the exit code: 0 when every variable has a decision, 2 for a paused
+    review, 1 for a safe failure and 130 after a Ctrl-C.
+
+    CHANGED (2026-09-30, B1 run loop): the body is run_agent(), which the
+    whole run also uses. ``injectables`` are the keyword injectables of
+    run_agent().
+
+    CHANGED (2026-10-01, B4a items 1 to 3): ``start`` is the start check of
+    the command (run_start.StartCheck). A gateway error prints one flag
+    line that names the agent, the step and the status, and returns 1."""
+    section = str(section).upper()
+    survey = Path(survey_dir).resolve()
+    screen = screen or plan_page.Screen(say=say, ask=ask)
+    if section not in SECTIONS:
+        screen.mark("fail", f"The section run supports {', '.join(SECTIONS)} only.",
+                    whole=True)
+        return 1
+    state = RunState()
+    state.rebuild = start.rebuild if start is not None else None
+    state.resume = start.scan if start is not None else None
+    # CHANGED (2026-10-03, retry question): state.retry holds the agent of a
+    # yes to the retry question.
+    state.retry = frozenset(getattr(start, "retry", None) or ())
+    try:
+        # CHANGED (2026-09-30, B1 run loop): the approved results of the
+        # earlier agents, for free and with no write (spec R5).
+        replay_earlier(survey, section, state=state, confirmation=confirmation)
+        result = run_agent(survey, section, screen=screen, state=state,
+                           confirmation=confirmation,
+                           runner_factory=runner_factory, **injectables)
+        if result == "paused":
+            screen.dim(f"The {section} review is waiting for your "
+                       "decision. Run the command again to resume.")
+            end_line(screen, survey, section, state)
+            return REVIEW_PENDING
+        end_line(screen, survey, section, state)
+        return 0
+    except KeyboardInterrupt:
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.mark("flag", f"The {section} run was interrupted. Its completed "
+                    "work was kept.", whole=True)
+        return INTERRUPTED
+    except Exception as error:  # the command must never print a false completion
+        # CHANGED (2026-10-01, B4a item 2): a gateway error is an
+        # interruption, not a failure of the model (decision D6).
+        stop = gateway_stop_text(state, error)
+        if stop is not None:
+            if screen.asking:
+                screen.end_prompt_line()
+            screen.asking = False
+            screen.mark("flag", stop, whole=True)
+            return 1
+        screen.mark("fail", run_common._safe_error(error, run=section),
+                    whole=True)
+        if state.attempt is not None:
+            screen.dim(f"Saved work: {run_common._durable(state.attempt)}")
+        screen.dim(f"The {section} run stopped safely before review was completed.")
+        return 1

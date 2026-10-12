@@ -1,0 +1,183 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:ed_mod_age:1",
+  "title": "GLD ed_mod_age proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "ed_mod_age"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "ed_mod_age"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
+      "path": "Environment Prepping/GLD Schema/EDU/VAR-ed_mod_age.md",
+      "sha256": "072a1fcfe98d144d500ec11e7367bde9db0b6b2571918ddad1ef0166bcebedcf",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/11d1b723b35ec1c1312cdbb365940dda0feb4871/Environment%20Prepping/GLD%20Schema/EDU/VAR-ed_mod_age.md"
+    },
+    "canonical_label": "Education module minimum age",
+    "module": "MOD-EDU",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_integer",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "education_universe",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "source_heading": "Consistency checks",
+      "reason": "The module threshold must be a nonnegative integer; Definition explicitly allows 0 for an all-age module."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the school attendance question.",
+      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question. Use 0 when the question applies to all ages."
+    },
+    "semantic_requirements": [
+      {
+        "id": "attendance_age",
+        "statement": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. Do not use the educational attainment question, the school-entry age or the labor-module age. Do not write the youngest observed respondent as the value yourself; the data_minimum rule says when code does.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "survey_constant",
+        "statement": "Use one nonnegative integer constant for the survey.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "look_once",
+        "statement": "Look for the minimum age once: use the find's shortlist and at most one search. When the questionnaire states no minimum age, send an unresolved proposal with the limitation \"the questionnaire states no minimum age\". Do not read further. Code then takes the value from the data (data_minimum).",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "data_minimum",
+        "statement": "List the column of the school attendance question first in sources, with the kind raw_answer, and bind the question to it. Never use the educational attainment question. When no document states the minimum age, code sets ed_mod_age on every row to the youngest approved age with an answer in that column. The card says \"from the data\" and shows the counts of the three youngest ages, and the person approves it. Do not write that value yourself. A documented age wins: then the data minimum is a cross-check on the card, with a flag when the two differ.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. Do not use the educational attainment question. Use 0 when the question applies to people of all ages.",
+      "Construction notes": "Read the printed filter (\"asked if\") of the school attendance question. Store its minimum age as one survey-level value. Look once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason \"the questionnaire states no minimum age\", and it names the column of the attendance question. Code then sets ed_mod_age on every row to the youngest approved age with an answer in that column (the data minimum). The card says \"from the data\", and the person approves it. The proposal never holds that value. When a document states the minimum age, that age wins, and the card shows the data minimum as a cross-check.\n\n\n\nReplace the missing initialization with the documented nonnegative integer in\nthe survey-specific program. When no document states the minimum age, use the\ndata minimum.",
+      "Consistency checks": "- The value must be a nonnegative integer and must be constant within the survey.\n- Education variables must be missing when `age < ed_mod_age` and age is known.\n- The youngest age with education responses should agree with the questionnaire routing, subject to item nonresponse.",
+      "Escalation triggers": "- No column of the school attendance question has an answer, so code cannot take the data minimum.\n- Observed education responses appear below the documented threshold.",
+      "Common mistakes": "- Writing the youngest observed age into the proposal. Code sets the data minimum, and only when no document states the minimum age.\n- Using the school-entry age or labor-module age as the education-module age.\n- Applying the threshold to some education variables but not others.\n- Using the educational attainment question."
+    },
+    "cautions": [
+      "Observed lower ages are diagnostic evidence, not automatic proof of the module threshold."
+    ],
+    "historical_observations": {
+      "gld_variable": "ed_mod_age",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "100.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "data_minimum"
+    ]
+  }
+}

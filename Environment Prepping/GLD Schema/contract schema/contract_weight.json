@@ -1,0 +1,184 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:weight:1",
+  "title": "GLD weight proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "weight"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "weight"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-weight.md",
+      "sha256": "fb997cb0cd03c9df6de7685bd025f95775cadc12cf28cf0d5bdda2b2db3ac70c",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a/Environment%20Prepping/GLD%20Schema/SUR/VAR-weight.md"
+    },
+    "canonical_label": "Survey weights",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_continuous",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "weight",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified person-analysis weight with known universe and time basis.",
+      "direct_copy": "Copy a delivered weight matching the person universe and period of the harmonized file.",
+      "recode_or_standardize": "Normalize source storage or documented scale without changing the identified weight meaning.",
+      "calculation_or_derivation": "Divide a weight for each period by k with the operation divide_by_periods when the weight rule gives \"period\". In other cases, construct or rescale a weight only when survey-design evidence supports the exact adjustment."
+    },
+    "semantic_requirements": [
+      {
+        "id": "candidate_inventory",
+        "statement": "Identify all plausible weight candidates and their person/household unit, population universe and monthly, quarterly, wave or annual basis.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "person_preference",
+        "statement": "Prefer a person weight for individual GLD records; household-weight use requires explicit design support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "coverage",
+        "statement": "Leave people outside the documented weight universe missing; an adult-module weight does not automatically cover children.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "time_basis",
+        "statement": "Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "diagnostics",
+        "statement": "Review nonpositive weights, discontinuities, matched-universe benchmark totals and full-file versus period totals.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`weight` is the survey sampling weight for the main analysis universe and time basis represented by the harmonized file.",
+      "Construction notes": "Identify all source weight candidates. For each candidate, establish whether it is a person or household weight, which people receive it, and whether it represents one month, one quarter, one wave, or the full survey year. Prefer a person weight for an individual-level GLD file. Do not treat a household weight as a person weight without design evidence that supports that use.\n\nRequire universe evidence from the source label, technical report, sampling documentation, or observed file coverage. A weight found only in an adult or labor module does not automatically cover children or people in other modules. Leave records outside the documented weight universe missing and explain the gap.\n\nCompare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Populated weights must have a documented person or household unit, population universe, and time basis.\n- Missingness must match the documented weight universe across all merged modules.\n- Nonpositive values and extreme discontinuities must be reviewed against the source documentation.\n- Benchmark totals must use a population with the same universe and reference year as the weight.\n- For stacked periods, compare the full-file sum and each period sum with the population of the weight's universe. The construction notes use these sums to decide the time basis.",
+      "Escalation triggers": "- Several plausible weights exist and their units, universes, or time bases cannot be distinguished.\n- Only a household weight is available for an individual-level file and its person-level use is not documented.\n- A candidate weight is absent for part of the harmonized population.\n- The sums do not decide between an annual weight and a weight for each period, and the design documents do not decide it.",
+      "Common mistakes": "- Selecting a weight by variable name alone.\n- Treating household and person weights as interchangeable.\n- Applying an adult-module weight to people outside its universe.\n- Summing a period weight across stacked periods as if it were an annual weight.\n- Dividing an annual source weight by the number of periods."
+    },
+    "cautions": [
+      "The table contains imputation and fixed-value examples; current guidance does not authorize manufacturing weights or fitting them to a benchmark. The weight rule compares the sums with the population only to decide between an annual weight and a weight for each period. The operation divide_by_periods divides by k, the number of periods in the file, and not by a ratio to the population."
+    ],
+    "historical_observations": {
+      "gld_variable": "weight",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "10.0",
+      "direct_copy_pct": "68.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "18.0",
+      "imputation_pct": "2.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "divide_by_periods"
+    ]
+  }
+}

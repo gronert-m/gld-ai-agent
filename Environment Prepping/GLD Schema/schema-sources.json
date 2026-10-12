@@ -1,0 +1,381 @@
+{
+  "source_commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+  "source_branch": "feat/variable-domain-tools",
+  "source_overrides": {
+    "age": {
+      "commit": "0eee4608d6624f970f9a9e4e7dd11a18c6a89f63",
+      "branch": "harmonization-2"
+    },
+    "contract": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "countrycode": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "ed_mod_age": {
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
+      "branch": "harmonization-2"
+    },
+    "educat7": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    },
+    "educat_orig": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "empstat": {
+      "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
+      "branch": "harmonization-2"
+    },
+    "empstat_2": {
+      "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
+      "branch": "harmonization-2"
+    },
+    "firmsize_l": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "firmsize_u": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "harmonization": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "hhid": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "hsize": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "icls_v": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "industry_orig": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "industrycat10": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "industrycat_isic": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "int_month": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "int_year": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "isco_version": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "isic_version": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "literacy": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "lstatus": {
+      "commit": "f6252636c9b8e8d0ad01e60dd9f3c30190fe865c",
+      "branch": "harmonization-2"
+    },
+    "male": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "marital": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "minlaborage": {
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
+      "branch": "harmonization-2"
+    },
+    "nlfreason": {
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
+      "branch": "harmonization-2"
+    },
+    "occup": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "occup_isco": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "occup_orig": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "ocusec": {
+      "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
+      "branch": "harmonization-2"
+    },
+    "pid": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "potential_lf": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "relationcs": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "relationharm": {
+      "commit": "710b472ccdbea65f852018d20d5ea2ae54015233",
+      "branch": "harmonization-2"
+    },
+    "school": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "subnatid1": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "subnatidsurvey": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    },
+    "survey": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "survname": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "underemployment": {
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
+      "branch": "harmonization-2"
+    },
+    "unempldur_l": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "unempldur_u": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "unitwage": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "urban": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "veralt": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "vermast": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "wage_no_compen": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "wave": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "weight": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "weight_q": {
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "branch": "harmonization-2"
+    },
+    "whours": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "year": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    }
+  },
+  "files": {
+    "countrycode": "Environment Prepping/GLD Schema/SUR/VAR-countrycode.md",
+    "survname": "Environment Prepping/GLD Schema/SUR/VAR-survname.md",
+    "survey": "Environment Prepping/GLD Schema/SUR/VAR-survey.md",
+    "vermast": "Environment Prepping/GLD Schema/SUR/VAR-vermast.md",
+    "veralt": "Environment Prepping/GLD Schema/SUR/VAR-veralt.md",
+    "harmonization": "Environment Prepping/GLD Schema/SUR/VAR-harmonization.md",
+    "year": "Environment Prepping/GLD Schema/SUR/VAR-year.md",
+    "int_year": "Environment Prepping/GLD Schema/SUR/VAR-int_year.md",
+    "int_month": "Environment Prepping/GLD Schema/SUR/VAR-int_month.md",
+    "icls_v": "Environment Prepping/GLD Schema/SUR/VAR-icls_v.md",
+    "isco_version": "Environment Prepping/GLD Schema/SUR/VAR-isco_version.md",
+    "isic_version": "Environment Prepping/GLD Schema/SUR/VAR-isic_version.md",
+    "hhid": "Environment Prepping/GLD Schema/SUR/VAR-hhid.md",
+    "pid": "Environment Prepping/GLD Schema/SUR/VAR-pid.md",
+    "weight": "Environment Prepping/GLD Schema/SUR/VAR-weight.md",
+    "weight_q": "Environment Prepping/GLD Schema/SUR/VAR-weight_q.md",
+    "wave": "Environment Prepping/GLD Schema/SUR/VAR-wave.md",
+    "urban": "Environment Prepping/GLD Schema/GEO/VAR-urban.md",
+    "subnatid1": "Environment Prepping/GLD Schema/GEO/VAR-subnatid1.md",
+    "hsize": "Environment Prepping/GLD Schema/DEM/VAR-hsize.md",
+    "age": "Environment Prepping/GLD Schema/DEM/VAR-age.md",
+    "male": "Environment Prepping/GLD Schema/DEM/VAR-male.md",
+    "relationcs": "Environment Prepping/GLD Schema/DEM/VAR-relationcs.md",
+    "relationharm": "Environment Prepping/GLD Schema/DEM/VAR-relationharm.md",
+    "marital": "Environment Prepping/GLD Schema/DEM/VAR-marital.md",
+    "ed_mod_age": "Environment Prepping/GLD Schema/EDU/VAR-ed_mod_age.md",
+    "school": "Environment Prepping/GLD Schema/EDU/VAR-school.md",
+    "literacy": "Environment Prepping/GLD Schema/EDU/VAR-literacy.md",
+    "educat7": "Environment Prepping/GLD Schema/EDU/VAR-educat7.md",
+    "educat_orig": "Environment Prepping/GLD Schema/EDU/VAR-educat_orig.md",
+    "minlaborage": "Environment Prepping/GLD Schema/LAB/VAR-minlaborage.md",
+    "lstatus": "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
+    "potential_lf": "Environment Prepping/GLD Schema/LAB/VAR-potential_lf.md",
+    "underemployment": "Environment Prepping/GLD Schema/LAB/VAR-underemployment.md",
+    "nlfreason": "Environment Prepping/GLD Schema/LAB/VAR-nlfreason.md",
+    "unempldur_l": "Environment Prepping/GLD Schema/LAB/VAR-unempldur_l.md",
+    "unempldur_u": "Environment Prepping/GLD Schema/LAB/VAR-unempldur_u.md",
+    "empstat": "Environment Prepping/GLD Schema/LAB/VAR-empstat.md",
+    "ocusec": "Environment Prepping/GLD Schema/LAB/VAR-ocusec.md",
+    "contract": "Environment Prepping/GLD Schema/LAB/VAR-contract.md",
+    "firmsize_l": "Environment Prepping/GLD Schema/LAB/VAR-firmsize_l.md",
+    "firmsize_u": "Environment Prepping/GLD Schema/LAB/VAR-firmsize_u.md",
+    "whours": "Environment Prepping/GLD Schema/LAB/VAR-whours.md",
+    "industry_orig": "Environment Prepping/GLD Schema/LAB/VAR-industry_orig.md",
+    "occup_orig": "Environment Prepping/GLD Schema/LAB/VAR-occup_orig.md",
+    "industrycat_isic": "Environment Prepping/GLD Schema/LAB/VAR-industrycat_isic.md",
+    "occup_isco": "Environment Prepping/GLD Schema/LAB/VAR-occup_isco.md",
+    "industrycat10": "Environment Prepping/GLD Schema/LAB/VAR-industrycat10.md",
+    "occup": "Environment Prepping/GLD Schema/LAB/VAR-occup.md",
+    "wage_no_compen": "Environment Prepping/GLD Schema/LAB/VAR-wage_no_compen.md",
+    "unitwage": "Environment Prepping/GLD Schema/LAB/VAR-unitwage.md"
+  },
+  "construction_evidence": {
+    "file": "construction-strategies.csv",
+    "sha256": "95744b9700c23a31aa261c42cdbcb600b960c3115a593b6e9fc8bcde37ebd03f",
+    "original_file": "gld_primary_construction_summary_50_surveys_canonical.csv",
+    "scope": "63 variables in the historical 50-survey table; the active catalog had 64 after deferring educat_isced and dependent isced_version and restoring four variables incorrectly treated as automatic derivatives. The owner deferred the restored subnatidsurvey on 2026-09-30. On the same day the owner deferred panel, the nine second-job variables with their two automatic derivatives, and the restored t_hours_total, t_hours_others and njobs. The active catalog now has 51 variables, 4 closed formula derivatives remain outside the agent catalog, and 18 variables are deferred. No restoration stays active.",
+    "limitations": [
+      "Historical static coding classifications, not verified availability or a strategy whitelist.",
+      "Ten metadata fields are marked unavailable in every surveyed do-file; this conflicts with known metadata construction and is not treated as an exclusion.",
+      "Preserve-and-compare counts of zero do not demonstrate the absence of useful provided variables."
+    ]
+  },
+  "deferred_variables": {
+    "educat_isced": "Deferred by approved user decision; leave it missing until its construction is revisited.",
+    "isced_version": "Deferred because approved guidance requires it to be blank while educat_isced is blank. This is a dependency consequence, not evidence that the ISCED revision is unavailable.",
+    "subnatidsurvey": "Deferred by the owner on 2026-09-30: it needs the official report to see how the results were disaggregated; leave it missing until then.",
+    "panel": "Deferred by the owner on 2026-09-30: \"lets ignore panel for now\"; leave it missing until the owner restores it.",
+    "empstat_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "ocusec_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "industry_orig_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "industrycat_isic_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "industrycat10_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "occup_orig_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "occup_isco_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "occup_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "whours_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
+    "industrycat4_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it. It is the automatic recode of industrycat10_2, which is also deferred.",
+    "occup_skill_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it. It is the automatic recode of occup_2, which is also deferred.",
+    "t_hours_total": "Deferred by the owner on 2026-09-30: \"can we remove t_hours_total and t_hours-others here and njobs?\"; leave it missing until the owner restores it.",
+    "t_hours_others": "Deferred by the owner on 2026-09-30: \"can we remove t_hours_total and t_hours-others here and njobs?\"; leave it missing until the owner restores it.",
+    "njobs": "Deferred by the owner on 2026-09-30: \"can we remove t_hours_total and t_hours-others here and njobs?\"; leave it missing until the owner restores it."
+  },
+  "excluded_downstream_variables": {
+    "closed_automatic_derivatives": {
+      "educat4": "Official template recode from educat7.",
+      "educat5": "Official template recode from educat7.",
+      "industrycat4": "Official template recode from industrycat10.",
+      "occup_skill": "Official template recode from occup."
+    }
+  },
+  "official_gld_audit_baseline": {
+    "repository": "worldbank/gld",
+    "ref": "origin/main",
+    "commit": "29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca",
+    "authority_note": "Official manual, dictionary and template establish the released GLD contract. Explicit approved decisions may narrow or defer work but are recorded separately and never presented as official-template rules.",
+    "files": {
+      "survey_manual": {
+        "path": "Support/A - Guides and Documentation/GLD Manual Files/Survey & ID module.md",
+        "sha256": "69dcb9feed00882a2abaf70472a5a785f07116d654866e255d749d2b3973258f"
+      },
+      "geography_manual": {
+        "path": "Support/A - Guides and Documentation/GLD Manual Files/Geography.md",
+        "sha256": "a4689ed7bff0845c723461c6e614beed7ec56cf6655539444b0f9a5e76213e00"
+      },
+      "demography_manual": {
+        "path": "Support/A - Guides and Documentation/GLD Manual Files/Demography.md",
+        "sha256": "b223e24681e9a52ab924391200aec4d7f4819a1928290e9bf72599838f69f24d"
+      },
+      "education_manual": {
+        "path": "Support/A - Guides and Documentation/GLD Manual Files/Education.md",
+        "sha256": "63528bbbb07dc5a4b64c705b589ba53352ce908e52e2429d2d9ad15cd66242a3"
+      },
+      "labor_manual": {
+        "path": "Support/A - Guides and Documentation/GLD Manual Files/Labor.md",
+        "sha256": "e96d094c3e9eb8ab582f86640a6f9c820006f768666c8bbcb1550808527a66ce"
+      },
+      "dictionary": {
+        "path": "Support/A - Guides and Documentation/GLD_Dictionary_v01.xlsx",
+        "sha256": "1f6a3546c1f17d886b147f7cd7e97b016c6b1c251127994bf0d275997c4f8ad1"
+      },
+      "template": {
+        "path": "Support/C - Templates/GLD_Harmonization_Template.do",
+        "sha256": "586618ce2186e42dfe6386dd9d4521ae0e3a9389c772a1d6c2e34dc1574aa196"
+      },
+      "geo_2024_harmonization": {
+        "path": "GLD/GEO/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GLD/Programs/GEO_2024_LFS_V01_M_V01_A_GLD_ALL.do",
+        "sha256": "99299e7fcea88d36d963734186dca0e1f9d10918bb83fdd7914271e7f86c19e8"
+      }
+    }
+  },
+  "catalog_scope_restorations": {},
+  "deferred_guidance_files": {
+    "educat_isced": "Environment Prepping/GLD Schema/EDU/VAR-educat_isced.md",
+    "isced_version": "Environment Prepping/GLD Schema/SUR/VAR-isced_version.md",
+    "subnatidsurvey": "Environment Prepping/GLD Schema/GEO/VAR-subnatidsurvey.md",
+    "t_hours_total": "Environment Prepping/GLD Schema/LAB/VAR-t_hours_total.md",
+    "t_hours_others": "Environment Prepping/GLD Schema/LAB/VAR-t_hours_others.md",
+    "njobs": "Environment Prepping/GLD Schema/LAB/VAR-njobs.md",
+    "industrycat4_2": "Environment Prepping/GLD Schema/LAB/VAR-industrycat4_2.md",
+    "occup_skill_2": "Environment Prepping/GLD Schema/LAB/VAR-occup_skill_2.md"
+  },
+  "runtime_adapter_audit_baseline": {
+    "repository": "gronert-m/gld-ai-agent",
+    "branch": "codex/h2-template-adapter",
+    "commit": "9211703240befdfa4da03b7566830b7c08a2f270",
+    "capability_note": "Audit records the adapter subset separately from schema validity; allowed schema cases outside this subset require review rather than being called executable.",
+    "files": {
+      "implementation": {
+        "path": "Codes/harmonization/template_adapter.py",
+        "sha256": "faafdd6c0c3d91861af548418372b2b594c44e9eb37be3b1df18c0b0dcc2c259"
+      },
+      "documentation": {
+        "path": "Codes/harmonization/template-adapter.md",
+        "sha256": "67f4049085cf8837d77c859d2beffcb8ce26316b9331a5a95c4edaca108502e6"
+      },
+      "tests": {
+        "path": "Codes/harmonization/tests/test_template_adapter.py",
+        "sha256": "3c66918e8a1ab6228887b430452c67ebf88e10118a68a5d8a0964a8ff922fa40"
+      }
+    }
+  }
+}

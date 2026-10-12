@@ -1,0 +1,292 @@
+# This file lists the valid destination folders and the folder and file naming
+# patterns of the GLD Folder and File System (GFFS). A filing step reads it to
+# check where a document may go and what its name must look like. It follows the
+# GFFS convention exactly. It does not add folders or rules that GFFS does not
+# state. Where GFFS says a place has no set naming rule, this file says so.
+# Anything the source leaves open is marked "To be confirmed."
+
+version: 1
+source: GFFS Structure and Naming Convention
+
+# The version token used in folder and file names. It appears once for the raw
+# data (master) and again for the harmonization. It is always written as the
+# letter V followed by a two-digit, zero-padded number.
+version_token:
+  pattern: "V##"
+  meaning: The letter V followed by a two-digit, zero-padded number.
+  examples: [V01, V02]
+
+# The shared name parts that most folders and files are built from. CCC is the
+# country. YYYY is the year. SurveyName is the survey. These three come first,
+# joined by underscores, in every survey folder and in most file names.
+name_tokens:
+  CCC:
+    meaning: The three-letter ISO 3166-1 alpha-3 country code.
+    examples: [ARM, ETH, IND]
+  YYYY:
+    meaning: The four-digit year in which the survey began.
+    examples: ["2014", "2022"]
+  SurveyName:
+    meaning: The name or recognised acronym of the survey.
+    allowed_characters: "[A-Za-z0-9-]"
+    examples: [LFS, PLFS, ENOE]
+
+# The folder tree, from the country level down. The country folder holds one
+# folder per survey. Each survey folder holds one master folder and one or more
+# harmonized folders.
+folder_tree:
+
+  # The top level. One folder per country, named by the ISO alpha-3 code.
+  country_folder:
+    name_pattern: "CCC"
+    meaning: The country folder, named by the ISO 3166-1 alpha-3 country code.
+    examples: [ARM, ETH, IND]
+
+  # The survey folder. One per survey, inside the country folder. It holds one
+  # master folder and one or more harmonized folders.
+  survey_folder:
+    name_pattern: "CCC_YYYY_SurveyName"
+    meaning: One folder per survey, inside the country folder.
+    tokens: [CCC, YYYY, SurveyName]
+    example: ARM_2014_LFS
+
+  # The master folder. It holds the raw microdata and everything needed to
+  # produce a harmonization. Its version number rises when the producing agency
+  # revises the underlying data.
+  master_folder:
+    name_pattern: "CCC_YYYY_SurveyName_V##_M"
+    meaning: Holds the raw microdata and supporting material. _M means master.
+    example: ARM_2014_LFS_V01_M
+    subfolders:
+      - path: Data/Original
+        contents: Files as received from the data sharer, if not already Stata .dta format.
+      - path: Data/Stata
+        contents: The survey microdata in Stata .dta format.
+      - path: Data/Original/Archive
+        contents: >-
+          Files retired from Data/Original, of any type, for example an earlier
+          delivery or a source file the survey does not need. An Archive folder
+          sits directly inside the folder of the files it holds. Created ON
+          DEMAND, so a survey that never needed one does not have one. The
+          pipeline files nothing here, and no check reads the files in it. The
+          data check reports its file count on a line of its own. A folder
+          spelled with other capitals, such as archive, is still this folder;
+          the data check asks for a rename in a note. Master folder only: the
+          harmonized folder's Data holds outputs, not deliveries. A folder named
+          archive in any capitals deeper inside Data/Original, such as
+          Data/Original/2022/archive, is a misplaced archive. The data check
+          tells the person to move its files here, and the chat refuses to move
+          files into it. Until its files move, it is an ordinary folder for the
+          label steps, and they can read its files.
+        created: on demand
+      - path: Data/Stata/Archive
+        contents: >-
+          Files retired from Data/Stata, of any type, for example last year's
+          .dta or an alternate representation of a dataset. The same rules as
+          Data/Original/Archive apply. Master folder only.
+        created: on demand
+      - path: Doc/Questionnaires
+        contents: The questionnaire and documents needed to understand questionnaire design and survey flow.
+      - path: Doc/Technical
+        contents: All other supporting documentation, including the mandatory ReadMe file.
+      - path: Doc/Questionnaires/Archive
+        contents: >-
+          Documents retired from Doc/Questionnaires: the original of a
+          questionnaire that was converted into a readable format, or a spare
+          copy of a questionnaire. Created ON DEMAND and only after a person
+          agrees, so a survey that never needed one does not have one. Nothing
+          is ever FILED here: it is not a filing destination. No check reads
+          it, and the promotion into the harmonized folder leaves it behind.
+          Nothing is deleted from it. A folder spelled with other capitals is
+          still this folder; the doc check asks for a rename in a note.
+        created: on demand
+      - path: Doc/Technical/Archive
+        contents: >-
+          Documents retired from Doc/Technical, and the documents whose folder
+          is not known yet: the original of a document converted at the top of
+          Doc, or a spare copy of an unfiled document. The same rules as
+          Doc/Questionnaires/Archive apply.
+        created: on demand
+      - path: Programs
+        contents: Any code that operates on the raw data.
+
+  # The harmonized folder. One per harmonization of the master data. Its name
+  # extends the master name with the harmonization version, the _A analytical
+  # tag, and the GLD collection tag. Its Doc subfolders are copies of the
+  # master Doc subfolders.
+  harmonized_folder:
+    name_pattern: "CCC_YYYY_SurveyName_V##_M_V##_A_GLD"
+    meaning: One per harmonization. _A means analytical. GLD names the collection.
+    example: ARM_2014_LFS_V01_M_V01_A_GLD
+    subfolders:
+      - path: Data/Harmonized
+        contents: The final harmonized output in Stata .dta format.
+      - path: Data/Additional Data
+        contents: Auxiliary data files used during harmonization that are not part of the raw microdata. Always created, may be empty.
+      - path: Doc/Questionnaires
+        contents: A copy of the master Doc/Questionnaires folder.
+      - path: Doc/Technical
+        contents: A copy of the master Doc/Technical folder.
+      - path: Doc/Questionnaires/Archive
+        contents: >-
+          As in the master folder. Created on demand, holds retired documents,
+          and is never a filing destination.
+        created: on demand
+      - path: Doc/Technical/Archive
+        contents: >-
+          As in the master folder. Created on demand, holds retired documents,
+          and is never a filing destination.
+        created: on demand
+      - path: Programs
+        contents: The harmonization .do file.
+      - path: Work
+        contents: Intermediate or exploratory outputs. Only finalised files belong in Data/Harmonized.
+
+# The complete list of fixed folder names, as a controlled list. A filing step
+# may treat any name outside this list as invalid. The survey, master, and
+# harmonized folder names are built from the patterns above and so are not fixed
+# strings.
+fixed_folder_names:
+  - Data
+  - Data/Original
+  - Data/Stata
+  - Data/Harmonized
+  - Data/Additional Data
+  # Created on demand, in the master folder only, for the files retired from
+  # Data/Original or Data/Stata. An Archive folder sits directly inside the
+  # folder of the files it holds. The pipeline files nothing into them.
+  - Data/Original/Archive
+  - Data/Stata/Archive
+  - Doc
+  - Doc/Questionnaires
+  - Doc/Technical
+  # Created on demand, never a filing destination. See doc_filing_destinations
+  # below, which stays at exactly two entries: a document is filed into
+  # Questionnaires or Technical and nowhere else.
+  - Doc/Questionnaires/Archive
+  - Doc/Technical/Archive
+  - Programs
+  - Work
+
+# The archives at the top of Data and Doc that an older survey can hold. They
+# are not fixed folder names any more, and no tool creates a new one. A survey
+# that already has one keeps it: the checks still skip it as an archive and
+# count its files, and nothing moves out of it.
+legacy_archive_folders:
+  - Data/Archive
+  - Doc/Archive
+
+# The only folders the document review files into. The review places documents
+# in one of these two Doc subfolders and nowhere else. Both exist in the master
+# folder and in the harmonized folder, and the same rules apply to each.
+# The two folders a document may be FILED into. The Doc archives are
+# deliberately absent: they hold the originals of converted files and spare
+# copies, which are not filed, and adding them here would make them a
+# destination the classifier could choose.
+doc_filing_destinations:
+  - path: Doc/Questionnaires
+    files_here: The questionnaire and documents about questionnaire design and survey flow.
+  - path: Doc/Technical
+    files_here: Reports, classification schemes, and the mandatory ReadMe file.
+
+# The file naming patterns GFFS sets out, folder by folder.
+file_naming:
+
+  # Files in the master Data/Original and Data/Stata folders. They use the same
+  # base as Doc files, with the fixed word "raw" added before the free detail.
+  data_files:
+    applies_to: [Data/Original, Data/Stata]
+    pattern: "CCC_YYYY_SurveyName_raw_[FurtherDetails]"
+    fixed_segment: raw
+    further_details_characters: "[A-Za-z0-9-]"
+    extension: Reflects the actual file format.
+
+  # The single harmonized output file in Data/Harmonized. It is named after the
+  # full harmonized folder string, with the module tag ALL added. GLD has one
+  # module, so the tag is always ALL.
+  harmonized_output_file:
+    applies_to: Data/Harmonized
+    pattern: "CCC_YYYY_SurveyName_V##_M_V##_A_GLD_ALL.dta"
+    example: ARM_2014_LFS_V01_M_V01_A_GLD_ALL.dta
+
+  # The single harmonization do-file in the harmonized Programs folder. It is
+  # named after the full harmonized folder string, with no module tag.
+  do_file:
+    applies_to: Programs
+    location: harmonized_folder
+    pattern: "CCC_YYYY_SurveyName_V##_M_V##_A_GLD.do"
+    example: ARM_2014_LFS_V01_M_V01_A_GLD.do
+
+  # Files in the two Doc subfolders. They share one base pattern. The detail
+  # segment differs by subfolder and is set out under doc_naming below.
+  doc_files:
+    applies_to: [Doc/Questionnaires, Doc/Technical]
+    base_pattern: "CCC_YYYY_SurveyName_[FurtherDetails]"
+    further_details_characters: "[A-Za-z0-9-]"
+    extension: Reflects the actual file format.
+
+  # The folders GFFS leaves without a naming rule. A filing step should not
+  # enforce a name pattern in these places.
+  no_prescribed_naming:
+    folders: [Data/Additional Data, Work]
+    master_programs_only: true
+    note: >
+      Master Programs, Data/Additional Data, Work, and any other location not
+      covered above have no prescribed naming convention in GFFS. This does not
+      cover the harmonized Programs folder, which holds the named .do file.
+
+# The naming rules for the two Doc subfolders, which are the folders the review
+# files into.
+doc_naming:
+
+  # The questionnaire folder. The detail segment is free text, with one rule:
+  # if the file is an actual questionnaire, the detail must start with "Q-".
+  Questionnaires:
+    further_details: Free text using [A-Za-z0-9-].
+    rule: If the file is an actual questionnaire, [FurtherDetails] must begin with "Q-".
+    examples:
+      - name: ETH_2022_LFS_Q-Main.pdf
+        meaning: Main questionnaire.
+      - name: ETH_2022_LFS_DataLayout.xlsx
+        meaning: Data layout file, which is not a questionnaire itself.
+
+  # The technical folder. The detail segment must start with one of the short
+  # codes below, then free text. This list is the set GFFS states. GFFS says the
+  # list is not exhaustive, so a filing step should allow new codes that end in a
+  # hyphen and use only [A-Za-z0-9-].
+  Technical:
+    further_details: Must begin with one of the short-code prefixes below, then free text using [A-Za-z0-9-].
+    list_is_exhaustive: false
+    extensibility_rule: New prefixes are allowed. Each must use only [A-Za-z0-9-] and end with a hyphen.
+    short_code_prefixes:
+      - prefix: "AR-"
+        description: Annual report.
+      - prefix: "QR-"
+        description: Quarterly report.
+      - prefix: "MR-"
+        description: Monthly report.
+      - prefix: "ISIC-R#-"
+        description: "ISIC industry classification. # is the revision, decimals allowed, for example ISIC-R3.1- or ISIC-R4-."
+      - prefix: "Ind-Class-"
+        description: Any industry classification not based on ISIC.
+      - prefix: "ISCO-####-"
+        description: ISCO occupation classification. The four digits are the version year, for example ISCO-1988- or ISCO-2008-.
+      - prefix: "Occ-Class-"
+        description: Any occupation classification not based on ISCO.
+      - prefix: "Subnat-Class-"
+        description: Any subnational geographic or administrative classification.
+
+    # The one file that breaks the naming pattern. Every Technical folder must
+    # hold exactly one file with this fixed name. It is never renamed or given a
+    # prefix. A filing step should check it is present and flag it if missing.
+    mandatory_file:
+      name: "Where is this data from - ReadMe.txt"
+      rule: Exactly one per Technical folder. Never renamed and never prefixed.
+      if_absent: Flag as a missing mandatory file.
+
+# Points the source does not fully settle. A filing step should treat these with
+# care rather than guess.
+to_be_confirmed:
+  - The GFFS documents do not set a fixed order or zero-padding width for how
+    multiple files within one Doc subfolder are numbered. Only the folder and
+    file name patterns above are stated.

@@ -1,0 +1,168 @@
+# This file describes the "Where is this data from - ReadMe.txt" file. That
+# file lives in each survey's Technical folder and it records where the survey
+# data came from and how the data is classified. We write this schema so that
+# our code can prepare the ReadMe file in a reliable way, always with the same
+# fields and the same allowed values. It also tells the code which fields it can
+# fill on its own and which fields a person still needs to fill.
+
+version: 1
+
+# Facts about the file as a whole.
+file:
+  # The name never changes. It is always exactly this, for every country, every
+  # year, and every survey.
+  fixed_filename: "Where is this data from - ReadMe.txt"
+
+  # The ReadMe is a plain text file, not a spreadsheet or a document.
+  format: plain_text
+
+  # Where the file belongs and how many there are.
+  location: "The Doc/Technical folder of the survey."
+  one_per_folder: true  # There is exactly one ReadMe in each Technical folder.
+
+  # This file is the one exception to the normal naming rules. We never rename
+  # it and we never add the usual survey prefix (like CCC_YYYY_SurveyName_) to
+  # it. The name stays the same no matter what.
+  never_renamed: true
+  never_prefixed: true
+
+  # A blank version of this file is kept in the GLD repository. We start from
+  # that blank template when we prepare a new ReadMe.
+  blank_template:
+    exists: true
+    source: "GLD repository, Support/C - Templates folder."
+    url: "https://github.com/worldbank/gld/blob/main/Support/C%20-%20Templates/Where%20is%20this%20data%20from%20-%20ReadMe.txt"
+
+  # What the tool does when the file is not there. It does not make up a file
+  # and it does not guess the values. It marks the file as missing and asks a
+  # person to complete it and add it to the folder.
+  when_missing:
+    action: flag_for_human
+    note: >-
+      The tool reports the missing ReadMe as a missing mandatory file. It does
+      not invent any values. A person fills the file and places it in the
+      folder.
+    blocks_batch: true
+    blocking_condition: readme_missing
+    batch_note: >-
+      A missing ReadMe is more than a per-file hand-off. It triggers the
+      readme_missing blocking condition in blocking_conditions.yaml, which has
+      action block_batch. So a missing ReadMe stops the whole batch, not just
+      this one file. Read flag_for_human together with this batch-level block.
+
+  # The master folder and the harmonized folder both hold a Doc/Technical
+  # folder, so both hold a copy of this ReadMe. The two copies should match. If
+  # one is added or changed, the tool flags that the other copy should be kept
+  # in step.
+  keep_master_and_harmonized_in_sync: true
+
+# The fields inside the file, in the order they appear. For each field we give a
+# short description, the values it may hold, and whether the code can fill it on
+# its own or a person needs to.
+fields:
+
+  - name: Classification
+    description: How restricted the survey data is.
+    allowed_values:
+      - value: CONFIDENTIAL
+        meaning: Restricted data.
+      - value: OFFICIAL_USE
+        meaning: Data available to World Bank staff but not the general public.
+    required: true
+    filled_by: human
+    fill_note: >-
+      A person decides the classification. The code does not judge how
+      restricted the data is.
+
+  - name: Classification_code
+    description: The short code that matches the Classification value.
+    allowed_values:
+      - value: CONF
+        pairs_with: CONFIDENTIAL
+      - value: OUO
+        pairs_with: OFFICIAL_USE
+        meaning: Official Use Only.
+    pairing_rule: >-
+      This code must match the Classification field. CONFIDENTIAL always pairs
+      with CONF, and OFFICIAL_USE always pairs with OUO. The two fields are
+      never mixed.
+    required: true
+    filled_by: to_be_confirmed  # Proposed. See fill_note below.
+    fill_note: >-
+      The pairing itself is deterministic. Once Classification is set, the code
+      value follows from it, because CONFIDENTIAL always pairs with CONF and
+      OFFICIAL_USE always pairs with OUO. So the code can always check that the
+      pair matches. Whether the code may also fill this field on its own, or
+      whether a person fills every field, is still to be confirmed. This is a
+      proposed design decision, not a settled rule. The GFFS documents say the
+      agent should only flag this file when it is missing and should never write
+      into it, so we do not yet treat code-filling as agreed.
+
+  - name: Classification_last_updated
+    description: The date the classification was assigned or last confirmed.
+    format: "YYYY-MM-DD"
+    date_meaning: >-
+      This is the date on which the classification was assigned, or the date it
+      was last confirmed to still be correct. It is not the date the survey ran
+      and not the date the file was created.
+    required: true
+    filled_by: human
+    fill_note: >-
+      A person sets this date, because it records a human decision about the
+      classification. The code can check that the date is in YYYY-MM-DD form,
+      but it should not make up the date.
+
+  - name: "Data access"
+    description: Where and how the underlying data can be obtained.
+    allowed_values:
+      - value: datalibweb
+        meaning: The data comes from the World Bank internal data platform.
+      - value: "official website"
+        meaning: The data is publicly available from the agency that produced it.
+      - value: other
+        meaning: >-
+          Some other access route. When this value is used, the route must be
+          explained in the Additional Information field.
+    required: true
+    filled_by: human
+    fill_note: >-
+      A person chooses the access route. If the value is "other", the person
+      must also explain it in Additional Information.
+
+  - name: "Additional Information"
+    description: Free-form text that gives context and details.
+    format: free_text
+    belongs_here: >-
+      Any context that helps a reader understand the data. For example, access
+      restrictions, embargo periods, a contact person, links to a data request
+      procedure, or an explanation of the "other" access route.
+    required: false
+    filled_by: human
+    fill_note: >-
+      A person writes this text. The code leaves it blank unless a person
+      supplies it.
+
+# A short summary of who fills what, so the preparing code is clear on its own
+# limits.
+fill_responsibility:
+  code_may_fill_to_be_confirmed:
+    - Classification_code   # Proposed only. It follows from the Classification value, but see the note.
+  human_must_fill:
+    - Classification
+    - Classification_last_updated
+    - "Data access"
+    - "Additional Information"
+  note: >-
+    Every field except Classification_code records a human decision, so a person
+    completes those. Classification_code follows from the Classification value in
+    a deterministic way, so the code can always check that the pair matches.
+    Whether the code may also fill Classification_code, or whether a person fills
+    every field, is still to be confirmed. This is a proposed design decision.
+    The GFFS documents say the agent should only flag this file when it is
+    missing and should never write into it. The code should not guess any value
+    it cannot derive with certainty.
+
+# Open points to confirm with the team.
+open_points:
+  - "To be confirmed: whether the code should ever pre-fill Classification_last_updated with today's date, or always leave it for a person."
+  - "To be confirmed: whether datalibweb access can be detected automatically from the data folder, which would let the code suggest the Data access value."

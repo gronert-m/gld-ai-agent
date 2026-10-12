@@ -1,0 +1,205 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:unempldur_u:1",
+  "title": "GLD unempldur_u proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "unempldur_u"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "unempldur_u"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-unempldur_u.md",
+      "sha256": "182f16d23bd0a112cb05bdc537ed628521c5527edffe2d1984031d329f9d7ef7",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-unempldur_u.md"
+    },
+    "canonical_label": "Unemployment duration (months) upper bracket (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_continuous",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate unemployment-duration bounds only when lstatus = 2."
+      }
+    ],
+    "related_variables": [
+      "lstatus"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "duration",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD unempldur_u only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy exact months or an explicitly recorded upper month bound from the applicable unemployment-duration source.",
+      "recode_or_standardize": "Map source duration intervals to their documented upper endpoint in months.",
+      "calculation_or_derivation": "Convert a documented source time unit to months with the operation arithmetic, and apply the same formula to both bounds."
+    },
+    "semantic_requirements": [
+      {
+        "id": "duration_universe",
+        "statement": "Construct after lstatus and populate only lstatus = 2; do not use duration to infer labour status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "shared_interval",
+        "statement": "Construct lower and upper bounds from the same reported interval and the same documented time-unit conversion.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_duration",
+        "statement": "An exact duration in months produces equal lower and upper bounds.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "open_top",
+        "statement": "An open-ended top bracket keeps its stated lower limit and a missing upper limit; do not invent a cap.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bound_order",
+        "statement": "Check that the lower bound is no greater than the upper bound when both are known.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`unempldur_u` is the GLD variable for unemployment duration (months)\nupper bracket (7-day ref period).",
+      "Construction notes": "Populate `unempldur_u` only for people with `lstatus = 2`. Use the upper bound of the reported unemployment-duration interval and store the bound in months. Construct `unempldur_l` and `unempldur_u` from the same source response and the same unit conversion.\n\nIf the source reports an exact duration in months, use that value for both bounds. If the source reports a closed bracket, use the documented lower and upper limits. If the highest bracket is open ended, leave `unempldur_u` missing and retain its documented lower limit in `unempldur_l`. Do not invent an upper limit.\n\nConstruct unemployment duration after `lstatus`. Do not use either duration bound to assign or revise `lstatus`.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Apply the labour-module age universe before constructing this variable.\n- Every populated value must have `lstatus = 2`.\n- When both bounds are populated, `unempldur_u` must be greater than or equal to `unempldur_l`.\n- Both bounds must use months and must come from the same source category.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source bracket limits or source time unit cannot be established.\n- The constructed upper bound is less than the lower bound.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Populating unemployment duration outside `lstatus = 2`.\n- Combining a lower bound and an upper bound from different source questions or units.\n- Inventing an upper limit for an open-ended bracket.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "A constant endpoint selected by an observed interval is a recode, not permission to fill the entire survey with a fixed duration."
+    ],
+    "historical_observations": {
+      "gld_variable": "unempldur_u",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "10.0",
+      "recode_or_standardize_pct": "56.0",
+      "multi_question_construction_pct": "2.0",
+      "calculation_or_derivation_pct": "12.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "6.0",
+      "unavailable_pct": "14.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
+  }
+}

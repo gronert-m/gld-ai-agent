@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:thesaurus:1",
+  "title": "The category thesaurus of one GLD category variable",
+  "description": "Raw category labels as surveys write them, each with its GLD code. The owner approved every entry. Code proposes the code of a matched label to the fill, and the agent keeps the final say.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "variable", "entries"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "variable": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$",
+                 "description": "The GLD category variable. The file name is <variable>.json."},
+    "entries": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/entry"}}
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "gld_code", "labels", "source", "approval"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9_]{1,40}$",
+               "description": "A unique name in the file."},
+        "gld_code": {"type": "integer",
+                     "description": "A code of the contract of the variable."},
+        "labels": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/label"},
+                   "description": "The raw labels that mean this GLD code, in any wording or language."},
+        "source": {"$ref": "#/$defs/source"},
+        "approval": {"$ref": "#/$defs/approval"}
+      }
+    },
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "language"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 200},
+        "language": {"type": "string", "pattern": "^([a-z]{2,3}|und)$",
+                     "description": "ISO 639 code, or und when it is not known."}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reference"],
+      "properties": {
+        "kind": {"enum": ["owner_rule", "var_page", "gld_manual", "past_do_files", "card_approval"]},
+        "reference": {"type": "string", "minLength": 1, "maxLength": 300,
+                      "description": "Where the mapping comes from: a page and line, a rule, or the do-files."},
+        "surveys": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seen"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "past_do_files"}}},
+         "then": {"required": ["surveys"],
+                  "properties": {"surveys": {"items": {"required": ["do_file", "line"]}}}}},
+        {"if": {"properties": {"kind": {"const": "card_approval"}}},
+         "then": {"required": ["surveys"],
+                  "properties": {"surveys": {"items": {"required": ["attempt"]}}}}}
+      ]
+    },
+    "seen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["survey", "column", "code"],
+      "properties": {
+        "survey": {"type": "string", "pattern": "^[A-Z]{3}_[0-9]{4}_[A-Za-z0-9-]+$"},
+        "column": {"type": "string", "minLength": 1},
+        "code": {"type": "string", "minLength": 1,
+                 "description": "The stored code as source_labels.stored_key writes it."},
+        "do_file": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1,
+                 "description": "The first line of the block of the variable."},
+        "attempt": {"type": "string", "minLength": 1}
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "date", "words"],
+      "properties": {
+        "by": {"type": "string", "minLength": 1, "maxLength": 80},
+        "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "words": {"type": "string", "minLength": 1, "maxLength": 600}
+      }
+    }
+  }
+}

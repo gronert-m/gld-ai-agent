@@ -1,0 +1,282 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:wage_no_compen:1",
+  "title": "GLD wage_no_compen proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "wage_no_compen"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation",
+            "imputation",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "wage_no_compen"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "imputation"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "method": {
+                "enum": [
+                  "interval_midpoint",
+                  "donor_mean"
+                ]
+              },
+              "closed_band_rule": {
+                "const": "midpoint"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-wage_no_compen.md",
+      "sha256": "5d0baaa1588d1881f26f701da95188b8697d254588cda8e15e4d6aacb60d15e7",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a/Environment%20Prepping/GLD%20Schema/LAB/VAR-wage_no_compen.md"
+    },
+    "canonical_label": "Last wage payment, primary job, excl. bonuses, etc. (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_continuous",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "wage",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD wage_no_compen only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Use the valid exact primary-job wage amount when retained and already in the documented currency, scale and time unit.",
+      "recode_or_standardize": "Apply documented source-code cleanup or monetary-scale standardization while preserving valid exact amounts.",
+      "calculation_or_derivation": "Combine non-overlapping compatible wage components, or convert a documented currency or scale, with the operation arithmetic.",
+      "imputation": "Use closed-bracket midpoint/open-top lower-bound rules, or exact-reporter donor imputation for bracket-only cases when exact and fallback responses coexist.",
+      "multi_question_construction": "Follow the exact-amount and bracket fallback questionnaire routes and select only components meeting this wage concept."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate wage_no_compen only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "amount_definition",
+        "statement": "Before construction identify the wage concept, eligible workers, currency, monetary scale, primary job and reference unit of the amount. For paid employees retain regular cash wage and exclude tips, bonuses, in-kind compensation such as dwellings or clothes, and other compensation or payments.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_precedence",
+        "statement": "Retain valid exact amounts after approved scale conversions. Do not replace exact reporters with midpoint or donor estimates.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bracket_only",
+        "statement": "When brackets are the only source, use the midpoint of each closed interval, the documented lower bound of an open top interval, and a zero bottom bound only when the category explicitly means a nonnegative amount below the upper bound.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "mixed_exact_brackets",
+        "statement": "When exact amounts and fallback brackets coexist, impute bracket-only cases from valid exact reporters in the same bracket and approved donor cells; report the method and donor support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "donor_support",
+        "statement": "Specify the minimum donor count, approved matching/collapse dimensions and fallback to the bracket rule when sparse; never use previously imputed values as donors.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "components_compatible",
+        "statement": "Align every included amount to one currency, scale and time unit before combining. Do not include tips, bonuses, in-kind compensation or other compensation in wage_no_compen. For self-employed workers and business owners use net revenue after operating costs but before tax payments, or a documented salary drawn from the business.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "nonpaid_zero",
+        "statement": "Assign wage_no_compen = 0 to every non-paid employee with empstat = 2.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "unit_link",
+        "statement": "Link unitwage to the final wage amount and its period, not to general pay frequency or a later annualization.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "universe_or",
+        "statement": "Blank the amount if lstatus is not 1 OR any other approved eligibility condition fails; do not use AND between separate exclusion conditions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "donor_checks",
+        "statement": "Request donor counts, sparse-cell fallbacks, out-of-bracket results, unchanged exact-report verification and wage-distribution/missingness checks.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named wage_no_compen or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "band_midpoint",
+        "statement": "When the survey has only earnings bands and no exact amount, use the operation band_midpoint: the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker (empstat 2). unitwage then takes the period of the band question.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank. A formula keeps the period of the amount, and unitwage gives that period.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`wage_no_compen` is the GLD variable for last wage payment,\nprimary job, excl. bonuses, etc.\n(7-day ref period).",
+      "Construction notes": "Use the last regular wage payment from the primary job in the survey's reported reference period. For paid employees, retain the regular cash wage and exclude tips, bonuses, in-kind compensation such as dwellings or clothes, and other compensation or payments. Those additional components belong in `wage_total`, not `wage_no_compen`.\n\nFor self-employed workers and owners of their own businesses, use net revenue after operating costs but before tax payments, or the documented salary drawn from the business. Do not exclude this source merely because it is business or self-employment income; confirm that it is the manual's net-revenue or salary-drawn concept.\n\nSet `wage_no_compen` to zero for non-paid employees (`empstat = 2`). For other eligible workers, preserve valid exact amounts after any documented currency or scale conversion. Keep unknown, refused, not-applicable, and nonresponse codes missing.\n\nWhen the survey has only earnings bands and no exact amount, use the operation band_midpoint: the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker (empstat 2). unitwage then takes the period of the band question.\n\nRecord the reference period of the final `wage_no_compen` amount in `unitwage`. The unit must describe that amount, not general pay frequency, and any components combined into the amount must first be aligned to the same currency, scale, and reference period.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- For paid employees, the amount excludes tips, bonuses, in-kind compensation, and other compensation or payments.\n- For self-employed workers and business owners, use net revenue after operating costs but before taxes, or a documented salary drawn from the business.\n- Non-paid employees (`empstat = 2`) must have `wage_no_compen = 0`.\n- `unitwage` must record the period covered by the final amount and must remain missing when the amount is missing.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- A self-employment or business-income source does not reveal whether it is net of operating costs or represents salary drawn from the business.\n- Cash wages, self-employment income, or other candidate components use incompatible currency, scale, or reference periods that cannot be aligned from documentation.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Excluding valid net self-employment revenue or salary drawn from the business simply because it is not an employee wage.\n- Including tips, bonuses, in-kind compensation, dwellings, clothes, or other compensation in `wage_no_compen` rather than `wage_total`.\n- Leaving non-paid employees with missing wage instead of assigning the required zero.\n- Assigning `unitwage` from general pay frequency rather than the period covered by the final amount.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Donor-cell dimensions and a donor statistic must be justified for the target survey; no occupation/industry/sex/urban combination is automatically approved.",
+      "A historical Fixed value or metadata label does not authorize inventing a wage."
+    ],
+    "historical_observations": {
+      "gld_variable": "wage_no_compen",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "14.0",
+      "recode_or_standardize_pct": "20.0",
+      "multi_question_construction_pct": "14.0",
+      "calculation_or_derivation_pct": "16.0",
+      "imputation_pct": "16.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "8.0",
+      "unavailable_pct": "12.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "band_midpoint",
+      "arithmetic"
+    ]
+  }
+}

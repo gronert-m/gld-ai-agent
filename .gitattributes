@@ -1,0 +1,33 @@
+# Enforce LF line endings for all text files across all platforms.
+# This prevents Windows tools from converting line endings to CRLF
+# and ensures consistent behaviour for both human readers and AI agents
+# parsing structured files such as "Where is this data from - ReadMe.txt".
+
+* text eol=lf
+
+# Explicitly mark common binary file types as binary so Git does not
+# attempt any line ending conversion on them.
+*.pdf binary
+*.xlsx binary
+*.dta binary
+*.sav binary
+*.png binary
+*.jpg binary
+*.zip binary
+
+# Office documents and compiled Python files are binary. Without this rule
+# Git tries to normalize their line endings and reports them as modified.
+*.docx binary
+*.pptx binary
+*.pyc binary
+*.bat text eol=crlf
+
+# This vendored template is pinned byte-for-byte by template-source.json.
+# Ignore whitespace diagnostics here so validation does not rewrite its source bytes.
+Codes/harmonization/templates/GLD_Harmonization_Template.do whitespace=-trailing-space
+
+# The two UNSD correspondence tables are pinned byte for byte, with their CRLF
+# line ends, by the SHA-256 in Codes/tools/resources/README.md. Git must not
+# change their line ends.
+Codes/tools/resources/NACE2_ISIC4.txt -text
+Codes/tools/resources/ISIC31_ISIC4.txt -text

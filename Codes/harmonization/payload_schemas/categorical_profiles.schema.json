@@ -1,0 +1,150 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:harmonization:categorical-profiles:1.2",
+  "type": "object",
+  "required": ["schema_version", "survey_id", "input_revision", "columns"],
+  "properties": {
+    "schema_version": {"const": "1.2"},
+    "survey_id": {"type": "string", "minLength": 1},
+    "input_revision": {"$ref": "#/$defs/input_revision"},
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "variable",
+          "kind",
+          "distinct_nonmissing",
+          "status",
+          "withheld_reason",
+          "label_issues",
+          "values"
+        ],
+        "properties": {
+          "variable": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["numeric", "string"]},
+          "distinct_nonmissing": {"type": "integer", "minimum": 1},
+          "status": {"enum": ["enumerated", "withheld"]},
+          "withheld_reason": {"type": ["string", "null"]},
+          "label_issues": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "values": {
+            "type": "array",
+            "minItems": 0,
+            "items": {
+              "type": "object",
+              "required": [
+                "raw_value",
+                "value_label",
+                "n_obs",
+                "value_kind",
+                "code_identity",
+                "source_value_label",
+                "reviewed_value_label",
+                "effective_value_label",
+                "value_label_source",
+                "label_review_status",
+                "label_issues"
+              ],
+              "properties": {
+                "raw_value": {"type": ["string", "number", "boolean"]},
+                "value_label": {"type": "string"},
+                "n_obs": {"type": "integer", "minimum": 1},
+                "value_kind": {"enum": ["numeric", "string"]},
+                "code_identity": {
+                  "type": "string",
+                  "pattern": "^(?:numeric|string):"
+                },
+                "source_value_label": {"type": "string"},
+                "reviewed_value_label": {"type": ["string", "null"]},
+                "effective_value_label": {"type": "string"},
+                "value_label_source": {
+                  "enum": [
+                    "assembled_data",
+                    "source_data",
+                    "exact_recovery",
+                    "human_reviewed",
+                    "model_proposal_sure",
+                    "model_proposal_unsure",
+                    "missing",
+                    "conflict",
+                    "rejected"
+                  ]
+                },
+                "label_review_status": {
+                  "enum": ["source", "accepted", "missing", "conflict", "rejected"]
+                },
+                "label_issues": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {"type": "string", "minLength": 1}
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {"properties": {"status": {"const": "enumerated"}}},
+            "then": {
+              "properties": {
+                "withheld_reason": {"type": "null"},
+                "values": {"minItems": 1}
+              }
+            },
+            "else": {
+              "properties": {
+                "withheld_reason": {"type": "string", "minLength": 1},
+                "values": {"maxItems": 0}
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "file_ref": {
+      "type": "string",
+      "minLength": 1,
+      "allOf": [
+        {"not": {"pattern": "^(?:/|[A-Za-z]:[\\\\/])"}},
+        {"not": {"pattern": "(^|/)\\.\\.(/|$)"}},
+        {"not": {"pattern": "\\\\"}}
+      ]
+    },
+    "input_revision": {
+      "type": "object",
+      "required": ["assembly_manifest", "assembled_dataset"],
+      "properties": {
+        "assembly_manifest": {
+          "type": "object",
+          "required": ["ref", "sha256"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/file_ref"},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          },
+          "additionalProperties": false
+        },
+        "assembled_dataset": {
+          "type": "object",
+          "required": ["ref", "sha256", "size"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/file_ref"},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "size": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

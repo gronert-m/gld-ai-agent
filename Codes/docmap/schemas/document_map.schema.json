@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "document_map.schema.json",
+  "title": "The stored map of one document",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "document", "outline", "features",
+               "receipt"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "status": {"enum": ["mapped", "partial", "outline_only"]},
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "file", "folder", "kind", "pages"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "file": {"type": "string"},
+        "folder": {"type": "string"},
+        "kind": {"enum": ["pdf", "workbook", "text"]},
+        "pages": {"type": "integer", "minimum": 0},
+        "doc_type": {"type": ["string", "null"]},
+        "problem": {"type": "string"}
+      }
+    },
+    "outline": {
+      "type": "object",
+      "required": ["outline_version"],
+      "properties": {
+        "outline_version": {"type": "integer"},
+        "text_pages": {"$ref": "#/$defs/page_list"},
+        "image_pages": {"$ref": "#/$defs/page_list"},
+        "first_lines": {"type": "array"},
+        "bookmarks": {"type": "array"},
+        "id_shape": {"type": ["string", "null"]},
+        "ids_by_page": {"type": "object",
+                        "additionalProperties": {"type": "array",
+                                                 "items": {"type": "string"}}},
+        "routing_lines": {"type": "object",
+                          "additionalProperties": {"type": "integer"}},
+        "id_mentions": {"type": "object",
+                        "additionalProperties": {"type": "integer"}},
+        "option_lines": {"type": "object",
+                         "additionalProperties": {"type": "integer"}},
+        "text_hashes": {"type": "object",
+                        "additionalProperties": {"type": "string"}},
+        "rows": {"type": "integer"},
+        "first_rows": {"type": "array", "items": {"type": "string"}},
+        "sheets": {"type": "array"}
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skip_rules": {"$ref": "#/$defs/feature"},
+        "code_lists": {"$ref": "#/$defs/feature"}
+      }
+    },
+    "summary": {"type": "string", "maxLength": 300},
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "SUR": {"$ref": "#/$defs/section"}, "DEM": {"$ref": "#/$defs/section"},
+        "GEO": {"$ref": "#/$defs/section"}, "EDU": {"$ref": "#/$defs/section"},
+        "LS": {"$ref": "#/$defs/section"}, "JOB": {"$ref": "#/$defs/section"},
+        "IND": {"$ref": "#/$defs/section"}, "OCC": {"$ref": "#/$defs/section"},
+        "WAGE": {"$ref": "#/$defs/section"}
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pages", "entry"],
+        "properties": {
+          "pages": {"$ref": "#/$defs/page_list"},
+          "entry": {"type": "object"},
+          "refuted": {"type": "integer"}
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "mapped_at": {"type": "string"},
+        "model_id": {"type": ["string", "null"]},
+        "prompt_sha256": {"type": ["string", "null"]},
+        "schema_sha256": {"type": "string"},
+        "calls": {"type": "integer"},
+        "input_tokens": {"type": "integer"},
+        "output_tokens": {"type": "integer"},
+        "refuted": {"type": "integer"},
+        "copied_from": {"type": "string"},
+        "stopped": {"type": "string"}
+      }
+    }
+  },
+  "$defs": {
+    "page_list": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+    "feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "source"],
+      "properties": {
+        "state": {"enum": ["present", "absent", "unknown"]},
+        "pages": {"$ref": "#/$defs/page_list"},
+        "check": {"enum": ["hint"]},
+        "source": {"const": "code"}
+      }
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "quote", "check"],
+      "properties": {
+        "page": {},
+        "quote": {},
+        "value": {"type": ["string", "integer", "null"]},
+        "check": {"enum": ["checked", "refuted", "image"]}
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pages", "filter", "not_printed"],
+      "properties": {
+        "pages": {"type": "array",
+                  "items": {"type": "array", "minItems": 2, "maxItems": 2,
+                            "items": {"type": "integer", "minimum": 1}}},
+        "anchor": {"$ref": "#/$defs/point"},
+        "filter": {"type": "array", "items": {"$ref": "#/$defs/point"}},
+        "skip_rules": {"anyOf": [{"$ref": "#/$defs/point"}, {"type": "null"}]},
+        "min_age": {"anyOf": [{"$ref": "#/$defs/point"}, {"type": "null"}]},
+        "reference_period": {"anyOf": [{"$ref": "#/$defs/point"}, {"type": "null"}]},
+        "universe": {"anyOf": [{"$ref": "#/$defs/point"}, {"type": "null"}]},
+        "not_printed": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

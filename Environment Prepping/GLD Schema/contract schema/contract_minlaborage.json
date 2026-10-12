@@ -1,0 +1,193 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:minlaborage:1",
+  "title": "GLD minlaborage proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "minlaborage"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "minlaborage"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "11d1b723b35ec1c1312cdbb365940dda0feb4871",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-minlaborage.md",
+      "sha256": "2e99f1f6f9eb1a21b2622139ccea05294c90f2d6e8be1021fe870eebb66bb721",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/11d1b723b35ec1c1312cdbb365940dda0feb4871/Environment%20Prepping/GLD%20Schema/LAB/VAR-minlaborage.md"
+    },
+    "canonical_label": "Labor module application age",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_integer",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "labor_age",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 20
+      },
+      "source_heading": "Official GLD Labor manual",
+      "reason": "The official checks require an integer and flag minimum labor ages above 20; a negative eligibility age is invalid."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "fixed_value_or_metadata": "Store the labour-module eligibility age documented by questionnaire routing as the same whole-number threshold for every survey record."
+    },
+    "semantic_requirements": [
+      {
+        "id": "documented_threshold",
+        "statement": "Obtain the threshold from explicit labour-module eligibility, routing or the first labour-screen universe. Do not write the youngest observed respondent as the value yourself; the data_minimum rule says when code does.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "survey_constant",
+        "statement": "Populate the documented threshold on every observation, including those below the threshold.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "routing_diagnostics",
+        "statement": "When a document states the threshold, use the data minimum only to check it; report answers below the threshold and eligible people missing the first screen.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "valid_threshold_range",
+        "statement": "Use a nonnegative whole-number threshold no higher than 20.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "look_once",
+        "statement": "Look for the minimum age once: use the find's shortlist and at most one search. When the questionnaire states no minimum age, send an unresolved proposal with the limitation \"the questionnaire states no minimum age\". Do not read further. Code then takes the value from the data (data_minimum).",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "data_minimum",
+        "statement": "List the column of the first question of the labour module first in sources, with the kind raw_answer, and bind the question to it. When no document states the minimum age, code sets minlaborage on every row to the youngest approved age with an answer in that column. The card says \"from the data\" and shows the counts of the three youngest ages, and the person approves it. Do not write that value yourself. A documented age wins: then the data minimum is a cross-check on the card, with a flag when the two differ. When no document states the age, this rule replaces the rules that use the youngest observed respondent only as a check.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`minlaborage` is the GLD variable for labor module application age.",
+      "Construction notes": "Set `minlaborage` to the lowest age that the questionnaire routes into the labour module. Establish the threshold from an explicit eligibility instruction, questionnaire routing condition, or documented universe for the first labour-screen question. Store the same documented threshold for every record in the survey.\n\nLook once: use the shortlist of the find and at most one search. When the questionnaire states no minimum age, the proposal is unresolved with the reason \"the questionnaire states no minimum age\", and it names the column of the first question of the labour module. Code then sets `minlaborage` on every row to the youngest approved age with an answer in that column (the data minimum). The card says \"from the data\", and the person approves it. The proposal never holds that value. When a document states the threshold, that threshold wins, and the card shows the data minimum as a cross-check: eligible people may have missing answers, and routing errors may produce answers below the documented threshold.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- `minlaborage` must be a survey-constant whole-number age. A documented labour-module eligibility or routing supports it, or the data minimum when no document states the age.\n- Count and flag people at or above `minlaborage` who are missing the first labour-screen response.\n- Count and flag people below `minlaborage` who have a nonmissing first labour-screen response.\n- When a document states the threshold, compare it with the data minimum as a cross-check.\n- `minlaborage` must remain populated with the same threshold for every observation, including people below that age.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Different instruments imply conflicting thresholds.\n- No column of the first labour-screen question has an answer, so code cannot take the data minimum.\n- Missing first-screen responses among eligible people or first-screen responses below the threshold cannot be explained by documented routing.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Leaving `minlaborage` missing for people outside the labour-module age universe.\n- Writing the youngest observed age into the proposal. Code sets the data minimum, and only when no document states the threshold.\n- Varying `minlaborage` across records instead of storing the survey's threshold as a constant.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Different instruments with conflicting thresholds require an explicit decision; do not silently select the lowest observed age."
+    ],
+    "historical_observations": {
+      "gld_variable": "minlaborage",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "100.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "data_minimum"
+    ]
+  }
+}

@@ -1,0 +1,149 @@
+# Install GLD on Windows
+
+This installer is for the internal team. It installs the local GLD suite and
+exposes its Python code to the person who installs it. Clients who must not
+receive the orchestration code need the separate cloud runner.
+
+## First installation package
+
+Version `0.1.0-rc1` is the first installation candidate for the internal team.
+The commands below download the prepared package from `gld-stable`. The
+`installer` branch holds its development code and is not the installation
+source. A development checkout without `release.json` is deliberately refused.
+
+The package is for a first test on a managed Windows laptop. Automated Windows
+checks cannot establish whether the Bank's application-control policy allows
+the environment, or whether a person's Stata and gateway access work.
+
+## Install with two commands
+
+Use PowerShell on a prepared laptop with IT-approved **64-bit Python 3.12 or
+3.13**, Git on PATH, Stata, and access to the private repository. Authenticate
+with your own GitHub account before cloning. Never put a token in the URL.
+
+```powershell
+git -c core.autocrlf=false clone --depth 1 --branch gld-stable https://github.com/gronert-m/gld-ai-agent.git "$env:LOCALAPPDATA\GLD\source"
+python "$env:LOCALAPPDATA\GLD\source\install.py"
+```
+
+If your approved Python is not on PATH, replace `python` on the second line
+with its full executable path, for example
+`& 'C:\WBG\Python313\python.exe'`. Do not install a second Python just for GLD.
+
+The installer asks only for missing settings: the gateway team, Stata path,
+and Desktop or App sign-in. It finds Stata in the standard installation
+folders. App sign-in uses your existing credentials file or environment;
+the installer never asks for an Azure secret. Existing settings in
+`~/.gld-readiness/config.json` remain in use.
+
+Desktop sign-in needs the bank's private `itsai` library in that same approved
+Python. The GLD environment inherits access to it and records its installed
+distribution version where available. GLD installs local copies of all pinned
+public dependencies. It never fetches `itsai` from public pip. The public lock
+includes App sign-in, Office COM conversion support, and Nesstar conversion.
+Office itself and a Stata license must already be supplied by IT.
+
+Installation performs no model call. A successful local check does not prove
+that your account can access the bank gateway. Your first survey command
+checks sign-in and retains the pipeline's normal billable confirmation.
+
+## Use the commands
+
+```powershell
+harmonization-readiness "C:\Surveys\GEO_2024_LFS"
+harmonization-prep "C:\Surveys\GEO_2024_LFS"
+harmonization "C:\Surveys\GEO_2024_LFS"
+```
+
+`harmonize-compare`, `survey-board` and `wba` are also installed. Their arguments
+and approval questions are unchanged. Each managed launch prints its release
+number. No virtual environment activation, administrator account, PowerShell
+profile, scheduled task or watcher is needed. The `.bat` launchers live in the
+existing user WindowsApps PATH folder. If that folder is missing from PATH,
+setup names the problem rather than changing system policy.
+
+## Maintain the installation
+
+| Command | What it does |
+| --- | --- |
+| `gld --version` | Prints the release and the development source commit. |
+| `gld doctor` | Checks files, package versions, imports, command help, schemas and local settings. No paid call. |
+| `gld configure` | Lets you change personal settings. Environment values still take precedence. |
+| `gld update` | Downloads the published release, displays its notes, builds a separate environment and activates it only after checks pass. |
+| `gld rollback` | Checks and restores the previous release and environment. |
+| `gld uninstall` | Removes managed launchers and restores earlier launchers where they have not been edited. Keeps settings, survey work and development drafts. |
+
+GLD does not update automatically. Updates, rollback and uninstall refuse to
+start while a managed GLD command is active. Separate survey commands can run
+concurrently. A failed staging step leaves the current release selected. A
+partially downloaded release is never selected. Windows cannot delete an
+interpreter while it runs, so uninstall prints one optional PowerShell cleanup
+command for the remaining release folders after the command exits.
+
+Application-control policy can still block the approved Python, its virtual
+environment, or a dependency DLL. Only an actual test on the managed Windows
+laptop can establish compatibility with that policy. A standard Windows CI
+runner is not a substitute for that test.
+
+## Where files live
+
+| Location | Content |
+| --- | --- |
+| `%LOCALAPPDATA%\GLD\releases\<release>\code` | A curated release checkout with runtime code, prompts, schemas, templates and required reference files. |
+| `%LOCALAPPDATA%\GLD\releases\<release>\env` | Its pinned Python dependencies. |
+| `%LOCALAPPDATA%\GLD\current.json` | Active and previous release selection. |
+| `%LOCALAPPDATA%\GLD\logs\install.jsonl` | Version and lifecycle events; no subprocess output, token or secret. |
+| `%LOCALAPPDATA%\GLD\development` | Created on first use of a code or knowledge change tool, based on `harmonization-2`. |
+| `~/.gld-readiness` | Personal settings, credentials file, and the existing per-user ledgers. |
+| The survey's `Work` folder | Existing pipeline outputs, exactly as before. |
+
+The development checkout is separate from installed releases. Editing tools
+can propose changes to `harmonization-2` using their existing consent rules.
+A merged code change does not change the installed release; it must be included
+in a later published release. Creating the development checkout downloads the
+development repository and its history. Routine installation uses only the
+curated release history.
+
+## Maintainer release checks
+
+1. Use a clean, committed checkout with the pinned knowledge commits available
+   locally. The first candidate comes from `installer`, based on
+   `harmonization-2`; publishing it does not merge either development branch.
+   Later releases should use the reviewed development commit selected for that
+   release.
+2. Run `python -m unittest discover -s Codes/install/tests -v` and the relevant
+   pipeline regression tests. Run the **Windows installer checks** workflow
+   on both Python 3.12 and 3.13. It installs in an isolated test location and
+   makes no gateway calls.
+3. Export the release with
+   `python Codes/install/release.py --version 0.1.0-rc1 --output C:\Temp\gld-release --note "First Windows installer candidate"`.
+   The output directory must not exist. The export comes from the committed
+   tree, not local working changes. It excludes survey folders, mailbox
+   results, test fixtures, logs, secrets, skills and design documents.
+4. Publish a release candidate for the first managed-laptop test only after the
+   automated Windows checks pass. Test that package on a managed Windows laptop
+   before calling it production-ready.
+   Confirm the six commands, Stata discovery, Desktop/App settings, copy-safe
+   Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
+   A real survey run is a separate, normally approved billable test.
+5. Publish the tested tree to a **separate release history** on `gld-stable`
+   and give that same commit an immutable tag `gld-v0.1.0-rc1`. For the first
+   release, use a new Git repository initialized from the export; do not branch
+   from the development history. Later releases descend from the previous
+   release commit. Never rewrite a tag or reuse a version number. Push is a
+   maintainer action; neither the exporter nor the installer publishes.
+
+The package is a managed checkout, not a refactor of every Python import or a
+frozen executable. The catalog's pinned guidance pages are bundled as exact
+bytes so a shallow release can read them without fetching old development
+commits. Editing and rebuilding the knowledge base uses the separate full
+development checkout.
+
+`requirements.in` records the chosen top-level packages. `requirements.lock`
+pins the entire resolved public dependency set. Resolve and test the lock on
+the supported Windows Python versions for every dependency update. The lock
+does not pin the IT-owned `itsai` installation or a person's Stata version.
+
+Exit codes: `0` success; `1` a failed installation, release check or management
+operation; `2` software installed but personal setup is incomplete; `130`
+setup interrupted. Survey commands retain their original exit codes.

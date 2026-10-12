@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:relationcs:1",
+  "title": "GLD relationcs proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "relationcs"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "relationcs"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/DEM/VAR-relationcs.md",
+      "sha256": "7b906a059f9e342fa3bb6001c80d566f1c655183c216e0874af5897e28573e81",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/DEM/VAR-relationcs.md"
+    },
+    "canonical_label": "Relationship to head of household country/region specific",
+    "module": "MOD-DEM",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "original_code",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified literal copy of the original country-specific relationship codes.",
+      "direct_copy": "Copy substantive source codes and their original value labels literally."
+    },
+    "semantic_requirements": [
+      {
+        "id": "literal_copy",
+        "statement": "Preserve every substantive relationship-to-head code and original label; only documented placeholder/nonresponse treatment may change.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "separate_harmonized",
+        "statement": "Construct the six-category relationharm separately; do not renumber or collapse relationcs.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "frequency_identity",
+        "statement": "Category frequencies must match the chosen raw source apart from documented nonresponse treatment.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`relationcs` is the GLD variable for relationship to head of household country/region specific.\n\ncountry or regionally specific categories",
+      "Construction notes": "Copy the chosen raw relationship-to-head variable literally into `relationcs`. Preserve every substantive source code and its original value label without renumbering, collapsing, recoding, or relabeling the categories. Only the documented treatment of placeholder, unknown, refused, and other nonresponse codes may differ from the raw source.\n\nConstruct `relationharm` separately from the copied `relationcs` categories. Do not put the six harmonized relationship codes into `relationcs`, and do not assume a universal direct numeric recode from the country-specific codes.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Every substantive `relationcs` code and value label must match the chosen raw relationship variable.\n- Category frequencies must match the raw source after accounting only for documented placeholder and nonresponse treatment.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Discarding the source value labels needed to construct `relationharm`.\n- Renumbering or collapsing the country-specific categories in `relationcs`.\n- Storing the six harmonized `relationharm` codes in `relationcs`.\n- Assuming that country-specific numeric codes have the same meaning across surveys.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "The table records recodes, but current v0.3 guidance explicitly forbids substantive category recoding or relabeling."
+    ],
+    "historical_observations": {
+      "gld_variable": "relationcs",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "74.0",
+      "recode_or_standardize_pct": "22.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "4.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

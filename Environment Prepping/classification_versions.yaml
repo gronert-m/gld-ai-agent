@@ -1,0 +1,48 @@
+# This list says which versions are allowed for the two standard classification
+# prefixes, ISIC for industry and ISCO for occupation. The naming rules let the
+# prefix carry a version, so ISIC-R#- and ISCO-####- could otherwise be filled
+# with anything. This list gives each one a checked set of real versions, so a
+# reviewer can confirm the token in a filename is a version that actually exists.
+# It adds to the GFFS naming rules, and it does not replace them. The list can be
+# extended as new revisions appear.
+
+version: 1
+
+# ISIC is the international industry classification. The prefix is ISIC-R#-,
+# where the R is followed by the revision number. One revision, Rev.3.1, has a
+# decimal point, so its token legitimately contains a dot: ISIC-R3.1-. These are
+# the standard international revisions in real survey use.
+isic:
+  prefix_pattern: "ISIC-R#-"
+  revisions:
+    - revision: "Rev.2"
+      token: "ISIC-R2-"
+    - revision: "Rev.3"
+      token: "ISIC-R3-"
+    - revision: "Rev.3.1"
+      token: "ISIC-R3.1-"
+    - revision: "Rev.4"
+      token: "ISIC-R4-"
+
+# ISCO is the international occupation classification. The prefix is ISCO-####-,
+# where the four digits are the version year. These are the standard version
+# years in real survey use.
+isco:
+  prefix_pattern: "ISCO-####-"
+  versions:
+    - version: "ISCO-1968"
+      token: "ISCO-1968-"
+    - version: "ISCO-1988"
+      token: "ISCO-1988-"
+    - version: "ISCO-2008"
+      token: "ISCO-2008-"
+
+# A national classification that is not ISIC or ISCO does not use these version
+# tokens. An industry classification that is not ISIC uses Ind-Class- instead,
+# and an occupation classification that is not ISCO uses Occ-Class-. A
+# subnational geographic classification uses Subnat-Class-. These prefixes carry
+# no version and are not validated by this list.
+non_standard_prefixes:
+  industry_other: "Ind-Class-"
+  occupation_other: "Occ-Class-"
+  subnational: "Subnat-Class-"

@@ -1,0 +1,234 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:empstat:1",
+  "title": "GLD empstat proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "empstat"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "empstat"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "bd9baebc0a580697037b2752bbab38af0bd5c895",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-empstat.md",
+      "sha256": "be0c7137dc8b7364d3712da4daf51751e0323bb37efe9dc150d8e57722886b16",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/bd9baebc0a580697037b2752bbab38af0bd5c895/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat.md"
+    },
+    "canonical_label": "Employment status, primary job, 7-day reference period",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Paid employee"
+      },
+      {
+        "value": 2,
+        "label": "Non-paid employee"
+      },
+      {
+        "value": 3,
+        "label": "Employer"
+      },
+      {
+        "value": 4,
+        "label": "Self-employed"
+      },
+      {
+        "value": 5,
+        "label": "Other, workers not classifiable by status"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "The individual must be within the survey's labour-module age universe."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Employment status applies only when lstatus = 1 (employed)."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "employment",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD empstat only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned source status-in-employment variable with the same five-category meanings.",
+      "recode_or_standardize": "Map source employment arrangements to paid employee, non-paid employee, employer, self-employed or genuine other category.",
+      "multi_question_construction": "Use same-job supporting evidence for a documented hired-employee, incorporation, payment or family-worker correction."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate empstat only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "job_trigger",
+        "statement": "Resolve the primary job using the survey main-job definition; do not substitute secondary or occasional-job status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "category_meaning",
+        "statement": "Map the questionnaire/codebook meaning of every observed category, not numeric similarity. Document conflicts and every excluded or missing category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_scope",
+        "statement": "Corrections require evidence for the same job and seven-day period. Employer status needs hired employees, not establishment size, partners, household members or people supervised.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_evidence",
+        "statement": "Incorporation, paid/unpaid status, family relationship, or an apprentice, trainee or intern title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. The exception is apprentice_by_payment: for an apprentice, trainee or intern, payment evidence gives code 1 or code 2, and a title with no payment evidence stays missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "apprentice_by_payment",
+        "statement": "Owner, 2026-10-08: \"paid apprentices and trainees should be paid employees\" and \"unpaid is code 2 obviously. If just saying apprentice, then we should leave that missing\". A paid apprentice, trainee or intern is code 1 (Paid employee). An unpaid apprentice, trainee or intern is code 2 (Non-paid employee). When the source says only apprentice, trainee or intern and gives no payment evidence, empstat is missing, not code 2 or code 5. Payment evidence for the same job is the questionnaire's payment or wage question, a pay category, or an answer option that says paid or unpaid. This approved decision overrides the rule of the GLD Labor manual that maps every apprentice to code 2.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "other_not_missing",
+        "statement": "Code 5 is only a genuine populated unclassifiable work arrangement, never unknown, refused, not-applicable or missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named empstat or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`empstat` records status in employment for the individual's primary job under the seven-day reference-period framework. It is populated only for individuals classified as employed in `lstatus`.",
+      "Construction notes": "Map the source survey's status-in-employment categories to the five GLD codes. Resolve the primary job using the survey's own main-job definition. Do not use a secondary or occasional job to fill `empstat` when primary-job information is missing.\n\nSet `empstat` to missing outside the employed universe:\n\n```stata\ngen byte empstat = .\nreplace empstat = . if lstatus != 1\nlabel define lblempstat 1 \"Paid employee\" 2 \"Non-paid employee\" \\\n    3 \"Employer\" 4 \"Self-employed\" \\\n    5 \"Other, workers not classifiable by status\"\nlabel values empstat lblempstat\n```\n\nUse code 5 only for a genuine populated category that cannot be classified as codes 1 through 4. Do not use it for missing, unknown, refused, or not-applicable responses.\n\nUse the payment evidence for the same job to code an apprentice, a trainee, or an intern. Payment evidence is the questionnaire's payment or wage question, a pay category, or an answer option that says paid or unpaid. A paid apprentice, trainee, or intern is code 1, \"Paid employee.\" An unpaid apprentice, trainee, or intern is code 2, \"Non-paid employee.\" When the source says only apprentice, trainee, or intern and gives no payment evidence, leave `empstat` missing. Do not use code 2 or code 5 for that case.\n\nThis rule is the owner's approved decision of 2026-10-08. It overrides the apprentice rule of the GLD Labor manual, which maps every apprentice to code 2. Approved decisions rank above the official manuals (see \"Where the rules come from\" in the README.md of the GLD Schema). Owner, 2026-10-08: \"paid apprentices and trainees should be paid employees\" and \"unpaid is code 2 obviously. If just saying apprentice, then we should leave that missing\".\n\nUse code 2 only for contributing family workers, other non-paid workers within a household enterprise, and unpaid apprentices, trainees, and interns. Do not use code 5 solely because compensation is unknown. Reserve code 5 for genuinely structurally ambiguous work arrangements that cannot be classified as employee, contributing family worker, employer, or self-employed.\n\nThe same conceptual mapping should be reused for the related variables:\n\n- `empstat_2`: secondary job, seven-day reference period.\n- `empstat_year`: primary job, 12-month reference period.\n- `empstat_2_year`: secondary job, 12-month reference period.\n\nTheir job scope and reference period must remain distinct even when they share the same value codes.",
+      "Consistency checks": "- Every populated value must be an integer from 1 through 5.\n- `empstat` must be missing when `lstatus` is 2 (unemployed) or 3 (outside the labour force).\n- `empstat` must be missing below `minlaborage`.\n- A populated `empstat` requires `lstatus = 1`.\n- An apprentice, trainee, or intern is code 1 with evidence of pay, code 2 with evidence of no pay, and missing with no payment evidence.\n- Primary-, secondary-, seven-day-, and annual-reference variables must not be substituted for one another.",
+      "Escalation triggers": "- `empstat` is populated for unemployed people or people outside the labour force.\n- A material share of employed individuals has missing `empstat`, and the questionnaire or skip pattern does not explain the gap.\n- The source categories combine paid employees, employers, or self-employed workers in a way that prevents the five-category mapping.\n- An apprentice, trainee, or intern category has no payment evidence, so its values stay missing.\n- The survey has multiple jobs but does not identify which job should be treated as primary.\n- Seven-day and 12-month job-status responses cannot be distinguished in the source data.",
+      "Common mistakes": "- Populating `empstat` for the full working-age population rather than employed individuals only.\n- Treating unpaid family workers as missing instead of code 2.\n- Using code 5 as a generic missing-value category.\n- Mapping every apprentice to code 2 from the title alone, without payment evidence.\n- Mapping a paid apprentice, trainee, or intern to code 2, or an unpaid one to code 1.\n- Giving code 2 or code 5 to an apprentice, trainee, or intern with no payment evidence, in place of a missing value.\n- Mapping an employer to self-employed without checking whether the person employs other workers.\n- Filling the primary-job variable using secondary-job information."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "empstat",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "76.0",
+      "multi_question_construction_pct": "22.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

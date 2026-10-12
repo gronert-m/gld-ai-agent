@@ -1,0 +1,176 @@
+"""The request ceilings of the model sessions, in one small module.
+
+Added (2026-09-30, B1 run loop). The plan page of the whole run gives the
+maximum request count of the run. Spec R8: "Compute the maximum from the
+session ceilings. Do not write the number in the code." The page must not
+import the session modules, because they import readiness_chat and wb_auth,
+and a plan-only page loads no model module. So the ceilings live here, and
+section_session and questionnaire_extract take their values from here.
+
+This module imports no model module and makes no request.
+"""
+from __future__ import annotations
+
+from typing import Iterable, Mapping
+
+# CHANGED (2026-10-01, B4b item 26): one limit of 10 requests for every
+# model session. Owner, 2026-10-01: "I think request calls limits are
+# problematic, we should limit it all to 10." On THA the industry fill used
+# its 4 requests to look things up and submitted one proposal in the last
+# one, so industrycat_isic got none. The names below stay, so each session
+# and each test keeps its name, and every name is this constant (decision
+# B4b-D21). The stop after 3 requests with no progress stays
+# (section_session.MAX_CONSECUTIVE_NO_PROGRESS).
+MAX_SESSION_REQUESTS = 10
+# One questionnaire read (the lstatus reader) or one section find.
+MAX_READ_REQUESTS = MAX_SESSION_REQUESTS
+# One fill batch of a section.
+MAX_FILL_REQUESTS = MAX_SESSION_REQUESTS
+# One variable session (the lstatus session), per attempt.
+MAX_MODEL_REQUESTS_PER_ATTEMPT = MAX_SESSION_REQUESTS
+# CHANGED (2026-10-01, B4b item 13): one message of a card conversation ([s]
+# on a model card). Owner, 2026-10-01: "lets just do A... then that
+# convesatoin agent can also revise the proposal". Each message of the person
+# allows this many requests (decision B4b-D22), and it is the same constant as
+# every other session (item 26).
+MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
+# CHANGED (2026-10-08, JOB fill of 20): the fill of the JOB agent gets 20
+# requests, because JOB has 11 model variables in one fill batch. Owner,
+# 2026-10-08: "how many variables do we have for JOB? I think we should also
+# incrase the request there", and the answer "20 for JOB only". Every other
+# session keeps MAX_SESSION_REQUESTS: the fills of the other agents, every
+# find and questionnaire read, and [s] also on a JOB card. fill_requests()
+# gives the fill limit of an agent.
+JOB_FILL_REQUESTS = 20
+# CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
+# The approved default: "retry a server error once at once, inside the
+# request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
+# request counts against the ceiling of the session above.
+# CHANGED (2026-10-03, hotfix): the retries of each request, in place of one
+# retry for the whole session. Owner's correction, 2026-10-03: "Also give
+# each request its own server retry (one retry per request, inside the
+# request ceiling) in place of one retry per session."
+SERVER_RETRIES = 1
+# CHANGED (2026-10-01, B4a item 11): the soft read budget of one model
+# session, in characters of whole-file text. Owner's item (SPEC.md): "A soft
+# read budget per session for whole-file reads only, never for searches.
+# Start at about 60,000 characters per session (an estimate to tune from the
+# request logs)." A whole read starts only while the count is below the
+# budget, so the read that crosses it returns in full.
+FILE_READ_BUDGET_CHARS = 60_000
+# CHANGED (2026-10-02, document access): the attach rule. A survey whose
+# Doc/Questionnaires PDFs total ATTACH_MAX_PAGES pages or fewer gets them
+# attached in full to each find; a larger set is listed, and the agents read
+# the pages that they need. The environment variable ATTACH_ENV replaces the
+# value. Owner, 2026-10-01: "it shouldnt be part of the payload, it should
+# just have access to it, and make a decision efficiently how it will send
+# or pick up the information it needs".
+ATTACH_MAX_PAGES = 25
+ATTACH_ENV = "GLD_ATTACH_MAX_PAGES"
+ATTACH_ERROR = "GLD_ATTACH_MAX_PAGES must be a whole number of 0 or more."
+# The page map of a listed questionnaire PDF covers PDFs of this many pages
+# or fewer.
+PAGE_MAP_MAX_PAGES = 300
+# In the page form "once", a page sent as an image counts this many
+# characters toward FILE_READ_BUDGET_CHARS (the mean text of a GEO page:
+# 46,920 characters on 23 pages).
+PAGE_IMAGE_CHARS = 2_000
+
+
+def attach_max_pages() -> int:
+    """The attach threshold: ATTACH_ENV when it is set, else
+    ATTACH_MAX_PAGES. A value that is not a whole number of 0 or more
+    raises ValueError with ATTACH_ERROR."""
+    import os  # noqa: PLC0415
+
+    raw = os.environ.get(ATTACH_ENV)
+    if raw is None or raw.strip() == "":
+        return ATTACH_MAX_PAGES
+    text = raw.strip()
+    if not text.isdigit() or not text.isascii():
+        raise ValueError(ATTACH_ERROR)
+    return int(text)
+
+
+def fill_requests(code: object) -> int:
+    """The request limit of one fill of the agent with this code: 20 for
+    JOB (JOB_FILL_REQUESTS), MAX_FILL_REQUESTS for every other agent.
+    Added (2026-10-08, JOB fill of 20). The card conversation of [s] does
+    not use it: each message keeps MAX_TALK_REQUESTS."""
+    return JOB_FILL_REQUESTS if str(code) == "JOB" else MAX_FILL_REQUESTS
+
+
+def max_requests(agents: Iterable | None = None) -> int:
+    """The most requests that one first run of the agents can make.
+
+    Each agent makes one find and one fill. The find of the labor-status
+    agent is its questionnaire read, or a model find with no document, with
+    the same ceiling. CHANGED (2026-10-05, option B): the agent with a route
+    (labor status) also made the lstatus session with its one automatic
+    revision (2 x MAX_MODEL_REQUESTS_PER_ATTEMPT). That session is gone,
+    because the LS fill fills lstatus. The maximum does not
+    count [s]. Each message of a card conversation adds up to
+    MAX_TALK_REQUESTS requests.
+
+    CHANGED (2026-10-03, retry question): the text said that [s] on a card
+    whose find failed also adds one find. Since the hotfix, [s] runs no
+    find. A failed find runs again only after a yes at the start of a
+    rerun, and requests_left counts the find of an agent with no saved
+    find.
+
+    CHANGED (2026-10-01, B4b item 13): [s] on a model card opens a card
+    conversation in place of one small fill.
+
+    CHANGED (2026-10-07, cost): the agent of the extract find (LS) counts
+    one more find. A read whose extract holds no question is followed by a
+    model find from the column index (section_run.the_find), so LS can make
+    a read, a find and a fill. The maximum of the run was 10 too low.
+
+    CHANGED (2026-10-08, JOB fill of 20): the fill of each agent counts
+    fill_requests(code), so the JOB fill counts 20 and the maximum of the
+    first run grows by 10."""
+    if agents is None:
+        import schema_catalog  # noqa: PLC0415
+
+        agents = schema_catalog.AGENTS
+    total = 0
+    for agent in agents:
+        total += MAX_READ_REQUESTS + fill_requests(getattr(agent, "code", None))
+        if getattr(agent, "extract_find", False):
+            total += MAX_READ_REQUESTS
+    return total
+
+
+def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
+                  saved_finds: Iterable[str]) -> int:
+    """The most requests that a resumed run can still make.
+
+    Added (2026-10-01, B4b simulation fix F3). Before, a resumed run showed
+    no maximum on its plan page. ``decided`` maps the code of an agent to the
+    variables that the run reuses, and ``saved_finds`` holds the codes of
+    the agents with a saved find. An agent whose variables are all decided
+    makes no request. Any other agent makes its find (none when its find is
+    saved) and one fill. Like max_requests, the count does not include [s].
+
+    CHANGED (2026-10-05, option B): the agent with a route (LS) also counted
+    the questionnaire read and the lstatus session with its one automatic
+    revision while lstatus was open. lstatus is a variable of the LS fill
+    now, so LS counts as every agent counts; its find is the read.
+
+    CHANGED (2026-10-07, cost): LS with no saved find counts its read and
+    one model find, as in max_requests.
+
+    CHANGED (2026-10-08, JOB fill of 20): the fill counts
+    fill_requests(code), 20 for JOB, as in max_requests."""
+    finds = set(saved_finds)
+    total = 0
+    for agent in agents:
+        done = set(decided.get(agent.code, ()))
+        if all(name in done for name in agent.variables):
+            continue
+        if agent.code not in finds:
+            total += MAX_READ_REQUESTS
+            if getattr(agent, "extract_find", False):
+                total += MAX_READ_REQUESTS
+        total += fill_requests(agent.code)
+    return total

@@ -1,0 +1,356 @@
+"""The approved result columns of one harmonization run, in memory only.
+
+Added (2026-09-30, B1 run loop). The owner's go-ahead for the build: "R1,
+R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from B1" (the
+runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
+
+Spec R5: "After [a], keep the approved result column in memory. No row value
+goes to disk. On a resume, execute each approved proposal again in run order,
+and compare its result_revision with approval.json. A difference makes that
+variable and every variable that needs it unresolved ("the approved result
+changed"), with no model call."
+
+The store holds one column and one approval identity for each variable with
+a complete approval. A later card gets the columns of its parents
+(schema_catalog.NEEDS) and of its declared dependencies from here. The
+payload of a later agent gets the identities (``complete()``), so a fill can
+declare a dependency on an approved result. Nothing here writes a file or
+makes a model call. The only disk record is the ``approved_inputs`` field of
+result.json, with names and fingerprints only.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import run_common  # noqa: E402
+import proposal_executor  # noqa: E402
+import proposal_review  # noqa: E402
+import proposal_runtime  # noqa: E402
+import questionnaire_extract  # noqa: E402
+import schema_catalog  # noqa: E402
+import template_adapter  # noqa: E402
+
+_IDENTITY_KEYS = frozenset({"survey_id", "input_revision", "shared_payload_sha256",
+                            "result_revision", "approval_scope"})
+# The outcomes of adopt().
+ADDED = "added"
+CHANGED = "changed"
+WAITS = "waits"
+PENDING = "pending"
+
+
+class ApprovedColumnsError(run_common.RunError):
+    """An approved column cannot be stored. The message is value-free."""
+
+
+class Inputs(NamedTuple):
+    """The approved columns that one executor takes.
+
+    ``dependency_columns`` and ``dependency_revisions`` are the declared
+    dependencies of the proposal. ``approved_columns`` are the parents of
+    the variable outside the declared dependencies. ``pins`` gives the
+    result revision of every column in the two groups."""
+
+    dependency_columns: dict[str, Sequence[Any]]
+    dependency_revisions: dict[str, str]
+    approved_columns: dict[str, Sequence[Any]]
+    pins: dict[str, str]
+
+
+NO_INPUTS = Inputs({}, {}, {}, {})
+
+
+def names_text(names: Sequence[str]) -> str:
+    """"a", "a and b" or "a, b and c"."""
+    names = list(names)
+    if len(names) < 2:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
+    """The approved columns that a derived operation reads: the detailed
+    variable and its version, or [] for any other proposal.
+
+    Added (2026-10-01, B2 new constructions, stage 3). Decision B2-D29: the
+    derived industrycat10 and occup read the approved detailed code of the
+    same agent as an approved column (schema_catalog.CODE_INPUTS), not as a
+    declared dependency. The version is an input of the derivation too. So
+    a resume gives WAITS, not CHANGED, when one of the two approvals is
+    gone, and result.json pins both (decision D4).
+
+    CHANGED (2026-10-01, B4b item 17): a model operation of the variable
+    also gives its approved inputs (schema_catalog.OPERATION_INPUTS), for
+    example empstat for band_midpoint. Owner, 2026-10-01: "Ok if no exact
+    amount then lets impute the wage_no_compen using the midpoint, for the
+    top band, just use the minimum". Then a skipped empstat gives "waits for
+    empstat" (decision D3), and result.json pins its revision (decision D4).
+    The read comes before the return for a variable with no CODE_INPUTS
+    entry.
+
+    CHANGED (2026-10-05, the minimum ages from the data): a code-only
+    operation with an OPERATION_INPUTS entry gives its inputs too. The
+    operation data_minimum of minlaborage and ed_mod_age reads the approved
+    age. Before, only a model operation gave its inputs."""
+    construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
+    operation = construction.get("operation") if isinstance(construction, Mapping) else None
+    detail = schema_catalog.CODE_INPUTS.get(variable)
+    known = schema_catalog.OPERATIONS.get(operation) if isinstance(operation, str) else None
+    if known is not None and variable in known.variables \
+            and operation in schema_catalog.OPERATION_INPUTS:
+        return list(schema_catalog.OPERATION_INPUTS[operation])
+    if known is not None and not known.code_only and variable in known.variables:
+        return list(schema_catalog.OPERATION_INPUTS.get(operation, ()))
+    if detail is None or known is None or not known.code_only \
+            or variable not in known.variables:
+        return []
+    versions = [version for version, partner in schema_catalog.VERSION_PARTNERS.items()
+                if partner == detail]
+    return [detail, *versions]
+
+
+def declared(proposal: Mapping[str, Any] | None) -> list[str]:
+    """The declared dependencies of a proposal, in order."""
+    if not isinstance(proposal, Mapping):
+        return []
+    found = proposal.get("dependencies")
+    return [name for name in found if isinstance(name, str)] \
+        if isinstance(found, list) else []
+
+
+class ApprovedColumns:
+    """The approved columns of the run and their approval identities."""
+
+    def __init__(self) -> None:
+        self._columns: dict[str, list[Any]] = {}
+        self._identities: dict[str, dict[str, Any]] = {}
+        # The last executed column of each variable in this pass, so that
+        # [a] adds it with no second execution.
+        self._held: dict[str, tuple[str, list[Any], str]] = {}
+        # The variables whose approval used an earlier result of a parent
+        # (decision D4). The run counts them and does not reopen them.
+        self.stale: set[str] = set()
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._columns
+
+    def names(self) -> tuple[str, ...]:
+        return tuple(self._columns)
+
+    def column(self, name: str) -> list[Any] | None:
+        return self._columns.get(name)
+
+    def identity(self, name: str) -> dict[str, Any] | None:
+        identity = self._identities.get(name)
+        return dict(identity) if identity is not None else None
+
+    def complete(self) -> dict[str, dict[str, Any]]:
+        """The identities of the complete approvals, for a later payload."""
+        return {name: dict(self._identities[name]) for name in sorted(self._identities)}
+
+    def add(self, variable: str, column: Sequence[Any],
+            identity: Mapping[str, Any]) -> None:
+        """Keep one approved column. Only a complete approval is kept."""
+        if variable not in schema_catalog.catalog_scopes()["active"]:
+            raise ApprovedColumnsError("Only an active variable has an approved column.")
+        if not isinstance(identity, Mapping) or set(identity) != _IDENTITY_KEYS \
+                or identity.get("approval_scope") != proposal_runtime.COMPLETE_APPROVAL_SCOPE:
+            raise ApprovedColumnsError(
+                f"The approval of {variable} is not a complete result.")
+        if isinstance(column, (str, bytes)):
+            raise ApprovedColumnsError(f"The approved {variable} is not a column.")
+        values = list(column)
+        for other in self._columns.values():
+            if len(other) != len(values):
+                raise ApprovedColumnsError(
+                    f"The approved {variable} has another row count.")
+            break
+        self._columns[variable] = values
+        self._identities[variable] = dict(identity)
+        self._held.pop(variable, None)
+
+    def hold(self, attempt: Path, variable: str, values: Sequence[Any],
+             revision: str) -> None:
+        """Keep the column of the last execution of one variable."""
+        self._held[variable] = (_key(attempt), list(values), str(revision))
+
+    def held(self, attempt: Path, variable: str) -> tuple[list[Any], str] | None:
+        found = self._held.get(variable)
+        if found is None or found[0] != _key(attempt):
+            return None
+        return found[1], found[2]
+
+    def parents(self, variable: str,
+                proposal: Mapping[str, Any] | None = None) -> list[str]:
+        """The parents of a variable (NEEDS) and its declared dependencies.
+
+        CHANGED (2026-10-01, B2 new constructions, stage 3): and the code
+        inputs of a derived operation (code_inputs, decision B2-D29)."""
+        names = list(schema_catalog.NEEDS.get(variable, ()))
+        names += [name for name in declared(proposal) if name not in names]
+        names += [name for name in code_inputs(variable, proposal) if name not in names]
+        return [name for name in names if name != variable]
+
+    def missing(self, variable: str, proposal: Mapping[str, Any] | None = None,
+                *, open_names: Sequence[str] = ()) -> list[str]:
+        """The parents with no approved column, without the open ones.
+
+        Decision D3: "A skipped or unresolved parent makes its dependents
+        unresolved, with no model call." A parent that is still open (its
+        card comes later in the same agent) does not count."""
+        waiting = set(open_names)
+        return [name for name in self.parents(variable, proposal)
+                if name not in self._columns and name not in waiting]
+
+    def inputs_for(self, variable: str, proposal: Mapping[str, Any]) -> Inputs:
+        """The approved columns that the executor of one proposal takes.
+
+        CHANGED (2026-10-01, B2 new constructions, stage 3): the code inputs
+        of a derived operation go into the approved columns, with their pins
+        (decision B2-D29).
+
+        CHANGED (2026-10-08, the education-age rule): a variable of the rule
+        (template_adapter.education_age_rules) also gets the approved age and
+        ed_mod_age (schema_catalog.EDUCATION_AGE_INPUTS), with their pins, so
+        a new approval of either makes its approval stale (decision D4).
+        They are no parents: missing() does not list them."""
+        names = declared(proposal)
+        dependency_columns = {name: self._columns[name] for name in names
+                              if name in self._columns}
+        dependency_revisions = {
+            name: str(self._identities[name]["result_revision"])
+            for name in dependency_columns}
+        wanted = [*schema_catalog.NEEDS.get(variable, ()),
+                  *code_inputs(variable, proposal)]
+        if template_adapter.education_age_rules(variable):
+            wanted += [name for name in schema_catalog.EDUCATION_AGE_INPUTS
+                       if name not in wanted]
+        approved = {name: self._columns[name] for name in wanted
+                    if name not in names and name != variable
+                    and name in self._columns}
+        pins = {name: str(self._identities[name]["result_revision"])
+                for name in sorted({*dependency_columns, *approved})}
+        return Inputs(dependency_columns, dependency_revisions, approved, pins)
+
+
+def _key(attempt: Path) -> str:
+    return str(Path(attempt).absolute())
+
+
+def approval_identity(attempt: Path) -> dict[str, Any] | None:
+    """The identity of a saved approval, or None when the attempt has no
+    approval. A routing-only lstatus approval gives its identity too; the
+    caller reads its scope."""
+    state = proposal_review.inspect_attempt(attempt)
+    if state.decision != "approve" or state.next_action != "complete" \
+            or state.decision_path is None:
+        return None
+    record = run_common._read_json(state.decision_path, "saved approval")
+    identity = record.get("identity")
+    if not isinstance(identity, Mapping) or set(identity) != _IDENTITY_KEYS:
+        raise ApprovedColumnsError("The saved approval has no valid identity.")
+    return dict(identity)
+
+
+def replay(
+    survey: Path,
+    payload: Any,
+    attempt: Path,
+    *,
+    store: ApprovedColumns,
+    section: str,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+) -> tuple[list[Any], str]:
+    """Execute the saved proposal of one attempt again with the approved
+    columns of the store. It returns the result column and its revision. It
+    is free: no model call, no Stata run and no write."""
+    variable = Path(attempt).parent.parent.name
+    proposal = run_common._read_json(Path(attempt) / "proposal.json",
+                                     f"{variable} proposal")
+    if proposal.get("variable") != variable:
+        raise ApprovedColumnsError(f"The saved proposal is not a {variable} proposal.")
+    chosen = store.inputs_for(variable, proposal)
+    before = column_loader() if column_loader is not None \
+        else run_common._load_columns(payload)
+    # CHANGED (2026-10-01, B1 run loop, verifier round 1): the replay reads
+    # the same columns as the first execution (columns_for_block). Verifier
+    # round 2: the declared dependencies too.
+    before = proposal_executor.columns_for_block(
+        before, chosen.approved_columns,
+        dependency_columns=chosen.dependency_columns)
+    if variable == "lstatus":
+        execution = proposal_executor.execute_lstatus(
+            proposal, before, dependency_columns=chosen.dependency_columns,
+            dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
+            approved_columns=chosen.approved_columns)
+    else:
+        shared, _tasks, categorical, _assigned = \
+            questionnaire_extract._verified_find_inputs(payload, section)
+        # CHANGED (2026-10-01, B2 new constructions): the replay takes the
+        # trusted display formats too, so an approved date operation gives
+        # its approved result_revision again (B2 plan, R4).
+        execution = proposal_executor.execute_variable(
+            proposal, before, dependency_columns=chosen.dependency_columns,
+            dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
+            column_types=run_common._column_types(shared),
+            categorical_profiles=categorical,
+            approved_columns=chosen.approved_columns,
+            column_formats=run_common._column_formats(shared))
+    return list(execution.result.after[variable]), execution.result.result_revision
+
+
+def adopt(
+    survey: Path,
+    payload: Any,
+    attempt: Path,
+    *,
+    store: ApprovedColumns,
+    section: str,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+) -> tuple[str, list[str]]:
+    """Add the approved column of one attempt to the store.
+
+    It returns (ADDED, []), (CHANGED, []) when the replay gives another
+    result revision than approval.json, (WAITS, parents) when a parent has
+    no approved column, or (PENDING, []) when the approval is not complete
+    (the routing-only lstatus approval). A column that this pass executed is
+    taken as it is; another column comes from replay(). The function writes
+    nothing; the caller writes the unresolved attempt of CHANGED and WAITS.
+    """
+    variable = Path(attempt).parent.parent.name
+    identity = approval_identity(attempt)
+    if identity is None \
+            or identity.get("approval_scope") != proposal_runtime.COMPLETE_APPROVAL_SCOPE:
+        return PENDING, []
+    proposal = run_common._read_json(Path(attempt) / "proposal.json",
+                                     f"{variable} proposal")
+    missing = store.missing(variable, proposal)
+    if missing:
+        return WAITS, missing
+    held = store.held(attempt, variable)
+    if held is not None and held[1] == identity["result_revision"]:
+        values = held[0]
+    else:
+        try:
+            values, revision = replay(survey, payload, attempt, store=store,
+                                      section=section, column_loader=column_loader)
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError):
+            return CHANGED, []
+        if revision != identity["result_revision"]:
+            return CHANGED, []
+    store.add(variable, values, identity)
+    # Decision D4: an approval that used an earlier result of a parent is
+    # stale. The run counts it and does not reopen it.
+    used = proposal_review.approved_inputs(attempt)
+    if any((store.identity(name) or {}).get("result_revision") != revision
+           for name, revision in used.items()):
+        store.stale.add(variable)
+    return ADDED, []

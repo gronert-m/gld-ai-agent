@@ -1,0 +1,264 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:unitwage:1",
+  "title": "GLD unitwage proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "unitwage"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction",
+            "fixed_value_or_metadata",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "unitwage"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-unitwage.md",
+      "sha256": "f4fa37187a780155411d769cddec900c100dbb99bff5a5405a31c3bc550340e3",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a/Environment%20Prepping/GLD%20Schema/LAB/VAR-unitwage.md"
+    },
+    "canonical_label": "Time unit of last wages payment, primary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Daily"
+      },
+      {
+        "value": 2,
+        "label": "Weekly"
+      },
+      {
+        "value": 3,
+        "label": "Every two weeks"
+      },
+      {
+        "value": 4,
+        "label": "Twice monthly"
+      },
+      {
+        "value": 5,
+        "label": "Monthly"
+      },
+      {
+        "value": 6,
+        "label": "Quarterly"
+      },
+      {
+        "value": 7,
+        "label": "Every six months"
+      },
+      {
+        "value": 8,
+        "label": "Annually"
+      },
+      {
+        "value": 9,
+        "label": "Hourly"
+      },
+      {
+        "value": 10,
+        "label": "Other"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "wage_no_compen"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "wage_unit",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD unitwage only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a verified source time-unit code attached to the reported amount when it already matches canonical units.",
+      "recode_or_standardize": "Map the amount-specific period to canonical daily/weekly/fortnightly/twice-monthly/monthly/quarterly/semiannual/annual/hourly/other codes.",
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
+      "fixed_value_or_metadata": "Assign the fixed period explicitly stated in the wage-amount question, only for eligible records with a valid wage amount.",
+      "calculation_or_derivation": "Derive the final unit from a documented conversion of the amount or aligned components, never from unrelated pay frequency."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate unitwage only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "amount_period",
+        "statement": "Describe the time period covered by wage_no_compen, not general payment frequency or payment regularity.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "amount_missing",
+        "statement": "Keep unitwage missing when wage_no_compen is missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "conversion_period",
+        "statement": "Monetary scale conversion does not change the amount's time unit. Later annualization of another variable does not change unitwage.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "period_distinctions",
+        "statement": "Keep every-two-weeks distinct from twice-monthly, and support any fixed period from the amount question.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "compatible_components",
+        "statement": "Do not assign one final unit to incompatible wage components until their periods are documented and aligned.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named unitwage or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "band_period",
+        "statement": "With wage_no_compen from earnings bands, unitwage is the fixed value of the period that the band question prints, with that question as evidence.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`unitwage` is the GLD variable for time unit of last wages payment, primary job (7-day ref period).",
+      "Construction notes": "`unitwage` records the time period covered by the reported `wage_no_compen` amount. It does not record general pay frequency or payment regularity.\n\nMap the source period to the canonical codes. Use the period attached to the amount question, or the fixed period stated in that question. Keep `unitwage` missing when `wage_no_compen` is missing. If the amount was converted from a raw monetary scale, keep the unit for the amount's time period. Do not change the unit because a later variable annualizes the wage.\n\nWith wage_no_compen from earnings bands, unitwage is the fixed value of the period that the band question prints, with that question as evidence.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`). Restrict the variable to the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n\nDo not copy or inherit the matching 12-month value.",
+      "Consistency checks": "- Apply the labour-module age universe before constructing this variable.\n- The population and missingness of this variable must follow the questionnaire universe and skip pattern.\n- Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.\n- `unitwage` must normally be missing when `wage_no_compen` is missing.\n- Each populated unit must describe the period covered by `wage_no_compen`, not a separate payment schedule.\n- Populate `unitwage` only in the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n- Compare the unit distribution with questionnaire routing and with the wage amount distribution.",
+      "Escalation triggers": "- The source asks about pay frequency but does not state the period covered by the reported amount.\n- One amount combines components with different time units that cannot be converted to one unit.\n- `unitwage` is populated for many cases with missing `wage_no_compen`.\n- The source does not identify the primary job or the seven-day reference family.",
+      "Common mistakes": "- Using a general pay-frequency question instead of the period covered by the wage amount.\n- Assigning a unit to a missing wage amount.\n- Changing the unit to annual because a later total is annualized.\n- Combining amount components with different time units before conversion.\n- Filling a primary-job or seven-day unit from another job or reference family."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "unitwage",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "42.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "4.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "42.0",
+      "unavailable_pct": "12.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

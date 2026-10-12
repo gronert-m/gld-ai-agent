@@ -1,0 +1,226 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:relationharm:1",
+  "title": "GLD relationharm proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "relationharm"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "relationharm"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "710b472ccdbea65f852018d20d5ea2ae54015233",
+      "path": "Environment Prepping/GLD Schema/DEM/VAR-relationharm.md",
+      "sha256": "1ced3cdc9b2b6f51ce50100750dc65beb401a8c71a9b28aaeba24198da712f9f",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/710b472ccdbea65f852018d20d5ea2ae54015233/Environment%20Prepping/GLD%20Schema/DEM/VAR-relationharm.md"
+    },
+    "canonical_label": "Relationship to head of household harmonized across all regions",
+    "module": "MOD-DEM",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "head"
+      },
+      {
+        "value": 2,
+        "label": "spouse"
+      },
+      {
+        "value": 3,
+        "label": "children"
+      },
+      {
+        "value": 4,
+        "label": "parents"
+      },
+      {
+        "value": 5,
+        "label": "other relatives"
+      },
+      {
+        "value": 6,
+        "label": "non-relatives"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-hhid",
+        "condition": "Code uses the household identifier, with pid, male and age, to give each household exactly one head."
+      }
+    ],
+    "related_variables": [
+      "relationcs",
+      "hhid",
+      "pid",
+      "age",
+      "male"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "relationship",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified existing GLD six-category relationship classification.",
+      "direct_copy": "Copy a source classification only if all six meanings and household-head treatment already match.",
+      "recode_or_standardize": "Map the country-specific relationcs meanings to six GLD groups using documented relationship logic.",
+      "multi_question_construction": "Use several source questions only when one source label cannot place a member in the six GLD groups.",
+      "calculation_or_derivation": "Calculate the six groups only when no recode can express them. Do not calculate the head: code gives each household one head after the mapping."
+    },
+    "semantic_requirements": [
+      {
+        "id": "country_mapping",
+        "statement": "Prefer relationcs; inspect source labels instead of assuming a universal numeric mapping.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "relationship_groups",
+        "statement": "Map spouses/partners including polygamous spouses to 2, biological/adopted/stepchildren to 3, and the head's own parents to 4.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_relatives",
+        "statement": "Map a parent-in-law (a parent of the spouse) and a foster child to 5 (other relatives). Do not test whether the linking spouse is a member of the household. Owner, 2026-10-02: \"Treat them as other relatives\". A source code that holds both the head's own parents and the parents of the spouse maps to 5 (other relatives), because the data cannot separate them. An example is GEO code 5, \"Parents of the head of the household or the spouse\". A code that holds only the head's own parents still maps to 4. Owner, 2026-10-03: \"Geo code 5, parents-in-law should be others\".",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "one_head",
+        "statement": "Propose the relationship mapping only, and do not repair the heads. After the mapping, code gives each household (hhid) exactly one head. With no head, the rank-1 spouse becomes the head, or the rank-1 member when the household has no spouse. With two or more heads, the rank-1 head stays and the other heads get 5 (other relatives). The rank is male first, then older, then the lowest pid; a missing sex or age ranks last. A household whose members are all missing on relationharm gets no head. Owner, 2026-10-02: \"So there should be one household head... Its the spouse thats next as household head.\"",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "other_members",
+        "statement": "The head rule changes only the head assignments; no other member's code changes.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`relationharm` is the GLD variable for relationship to head of household harmonized across all regions.\n\nGMD - Harmonized categories across all regions. Same as I2D2 categories.",
+      "Construction notes": "Derive `relationharm` from the country- or region-specific `relationcs` categories. There is no universal direct recode: inspect the source value labels and use the logical relationships documented by the questionnaire to assign the six harmonized categories. Document the survey-specific mapping.\n\nCode spouses and marital partners as code 2. Polygamous marriages count as marriage for this classification, so each spouse of the household head maps to code 2.\n\nCode biological, adopted, and stepchildren of the head as code 3. Code the head's own parents as code 4. Code a parent-in-law (a parent of the spouse) and a foster child as code 5 (other relatives). Do not test whether the linking spouse is a member of the household. The owner set this rule on 2026-10-02: \"Treat them as other relatives\". Other family relationships map to code 5, and unrelated household members map to code 6.\n\nPropose the relationship mapping only, and do not repair the heads. After the mapping, code gives each household (`hhid`) exactly one head, by the GLD house style of the skill `gld_hh_head_recode`. The owner set this rule on 2026-10-02: \"So there should be one household head... Its the spouse thats next as household head.\" A household with one head does not change. In a household with no head, the spouse (code 2) becomes the head. With two or more spouses, the rank decides among the spouses. With no spouse, the rank decides among all members. In a household with two or more heads, the rank-1 head stays and the other heads get code 5 (other relatives). The rank is male first, then older. A person with a missing sex or age ranks after every person with a known value. A remaining tie takes the lowest `pid`, and the card counts the tied households. A household whose members are all missing on `relationharm` gets no head, and the card counts it. The rule changes only the head assignments, and no other member's code changes.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5, 6.\n- Every populated value must be an integer.\n- After the head rule, each household has exactly one member with code 1, except a household whose members are all missing on `relationharm`.\n- The head rule changes only the head assignments: a new head, or an extra head recoded to 5. No other member's code changes.\n- A parent-in-law and a foster child have code 5.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Available labels and household relationships are insufficient to map a source category defensibly.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Assuming that `relationcs` has a universal direct numeric mapping to `relationharm` without examining its labels and relationship logic.\n- Treating polygamous spouses as non-spouses for the harmonized classification.\n- Mapping a parent-in-law or a foster child to code 4 or code 3. Both map to code 5.\n- Repairing the heads in the proposal. Code applies the head rule after the mapping.\n- Recalculating other members' relationships after the head rule changes a head.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Code reads hhid, pid, male and age for the head rule. They are not reasons to discard an otherwise supported relationship mapping."
+    ],
+    "historical_observations": {
+      "gld_variable": "relationharm",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "2.0",
+      "recode_or_standardize_pct": "96.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "2.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

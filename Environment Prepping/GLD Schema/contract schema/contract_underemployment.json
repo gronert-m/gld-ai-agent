@@ -1,0 +1,209 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:underemployment:1",
+  "title": "GLD underemployment proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "underemployment"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "underemployment"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        0,
+        1
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-underemployment.md",
+      "sha256": "b82a165d5e4be9ecb2d542320a3371fa9d67fe7f3c82576b73d2543b03be01b8",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/4344be4a6e3bab9fd1dbc31e3c78c2848863cbf8/Environment%20Prepping/GLD%20Schema/LAB/VAR-underemployment.md"
+    },
+    "canonical_label": "Underemployment (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "binary",
+    "value_labels": [
+      {
+        "value": 0,
+        "label": "No"
+      },
+      {
+        "value": 1,
+        "label": "Yes"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Construct underemployment after lstatus and populate it only when lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "age",
+      "minlaborage",
+      "lstatus"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "underemployment",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD underemployment only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a question or supplied indicator that directly establishes that an employed person wants more work, in the eligible employed universe.",
+      "recode_or_standardize": "Recode documented answer categories to the binary definition.",
+      "multi_question_construction": "Combine the questions about more hours, more work or another job through ordered routes. Availability is not required (User decision)."
+    },
+    "semantic_requirements": [
+      {
+        "id": "status_prerequisite",
+        "statement": "Construct after lstatus; populate only for lstatus = 1 within the labour-age universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "wish_alone",
+        "statement": "Owner, 2026-10-04: \"Underemployment should basically be a question among the employed, who still want to work more work.\" underemployment has a value only for lstatus = 1, inside the labour-module age universe. Code 1 when the employed person wants more work: more hours, more work or another job. The wish alone is enough. Availability is not required, also when the survey asks it in a separate question. Code 0 for an employed person who was asked and does not want more work. Leave underemployment missing for an employed person with a blank answer, and when the survey asks no such question. Write each route on explicit answers (eq or in), so that a blank answer fits no route.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "negative_answer",
+        "statement": "Assign 0 only to employed people in the applicable question universe whose response supports a negative result.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_hours_proxy",
+        "statement": "Actual hours, low hours or job search alone do not establish underemployment; do not infer it from these proxies.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_circular_status",
+        "statement": "Do not use underemployment to assign or revise lstatus.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named underemployment or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`underemployment` is the GLD variable for underemployment\n(7-day ref period).\n\nA binary indicator that has a value only if the person is employed (`lstatus = 1`). It is missing for the unemployed and for people outside the labour force. Codes 1 if the employed person wants to work more: more hours, more work, or another job. Codes 0 if the employed person was asked and does not want to work more. The wish alone is enough, and availability is not required. The owner set this rule on 2026-10-04 (see the construction notes).",
+      "Construction notes": "Construct `underemployment` after `lstatus`. Populate it only for people with `lstatus = 1` and within the labour-module age universe.\n\nUse a source question that asks an employed person whether the person wants to work more: more hours, more work, or another job. The owner set this rule on 2026-10-04: \"Underemployment should basically be a question among the employed, who still want to work more work.\" The wish alone is enough. Availability is not required, also when the survey asks it in a separate question. Code 1 when the employed person wants to work more. Code 0 only for employed people who were asked the applicable question and do not want to work more. Leave the value missing for an employed person with a blank answer. Also leave it missing when the source asks only about actual hours, job search, or another related concept and does not ask whether the person wants to work more.\n\nDo not use `underemployment` to assign or revise `lstatus`. Its employed universe depends on the completed `lstatus` decision.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 0, 1.\n- Apply the labour-module age universe before constructing this variable.\n- Every populated value must have `lstatus = 1`.\n- Code 0 only when the person was in the question universe and the source response supports 0.\n- Actual hours alone do not establish underemployment.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire routing conflicts with the apparent underemployment question universe.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Inferring underemployment from low actual hours without a qualifying source question.\n- Coding 0 for employed people who were not asked the underemployment question.\n- Using `underemployment` to construct `lstatus`.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "underemployment",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "76.0",
+      "multi_question_construction_pct": "16.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "6.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

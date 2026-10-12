@@ -1,0 +1,814 @@
+"""The entry command of the harmonization block (harmonization-2).
+
+    python3 Codes/harmonization/harmonize.py <survey folder>
+    python3 Codes/harmonization/harmonize.py <survey folder> --plain
+    python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
+    python3 Codes/harmonization/harmonize.py <survey folder> --section <code>
+    python3 Codes/harmonization/harmonize.py <survey folder> --fresh
+
+The entry page follows the owner's rulings of 2026-09-26. The command
+shows the plan page (plan_page.py) and asks the owner's prompt: "Type
+yes to start <survey>, any other responses spawns an agent. ".
+
+CHANGED (2026-09-30, B1 run loop): with no flag, the command runs the whole
+survey. Spec R3: "With no flag, `harmonization "<folder>"` runs the whole
+survey. The lstatus-only default goes." The plan page shows the run page
+(PlanPage with whole_run), and the yes starts survey_run.run().
+
+* Yes (in any case, with the spaces at its ends removed): the command saves
+  the assembled dataset shown on the page in
+  <Work>/harmonization/plan.json. The same yes then runs the 9 agents of the
+  agent table in order (survey_run.py). Each agent builds or loads its
+  payload, runs its find (billable, within its request limit) and one fill
+  (billable, within its request limit), and shows one card per variable. The
+  labor-status agent reads the questionnaire once, builds its find from the
+  extract, and fills minlaborage, lstatus and icls_v in one fill (CHANGED
+  2026-10-05, option B: with no document, its find is a model find from the
+  column index; lstatus had its own model session and one automatic
+  revision). Three consecutive no-progress responses stop any session. [a] and [k] move to the next card, end-of-input pauses the review,
+  and [s] on a model card opens a conversation with its agent (B4b item 13).
+  One summary line ends the run.
+  ``--plan-only`` previews this scope, confirms the dataset on yes, and
+  stops before building a payload or starting a model. Without an assembled
+  dataset on the page, the command prints NO_DATASET, saves nothing and
+  exits 1.
+* An empty line: the prompt shows again. Nothing else happens.
+* Any other text: the planning agent opens as a child process, and the
+  command waits for it. The planning agent is the prep agent's program
+  (readiness_chat.py) with the stage "plan": the prep tools, the prep
+  prompt and a note on its role. Its first question is the page in the
+  plain form, then the typed text. A Ctrl-C while it runs goes to the
+  agent. When the agent ends, the command reads the survey folder
+  again, and it shows the page and the prompt again.
+* The end of input (a closed pipe): "Nothing ran." before any agent starts.
+  After the planning agent ran, it says the harmonization run did not start
+  and any completed planning work was kept. Both cases exit 0.
+* On Windows, Ctrl-C is reserved for the terminal's copy shortcut and does
+  not stop the command. Ctrl-Break is the deliberate stop shortcut. On other
+  systems, Ctrl-C at the initial prompt says "Nothing ran." and exits 130
+  with no traceback. After yes, an interruption says that any completed work
+  was kept.
+* A survey folder that does not exist: the two lines of c104cea, and
+  exit 1. A GLD Schema folder with no VAR page: the lines of c104cea,
+  and exit 1.
+
+CHANGED (2026-10-01, B4a item 6): after yes, the questionnaire question
+comes before any paid step (run_start.py). With two or more files in
+Doc/Questionnaires, the run names the count and the pages and asks for a
+typed yes. Any other answer and the end of input stop the run with "The
+run stopped before any paid step." and exit 0. Owner, 2026-10-01: "please
+confirm they will be used?" and "separate prompt".
+
+CHANGED (2026-10-01, B4a items 1 to 3): the page of the whole run lists the
+saved work that the run reuses for free and asks "Continue where you left
+off at <variable>?". After the questionnaire question, the rebuild question
+names each agent whose saved payload no longer loads, with its cause, and
+asks for a typed yes before any paid step. A gateway error (HTTP 429, 500,
+502, 503 or 504, a connection error or a timeout) stops the run with one
+line that names the agent, the step and the status, and the rerun repeats
+the interrupted step. Owner (the investigation fixes 1 to 3, approved with
+"yes approve"): "Run the command again to retry it."
+
+CHANGED (2026-10-02, benchmarks): after the questionnaire question and the
+rebuild question, and before any paid step, run_start asks the benchmark
+fetch question (when Work/harmonization/benchmarks.json is missing or holds
+no population) and the lookup question of the agents (benchmark_tools.py).
+Neither question stops the run. Owner, 2026-10-02: "we need to give the
+agent a WDI agent tool" and "ok do it". CHANGED (2026-10-03, compare): the
+lookup question is gone (owner: "we dont care no need for permission"), and
+the fetch question also comes after a fetch with a failed request.
+
+CHANGED (2026-10-03, retry question): after the benchmark questions,
+run_start asks whether to run a failed find again, when an agent has
+find_failed cards with no decision and no saved find (for LS, no saved
+lstatus extract). One line per agent gives the reason that its card holds,
+one line says that it is billable, and the prompt is "Type yes to run these
+finds again (Enter skips): ". A yes runs each listed find once (for LS, the
+questionnaire read) and fills its cards. Enter, another answer and the end
+of input run nothing and keep the cards. With ``--section`` only that agent
+counts. ``--plan-only`` lists the agents and asks nothing. Owner,
+2026-10-03, to the question "should a run ask 'The DEM find failed. Run it
+again? (billable)' at the start, so a failed find can be retried without
+--fresh?": "yes".
+
+CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
+after the same plan page and the same yes: the GEO payload, one find
+session, the trim, one fill session, then one card per GEO variable in
+catalog order (section_run.py). ``--section`` cannot be combined with
+``--plan-only``.
+
+CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
+the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
+and reruns. ``--section LS`` shows the labor-status page. (CHANGED
+2026-10-05, option B: the page of every agent, with the questionnaire read
+of LS in its find row.)
+
+--plain, GLD_PLAIN=1 and output to a pipe give the plain form. It has
+the same words with no color and no box glyph, and the clock time
+before each line.
+
+This path stays Codes/harmonization/harmonize.py, because the launcher
+on the laptop calls this file with the full Python path.
+
+The default command may open billable model sessions after yes: the find
+and the fill of each agent (for LS, the questionnaire read and the fill),
+each within its request limit. (CHANGED 2026-10-05, option B: the lstatus
+session is gone.) A session stops after three consecutive no-progress responses. A saved
+proposal is executed only by the restricted local Python interpreter;
+model-authored code is never run. The result and checker findings are printed
+before the person approves, asks the agent to start another attempt, or
+skips. ``--plan-only`` makes no model or network call unless a response other
+than yes opens the planning agent.
+
+CHANGED (2026-10-01, gateway sign-in): the command asks which sign-in the
+gateway uses before the plan page: "This run will use model tokens. Choose
+the sign-in to the gateway: [a] App or [d] Desktop.", after the warning
+"App works only on the World Bank network. It does not work outside the
+World Bank network, even on the VPN." (Codes/readiness/gateway_sign_in.py).
+Owner, 2026-10-01: "it should ask everytime we launch the
+harmonization-readiness or prep or harmonization". ``--sign-in app`` or
+``--sign-in desktop`` answers with no prompt. With no person at the
+keyboard, the setting WB_AUTH_METHOD answers. The answer reaches the
+planning agent and every model session through GLD_GATEWAY_SIGN_IN. A
+launch with no team name asks nothing, because it cannot make a model call.
+``--plan-only`` asks nothing at the start. When an answer other than yes
+opens the planning agent, the question comes once, before the agent.
+
+CHANGED (2026-10-02, the fresh run): ``--fresh`` starts the run from
+scratch (fresh_run.py). Owner, 2026-10-02: "is there an option to start
+harminization from scratch? like repeat the full process", and his go-ahead
+"yes --fresh would be good.. put that in the pipeline". Before the sign-in
+question and before anything paid, the command shows what it sets aside,
+per agent (the approved cards, the saved finds, the saved fills and the
+lstatus attempts), and the most requests of a first run. Then it asks:
+"Type yes to set the saved run aside and start from scratch". On yes, it
+moves the saved run (the folders payloads, sections and variables of
+Work/harmonization) to Work/harmonization/archive/<YYYYMMDD-HHMMSS>/ and
+says how to undo it. Nothing is deleted, and the request log stays.
+CHANGED (2026-10-03, compare): it also moves benchmarks.json, so the fresh
+run asks the benchmark fetch question (owner: "when i did the --fresh, the
+question of fetching the bencharm rates and population was not asked");
+``--section <code> --fresh`` keeps it. Then the run is a first run: the
+sign-in question, the plan page, and every find and fill paid again. Any
+other answer and the end of input stop with nothing moved (exit 0). ``--section <code>
+--fresh`` sets aside the saved work of that agent only, and names the
+approved cards of other agents that use its results (decision D4).
+``--plan-only --fresh`` shows the same list and moves nothing. At the resume
+prompt and at the replay prompt of the whole run, the answer "start fresh"
+shows the same list and asks the same typed yes; after the move, the page
+shows again as the page of a first run.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import plan_choices  # noqa: E402
+import plan_page  # noqa: E402
+import prep_screen  # noqa: E402  (Codes/readiness, through plan_page)
+
+GLD_SCHEMA = plan_page.GLD_SCHEMA
+
+# The exit code after a Ctrl-C (the shell rule).
+INTERRUPTED = 130
+INTERRUPTED_AFTER_CONFIRMATION = (
+    "The harmonization run was interrupted. Any completed work was kept."
+)
+# CHANGED (2026-09-30, B1 run loop): the two texts name the harmonization
+# run, not labor status. Spec R8: "Change every text that names one payload
+# or labor status as the run."
+PLANNING_ONLY = (
+    "The harmonization run did not start. Any completed planning-agent work "
+    "was kept."
+)
+INTERRUPTED_AFTER_PLANNING = (
+    "The command was interrupted before the harmonization run started. Any "
+    "completed planning-agent work was kept."
+)
+
+NOTHING_RAN = "Nothing ran."
+WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
+                "The run has already stopped.")
+
+# The line of a yes when the page shows no assembled dataset.
+NO_DATASET = ("There is no assembled dataset to confirm, so nothing was "
+              "saved.")
+
+# The sign-in values of --sign-in (Codes/readiness/gateway_sign_in.CHOICES).
+# Written here, so the parser needs no import of the gateway modules.
+SIGN_IN_CHOICES = ("app", "desktop")
+# The --sign-in answer of this launch, for the question before a planning
+# agent of --plan-only. main() sets it.
+_SIGN_IN_FLAG: str | None = None
+
+# The two lines before the planning agent opens: the lines of prep
+# (prep_screen.part_done), with "planning agent".
+AGENT_COST = prep_screen.AGENT_COST.replace("prep agent", "planning agent")
+AGENT_CAN = prep_screen.AGENT_CAN
+
+
+class ConfirmationStatus(int):
+    """An ordinary exit status that also carries one in-process hash token."""
+
+    confirmation: plan_choices.DatasetConfirmation | None
+
+    def __new__(
+        cls,
+        status: int,
+        confirmation: plan_choices.DatasetConfirmation | None = None,
+    ) -> "ConfirmationStatus":
+        value = int.__new__(cls, status)
+        value.confirmation = confirmation
+        return value
+
+
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+def reserve_windows_ctrl_c_for_copying(
+    *,
+    os_name: str | None = None,
+    set_console_ctrl_handler: Callable[[Any, bool], Any] | None = None,
+    set_signal_handler: Callable[[Any, Any], Any] | None = None,
+    sigbreak: Any = None,
+) -> bool:
+    """Make Ctrl-C harmless for the Windows command and its children.
+
+    Windows normally broadcasts Ctrl-C to every console process.  The
+    documented ``SetConsoleCtrlHandler(NULL, TRUE)`` form marks this process
+    as ignoring that event, and Windows passes the same setting to child
+    processes.  Ctrl-Break remains a signal, so it is still the explicit way
+    to stop a run.
+
+    Ctrl-Break is bound to Python's ordinary interrupt handler so the existing
+    save-and-stop path still runs. If Windows refuses the Ctrl-C policy, the
+    command fails before starting rather than falsely claiming to be
+    copy-safe.
+
+    Return ``True`` when the Windows policy was installed and ``False`` on
+    other systems. The injectable arguments keep the Windows-only calls
+    testable without pretending that a Unix signal is a Windows console
+    event.
+    """
+    platform = os.name if os_name is None else os_name
+    if platform != "nt":
+        return False
+
+    setter = set_console_ctrl_handler
+    if setter is None:
+        import ctypes  # noqa: PLC0415 - Windows-only standard library path
+        from ctypes import wintypes  # noqa: PLC0415
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        setter = kernel32.SetConsoleCtrlHandler
+        setter.argtypes = [ctypes.c_void_p, wintypes.BOOL]
+        setter.restype = wintypes.BOOL
+
+    signal_writer = signal.signal if set_signal_handler is None \
+        else set_signal_handler
+    if not setter(None, True):
+        raise OSError(
+            "Windows could not reserve Ctrl-C for copying; harmonization "
+            "did not start."
+        )
+
+    break_signal = getattr(signal, "SIGBREAK", None) \
+        if sigbreak is None else sigbreak
+    if break_signal is not None:
+        signal_writer(break_signal, signal.default_int_handler)
+    return True
+
+
+def missing_folder_text(survey: Path | str) -> tuple[str, str]:
+    """The two lines for a survey folder that does not exist (the mock,
+    screen 1)."""
+    return (plan_page.durable(f"The survey folder {survey} does not "
+                              "exist."),
+            "Check the path and the quotes. Nothing ran.")
+
+
+def _confirm_yes(
+    screen: plan_page.Screen,
+    page: plan_page.PlanPage,
+) -> tuple[int, plan_choices.DatasetConfirmation | None]:
+    """The answer was yes. Save the assembled dataset that the page
+    showed as the confirmed dataset, and print nothing more. Without an
+    assembled dataset, print NO_DATASET and save nothing."""
+    facts = page.facts or {}
+    dataset = Path(facts["path"]) if facts.get("state") == "assembled" \
+        else None
+    if dataset is None or not dataset.is_file():
+        screen.line(NO_DATASET)
+        return 1, None
+    try:
+        confirmation = plan_choices.save_dataset(
+            page.tasks.survey, dataset, retain_confirmation=True
+        )
+    except plan_choices.DatasetError as error:
+        screen.line(str(error))
+        return 1, None
+    if not isinstance(confirmation, plan_choices.DatasetConfirmation):
+        screen.line("The assembled dataset confirmation could not be retained.")
+        return 1, None
+    return 0, confirmation
+
+
+def on_yes(screen: plan_page.Screen, page: plan_page.PlanPage) -> int:
+    """Compatibility wrapper for the plan-only confirmation action."""
+    status, confirmation = _confirm_yes(screen, page)
+    return ConfirmationStatus(status, confirmation)
+
+
+def nothing_ran(screen: plan_page.Screen, *, cut: bool) -> None:
+    """Print "Nothing ran." (the end of input and Ctrl-C). ``cut`` means
+    that the cursor is still after the prompt, so that line ends
+    first."""
+    if cut:
+        screen.end_prompt_line()
+    screen.asking = False
+    screen.dim(NOTHING_RAN)
+
+
+def planning_only(screen: plan_page.Screen, *, cut: bool,
+                  interrupted: bool = False) -> None:
+    """End truthfully after at least one planning-agent conversation."""
+    if cut:
+        screen.end_prompt_line()
+    screen.asking = False
+    message = INTERRUPTED_AFTER_PLANNING if interrupted else PLANNING_ONLY
+    if interrupted:
+        screen.mark("flag", message, whole=True)
+    else:
+        screen.dim(message)
+
+
+def ask_until_answer(screen: plan_page.Screen,
+                     prompt: str) -> str | None:
+    """One answer that is not an empty line, without its end spaces, or
+    None at the end of input. An empty line shows the prompt again."""
+    while True:
+        answer = screen.ask(prompt)
+        if answer is None:
+            return None
+        if answer.strip():
+            return answer.strip()
+
+
+# ---------------------------------------------------------------------------
+# the planning agent
+# ---------------------------------------------------------------------------
+
+
+def opening(page: plan_page.PlanPage, answer: str) -> str:
+    """The first question of the planning agent: the page in the plain
+    form, then the typed text. The page prints no data value."""
+    lines: list[str] = []
+    plan_page.PlanPage(plan_page.Screen(say=lines.append), page.tasks,
+                       page.survey_name,
+                       proposal_only=page.proposal_only,
+                       confirmation_only=page.confirmation_only,
+                       section=getattr(page, "section", None),
+                       whole_run=getattr(page, "whole_run", False)).show()
+    shown = "\n".join(lines).strip("\n")
+    return (f"The person sees this plan page:\n{shown}\n\n"
+            f"The person typed:\n{answer}")
+
+
+def agent_command(survey: Path, first: str) -> list[str]:
+    """The command line of the planning agent: the prep agent's command
+    (run_harmonization_prep.build_chat_command) with the stage "plan"
+    and the durable prep folder, then --ask with the first question."""
+    import prep_paths  # noqa: PLC0415
+    import run_harmonization_prep as prep  # noqa: PLC0415
+
+    prep_dir = prep_paths.prep_folder(survey)
+    readiness = prep_dir.parent / prep.OUT_DIRNAME
+    return prep.build_chat_command(readiness / "metadata",
+                                   readiness / "docreview", survey,
+                                   stage="plan", prep_dir=prep_dir) \
+        + ["--ask", first]
+
+
+def _agent_has_ctrl_c(signum: int, frame: Any) -> None:
+    """The SIGINT handler while the planning agent runs: the Ctrl-C
+    belongs to the agent, so the page does nothing."""
+
+
+def run_agent(command: list[str]) -> int:
+    """Run the planning agent and wait for its end. The return value is
+    its exit code.
+
+    On Unix, a Ctrl-C while it runs stops the agent's turn or the agent,
+    and the page stays. The temporary parent handler is a function and not
+    SIG_IGN, because a child keeps an ignored signal. On Windows, the CLI's
+    separate console ignore flag stays in force and is inherited by the
+    child; Ctrl-Break is the deliberate stop shortcut there.
+    """
+    held = signal.signal(signal.SIGINT, _agent_has_ctrl_c)
+    try:
+        return subprocess.run(command).returncode
+    finally:
+        signal.signal(signal.SIGINT, held)
+
+
+def _sign_in_module():
+    """gateway_sign_in, or None when it cannot be imported (then no
+    model call can be made either)."""
+    try:
+        import gateway_sign_in  # noqa: PLC0415 - Codes/readiness
+    except ImportError:
+        return None
+    return gateway_sign_in
+
+
+def settle_sign_in(survey_dir: Path | str, flag: str | None) -> int | None:
+    """The sign-in question at the start of a launch.
+
+    Asks nothing when the survey folder does not exist (run() says so)
+    or when no team name is set (no model call can be made). Returns the
+    exit code when the launch must stop, else None.
+    """
+    if not Path(survey_dir).is_dir():
+        return None
+    sign_in = _sign_in_module()
+    if sign_in is None or not sign_in.model_route():
+        return None
+    _, stop = sign_in.settle(flag)
+    if stop:
+        print(stop)
+        return 1
+    return None
+
+
+def agent_sign_in(screen: plan_page.Screen) -> bool:
+    """The sign-in question before a planning agent, when the launch did
+    not ask it (``--plan-only``). False when the agent must not open.
+
+    A launch that asked already holds the answer in GLD_GATEWAY_SIGN_IN,
+    so nothing is asked again. Without a team name the agent says so
+    itself and makes no model call.
+    """
+    sign_in = _sign_in_module()
+    if sign_in is None or not sign_in.model_route():
+        return True
+    if sign_in.chosen():
+        return True
+    _, stop = sign_in.settle(_SIGN_IN_FLAG, ask=screen.ask, say=screen.line)
+    if stop:
+        screen.mark("flag", stop, whole=True)
+        return False
+    return True
+
+
+def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
+               answer: str) -> None:
+    """The two lines of prep, then the planning agent with the page and
+    the typed text. The sign-in question comes first when the launch did
+    not ask it."""
+    if not agent_sign_in(screen):
+        return
+    screen.blank()
+    screen.line(screen.c("y", AGENT_COST))
+    screen.line(AGENT_CAN)
+    run_agent(agent_command(page.tasks.survey, opening(page, answer)))
+
+
+def fresh_start(survey_dir: Path | str, *, section: str | None = None,
+                plan_only: bool = False, plain: bool = False,
+                ask: Callable | None = None, say: Callable | None = None,
+                stream: Any = None,
+                clock: Callable[[], str] | None = None) -> int | None:
+    """``--fresh``, before the sign-in question and the plan page.
+
+    Added (2026-10-02, the fresh run). It shows what a fresh run sets aside
+    and asks for a typed yes (fresh_run.confirm). With ``plan_only`` it shows
+    the list and moves nothing (fresh_run.preview). The return value is the
+    exit code when the command must stop: 0 after an answer other than yes,
+    1 when the saved run cannot be read or moved, and 130 after a Ctrl-C.
+    None goes on to the sign-in question and the plan page. A survey folder
+    that does not exist goes on too, so run() names it."""
+    survey = Path(survey_dir)
+    if not survey.is_dir():
+        return None
+    import fresh_run  # noqa: PLC0415
+
+    screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
+                              clock=clock)
+    try:
+        screen.box(f"GLD HARMONIZATION · {survey.resolve().name} · fresh run")
+        if plan_only:
+            outcome = fresh_run.preview(survey, screen, section=section)
+        else:
+            outcome = fresh_run.confirm(survey, screen, section=section)
+    except KeyboardInterrupt:
+        nothing_ran(screen, cut=screen.asking)
+        if _on_windows():
+            screen.dim(WINDOWS_HINT)
+        return INTERRUPTED
+    if outcome.status == "failed":
+        return 1
+    if outcome.status == "kept" and not plan_only:
+        return 0
+    return None
+
+
+def fresh_answer(screen: plan_page.Screen, survey: Path) -> int | None:
+    """The answer "start fresh" at the resume prompt.
+
+    Added (2026-10-02, the fresh run). The brief: "The resume prompt ("Continue
+    where you left off at <variable>?") gets a third answer, "start fresh",
+    with the same list and the same typed yes as --fresh." None means that
+    the saved run moved, so the page shows again as the page of a first run.
+    Otherwise it is the exit code: 0 after an answer other than yes (nothing
+    moved), 1 when the saved run cannot be read or moved."""
+    import fresh_run  # noqa: PLC0415
+
+    outcome = fresh_run.confirm(survey, screen)
+    if outcome.goes_on:
+        return None
+    return 1 if outcome.status == "failed" else 0
+
+
+def continue_with_run(
+    survey: Path,
+    screen: plan_page.Screen,
+    confirmation: plan_choices.DatasetConfirmation,
+) -> int:
+    """The whole harmonization run after one ``yes`` (the ordinary command).
+
+    Added (2026-09-30, B1 run loop).
+
+    CHANGED (2026-10-01, B4a item 6): the start check asks the
+    questionnaire question first. A stop there returns 0 and starts no
+    paid step. Owner, 2026-10-01: "separate prompt"."""
+    import run_start  # noqa: PLC0415
+    import schema_catalog  # noqa: PLC0415
+    import survey_run  # noqa: PLC0415
+
+    start = run_start.check(survey, screen, confirmation,
+                            codes=schema_catalog.AGENT_CODES)
+    if start is None:
+        return 0
+    # CHANGED (2026-10-01, B4a items 1 and 3): the run gets the start check,
+    # so it rebuilds only the agents that the person named and replays the
+    # saved work for free.
+    return survey_run.run(survey, screen=screen, confirmation=confirmation,
+                          start=start)
+
+
+# CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the
+# labor-status pilot loop (lstatus_pilot.run) after one yes; main() had not
+# used it since 2026-09-30, and only the tests of the pilot front door called
+# it. lstatus is a variable of the LS agent (continue_with_section and
+# continue_with_run).
+
+
+def continue_with_section(
+    survey: Path,
+    screen: plan_page.Screen,
+    confirmation: plan_choices.DatasetConfirmation,
+    *,
+    section: str,
+) -> int:
+    """The section run (for example GEO) after one ``yes``.
+
+    CHANGED (2026-10-01, B4a item 6): the start check asks the
+    questionnaire question first, as for the whole run."""
+    import run_start  # noqa: PLC0415
+    import section_run  # noqa: PLC0415
+
+    start = run_start.check(survey, screen, confirmation, codes=(section,))
+    if start is None:
+        return 0
+    return section_run.run(
+        survey, section=section, screen=screen, confirmation=confirmation,
+        start=start)
+
+
+def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
+        ask: Callable | None = None, say: Callable | None = None,
+        plain: bool = False, stream: Any = None,
+        clock: Callable[[], str] | None = None,
+        after_confirmation: Callable[
+            [Path, plan_page.Screen, plan_choices.DatasetConfirmation], int
+        ]
+        | None = None,
+        proposal_only: bool | None = None,
+        confirmation_only: bool = False,
+        section: str | None = None,
+        whole_run: bool = False) -> int:
+    """Show the plan page of one survey and ask the owner's prompt.
+
+    ``ask`` reads one typed line (``input`` by default). ``say`` takes
+    one plain line (the tests); without it the page goes to ``stream``,
+    styled on a terminal and plain otherwise. ``clock`` gives the clock
+    time of the plain form. ``after_confirmation`` is an optional next
+    stage called after the confirmed dataset is saved.
+    ``whole_run`` shows the page of the whole harmonization run.
+    The return value is the exit code.
+
+    CHANGED (2026-10-02, the fresh run): when the page shows the saved run,
+    the answer "start fresh" sets it aside after a typed yes (fresh_answer),
+    and the page shows again as the page of a first run.
+    """
+    screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
+                              clock=clock)
+    survey_argument = str(survey_dir)
+    confirmation_started = False
+    planning_agent_started = False
+    try:
+        survey = Path(survey_dir)
+        if not survey.is_dir():
+            first, second = missing_folder_text(survey)
+            screen.mark("fail", first, whole=True)
+            screen.line(second, 4)
+            return 1
+        survey = survey.resolve()
+        schema = (Path(gld_schema).resolve() if gld_schema
+                  else plan_page.DEFAULT_SCHEMA)
+        if not plan_page.section_codes(schema):
+            screen.mark("fail", "The GLD Schema folder has no VAR page.",
+                        whole=True)
+            screen.dim(str(schema), 4)
+            screen.line("The run reads the list of GLD variables from "
+                        "these pages. Update the repository folder, then "
+                        "run " + plan_page.front_door(survey_argument)
+                        + " again. Nothing ran.", 4)
+            return 1
+        while True:
+            # The page reads the disk each time it shows: the planning
+            # agent can change the assembly.
+            tasks = plan_page.PlanTasks(survey, schema)
+            page = plan_page.PlanPage(
+                screen, tasks, survey.name,
+                proposal_only=(after_confirmation is not None
+                               if proposal_only is None else proposal_only),
+                confirmation_only=confirmation_only,
+                section=section,
+                whole_run=whole_run,
+            )
+            page.show()
+            screen.blank()
+            answer = ask_until_answer(screen, page.prompt())
+            if answer is None:
+                if planning_agent_started:
+                    planning_only(screen, cut=True)
+                else:
+                    nothing_ran(screen, cut=True)
+                return 0
+            if answer.casefold() == "yes":
+                confirmation_started = True
+                status = on_yes(screen, page)
+                confirmation = getattr(status, "confirmation", None)
+                if status or after_confirmation is None:
+                    return int(status)
+                if not isinstance(
+                    confirmation, plan_choices.DatasetConfirmation
+                ):
+                    screen.line(
+                        "The assembled dataset confirmation could not be retained."
+                    )
+                    return 1
+                return int(after_confirmation(survey, screen, confirmation))
+            # CHANGED (2026-10-02, the fresh run): the third answer of the
+            # resume prompt. The page holds a scan only when it showed the
+            # saved run of the whole run.
+            if whole_run and not confirmation_only \
+                    and getattr(page, "scan", None) is not None:
+                import fresh_run  # noqa: PLC0415
+
+                if fresh_run.is_answer(answer):
+                    stopped = fresh_answer(screen, survey)
+                    if stopped is not None:
+                        return stopped
+                    continue
+            planning_agent_started = True
+            open_agent(screen, page, answer)
+    except KeyboardInterrupt:
+        if confirmation_started:
+            if screen.asking:
+                screen.end_prompt_line()
+            screen.asking = False
+            screen.mark("flag", INTERRUPTED_AFTER_CONFIRMATION, whole=True)
+        elif planning_agent_started:
+            planning_only(screen, cut=screen.asking, interrupted=True)
+        else:
+            nothing_ran(screen, cut=screen.asking)
+        if _on_windows():
+            screen.dim(WINDOWS_HINT)
+        return INTERRUPTED
+
+
+def main(argv: list[str] | None = None) -> None:
+    # Install this before argument parsing so Ctrl-C cannot stop any part of
+    # the Windows command. Ctrl-Break and closing the terminal remain escape
+    # routes for a genuinely stuck run.
+    try:
+        reserve_windows_ctrl_c_for_copying()
+    except OSError as error:
+        print(f"harmonization: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("survey_dir", type=Path,
+                        help="the survey folder the run works on")
+    parser.add_argument("--plain", action="store_true",
+                        help="show the plain screen: no color and no box "
+                             "glyphs")
+    parser.add_argument("--gld-schema", type=Path,
+                        default=plan_page.DEFAULT_SCHEMA,
+                        help="the GLD Schema folder with the VAR "
+                             "pages (default: the repository's own)")
+    parser.add_argument(
+        "--plan-only", action="store_true",
+        help="show and confirm the plan without starting the run",
+    )
+    import schema_catalog  # noqa: PLC0415
+
+    codes = list(schema_catalog.AGENT_CODES)
+    parser.add_argument(
+        "--section", choices=codes, default=None,
+        help="run one agent after yes (" + ", ".join(codes) + "): find, fill "
+             "and one card per variable",
+    )
+    # Keep the old switch as a harmless compatibility alias. It no longer
+    # changes behavior: with no flag, the command runs the whole survey.
+    # CHANGED (2026-10-05, option B): the pilot loop that it named is gone.
+    parser.add_argument("--lstatus-pilot", action="store_true",
+                        help=argparse.SUPPRESS)
+    # CHANGED (2026-10-02, the fresh run): start from scratch. Owner,
+    # 2026-10-02: "yes --fresh would be good.. put that in the pipeline".
+    parser.add_argument(
+        "--fresh", action="store_true",
+        help="set the saved run aside after a typed yes (moved to "
+             "Work/harmonization/archive, nothing is deleted) and start from "
+             "scratch; with --section only that agent; with --plan-only show "
+             "what would be set aside and move nothing")
+    parser.add_argument(
+        "--sign-in", dest="sign_in", choices=SIGN_IN_CHOICES, default=None,
+        help="answer the sign-in question with no prompt: app (client "
+             "credentials; World Bank network only, not on the VPN) or "
+             "desktop (the bank's desktop sign-in)")
+    args = parser.parse_args(argv)
+
+    if not args.plan_only \
+            and args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():
+        parser.error(
+            "--gld-schema cannot be combined with the harmonization run; it "
+            "uses the repository's pinned GLD contracts and output schemas"
+        )
+
+    if args.section and args.plan_only:
+        parser.error("--section cannot be combined with --plan-only")
+
+    global _SIGN_IN_FLAG
+    _SIGN_IN_FLAG = args.sign_in
+    # CHANGED (2026-10-02, the fresh run): the fresh question comes before
+    # the sign-in question, so a no asks nothing more.
+    if args.fresh:
+        stopped = fresh_start(args.survey_dir, section=args.section,
+                              plan_only=args.plan_only, plain=args.plain)
+        if stopped is not None:
+            sys.exit(stopped)
+    # The sign-in question, before the plan page. --plan-only asks it only
+    # when a planning agent opens (agent_sign_in).
+    if not args.plan_only:
+        stopped = settle_sign_in(args.survey_dir, args.sign_in)
+        if stopped is not None:
+            sys.exit(stopped)
+
+    if args.plan_only:
+        after_confirmation = None
+    elif args.section:
+        after_confirmation = functools.partial(continue_with_section,
+                                               section=args.section)
+    else:
+        after_confirmation = continue_with_run
+
+    sys.exit(run(args.survey_dir, plain=args.plain,
+                 gld_schema=args.gld_schema,
+                 after_confirmation=after_confirmation,
+                 proposal_only=True,
+                 confirmation_only=args.plan_only,
+                 section=args.section,
+                 whole_run=not args.section))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        # A Ctrl-C outside the page (for example during the argument
+        # parse) exits the same way, with no traceback.
+        sys.exit(INTERRUPTED)

@@ -1,0 +1,194 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:isco_version:1",
+  "title": "GLD isco_version proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "isco_version"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "isco_version"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        "isco_1968",
+        "isco_1988",
+        "isco_2008"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-isco_version.md",
+      "sha256": "9e39b6a0c091a510d2fc01bfcf76ff442fb30c8731652360ffc9a17ea35d6cfa",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-isco_version.md"
+    },
+    "canonical_label": "Version of ISCO used",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": [
+      {
+        "value": "isco_1968",
+        "label": "ISCO-68"
+      },
+      {
+        "value": "isco_1988",
+        "label": "ISCO-88"
+      },
+      {
+        "value": "isco_2008",
+        "label": "ISCO-08"
+      }
+    ],
+    "prerequisites": [],
+    "related_variables": [
+      "occup_isco",
+      "occup_isco_2",
+      "occup_isco_year",
+      "occup_isco_2_year"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "classification_version",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a supported ISCO token only when verified across all populated detailed occupation outputs.",
+      "fixed_value_or_metadata": "Assign the documented ISCO revision produced by the source classification or crosswalk."
+    },
+    "semantic_requirements": [
+      {
+        "id": "supported_tokens",
+        "statement": "Use exactly isco_1968, isco_1988, or isco_2008.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "full_codes",
+        "statement": "Inspect the full observed source code set and test leading-zero, trailing-zero, and broader-digit interpretations; report unmatched codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "primary_evidence",
+        "statement": "Use documentation, an official code list, or a documented crosswalk as primary evidence; year, width or a one-digit source alone cannot establish the revision.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "linked_codes",
+        "statement": "Use one invariant revision for every populated occup_isco, occup_isco_2, occup_isco_year and occup_isco_2_year; leave blank only when all are entirely missing.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`isco_version` is the GLD variable for version of isco used.",
+      "Construction notes": "Populate `isco_version` with the ISCO revision used to construct any of `occup_isco`, `occup_isco_2`, `occup_isco_year`, or `occup_isco_2_year`. Use one documented revision identifier consistently across the survey.\n\nUse exactly one supported token: `isco_1968`, `isco_1988`, or `isco_2008`. Use source documentation, an official code list, or a documented crosswalk as primary evidence. Inspect the full observed source code set and test leading-zero, trailing-zero, and broader-digit interpretations against the candidate revision. A one-digit source may support a broad `occup*` variable, but it cannot by itself populate `occup_isco*` or establish `isco_version`.\n\nIf all four `occup_isco*` variables are entirely missing, `isco_version` must also be missing. Conversely, if any of the four variables contains a code, `isco_version` must be populated. Escalate when different occupation variables use different ISCO revisions because one `isco_version` value cannot represent multiple revisions.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- Every populated value must be one of: `isco_1968`, `isco_1988`, `isco_2008`.\n- `isco_version` must be populated if at least one of `occup_isco`, `occup_isco_2`, `occup_isco_year`, or `occup_isco_2_year` contains a code.\n- `isco_version` must be missing when all four `occup_isco*` variables are entirely missing.\n- The populated value must identify the revision used by every populated `occup_isco*` variable and must be invariant within the survey.\n- Full-code-set validation must report unmatched source codes and the tested digit interpretation.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Different populated `occup_isco*` variables use different ISCO revisions.\n- The candidate revision leaves unexplained source codes or requires an undocumented digit transformation.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Omitting `isco_1968` from the supported revisions.\n- Inferring a revision from survey year or code width alone.\n- Using a one-digit occupation source by itself to populate `occup_isco*` or `isco_version` rather than a broad `occup*` variable.\n- Testing only a sample of observed source codes.\n- Populating `isco_version` when all four `occup_isco*` variables are missing.\n- Leaving `isco_version` missing when at least one `occup_isco*` variable is populated.\n- Filling observations outside the applicable questionnaire universe.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "The annual occupation dependencies are outside the 62-variable creation scope but remain consistency dependencies."
+    ],
+    "historical_observations": {
+      "gld_variable": "isco_version",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "100.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

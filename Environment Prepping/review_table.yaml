@@ -1,0 +1,258 @@
+# This file describes the review table for the document review step. The review
+# table is what a human reviewer receives. It has one row for each file that was
+# dropped directly into a survey's Doc folder. Each row shows what the tool
+# proposes to do with that file, so the reviewer can approve the proposal or step
+# in. We keep the table plain and fixed so that every run shows the reviewer the
+# same kind of information in the same order.
+#
+# The tool does two things before it builds this table. First the AI model reads
+# each file and returns structured parts, such as the document type, the
+# destination, a short descriptor, and whether it is sure about each part. Then
+# plain code, not the AI, assembles the final filename, reads the certainty value
+# and the risk level of the document type, and runs the blocking checks. The
+# certainty value has three settings, sure, review, and not_applicable. The review
+# table is the
+# plain-code output of that work. It is grounded in section 22 of the Workplan,
+# which sets the user-facing table, and it adds the extra columns the reviewer
+# needs to make a safe decision.
+#
+# Sources used in this file:
+#   Workplan AI Assisted Document Review.md  (sections 2, 22, 23, 32, 33)
+#   document_taxonomy.yaml                   (type codes and destinations)
+#   gffs_folder_schema.yaml                  (how the filename is assembled, destinations)
+#   readability_statuses.yaml                (readability status codes)
+#   blocking_conditions.yaml                 (blocking condition codes and actions)
+#   sow_main.txt                             (the "Doc folder" section: table, holding area)
+
+version: 1
+
+# The columns shown in the table, in order, one value per file. Each column names
+# the field, gives a plain one-line description, and says where the value comes
+# from. A column marked "human_can_override: true" holds a proposal, not a final
+# decision, so the reviewer may change it before the file is filed.
+columns:
+
+  - field: original_filename
+    description: The name of the file exactly as it was delivered into the Doc folder.
+    source: >
+      Read by plain code from the file inventory. It is the AI output field
+      current_file_name and the audit fields file and original_path.
+    human_can_override: false
+
+  - field: proposed_filename
+    description: >
+      The full standardized name the file would be given, with its original
+      extension kept.
+    source: >
+      Assembled by deterministic code, not by the AI. Plain code joins the survey
+      identifier, the taxonomy filename_prefix, the descriptor, any language
+      suffix, and the original extension, following gffs_folder_schema.yaml. The
+      AI returns the parts but never returns the finished filename itself.
+    human_can_override: true
+    note: >
+      The pattern is survey_identifier + "_" + filename_prefix + descriptor +
+      language_suffix (when one is used) + extension, for example
+      GEO_2024_LFS_Q-Household.pdf. When the file is
+      unreadable or classified as Unknown, no valid filename can be built, so this
+      cell may be empty or marked as not available.
+
+  - field: type
+    description: The document type the model chose for the file.
+    source: >
+      The type_code the AI selected from document_taxonomy.yaml, for example
+      questionnaire, annual_report, methodology, codebook, or the fallbacks
+      other, unknown, and unreadable.
+    human_can_override: true
+
+  - field: destination
+    description: The Doc subfolder the file would be filed into.
+    source: >
+      The destination the AI chose, checked by plain code against
+      gffs_folder_schema.yaml. It is always one of the two allowed folders,
+      Doc/Questionnaires or Doc/Technical.
+    human_can_override: true
+    allowed_values: ["Doc/Questionnaires", "Doc/Technical"]
+
+  - field: certainty
+    description: >
+      How sure the model is about the file. It has three values. sure means the
+      model is confident about every part that affects the filename. review means
+      the model looked at the file but is not certain, so a person should check.
+      not_applicable means the model could not judge the file at all, because the
+      file was unreadable or empty or because the information was simply not
+      there.
+    source: >
+      Set by plain code from the parts that change the filename and the
+      destination. Those parts are the destination, the document type, the
+      descriptor when one is used, the language when a language suffix is
+      used, and the classification version when a classification version is used.
+      The value is sure only when the model is confident about every one of these
+      parts. It is review when the model read the file and is not certain about
+      any one of them, which is also the case for a file whose type is Unknown
+      after the model read it. It is not_applicable when there was nothing to
+      judge, which is always the case for an unreadable file.
+    human_can_override: false
+    allowed_values: [sure, review, not_applicable]
+
+  - field: uncertain_fields
+    description: >
+      The filename-affecting parts the model was not certain about. It is a list,
+      and it is empty when certainty is sure.
+    source: >
+      Set by plain code from the model output. It names any of the parts that
+      change the filename or the folder that the model was not sure about, so the
+      reviewer can see what to check. The parts it can name are destination,
+      document type, descriptor, and language.
+    human_can_override: false
+
+  - field: readability_status
+    description: How far the tool could read the file when it opened it.
+    source: >
+      One of the fixed codes from readability_statuses.yaml, set by plain code
+      during content extraction.
+    human_can_override: false
+    allowed_values:
+      - machine_readable
+      - image_scan
+      - partial
+      - encrypted
+      - corrupted
+      - unsupported
+      - empty
+    note: >
+      The codes encrypted, corrupted, unsupported, and empty all count as
+      unreadable. Any of them sets certainty to not_applicable and blocks
+      automatic renaming and moving.
+
+  - field: blocking_conditions
+    description: >
+      Any hard-stop reasons that fired for this file. It is a list, and it is
+      empty when nothing fired.
+    source: >
+      Codes from blocking_conditions.yaml, set by plain code after it validates
+      the AI output and checks the file operation. A blocking condition overrides
+      the certainty value whatever it is, so a file marked sure does not clear any
+      of them, and neither does a low risk document type.
+    human_can_override: false
+    note: >
+      Each code carries an action from blocking_conditions.yaml. The action is
+      either route_to_human_review, which hands this one file to a person, or
+      block_batch, which stops the whole run so nothing moves until a person
+      looks. See batch_behavior below for how a block_batch code is shown.
+
+  - field: recommended_action
+    description: What the tool suggests should happen to the file.
+    source: >
+      Decided by plain code from the checks, the certainty value, and the
+      auto_file_risk level the taxonomy gives the document type. In every other
+      case it is needs_human.
+    human_can_override: true
+    allowed_values: [auto_file, needs_human]
+    rule: >
+      recommended_action is auto_file when the plain checks pass, no blocking
+      condition fired, and one of two things is true. Either certainty is sure, or
+      certainty is review and the document type carries auto_file_risk low, where
+      a wrong choice costs only a rename inside the same folder. It is needs_human
+      when any blocking condition fired, or the file is unreadable or Unknown, or
+      certainty is not_applicable, or certainty is review and the document type
+      carries auto_file_risk high.
+    note: >
+      A needs_human row can be either a route for this one file or a stop for the
+      whole batch. The blocking_conditions cell tells which: a block_batch code
+      means the whole run stops, while any other case is the per-file route.
+
+  - field: evidence_summary
+    description: A short reason, in plain words, for why the tool proposed this.
+    source: >
+      A brief human-readable summary that plain code builds from the AI evidence
+      list and the review_reason field. It points to what in the file supports
+      the classification, for example the title on page 1 or the numbered
+      questions in the body.
+    human_can_override: false
+    note: >
+      The full evidence list, the alternative classification, and which parts the
+      model was not certain about are kept in the audit JSON that goes with the table,
+      so the reviewer can open the detail when the one-line summary is not enough.
+
+# Settings that apply to the whole table, not to a single row.
+table_settings:
+
+  auto_file_requirements:
+    description: >
+      A file is auto-filed only when both things are true at once, following the
+      brief and section 32 of the Workplan. First, every plain check passes: the
+      file is readable, the destination is one of the two allowed folders, the
+      type is a valid taxonomy type, the filename is well formed and unique, no
+      existing file would be overwritten, the survey identifier was read, the
+      mandatory ReadMe is present, and no blocking condition fired. Second, the
+      certainty value clears the risk level of the document type: certainty sure
+      clears any type, and certainty review clears a type whose auto_file_risk is
+      low. Certainty not_applicable never clears anything, and neither does
+      certainty review on a type whose auto_file_risk is high. Anything that fails
+      either part goes to the needs-a-human holding area instead.
+
+  holding_area:
+    represented_by: "the recommended_action field, with the value needs_human"
+    grouping: >
+      Files with recommended_action set to needs_human form the "needs a human"
+      holding area. In practice these rows are grouped or filtered together so the
+      reviewer can see all the files that need attention in one place, separate
+      from the files that are ready to auto-file. The holding area is a status and
+      a grouping in the same table, not a separate folder on disk.
+    always_here: >
+      Files classified as Unknown and files that are Unreadable always land in the
+      holding area. They are never marked sure. An Unreadable file is always
+      not_applicable, because there was nothing to judge.
+    description: >
+      The holding area is where a file waits for a person to decide. The reviewer
+      can approve the proposal as shown, change the type, destination, or proposed
+      filename, or set the file aside.
+
+  batch_behavior:
+    non_blocking_default: >
+      A file that fails does not block the rest of the batch. It is handed to a
+      person on its own, through the needs_human holding area, while the files that
+      cleared the gate carry on and can still be filed. This is the route_to_human_review
+      action and it is the normal, per-file case.
+    batch_stop_exception: >
+      A small set of blocking conditions carry the action block_batch instead.
+      These are the cases that could overwrite or lose a good file, or that touch
+      the protected ReadMe: schema_validation_failed, duplicate_proposed_filename,
+      target_filename_exists, readme_would_be_renamed, readme_missing, and
+      master_harmonized_conflict. When one of these fires, the whole run stops and
+      nothing moves until a person looks. This is the deliberate exception to the
+      non-blocking rule.
+
+# Fields the AI returns that this table does not show as their own column, but
+# that feed the columns above or sit in the audit record beside the table. We
+# list them so the source of each column is clear.
+supporting_fields:
+  - name: survey_identifier
+    use: Supplied from the folder name above the version folder. Feeds proposed_filename. The AI must not change it.
+  - name: filename_prefix
+    use: The controlled prefix for the chosen type, from document_taxonomy.yaml. Feeds proposed_filename.
+  - name: descriptor_candidate
+    use: The short descriptor the AI proposes. Feeds proposed_filename when a descriptor is required.
+  - name: language and is_language_suffix_required
+    use: Feed a language suffix onto proposed_filename only when otherwise equal files differ by language.
+  - name: source_context
+    use: Whether the tool is working on a master or a harmonized Doc folder. Affects synchronization, not a table column here.
+  - name: alternative_classification
+    use: A second plausible type when the file is ambiguous. Kept in the audit JSON and summarized in evidence_summary.
+  - name: per_field_certainty
+    use: How sure the model is about readability, destination, document type, descriptor, and language. certainty is sure only when the model is confident about every filename-affecting part, and uncertain_fields lists the ones it was not certain about.
+
+# Points the Workplan leaves open, marked so a later decision can settle them.
+to_be_confirmed:
+  - The Workplan names four mandatory columns (current file name, proposed file
+    name, destination, and one for how sure the tool is) and calls status and
+    review reason "strongly recommended." This file shows the "how sure" column
+    as certainty, with the three values sure, review, and not_applicable. It also treats
+    recommended_action and evidence_summary as always shown, because the brief
+    asks for them, but their exact wording is not fixed by the Workplan.
+  - The Workplan does not state whether blocking_conditions should be shown as one
+    combined cell or split per condition. We show it as a list in one cell.
+  - The Workplan does not fix the exact column that carries the "needs a human"
+    grouping. We use the recommended_action value needs_human as both the status
+    and the grouping key. Whether the interface also adds a separate visible group
+    header is left open.

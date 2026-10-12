@@ -1,0 +1,15 @@
+# Everything the readiness pipeline needs, one install:
+#   pip install -r requirements.txt
+openai          # the bank gateway speaks the OpenAI protocol
+pandas          # dataset profiling and comparison
+pyreadstat      # bounded .sav reading
+jsonschema      # doc-review's frozen schema gate
+pypdf           # PDF handover and document reading
+pyyaml          # classifier config files
+python-docx     # Word document conversion
+rich            # styled terminal output (falls back to plain everywhere else)
+openpyxl        # .xlsx documents and datasets, read only
+xlrd            # the pre-2007 .xls format, which openpyxl cannot open
+chardet         # what encoding a non-UTF-8 document is really in
+charset-normalizer  # a second opinion on the encoding; neither is right alone
+pytest          # run_code_tests and merge_code_change run the tests with it

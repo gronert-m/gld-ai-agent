@@ -1,0 +1,2013 @@
+{
+  "extract_version": "1.0",
+  "official_commit": "29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca",
+  "template_path": "Support/C - Templates/GLD_Harmonization_Template.do",
+  "template_sha256": "586618ce2186e42dfe6386dd9d4521ae0e3a9389c772a1d6c2e34dc1574aa196",
+  "rows": {
+    "countrycode": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "f07a08d6a01d4446a7f89f34c7d3f1e448051ddcdfa848584a0447100f68a15c",
+      "template_label": "Country code",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen str4 countrycode = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "survname": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "e01f42d93524296d526da331557582b32710b7f54d44c461b4d2e88384a2e5df",
+      "template_label": "Survey acronym",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen survname = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "survey": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "d0bcf530966b67b3dd1ee6906a4ba1bd8326748eaee1fb76e028fccd594f56ca",
+      "template_label": "Survey type",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen survey = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "icls_v": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "2234e1dd9db74d61a7bfb22053dd73e54cc62292236bc839829db6ad4d8b4263",
+      "template_label": "ICLS version underlying questionnaire questions",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen icls_v = \"ICLS-[##]\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": false
+    },
+    "isced_version": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "ade472b77156fda600b25c8397b4a0f94244ae4da0a441db57f906c6f8208900",
+      "template_label": "Version of ISCED used for educat_isced",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen isced_version = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "isco_version": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "84f8115ddc5d33696dccd8d8c9d60fc77245a740d48c7ac03780cb449bcea688",
+      "template_label": "Version of ISCO used",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen isco_version = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "isic_version": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "3998130594b53f58418e0204f63b4b33b3d05d7a6f8152075c4f2265ce8362bb",
+      "template_label": "Version of ISIC used",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen isic_version = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "year": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "afaae475b515afda0b3de257c848a567a78e90f4abdc2cf9fe8cf80e26a264cf",
+      "template_label": "Year of survey",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen int year = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "vermast": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "65bf32281888e3bfa3cfd16ebc5010b633924fedc64b0cb3ed6f2d80d9944e25",
+      "template_label": "Version of master data",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen vermast = \"`vermast'\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": false
+    },
+    "veralt": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "f6b066bb9de4464eb6e133877d5c7405f17a07411fe9f1d418704b4c75492598",
+      "template_label": "Version of the alt/harmonized data",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen veralt = \"`veralt'\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": false
+    },
+    "harmonization": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "76b5477d53dabc94e7f27cc3b21293388204871a7c8eb754c471a5d1f85e7276",
+      "template_label": "Type of harmonization",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen harmonization = \"GLD\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": false
+    },
+    "int_year": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "420b299fa880d7269769bda0fbeda470803ecd73250bf0c0b3a342c129d2e82a",
+      "template_label": "Year of the interview",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen int_year = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "int_month": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "9c9a48c1f388682da2475e0e73d51e20e121d324945c2591a5c4ee88837e4a03",
+      "template_label": "Month of the interview",
+      "template_value_label_name": "lblint_month",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "January"
+        },
+        {
+          "value": 2,
+          "label": "February"
+        },
+        {
+          "value": 3,
+          "label": "March"
+        },
+        {
+          "value": 4,
+          "label": "April"
+        },
+        {
+          "value": 5,
+          "label": "May"
+        },
+        {
+          "value": 6,
+          "label": "June"
+        },
+        {
+          "value": 7,
+          "label": "July"
+        },
+        {
+          "value": 8,
+          "label": "August"
+        },
+        {
+          "value": 9,
+          "label": "September"
+        },
+        {
+          "value": 10,
+          "label": "October"
+        },
+        {
+          "value": 11,
+          "label": "November"
+        },
+        {
+          "value": 12,
+          "label": "December"
+        }
+      ],
+      "template_formula_lines": [
+        "gen  int_month = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "hhid": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "a75f744c6dfd6321ca520c83aba003393aa324a33f7e4a60cd236d41e75ce31c",
+      "template_label": "Household ID",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "egen hhid = concat( [Elements] )"
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": false
+    },
+    "pid": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "48cde237e3b3cdd1a0d3b8b0993eb99b8437c4aca6eb27a3de8974831cdf6aec",
+      "template_label": "Individual ID",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen  pid = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "weight": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "d3c496a0c22a8cb4fcdecb87f3ffbda838067fe58b0878540857557602f57c00",
+      "template_label": "Survey sampling weight",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen weight = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "weight_q": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "7923219407c942e13349e74b6cd4735fa5a062fd32c0bd7602f249044fe09401",
+      "template_label": "Survey sampling weight to obtain national estimates for each quarter",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen weight_q = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "wave": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "4e419fe9ffffe6eb1c15e07c7a6383f57fd42e375f7716978fec66e38da57039",
+      "template_label": "Survey wave",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen wave = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "panel": {
+      "module": "MOD-SUR",
+      "manual_source_key": "survey_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "1381bda144dc6ef4b9cfa2fbd4792912a4a8865220983e6811435a6996d93939",
+      "template_label": "Panel individual belongs to",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen panel = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "urban": {
+      "module": "MOD-GEO",
+      "manual_source_key": "geography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "d606c0a5ab031cd17b964b39f5422a736696d8ad5f8c0d2b89de57230fda0a74",
+      "template_label": "Location is urban",
+      "template_value_label_name": "lblurban",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Urban"
+        },
+        {
+          "value": 0,
+          "label": "Rural"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte urban = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "subnatid1": {
+      "module": "MOD-GEO",
+      "manual_source_key": "geography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "6559dc92a7ded658feba036e4f834d14207f88c51db0caeb049628ab55f4ac68",
+      "template_label": "Subnational ID at First Administrative Level",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen str subnatid1 = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "hsize": {
+      "module": "MOD-DEM",
+      "manual_source_key": "demography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "0b22daff5f3649cf9a1f1a84725049a00fab5757d0e282e2ff63df6ff8f7656b",
+      "template_label": "Household size",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen hsize = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "age": {
+      "module": "MOD-DEM",
+      "manual_source_key": "demography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "5df260d8af22b07d1ca3e43d1f33390d5339416bdfee27d92e7e1e6a06276756",
+      "template_label": "Individual age",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen age = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "male": {
+      "module": "MOD-DEM",
+      "manual_source_key": "demography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "8bf7371722fd4a189f63ebee066ff00032546483fb5911c72ad875b1427a825a",
+      "template_label": "Sex - Ind is male",
+      "template_value_label_name": "lblmale",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Male"
+        },
+        {
+          "value": 0,
+          "label": "Female"
+        }
+      ],
+      "template_formula_lines": [
+        "gen male = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "relationharm": {
+      "module": "MOD-DEM",
+      "manual_source_key": "demography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "3179a95bf82712beeef511ca639ee104d87eaeb13b6e49d715cf96a2a6632dee",
+      "template_label": "Relationship to the head of household - Harmonized",
+      "template_value_label_name": "lblrelationharm",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Head of household"
+        },
+        {
+          "value": 2,
+          "label": "Spouse"
+        },
+        {
+          "value": 3,
+          "label": "Children"
+        },
+        {
+          "value": 4,
+          "label": "Parents"
+        },
+        {
+          "value": 5,
+          "label": "Other relatives"
+        },
+        {
+          "value": 6,
+          "label": "Other and non-relatives"
+        }
+      ],
+      "template_formula_lines": [
+        "gen relationharm = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "relationcs": {
+      "module": "MOD-DEM",
+      "manual_source_key": "demography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "60efef39c5ae5ebb1d2c2dc6e86020ea1b04031be283bb72ed7148795701f6c5",
+      "template_label": "Relationship to the head of household - Country original",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen relationcs = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "marital": {
+      "module": "MOD-DEM",
+      "manual_source_key": "demography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "a276efa45d1911b628401615fa72b7feb7a6ff6c90d3e245636bb06fb2b6d684",
+      "template_label": "Marital status",
+      "template_value_label_name": "lblmarital",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Married"
+        },
+        {
+          "value": 2,
+          "label": "Never Married"
+        },
+        {
+          "value": 3,
+          "label": "Living together"
+        },
+        {
+          "value": 4,
+          "label": "Divorced/Separated"
+        },
+        {
+          "value": 5,
+          "label": "Widowed"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte marital = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "ed_mod_age": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "832987b6ae366cdfc85f2fad4764255a6fcc74d7d5278cbe0bf3ad2d06fe9b82",
+      "template_label": "Education module application age",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen byte ed_mod_age = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "school": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "7875e28539b36f96206fda1360b8522b80011c3abf596cdaffa943f3f56ef998",
+      "template_label": "Attending school",
+      "template_value_label_name": "lblschool",
+      "template_value_labels": [
+        {
+          "value": 0,
+          "label": "No"
+        },
+        {
+          "value": 1,
+          "label": "Yes"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte school = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "literacy": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "8988398c14975ba5586a9ba713ad4bb880ae72b5608291e0eba1ba38e9df4702",
+      "template_label": "Individual can read & write",
+      "template_value_label_name": "lblliteracy",
+      "template_value_labels": [
+        {
+          "value": 0,
+          "label": "No"
+        },
+        {
+          "value": 1,
+          "label": "Yes"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte literacy = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "educat7": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "5e74eea0a352ed0e8d7c2d6d60af832752d7bde126931ffb35eb3253f5ea140e",
+      "template_label": "Level of education 1",
+      "template_value_label_name": "lbleducat7",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "No education"
+        },
+        {
+          "value": 2,
+          "label": "Primary incomplete"
+        },
+        {
+          "value": 3,
+          "label": "Primary complete"
+        },
+        {
+          "value": 4,
+          "label": "Secondary incomplete"
+        },
+        {
+          "value": 5,
+          "label": "Secondary complete"
+        },
+        {
+          "value": 6,
+          "label": "Higher than secondary but not university"
+        },
+        {
+          "value": 7,
+          "label": "University incomplete or complete"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte educat7 = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "educat_orig": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "fcc4a02800bfbded78a8dca0f90121e6d02d4f2288ca4ddc76ca97839de0f38a",
+      "template_label": "Original survey education code",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen educat_orig = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "educat_isced": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "a3a108092976bf0c49c5771bb69f737172381332c336053683ad28e8d450cd66",
+      "template_label": "ISCED standardised level of education",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen educat_isced = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "minlaborage": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "5d8cff2583693549c3149e3bcba6767bb05fe4db90927c5f6ce4d85b26a2616c",
+      "template_label": "Labor module application age",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen byte minlaborage = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "lstatus": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "22cecf5ffdd7cc92fea2dd19bd5426c824f5540b137a98c598c24ba3c40bdbac",
+      "template_label": "Labor status",
+      "template_value_label_name": "lbllstatus",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Employed"
+        },
+        {
+          "value": 2,
+          "label": "Unemployed"
+        },
+        {
+          "value": 3,
+          "label": "Non-LF"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte lstatus = .",
+        "replace lstatus = . if age < minlaborage"
+      ],
+      "template_parent_variables": [
+        "age",
+        "minlaborage"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "potential_lf": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "dc48d8a6156b1ce38cd2d93696f8109c87f69ef3f82fc1e2a49c26e0c91827b4",
+      "template_label": "Potential labour force status",
+      "template_value_label_name": "lblpotential_lf",
+      "template_value_labels": [
+        {
+          "value": 0,
+          "label": "No"
+        },
+        {
+          "value": 1,
+          "label": "Yes"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte potential_lf = .",
+        "replace potential_lf = . if age < minlaborage & !missing(age)",
+        "replace potential_lf = . if lstatus != 3"
+      ],
+      "template_parent_variables": [
+        "age",
+        "lstatus",
+        "minlaborage"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "underemployment": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "9a44b8e791eff9fc316bc30221fd17b7ec23eaa3122c1e3e1bd1815e181713b2",
+      "template_label": "Underemployment status",
+      "template_value_label_name": "lblunderemployment",
+      "template_value_labels": [
+        {
+          "value": 0,
+          "label": "No"
+        },
+        {
+          "value": 1,
+          "label": "Yes"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte underemployment = .",
+        "replace underemployment = . if age < minlaborage & !missing(age)",
+        "replace underemployment = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "age",
+        "lstatus",
+        "minlaborage"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "nlfreason": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "cf5f0d584d23f03a80478a94d15d8d5ce152af48841c23356ad2b8e164a23fd5",
+      "template_label": "Reason not in the labor force",
+      "template_value_label_name": "lblnlfreason",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Student"
+        },
+        {
+          "value": 2,
+          "label": "Housekeeper"
+        },
+        {
+          "value": 3,
+          "label": "Retired"
+        },
+        {
+          "value": 4,
+          "label": "Disabled"
+        },
+        {
+          "value": 5,
+          "label": "Other"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte nlfreason = .",
+        "replace nlfreason = . if lstatus != 3"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "unempldur_l": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "cdf1ccb582e8e8e831c1a4fc1aba353d53da9d1b7f72716737c785802e63da8e",
+      "template_label": "Unemployment duration (months) lower bracket",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen byte unempldur_l = .",
+        "replace unempldur_l = . if lstatus != 2"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "unempldur_u": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "e04ba14e9c6df8a5ff79b5d71a242848ed23a8848f1e367455be7edc0f9ffdb3",
+      "template_label": "Unemployment duration (months) upper bracket",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen byte unempldur_u = .",
+        "replace unempldur_u = . if lstatus != 2"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "empstat": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "1520b2686bc764f7b567f3f4e605ed17d7ec88af1a3fd83220f173bea4e0ea25",
+      "template_label": "Employment status during past week primary job 7 day recall",
+      "template_value_label_name": "lblempstat",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Paid employee"
+        },
+        {
+          "value": 2,
+          "label": "Non-paid employee"
+        },
+        {
+          "value": 3,
+          "label": "Employer"
+        },
+        {
+          "value": 4,
+          "label": "Self-employed"
+        },
+        {
+          "value": 5,
+          "label": "Other, workers not classifiable by status"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte empstat = .",
+        "replace empstat = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "ocusec": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "12ba7b04e620e70e2bf677707c216cba688de0ba99dc8cba2f1df7c1d054c3e3",
+      "template_label": "Sector of activity primary job 7 day recall",
+      "template_value_label_name": "lblocusec",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Public Sector, Central Government, Army"
+        },
+        {
+          "value": 2,
+          "label": "Private, NGO"
+        },
+        {
+          "value": 3,
+          "label": "State owned"
+        },
+        {
+          "value": 4,
+          "label": "Public or State-owned, but cannot distinguish"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte ocusec = .",
+        "replace ocusec = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "contract": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "0acd4b38470b2b2f648d63a7ae92aa89d8e6358c4269e70072d16aac67f434c9",
+      "template_label": "Employment has contract primary job 7 day recall",
+      "template_value_label_name": "lblcontract",
+      "template_value_labels": [
+        {
+          "value": 0,
+          "label": "Without contract"
+        },
+        {
+          "value": 1,
+          "label": "With contract"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte contract = .",
+        "replace contract = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "firmsize_l": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "2e1b06c3e88ce096ce1f097917911ff3020e1ff827648906a49827625bf30c53",
+      "template_label": "Firm size (lower bracket) primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen firmsize_l = .",
+        "replace firmsize_l = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "firmsize_u": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "22dd1e7439c3923051355c4fd204be052f7d2c6839586b01838d2a06eb42fb86",
+      "template_label": "Firm size (upper bracket) primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen firmsize_u = .",
+        "replace firmsize_u = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "whours": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "8812b163d30510e82f5bb4448aa2b1b7cdb5252d59719ccf712f37d645f5ab2c",
+      "template_label": "Hours of work in last week primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen whours = .",
+        "replace whours = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "industry_orig": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "2ea80d4675f84fbe3e8e6d62fc2da244ea67798735536b05c0c407d357055bfb",
+      "template_label": "Original survey industry code, main job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen industry_orig = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "industrycat_isic": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "ee857c50d76cab6dd31067bec41a098bf2b3b5f1725c96abf18be66fe6c4d957",
+      "template_label": "ISIC code of primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen industrycat_isic = \"\"",
+        "replace industrycat_isic = \"\" if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "industrycat10": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "09ec018181ffbbb2a62ca14da3e5f228c98db63129ba3ac351c0c477207c783b",
+      "template_label": "1 digit industry classification, primary job 7 day recall",
+      "template_value_label_name": "lblindustrycat10",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Agriculture"
+        },
+        {
+          "value": 2,
+          "label": "Mining"
+        },
+        {
+          "value": 3,
+          "label": "Manufacturing"
+        },
+        {
+          "value": 4,
+          "label": "Public utilities"
+        },
+        {
+          "value": 5,
+          "label": "Construction"
+        },
+        {
+          "value": 6,
+          "label": "Commerce"
+        },
+        {
+          "value": 7,
+          "label": "Transport and Communications"
+        },
+        {
+          "value": 8,
+          "label": "Financial and Business Services"
+        },
+        {
+          "value": 9,
+          "label": "Public Administration"
+        },
+        {
+          "value": 10,
+          "label": "Other Services, Unspecified"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte industrycat10 = .",
+        "replace industrycat10 = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "occup_orig": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "9d6f6dd85847d1130f4d5b8d69f7d87a7fbdcf13bc6670f789b911315c6bcbdb",
+      "template_label": "Original occupation record primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen occup_orig = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "occup_isco": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "52b94345895d9df369ccca2ce54f5610a870383a82c095757d3193aa168e225a",
+      "template_label": "ISCO code of primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen occup_isco = \"\"",
+        "replace occup_isco = \"\" if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "occup": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "2c53abf22fe8c6a6ed74c6ad2079596e031633d844eb02b52b9007c08a117846",
+      "template_label": "1 digit occupational classification, primary job 7 day recall",
+      "template_value_label_name": "lbloccup",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Managers"
+        },
+        {
+          "value": 2,
+          "label": "Professionals"
+        },
+        {
+          "value": 3,
+          "label": "Technicians"
+        },
+        {
+          "value": 4,
+          "label": "Clerks"
+        },
+        {
+          "value": 5,
+          "label": "Service and market sales workers"
+        },
+        {
+          "value": 6,
+          "label": "Skilled agricultural"
+        },
+        {
+          "value": 7,
+          "label": "Craft workers"
+        },
+        {
+          "value": 8,
+          "label": "Machine operators"
+        },
+        {
+          "value": 9,
+          "label": "Elementary occupations"
+        },
+        {
+          "value": 10,
+          "label": "Armed forces"
+        },
+        {
+          "value": 99,
+          "label": "Others"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte occup = .",
+        "replace occup = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "wage_no_compen": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "1f00444ea2a0101a04ec91d84bd413e5ad85407d9ed4f832c565b9dccd3dc2bf",
+      "template_label": "Last wage payment primary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen double wage_no_compen = .",
+        "replace wage_no_compen = . if lstatus != 1"
+      ],
+      "template_parent_variables": [
+        "lstatus"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "unitwage": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "775e23cee25c72eaffa9d331b7af22ff79d6d85568980dedca76da687d953a2c",
+      "template_label": "Last wages' time unit primary job 7 day recall",
+      "template_value_label_name": "lblunitwage",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Daily"
+        },
+        {
+          "value": 2,
+          "label": "Weekly"
+        },
+        {
+          "value": 3,
+          "label": "Every two weeks"
+        },
+        {
+          "value": 4,
+          "label": "Bimonthly"
+        },
+        {
+          "value": 5,
+          "label": "Monthly"
+        },
+        {
+          "value": 6,
+          "label": "Trimester"
+        },
+        {
+          "value": 7,
+          "label": "Biannual"
+        },
+        {
+          "value": 8,
+          "label": "Annually"
+        },
+        {
+          "value": 9,
+          "label": "Hourly"
+        },
+        {
+          "value": 10,
+          "label": "Other"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte unitwage = .",
+        "replace unitwage = . if mi(wage_no_compen)"
+      ],
+      "template_parent_variables": [
+        "wage_no_compen"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "empstat_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "a83efcceeb0dc825d577586014435e4159fc29e4363b7625b4ee3f802a4b229c",
+      "template_label": "Employment status during past week secondary job 7 day recall",
+      "template_value_label_name": "lblempstat",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Paid employee"
+        },
+        {
+          "value": 2,
+          "label": "Non-paid employee"
+        },
+        {
+          "value": 3,
+          "label": "Employer"
+        },
+        {
+          "value": 4,
+          "label": "Self-employed"
+        },
+        {
+          "value": 5,
+          "label": "Other, workers not classifiable by status"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte empstat_2 = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "ocusec_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "15cc9ec0bd8db9545aa2e50735114670def5e3409df313c17f09ae0cb0528855",
+      "template_label": "Sector of activity secondary job 7 day recall",
+      "template_value_label_name": "lblocusec",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Public Sector, Central Government, Army"
+        },
+        {
+          "value": 2,
+          "label": "Private, NGO"
+        },
+        {
+          "value": 3,
+          "label": "State owned"
+        },
+        {
+          "value": 4,
+          "label": "Public or State-owned, but cannot distinguish"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte ocusec_2 = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "industry_orig_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "0ff18e8ec928bc35fa0be9f1de2ffaf4028d3d9d322dd3853bba33b961397c3d",
+      "template_label": "Original survey industry code, secondary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen industry_orig_2 = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "industrycat_isic_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "c65772e0743f44de171afc67e56289296d3cfd8774899055e0486cd5aeb9baa4",
+      "template_label": "ISIC code of secondary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen industrycat_isic_2 = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "industrycat10_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "d8e91552543935d4f9712de423abad7a9b6cdbcc3a86294083208295d31287e0",
+      "template_label": "1 digit industry classification, secondary job 7 day recall",
+      "template_value_label_name": "lblindustrycat10",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Agriculture"
+        },
+        {
+          "value": 2,
+          "label": "Mining"
+        },
+        {
+          "value": 3,
+          "label": "Manufacturing"
+        },
+        {
+          "value": 4,
+          "label": "Public utilities"
+        },
+        {
+          "value": 5,
+          "label": "Construction"
+        },
+        {
+          "value": 6,
+          "label": "Commerce"
+        },
+        {
+          "value": 7,
+          "label": "Transport and Communications"
+        },
+        {
+          "value": 8,
+          "label": "Financial and Business Services"
+        },
+        {
+          "value": 9,
+          "label": "Public Administration"
+        },
+        {
+          "value": 10,
+          "label": "Other Services, Unspecified"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte industrycat10_2 = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "occup_orig_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "84b30acc6dd58d0b4823793fe482aa749f16bf0cbb3104f85cb8d4e4cadd71e5",
+      "template_label": "Original occupation record secondary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen occup_orig_2 = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "occup_isco_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "5a8e444779faad10071b3d3e7507100da481ed6406d57bc7d8aa385d55fb1589",
+      "template_label": "ISCO code of secondary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen occup_isco_2 = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "occup_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "d96f624d60ce48a834a2bf3072046749f50687e0bf6691b7cd69933e548e291d",
+      "template_label": "1 digit occupational classification secondary job 7 day recall",
+      "template_value_label_name": "lbloccup",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Managers"
+        },
+        {
+          "value": 2,
+          "label": "Professionals"
+        },
+        {
+          "value": 3,
+          "label": "Technicians"
+        },
+        {
+          "value": 4,
+          "label": "Clerks"
+        },
+        {
+          "value": 5,
+          "label": "Service and market sales workers"
+        },
+        {
+          "value": 6,
+          "label": "Skilled agricultural"
+        },
+        {
+          "value": 7,
+          "label": "Craft workers"
+        },
+        {
+          "value": 8,
+          "label": "Machine operators"
+        },
+        {
+          "value": 9,
+          "label": "Elementary occupations"
+        },
+        {
+          "value": 10,
+          "label": "Armed forces"
+        },
+        {
+          "value": 99,
+          "label": "Others"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte occup_2 = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "whours_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "9bf5d83e8f5312b7da806ee8ec315669ea1e512e3a2eef785f737c2913e7f1e4",
+      "template_label": "Hours of work in last week secondary job 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen whours_2 = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "educat4": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "d259c9f209d8ec2877b6333e05da7d895549e1c85ff23419afb1cace129532bd",
+      "template_label": "Level of education 3",
+      "template_value_label_name": "lbleducat4",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "No education"
+        },
+        {
+          "value": 2,
+          "label": "Primary"
+        },
+        {
+          "value": 3,
+          "label": "Secondary"
+        },
+        {
+          "value": 4,
+          "label": "Post-secondary"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte educat4 = educat7",
+        "recode educat4 (2 3 4 = 2) (5 = 3) (6 7 = 4)"
+      ],
+      "template_parent_variables": [
+        "educat7"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "educat5": {
+      "module": "MOD-EDU",
+      "manual_source_key": "education_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "282e1e7a1bf4191904f1e0d43f434fcaa3067fa95fc55dbb98c8b741968ae947",
+      "template_label": "Level of education 2",
+      "template_value_label_name": "lbleducat5",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "No education"
+        },
+        {
+          "value": 2,
+          "label": "Primary incomplete"
+        },
+        {
+          "value": 3,
+          "label": "Primary complete but secondary incomplete"
+        },
+        {
+          "value": 4,
+          "label": "Secondary complete"
+        },
+        {
+          "value": 5,
+          "label": "Some tertiary/post-secondary"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte educat5 = educat7",
+        "recode educat5 (4 = 3) (5 = 4) (6 7 = 5)"
+      ],
+      "template_parent_variables": [
+        "educat7"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "industrycat4": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "12caa8b5b62fa66f16647db1bd78cef3c7e1ef8d7a2f6769b0a195912e75652d",
+      "template_label": "Broad Economic Activities classification, primary job 7 day recall",
+      "template_value_label_name": "lblindustrycat4",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Agriculture"
+        },
+        {
+          "value": 2,
+          "label": "Industry"
+        },
+        {
+          "value": 3,
+          "label": "Services"
+        },
+        {
+          "value": 4,
+          "label": "Other"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte industrycat4 = industrycat10",
+        "recode industrycat4 (1 = 1) (2 3 4 5 = 2) (6 7 8 9 = 3) (10 = 4)"
+      ],
+      "template_parent_variables": [
+        "industrycat10"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "industrycat4_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "53e9a854adae2630c81493af18b09b0d293a27354b04568ae7fc4919eb413694",
+      "template_label": "Broad Economic Activities classification, secondary job 7 day recall",
+      "template_value_label_name": "lblindustrycat4",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Agriculture"
+        },
+        {
+          "value": 2,
+          "label": "Industry"
+        },
+        {
+          "value": 3,
+          "label": "Services"
+        },
+        {
+          "value": 4,
+          "label": "Other"
+        }
+      ],
+      "template_formula_lines": [
+        "gen byte industrycat4_2 = industrycat10_2",
+        "recode industrycat4_2 (1 = 1) (2 3 4 5 = 2) (6 7 8 9 = 3) (10 = 4)"
+      ],
+      "template_parent_variables": [
+        "industrycat10_2"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "njobs": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "4b1f01ed57268fb84c7493854dc46c86ba5c9e88eaca0a90ed38b2f5c06d94b0",
+      "template_label": "Total number of jobs",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen njobs = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "occup_skill": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "6f0f0f6e4cbd4916eb92d0121304b5c56a891ea86c5db04ccb94022d1e646f5e",
+      "template_label": "Skill based on ISCO standard primary job 7 day recall",
+      "template_value_label_name": "lblskill",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Low skill"
+        },
+        {
+          "value": 2,
+          "label": "Medium skill"
+        },
+        {
+          "value": 3,
+          "label": "High skill"
+        }
+      ],
+      "template_formula_lines": [
+        "gen occup_skill = .",
+        "replace occup_skill = 3 if inrange(occup, 1, 3)",
+        "replace occup_skill = 2 if inrange(occup, 4, 8)",
+        "replace occup_skill = 1 if occup == 9"
+      ],
+      "template_parent_variables": [
+        "occup"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "occup_skill_2": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "1b978ba7b362084e7c3292fd49b07ce70cf7e87811366d9a3e4908a7d7be84cc",
+      "template_label": "Skill based on ISCO standard secondary job 7 day recall",
+      "template_value_label_name": "lblskill2",
+      "template_value_labels": [
+        {
+          "value": 1,
+          "label": "Low skill"
+        },
+        {
+          "value": 2,
+          "label": "Medium skill"
+        },
+        {
+          "value": 3,
+          "label": "High skill"
+        }
+      ],
+      "template_formula_lines": [
+        "gen occup_skill_2 = .",
+        "replace occup_skill_2 = 3 if inrange(occup_2, 1, 3)",
+        "replace occup_skill_2 = 2 if inrange(occup_2, 4, 8)",
+        "replace occup_skill_2 = 1 if occup_2 == 9"
+      ],
+      "template_parent_variables": [
+        "occup_2"
+      ],
+      "template_has_formula": true,
+      "template_is_blank_placeholder": false
+    },
+    "subnatidsurvey": {
+      "module": "MOD-GEO",
+      "manual_source_key": "geography_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "17f547d1c32cfbbfb2d75d3ed9a2789f89a96a79810757cd38f8577053e010e0",
+      "template_label": "Administrative level at which survey is representative",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen str subnatidsurvey = \"\""
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "t_hours_others": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "58da8a1051e2e24ee1b1f71aa14fdcf5ef9170231424a6e09a3eceebbacf6b4f",
+      "template_label": "Annualized hours worked in all but primary and secondary jobs 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen t_hours_others = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    },
+    "t_hours_total": {
+      "module": "MOD-LAB",
+      "manual_source_key": "labor_manual",
+      "manual_heading_count": 1,
+      "manual_heading_status": "exact_unique",
+      "template_tag_count": 1,
+      "template_tag_status": "exact_unique",
+      "template_block_sha256": "c42856a02533a3413f2f6916e7607cd3838e110b3aa7e98616331a1ce011ae73",
+      "template_label": "Annualized hours worked in all jobs 7 day recall",
+      "template_value_label_name": null,
+      "template_value_labels": [],
+      "template_formula_lines": [
+        "gen t_hours_total = ."
+      ],
+      "template_parent_variables": [],
+      "template_has_formula": false,
+      "template_is_blank_placeholder": true
+    }
+  }
+}

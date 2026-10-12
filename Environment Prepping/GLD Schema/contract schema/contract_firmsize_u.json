@@ -1,0 +1,206 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:firmsize_u:1",
+  "title": "GLD firmsize_u proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "firmsize_u"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "firmsize_u"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/value"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-firmsize_u.md",
+      "sha256": "3a613ea6d0156a6e45f1f1e1f2764945f79b3f78c2c96492c44cb212be0c2137",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-firmsize_u.md"
+    },
+    "canonical_label": "Firm size (upper bracket), primary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_continuous",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "firm_size",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD firmsize_u only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Use an exact documented worker count for both bounds, or copy a verified recorded endpoint.",
+      "recode_or_standardize": "Map reported firm-size brackets to the upper numeric endpoint while preserving the questionnaire workplace unit.",
+      "multi_question_construction": "Follow explicit exact-count versus bracket questionnaire paths for the same workplace; use no unrelated worker count."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate firmsize_u only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "workplace_unit",
+        "statement": "Preserve whether the question counts an establishment, firm, enterprise, workplace or local unit. Do not substitute supervised workers, household workers or owners.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "paired_bounds",
+        "statement": "Use the same primary-job source for both bounds; an exact count gives equal bounds and a closed interval gives its stated endpoints.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "open_intervals",
+        "statement": "Use only a documented or explicitly implied lower limit for bottom intervals; do not assume zero or one. Open top intervals have a missing upper bound unless a real cap is documented.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "endpoint_not_code",
+        "statement": "Store numeric worker-count endpoints, not the bracket category code; exclude unknown/refused/not-applicable.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bound_consistency",
+        "statement": "When both values exist, upper must be at least lower; review interval overlap and missing endpoints.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`firmsize_u` is the GLD variable for firm size (upper bracket),\nprimary job (7-day ref period).",
+      "Construction notes": "Construct `firmsize_l` and `firmsize_u` together for the same primary job in the seven-day reference family. Preserve the exact workplace unit named by the questionnaire, such as an establishment, firm, enterprise, workplace, or local unit. Do not silently convert one workplace unit into another. Do not substitute unrelated counts such as people supervised by the respondent, household workers, or owners.\n\nIf the source gives an exact worker count `n`, set both bounds to `n`. If the source gives a closed interval, set `firmsize_l` to its lower endpoint and `firmsize_u` to its upper endpoint. For a bottom interval, use only the smallest count stated or implied by the question. Do not assume zero or one. For an open top interval, set the lower bound to the stated threshold and leave the upper bound missing unless the source gives a real cap.\n\nMap bracket labels to their numeric endpoints. Do not store the raw category code as a bound. Keep unknown, refused, and not-applicable categories missing.\n\nDo not copy or inherit the matching 12-month value.",
+      "Consistency checks": "- Apply the labour-module age universe before constructing this variable.\n- The population and missingness of this variable must follow the questionnaire universe and skip pattern.\n- Populated values must be numeric and must exclude source placeholder codes.\n- When both bounds are observed, `firmsize_u` must be greater than or equal to `firmsize_l`.\n- An exact count must produce equal values in `firmsize_l` and `firmsize_u`.\n- Each closed bracket must reproduce the questionnaire endpoints. An open top bracket must have a missing upper bound unless a cap is documented.\n- Populate the pair only in the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n- Compare coverage with employment status and questionnaire routing for the workplace unit named by the questionnaire.",
+      "Escalation triggers": "- The questionnaire does not identify the workplace unit covered by the count, or the raw variable conflicts with the questionnaire wording.\n- A bracket label or endpoint is missing, overlaps another interval, or conflicts with the raw codebook.\n- The top bracket is open but an upper bound is required by a downstream use.\n- The source does not identify the primary job or the seven-day reference family.",
+      "Common mistakes": "- Using the raw bracket code as the number of workers.\n- Using the number of workers supervised by the respondent as firm size.\n- Inventing an upper bound for an open top interval.\n- Assigning zero or one to an unclear bottom interval.\n- Constructing lower and upper bounds from different source questions.\n- Filling a primary-job or seven-day bound from another job or reference family."
+    },
+    "cautions": [
+      "Historical fixed-value classifications do not authorize inventing firm sizes. A response-specific endpoint is a recode."
+    ],
+    "historical_observations": {
+      "gld_variable": "firmsize_u",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "4.0",
+      "recode_or_standardize_pct": "54.0",
+      "multi_question_construction_pct": "10.0",
+      "calculation_or_derivation_pct": "4.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "10.0",
+      "unavailable_pct": "18.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

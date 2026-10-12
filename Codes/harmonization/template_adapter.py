@@ -1,0 +1,2191 @@
+"""Render validated proposal constructions inside the official GLD template.
+
+Only the target's generator statement is replaced. Its tags, comments, notes,
+labels, cleanup and all other template bytes stay intact. This module emits
+Stata; it does not execute it, approve proposals or claim semantic validation.
+Unsupported constructions raise rather than silently becoming missing values.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any, Iterable, Mapping
+
+try:
+    from . import checker_layer, schema_catalog
+except ImportError:
+    import checker_layer
+    import schema_catalog
+
+
+TEMPLATES = Path(__file__).with_name("templates")
+DEFAULT_TEMPLATE = TEMPLATES / "GLD_Harmonization_Template.do"
+DERIVATIVE_DIAGNOSTIC_VARIABLES = (
+    "educat4", "educat5", "industrycat4", "industrycat4_2", "njobs",
+    "occup_skill", "occup_skill_2", "subnatidsurvey", "t_hours_others", "t_hours_total",
+)
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# Require a Stata comment at the beginning; ignore inline note and preamble tags.
+_TAG = re.compile(r"^[ \t]*\*[ \t]*<(/?)_([A-Za-z][A-Za-z0-9_]*)_>[^\r\n]*(?:\r?\n|$)", re.M)
+_GEN = re.compile(r"^(?P<indent>[ \t]*)(?:gen(?:erate)?|egen)[ \t]+(?:(?:byte|int|long|float|double|strL|str\d*)[ \t]+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=.*?(?:\r?\n|$)", re.M)
+
+
+class TemplateError(ValueError):
+    """The template has missing, repeated or unsafe construction slots."""
+
+
+class UnsupportedConstruction(ValueError):
+    """The proposal needs an operation without a defined rendering rule."""
+
+
+@dataclass(frozen=True)
+class Block:
+    variable: str
+    start: int
+    end: int
+    slot_start: int
+    slot_end: int
+    indent: str
+
+
+@dataclass(frozen=True)
+class Template:
+    text: str
+    blocks: Mapping[str, Block]
+    provenance: Mapping[str, str] | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> "Template":
+        blocks: dict[str, Block] = {}
+        opened = None
+        for tag in _TAG.finditer(text):
+            closing, name = tag.group(1, 2)
+            if not closing:
+                if opened is not None:
+                    raise TemplateError(f"Nested variable tags: {opened.group(2)}, {name}")
+                if name in blocks:
+                    raise TemplateError(f"Duplicate variable tag: {name}")
+                opened = tag
+                continue
+            if opened is None or opened.group(2) != name:
+                raise TemplateError(f"Unmatched closing tag: {name}")
+            body = text[opened.end():tag.start()]
+            # Ignore generators inside /* note blocks */ and line comments.
+            masked = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\r\n]", " ", m[0]), body, flags=re.S)
+            slots = [m for m in _GEN.finditer(masked) if m.group("name") == name]
+            if len(slots) != 1:
+                raise TemplateError(f"Expected one construction slot for {name}; found {len(slots)}")
+            slot = slots[0]
+            blocks[name] = Block(name, opened.start(), tag.end(),
+                                 opened.end() + slot.start(), opened.end() + slot.end(),
+                                 slot.group("indent"))
+            opened = None
+        if opened is not None:
+            raise TemplateError(f"Unclosed variable tag: {opened.group(2)}")
+        return cls(text, blocks)
+
+    @classmethod
+    def from_path(cls, path: Path | str = DEFAULT_TEMPLATE) -> "Template":
+        path = Path(path)
+        data = path.read_bytes()
+        provenance = None
+        if path.resolve() == DEFAULT_TEMPLATE.resolve():
+            manifest = json.loads((TEMPLATES / "template-source.json").read_text())
+            if hashlib.sha256(data).hexdigest() != manifest["sha256"]:
+                raise TemplateError("Pinned GLD template differs from its source manifest")
+            provenance = {key: manifest[key]
+                          for key in ("repository", "commit", "path", "sha256")}
+        parsed = cls.parse(data.decode("utf-8"))
+        return cls(parsed.text, parsed.blocks, provenance)
+
+    def block(self, variable: str) -> str:
+        block = self.blocks[variable]
+        return self.text[block.start:block.end]
+
+    def check_catalog(self) -> None:
+        policies = json.loads((schema_catalog.ROOT / "schema-policies.json").read_text())
+        missing = set(policies) - self.blocks.keys()
+        if missing:
+            raise TemplateError("GLD variables have no template block: " + ", ".join(sorted(missing)))
+
+    def derivative_diagnostics(self) -> dict[str, dict]:
+        """Describe historical derivative blocks, including placeholders.
+
+        This diagnostic helper is deliberately broader than the production
+        automatic registry. A placeholder has ``has_formula=False`` and must
+        never be treated as an executable automatic derivative.
+        """
+        result = {}
+        for variable in DERIVATIVE_DIAGNOSTIC_VARIABLES:
+            body = self.block(variable)
+            commands = []
+            uncommented = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+            for line in uncommented.splitlines(keepends=True):
+                if re.match(r"\s*(?:gen(?:erate)?|egen|replace|recode)\s", line):
+                    commands.append(line)
+            formula = "".join(commands)
+            tokens = set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", formula))
+            parents = sorted(tokens.intersection(self.blocks) - {variable})
+            provenance = dict(self.provenance) if self.provenance is not None else None
+            result[variable] = {"block": body, "formula": formula,
+                                "formula_sha256": hashlib.sha256(formula.encode("utf-8")).hexdigest(),
+                                "parents": parents, "has_formula": bool(parents),
+                                "provenance": provenance}
+        return result
+
+    def automatic_derivatives(self) -> dict[str, dict]:
+        """Return only the schema registry's closed automatic derivatives."""
+        if self.provenance is None:
+            raise TemplateError("Automatic derivatives require pinned template provenance")
+        records = self.derivative_diagnostics()
+        configured = _configured_automatic_derivatives(records)
+        missing = sorted(set(configured) - records.keys())
+        if missing:
+            raise TemplateError("Automatic derivative is outside the reviewed template registry: " + ", ".join(missing))
+        placeholders = sorted(name for name in configured if not records[name]["has_formula"])
+        if placeholders:
+            raise TemplateError("Automatic derivative is only a template placeholder: " + ", ".join(placeholders))
+        fields = ("formula", "parents", "has_formula", "formula_sha256", "provenance")
+        return {name: {field: records[name][field] for field in fields}
+                for name in configured}
+
+
+def automatic_derivatives(template: Template | None = None) -> dict[str, dict]:
+    """Return the formula-backed variables in the schema's automatic registry."""
+    return (template or Template.from_path()).automatic_derivatives()
+
+
+# The fixed lines after the slot of a GLD block (2026-09-30, B1 run loop).
+# Spec R5: "Apply the fixed lines of the GLD template blocks, for example
+# `replace empstat = . if lstatus != 1`, in Python too, so that Python and
+# Stata give the same rows." Four forms exist in the pinned template.
+_FIXED_REPLACE = re.compile(
+    r'replace\s+(?P<target>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\.|"")\s+if\s+'
+    r'(?P<condition>.+?)\s*\Z')
+_FIXED_NE = re.compile(
+    r'(?P<input>[A-Za-z_][A-Za-z0-9_]*)\s*!=\s*(?P<value>-?\d+)\Z')
+_FIXED_MISSING = re.compile(
+    r'mi(?:ssing)?\(\s*(?P<input>[A-Za-z_][A-Za-z0-9_]*)\s*\)\Z')
+_FIXED_LABOR_AGE = re.compile(r'age\s*<\s*minlaborage\Z')
+_FIXED_LABOR_AGE_KNOWN = re.compile(
+    r'age\s*<\s*minlaborage\s*&\s*!\s*missing\(\s*age\s*\)\Z')
+# The commands after the slot that change no value.
+_FIXED_SKIPPED = re.compile(r'(?:label|la|preserve|count|restore)(?:\s|\Z)')
+_FIXED_CACHE: dict[str, tuple] = {}
+
+
+def fixed_rules(variable: str, template: Template | None = None) -> tuple:
+    """The fixed lines after the slot of one block, as data.
+
+    Added (2026-09-30, B1 run loop). Each rule is a tuple:
+
+    - ``("ne", input, code)``: ``replace <v> = . if <input> != <code>``, or
+      the same line with ``""`` for a text variable;
+    - ``("missing", input)``: ``replace <v> = . if mi(<input>)``;
+    - ``("labor_age",)``: ``replace lstatus = . if age < minlaborage``;
+    - ``("labor_age_known",)``: ``replace <v> = . if age < minlaborage &
+      !missing(age)``.
+
+    Comments, ``label``, ``la``, ``preserve``, ``count`` and ``restore``
+    change no value and are skipped. Any other line raises TemplateError, so
+    Python can never differ from Stata in silence. The rules of the pinned
+    template are kept after the first read.
+    """
+    if template is None and variable in _FIXED_CACHE:
+        return _FIXED_CACHE[variable]
+    source = template or Template.from_path()
+    block = source.blocks.get(variable)
+    if block is None:
+        raise TemplateError(f"The template has no block for {variable}")
+    tail = re.sub(r"/\*.*?\*/", " ", source.text[block.slot_end:block.end],
+                  flags=re.S)
+    rules = []
+    for raw in tail.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("*") or _FIXED_SKIPPED.match(line):
+            continue
+        line = line.split("//", 1)[0].strip()
+        found = _FIXED_REPLACE.fullmatch(line)
+        if found is None or found["target"] != variable:
+            raise TemplateError(
+                f"The {variable} block has a line after its slot that the run "
+                "cannot apply in Python")
+        condition = found["condition"]
+        if (match := _FIXED_NE.fullmatch(condition)) is not None:
+            rules.append(("ne", match["input"], int(match["value"])))
+        elif (match := _FIXED_MISSING.fullmatch(condition)) is not None:
+            rules.append(("missing", match["input"]))
+        elif _FIXED_LABOR_AGE_KNOWN.fullmatch(condition):
+            rules.append(("labor_age_known",))
+        elif _FIXED_LABOR_AGE.fullmatch(condition):
+            if variable != "lstatus":
+                raise TemplateError(
+                    f"The labor-age line of the {variable} block is not known")
+            rules.append(("labor_age",))
+        else:
+            raise TemplateError(
+                f"The {variable} block has a fixed line that the run cannot "
+                "apply in Python")
+    result = tuple(rules)
+    if template is None:
+        _FIXED_CACHE[variable] = result
+    return result
+
+
+# Added (2026-10-08, the education-age rule). The section "Correction min
+# age" of the education module clears each variable of its list when `age <
+# ed_mod_age & !missing(age)`, with `.` for a number and `""` for a text.
+# It is no line of a block, so fixed_rules does not read it. Owner report,
+# 2026-10-08 (GHA 2025 QLFS): "the universe of the educat7 is saying all...
+# but i already stipulated in edmodage that the minimum age is... but still
+# calcuates for all".
+EDUCATION_AGE_RULE = ("education_age",)
+_EDUCATION_AGE_START = "*<_% Correction min age_>"
+_EDUCATION_AGE_END = "*</_% Correction min age_>"
+_EDUCATION_AGE_LIST = re.compile(r'local\s+ed_vars\s+"(?P<names>[A-Za-z0-9_ ]+)"\Z')
+_EDUCATION_AGE_TEST = (r"\(\s*age\s*<\s*ed_mod_age\s*&\s*!\s*missing\(\s*age\s*\)"
+                       r"\s*\)")
+_EDUCATION_AGE_LINES = tuple(re.compile(pattern) for pattern in (
+    r"foreach\s+ed_var\s+of\s+local\s+ed_vars\s*\{\Z",
+    r"cap(?:ture)?\s+confirm\s+numeric\s+variable\s+`ed_var'\Z",
+    r"if\s+_rc\s*==\s*0\s*\{\Z",
+    r"replace\s+`ed_var'\s*=\s*\.\s+if\s+" + _EDUCATION_AGE_TEST + r"\Z",
+    r"\}\Z",
+    r"else\s*\{\Z",
+    r"replace\s+`ed_var'\s*=\s*\"\"\s+if\s+" + _EDUCATION_AGE_TEST + r"\Z",
+    r"\}\Z",
+    r"\}\Z",
+))
+_EDUCATION_AGE_CACHE: list[tuple[str, ...]] = []
+
+
+def education_age_variables(template: Template | None = None) -> tuple[str, ...]:
+    """The variables that the section "Correction min age" clears, in its
+    order.
+
+    Added (2026-10-08, the education-age rule). The section must hold the
+    known lines only: the list, the loop, the numeric test and the two
+    replace lines. Comments and blank lines are skipped. Any other line, a
+    missing section, or a name with no template block raises TemplateError,
+    so Python can never differ from Stata in silence. The list of the
+    pinned template is kept after the first read."""
+    if template is None and _EDUCATION_AGE_CACHE:
+        return _EDUCATION_AGE_CACHE[0]
+    source = template or Template.from_path()
+    start = source.text.find(_EDUCATION_AGE_START)
+    end = source.text.find(_EDUCATION_AGE_END)
+    if start < 0 or end < start:
+        raise TemplateError("The template has no education-age section")
+    body = re.sub(r"/\*.*?\*/", " ",
+                  source.text[start + len(_EDUCATION_AGE_START):end], flags=re.S)
+    lines = []
+    for raw in body.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if line and not line.startswith("*"):
+            lines.append(line)
+    listed = _EDUCATION_AGE_LIST.fullmatch(lines[0]) if lines else None
+    if listed is None or len(lines) != len(_EDUCATION_AGE_LINES) + 1 or not all(
+            pattern.fullmatch(line)
+            for pattern, line in zip(_EDUCATION_AGE_LINES, lines[1:])):
+        raise TemplateError(
+            "The education-age section has a line that the run cannot apply in "
+            "Python")
+    names = tuple(listed["names"].split())
+    if not names or len(set(names)) != len(names) \
+            or any(name not in source.blocks for name in names):
+        raise TemplateError("The education-age section names an unknown variable")
+    if template is None:
+        _EDUCATION_AGE_CACHE.append(names)
+    return names
+
+
+def education_age_rules(variable: str, template: Template | None = None) -> tuple:
+    """``(("education_age",),)`` for a variable that the section "Correction
+    min age" clears, else ``()`` (Added 2026-10-08, the education-age rule).
+    The rule is `replace <v> = . if age < ed_mod_age & !missing(age)`, or the
+    same line with ``""`` for a text variable."""
+    return (EDUCATION_AGE_RULE,) if variable in education_age_variables(template) \
+        else ()
+
+
+def group_rules(variable: str, template: Template | None = None) -> tuple:
+    """``(("ne", "lstatus", k),)`` for a variable of an lstatus group whose
+    block has no line "lstatus != k", else ``()``.
+
+    Added (2026-10-09, the lstatus group). The group is the group of the
+    universe check of the variable (checker_layer.lstatus_group): employed
+    (1), unemployed (2) or outside the labor force (3). The template block of
+    industry_orig, occup_orig and unitwage has no such line, so their values
+    outside the group stayed. The rendered slot of such a variable ends with
+    the line (_compile_construction), once, so Python and Stata agree. A
+    block with the line keeps it and gets no second one. Owner, 2026-10-09:
+    "It should just be everyone in lstatus = 1", and "Do-file blanks them"."""
+    group = checker_layer.lstatus_group(variable)
+    if group is None:
+        return ()
+    rule = ("ne", "lstatus", group[1])
+    return () if rule in fixed_rules(variable, template) else (rule,)
+
+
+def group_line(variable: str, kind: str) -> str | None:
+    """The do-file line of the group rule of one variable
+    (``replace <v> = . if lstatus != k``, with ``""`` for a text), or None
+    for a variable with no group rule (Added 2026-10-09, the lstatus
+    group)."""
+    rules = group_rules(variable)
+    if not rules:
+        return None
+    blank = '""' if kind == "string" else "."
+    return f"replace {variable} = {blank} if lstatus != {rules[0][2]}"
+
+
+def final_rules(variable: str, template: Template | None = None) -> tuple:
+    """The rules that the do-file applies to one variable after its slot:
+    the fixed lines of its block (fixed_rules), then the education-age rule
+    (education_age_rules).
+
+    Added (2026-10-08, the education-age rule). The executor and the checker
+    replay apply these rules, so the Python result equals the do-file.
+
+    CHANGED (2026-10-09, the lstatus group): the group rule (group_rules)
+    comes first, because its line ends the slot, before the fixed lines of
+    the block."""
+    return group_rules(variable, template) + fixed_rules(variable, template) \
+        + education_age_rules(variable, template)
+
+
+def lstatus_rule(variable: str) -> tuple | None:
+    """The rule ("ne", "lstatus", k) of the final rules of one variable: the
+    template line, for example ``replace empstat = . if lstatus != 1``, or
+    the group rule (group_rules). None for another variable.
+
+    Added (2026-10-09, the lstatus group). The universe of the card and the
+    executor read this rule, so industry_orig gets the universe "employed
+    (lstatus = 1)" as empstat does."""
+    return next((tuple(rule) for rule in final_rules(variable)
+                 if rule[0] == "ne" and rule[1] == "lstatus"), None)
+
+
+def derivative_diagnostics(template: Template | None = None) -> dict[str, dict]:
+    """Return formula and placeholder diagnostics for historical candidates."""
+    return (template or Template.from_path()).derivative_diagnostics()
+
+
+def _configured_automatic_derivatives(records: Mapping[str, dict]) -> tuple[str, ...]:
+    """Read the exact automatic set from the shared 73-variable catalog."""
+    names = tuple(schema_catalog.catalog_scopes()["automatic"])
+    unknown = sorted(set(names) - records.keys())
+    if unknown:
+        raise TemplateError(
+            "Automatic catalog variable is outside derivative diagnostics: "
+            + ", ".join(unknown))
+    return names
+
+
+def _name(value: str) -> str:
+    if not isinstance(value, str) or not _NAME.fullmatch(value):
+        raise UnsupportedConstruction(f"Unsupported Stata column name: {value!r}")
+    return value
+
+
+def _literal(value: Any) -> str:
+    if value is None:
+        return "."
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise UnsupportedConstruction("Nonfinite numeric literal")
+        return str(value)
+    if isinstance(value, str):
+        # Strings are data, never macro expansions, commands or delimiters.
+        if any(token in value for token in ('"', '`', '$', '\r', '\n', '\x00')):
+            raise UnsupportedConstruction("String literal needs unsupported Stata escaping")
+        return '"' + value + '"'
+    raise UnsupportedConstruction(f"Unsupported literal: {value!r}")
+
+
+def _literal_kind(value: Any) -> str:
+    if isinstance(value, bool):
+        raise UnsupportedConstruction("Boolean values are not Stata numeric or string data literals")
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (int, float)):
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise UnsupportedConstruction("Nonfinite numeric literal")
+        return "numeric"
+    if value is None:
+        return "missing"
+    raise UnsupportedConstruction(f"Unsupported literal: {value!r}")
+
+
+def _stata_code_key(value: Any) -> tuple[str, str]:
+    """Return the equality key Stata applies to a source-code literal."""
+    kind = _literal_kind(value)
+    if kind == "missing":
+        raise UnsupportedConstruction("Missing cannot be a crosswalk/recode source code")
+    if kind == "string":
+        return kind, value
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        raise UnsupportedConstruction(f"Numeric source code is outside Stata double range: {value!r}") from None
+    if not math.isfinite(number):
+        raise UnsupportedConstruction(f"Numeric source code is outside Stata double range: {value!r}")
+    # IEEE negative zero compares equal to zero in Stata.
+    if number == 0:
+        number = 0.0
+    return kind, number.hex()
+
+
+def _value_kind(variable: str) -> str:
+    contract = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{variable}.json").read_text())
+    value = contract["$defs"]["value"]
+    return "string" if value.get("type") == "string" or (
+        value.get("enum") and all(isinstance(v, str) for v in value["enum"])) else "numeric"
+
+
+def _columns(value: Iterable[str]) -> frozenset[str]:
+    if isinstance(value, (str, bytes)):
+        raise ValueError("Assembly columns must be a collection of column names")
+    try:
+        columns = frozenset(value)
+    except TypeError:
+        raise ValueError("Assembly columns must be a collection of column names") from None
+    if not all(isinstance(column, str) and column for column in columns):
+        raise ValueError("Assembly columns must be nonempty strings")
+    return columns
+
+
+def _column_types(value: Mapping[str, str] | None) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError("column_types must map column names to string or numeric")
+    result = dict(value)
+    if not all(isinstance(name, str) and name and kind in {"string", "numeric"}
+               for name, kind in result.items()):
+        raise ValueError("column_types must map column names to string or numeric")
+    return result
+
+
+def _check_expected_context(proposals: Iterable[dict], expected_survey_id: str,
+                            expected_input_revision: Mapping[str, Any],
+                            expected_shared_payload_sha256: str) -> None:
+    if not isinstance(expected_survey_id, str) or not expected_survey_id:
+        raise ValueError("expected_survey_id must be a trusted nonempty string")
+    if not isinstance(expected_input_revision, Mapping):
+        raise ValueError("expected_input_revision must be a trusted mapping")
+    if (not isinstance(expected_shared_payload_sha256, str)
+            or not _SHA256.fullmatch(expected_shared_payload_sha256)):
+        raise ValueError(
+            "expected_shared_payload_sha256 must be a trusted SHA-256"
+        )
+    proposals = tuple(proposals)
+    if proposals:
+        first_survey = proposals[0].get("survey_id")
+        first_revision = proposals[0].get("input_revision")
+        if any(proposal.get("survey_id") != first_survey for proposal in proposals[1:]):
+            raise ValueError("Batch proposals must share one survey_id")
+        if any(proposal.get("input_revision") != first_revision for proposal in proposals[1:]):
+            raise ValueError("Batch proposals must share one input_revision")
+        first_shared = proposals[0].get("shared_payload_sha256")
+        if any(proposal.get("shared_payload_sha256") != first_shared
+               for proposal in proposals[1:]):
+            raise ValueError(
+                "Batch proposals must share one shared_payload_sha256"
+            )
+    revision = dict(expected_input_revision)
+    for proposal in proposals:
+        if proposal.get("survey_id") != expected_survey_id:
+            raise ValueError("Proposal survey_id does not match the trusted expected survey")
+        if proposal.get("input_revision") != revision:
+            raise ValueError("Proposal input_revision does not match the trusted expected revision")
+        if proposal.get("shared_payload_sha256") \
+                != expected_shared_payload_sha256:
+            raise ValueError(
+                "Proposal shared_payload_sha256 does not match the trusted payload"
+            )
+
+
+def _approved_dependency_revisions(
+        approved_dependencies: Mapping[str, Mapping[str, Any]], *,
+        expected_survey_id: str, expected_input_revision: Mapping[str, Any],
+        official_template: Template) -> dict[str, str]:
+    """Validate approved results and bind each one to this exact input."""
+    if not isinstance(approved_dependencies, Mapping):
+        raise ValueError("approved_dependencies must be a trusted mapping")
+    expected_revision = dict(expected_input_revision)
+    result = {}
+    for variable, identity in approved_dependencies.items():
+        variable = _name(variable)
+        if variable not in official_template.blocks:
+            raise ValueError("Approved dependency is not a GLD template variable: " + variable)
+        if not isinstance(identity, Mapping) or set(identity) != {
+                "survey_id", "input_revision", "shared_payload_sha256",
+                "result_revision", "approval_scope"}:
+            raise ValueError(
+                "Each approved dependency must contain only survey_id, input_revision "
+                "shared_payload_sha256, result_revision and approval_scope")
+        if identity["survey_id"] != expected_survey_id:
+            raise ValueError("Approved dependency survey_id does not match the trusted survey: " + variable)
+        if identity["input_revision"] != expected_revision:
+            raise ValueError("Approved dependency input_revision does not match the trusted revision: " + variable)
+        if (not isinstance(identity["shared_payload_sha256"], str)
+                or not _SHA256.fullmatch(identity["shared_payload_sha256"])):
+            raise ValueError(
+                "Approved dependency shared_payload_sha256 must be a lowercase "
+                "SHA-256: " + variable)
+        revision = identity["result_revision"]
+        if not isinstance(revision, str) or not _SHA256.fullmatch(revision):
+            raise ValueError(
+                "Approved dependency result_revision must be a lowercase SHA-256: "
+                + variable)
+        if identity.get("approval_scope") != "complete":
+            raise ValueError(
+                "Approved dependency is not a complete result: " + variable)
+        result[variable] = revision
+    return result
+
+
+def _check_global_preservation_names(proposals: Iterable[dict], template: Template,
+                                     available_columns: frozenset[str]) -> None:
+    proposals = tuple(proposals)
+    proposal_sources = {source["id"] for proposal in proposals
+                        for source in proposal.get("sources", [])}
+    aliases: dict[str, str] = {}
+    for proposal in proposals:
+        variable = proposal.get("variable", "<unknown>")
+        preservation = proposal.get("preserve_and_compare") or {}
+        for entry in preservation.get("preserved_names", []):
+            alias = _name(entry["name"])
+            if alias in aliases:
+                raise UnsupportedConstruction(
+                    f"Preservation name {alias} is reused by {aliases[alias]} and {variable}")
+            if alias in template.blocks:
+                raise UnsupportedConstruction("Preservation name collides with a GLD template variable: " + alias)
+            if alias in proposal_sources:
+                raise UnsupportedConstruction("Preservation name collides with a proposal source: " + alias)
+            if alias in available_columns:
+                raise UnsupportedConstruction("Preservation name already exists in the approved assembly: " + alias)
+            aliases[alias] = variable
+
+
+class _Compiler:
+    def __init__(self, proposal: dict, *, available_columns: frozenset[str],
+                 template_order: Mapping[str, int],
+                 approved_dependency_revisions: Mapping[str, str],
+                 column_types: Mapping[str, str] | None = None,
+                 crosswalks: Mapping[str, list[dict]] | None = None):
+        self.proposal = proposal
+        self.variable = _name(proposal["variable"])
+        self.kind = _value_kind(self.variable)
+        self.sources = {s["id"]: s for s in proposal["sources"]}
+        self.bindings = {b["question_id"]: b for b in proposal.get("bindings", [])}
+        self.questions = {q["id"]: q for q in proposal.get("questions", [])}
+        self.available_columns = available_columns
+        self.target_exists = self.variable in available_columns
+        self.template_order = dict(template_order)
+        self.approved_dependency_revisions = dict(approved_dependency_revisions)
+        self.types = _column_types(column_types)
+        self.crosswalks = crosswalks or {}
+        self.lines: list[str] = []
+        self.serial = 0
+        self.question_stack: set[str] = set()
+        # One temporary variable holds each question's applies_if state. A
+        # separate counter keeps the names of the other temporaries stable.
+        self.asked_vars: dict[str, str] = {}
+        self.asked_serial = 0
+
+    def source_kind(self, source: str) -> str:
+        source = _name(source)
+        if source not in self.types:
+            raise UnsupportedConstruction(
+                "Source literal or expression needs trusted column_types: " + source)
+        return self.types[source]
+
+    def input_kind(self, value: dict) -> str:
+        if "source_id" in value:
+            return self.source_kind(value["source_id"])
+        if "gld_variable" in value:
+            return _value_kind(self.input(value))
+        raise UnsupportedConstruction("Question inputs in expressions need explicit source-column expressions")
+
+    def validate_literal(self, source: str, value: Any) -> None:
+        if value is None:
+            return
+        actual = _literal_kind(value)
+        expected = self.source_kind(source)
+        if actual != expected:
+            raise UnsupportedConstruction(
+                f"Literal {value!r} is {actual}, but source {source} is {expected}")
+
+    def validate_input_literal(self, input_value: dict, value: Any) -> None:
+        if value is None:
+            return
+        actual = _literal_kind(value)
+        expected = self.input_kind(input_value)
+        if actual != expected:
+            raise UnsupportedConstruction(
+                f"Literal {value!r} is {actual}, but input {self.input(input_value)} is {expected}")
+
+    def validate_dependencies(self) -> None:
+        target_rank = self.template_order.get(self.variable)
+        if target_rank is None:
+            raise TemplateError("Proposal target has no official template block: " + self.variable)
+        for dependency in self.proposal.get("dependencies", []):
+            dependency = _name(dependency)
+            dependency_rank = self.template_order.get(dependency)
+            if dependency_rank is None:
+                raise UnsupportedConstruction("Unknown GLD dependency: " + dependency)
+            if dependency_rank >= target_rank:
+                raise UnsupportedConstruction(
+                    f"Forward GLD dependency {dependency} cannot construct {self.variable} in official template order")
+            if dependency not in self.approved_dependency_revisions:
+                raise UnsupportedConstruction(
+                    f"GLD dependency {dependency} has no trusted approved result")
+            expected_revision = self.proposal["dependency_revisions"][dependency]
+            if self.approved_dependency_revisions[dependency] != expected_revision:
+                raise UnsupportedConstruction(
+                    f"GLD dependency {dependency} approved result_revision does not match "
+                    "the proposal dependency_revision")
+
+    def validate_sources(self) -> None:
+        for source, record in self.sources.items():
+            _name(source)
+            if record["kind"] == "derived_source":
+                if source not in self.proposal["dependencies"]:
+                    raise UnsupportedConstruction(
+                        "Derived source must be a declared GLD dependency: " + source)
+                if source not in self.approved_dependency_revisions:
+                    raise UnsupportedConstruction(
+                        "Derived source has no trusted approved result: " + source)
+            for code in record.get("missing_codes", []):
+                if code is not None:
+                    self.validate_literal(source, code)
+
+    def validate_question_bindings(self) -> None:
+        for qid, binding in self.bindings.items():
+            question = self.questions[qid]
+            if binding["status"] != "matched" or question["response_type"] != "single_choice":
+                continue
+            seen: dict[tuple[str, str], Any] = {}
+            for link in binding["code_map"]:
+                source = link["source_id"]
+                for code in link["stored_codes"]:
+                    self.validate_literal(source, code)
+                    key = _stata_code_key(code)
+                    if key in seen:
+                        raise UnsupportedConstruction(
+                            f"Overlapping single-choice stored-code mapping for {qid}: "
+                            f"{seen[key]!r} and {code!r}")
+                    seen[key] = code
+
+    def temp(self, purpose: str, kind: str, value: str) -> str:
+        self.serial += 1
+        local = f"gld_{purpose}{self.serial}"
+        self.lines.append(f"tempvar {local}")
+        name = f"`{local}'"
+        self.lines.append(f"generate {kind} {name} = {value}")
+        return name
+
+    def asked(self, qid: str) -> str:
+        """Return the Stata state of one question's applies_if condition.
+
+        The compiler computes the state once per question. Inline copies of a
+        chain of printed skips grow too long for one Stata expression.
+        """
+        if qid in self.asked_vars:
+            return self.asked_vars[qid]
+        self.question_stack.add(qid)
+        try:
+            # CHANGED (2026-09-29, data logic): the executor uses a printed
+            # skip rule only when every question that it names has a matched
+            # binding. The Stata block uses the same rule.
+            state = self.condition(
+                checker_layer.usable_applies_if(
+                    self.questions[qid], list(self.bindings.values())),
+                applicability=True)
+        finally:
+            self.question_stack.remove(qid)
+        if state not in {"1", "."}:
+            self.asked_serial += 1
+            local = f"gld_asked{self.asked_serial}"
+            self.lines.append(f"tempvar {local}")
+            self.lines.append(f"generate byte `{local}' = {state}")
+            state = f"`{local}'"
+        self.asked_vars[qid] = state
+        return state
+
+    def known(self, source: str) -> str:
+        source = _name(source)
+        terms = [f"!missing({source})"]
+        for code in self.sources.get(source, {}).get("missing_codes", []):
+            if code is not None:
+                self.validate_literal(source, code)
+                terms.append(f"({source} != {_literal(code)})")
+        return "(" + " & ".join(terms) + ")"
+
+    def input(self, value: dict) -> str:
+        if "source_id" in value:
+            return _name(value["source_id"])
+        if "gld_variable" in value:
+            dependency = _name(value["gld_variable"])
+            target_rank = self.template_order.get(self.variable)
+            dependency_rank = self.template_order.get(dependency)
+            if dependency_rank is None:
+                raise UnsupportedConstruction("Unknown GLD dependency: " + dependency)
+            if target_rank is None or dependency_rank >= target_rank:
+                raise UnsupportedConstruction(
+                    f"Forward GLD dependency {dependency} cannot construct {self.variable} in official template order")
+            return dependency
+        raise UnsupportedConstruction("Question inputs in arithmetic need explicit source-column expressions")
+
+    def input_known(self, value: dict) -> str:
+        name = self.input(value)
+        return self.known(name) if "source_id" in value else f"!missing({name})"
+
+    def combine(self, expressions: list[str], mode: str) -> str:
+        # Four states: 1 true, 0 false, . unknown, -1 not applicable.
+        # Not-applicable is false for routing but survives negation, which is
+        # necessary when different questionnaire forms feed alternate routes.
+        if mode == "all":
+            false = " | ".join(f"({e} == 0)" for e in expressions)
+            not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
+            true = " & ".join(f"({e} == 1)" for e in expressions)
+            return (
+                f"cond({false}, 0, cond({not_applicable}, -1, "
+                f"cond({true}, 1, .)))"
+            )
+        true = " | ".join(f"({e} == 1)" for e in expressions)
+        # Stata refuses missing() inside missing(). A state code is numeric,
+        # so ">= ." is the same test.
+        unknown = " | ".join(f"(({e}) >= .)" for e in expressions)
+        not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
+        return (
+            f"cond({true}, 1, cond({unknown}, ., "
+            f"cond({not_applicable}, -1, 0)))"
+        )
+
+    def test(self, value: dict, operator: str, wanted: Any,
+             applicability: bool = False) -> str:
+        if "question_id" in value:
+            qid = value["question_id"]
+            if qid in self.question_stack:
+                raise UnsupportedConstruction("Cyclic questionnaire routing: " + qid)
+            binding = self.bindings.get(qid)
+            if binding is None or binding["status"] != "matched":
+                return "."
+            question = self.questions[qid]
+            if question["response_type"] != "single_choice" or len(binding["source_ids"]) != 1:
+                raise UnsupportedConstruction("Question tests currently require one single-choice column: " + qid)
+            if operator not in {"eq", "ne", "in", "not_in"}:
+                raise UnsupportedConstruction("Question test needs an explicit source expression: " + operator)
+            source = binding["source_ids"][0]
+            asked = self.asked(qid)
+            # In a route, a skipped question is not applicable (-1). In an
+            # applies_if condition, a skipped question has no answer, so the
+            # test takes the checker's absent-answer value.
+            skipped = (
+                "1" if checker_layer.absent_answer({"operator": operator, "value": wanted})
+                else "0"
+            ) if applicability else "-1"
+            if wanted is None and operator in {"eq", "ne"}:
+                # A stored code outside the reviewed code map reads as blank
+                # in the executor, so the blank test uses the code map too.
+                known = self.known(source)
+                mapped = [code for link in binding["code_map"]
+                          for code in link["stored_codes"] if code is not None]
+                if binding["code_map"]:
+                    known = (f"(({self.test({'source_id': source}, 'in', mapped)})"
+                             " == 1)")
+                positive = f"!({known})" if operator == "eq" else known
+                return (
+                    f"cond(({asked}) == 1, {positive}, "
+                    f"cond(inlist(({asked}), 0, -1), {skipped}, .))"
+                )
+            codes = wanted if isinstance(wanted, list) else [wanted]
+            # CHANGED (2026-09-29, check cleanup): a null in an in or not_in
+            # list tests a blank answer, as in the executor and the checker.
+            null_listed = operator in {"in", "not_in"} and None in codes
+            listed = [code for code in codes if code is not None]
+            matching = [link for link in binding["code_map"]
+                        if link["question_code"] in listed]
+            if not matching and not null_listed:
+                raise UnsupportedConstruction("Question response has no stored-code mapping: " + qid)
+            # The executor skips a blank stored value before it reads the
+            # code map, so a null stored code never matches.
+            stored = [code for link in matching for code in link["stored_codes"]
+                      if code is not None]
+            all_stored = [code for link in binding["code_map"]
+                          for code in link["stored_codes"] if code is not None]
+            positive = self.test({"source_id": source}, "in", stored)
+            if operator in {"ne", "not_in"}:
+                positive = f"!({positive})"
+            # CHANGED (2026-09-29, data logic): a blank answer, and a stored
+            # code outside the complete reviewed code map, read as blank. A
+            # test for a listed answer is then false, and ne and not_in are
+            # true, as in the executor.
+            blank = "1" if operator in {"ne", "not_in"} else "0"
+            if null_listed:
+                blank = "1" if operator == "in" else "0"
+            represented = self.test({"source_id": source}, "in", all_stored)
+            positive = f"cond(({represented}) == 1, {positive}, {blank})"
+            return (
+                f"cond(({asked}) == 1, {positive}, "
+                f"cond(inlist(({asked}), 0, -1), {skipped}, .))"
+            )
+        name = self.input(value)
+        known = self.input_known(value)
+        if wanted is None and operator in {"eq", "ne"}:
+            return f"!({known})" if operator == "eq" else known
+        if operator in {"contains_any", "contains_all"}:
+            raise UnsupportedConstruction("Multi-response storage must be explicitly resolved before rendering")
+        # CHANGED (2026-09-29, data logic): the blank reading. On a blank
+        # value the test takes the value ``blank``: false for a listed value
+        # or a range, true for ne and not_in, as in the executor.
+        blank = "1" if operator in {"ne", "not_in"} else "0"
+        if operator in {"in", "not_in"}:
+            for item in wanted:
+                self.validate_input_literal(value, item)
+            # A null item matches only a blank. It goes into ``blank``, so no
+            # ``== .`` term reaches a string column.
+            listed = [x for x in wanted if x is not None]
+            if len(listed) != len(wanted):
+                blank = "1" if operator == "in" else "0"
+            comparisons = [f"({name} == {_literal(x)})" for x in listed]
+            inner = "(" + " | ".join(comparisons) + ")" if comparisons else "0"
+            if operator == "not_in":
+                inner = f"!({inner})"
+        else:
+            self.validate_input_literal(value, wanted)
+            sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
+            inner = f"({name} {sign} {_literal(wanted)})"
+        return f"cond({known}, {inner}, {blank})"
+
+    def condition(self, node: dict, applicability: bool = False) -> str:
+        if "always" in node:
+            return "1"
+        if "unresolved" in node:
+            return "."
+        for key in ("all", "any"):
+            if key in node:
+                return self.combine(
+                    [self.condition(c, applicability) for c in node[key]], key)
+        if "not" in node:
+            child = self.condition(node["not"], applicability)
+            return f"cond(({child}) == -1, -1, cond(({child}) >= ., ., !({child})))"
+        if "input" in node:
+            return self.test(node["input"], node["operator"], node["value"],
+                             applicability)
+        left, right = self.input(node["left"]), self.input(node["right"])
+        if self.input_kind(node["left"]) != self.input_kind(node["right"]):
+            raise UnsupportedConstruction("Compared inputs must have the same trusted type")
+        left_known = self.input_known(node["left"])
+        right_known = self.input_known(node["right"])
+        known = left_known + " & " + right_known
+        sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[node["operator"]]
+        # CHANGED (2026-09-29, data logic): a blank equals only a blank. A
+        # range with a blank side is false.
+        both_blank = f"(!({left_known}) & !({right_known}))"
+        blank = {"eq": both_blank, "ne": f"!{both_blank}"}.get(node["operator"], "0")
+        return f"cond({known}, {left} {sign} {right}, {blank})"
+
+    def expression(self, node: dict) -> tuple[str, str, str]:
+        """Return (Stata expression, known-values guard, result kind)."""
+        if "literal" in node:
+            value = node["literal"]
+            return _literal(value), "1" if value is not None else "0", _literal_kind(value)
+        if "input" in node:
+            return (self.input(node["input"]), self.input_known(node["input"]),
+                    self.input_kind(node["input"]))
+        op = node["operator"]
+        params = {p["name"]: p["value"] for p in node["parameters"]}
+        if len(params) != len(node["parameters"]):
+            raise UnsupportedConstruction("Duplicate expression parameters")
+        if op not in {"add", "subtract", "multiply", "divide", "minimum", "maximum", "floor", "round", "concatenate"}:
+            raise UnsupportedConstruction(f"Expression {op} needs an explicit execution specification")
+        allowed = {"separator"} if op == "concatenate" else {"increment"} if op == "round" else set()
+        if set(params) - allowed:
+            raise UnsupportedConstruction(f"Unsupported {op} parameters: {sorted(set(params) - allowed)}")
+        parts = [self.expression(a) for a in node["arguments"]]
+        expressions = [p[0] for p in parts]
+        known = "(" + " & ".join(p[1] for p in parts) + ")"
+        kinds = [p[2] for p in parts]
+        if op in {"floor", "round"}:
+            if len(parts) != 1:
+                raise UnsupportedConstruction(f"{op} needs one argument")
+            if kinds != ["numeric"]:
+                raise UnsupportedConstruction(f"{op} requires one numeric argument")
+            if op == "floor":
+                return f"floor({expressions[0]})", known, "numeric"
+            increment = params.get("increment", 1)
+            if not isinstance(increment, (int, float)) or isinstance(increment, bool) or increment <= 0:
+                raise UnsupportedConstruction("Round increment must be positive")
+            return f"round({expressions[0]}, {_literal(increment)})", known, "numeric"
+        if op in {"minimum", "maximum"}:
+            if len(parts) < 2:
+                raise UnsupportedConstruction(f"{op} needs at least two arguments")
+            if any(kind != "numeric" for kind in kinds):
+                raise UnsupportedConstruction(f"{op} requires numeric arguments")
+            return (f"{'min' if op == 'minimum' else 'max'}({', '.join(expressions)})",
+                    known, "numeric")
+        if op == "concatenate":
+            if len(parts) < 2:
+                raise UnsupportedConstruction("concatenate needs at least two arguments")
+            if any(kind != "string" for kind in kinds):
+                raise UnsupportedConstruction(
+                    "Concatenation requires string inputs; supply trusted column_types or an explicit prior conversion")
+            separator_value = params.get("separator", "")
+            if not isinstance(separator_value, str):
+                raise UnsupportedConstruction("Concatenation separator must be a string")
+            separator = _literal(separator_value)
+            return "(" + (" + " + separator + " + ").join(expressions) + ")", known, "string"
+        if len(parts) < 2:
+            raise UnsupportedConstruction(f"{op} needs at least two arguments")
+        if any(kind != "numeric" for kind in kinds):
+            raise UnsupportedConstruction(f"{op} requires numeric arguments")
+        symbol = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
+        if op == "divide":
+            known += " & " + " & ".join(f"({e} != 0)" for e in expressions[1:])
+        return "(" + f" {symbol} ".join(expressions) + ")", known, "numeric"
+
+    def copy(self, target: str, source: str, conversion: str, guard: str) -> None:
+        source = _name(source)
+        guard = f"({guard}) & {self.known(source)}"
+        expected = "string" if self.kind == "string" else "numeric"
+        if conversion == "identity":
+            self.lines.extend([f"confirm {expected} variable {source}",
+                               f"replace {target} = {source} if {guard}"])
+        elif conversion == "lossless_numeric":
+            if self.kind == "string":
+                raise UnsupportedConstruction("Numeric conversion cannot construct a string target")
+            self.lines.extend([f"capture confirm numeric variable {source}", "if _rc == 0 {",
+                               f"    replace {target} = {source} if {guard}", "}", "else {",
+                               f"    assert !missing(real({source})) if {guard}",
+                               f"    replace {target} = real({source}) if {guard}", "}"])
+        elif conversion == "lossless_string":
+            if self.kind != "string":
+                raise UnsupportedConstruction("String conversion cannot construct a numeric target")
+            self.lines.extend([f"capture confirm string variable {source}", "if _rc == 0 {",
+                               f"    replace {target} = {source} if {guard}", "}", "else {",
+                               f'    replace {target} = strtrim(strofreal({source}, "%24.17g")) if {guard}',
+                               f"    assert real({target}) == {source} if {guard}", "}"])
+        else:
+            raise UnsupportedConstruction("Unsupported conversion: " + conversion)
+
+    def household_fill(self, target: str, keys: list[str], guard: str) -> None:
+        """Fill each member with no value from the one value of its household.
+
+        CHANGED (2026-09-30, household fill): the same rule as
+        checker_layer.household_fill. A row counts only in the scope and
+        with every key part present. A household with one distinct value
+        fills its members that have no value. The row order comes back at
+        the end. A text target takes [_N], because "" sorts first; a number
+        takes [1], because . sorts last.
+        """
+        names = [_name(key) for key in keys]
+        if not names:
+            raise UnsupportedConstruction("A household fill needs a key column")
+        absent = [name for name in names if name not in self.available_columns]
+        if absent:
+            raise UnsupportedConstruction(
+                "Household key is absent from the approved assembly: " + ", ".join(absent))
+        by = " ".join(names)
+        complete = " & ".join(f"!missing({name})" for name in names)
+        order = self.temp("hh_row", "long", "_n")
+        self.serial += 1
+        first = f"gld_hh_first{self.serial}"
+        self.serial += 1
+        count = f"gld_hh_values{self.serial}"
+        pick = "[_N]" if self.kind == "string" else "[1]"
+        self.lines.extend([
+            f"tempvar {first} {count}",
+            f"bysort {by} {target}: generate byte `{first}' = _n == 1 & "
+            f"!missing({target}) & ({guard}) & {complete}",
+            f"bysort {by}: egen `{count}' = total(`{first}')",
+            f"bysort {by} ({target}): replace {target} = {target}{pick} if "
+            f"missing({target}) & `{count}' == 1 & ({guard}) & {complete}",
+            f"sort {order}",
+        ])
+
+    def household_head(self, target: str, guard: str) -> None:
+        """Give each household exactly one head (relationharm == 1).
+
+        Added (2026-10-02, build D head rule). The same rule as
+        checker_layer.household_head. Owner, 2026-10-02: "So there should be
+        one household head... Its the spouse thats next as household head."
+        The lines read the GLD columns hhid, pid, male and age of the earlier
+        blocks. `sort` runs on a completeness flag, on a sex rank (male 0,
+        female 1, missing 2) and on the negative age. A missing value is the
+        largest number in Stata, so a missing sex or age comes last with no
+        sort option. The skill's `gsort hhid -head_priority -male -age` also
+        puts a missing value last, but its option mfirst puts it first
+        (measured on Stata 19.0 MP, 2026-10-02), so the block does not depend
+        on gsort. The row order comes back at the end.
+
+        CHANGED (2026-10-03, rank fix): the flag is 0 for a member with a
+        known sex (male or female) and a known age, and 1 for the others. It
+        is the first sort key, so a woman with an age ranks before a man with
+        no age. Owner, 2026-10-03: "Yes, women with age is prioritized". The
+        skill's gsort sorts on the sex first, so it ranks the man first.
+        """
+        inputs = checker_layer.HEAD_INPUTS
+        own = self.template_order.get(self.variable)
+        if own is None or any(self.template_order.get(name) is None
+                              or self.template_order[name] >= own
+                              for name in inputs):
+            raise UnsupportedConstruction(
+                "The head rule needs hhid, pid, male and age before " + self.variable)
+        head, spouse, other = (checker_layer.HEAD_CODE, checker_layer.SPOUSE_CODE,
+                               checker_layer.OTHER_RELATIVES_CODE)
+        self.lines.extend([
+            "* GLD house style: each household (hhid) gets exactly one head.",
+            f"* No head: the spouse ({spouse}) becomes the head, else the rank-1 "
+            "member.",
+            f"* Two or more heads: the rank-1 head stays, the others get {other}.",
+            "* Rank: a known sex and age first, then male, then older, then the "
+            "lowest pid.",
+        ])
+        order = self.temp("hh_row", "long", "_n")
+        names = {}
+        for purpose in ("member", "known", "heads", "spouses", "candidate",
+                        "sex", "older", "nopid", "first", "incomplete"):
+            self.serial += 1
+            names[purpose] = f"gld_head_{purpose}{self.serial}"
+        t = {purpose: f"`{name}'" for purpose, name in names.items()}
+        self.lines.extend([
+            "tempvar " + " ".join(names.values()),
+            f"generate byte {t['member']} = ({guard}) & !missing(hhid)",
+            f"bysort hhid: egen {t['known']} = total({t['member']} & "
+            f"!missing({target}))",
+            f"by hhid: egen {t['heads']} = total({t['member']} & {target} == {head})",
+            f"by hhid: egen {t['spouses']} = total({t['member']} & "
+            f"{target} == {spouse})",
+            "* The candidates: the heads, else the spouses, else every member.",
+            f"generate byte {t['candidate']} = {t['member']} & {t['known']} > 0 "
+            f"& {t['heads']} != 1",
+            f"replace {t['candidate']} = {t['candidate']} & {target} == {head} "
+            f"if {t['heads']} > 1",
+            f"replace {t['candidate']} = {t['candidate']} & {target} == {spouse} "
+            f"if {t['heads']} == 0 & {t['spouses']} > 0",
+            f"generate byte {t['sex']} = cond(male == 1, 0, cond(male == 0, 1, 2))",
+            f"generate double {t['older']} = -age",
+            f"generate byte {t['incomplete']} = {t['sex']} == 2 | missing(age)",
+            f"generate byte {t['nopid']} = missing(pid)",
+            f"sort hhid {t['candidate']} {t['incomplete']} {t['sex']} {t['older']} "
+            f"{t['nopid']} pid {order}",
+            f"by hhid {t['candidate']}: generate byte {t['first']} = _n == 1 & "
+            f"{t['candidate']}",
+            f"replace {target} = {other} if {t['candidate']} & !{t['first']} & "
+            f"{t['heads']} > 1",
+            f"replace {target} = {head} if {t['first']}",
+            f"sort {order}",
+        ])
+
+    def mapping(self, target: str, source: str, rows: list[dict], guard: str) -> None:
+        from jsonschema import Draft7Validator
+        value = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{self.variable}.json").read_text())["$defs"]["value"]
+        seen: dict[tuple[str, str], Any] = {}
+        for row in rows:
+            Draft7Validator(value).validate(row["target"])
+            codes = row["source_codes"]
+            if not codes:
+                raise UnsupportedConstruction("Empty crosswalk/recode source codes")
+            for code in codes:
+                self.validate_literal(source, code)
+                key = _stata_code_key(code)
+                if key in seen:
+                    raise UnsupportedConstruction(
+                        "Overlapping crosswalk/recode source codes under Stata equality: "
+                        f"{seen[key]!r} and {code!r}")
+                seen[key] = code
+            condition = self.test({"source_id": source}, "in", codes)
+            self.lines.append(f"replace {target} = {_literal(row['target'])} if ({guard}) & ({condition}) == 1")
+
+    def compile(self) -> list[str]:
+        p = self.proposal
+        self.validate_dependencies()
+        self.validate_sources()
+        self.validate_question_bindings()
+        if p["status"] == "unresolved":
+            if self.target_exists:
+                raise UnsupportedConstruction(
+                    "Unresolved proposal cannot replace an existing target safely: " + self.variable)
+            missing = '""' if self.kind == "string" else "."
+            return ["* Unresolved: no construction approved; retain a missing placeholder.",
+                    f"generate {'strL' if self.kind == 'string' else 'double'} {self.variable} = {missing}"]
+        scope = self.temp("scope", "byte", self.condition(p["scope"]["applies_if"]))
+        target = self.temp("result", "strL" if self.kind == "string" else "double", '""' if self.kind == "string" else ".")
+        guard = f"{scope} == 1"
+        c = p["construction"]
+        strategy = c["strategy"]
+        if c.get("operation") is not None:
+            # CHANGED (2026-10-01, B2 new constructions): an operation of the
+            # closed set has its own Stata form, and the strategy chain does
+            # not run (a pad_two_digit construction has no mapping). The
+            # household fill, the preservation and the rename still run.
+            try:
+                from . import constructions  # noqa: PLC0415
+            except ImportError:
+                import constructions  # noqa: PLC0415
+            try:
+                self.lines.extend(constructions.stata_lines(self, c, target, guard))
+            except constructions.OperationError as error:
+                raise UnsupportedConstruction(str(error)) from None
+        elif strategy in {"direct_copy", "verified_gld_variable_retained"}:
+            if strategy == "verified_gld_variable_retained" and not self.target_exists:
+                raise UnsupportedConstruction(
+                    "Verified retained target is absent from the approved assembly: " + self.variable)
+            self.copy(target, c["source_id"], c.get("conversion", "identity"), guard)
+        elif strategy == "fixed_value_or_metadata":
+            self.lines.append(f"replace {target} = {_literal(c['value'])} if {guard}")
+        elif strategy == "recode_or_standardize":
+            if c["unmapped"] == "preserve_nonmissing_source":
+                self.copy(target, c["source_id"], "lossless_string" if self.kind == "string" else "identity", guard)
+            self.mapping(target, c["source_id"], c["mapping"], guard)
+        elif strategy == "classification_crosswalk":
+            rows = self.crosswalks.get(c["crosswalk_reference"])
+            if not rows:
+                raise UnsupportedConstruction("Crosswalk reference needs validated mapping rows: " + c["crosswalk_reference"])
+            self.mapping(target, c["source_id"], rows, guard)
+        elif strategy == "calculation_or_derivation":
+            expression, known, result_kind = self.expression(c["expression"])
+            if result_kind != self.kind:
+                raise UnsupportedConstruction(
+                    f"Expression result is {result_kind}, but target {self.variable} is {self.kind}")
+            self.lines.append(f"replace {target} = {expression} if ({guard}) & ({known})")
+        elif strategy == "imputation":
+            if c["method"] == "donor_mean":
+                raise UnsupportedConstruction("Donor-mean imputation needs the approved donor execution plan")
+            rows = []
+            for interval in c["intervals"]:
+                lower, upper = interval["lower"], interval["upper"]
+                if lower is None:
+                    if c["open_lower_rule"] != "zero_if_documented_nonnegative":
+                        raise UnsupportedConstruction("Unsupported open lower interval")
+                    lower = 0
+                value = lower if upper is None else (lower + upper) / 2
+                if c["closed_band_rule"] == "lower_integer_median":
+                    value = math.floor(value)
+                rows.append({"source_codes": [interval["source_code"]], "target": value})
+            self.mapping(target, c["band_source_id"], rows, guard)
+        elif strategy == "multi_question_construction":
+            previous: list[str] = []
+            for route in c["routes"]:
+                condition = self.temp("route", "byte", self.condition(route["when"]))
+                if "value" in route["assign"]:
+                    value, known = _literal(route["assign"]["value"]), "1"
+                elif "source_id" in route["assign"]:
+                    # CHANGED (2026-10-05, the number routes): the value of a
+                    # named number column. A blank value or a declared
+                    # missing code leaves the result blank, and the reached
+                    # test below still stops the later routes.
+                    value = _name(route["assign"]["source_id"])
+                    if self.source_kind(value) != "numeric" or self.kind != "numeric":
+                        raise UnsupportedConstruction(
+                            f"Route column {value} must be a number column for "
+                            f"the number {self.variable}")
+                    known = self.known(value)
+                else:
+                    value, known, result_kind = self.expression(route["assign"]["expression"])
+                    if result_kind != self.kind:
+                        raise UnsupportedConstruction(
+                            f"Expression result is {result_kind}, but target {self.variable} is {self.kind}")
+                # An unknown earlier route must not fall through to outside-LF.
+                reached = " & ".join(
+                    f"({r} == 0 | {r} == -1)" for r in previous
+                ) or "1"
+                self.lines.append(f"replace {target} = {value} if ({guard}) & ({reached}) & {condition} == 1 & ({known})")
+                previous.append(condition)
+        else:
+            raise UnsupportedConstruction("Unsupported construction strategy: " + strategy)
+        fill = c.get("household_fill")
+        if fill is not None:
+            if strategy not in {"direct_copy", "recode_or_standardize"}:
+                raise UnsupportedConstruction(
+                    "A household fill needs a copy or a recode: " + self.variable)
+            self.household_fill(target, fill["key_source_ids"], guard)
+        # CHANGED (2026-10-02, build D head rule): the head rule runs after
+        # the construction and the fill, as in the executor.
+        if self.variable == "relationharm":
+            self.household_head(target, guard)
+
+        preservation = {entry["source_id"]: _name(entry["name"]) for entry in p["preserve_and_compare"]["preserved_names"]}
+        if len(set(preservation.values())) != len(preservation):
+            raise UnsupportedConstruction("Preserved source names must be unique")
+        for source, alias in preservation.items():
+            if alias == self.variable or alias in self.sources:
+                raise UnsupportedConstruction("Preservation name collides with a target or source")
+            self.lines.append(f"clonevar {alias} = {_name(source)}")
+        self_same = strategy == "verified_gld_variable_retained" and c["source_id"] == self.variable
+        if self.target_exists:
+            if self_same:
+                self.lines.append(f"replace {self.variable} = {target}")
+            elif self.variable in preservation:
+                self.lines.extend([f"drop {self.variable}", f"rename {target} {self.variable}"])
+            else:
+                raise UnsupportedConstruction("Existing target needs verified retention or explicit preservation: " + self.variable)
+        else:
+            self.lines.append(f"confirm new variable {self.variable}")
+            self.lines.append(f"rename {target} {self.variable}")
+        return self.lines
+
+
+# ---------------------------------------------------------------------------
+# the readable Stata form of the labor-status routes
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-09-29, card): the owner asked for "the exact do file code"
+# in a readable form. When every labor-status route can be decided, the
+# block has one comment for the universe, one gen for lstatus, and for each
+# route a comment with its label and one replace command. The block gives
+# the executor's result under the blank reading of the data logic. A
+# proposal with an undecided part keeps the four-state form of _Compiler.
+# The limits below were measured on Stata 19.0 MP (2026-09-29 and
+# 2026-09-30).
+
+# A construction line has at most 80 columns. The template indent is one tab
+# of 8 columns, so a line fits 88 columns.
+_READABLE_WIDTH = 80
+# One inlist() takes 249 numbers in Stata, and 250 fail. The chunk stays
+# inside the documented limit of 254.
+_INLIST_NUMBERS = 200
+# One inlist() takes 9 strings in Stata, and 10 fail.
+_INLIST_STRINGS = 9
+# One expression takes 300 distinct numbers, and 301 fail with "too many
+# numeric literals".
+_CONDITION_NUMBERS = 250
+# One expression takes 512 distinct strings, and 513 fail with "too many
+# string literals".
+_CONDITION_STRINGS = 500
+# An expression of about 1,200 tokens fails with "expression too long".
+_CONDITION_TOKENS = 1000
+# A skip chain can double the text at each step. A text of 1,000 tokens of
+# at most 77 columns each stays below this limit.
+_TEXT_LIMIT = 100_000
+# The GLD words of a route value, for a route without a usable label.
+_ROUTE_WORDS = {1: "employed", 2: "unemployed", 3: "outside the labor force"}
+# A label goes into a Stata comment line. These characters cannot open a
+# comment, a string, a macro or a line continuation.
+_SAFE_LABEL = re.compile(r"[A-Za-z0-9 ,.;:()<>=+%'-]{1,40}\Z")
+# The tokens of an if condition, for the Stata limits above: string
+# literals, locals, names, numbers, operators and the missing value.
+_STATA_TOKEN = re.compile(r'"[^"]*"|`[^\']*\'|[A-Za-z_][A-Za-z0-9_]*'
+                          r'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|==|!=|<=|>=|[<>&|!=]|\.')
+# An expression is (text, kind, members). The kind is "atom", "and", "or",
+# "true" or "false".
+_TRUE = ("1", "true", ())
+_FALSE = ("0", "false", ())
+
+
+class _NotReadable(Exception):
+    """The proposal keeps the four-state form of _Compiler."""
+
+
+def _join(parts: Iterable[tuple], op: str) -> tuple:
+    """Join tests with & or |.
+
+    A part of the same kind is flattened. A repeated test is kept once
+    (a & a is a), so the result stays exact. A true part in & and a false
+    part in | are dropped. An or inside & (and an and inside |) gets
+    parentheses.
+    """
+    neutral = "true" if op == "&" else "false"
+    kind = "and" if op == "&" else "or"
+    members: list[tuple] = []
+    seen: set[str] = set()
+    for part in parts:
+        for member in (part[2] if part[1] == kind else (part,)):
+            if member[1] == neutral or member[0] in seen:
+                continue
+            seen.add(member[0])
+            members.append(member)
+    if not members:
+        return _TRUE if op == "&" else _FALSE
+    if len(members) == 1:
+        return members[0]
+    text = f" {op} ".join(f"({text})" if held in ("and", "or") else text
+                          for text, held, _ in members)
+    if len(text) > _TEXT_LIMIT:
+        raise _NotReadable("text too long")
+    return text, kind, tuple(members)
+
+
+def _negate(expression: tuple) -> tuple:
+    if len(expression[0]) > _TEXT_LIMIT:
+        raise _NotReadable("text too long")
+    return f"!({expression[0]})", "atom", ()
+
+
+def _blank_value(value: Any) -> bool:
+    """True for a value that the executor reads as blank ("" and null too)."""
+    return checker_layer.missing(value)
+
+
+class _Readable:
+    """The Stata test that one condition is true or false.
+
+    The executor reading (build 1): a blank equals only a blank. A test for
+    a listed value or a range is false on a blank. ne and not_in are true on
+    a blank. A test on a skipped question is not applicable: it is neither
+    true nor false. The walk takes the first true route. A decidable proposal
+    has no unknown state, and every route assigns 1, 2 or 3. So
+    "lstatus == ." is the same as "no earlier route is true".
+    """
+
+    def __init__(self, compiler: "_Compiler"):
+        self.compiler = compiler
+        self.stack: set[str] = set()
+        self.memo: dict[tuple[str, bool], tuple] = {}
+
+    # -- columns -------------------------------------------------------
+
+    def kind(self, reference: dict) -> str:
+        return self.compiler.input_kind(reference)
+
+    def missing_codes(self, reference: dict) -> list:
+        """The declared missing codes of a source. A blank code adds no test,
+        because the executor reads a blank as blank already."""
+        if "source_id" not in reference:
+            return []
+        source = self.compiler.sources.get(reference["source_id"], {})
+        return self.distinct(source.get("missing_codes", []))
+
+    @staticmethod
+    def distinct(values: Iterable[Any], removed: Iterable[Any] = ()) -> list:
+        """The values without blanks, without the removed values and with
+        each Stata code key once."""
+        drop = {_stata_code_key(value) for value in removed
+                if not _blank_value(value)}
+        kept, seen = [], set()
+        for value in values:
+            if _blank_value(value):
+                continue
+            key = _stata_code_key(value)
+            if key in drop or key in seen:
+                continue
+            seen.add(key)
+            kept.append(value)
+        return kept
+
+    def inlist(self, name: str, values: list, kind: str, negate: bool) -> tuple:
+        """name is one of the values (negate: none of them). A long list is
+        split into several inlist() within the Stata limits."""
+        if not values:
+            return _TRUE if negate else _FALSE
+        if len(values) == 1:
+            return (f"{name} {'!=' if negate else '=='} {_literal(values[0])}",
+                    "atom", ())
+        size = _INLIST_STRINGS if kind == "string" else _INLIST_NUMBERS
+        parts = [(("!" if negate else "") + f"inlist({name}, "
+                  + ", ".join(_literal(value) for value in values[start:start + size])
+                  + ")", "atom", ())
+                 for start in range(0, len(values), size)]
+        return _join(parts, "&" if negate else "|")
+
+    def blank(self, reference: dict, want: bool) -> tuple:
+        """want: the input reads as blank. Not want: it holds a value.
+        missing() is true for . and .a to .z, and for "" in a string."""
+        name = self.compiler.input(reference)
+        test = (f"missing({name})" if want else f"!missing({name})", "atom", ())
+        codes = self.missing_codes(reference)
+        if not codes:
+            return test
+        listed = self.inlist(name, codes, self.kind(reference), negate=not want)
+        return _join([test, listed], "|" if want else "&")
+
+    # -- conditions ----------------------------------------------------
+
+    def truth(self, node: Any, want: bool, skip_rule: bool = False) -> tuple:
+        """The Stata test that the node is true (want) or false (not want).
+
+        ``skip_rule`` is true inside the applies_if rule of a question."""
+        if not isinstance(node, dict):
+            raise _NotReadable("not a condition")
+        if node.get("always") is True:
+            return _TRUE if want else _FALSE
+        if "unresolved" in node:
+            raise _NotReadable("unresolved")
+        for key in ("all", "any"):
+            if key in node:
+                parts = [self.truth(child, want, skip_rule) for child in node[key]]
+                return _join(parts, "&" if (key == "all") == want else "|")
+        if "not" in node:
+            return self.truth(node["not"], not want, skip_rule)
+        if "input" in node:
+            if "question_id" in node["input"]:
+                return self.question(node, want, skip_rule)
+            return self.value(node, want)
+        return self.pair(node, want)
+
+    def value(self, node: dict, want: bool) -> tuple:
+        reference, operator, wanted = node["input"], node["operator"], node["value"]
+        if operator in ("contains_any", "contains_all"):
+            raise _NotReadable("contains")
+        name = self.compiler.input(reference)
+        if operator in ("eq", "ne", "in", "not_in"):
+            listed = wanted if isinstance(wanted, list) else [wanted]
+            # The executor reads "" and a text of spaces only as a blank, so
+            # such a test value tests a blank, as null does.
+            null = any(_blank_value(item) for item in listed)
+            values = self.distinct(listed, self.missing_codes(reference))
+            kind = self.kind(reference) if values else "numeric"
+            if want == (operator in ("eq", "in")):
+                parts = [self.inlist(name, values, kind, False)]
+                if null:
+                    parts.append(self.blank(reference, True))
+                return _join(parts, "|")
+            parts = [self.inlist(name, values, kind, True)]
+            if null:
+                parts.append(self.blank(reference, False))
+            return _join(parts, "&")
+        sign = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
+        flip = {"lt": ">=", "le": ">", "gt": "<=", "ge": "<"}[operator]
+        literal = _literal(wanted)
+        # Stata reads a missing value as larger than every number. The guard
+        # makes a range false on a blank, as in the executor.
+        if want:
+            return _join([self.blank(reference, False),
+                          (f"{name} {sign} {literal}", "atom", ())], "&")
+        return _join([self.blank(reference, True),
+                      (f"{name} {flip} {literal}", "atom", ())], "|")
+
+    def pair(self, node: dict, want: bool) -> tuple:
+        left, right, operator = node["left"], node["right"], node["operator"]
+        if "question_id" in left or "question_id" in right:
+            raise _NotReadable("question pair")
+        names = self.compiler.input(left), self.compiler.input(right)
+        known = _join([self.blank(left, False), self.blank(right, False)], "&")
+        if operator in ("eq", "ne"):
+            # A blank equals only a blank.
+            same = _join([known, (f"{names[0]} == {names[1]}", "atom", ())], "&")
+            both = _join([self.blank(left, True), self.blank(right, True)], "&")
+            equal = _join([same, both], "|")
+            return equal if want == (operator == "eq") else _negate(equal)
+        # The executor reads a range between two text columns as unknown.
+        if self.kind(left) != "numeric" or self.kind(right) != "numeric":
+            raise _NotReadable("ordered text pair")
+        sign = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
+        test = _join([known, (f"{names[0]} {sign} {names[1]}", "atom", ())], "&")
+        return test if want else _negate(test)
+
+    def asked(self, qid: str, want: bool) -> tuple:
+        """The Stata test that the question was asked (want) or skipped."""
+        key = (qid, want)
+        if key in self.memo:
+            return self.memo[key]
+        if qid in self.stack:
+            raise _NotReadable("cycle")
+        self.stack.add(qid)
+        try:
+            rule = checker_layer.usable_applies_if(
+                self.compiler.questions[qid], list(self.compiler.bindings.values()))
+            result = self.truth(rule, want, skip_rule=True)
+        finally:
+            self.stack.remove(qid)
+        self.memo[key] = result
+        return result
+
+    def question(self, node: dict, want: bool, skip_rule: bool) -> tuple:
+        qid = node["input"]["question_id"]
+        operator, wanted = node["operator"], node["value"]
+        binding = self.compiler.bindings.get(qid)
+        question = self.compiler.questions.get(qid)
+        if binding is None or binding["status"] != "matched" or question is None:
+            raise _NotReadable("unknown input")
+        if (question["response_type"] != "single_choice"
+                or len(binding["source_ids"]) != 1
+                or operator not in ("eq", "ne", "in", "not_in")):
+            raise _NotReadable("question form")
+        source = binding["source_ids"][0]
+        reference = {"source_id": source}
+        listed = wanted if isinstance(wanted, list) else [wanted]
+        null = any(_blank_value(code) for code in listed)
+        codes = [code for code in listed if not _blank_value(code)]
+        negative = operator in ("ne", "not_in")
+        code_map = binding["code_map"]
+        if not code_map:
+            # The executor then reads the raw column. Only a blank test has
+            # the same meaning in Stata.
+            if codes:
+                raise _NotReadable("no stored-code map")
+            test_true = self.blank(reference, not negative)
+            test_false = self.blank(reference, negative)
+        else:
+            if any(_blank_value(link["question_code"]) for link in code_map):
+                raise _NotReadable("blank question code")
+            # A declared missing code, a blank stored code and a stored code
+            # outside the map read as a blank answer in the executor.
+            missing = self.missing_codes(reference)
+            stored = [code for link in code_map for code in link["stored_codes"]]
+            # The executor compares the answer with checker_layer.equal, so a
+            # boolean test value equals only a boolean question code.
+            chosen = [code for link in code_map
+                      if any(checker_layer.equal(link["question_code"], code)
+                             for code in codes)
+                      for code in link["stored_codes"]]
+            every = self.distinct(stored, missing)
+            picked = self.distinct(chosen, missing)
+            if null and codes:
+                # A listed answer or a blank answer: not one of the other codes.
+                values, holds = self.distinct(every, picked), False
+            elif null:
+                values, holds = every, False
+            else:
+                values, holds = picked, True
+            if negative:
+                holds = not holds
+            kind = self.kind(reference) if values else "numeric"
+            test_true = self.inlist(source, values, kind, negate=not holds)
+            test_false = self.inlist(source, values, kind, negate=holds)
+        asked_true = self.asked(qid, True)
+        if not skip_rule:
+            # A test on a skipped question is neither true nor false.
+            return _join([asked_true, test_true if want else test_false], "&")
+        # Inside a skip rule, a skipped question takes the absent answer.
+        absent = checker_layer.absent_answer(node)
+        asked_false = self.asked(qid, False)
+        if want:
+            return (_join([asked_false, test_true], "|") if absent
+                    else _join([asked_true, test_true], "&"))
+        return (_join([asked_true, test_false], "&") if absent
+                else _join([asked_false, test_false], "|"))
+
+
+def _words_of(text: str) -> list[tuple[str, int]]:
+    """The words of one logical line, split at the spaces outside string
+    literals, each with the parenthesis depth at its start."""
+    words: list[tuple[str, int]] = []
+    current, quoted, depth, start_depth = "", False, 0, 0
+    for character in text:
+        if character == '"':
+            quoted = not quoted
+        if character == " " and not quoted:
+            if current:
+                words.append((current, start_depth))
+            current, start_depth = "", depth
+            continue
+        if not quoted:
+            depth += {"(": 1, ")": -1}.get(character, 0)
+        current += character
+    if current:
+        words.append((current, start_depth))
+    return words
+
+
+def _wrap(text: str, width: int = _READABLE_WIDTH) -> list[str]:
+    """Break one logical line with /// so that each line fits the width.
+
+    A line takes the most words that fit in the width less " ///". The
+    break goes at the lowest parenthesis depth, then before & or |, then
+    at the latest place. A line never ends with & or |. A continuation line
+    starts with 4 spaces. A word too long for one line raises _NotReadable.
+    """
+    limit = width - len(" ///")
+    words = _words_of(text)
+    lines: list[str] = []
+    first = 0
+    while first < len(words):
+        prefix = "    " if lines else ""
+        end, length = first, len(prefix)
+        while end < len(words):
+            extra = len(words[end][0]) + (1 if end > first else 0)
+            if length + extra > limit and end > first:
+                break
+            length += extra
+            end += 1
+        if end == len(words) and length <= width:
+            lines.append(prefix + " ".join(word for word, _ in words[first:end]))
+            break
+        if end == first + 1 and length > limit:
+            raise _NotReadable("long word")
+        places = [index for index in range(first + 1, end + 1)
+                  if words[index - 1][0] not in ("&", "|")]
+        cut = min(places, key=lambda index: (words[index][1],
+                                             words[index][0] not in ("&", "|"),
+                                             -index),
+                  default=end)
+        lines.append(prefix + " ".join(word for word, _ in words[first:cut]))
+        first = cut
+    return [line + " ///" for line in lines[:-1]] + lines[-1:]
+
+
+def _route_label(route: Mapping[str, Any]) -> str:
+    """The route label for the Stata comment, or the GLD words of its value."""
+    label = route.get("label")
+    if isinstance(label, str) and _SAFE_LABEL.fullmatch(label.strip()):
+        return label.strip()
+    return _ROUTE_WORDS[route["assign"]["value"]]
+
+
+def _check_limits(condition: str) -> None:
+    """Refuse an if condition beyond the Stata limits."""
+    tokens = _STATA_TOKEN.findall(condition)
+    if len(tokens) > _CONDITION_TOKENS:
+        raise _NotReadable("too many tokens")
+    if len({token for token in tokens if token[0].isdigit()}) > _CONDITION_NUMBERS:
+        raise _NotReadable("too many numbers")
+    if len({token for token in tokens if token.startswith('"')}) > _CONDITION_STRINGS:
+        raise _NotReadable("too many strings")
+
+
+def _readable_lines(compiler: "_Compiler") -> list[str] | None:
+    """The construction lines in the readable form, or None.
+
+    None keeps the four-state form. That applies to a variable other than
+    lstatus, an unresolved proposal, a strategy other than the routes, an
+    lstatus column in the assembly, an unresolved part, a question without
+    a matched binding, a range between two text columns, a question with an
+    empty code map that is tested for a listed answer, a blank question
+    code, a condition beyond the Stata limits and a word too long for one
+    line.
+    """
+    proposal = compiler.proposal
+    construction = proposal.get("construction") or {}
+    # CHANGED (2026-10-04, routes for every category variable): the routes
+    # of another category variable get their own readable form
+    # (_category_route_lines). The lstatus form does not change.
+    if (compiler.variable in _CATEGORY_READABLE
+            and proposal.get("status") != "unresolved"
+            and construction.get("strategy") == "multi_question_construction"
+            and construction.get("operation") is None
+            and not compiler.target_exists):
+        return _category_route_lines(compiler)
+    # CHANGED (2026-10-05, the number routes): the routes of a number route
+    # variable get their own readable form (_number_route_lines).
+    if (compiler.variable in _NUMBER_READABLE
+            and proposal.get("status") != "unresolved"
+            and construction.get("strategy") == "multi_question_construction"
+            and construction.get("operation") is None
+            and not compiler.target_exists):
+        return _number_route_lines(compiler)
+    if (compiler.variable != "lstatus" or proposal.get("status") == "unresolved"
+            or construction.get("strategy") != "multi_question_construction"
+            or compiler.target_exists):
+        return None
+    try:
+        readable = _Readable(compiler)
+        scope = readable.truth(proposal["scope"]["applies_if"], True)
+        universe = "all rows" if scope[1] == "true" else scope[0]
+        # An open /* in a * comment line hides the lines after it (measured
+        # in Stata). The replace commands hold the exact scope test.
+        if any(mark in universe for mark in ("/*", "*/", "//")):
+            universe = "the scope test in each route"
+        head = "* Universe: "
+        if len(head) + len(universe) > _READABLE_WIDTH:
+            # A cut text can end inside a string literal. Stata ignores an
+            # open quote in a * line (measured).
+            universe = universe[:_READABLE_WIDTH - len(head) - 3] + "..."
+        lines = [head + universe, f"confirm new variable {compiler.variable}",
+                 f"gen byte {compiler.variable} = ."]
+        for number, route in enumerate(construction["routes"], start=1):
+            value = route["assign"].get("value")
+            if isinstance(value, bool) or value not in _ROUTE_WORDS:
+                raise _NotReadable("route value")
+            condition = readable.truth(route["when"], True)
+            test = _join([(f"{compiler.variable} == .", "atom", ()), scope,
+                          condition], "&")
+            _check_limits(test[0])
+            text = f"replace {compiler.variable} = {_literal(value)} if {test[0]}"
+            lines += [f"* Route {number}: {_route_label(route)}", *_wrap(text)]
+        for entry in proposal["preserve_and_compare"]["preserved_names"]:
+            lines.append(f"clonevar {_name(entry['name'])} = "
+                         f"{_name(entry['source_id'])}")
+        return lines
+    except (_NotReadable, UnsupportedConstruction):
+        return None
+
+
+# CHANGED (2026-10-04, routes for every category variable): the category
+# variables whose routes get the readable form. relationharm keeps the
+# compiled form, because its block ends with the head rule
+# (_Compiler.household_head), which the readable form does not hold.
+# CHANGED (2026-10-05, the number routes): ROUTE_VARIABLES holds the number
+# route variables too. They have no codes, so they get _number_route_lines.
+_NUMBER_READABLE = frozenset(schema_catalog.NUMBER_ROUTE_VARIABLES)
+_CATEGORY_READABLE = (frozenset(schema_catalog.ROUTE_VARIABLES) - {"relationharm"}
+                      - _NUMBER_READABLE)
+# A byte holds -127 to 100 in Stata. Every category code of the contracts
+# is between 0 and 99.
+_BYTE_LOW, _BYTE_HIGH = -127, 100
+
+
+def _category_label(route: Mapping[str, Any], variable: str) -> str:
+    """The comment words of one route: its label, else the contract label
+    of its code, else "code N". Only a text of _SAFE_LABEL goes into a
+    Stata comment."""
+    for text in (route.get("label"), _contract_label(variable, route["assign"].get("value"))):
+        if isinstance(text, str) and _SAFE_LABEL.fullmatch(text.strip()):
+            return text.strip()
+    return f"code {_literal(route['assign'].get('value'))}"
+
+
+def _contract_label(variable: str, value: Any) -> str | None:
+    contract = json.loads((schema_catalog.ROOT / "contract schema"
+                           / f"contract_{variable}.json").read_text())
+    for item in (contract.get("x-gld") or {}).get("value_labels") or []:
+        if isinstance(item, Mapping) and not isinstance(value, bool) \
+                and item.get("value") == value:
+            return item.get("label")
+    return None
+
+
+def _category_route_lines(compiler: "_Compiler") -> list[str] | None:
+    """The readable route lines of a category variable, or None.
+
+    Added (2026-10-04, routes for every category variable). The mockup that
+    the owner approved ("ok that looks good") shows one gen line, one
+    replace line for each route and one replace line that clears the people
+    outside the universe. Each route line keeps "<variable> == ." (or "")
+    so the first true route wins, as in the executor. The comment of each
+    route names its label. None keeps the compiled form: an undecidable
+    part, a value outside the contract codes, a numeric code outside a byte,
+    a condition beyond the Stata limits and a word too long for one line,
+    as for lstatus."""
+    proposal = compiler.proposal
+    construction = proposal["construction"]
+    variable = compiler.variable
+    string = compiler.kind == "string"
+    empty = '""' if string else "."
+    codes = json.loads((schema_catalog.ROOT / "contract schema"
+                        / f"contract_{variable}.json").read_text())["$defs"]["value"].get("enum")
+    try:
+        readable = _Readable(compiler)
+        scope = readable.truth(proposal["scope"]["applies_if"], True)
+        lines = [f"confirm new variable {variable}",
+                 f"gen {'strL' if string else 'byte'} {variable} = {empty}"]
+        for number, route in enumerate(construction["routes"], start=1):
+            value = route["assign"].get("value")
+            if isinstance(value, bool) or not isinstance(codes, list) \
+                    or not any(value == code and not isinstance(code, bool)
+                               for code in codes):
+                raise _NotReadable("route value")
+            if string != isinstance(value, str):
+                raise _NotReadable("route value kind")
+            if not string and not (isinstance(value, int)
+                                   and _BYTE_LOW <= value <= _BYTE_HIGH):
+                raise _NotReadable("byte")
+            condition = readable.truth(route["when"], True)
+            test = _join([(f"{variable} == {empty}", "atom", ()), condition], "&")
+            _check_limits(test[0])
+            text = f"replace {variable} = {_literal(value)} if {test[0]}"
+            lines += [f"* Route {number}: {_category_label(route, variable)}",
+                      *_wrap(text)]
+        if scope[1] != "true":
+            outside = _negate(scope)
+            _check_limits(outside[0])
+            lines += _wrap(f"replace {variable} = {empty} if {outside[0]}")
+        for entry in proposal["preserve_and_compare"]["preserved_names"]:
+            lines.append(f"clonevar {_name(entry['name'])} = "
+                         f"{_name(entry['source_id'])}")
+        return lines
+    except (_NotReadable, UnsupportedConstruction):
+        return None
+
+
+def _number_route_lines(compiler: "_Compiler") -> list[str] | None:
+    """The readable route lines of a number route variable, or None.
+
+    Added (2026-10-05, the number routes). Owner, 2026-10-05: "we should
+    dadd that fo rall variables taht allow multi_question_construction". The
+    form of _category_route_lines: one gen line, one replace line for each
+    route and one replace line that clears the people outside the universe.
+    A route gives a fixed number or the value of a named number column. A
+    route with a column leaves the result blank when the column is blank or
+    holds a declared missing code, so "<variable> == ." alone cannot stop the
+    later routes. Each later route therefore also tests that no earlier
+    route with a column is true, so the first true route wins, as in the
+    executor. None keeps the compiled form: an undecidable part, a text
+    column, a condition beyond the Stata limits and a word too long for one
+    line."""
+    proposal = compiler.proposal
+    construction = proposal["construction"]
+    variable = compiler.variable
+    try:
+        readable = _Readable(compiler)
+        scope = readable.truth(proposal["scope"]["applies_if"], True)
+        lines = [f"confirm new variable {variable}", f"gen double {variable} = ."]
+        stops: list[tuple] = []
+        for number, route in enumerate(construction["routes"], start=1):
+            assign = route["assign"]
+            condition = readable.truth(route["when"], True)
+            parts = [(f"{variable} == .", "atom", ()),
+                     *(_negate(item) for item in stops), condition]
+            column = assign.get("source_id")
+            if column is not None:
+                column = _name(column)
+                if compiler.source_kind(column) != "numeric":
+                    raise _NotReadable("route column kind")
+                parts.append(readable.blank({"source_id": column}, False))
+                value, words = column, f"the value of {column}"
+                stops.append(condition)
+            elif assign.get("value") is None:
+                # CHANGED (2026-10-07, the later list, item g): a route that
+                # gives a blank (the open top band of firmsize_u). The result
+                # stays ".", so the later routes also test that this route
+                # is false, as after a route column.
+                value, words = ".", "a blank"
+                stops.append(condition)
+            else:
+                fixed = assign["value"]
+                if isinstance(fixed, bool) or not isinstance(fixed, (int, float)):
+                    raise _NotReadable("route value")
+                value = _literal(fixed)
+                words = f"value {value}"
+            test = _join(parts, "&")
+            _check_limits(test[0])
+            label = route.get("label")
+            if not (isinstance(label, str) and _SAFE_LABEL.fullmatch(label.strip())):
+                label = words
+            lines += [f"* Route {number}: {label.strip()}",
+                      *_wrap(f"replace {variable} = {value} if {test[0]}")]
+        if scope[1] != "true":
+            outside = _negate(scope)
+            _check_limits(outside[0])
+            lines += _wrap(f"replace {variable} = . if {outside[0]}")
+        for entry in proposal["preserve_and_compare"]["preserved_names"]:
+            lines.append(f"clonevar {_name(entry['name'])} = "
+                         f"{_name(entry['source_id'])}")
+        return lines
+    except (_NotReadable, UnsupportedConstruction):
+        return None
+
+
+# CHANGED (2026-09-30, GEO section run): the GEO variables get a readable
+# form too. B7 asks that the key [c] shows the Stata code in a readable form.
+# CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
+# so GEO has subnatid1 and urban. The fixed-value branch of
+# _section_readable_lines stays for a later section.
+_SECTION_READABLE = frozenset({"subnatid1", "urban"})
+
+
+# CHANGED (2026-09-30, household fill): the helper columns of the readable
+# household fill. A block with an assembled column of one of these names
+# keeps the compiled form, which uses tempvars.
+_HOUSEHOLD_HELPERS = ("_hh_row", "_hh_first", "_hh_values")
+
+
+def _household_fill_lines(compiler: "_Compiler",
+                          construction: Mapping[str, Any]) -> list[str]:
+    """The readable household fill lines, or [] for a proposal without one.
+
+    The readable form runs only when the scope is "always", so the lines
+    need no scope test. _NotReadable keeps the compiled form."""
+    fill = construction.get("household_fill")
+    if fill is None:
+        return []
+    if any(name in compiler.available_columns for name in _HOUSEHOLD_HELPERS):
+        raise _NotReadable("helper name")
+    names = [_name(key) for key in fill["key_source_ids"]]
+    variable = compiler.variable
+    by = " ".join(names)
+    complete = " & ".join(f"!missing({name})" for name in names)
+    pick = "[_N]" if compiler.kind == "string" else "[1]"
+    head = f"* fill from the household ({', '.join(names)})"
+    if len(head) > _READABLE_WIDTH:
+        head = "* fill from the household (the key columns below)"
+    return [
+        head,
+        "* a member with no value takes the household's one value",
+        "gen long _hh_row = _n",
+        *_wrap(f"bysort {by} {variable}: gen byte _hh_first = _n == 1 & "
+               f"!missing({variable}) & {complete}"),
+        *_wrap(f"bysort {by}: egen _hh_values = total(_hh_first)"),
+        *_wrap(f"bysort {by} ({variable}): replace {variable} = "
+               f"{variable}{pick} if missing({variable}) & _hh_values == 1 & "
+               f"{complete}"),
+        "sort _hh_row",
+        "drop _hh_row _hh_first _hh_values",
+    ]
+
+
+def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
+    """The readable construction lines of a GEO variable, or None.
+
+    None keeps the compiled form. The readable form is used only when it is
+    safe: the scope is "always", the target is a new column, no name is
+    preserved, no mapped code is a declared missing code and no code is a
+    blank text. A recode gives one replace line per mapping row. A copy
+    gives one gen line with the conversion and the missing-value guard of
+    the compiled form. A fixed value gives one gen line. The compiler runs
+    first, so every validation and every refusal stays.
+
+    CHANGED (2026-09-30, household fill): a copy or a recode with a
+    household fill adds the fill lines of _household_fill_lines.
+    """
+    proposal = compiler.proposal
+    construction = proposal.get("construction") or {}
+    strategy = construction.get("strategy")
+    variable = compiler.variable
+    if (variable not in _SECTION_READABLE
+            or proposal.get("status") == "unresolved"
+            or compiler.target_exists
+            or proposal["scope"]["applies_if"] != {"always": True}
+            or proposal["preserve_and_compare"]["preserved_names"]):
+        return None
+    string = compiler.kind == "string"
+    kind = "strL" if string else "double"
+    new = f"confirm new variable {variable}"
+    try:
+        if strategy == "fixed_value_or_metadata":
+            return [new, *_wrap(f"gen {kind} {variable} = "
+                                f"{_literal(construction['value'])}")]
+        if strategy not in {"recode_or_standardize", "direct_copy"}:
+            return None
+        source = _name(construction["source_id"])
+        codes = [code for code in compiler.sources.get(source, {}).get(
+            "missing_codes", []) if code is not None]
+        if strategy == "recode_or_standardize":
+            if construction.get("unmapped") != "missing_and_flag":
+                return None
+            declared = {_stata_code_key(code) for code in codes}
+            empty = '""' if string else "."
+            lines = [f"* {variable} from {source}: a code with no row stays missing",
+                     new, f"gen {kind} {variable} = {empty}"]
+            for row in construction["mapping"]:
+                listed = row["source_codes"]
+                if any(code is None
+                       or (isinstance(code, str) and not code.strip())
+                       or _stata_code_key(code) in declared for code in listed):
+                    return None
+                test = " | ".join(f"{source} == {_literal(code)}" for code in listed)
+                _check_limits(test)
+                lines += _wrap(f"replace {variable} = {_literal(row['target'])} "
+                               f"if {test}")
+            return lines + _household_fill_lines(compiler, construction)
+        conversion = construction.get("conversion", "identity")
+        source_kind = compiler.types.get(source)
+        if source_kind not in {"string", "numeric"}:
+            return None
+        guard = " & ".join([f"!missing({source})",
+                            *(f"{source} != {_literal(code)}" for code in codes)])
+        _check_limits(guard)
+        fill = _household_fill_lines(compiler, construction)
+        if conversion == "identity":
+            if source_kind != compiler.kind:
+                return None
+            return [new, *_wrap(f"gen {kind} {variable} = {source} if {guard}"),
+                    *fill]
+        if conversion == "lossless_numeric" and not string:
+            if source_kind == "numeric":
+                return [new, *_wrap(f"gen double {variable} = {source} if {guard}"),
+                        *fill]
+            return [new,
+                    *_wrap(f"assert !missing(real({source})) if {guard}"),
+                    *_wrap(f"gen double {variable} = real({source}) if {guard}"),
+                    *fill]
+        if conversion == "lossless_string" and string:
+            if source_kind == "string":
+                return [new, *_wrap(f"gen strL {variable} = {source} if {guard}"),
+                        *fill]
+            return [new,
+                    *_wrap(f"gen strL {variable} = "
+                           f'strtrim(strofreal({source}, "%24.17g")) if {guard}'),
+                    *_wrap(f"assert real({variable}) == {source} if {guard}"),
+                    *fill]
+        return None
+    except (_NotReadable, UnsupportedConstruction, KeyError, TypeError):
+        return None
+
+
+def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
+                          proposal_schema: Mapping[str, Any],
+                          official_template: Template,
+                          approved_dependency_revisions: Mapping[str, str],
+                          column_types: Mapping[str, str] | None,
+                          crosswalks: Mapping[str, list[dict]] | None,
+                          labor_age_rule: bool = False) -> str:
+    if not isinstance(proposal_schema, Mapping):
+        raise ValueError("proposal_schema must be the trusted task output schema")
+    schema_catalog.validate_proposal(
+        proposal,
+        available_columns=available_columns,
+        output_schema=proposal_schema,
+    )
+    order = {name: index for index, name in enumerate(official_template.blocks)}
+    compiler = _Compiler(proposal, available_columns=available_columns,
+                         template_order=order,
+                         approved_dependency_revisions=approved_dependency_revisions,
+                         column_types=column_types,
+                         crosswalks=crosswalks)
+    # CHANGED (2026-09-29, card): the compiler runs first, so every
+    # validation and every UnsupportedConstruction stays as before. Then a
+    # decidable labor-status proposal gets the readable form.
+    lines = compiler.compile()
+    readable = _readable_lines(compiler)
+    if readable is None:
+        # CHANGED (2026-09-30, GEO section run): a GEO proposal gets its
+        # readable form when that form is safe.
+        readable = _section_readable_lines(compiler)
+    body = list(readable or lines)
+    if labor_age_rule:
+        # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is missing
+        # when age is below minlaborage or blank". The fixed line of the
+        # block (`replace lstatus = . if age < minlaborage`) keeps a blank
+        # age, because Stata sorts a missing age above every number, so the
+        # slot ends with the line for a blank age.
+        if proposal.get("variable") != "lstatus":
+            raise ValueError("The labor-age rule belongs to lstatus only")
+        body.append("replace lstatus = . if missing(age)")
+    # CHANGED (2026-10-09, the lstatus group): the slot of a variable of an
+    # lstatus group whose block has no line "lstatus != k" (industry_orig,
+    # occup_orig, unitwage) ends with that line, once (group_line). The
+    # executor and the checker replay apply the same rule first
+    # (final_rules). Owner, 2026-10-09: "Do-file blanks them".
+    group = group_line(compiler.variable, compiler.kind)
+    if group is not None:
+        body.append(group)
+    return "\n".join(body) + "\n"
+
+
+def render_construction(proposal: dict, *, available_columns: Iterable[str],
+                        proposal_schema: Mapping[str, Any],
+                        expected_survey_id: str,
+                        expected_input_revision: Mapping[str, Any],
+                        expected_shared_payload_sha256: str,
+                        approved_dependencies: Mapping[str, Mapping[str, Any]],
+                        template: Template | None = None,
+                        column_types: Mapping[str, str] | None = None,
+                        crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+    """Validate and emit construction commands, without template labels.
+
+    Trusted survey identity, input revision and approved assembly columns are
+    required. ``column_types`` supplies ``string``/``numeric`` types whenever
+    source literals or expressions need compile-time type checking. Crosswalk
+    rows are explicit source_codes/target dictionaries keyed by the exact
+    crosswalk_reference; paths are never read implicitly.
+    """
+    official_template = Template.from_path()
+    template = template or official_template
+    template.check_catalog()
+    columns = _columns(available_columns)
+    _check_expected_context(
+        (proposal,), expected_survey_id, expected_input_revision,
+        expected_shared_payload_sha256,
+    )
+    approved = _approved_dependency_revisions(
+        approved_dependencies, expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+        official_template=official_template)
+    _check_global_preservation_names((proposal,), official_template, columns)
+    return _compile_construction(
+        proposal, available_columns=columns, proposal_schema=proposal_schema,
+        official_template=official_template,
+        approved_dependency_revisions=approved,
+        column_types=column_types, crosswalks=crosswalks)
+
+
+def render_template(proposals: Iterable[dict], *, available_columns: Iterable[str],
+                    proposal_schemas: Mapping[str, Mapping[str, Any]],
+                    expected_survey_id: str,
+                    expected_input_revision: Mapping[str, Any],
+                    expected_shared_payload_sha256: str,
+                    approved_dependencies: Mapping[str, Mapping[str, Any]],
+                    template: Template | None = None,
+                    column_types: Mapping[str, str] | None = None,
+                    crosswalks: Mapping[str, list[dict]] | None = None,
+                    labor_age_rule: bool = False) -> str:
+    """Render proposals into a fresh template; omitted/deferred blocks stay exact.
+
+    This returns a template draft, not a runnable completed survey do-file:
+    assembly, paths and metadata still require the owning workflow. Always use
+    the original template as input, not a previously rendered output.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` adds the line
+    ``replace lstatus = . if missing(age)`` at the end of the lstatus slot.
+    The run sets it when it applies the labor-age rule (decision D1). The
+    default keeps every block of before.
+    """
+    official_template = Template.from_path()
+    template = template or official_template
+    template.check_catalog()
+    proposals = tuple(proposals)
+    columns = _columns(available_columns)
+    _check_expected_context(
+        proposals, expected_survey_id, expected_input_revision,
+        expected_shared_payload_sha256,
+    )
+    approved = _approved_dependency_revisions(
+        approved_dependencies, expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+        official_template=official_template)
+    _check_global_preservation_names(proposals, official_template, columns)
+    variables = [proposal["variable"] for proposal in proposals]
+    if type(labor_age_rule) is not bool:
+        raise ValueError("labor_age_rule must be boolean")
+    if labor_age_rule and "lstatus" not in variables:
+        raise ValueError("The labor-age rule needs an lstatus proposal")
+    if len(set(variables)) != len(variables):
+        duplicate = next(variable for variable in variables if variables.count(variable) > 1)
+        raise TemplateError("Duplicate proposal: " + duplicate)
+    if not isinstance(proposal_schemas, Mapping):
+        raise ValueError("proposal_schemas must map each target to its trusted task output schema")
+    if set(proposal_schemas) != set(variables):
+        raise ValueError("proposal_schemas must contain exactly the proposal variables")
+    if not all(isinstance(schema, Mapping) for schema in proposal_schemas.values()):
+        raise ValueError("proposal_schemas must contain trusted task output schemas")
+    replacements = []
+    for proposal in proposals:
+        variable = proposal["variable"]
+        if variable not in template.blocks:
+            raise TemplateError("Proposal target has no official template block: " + variable)
+        construction = _compile_construction(
+            proposal, available_columns=columns,
+            proposal_schema=proposal_schemas[variable],
+            official_template=official_template,
+            approved_dependency_revisions=approved,
+            column_types=column_types,
+            crosswalks=crosswalks,
+            labor_age_rule=labor_age_rule and variable == "lstatus")
+        block = template.blocks[variable]
+        newline = "\r\n" if "\r\n" in template.text else "\n"
+        rendered = "".join(block.indent + line + newline for line in construction.splitlines())
+        replacements.append((block.slot_start, block.slot_end, rendered))
+    result = template.text
+    for start, end, replacement in sorted(replacements, reverse=True):
+        result = result[:start] + replacement + result[end:]
+    return result
+
+
+def render_proposal(proposal: dict, *, available_columns: Iterable[str],
+                    proposal_schema: Mapping[str, Any],
+                    expected_survey_id: str,
+                    expected_input_revision: Mapping[str, Any],
+                    expected_shared_payload_sha256: str,
+                    approved_dependencies: Mapping[str, Mapping[str, Any]],
+                    template: Template | None = None,
+                    column_types: Mapping[str, str] | None = None,
+                    crosswalks: Mapping[str, list[dict]] | None = None,
+                    labor_age_rule: bool = False) -> str:
+    """Return only the target's tagged template block for a validated proposal.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` as in
+    render_template."""
+    template = template or Template.from_path()
+    variable = proposal["variable"]
+    rendered = render_template(
+        [proposal], template=template, available_columns=available_columns,
+        proposal_schemas={variable: proposal_schema},
+        expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+        expected_shared_payload_sha256=expected_shared_payload_sha256,
+        approved_dependencies=approved_dependencies,
+        column_types=column_types, crosswalks=crosswalks,
+        labor_age_rule=labor_age_rule)
+    block = template.blocks[variable]
+    delta = len(rendered) - len(template.text)
+    return rendered[block.start:block.end + delta]

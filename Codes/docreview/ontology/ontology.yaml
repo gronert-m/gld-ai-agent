@@ -1,0 +1,353 @@
+metadata:
+  name: docreview-ontology
+  version: 0.2.0
+  status: draft
+  description: >
+    Canonical object, link, action, and function model for reviewing survey
+    documentation. Pipeline traces remain in the provenance layer.
+
+struct_types:
+  Locator:
+    description: A location inside a File.
+    fields:
+      kind: {type: vocabulary, vocabulary: locator_kind, required: true}
+      page_start: {type: integer}
+      page_end: {type: integer}
+      sheet_name: {type: string}
+      cell_range: {type: string}
+      section_label: {type: string}
+      character_start: {type: integer}
+      character_end: {type: integer}
+
+  Coverage:
+    description: What portion of a File the classifier received.
+    fields:
+      completeness: {type: vocabulary, vocabulary: coverage_completeness, required: true}
+      included: {type: list, items: {type: struct, struct: Locator}}
+      total_pages: {type: integer}
+      total_sheets: {type: integer}
+      total_characters: {type: integer}
+      truncated: {type: boolean, required: true}
+      reason: {type: string}
+
+  Evidence:
+    description: A source observation supporting a proposed value or decision.
+    fields:
+      statement: {type: string, required: true}
+      locator: {type: struct, struct: Locator}
+      supports_property: {type: string}
+
+  Finding:
+    description: A policy condition affecting review or filing.
+    fields:
+      code: {type: vocabulary, vocabulary: finding_code, required: true}
+      scope: {type: vocabulary, vocabulary: finding_scope, required: true}
+      evidence: {type: list, items: {type: struct, struct: Evidence}}
+
+  FilingPlan:
+    description: Proposed filing state; it does not mean filing occurred.
+    fields:
+      proposed_filename: {type: string, required: true}
+      destination_role: {type: vocabulary, vocabulary: destination_role, required: true}
+      status: {type: vocabulary, vocabulary: plan_status, required: true}
+
+  SplitOutput:
+    description: One proposed output from a compound File.
+    fields:
+      candidate_id: {type: reference, object: DocumentCandidate, required: true}
+      locators: {type: list, items: {type: struct, struct: Locator}, required: true}
+      proposed_filename: {type: string}
+      destination_role: {type: vocabulary, vocabulary: destination_role}
+
+  SplitPlan:
+    description: Proposed split state; it does not mean a split occurred.
+    fields:
+      outputs: {type: list, items: {type: struct, struct: SplitOutput}, required: true}
+      rationale: {type: string, required: true}
+      status: {type: vocabulary, vocabulary: plan_status, required: true}
+
+object_types:
+  SurveyRound:
+    description: One survey for one reference period.
+    key: survey_round_id
+    properties:
+      survey_round_id: {type: identifier, required: true}
+      survey_identifier: {type: string, required: true}
+      country_code: {type: string, required: true}
+      reference_year: {type: integer, required: true}
+      survey_name: {type: string}
+
+  SurveyPackage:
+    description: The master or harmonized folder presented to intake.
+    key: package_id
+    properties:
+      package_id: {type: identifier, required: true}
+      survey_round_id: {type: reference, object: SurveyRound}
+      root_path: {type: path, required: true}
+      folder_name: {type: string, required: true}
+      package_context: {type: vocabulary, vocabulary: package_context, required: true}
+
+  File:
+    description: One concrete digital file in a SurveyPackage.
+    key: file_id
+    properties:
+      file_id: {type: identifier, required: true}
+      package_id: {type: reference, object: SurveyPackage, required: true}
+      current_name: {type: string, required: true}
+      current_path: {type: path, required: true}
+      current_location_role: {type: vocabulary, vocabulary: location_role, required: true}
+      sha256: {type: sha256, required: true}
+      size_bytes: {type: integer, required: true}
+      extension: {type: string, required: true}
+      media_type: {type: string}
+      derived_from_file_id: {type: reference, object: File}
+
+  Document:
+    description: Independently meaningful documentary content.
+    key: document_id
+    properties:
+      document_id: {type: identifier, required: true}
+      descriptive_label: {type: string, required: true}
+      stated_title: {type: string}
+      primary_genre: {type: vocabulary, vocabulary: document_genre}
+      purposes: {type: list, items: {type: vocabulary, vocabulary: document_purpose}}
+      subjects: {type: list, items: {type: vocabulary, vocabulary: document_subject}}
+      reporting_frequency: {type: vocabulary, vocabulary: reporting_frequency}
+      classification_domain: {type: vocabulary, vocabulary: classification_domain}
+      classification_standard: {type: vocabulary, vocabulary: classification_standard}
+      classification_version: {type: string}
+      language_tags: {type: list, items: {type: string}}
+      stated_year: {type: integer}
+
+  DocumentOccurrence:
+    description: Where one confirmed Document appears in one File.
+    key: occurrence_id
+    properties:
+      occurrence_id: {type: identifier, required: true}
+      file_id: {type: reference, object: File, required: true}
+      document_id: {type: reference, object: Document, required: true}
+      locators: {type: list, items: {type: struct, struct: Locator}, required: true}
+      role: {type: vocabulary, vocabulary: occurrence_role, required: true}
+      boundary_certainty: {type: vocabulary, vocabulary: boundary_certainty, required: true}
+      completeness: {type: vocabulary, vocabulary: document_completeness, required: true}
+
+  DocumentReviewCase:
+    description: The operational review state for one File.
+    key: review_case_id
+    properties:
+      review_case_id: {type: identifier, required: true}
+      file_id: {type: reference, object: File, required: true}
+      status: {type: vocabulary, vocabulary: review_status, required: true}
+      readability_status: {type: vocabulary, vocabulary: readability_status, required: true}
+      representation_kind: {type: vocabulary, vocabulary: representation_kind, required: true}
+      coverage: {type: struct, struct: Coverage, required: true}
+      assessment_outcome: {type: vocabulary, vocabulary: assessment_outcome, required: true}
+      findings: {type: list, items: {type: struct, struct: Finding}}
+      recommended_action: {type: vocabulary, vocabulary: decision_action, required: true}
+      filing_plan: {type: struct, struct: FilingPlan}
+      split_plan: {type: struct, struct: SplitPlan}
+      configuration_digest: {type: sha256, required: true}
+      legacy_type_code: {type: string}
+
+  DocumentCandidate:
+    description: A proposed Document found during review; not confirmed truth.
+    key: candidate_id
+    properties:
+      candidate_id: {type: identifier, required: true}
+      review_case_id: {type: reference, object: DocumentReviewCase, required: true}
+      descriptive_label: {type: string, required: true}
+      stated_title: {type: string}
+      primary_genre: {type: vocabulary, vocabulary: document_genre}
+      purposes: {type: list, items: {type: vocabulary, vocabulary: document_purpose}}
+      subjects: {type: list, items: {type: vocabulary, vocabulary: document_subject}}
+      reporting_frequency: {type: vocabulary, vocabulary: reporting_frequency}
+      classification_domain: {type: vocabulary, vocabulary: classification_domain}
+      classification_standard: {type: vocabulary, vocabulary: classification_standard}
+      classification_version: {type: string}
+      locators: {type: list, items: {type: struct, struct: Locator}, required: true}
+      role: {type: vocabulary, vocabulary: occurrence_role, required: true}
+      boundary_certainty: {type: vocabulary, vocabulary: boundary_certainty, required: true}
+      completeness: {type: vocabulary, vocabulary: document_completeness, required: true}
+      certainty: {type: vocabulary, vocabulary: certainty, required: true}
+      disposition: {type: vocabulary, vocabulary: candidate_disposition, required: true}
+      evidence: {type: list, items: {type: struct, struct: Evidence}, required: true}
+      confirmed_document_id: {type: reference, object: Document}
+      confirmed_occurrence_id: {type: reference, object: DocumentOccurrence}
+
+link_types:
+  package_represents_round:
+    from: SurveyPackage
+    to: SurveyRound
+    cardinality: many_to_zero_or_one
+  package_contains_file:
+    from: SurveyPackage
+    to: File
+    cardinality: one_to_many
+  file_has_review_case:
+    from: File
+    to: DocumentReviewCase
+    cardinality: one_to_many
+  review_case_proposes_candidate:
+    from: DocumentReviewCase
+    to: DocumentCandidate
+    cardinality: one_to_many
+  file_contains_occurrence:
+    from: File
+    to: DocumentOccurrence
+    cardinality: one_to_many
+  occurrence_realizes_document:
+    from: DocumentOccurrence
+    to: Document
+    cardinality: many_to_one
+  candidate_confirms_document:
+    from: DocumentCandidate
+    to: Document
+    cardinality: many_to_zero_or_one
+  candidate_confirms_occurrence:
+    from: DocumentCandidate
+    to: DocumentOccurrence
+    cardinality: one_to_zero_or_one
+  file_derived_from_file:
+    from: File
+    to: File
+    cardinality: many_to_zero_or_one
+
+action_types:
+  review_file:
+    target: File
+    description: Assess a File and create or refresh its DocumentReviewCase.
+    functions: [assess_readability, prepare_representation, classify_contents, calculate_findings]
+  confirm_candidate:
+    target: DocumentCandidate
+    description: Confirm a candidate and create or link its Document and DocumentOccurrence.
+    effects:
+      - set disposition to accepted
+      - link confirmed Document
+      - create and link DocumentOccurrence
+  reject_candidate:
+    target: DocumentCandidate
+    description: Reject a candidate without creating confirmed documentary objects.
+    effects: [set disposition to rejected]
+  route_to_human_review:
+    target: DocumentReviewCase
+    description: Mark a case for human judgment and preserve the reasons.
+    effects: [set status to needs_human]
+  propose_filing:
+    target: DocumentReviewCase
+    description: Add a proposed filename and destination to the case.
+    effects: [set filing_plan]
+  approve_filing:
+    target: DocumentReviewCase
+    description: Approve the current FilingPlan.
+    effects: [set filing_plan status to approved]
+  file_document:
+    target: DocumentReviewCase
+    description: Apply an approved FilingPlan and update the File location.
+    functions: [validate_filing]
+    effects: [update File name, update File path, update File location role]
+  propose_split:
+    target: DocumentReviewCase
+    description: Add proposed output boundaries without changing the source File.
+    effects: [set split_plan]
+  approve_split:
+    target: DocumentReviewCase
+    description: Approve the current SplitPlan.
+    effects: [set split_plan status to approved]
+  execute_split:
+    target: DocumentReviewCase
+    description: Create derived Files from an approved SplitPlan and preserve the source.
+    effects: [create derived Files, link derived Files to source File]
+
+function_types:
+  assess_readability:
+    description: Determine whether File content can be read or converted.
+    reads: [File]
+  prepare_representation:
+    description: Select native PDF or converted text and calculate Coverage.
+    reads: [File]
+  classify_contents:
+    description: Propose zero or more DocumentCandidates from the representation.
+    reads: [File, DocumentReviewCase]
+  calculate_findings:
+    description: Apply deterministic review and blocking policy.
+    reads: [File, DocumentReviewCase, DocumentCandidate]
+  validate_filing:
+    description: Validate filename, destination, collisions, and batch conditions.
+    reads: [File, DocumentReviewCase]
+
+controlled_values:
+  package_context: [master, harmonized, unknown]
+  location_role: [doc_root, questionnaires, technical, other]
+  document_genre:
+    - questionnaire
+    - data_layout
+    - questionnaire_support
+    - report
+    - methodology_note
+    - sampling_note
+    - manual
+    - codebook
+    - classification_code_list
+  document_purpose:
+    - collect_responses
+    - support_questionnaire_use
+    - map_questions_to_variables
+    - publish_results
+    - explain_methodology
+    - describe_sampling
+    - guide_fieldwork
+    - document_variables
+    - define_codes
+  document_subject:
+    - survey_instrument
+    - survey_results
+    - methodology
+    - fieldwork
+    - sampling
+    - weighting
+    - variables
+    - industry
+    - occupation
+    - subnational_geography
+  reporting_frequency: [annual, quarterly, monthly, irregular, not_applicable]
+  classification_domain: [industry, occupation, subnational_geography, other, not_applicable]
+  classification_standard: [isic, isco, national, other, not_applicable]
+  occurrence_role: [primary, embedded, attachment, unknown]
+  boundary_certainty: [exact, approximate, unknown]
+  document_completeness: [complete, incomplete, unknown]
+  certainty: [sure, review, not_applicable]
+  review_status: [new, in_review, needs_human, approved, filed, closed]
+  representation_kind: [native_pdf, converted_text, none]
+  coverage_completeness: [complete, partial, none, unknown]
+  assessment_outcome: [classified, unmapped, unknown, not_assessed, invalid]
+  candidate_disposition: [proposed, accepted, rejected]
+  decision_action: [auto_file, needs_human, block_batch, no_action]
+  destination_role: [questionnaires, technical]
+  plan_status: [proposed, approved, rejected, executed]
+  finding_scope: [file, batch, candidate, filing, split]
+  locator_kind: [whole_file, pages, sheets, section, characters]
+  readability_status:
+    source: ../../../Environment Prepping/readability_statuses.yaml
+  finding_code:
+    source: ../../../Environment Prepping/blocking_conditions.yaml
+
+provenance_layer:
+  description: Stored in audit data, not modeled as operational object types.
+  records:
+    - DocReviewRun
+    - IntakeManifest
+    - ManifestEntry
+    - HandoverPacket
+    - ModelInvocation
+    - ReviewDecision
+    - FilingActivity
+    - SplitActivity
+
+compatibility:
+  payload_kind:
+    ontology_property: DocumentReviewCase.representation_kind
+    value_map: {document: native_pdf, text: converted_text, none: none}
+  type_code:
+    rule: >
+      Preserve as legacy_type_code while genre, frequency, domain, standard,
+      and assessment outcome are modeled separately.

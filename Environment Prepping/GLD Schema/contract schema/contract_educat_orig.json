@@ -1,0 +1,182 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:educat_orig:1",
+  "title": "GLD educat_orig proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "educat_orig"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "educat_orig"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/EDU/VAR-educat_orig.md",
+      "sha256": "8fd1c1c3215eab8e0c9a8280ff2cdca510c40e2c25b5133bbc6ef9960f2e8bd5",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/EDU/VAR-educat_orig.md"
+    },
+    "canonical_label": "Original education code",
+    "module": "MOD-EDU",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-ed_mod_age",
+        "condition": "Apply the education-module age universe before constructing this variable."
+      }
+    ],
+    "related_variables": [
+      "ed_mod_age",
+      "age"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "original_code",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified original education string derived from one source variable.",
+      "direct_copy": "Copy a single original education source code as a string.",
+      "recode_or_standardize": "Convert original numeric codes to strings without changing their identity or meaningful zeros."
+    },
+    "semantic_requirements": [
+      {
+        "id": "one_source",
+        "statement": "Populate only when one source variable supplies the original education code for the applicable universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_identity",
+        "statement": "Preserve original codes as strings, including meaningful leading zeros; do not replace them with harmonized labels or classifications.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "multi_source_unavailable",
+        "statement": "If classification combines separate attendee/non-attendee or level/grade variables, leave educat_orig blank and document the inputs; never concatenate them into a fabricated original code.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`educat_orig` is the GLD variable for original education code.\n\nCode if there is a single original education variable (as is in most cases). If there are two or more variables, leave missing, make a note of it.",
+      "Construction notes": "Populate `educat_orig` only when one source variable supplies the original education code for the applicable universe. Convert its values to strings without changing the source codes. Preserve meaningful leading zeros.\n\nIf the education classification combines two or more source variables, such as separate attendee and non-attendee questions or a level and grade pair, leave `educat_orig` blank and document the inputs. Do not concatenate several codes into a new value that did not exist in the source.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- Apply the education-module age universe before constructing this variable.\n- Each populated value must reproduce one source education code exactly apart from its string storage type.\n- The variable must remain blank when the harmonized education classification uses more than one source variable.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.\n- More than one source variable contributes and no single original code represents the construction.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Replacing original codes with harmonized labels or recoded education levels.\n- Concatenating level, grade, or split-universe codes into a fabricated original code.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Historical table multi-question or derived originals conflict with the current single-source rule and are not enabled."
+    ],
+    "historical_observations": {
+      "gld_variable": "educat_orig",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "66.0",
+      "recode_or_standardize_pct": "10.0",
+      "multi_question_construction_pct": "6.0",
+      "calculation_or_derivation_pct": "6.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "12.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}
