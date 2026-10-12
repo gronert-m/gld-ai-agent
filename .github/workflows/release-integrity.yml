@@ -1,0 +1,43 @@
+name: Published release checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [gld-stable]
+  pull_request:
+    branches: [gld-stable]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify the actual release checkout
+        shell: python
+        run: |
+          from pathlib import Path
+          import sys
+
+          root = Path.cwd()
+          if not (root / "release.json").is_file():
+              raise SystemExit(
+                  "This workflow checks a published release. Select gld-stable "
+                  "or a release commit containing release.json; it does not build a new package."
+              )
+          sys.path.insert(0, str(root / "Codes/install"))
+          from gld import verify_release
+
+          manifest = verify_release(root)
+          print(f"Verified GLD {manifest['version']}: {len(manifest['files'])} release files.")
+      - name: Install and invoke the verified release in a temporary user folder
+        run: python Codes/install/windows_check.py

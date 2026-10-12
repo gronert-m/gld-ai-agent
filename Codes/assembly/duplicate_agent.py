@@ -1929,30 +1929,36 @@ def rule_short(rule: dict) -> str:
     return name
 
 
-def do_lines(entry: dict) -> list[str]:
+def do_lines(entry: dict, *, diagnostics: bool = True) -> list[str]:
     """The Stata lines of one dataset's rules, for section 1.3.
 
     They run right after the dataset is loaded. Each rule writes the rows
     it drops to the log on a GLD_DUP line, and the block ends with the
     rows after the rules and the duplicate rows the resolved key still
     has, which must be 0. The guard accepts these lines and refuses any
-    other line inside the block (``block_problems``).
+    other line inside the block (``block_problems``). The compact final
+    do-file uses ``diagnostics=False`` to omit these reports while
+    retaining every rule, helper column and restoration of row order.
     """
     number = int(entry.get("n") or 1)
     name = str(entry["dataset"])
     key = [str(c) for c in entry.get("key") or []]
     held = [dict(c) for c in entry.get("columns") or []]
-    lines = _comment(
-        f"Duplicate rules of {name}, from the duplicate step. Its best key "
-        f"{' '.join(key)} leaves {entry.get('duplicates', 0)} duplicate "
-        f"row(s). The agent found: {entry.get('nature') or 'not named'}. "
-        f"The resolved key is {' '.join(entry.get('resolved_key') or [])}.")
-    lines += [f'display "GLD_DUP {number} BEGIN"',
-              f'display "GLD_DUP {number} ROWS " {_count("_N")}']
+    if diagnostics:
+        lines = _comment(
+            f"Duplicate rules of {name}, from the duplicate step. Its best key "
+            f"{' '.join(key)} leaves {entry.get('duplicates', 0)} duplicate "
+            f"row(s). The agent found: {entry.get('nature') or 'not named'}. "
+            f"The resolved key is {' '.join(entry.get('resolved_key') or [])}.")
+        lines += [f'display "GLD_DUP {number} BEGIN"',
+                  f'display "GLD_DUP {number} ROWS " {_count("_N")}']
+    else:
+        lines = _comment(f"Apply the approved duplicate rules of {name}.")
     row_made = False
     for index, rule in enumerate(entry.get("rules") or [], 1):
         lines += _comment(f"Rule {index}, {rule_sentence(rule)}.")
-        lines.append("local gld_rows = _N")
+        if diagnostics:
+            lines.append("local gld_rows = _N")
         kind = rule.get("rule")
         if kind == DROP_EXACT:
             lines.append("duplicates drop" if not row_made else
@@ -1988,14 +1994,16 @@ def do_lines(entry: dict) -> list[str]:
                          f"long {DUP_SEQ} = _n")
             key.append(DUP_SEQ)
             held.append({"name": DUP_SEQ, "text": False})
-        lines.append(f'display "GLD_DUP {number} RULE {index} DROPPED " '
-                     + _count("`gld_rows' - _N"))
+        if diagnostics:
+            lines.append(f'display "GLD_DUP {number} RULE {index} DROPPED " '
+                         + _count("`gld_rows' - _N"))
     if row_made:
         lines += [f"sort {ROW_HELPER}", f"drop {ROW_HELPER}"]
-    lines += [f'display "GLD_DUP {number} AFTER " {_count("_N")}',
-              f"quietly duplicates report {' '.join(key)}",
-              f'display "GLD_DUP {number} LEFT " '
-              + _count("r(N) - r(unique_value)")]
+    if diagnostics:
+        lines += [f'display "GLD_DUP {number} AFTER " {_count("_N")}',
+                  f"quietly duplicates report {' '.join(key)}",
+                  f'display "GLD_DUP {number} LEFT " '
+                  + _count("r(N) - r(unique_value)")]
     return lines
 
 

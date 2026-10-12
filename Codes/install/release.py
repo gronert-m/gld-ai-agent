@@ -12,15 +12,16 @@ from gld import COMMANDS, InstallError, VERSION, atomic_json, verify_release
 
 RUNTIME_SUFFIXES = {".py", ".json", ".yaml", ".yml", ".do", ".ado", ".csv", ".txt"}
 ROOT_FILES = {"install.py", "README.md", "SECURITY.md", "CHANGELOG.md", ".gitattributes",
-              "Codes/install/requirements.lock", "Codes/install/requirements.in"}
-DOCS = {"docs/windows-install.md", "docs/setup-guide.md"}
+              "Codes/install/requirements.lock", "Codes/install/requirements.in",
+              ".github/workflows/release-integrity.yml"}
+DOCS = {"docs/windows-install.md", "docs/setup-guide.md", "Codes/harmonization/export-do.md"}
 
 
 def included(name):
     path = PurePosixPath(name)
     if any(p in {"tests", "fixtures", "__pycache__", "build_specs", "kb-changes"}
            or p.startswith(".") for p in path.parts):
-        return name == ".gitattributes"
+        return name in ROOT_FILES
     if name in ROOT_FILES | DOCS:
         return True
     if path.parts[0] in {"Codes", "wba"}:

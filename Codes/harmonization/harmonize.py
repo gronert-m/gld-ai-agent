@@ -5,6 +5,7 @@
     python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
     python3 Codes/harmonization/harmonize.py <survey folder> --section <code>
     python3 Codes/harmonization/harmonize.py <survey folder> --fresh
+    python3 Codes/harmonization/harmonize.py <survey folder> --export-do
 
 The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
@@ -114,8 +115,9 @@ The default command may open billable model sessions after yes: the find
 and the fill of each agent (for LS, the questionnaire read and the fill),
 each within its request limit. (CHANGED 2026-10-05, option B: the lstatus
 session is gone.) A session stops after three consecutive no-progress responses. A saved
-proposal is executed only by the restricted local Python interpreter;
-model-authored code is never run. The result and checker findings are printed
+proposal is executed by the restricted local Python interpreter during
+variable review. Final export may test constrained model repairs in guarded
+Stata, always against the approved results. The result and checker findings are printed
 before the person approves, asks the agent to start another attempt, or
 skips. ``--plan-only`` makes no model or network call unless a response other
 than yes opens the planning agent.
@@ -563,8 +565,26 @@ def continue_with_run(
     # CHANGED (2026-10-01, B4a items 1 and 3): the run gets the start check,
     # so it rebuilds only the agents that the person named and replays the
     # saved work for free.
-    return survey_run.run(survey, screen=screen, confirmation=confirmation,
-                          start=start)
+    status = survey_run.run(survey, screen=screen, confirmation=confirmation,
+                            start=start)
+    if status == 0:
+        return finish_export(survey, screen)
+    return status
+
+
+def export_command(survey: Path, screen: plan_page.Screen, *,
+                   stata_exe: str | None = None) -> int:
+    """Finalize saved approvals, with bounded repair when Stata checks fail."""
+    import export_run
+
+    return export_run.run(survey, screen, stata_exe=stata_exe)
+
+
+def finish_export(survey: Path, screen: plan_page.Screen) -> int:
+    """Finalize the do-file after all whole-survey variable cards are done."""
+    screen.blank()
+    screen.line("You have reached the last GLD variable.")
+    return export_command(survey, screen)
 
 
 # CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the
@@ -726,6 +746,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--plain", action="store_true",
                         help="show the plain screen: no color and no box "
                              "glyphs")
+    parser.add_argument("--export-do", action="store_true",
+                        help="export saved approved code, verify it in Stata, "
+                             "and copy a complete verified do-file to Programs; "
+                             "failed checks may trigger bounded billable repair")
+    parser.add_argument("--stata-exe", default=None,
+                        help="Stata executable for --export-do (otherwise use "
+                             "the saved setting or automatic discovery)")
     parser.add_argument("--gld-schema", type=Path,
                         default=plan_page.DEFAULT_SCHEMA,
                         help="the GLD Schema folder with the VAR "
@@ -761,6 +788,17 @@ def main(argv: list[str] | None = None) -> None:
              "credentials; World Bank network only, not on the VPN) or "
              "desktop (the bank's desktop sign-in)")
     args = parser.parse_args(argv)
+
+    if args.stata_exe and not args.export_do:
+        parser.error("--stata-exe requires --export-do")
+    if args.export_do:
+        if args.fresh or args.section or args.plan_only or args.lstatus_pilot:
+            parser.error("--export-do cannot be combined with run or plan options")
+        if args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():
+            parser.error("--export-do uses the pinned GLD template and schemas")
+        screen = plan_page.Screen(plain=args.plain)
+        sys.exit(export_command(args.survey_dir.resolve(), screen,
+                                stata_exe=args.stata_exe))
 
     if not args.plan_only \
             and args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():

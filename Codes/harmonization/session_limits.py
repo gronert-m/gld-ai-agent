@@ -22,6 +22,10 @@ from typing import Iterable, Mapping
 # B4b-D21). The stop after 3 requests with no progress stays
 # (section_session.MAX_CONSECUTIVE_NO_PROGRESS).
 MAX_SESSION_REQUESTS = 10
+# Automatic do-file finalization has one shared repair session per full test run.
+MAX_EXPORT_REQUESTS = MAX_SESSION_REQUESTS
+MAX_EXPORT_REPAIRS = 3
+MAX_EXPORT_NO_PROGRESS = 3
 # One questionnaire read (the lstatus reader) or one section find.
 MAX_READ_REQUESTS = MAX_SESSION_REQUESTS
 # One fill batch of a section.
