@@ -3323,11 +3323,13 @@ transforms"; it does not claim to be the final target's statistic.
 
 **Do-file export.** `harmonization "<folder>" --export-do` combines the
 saved prep assembly and current approved variable blocks in the standard
-GLD template. It calls no model. The whole-survey review also offers it
-after the last card.
+GLD template. The whole-survey run starts this automatically after the
+last card. Local checks are free; a failed executable draft can start a
+bounded billable repair session.
 
 **Export candidate.** The complete Stata program saved under
-`Work/harmonization/export/<attempt>`, with its report and manifest. It is
+`Work/harmonization/full-test-run/<run>/iteration-001`, with its report
+and manifest. Later repair drafts get separate numbered iterations. It is
 a draft while active variables still need a decision or a valid
 construction. Explicit skips and variables outside the run's scope receive
 missing values. The template may remove columns that are entirely missing.
@@ -3336,7 +3338,15 @@ missing values. The template may remove columns that are entirely missing.
 candidate, with output redirected into Work. Code compares their datasets
 with the confirmed assembly and approved Python results, aligned by the
 unique assembly key. Only a complete candidate that passes can be copied
-to Programs. The exact destination is never overwritten.
+to Programs. Labels and deliberately missing variables are checked too.
+The exact destination is never overwritten.
+
+**Export repair.** An agent uses the existing World Bank connection to
+inspect a failing generated code block and propose mechanical corrections.
+Each accepted correction is saved before Stata runs again. The session
+has at most 10 requests and 3 repair drafts, and stops after 3 requests
+without progress. It cannot revise approvals. Full logs stay local; the
+agent receives code, approved construction details and value-free errors.
 
 ## The fidelity run
 

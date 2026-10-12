@@ -16,6 +16,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -167,6 +168,21 @@ class GuardedRunFakeStataTests(unittest.TestCase):
     def run_code(self, code: str, **kw) -> dict:
         return stata_exec.run_guarded(self.survey, code, str(self.fake),
                                       **kw)
+
+    def test_interrupt_stops_child_before_restoring_data_permissions(self):
+        child = mock.Mock()
+        child.wait.side_effect = KeyboardInterrupt()
+        order = []
+        original_restore = stata_exec._restore_modes
+        def restore(recorded):
+            order.append("restore")
+            return original_restore(recorded)
+        with mock.patch.object(stata_exec.subprocess, "Popen", return_value=child), \
+                mock.patch.object(stata_exec, "_kill", side_effect=lambda proc: order.append("kill")), \
+                mock.patch.object(stata_exec, "_restore_modes", side_effect=restore), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_code('display 1')
+        self.assertEqual(["kill", "restore"], order)
 
     def test_refusal_runs_nothing(self):
         result = stata_exec.run_guarded(self.survey, "shell ls",

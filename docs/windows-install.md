@@ -106,10 +106,17 @@ in a later published release. Creating the development checkout downloads the
 development repository and its history. Routine installation uses only the
 curated release history.
 
-The standalone do-file exporter is a later source addition. Version
-`0.1.0-rc1` does not contain `harmonization --export-do`; consult the next
-release's notes before using it from an installed command. The source
-workflow is described in the [export guide](../Codes/harmonization/export-do.md).
+Automatic do-file finalization is a later source addition. In that source
+flow, a completed whole-survey review creates and tests the do-file;
+`harmonization "<survey>" --export-do` does the same from saved approvals.
+Failed checks may start billable repair, bounded separately at 10 requests,
+3 repair drafts and 3 consecutive requests without progress. Complete
+verified files go to Programs; drafts and reports stay under
+`Work/harmonization/full-test-run`. Section-only runs do not finalize
+automatically. Version `0.1.0-rc1` contains neither automatic finalization
+nor `--export-do`; consult the next release's notes before using them from
+an installed command. See the
+[export guide](../Codes/harmonization/export-do.md).
 
 ## Maintainer release checks
 

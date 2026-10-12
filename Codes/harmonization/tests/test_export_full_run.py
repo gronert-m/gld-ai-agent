@@ -1,0 +1,158 @@
+"""Real Stata failure, scripted repair, approved-value parity and publication.
+
+The survey and model responses are invented. Only Stata is real; the
+readiness runner uses a local script and cannot send a model request.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for folder in (HERE, HERE.parent):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import export_do
+import export_run
+import export_verify
+import plan_page
+import readiness_chat
+from transport_control import RequestControl
+
+
+@unittest.skipUnless(os.environ.get("GLD_STATA_EXE"),
+                     "Set GLD_STATA_EXE for the full local Stata repair run")
+class FullExportRunTests(unittest.TestCase):
+    def test_failed_age_source_is_repaired_verified_and_published_automatically(self):
+        from test_export_do import ExportTests
+        ExportTests.setUpClass()
+        self.addCleanup(ExportTests.tearDownClass)
+        result = ExportTests.result
+        work = ExportTests.fixture.work
+        original = result.path.read_text(encoding="utf-8")
+        age = re.search(r"(?ms)^\s*\*<_age_>\n(.*?)^\s*\*</_age_>", original)
+        self.assertIsNotNone(age)
+        compute = [line for line in age[1].splitlines()
+                   if line.lstrip().startswith("replace ") and " = age if " in line]
+        self.assertEqual(1, len(compute))
+        correct = compute[0]
+        broken = correct.replace(" = age if ", " = gld_missing_age_source if ", 1)
+        damaged = original.replace(correct, broken, 1)
+        result.path.write_text(damaged, encoding="utf-8")
+        manifest = json.loads(result.manifest_path.read_text())
+        # Simulate a generator fault, rather than an unapproved edit after export.
+        manifest["candidate_sha256"] = hashlib.sha256(result.path.read_bytes()).hexdigest()
+        result.manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+        def saved_work():
+            return {str(path.relative_to(work)): path.read_bytes()
+                    for path in work.rglob("*") if path.is_file()
+                    and "full-test-run" not in path.relative_to(work).parts}
+
+        saved_before = saved_work()
+        patch = {"explanation": "Restore the approved age source used by the saved construction.",
+                 "edits": [{"block": "age", "before": broken, "after": correct}]}
+        requests, replies, stopped = [], [], []
+
+        def scripted_builder(provider, system, tools, dispatch, *, observer):
+            self.assertEqual("company", provider)
+            self.assertIn("submit_export_repair", [tool["function"]["name"] for tool in tools])
+            control = RequestControl()
+
+            def turn(opening):
+                failure = json.loads(opening)["failure"]
+                self.assertEqual("failed", failure["status"])
+                self.assertEqual("age", failure["diagnostic"]["block"])
+                self.assertTrue(control.begin_request())
+                requests.append(opening)
+                replies.append(json.loads(dispatch("submit_export_repair", patch)))
+                observer({"request_no": 1, "status": "completed"})
+                # The real runner control must stop before a second model request.
+                stopped.append(control.should_stop())
+                if stopped[-1]:
+                    self.assertFalse(control.begin_request())
+                return ""
+
+            return readiness_chat.ChatRunner(provider, system, [], turn, control=control)
+
+        lines = []
+        screen = plan_page.Screen(say=lines.append, plain=True,
+            ask=lambda _: self.fail("Automatic finalization must not ask another question."))
+        with mock.patch.object(export_do, "export_survey", return_value=result) as generate, \
+                mock.patch.object(readiness_chat, "build_runner", side_effect=scripted_builder) as build, \
+                mock.patch("builtins.input", side_effect=AssertionError("Unexpected sign-in or confirmation")):
+            status = export_run.run(result.survey, screen, stata_exe=os.environ["GLD_STATA_EXE"])
+        self.assertEqual(0, status, "\n".join(lines) + f"\nRepair replies: {replies!r}")
+        generate.assert_called_once_with(result.survey)
+        build.assert_called_once()
+        self.assertEqual(1, len(requests))
+        self.assertEqual([True], stopped)
+        self.assertEqual("saved", replies[0]["status"])
+        self.assertEqual("passed", replies[0]["verification"]["status"])
+
+        first_report = json.loads(result.path.with_suffix(".verification.json").read_text())
+        self.assertEqual("failed", first_report["status"])
+        self.assertEqual("final_run", first_report["phase"])
+        self.assertEqual("age", first_report["repair"]["block"])
+        self.assertIn(111, first_report["repair"]["r_codes"])
+        failed_run = next(run for run in first_report["runs"] if run["phase"] == "final_run")
+        failed_log = Path(failed_run["log_path"])
+        self.assertTrue(failed_log.is_relative_to(result.path.parent))
+        self.assertIn("gld_missing_age_source not found", failed_log.read_text(errors="replace"))
+        self.assertEqual(damaged, result.path.read_text())
+
+        run_root = result.path.parent.parent
+        second = run_root / "iteration-002"
+        repaired_path = second / result.path.name
+        repaired_report = json.loads(repaired_path.with_suffix(".verification.json").read_text())
+        self.assertEqual("passed", repaired_report["status"], repaired_report)
+        self.assertEqual(len(result.included), repaired_report["variables_compared"])
+        self.assertEqual(len(result.aliases), repaired_report["aliases_compared"])
+        self.assertEqual(patch, json.loads((second / "repair.json").read_text()))
+        self.assertIn("passed", (second / "report.md").read_text())
+        repair_manifest = json.loads((second / "export.json").read_text())
+        self.assertEqual(str(result.path), repair_manifest["repair"]["parent_candidate"])
+        self.assertEqual(original, repaired_path.read_text())
+        self.assertEqual(repaired_path.read_bytes(), result.programs_path.read_bytes())
+        self.assertEqual(saved_before, saved_work())
+        self.assertEqual(["iteration-001", "iteration-002"],
+                         sorted(path.name for path in run_root.glob("iteration-*")))
+
+        summary = json.loads((run_root / "repair-summary.json").read_text())
+        self.assertEqual(1, summary["repair_drafts"])
+        self.assertEqual(1, summary["usage"]["requests"])
+        self.assertTrue(summary["audit_complete"])
+        self.assertEqual(1, len((run_root / "repair-requests.jsonl").read_text().splitlines()))
+        events = [json.loads(line) for line in (run_root / "run.jsonl").read_text().splitlines()]
+        self.assertEqual(["failed", "passed"],
+                         [event["status"] for event in events if event["event"] == "verification_finished"])
+        self.assertEqual("published", events[-1]["event"])
+        self.assertIn("Updating harmonization code…", lines)
+        self.assertIn("Saving in Programs folder…", lines)
+
+        # Inspect the actual Stata dataset retained by the passing verifier.
+        import pandas as pd
+        final, final_meta = export_verify._read(Path(repaired_report["final_path"]))
+        _, approved_meta = export_verify._read(result.dataset_path)
+        expected_age = export_do.replay_export(result)["age"]
+        pd.testing.assert_series_equal(
+            pd.Series(expected_age, dtype=float),
+            final.sort_values(export_verify.ROW_TOKEN)["age"].reset_index(drop=True),
+            check_names=False, check_dtype=False)
+        self.assertEqual("Individual age", final_meta.column_names_to_labels["age"])
+        self.assertEqual("Labor status", final_meta.column_names_to_labels["lstatus"])
+        self.assertEqual(approved_meta.column_names_to_labels["age"],
+                         final_meta.column_names_to_labels["age_orig"])
+        self.assertEqual(approved_meta.variable_value_labels.get("age", {}),
+                         final_meta.variable_value_labels.get("age_orig", {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

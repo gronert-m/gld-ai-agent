@@ -74,6 +74,10 @@ The JOB fill counts 20 requests, so the maximum of the run is 190 + 10 =
 200. The new goldens were made with write_golden_files() and checked by
 diff: only "at most 190" becomes "at most 200" (line 12 of the plain file
 and line 14 of the styled file), and the fold does not change.
+
+The automatic-finalization change adds its repair budget to both goldens
+and identifies the existing maximum as harmonization sessions. The diff
+was reviewed to keep all other plan rows unchanged.
 """
 from __future__ import annotations
 
@@ -193,6 +197,32 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("Type yes to confirm the assembled dataset and stop before "
                       f"the harmonization run starts for {fx.SURVEY}", text)
         self.assertIn("run 9 agents in order", text)
+        self.assertNotIn("automatically creates the draft", text)
+        self.assertNotIn("10 extra requests", text)
+
+    def test_new_and_resumed_whole_runs_disclose_finalization_and_repair(self):
+        def check(text):
+            words = " ".join(word for word in text.split() if word != fx.CLOCK)
+            self.assertIn("for harmonization sessions", words)
+            for paragraph in plan_page.EXPORT_PLAN:
+                self.assertIn(paragraph, words)
+            self.assertIn("at most 10 extra requests and 3 repair drafts", words)
+            self.assertIn("3 consecutive requests without progress", words)
+
+        check(self.text())
+        self.plant("empstat")
+        check(self.text())
+        import resume_scan
+        with mock.patch.object(resume_scan, "scan", side_effect=ValueError("unreadable")):
+            check(self.text())
+
+    def test_section_plans_do_not_promise_automatic_finalization(self):
+        for resumed in (False, True):
+            if resumed:
+                self.plant("subnatid1")
+            text = self.text(section="GEO", whole_run=False)
+            self.assertNotIn("automatically creates the draft", text)
+            self.assertNotIn("10 extra requests", text)
 
     def test_the_resumed_form_shows_the_saved_run(self):
         # CHANGED (2026-10-01, B4a item 1): this test was

@@ -630,6 +630,11 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
                 timed_out = True
                 _kill(proc)
                 exit_code = proc.returncode
+            except KeyboardInterrupt:
+                # Finish stopping the child before restoring Data permissions.
+                # Its partial log stays in scratch for the caller's report.
+                _kill(proc)
+                raise
     finally:
         errors = _restore_modes(recorded)
         if recorded:

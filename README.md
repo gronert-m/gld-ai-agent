@@ -25,10 +25,15 @@ The system is organized around two layers: a standing context that encodes the G
 ## Codes
 
 - `Codes/harmonization/harmonize.py`: `harmonization "<survey>"` runs the
-  survey review. `harmonization "<survey>" --export-do` combines saved
-  approved constructions with the prep assembly in one Stata do-file,
-  checks its values locally and publishes a complete verified candidate
-  to Programs. See the [export guide](Codes/harmonization/export-do.md).
+  survey review, then automatically creates and checks the complete Stata
+  do-file after the last variable. `harmonization "<survey>" --export-do`
+  runs that finalization from saved approvals. Initial generation and
+  Stata checks are free; failed checks may trigger billable code repair
+  capped at 10 extra requests and 3 repair drafts, stopping after 3
+  consecutive requests without progress. Only a complete verified file
+  goes to Programs; drafts and reports stay in Work. Section-only runs
+  do not finalize automatically. See the
+  [export guide](Codes/harmonization/export-do.md).
 - `Codes/harmonization/harmonize_compare.py`: the free command
   `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
   variables of a new year with a year that has a GLD do-file, gives each GLD

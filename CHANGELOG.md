@@ -20,7 +20,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-12: export the approved survey to one Stata do-file (hash: pending)
+## 2026-10-12: finish the survey with a logged Stata test run (hash: pending)
+
+What changed: after the last GLD variable is reviewed, harmonization
+creates the draft do-file and tests it automatically. If the generated
+code breaks, an agent can propose a mechanical fix and test a new draft.
+The agent uses the existing World Bank connection, with at most 10 model
+requests, 3 repair drafts and a stop after 3 requests without progress.
+It cannot change approved survey decisions or skipped variables.
+
+Why: the last variable should lead straight to a usable do-file. An error
+should come with its Stata log and a repair attempt, rather than leave the
+person to find where execution stopped.
+
+What you will see: “You have reached the last GLD variable,” followed by
+creating the draft, running Stata, updating code when needed, and saving
+the verified file in Programs under its standard GLD name. Every draft,
+patch and local Stata log stays under Work/harmonization/full-test-run.
+Publication requires matching assembly, approved values and labels. Failed
+or unresolved work stays there with a report; existing Programs files are
+not overwritten. The start screen discloses possible billable repairs.
+The published 0.1.0-rc1 installation still needs a later release to gain
+this feature.
+
+## 2026-10-12: export the approved survey to one Stata do-file (hash: 26ce5419)
 
 What changed: `harmonization "<folder>" --export-do` combines the approved
 prep assembly and variable blocks in the standard GLD template. The whole

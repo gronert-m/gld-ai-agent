@@ -93,6 +93,51 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(before, self.result.path.read_bytes())
         self.assertEqual(before, other.path.read_bytes())
 
+    def test_default_output_is_first_iteration_of_a_new_full_test_run(self):
+        folder = self.result.path.parent
+        self.assertEqual('iteration-001', folder.name)
+        self.assertEqual(self.fixture.work / 'full-test-run', folder.parent.parent)
+        manifest = json.loads(self.result.manifest_path.read_text())
+        self.assertTrue(all(item['attempt'].startswith('variables/')
+                            for item in manifest['records']))
+
+    def test_explicit_iteration_directory_keeps_prior_iterations(self):
+        parent = self.fixture.work / 'full-test-run' / 'explicit-run'
+        parent.mkdir()
+        folder = parent / 'iteration-002'
+        result = export_do.export_survey(self.fixture.survey, run_dir=folder)
+        self.assertEqual(folder, result.path.parent)
+        before = {path.name: path.read_bytes() for path in folder.iterdir()}
+        with self.assertRaisesRegex(export_do.ExportError, 'already exists'):
+            export_do.export_survey(self.fixture.survey, run_dir=folder)
+        self.assertEqual(before, {path.name: path.read_bytes() for path in folder.iterdir()})
+        self.assertTrue(self.result.path.is_file())
+
+    def test_run_directory_must_be_confined_and_have_run_and_iteration(self):
+        root = self.fixture.work / 'full-test-run'
+        invalid = (Path('relative-run/iteration-001'), self.fixture.work / 'outside' / 'iteration-001',
+                   root, root / 'only-run', root / 'run' / '..' / 'iteration-001',
+                   root / 'run' / 'iteration-001' / 'nested')
+        for folder in invalid:
+            with self.subTest(folder=folder), mock.patch.object(export_do.payload_builder, '_assembly_inputs') as load:
+                with self.assertRaises(export_do.ExportError):
+                    export_do.export_survey(self.fixture.survey, run_dir=folder)
+                load.assert_not_called()
+
+    def test_linked_and_broken_link_run_directories_are_refused(self):
+        root = self.fixture.work / 'full-test-run'
+        target = self.fixture.work / 'outside-target'
+        target.mkdir()
+        for name, destination in (('linked-run', target), ('broken-run', target / 'absent')):
+            link = root / name
+            try:
+                link.symlink_to(destination, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f'Directory symlinks are unavailable: {error}')
+            with self.subTest(name=name), self.assertRaisesRegex(export_do.ExportError, 'link or junction'):
+                export_do.export_survey(self.fixture.survey, run_dir=link / 'iteration-001')
+            self.assertFalse((destination / 'iteration-001').exists())
+
     def test_current_pointer_not_historical_approval_selects_output(self):
         pointer = self.fixture.work / 'variables' / 'urban' / 'current.json'
         original = self.restore_after(pointer)

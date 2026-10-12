@@ -484,7 +484,7 @@ class ThePageTests(rebuild.PausedRunCase):
         # 140. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
-        self.assertIn("at most 150 requests in this run", self.stripped(lines))
+        self.assertIn("at most 150 requests for harmonization sessions in this run", self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
 
     def test_every_variable_decided_makes_no_request(self):
@@ -510,7 +510,7 @@ class ThePageTests(rebuild.PausedRunCase):
         # fill of 20. It was 190. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
-        self.assertIn("at most 200 requests in this run", self.stripped(lines))
+        self.assertIn("at most 200 requests for harmonization sessions in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

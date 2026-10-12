@@ -115,8 +115,9 @@ The default command may open billable model sessions after yes: the find
 and the fill of each agent (for LS, the questionnaire read and the fill),
 each within its request limit. (CHANGED 2026-10-05, option B: the lstatus
 session is gone.) A session stops after three consecutive no-progress responses. A saved
-proposal is executed only by the restricted local Python interpreter;
-model-authored code is never run. The result and checker findings are printed
+proposal is executed by the restricted local Python interpreter during
+variable review. Final export may test constrained model repairs in guarded
+Stata, always against the approved results. The result and checker findings are printed
 before the person approves, asks the agent to start another attempt, or
 skips. ``--plan-only`` makes no model or network call unless a response other
 than yes opens the planning agent.
@@ -567,59 +568,23 @@ def continue_with_run(
     status = survey_run.run(survey, screen=screen, confirmation=confirmation,
                             start=start)
     if status == 0:
-        return offer_export(survey, screen)
+        return finish_export(survey, screen)
     return status
 
 
 def export_command(survey: Path, screen: plan_page.Screen, *,
                    stata_exe: str | None = None) -> int:
-    """Export saved approvals and check their standalone Stata file locally."""
-    import export_do
-    import export_verify
+    """Finalize saved approvals, with bounded repair when Stata checks fail."""
+    import export_run
 
+    return export_run.run(survey, screen, stata_exe=stata_exe)
+
+
+def finish_export(survey: Path, screen: plan_page.Screen) -> int:
+    """Finalize the do-file after all whole-survey variable cards are done."""
     screen.blank()
-    screen.box(f"GLD HARMONIZATION · {survey.name} · export do-file")
-    screen.dim("Uses saved approvals. No model calls or gateway sign-in.")
-    try:
-        result = export_do.export_survey(survey)
-        screen.line(f"Do-file: {result.path}")
-        screen.line(f"Export report: {result.report_path}")
-        screen.line(f"Included: {len(result.included)} approved variables.")
-        if result.status == "draft":
-            screen.mark("flag", "Draft: variables still need review. See the export report.",
-                        whole=True)
-        screen.line("Checking the assembly and approved values in Stata.")
-        verification = export_verify.verify_export(result, stata_exe=stata_exe)
-        if verification.get("path"):
-            screen.line(f"Verification report: {verification['path']}")
-        if verification.get("status") != "passed":
-            screen.mark("flag", verification.get("reason") or
-                        "The do-file could not be verified.", whole=True)
-            screen.dim("The candidate is kept in Work. Nothing was copied to Programs.")
-            return 2
-        screen.line("Stata verification passed: the assembly and approved values agree.")
-        if result.status != "ready_for_verification":
-            screen.dim("The draft stays in Work until the pending variables are reviewed.")
-            return 2
-        published = export_verify.publish_export(result)
-        screen.line(f"Do-file ready: {published}")
-        return 0
-    except (export_do.ExportError, export_verify.ExportVerificationError,
-            OSError, ValueError) as error:
-        screen.mark("fail", f"Export stopped: {error}", whole=True)
-        screen.dim("Saved proposals and approvals were kept.")
-        return 1
-
-
-def offer_export(survey: Path, screen: plan_page.Screen) -> int:
-    """Offer the free export once a whole-survey review has finished."""
-    screen.blank()
-    answer = screen.ask("Type yes to export and check the do-file in Stata "
-                        "(no model calls; Enter skips): ")
-    if answer is not None and answer.strip().lower() == "yes":
-        return export_command(survey, screen)
-    screen.dim('Export later with: harmonization "' + str(survey) + '" --export-do')
-    return 0
+    screen.line("You have reached the last GLD variable.")
+    return export_command(survey, screen)
 
 
 # CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the
@@ -784,7 +749,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--export-do", action="store_true",
                         help="export saved approved code, verify it in Stata, "
                              "and copy a complete verified do-file to Programs; "
-                             "no model calls")
+                             "failed checks may trigger bounded billable repair")
     parser.add_argument("--stata-exe", default=None,
                         help="Stata executable for --export-do (otherwise use "
                              "the saved setting or automatic discovery)")

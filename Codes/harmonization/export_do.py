@@ -484,11 +484,50 @@ def control_snapshot(paths):
             for path in paths}
 
 
-def export_survey(survey: Path) -> ExportResult:
-    """Write a fresh candidate from current decisions, retaining every old export."""
+def _candidate_folder(survey: Path, run_dir: Path | None) -> Path:
+    """Choose a new iteration directory under this survey's full test runs."""
+    harmonization = run_common._harmonization_root(survey)
+    root = harmonization / "full-test-run"
+    if run_dir is None:
+        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
+        folder = root / run_id / "iteration-001"
+    else:
+        folder = Path(run_dir)
+        if not folder.is_absolute() or ".." in folder.parts:
+            raise ExportError("run_dir must be an absolute iteration directory without traversal.")
+    try:
+        relative = folder.relative_to(root)
+    except ValueError:
+        raise ExportError("run_dir must stay inside this survey's Work/harmonization/full-test-run.") from None
+    if len(relative.parts) != 2 or any(
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", part)
+            for part in relative.parts):
+        raise ExportError("run_dir must name one run and one iteration below full-test-run.")
+    # Inspect lexical components before resolving them, including broken links.
+    component = harmonization
+    for part in folder.relative_to(harmonization).parts:
+        component = component / part
+        if run_common._link_like(component):
+            raise ExportError("The full-test-run output path cannot contain a link or junction.")
+    try:
+        folder.resolve(strict=False).relative_to(root.resolve(strict=False))
+    except ValueError:
+        raise ExportError("The iteration directory resolves outside full-test-run.") from None
+    if folder.exists():
+        raise ExportError("The iteration directory already exists; choose a new iteration.")
+    return folder
+
+
+def export_survey(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
+    """Write a fresh candidate from current decisions, retaining earlier runs.
+
+    ``run_dir`` is the exact new iteration directory, for example
+    ``<Work>/harmonization/full-test-run/<run-id>/iteration-001``. Omitting
+    it starts a new run at iteration-001. Existing directories are refused.
+    """
     survey = Path(survey).resolve()
     try:
-        return _export(survey)
+        return _export(survey, run_dir=run_dir)
     except ExportError:
         raise
     except (OSError, ValueError, KeyError, TypeError, run_common.RunError,
@@ -496,7 +535,8 @@ def export_survey(survey: Path) -> ExportResult:
         raise ExportError(f"Export could not read the saved survey ({type(error).__name__}): {error}") from error
 
 
-def _export(survey: Path) -> ExportResult:
+def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
+    folder = _candidate_folder(survey, run_dir)
     inputs = payload_builder._assembly_inputs(survey)
     template = template_adapter.Template.from_path()
     scopes = schema_catalog.catalog_scopes()
@@ -606,9 +646,8 @@ def _export(survey: Path) -> ExportResult:
     text = preamble + text[preamble_end:]
     status = ("draft" if any(reason not in {"skipped", "outside active scope"}
                              for reason in pending.values()) else "ready_for_verification")
-    root = run_common._harmonization_root(survey) / "export"
-    run_common._reject_link_components(root, run_common._harmonization_root(survey))
-    folder = root / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12])
+    harmonization = run_common._harmonization_root(survey)
+    _candidate_folder(survey, folder)
     if control_snapshot(initial_controls) != initial_snapshot:
         raise ExportError("A survey decision or input changed while the export was being selected.")
     folder.mkdir(parents=True, exist_ok=False)
@@ -632,7 +671,7 @@ def _export(survey: Path) -> ExportResult:
                                       for value in pending.values())},
                 "preserved_names": aliases, "row_key": list(row_key),
                 "records": [{"variable": r.variable,
-                             "attempt": str(r.attempt.relative_to(root.parent)),
+                             "attempt": str(r.attempt.relative_to(harmonization)),
                              "result_revision": r.result_revision,
                              "approval_sha256": run_common._sha256(r.attempt / "approval.json"),
                              "block_sha256": run_common._sha256(r.attempt / "rendered-block.do")}
