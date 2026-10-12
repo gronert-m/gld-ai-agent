@@ -147,10 +147,26 @@ class InstallTests(unittest.TestCase):
         self.assertIn('start "" /wait /b "C:\\Program Files\\Python\\python.exe"', bat)
         self.assertIn('harmonization %*', bat)
         self.assertIn('\r\n(\r\nstart ', bat)
-        self.assertTrue(bat.endswith('\r\nexit /b\r\n)\r\n'))
+        self.assertTrue(bat.endswith('\r\ncall exit /b %%ERRORLEVEL%%\r\n)\r\n'))
         self.assertNotIn('powershell', bat.lower())
         with self.assertRaises(gld.InstallError):
             gld.bat_text("C:/%secret%/python", "launcher.py", "gld")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows batch execution")
+    def test_batch_preserves_exit_after_removing_itself(self):
+        script = self.root / "remove_launcher.py"
+        script.write_text("from pathlib import Path\nimport sys\n"
+                          "Path(__file__).with_name('trial.bat').unlink()\n"
+                          "raise SystemExit(int(sys.argv[-1]))\n", encoding="utf-8")
+        batch = self.root / "trial.bat"
+        for command in ("gld", "harmonization"):
+            for expected in (0, 2, 37):
+                with self.subTest(command=command, expected=expected):
+                    batch.write_bytes(gld.bat_text(sys.executable, script, command).encode("utf-8"))
+                    result = subprocess.run(["cmd.exe", "/d", "/c", "trial.bat", str(expected)],
+                                            cwd=self.root, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertFalse(batch.exists())
 
     def test_uninstall_restores_previous_launchers_preserves_edits_and_settings(self):
         target = self.root / "bin"
