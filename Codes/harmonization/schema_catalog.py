@@ -850,7 +850,10 @@ def load_guidance(variable, sources):
     import yaml
     path = git_path(sources['files'][variable])
     commit, _branch = guidance_source(variable, sources)
-    raw = subprocess.check_output(['git', 'show', git_object(commit, path)], cwd=REPO)
+    bundled = REPO / 'Codes/install/guidance' / (
+        hashlib.sha256(git_object(commit, path).encode()).hexdigest() + '.md')
+    raw = (bundled.read_bytes() if (REPO / 'release.json').is_file() else
+           subprocess.check_output(['git', 'show', git_object(commit, path)], cwd=REPO))
     text = raw.decode('utf-8')
     match = re.match(r'\A---\s*\n(.*?)\n---\s*\n', text, re.S)
     if not match:

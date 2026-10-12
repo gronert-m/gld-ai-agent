@@ -692,10 +692,21 @@ Part B is built (row Z). These parts wait for the owner:
    page and the "N reused" of the summary line.
 5. The carry fill for the reusable blocks that code does not translate.
 
-### Later: the output
+### The output: one standalone do-file
 
-1. The do-file for the whole survey in template order, and its Stata run.
-   No build holds it yet. Today the run ends at the cards.
+Owner, 2026-10-12: combine the approved assembly with each approved variable
+block in the GLD template. Retain assembly operations and required key
+preparation; omit prep's internal reporting. Build this on harmonization-2
+and align the installer source with it.
+
+The whole-survey review now offers export after the cards. The separate
+`--export-do` command exports saved work without a model call. It generates
+a candidate under Work/harmonization/export, verifies the compact assembly
+and final approved values in local Stata, and copies only a complete,
+verified do-file to Programs. Explicit skips and deferred variables stay
+missing. Unresolved or stale work stays a draft. Existing destination files
+are not overwritten. See [export-do.md](export-do.md) for the behavior and
+installation release boundary.
 
 ### Activities (separate from the builds)
 

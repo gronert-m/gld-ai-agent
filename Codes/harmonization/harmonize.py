@@ -5,6 +5,7 @@
     python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
     python3 Codes/harmonization/harmonize.py <survey folder> --section <code>
     python3 Codes/harmonization/harmonize.py <survey folder> --fresh
+    python3 Codes/harmonization/harmonize.py <survey folder> --export-do
 
 The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
@@ -563,8 +564,62 @@ def continue_with_run(
     # CHANGED (2026-10-01, B4a items 1 and 3): the run gets the start check,
     # so it rebuilds only the agents that the person named and replays the
     # saved work for free.
-    return survey_run.run(survey, screen=screen, confirmation=confirmation,
-                          start=start)
+    status = survey_run.run(survey, screen=screen, confirmation=confirmation,
+                            start=start)
+    if status == 0:
+        return offer_export(survey, screen)
+    return status
+
+
+def export_command(survey: Path, screen: plan_page.Screen, *,
+                   stata_exe: str | None = None) -> int:
+    """Export saved approvals and check their standalone Stata file locally."""
+    import export_do
+    import export_verify
+
+    screen.blank()
+    screen.box(f"GLD HARMONIZATION · {survey.name} · export do-file")
+    screen.dim("Uses saved approvals. No model calls or gateway sign-in.")
+    try:
+        result = export_do.export_survey(survey)
+        screen.line(f"Do-file: {result.path}")
+        screen.line(f"Export report: {result.report_path}")
+        screen.line(f"Included: {len(result.included)} approved variables.")
+        if result.status == "draft":
+            screen.mark("flag", "Draft: variables still need review. See the export report.",
+                        whole=True)
+        screen.line("Checking the assembly and approved values in Stata.")
+        verification = export_verify.verify_export(result, stata_exe=stata_exe)
+        if verification.get("path"):
+            screen.line(f"Verification report: {verification['path']}")
+        if verification.get("status") != "passed":
+            screen.mark("flag", verification.get("reason") or
+                        "The do-file could not be verified.", whole=True)
+            screen.dim("The candidate is kept in Work. Nothing was copied to Programs.")
+            return 2
+        screen.line("Stata verification passed: the assembly and approved values agree.")
+        if result.status != "ready_for_verification":
+            screen.dim("The draft stays in Work until the pending variables are reviewed.")
+            return 2
+        published = export_verify.publish_export(result)
+        screen.line(f"Do-file ready: {published}")
+        return 0
+    except (export_do.ExportError, export_verify.ExportVerificationError,
+            OSError, ValueError) as error:
+        screen.mark("fail", f"Export stopped: {error}", whole=True)
+        screen.dim("Saved proposals and approvals were kept.")
+        return 1
+
+
+def offer_export(survey: Path, screen: plan_page.Screen) -> int:
+    """Offer the free export once a whole-survey review has finished."""
+    screen.blank()
+    answer = screen.ask("Type yes to export and check the do-file in Stata "
+                        "(no model calls; Enter skips): ")
+    if answer is not None and answer.strip().lower() == "yes":
+        return export_command(survey, screen)
+    screen.dim('Export later with: harmonization "' + str(survey) + '" --export-do')
+    return 0
 
 
 # CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the
@@ -726,6 +781,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--plain", action="store_true",
                         help="show the plain screen: no color and no box "
                              "glyphs")
+    parser.add_argument("--export-do", action="store_true",
+                        help="export saved approved code, verify it in Stata, "
+                             "and copy a complete verified do-file to Programs; "
+                             "no model calls")
+    parser.add_argument("--stata-exe", default=None,
+                        help="Stata executable for --export-do (otherwise use "
+                             "the saved setting or automatic discovery)")
     parser.add_argument("--gld-schema", type=Path,
                         default=plan_page.DEFAULT_SCHEMA,
                         help="the GLD Schema folder with the VAR "
@@ -761,6 +823,17 @@ def main(argv: list[str] | None = None) -> None:
              "credentials; World Bank network only, not on the VPN) or "
              "desktop (the bank's desktop sign-in)")
     args = parser.parse_args(argv)
+
+    if args.stata_exe and not args.export_do:
+        parser.error("--stata-exe requires --export-do")
+    if args.export_do:
+        if args.fresh or args.section or args.plan_only or args.lstatus_pilot:
+            parser.error("--export-do cannot be combined with run or plan options")
+        if args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():
+            parser.error("--export-do uses the pinned GLD template and schemas")
+        screen = plan_page.Screen(plain=args.plain)
+        sys.exit(export_command(args.survey_dir.resolve(), screen,
+                                stata_exe=args.stata_exe))
 
     if not args.plan_only \
             and args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():

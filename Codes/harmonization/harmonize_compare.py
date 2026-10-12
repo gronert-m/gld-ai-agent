@@ -755,6 +755,11 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
     """The command. The return value is the exit code."""
     plain = plain or os.environ.get("GLD_PLAIN") == "1"
     screen = plan_page.Screen(say=say, stream=stream, plain=plain)
+    if argv in (["--help"], ["-h"]):
+        screen.line(USAGE)
+        screen.line("Compare the harmonization inputs of two survey folders. "
+                    "The first folder is the completed reference survey.")
+        return 0
     if len(argv) != 2 or any(item.startswith("-") for item in argv):
         screen.mark("fail", "Give two survey folders: " + USAGE, whole=True)
         return 1

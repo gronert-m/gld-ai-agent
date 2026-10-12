@@ -1,0 +1,42 @@
+name: Windows installer checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [harmonization-2, installer]
+    paths:
+      - 'install.py'
+      - 'Codes/install/**'
+      - 'Codes/assembly/**'
+      - 'Codes/harmonization/**'
+      - 'Codes/readiness/managed_source.py'
+      - '.github/workflows/windows-install.yml'
+  pull_request:
+    paths:
+      - 'install.py'
+      - 'Codes/install/**'
+      - 'Codes/assembly/**'
+      - 'Codes/harmonization/**'
+      - 'Codes/readiness/managed_source.py'
+      - '.github/workflows/windows-install.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Lifecycle tests, without network or model calls
+        run: python -m unittest discover -s Codes/install/tests -v
+      - name: Install and invoke the release in a temporary user folder
+        run: python Codes/install/windows_check.py

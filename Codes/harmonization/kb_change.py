@@ -441,8 +441,11 @@ class KBTools:
                  test_seconds: int | None = None,
                  file_seconds: int | None = None, workers: int | None = None,
                  today=None, sleep=time.sleep, echo=None) -> None:
-        self.repo_root = cc._plain_resolve(Path(repo_root or REPO))
+        running_root = cc._plain_resolve(repo_root or REPO)
+        self.repo_root = cc._plain_resolve(cc.development_root(running_root))
         self.avoid = tuple(Path(p) for p in avoid if p)
+        if self.repo_root != running_root:
+            self.avoid += (running_root,)
         self.metadata_dir = Path(metadata_dir) if metadata_dir else None
         self.survey_id = survey_id
         self.log_kind = log_kind
@@ -511,6 +514,7 @@ class KBTools:
                               f"{cc.GIT_SETTING} to the path of git.exe.")
             # CHANGED (2026-10-10, kb-c7-progress): each command ends by the
             # deadline of a dry run.
+            cc.ensure_development(self.repo_root, exe)
             self._git = BoundedGit(exe, self._cap)
         return self._git
 
