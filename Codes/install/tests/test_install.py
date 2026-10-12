@@ -146,7 +146,8 @@ class InstallTests(unittest.TestCase):
         bat = gld.bat_text(r"C:\Program Files\Python\python.exe", r"C:\Users\A B\GLD\launcher.py", "harmonization")
         self.assertIn('start "" /wait /b "C:\\Program Files\\Python\\python.exe"', bat)
         self.assertIn('harmonization %*', bat)
-        self.assertIn('exit /b %ERRORLEVEL%', bat)
+        self.assertIn('\r\n(\r\nstart ', bat)
+        self.assertTrue(bat.endswith('\r\nexit /b\r\n)\r\n'))
         self.assertNotIn('powershell', bat.lower())
         with self.assertRaises(gld.InstallError):
             gld.bat_text("C:/%secret%/python", "launcher.py", "gld")
