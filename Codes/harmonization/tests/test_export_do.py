@@ -98,7 +98,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual('iteration-001', folder.name)
         self.assertEqual(self.fixture.work / 'full-test-run', folder.parent.parent)
         manifest = json.loads(self.result.manifest_path.read_text())
-        self.assertTrue(all(item['attempt'].startswith('variables/')
+        self.assertTrue(all(Path(item['attempt']).parts[0] == 'variables'
                             for item in manifest['records']))
 
     def test_explicit_iteration_directory_keeps_prior_iterations(self):
