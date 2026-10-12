@@ -20,6 +20,68 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-12: correct the Windows installation package (hash: pending)
+
+What changed: installation candidate 0.1.0-rc2 includes the latest do-file
+export and Stata test-run changes, with a new manifest covering every packaged
+file. The installation guide explains how to retry a stopped installation.
+Release checks now verify and install the actual published checkout on both
+supported Windows Python versions, and documentation changes trigger checks.
+
+Why: the installation guide was edited directly on gld-stable after rc1 was
+packaged. Its checksum no longer matched, so setup correctly stopped. Updating
+the old manifest would also break update checks for people already using rc1.
+
+What you will see: the corrected package passes the release-file check and
+continues setup. Existing users can use gld update. A stopped installation can
+pull the corrected package into its source folder and rerun install.py. The
+original release tag and strict file checks remain intact.
+
+## 2026-10-12: finish the survey with a logged Stata test run (hash: pending)
+
+What changed: after the last GLD variable is reviewed, harmonization
+creates the draft do-file and tests it automatically. If the generated
+code breaks, an agent can propose a mechanical fix and test a new draft.
+The agent uses the existing World Bank connection, with at most 10 model
+requests, 3 repair drafts and a stop after 3 requests without progress.
+It cannot change approved survey decisions or skipped variables.
+
+Why: the last variable should lead straight to a usable do-file. An error
+should come with its Stata log and a repair attempt, rather than leave the
+person to find where execution stopped.
+
+What you will see: “You have reached the last GLD variable,” followed by
+creating the draft, running Stata, updating code when needed, and saving
+the verified file in Programs under its standard GLD name. Every draft,
+patch and local Stata log stays under Work/harmonization/full-test-run.
+Publication requires matching assembly, approved values and labels. Failed
+or unresolved work stays there with a report; existing Programs files are
+not overwritten. The start screen discloses possible billable repairs.
+The published 0.1.0-rc1 installation still needs a later release to gain
+this feature.
+
+## 2026-10-12: export the approved survey to one Stata do-file (hash: 26ce5419)
+
+What changed: `harmonization "<folder>" --export-do` combines the approved
+prep assembly and variable blocks in the standard GLD template. The whole
+survey run also offers this after review. Prep's progress messages are
+left out; transformations that affect the data are retained. The exporter
+uses saved work and makes no model calls.
+
+Why: reviewing separate variable cards did not produce a complete program
+that could be run in Stata alone. A combined program also needs a check
+that its assembly, variable order and template cleanup preserve the
+approved values.
+
+What you will see: a candidate and report under Work/harmonization/export.
+Local Stata checks compare actual datasets with the approved assembly and
+Python results. A complete candidate that passes goes to Programs without
+overwriting an existing destination. Unresolved or unverified work stays
+in Work. Explicitly skipped variables stay missing. This source change
+requires a later installation release; it is not in 0.1.0-rc1.
+
+---
+
 ## 2026-10-10: the plan page tests load pandas before they forbid process starts (hash: pending)
 
 What changed: the plan page tests check that the plan page starts no other
