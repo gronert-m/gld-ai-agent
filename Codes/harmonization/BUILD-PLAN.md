@@ -699,14 +699,24 @@ block in the GLD template. Retain assembly operations and required key
 preparation; omit prep's internal reporting. Build this on harmonization-2
 and align the installer source with it.
 
-The whole-survey review now offers export after the cards. The separate
-`--export-do` command exports saved work without a model call. It generates
-a candidate under Work/harmonization/export, verifies the compact assembly
-and final approved values in local Stata, and copies only a complete,
-verified do-file to Programs. Explicit skips and deferred variables stay
-missing. Unresolved or stale work stays a draft. Existing destination files
-are not overwritten. See [export-do.md](export-do.md) for the behavior and
-installation release boundary.
+After the last GLD variable, the whole-survey review automatically creates
+and checks the complete do-file. The separate `--export-do` command uses
+the same flow with saved approvals; section-only runs do not finalize
+automatically. Initial generation and Stata checks make no model calls.
+Failed checks may start billable code repair, with a separate ceiling of
+10 requests and 3 repair drafts, stopping after 3 consecutive requests
+without progress. The new and resumed whole-survey plans disclose that
+ceiling separately from the harmonization session maximum.
+
+Each run keeps its drafts and reports under
+Work/harmonization/full-test-run/<run-id>/iteration-001 and later numbered
+iterations. Local Stata checks compare the compact assembly and final
+approved values. Only a complete verified do-file goes to Programs.
+Explicit skips and deferred variables stay missing. Unresolved, stale or
+unverified work stays a draft; the user receives its report location.
+Existing destination files are not overwritten. See
+[export-do.md](export-do.md) for the behavior and installation release
+boundary. The published `0.1.0-rc1` package does not include this flow.
 
 ### Activities (separate from the builds)
 

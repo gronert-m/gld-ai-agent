@@ -963,13 +963,15 @@ class EntryTests(unittest.TestCase):
         held = run_start.StartCheck(rebuild=frozenset({"GEO"}), scan="scan")
         with mock.patch.object(run_start, "check",
                                return_value=held) as start, \
-                mock.patch.object(survey_run, "run", return_value=0) as whole:
+                mock.patch.object(survey_run, "run", return_value=0) as whole, \
+                mock.patch.object(harmonize, "finish_export", return_value=0) as finish:
             self.assertEqual(0, harmonize.continue_with_run(
                 Path("/survey"), "screen", "confirmation"))
         start.assert_called_once_with(Path("/survey"), "screen", "confirmation",
                                       codes=schema_catalog.AGENT_CODES)
         whole.assert_called_once_with(Path("/survey"), screen="screen",
                                       confirmation="confirmation", start=held)
+        finish.assert_called_once_with(Path("/survey"), "screen")
 
     def test_a_stop_at_the_start_check_runs_nothing(self):
         # Added (2026-10-01, B4a item 6): the other direction. A stop at the

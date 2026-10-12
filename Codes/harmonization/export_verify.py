@@ -16,7 +16,8 @@ from pathlib import Path
 import re
 import sys
 import tempfile
-from typing import Any, Mapping
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -268,23 +269,234 @@ def _alias_values(result, replay: Mapping[str, list], approved) -> dict[str, lis
     return values
 
 
-def _run(result, code: str, exe: str, scratch: str, filename: str) -> Path:
+def _compare_pending(pending: Mapping, actual, meta) -> None:
+    """Skipped and deferred variables may never acquire values during repair."""
+    types = getattr(meta, "readstat_variable_types", {})
+    for name in pending:
+        if name not in actual:
+            continue
+        if any(not _missing(value) and not (types.get(name) == "string" and value == "")
+               for value in actual[name].tolist()):
+            raise ExportVerificationError(f"The final dataset fills pending variable {name}.")
+
+
+def _template_labels(template) -> dict[str, tuple[str, dict]]:
+    """Read the pinned template's literal label commands, without Stata eval."""
+    labels, attached, definitions = {}, {}, {}
+    text = re.sub(r"/\*.*?\*/", "", template.text, flags=re.S)
+    text = re.sub(r"///[^\n]*\n", " ", text)
+    for line in text.splitlines():
+        variable = re.fullmatch(r'\s*(?:label|la)\s+var(?:iable)?\s+(\w+)\s+"([^"]*)"\s*', line)
+        values = re.fullmatch(r"\s*(?:label|la)\s+val(?:ues)?\s+(\w+)\s+(\w+)\s*", line)
+        define = re.fullmatch(r"\s*(?:label|la)\s+(?:de|define)\s+(\w+)\s+(.+)", line)
+        if variable:
+            labels[variable[1]] = variable[2]
+        elif values:
+            attached[values[1]] = values[2]
+        elif define:
+            body = re.sub(r",\s*replace\s*$", "", define[2])
+            pairs = list(re.finditer(r'(-?\d+)\s+"([^"]*)"', body))
+            remainder = re.sub(r'-?\d+\s+"[^"]*"', "", body).strip()
+            if not pairs or remainder:
+                raise ExportVerificationError("Pinned template labels cannot be verified.")
+            definitions[define[1]] = {int(pair[1]): pair[2] for pair in pairs}
+    if set(template.blocks) - set(labels) or set(attached.values()) - set(definitions):
+        raise ExportVerificationError("Pinned template labels are incomplete; verification is unavailable.")
+    return {name: (labels[name], definitions.get(attached.get(name), {})) for name in template.blocks}
+
+
+def _expected_labels(result, manifest: Mapping, approved_meta) -> dict[str, tuple[str, dict]]:
+    # Minimal programmatic fixtures may omit template provenance. Every real
+    # exporter result carries it, and selection snapshots pin that template.
+    if "template" not in manifest:
+        return {}
+    import template_adapter
+    template = template_adapter.Template.from_path()
+    if manifest["template"] != dict(template.provenance or {}):
+        raise ExportVerificationError("The export template provenance changed.")
+    canonical = _template_labels(template)
+    expected = {name: canonical[name] for name in _get(result, "included", ())}
+    for alias, source in (_get(result, "aliases", {}) or {}).items():
+        owners = [record for record in _get(result, "records", ())
+                  if any(entry.get("name") == alias for entry in
+                         ((_get(record, "proposal", {}) or {}).get("preserve_and_compare", {})
+                          or {}).get("preserved_names", []))]
+        if len(owners) == 1 and source in _get(owners[0], "inputs", ()):
+            expected[alias] = canonical[source]
+        else:
+            expected[alias] = (approved_meta.column_names_to_labels.get(source) or "",
+                               approved_meta.variable_value_labels.get(source, {}))
+    return expected
+
+
+def _compare_labels(expected: Mapping[str, tuple[str, dict]], actual, meta) -> None:
+    for name, (label, values) in expected.items():
+        if name not in actual:  # The value checks already require nonmissing outputs.
+            continue
+        if (meta.column_names_to_labels.get(name) or "") != label:
+            raise ExportVerificationError(f"The final dataset has different variable-label metadata for {name}.")
+        if meta.variable_value_labels.get(name, {}) != values:
+            raise ExportVerificationError(f"The final dataset has different value-label metadata for {name}.")
+
+
+def _iteration_scratch(result, name: str) -> Path:
+    """A verification stays beside its candidate, under this survey's Work."""
+    survey = Path(_get(result, "survey")).absolute()
+    work = stata_exec._work_path(survey).absolute()
+    iteration = Path(_get(result, "path")).absolute().parent
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ExportVerificationError("The verification scratch name is invalid.")
+    target = iteration / "stata" / name
+    # macOS may spell the same temporary root /var or /private/var. Allow
+    # that root alias, but reject links inside the survey and iteration.
+    base = work if target.is_relative_to(work) else work.resolve()
+    if not target.is_relative_to(base) or not target.resolve().is_relative_to(work.resolve()):
+        raise ExportVerificationError("The iteration candidate must be inside this survey's Work folder.")
+    for path in (target, *target.parents):
+        if path.is_relative_to(base) and path.is_symlink():
+            raise ExportVerificationError("The iteration path contains a symbolic link.")
+    if any(path.is_symlink() for path in (work, *work.parents) if path.is_relative_to(survey)):
+        raise ExportVerificationError("The Work path contains a symbolic link.")
+    return target.resolve()
+
+
+def _instrument(code: str, candidate: str, phase: str) -> tuple[str, dict]:
+    """Add value-free checkpoints only at known generated block boundaries."""
+    original = {}
+    for number, line in enumerate(candidate.splitlines(), 1):
+        original.setdefault(line.strip(), []).append(number)
+    nonce = uuid.uuid4().hex
+    points, lines = {}, []
+
+    def checkpoint(block, source):
+        number = len(points) + 1
+        locations = original.get(source.strip(), [])
+        points[str(number)] = {"block": block,
+                              "candidate_line": locations[0] if len(locations) == 1 else None}
+        lines.append(f'noisily display "GLD_EXPORT_POINT {nonce} {number}"')
+
+    checkpoint("assembly" if phase == "assembly_run" else "setup", "")
+    for line in code.splitlines():
+        stripped = line.strip()
+        tag = re.fullmatch(r"\*<_([A-Za-z][A-Za-z0-9_]*)_>", stripped)
+        step = re.match(r"\* Step (\d+)\.", stripped)
+        block = (tag.group(1) if tag else
+                 "assembly" if step or stripped.startswith("* Load the master dataset,")
+                 or stripped == ASSEMBLY_END else
+                 "final_cleanup" if stripped == FINAL_KEEP else
+                 "final_save" if stripped == FINAL_SAVE else None)
+        lines.append(line)
+        if block:
+            checkpoint(block, line)
+    return "\n".join(lines) + "\n", {"nonce": nonce, "points": points}
+
+
+_ERROR_MESSAGES = {
+    1: "Execution was interrupted.", 9: "An assertion failed.",
+    100: "A required variable list or expression is missing.",
+    101: "This command does not allow the supplied variable list.",
+    102: "Too few variables were specified.", 103: "Too many variables were specified.",
+    109: "A command encountered a type mismatch.",
+    110: "A variable or label is already defined.",
+    111: "A referenced variable was not found.",
+    130: "An expression is too long.",
+    198: "Stata encountered invalid syntax or an unmatched delimiter.",
+    199: "Stata did not recognize a command.",
+    459: "A merge or uniqueness condition failed.",
+    601: "An input file was not found.", 602: "An output file already exists.",
+    603: "A file could not be opened.", 608: "A file is read-only.",
+    901: "Stata could not allocate the required memory.",
+    2000: "No observations remain for the command.",
+}
+_NONREPAIR_CODES = {1, *range(600, 700), *range(900, 1000)}
+
+
+def _repair_diagnostics(run: Mapping, checkpoints: Mapping, phase: str, log: Path) -> dict:
+    """Only known checkpoint identifiers and canonical messages leave the log."""
+    last = {"block": None, "candidate_line": None}
+    if log.is_file():
+        pattern = re.compile(r"GLD_EXPORT_POINT " + re.escape(checkpoints["nonce"]) + r" (\d+)")
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                match = pattern.fullmatch(line.strip())
+                if match and match.group(1) in checkpoints["points"]:
+                    last = checkpoints["points"][match.group(1)]
+    codes = list(dict.fromkeys(code for code in (run.get("r_codes") or [])
+                              if isinstance(code, int) and not isinstance(code, bool)))
+    messages = [_ERROR_MESSAGES.get(code, f"Stata stopped with return code r({code}).") for code in codes]
+    if run.get("timed_out"):
+        messages.append("The guarded Stata run timed out.")
+    if run.get("refused"):
+        messages.append("The execution guard refused the generated program.")
+    if run.get("error"):
+        messages.append("The local Stata process could not complete.")
+    window = run.get("data_readonly_window") or {}
+    if window.get("restored") is False or window.get("restore_errors"):
+        messages.append("The input file permissions could not be restored.")
+    if run.get("exit") not in (None, 0):
+        messages.append("Stata returned a nonzero process exit status.")
+    return {"phase": phase, **last, "location_kind": "last_started_block",
+            "r_codes": codes, "messages": messages}
+
+
+def _run(result, code: str, exe: str, scratch: str, filename: str, *,
+         record: dict | None = None, before_stata: Callable | None = None) -> Path:
     import template_locals
     folders, _ = template_locals.folders(code)
-    run = stata_exec.run_guarded(
-        Path(_get(result, "survey")), code, exe, scratch_name=scratch,
-        data_roots=[Path(folders["path_in_stata"]).parent],
-        result_dta=filename, timeout_seconds=1200)
+    phase = "assembly_run" if filename == "assembly.dta" else "final_run"
+    directory = _iteration_scratch(result, scratch) / Path(filename).stem
+    directory.mkdir(parents=True, exist_ok=False)
+    log = directory / "run.log"
+    log.write_text(f"Preparing {phase}; Stata has not started.\n", encoding="utf-8")
+    record = record if record is not None else {}
+    record.update(phase=phase, status="started", log_path=str(log), scratch_dir=str(directory),
+                  started_at=datetime.now(timezone.utc).isoformat())
+    receipt = directory / "run.json"
+    receipt.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    candidate = Path(_get(result, "path"))
+    instrumented, checkpoints = _instrument(code, candidate.read_text(encoding="utf-8"), phase)
+    (directory / "checkpoints.json").write_text(json.dumps(checkpoints, indent=2) + "\n", encoding="utf-8")
+    # A named log writes in the already-confined scratch cwd. Precreation
+    # leaves a durable receipt even if Stata cannot launch or is interrupted.
+    instrumented = ('capture log close gld_export_verify\n'
+                    'log using "run.log", text replace name(gld_export_verify)\n' + instrumented)
+    event = {"phase": phase, "candidate_path": str(candidate),
+             "candidate_sha256": _sha(candidate), "log_path": str(log), "scratch_dir": str(directory)}
+    try:
+        if before_stata is not None:
+            before_stata(event)
+        run = stata_exec.run_guarded(
+            Path(_get(result, "survey")), instrumented, exe, scratch_name=str(directory),
+            data_roots=[Path(folders["path_in_stata"]).parent],
+            result_dta=filename, timeout_seconds=1200)
+    except BaseException as error:
+        record.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
+                      error_type=type(error).__name__)
+        receipt.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        raise
+    record.update({key: run.get(key) for key in
+                   ("staged_do", "r_codes", "timed_out", "refused", "exit")})
+    record["batch_log_path"] = run.get("log_path")
+    diagnostics = _repair_diagnostics(run, checkpoints, phase, log)
     changed = run.get("inventory_diff") or {}
-    if (run.get("refused") or run.get("timed_out") or run.get("error")
+    window = run.get("data_readonly_window") or {}
+    permission_failed = window.get("restored") is False or bool(window.get("restore_errors"))
+    failed = (run.get("refused") or run.get("timed_out") or run.get("error")
+            or permission_failed
             or run.get("r_codes") or not run.get("result_dta")
             or run.get("exit") not in (None, 0)
-            or any(changed.get(k) for k in ("added", "removed", "changed"))):
-        details = {key: run.get(key) for key in
-                   ("log_path", "staged_do", "r_codes", "timed_out", "refused", "exit")}
+            or any(changed.get(k) for k in ("added", "removed", "changed")))
+    record["status"] = "failed" if failed else "passed"
+    record["repair"] = diagnostics
+    receipt.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    if failed:
+        repairable = bool(diagnostics["r_codes"] and not any(code in _NONREPAIR_CODES for code in diagnostics["r_codes"])
+                          and not run.get("refused") and not run.get("timed_out") and not run.get("error")
+                          and not permission_failed
+                          and not any(changed.get(k) for k in ("added", "removed", "changed")))
         raise ExportVerificationError(
             "Stata did not complete isolated export verification; inspect its scratch log.",
-            details=details)
+            details={**record, "repairable": repairable})
     return Path(run["result_dta"])
 
 
@@ -299,9 +511,9 @@ def _write_report(result, report: dict) -> None:
     start, end = "<!-- export-verification -->", "<!-- /export-verification -->"
     section = [start, "## Verification", "", f"Status: **{report['status']}**.", "",
                report["reason"], "", f"[Verification record]({_report_path(result).as_posix()})"]
-    log = (report.get("stata") or {}).get("log_path")
-    if log:
-        section += ["", f"[Stata log]({Path(log).as_posix()})"]
+    for run in report.get("runs", []):
+        if run.get("log_path"):
+            section += ["", f"[{run['phase']} log]({Path(run['log_path']).as_posix()})"]
     section += [end]
     if start in text and end in text:
         begin, finish = text.index(start), text.index(end) + len(end)
@@ -311,10 +523,33 @@ def _write_report(result, report: dict) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def verify_export(result, stata_exe: str | None = None) -> dict:
+def _comparison_diagnostics(result, text: str, phase: str, reason: str) -> dict:
+    block = "assembly" if phase == "assembly_compare" else None
+    if phase == "final_compare":
+        match = re.search(r"(?:for|variable) ([A-Za-z][A-Za-z0-9_]*)\.", reason)
+        if match and match.group(1) in {*_get(result, "included", ()), *(_get(result, "pending", {}) or {})}:
+            block = match.group(1)
+    lines = [n for n, line in enumerate(text.splitlines(), 1)
+             if line.strip() == f"*<_{block}_>"] if block else []
+    return {"phase": phase, "block": block, "candidate_line": lines[0] if len(lines) == 1 else None,
+            "location_kind": "comparison", "r_codes": [], "messages": [reason]}
+
+
+def verify_export(result, stata_exe: str | None = None, *,
+                  before_stata: Callable[[dict], None] | None = None) -> dict:
     """Compare isolated Stata outputs with the approved assembly and replay."""
-    report = {"status": "failed", "reason": "Verification did not finish.",
-              "path": str(_report_path(result))}
+    report = {"status": "running", "reason": "Verification did not finish.",
+              "path": str(_report_path(result)), "phase": "preflight", "repairable": False,
+              "repair": {"phase": "preflight", "block": None, "candidate_line": None,
+                         "r_codes": [], "messages": []}, "runs": []}
+    text = ""
+
+    def starting(event):
+        report["phase"] = event["phase"]
+        _write_report(result, report)
+        if before_stata is not None:
+            before_stata(event)
+
     try:
         candidate = Path(_get(result, "path"))
         text = candidate.read_text(encoding="utf-8")
@@ -336,6 +571,7 @@ def verify_export(result, stata_exe: str | None = None) -> dict:
         if not exe or not Path(exe).is_file():
             report.update(status="unavailable", reason="A local Stata executable is unavailable.")
         else:
+            report["phase"] = "replay"
             import export_do
             expected_values = export_do.replay_export(result)
             if set(expected_values) != set(_get(result, "included", ())):
@@ -343,26 +579,69 @@ def verify_export(result, stata_exe: str | None = None) -> dict:
             approved, approved_meta = _read(Path(_get(result, "dataset_path")))
             if any(str(c).startswith("_gld_export_") for c in approved):
                 raise ExportVerificationError("The input already contains the validation row token.")
-            scratch = "export_verify_" + uuid.uuid4().hex
-            assembly_path = _run(result, prefix, str(exe), scratch, "assembly.dta")
+            aliases = _alias_values(result, expected_values, approved)
+            labels = _expected_labels(result, manifest, approved_meta)
+            scratch = "check-" + uuid.uuid4().hex[:8]
+            report["phase"] = "assembly_run"
+            assembly_run = {"phase": "assembly_run"}
+            report["runs"].append(assembly_run)
+            assembly_path = _run(result, prefix, str(exe), scratch, "assembly.dta",
+                                 record=assembly_run, before_stata=starting)
+            report["phase"] = "assembly_compare"
             assembled, assembled_meta = _read(assembly_path)
             _compare_assembly(approved, assembled, approved_meta, assembled_meta, keys)
-            final_path = _run(result, final_code, str(exe), scratch, "final.dta")
+            report["phase"] = "final_run"
+            final_run = {"phase": "final_run"}
+            report["runs"].append(final_run)
+            final_path = _run(result, final_code, str(exe), scratch, "final.dta",
+                              record=final_run, before_stata=starting)
+            report["phase"] = "final_compare"
             final, final_meta = _read(final_path)
             compared = _compare_final(expected_values, final, final_meta, approved, keys,
-                                      _get(result, "aliases", {}) or {},
-                                      _alias_values(result, expected_values, approved))
+                                      _get(result, "aliases", {}) or {}, aliases)
+            _compare_pending(_get(result, "pending", {}) or {}, final, final_meta)
+            _compare_labels(labels, final, final_meta)
+            report["phase"] = "input_recheck"
             if before != _snapshots(result, text):
                 raise ExportVerificationError("An export input changed during verification.")
             report.update(status="passed", reason="Assembly and approved variable values match.",
+                          phase="complete",
                           inputs=before, assembly_path=str(assembly_path),
                           final_path=str(final_path), **compared)
     except ExportVerificationError as error:
-        report["reason"] = str(error)
+        report.update(status="failed", reason=str(error))
         if error.details:
             report["stata"] = error.details
+            report["repair"] = error.details.get("repair", report["repair"])
+            report["repairable"] = bool(error.details.get("repairable"))
+        elif report["phase"] in {"assembly_compare", "final_compare"}:
+            report["repair"] = _comparison_diagnostics(result, text, report["phase"], str(error))
+            report["repairable"] = not any(word in str(error) for word in
+                                          ("required", "unverified", "replay has a different row count"))
+    except KeyboardInterrupt:
+        report.update(status="interrupted", reason="Verification was interrupted; no program was published.")
+        report["repair"]["phase"] = report["phase"]
+        _write_report(result, report)
+        raise
     except Exception as error:  # A missing dependency or unsupported replay is unverified.
-        report["reason"] = f"Export verification could not finish ({type(error).__name__})."
+        report.update(status="failed", reason=f"Export verification could not finish ({type(error).__name__}).")
+    if report["repairable"]:
+        # A Stata error must not invite repairs against approvals or inputs
+        # that changed while that failing process was running.
+        try:
+            stable = before == _snapshots(result, text)
+        except (OSError, ValueError):
+            stable = False
+        if not stable:
+            report.update(phase="input_recheck", repairable=False,
+                          reason="An export input changed during verification.")
+            report["repair"] = {"phase": "input_recheck", "block": None,
+                                "candidate_line": None, "r_codes": [],
+                                "messages": [report["reason"]]}
+    if not report["repairable"]:
+        report["repair"]["phase"] = report["phase"]
+        if report["status"] not in {"passed", "running"} and not report["repair"]["messages"]:
+            report["repair"]["messages"] = [report["reason"]]
     _write_report(result, report)
     return report
 

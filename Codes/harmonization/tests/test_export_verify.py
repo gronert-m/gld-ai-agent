@@ -78,6 +78,9 @@ class TestValues(ExportFixture):
         self.assertEqual("failed", report["status"])
         self.assertIn("age", report["reason"])
         self.assertNotIn("999", json.dumps(report))
+        self.assertTrue(report["repairable"])
+        self.assertEqual("final_compare", report["repair"]["phase"])
+        self.assertEqual("age", report["repair"]["block"])
 
     def test_missing_and_nonunique_keys_never_fall_back_to_row_position(self):
         for keys in ((), ("absent",), ("age",)):
@@ -123,6 +126,7 @@ class TestValues(ExportFixture):
         with mock.patch.object(verify, "_run") as run:
             report = verify.verify_export(self.result, stata_exe="/nonexistent/stata")
         self.assertEqual("unavailable", report["status"], report)
+        self.assertFalse(report["repairable"])
         run.assert_not_called()
 
     def test_candidate_mutation_refuses_before_running(self):
@@ -144,7 +148,55 @@ class TestValues(ExportFixture):
             report = verify.verify_export(self.result, stata_exe=sys.executable)
         self.assertEqual("failed", report["status"])
         self.assertIn("selection input changed", report["reason"])
+        self.assertFalse(report["repairable"])
         run.assert_not_called()
+
+    def test_pending_variables_must_stay_missing_or_absent(self):
+        self.result.pending = {"raw_age": "explicitly_skipped"}
+        report = self.finish()
+        self.assertEqual("failed", report["status"], report)
+        self.assertIn("pending variable raw_age", report["reason"])
+        self.assertTrue(report["repairable"])
+        self.assertEqual("raw_age", report["repair"]["block"])
+        actual = pd.DataFrame({"numeric": [None], "string": [""]})
+        meta = SimpleNamespace(readstat_variable_types={"numeric": "double", "string": "string"})
+        verify._compare_pending({"numeric": "skipped", "string": "deferred", "absent": "draft"}, actual, meta)
+        actual.loc[0, "string"] = " "
+        with self.assertRaisesRegex(verify.ExportVerificationError, "string"):
+            verify._compare_pending({"string": "skipped"}, actual, meta)
+
+    def test_canonical_and_preserved_alias_labels_are_checked(self):
+        import template_adapter
+        template = template_adapter.Template.from_path()
+        meta = SimpleNamespace(column_names_to_labels={"age": "Original survey age"},
+                               variable_value_labels={"age": {20: "Twenty"}})
+        expected = verify._expected_labels(self.result, {"template": template.provenance}, meta)
+        self.assertEqual(("Individual age", {}), expected["age"])
+        self.assertEqual(("Original survey age", {20: "Twenty"}), expected["raw_age"])
+        actual = pd.DataFrame({"age": [20.1], "raw_age": [20.]})
+        final_meta = SimpleNamespace(column_names_to_labels={"age": "Individual age", "raw_age": "Original survey age"},
+                                     variable_value_labels={"raw_age": {20: "Twenty"}})
+        verify._compare_labels(expected, actual, final_meta)
+        final_meta.column_names_to_labels["age"] = ""
+        with self.assertRaisesRegex(verify.ExportVerificationError, "variable-label metadata for age"):
+            verify._compare_labels(expected, actual, final_meta)
+        final_meta.column_names_to_labels["age"] = "Individual age"
+        final_meta.variable_value_labels["raw_age"] = {}
+        with self.assertRaisesRegex(verify.ExportVerificationError, "value-label metadata for raw_age"):
+            verify._compare_labels(expected, actual, final_meta)
+        self.result.records = (SimpleNamespace(inputs=("age",), proposal={"preserve_and_compare": {
+            "preserved_names": [{"name": "raw_age", "source_id": "age"}]}}),)
+        expected = verify._expected_labels(self.result, {"template": template.provenance}, meta)
+        self.assertEqual(("Individual age", {}), expected["raw_age"])
+
+    def test_canonical_value_labels_are_taken_from_pinned_template(self):
+        import template_adapter
+        expected = verify._template_labels(template_adapter.Template.from_path())
+        self.assertEqual(("Labor status", {1: "Employed", 2: "Unemployed", 3: "Non-LF"}), expected["lstatus"])
+        actual = pd.DataFrame({"lstatus": [1.]})
+        meta = SimpleNamespace(column_names_to_labels={"lstatus": "Labor status"}, variable_value_labels={})
+        with self.assertRaisesRegex(verify.ExportVerificationError, "value-label metadata for lstatus"):
+            verify._compare_labels({"lstatus": expected["lstatus"]}, actual, meta)
 
     def test_validation_changes_only_generated_save_and_keep(self):
         text = self.result.path.read_text()
@@ -237,7 +289,9 @@ class TestPublication(ExportFixture):
             with self.assertRaises(verify.ExportVerificationError) as raised:
                 verify._run(self.result, self.result.path.read_text(), "stata", "scratch", "assembly.dta")
         self.assertEqual([109], raised.exception.details["r_codes"])
-        self.assertEqual("/scratch/failed.log", raised.exception.details["log_path"])
+        self.assertEqual("/scratch/failed.log", raised.exception.details["batch_log_path"])
+        self.assertTrue(Path(raised.exception.details["log_path"]).is_file())
+        self.assertTrue(raised.exception.details["repairable"])
 
     def test_nonzero_stata_exit_fails_even_with_saved_file_and_no_r_code(self):
         outcome = {"exit": 7, "r_codes": [], "result_dta": str(self.approved)}
@@ -245,6 +299,125 @@ class TestPublication(ExportFixture):
             with self.assertRaises(verify.ExportVerificationError) as raised:
                 verify._run(self.result, self.result.path.read_text(), "stata", "scratch", "assembly.dta")
         self.assertEqual(7, raised.exception.details["exit"])
+        self.assertFalse(raised.exception.details["repairable"])
+
+
+class TestRunDiagnostics(ExportFixture):
+    def test_log_is_announced_before_stata_and_failure_feedback_is_scrubbed(self):
+        events = []
+        code = self.result.path.read_text().replace("generate float age", "*<_age_>\ngenerate float age")
+        self.result.path.write_text(code)
+
+        def announce(event):
+            log = Path(event["log_path"])
+            self.assertTrue(log.is_relative_to(self.result.path.parent.resolve()))
+            self.assertIn("Stata has not started", log.read_text())
+            receipt = json.loads(log.with_name("run.json").read_text())
+            self.assertEqual("started", receipt["status"])
+            events.append(event)
+
+        def run(survey, instrumented, executable, **kwargs):
+            self.assertEqual(1, len(events))
+            directory = Path(kwargs["scratch_name"])
+            points = json.loads((directory / "checkpoints.json").read_text())
+            age_point = next(number for number, item in points["points"].items() if item["block"] == "age")
+            marker = f"GLD_EXPORT_POINT {points['nonce']} {age_point}"
+            (directory / "run.log").write_text(
+                marker + '\nPRIVATE_RESPONDENT_VALUE 99887766\n'
+                '. noisily display "GLD_EXPORT_POINT bogus 999"\n')
+            return {"r_codes": [109], "exit": 0, "result_dta": None,
+                    "log_tail": "PRIVATE_RESPONDENT_VALUE 99887766"}
+
+        with mock.patch.object(verify.stata_exec, "run_guarded", side_effect=run):
+            with self.assertRaises(verify.ExportVerificationError) as raised:
+                verify._run(self.result, code, "stata", "diagnostic", "final.dta", before_stata=announce)
+        details = raised.exception.details
+        self.assertTrue(details["repairable"])
+        self.assertEqual("final_run", details["repair"]["phase"])
+        self.assertEqual("age", details["repair"]["block"])
+        self.assertEqual(code.splitlines().index("*<_age_>") + 1, details["repair"]["candidate_line"])
+        self.assertEqual([109], details["repair"]["r_codes"])
+        self.assertNotIn("99887766", json.dumps(details))
+        self.assertNotIn("PRIVATE_RESPONDENT", json.dumps(details))
+        receipt = json.loads(Path(details["log_path"]).with_name("run.json").read_text())
+        self.assertEqual("failed", receipt["status"])
+
+    def test_operational_failures_are_not_repairable(self):
+        outcomes = [
+            {"r_codes": [601]}, {"r_codes": [603]}, {"r_codes": [109], "timed_out": True},
+            {"r_codes": [109], "refused": True}, {"r_codes": [109], "error": "Permission denied"},
+            {"r_codes": [109], "inventory_diff": {"changed": ["Raw/Data/Stata/persons.dta"]}},
+            {"r_codes": [109], "data_readonly_window": {"restored": False}},
+        ]
+        for number, outcome in enumerate(outcomes):
+            with self.subTest(outcome=outcome), mock.patch.object(verify.stata_exec, "run_guarded", return_value=outcome):
+                with self.assertRaises(verify.ExportVerificationError) as raised:
+                    verify._run(self.result, self.result.path.read_text(), "stata", f"failure_{number}", "assembly.dta")
+                self.assertFalse(raised.exception.details["repairable"])
+                self.assertTrue(Path(raised.exception.details["log_path"]).is_file())
+
+    def test_success_keeps_local_log_and_receipt(self):
+        record = {}
+        with mock.patch.object(verify.stata_exec, "run_guarded", return_value={
+                "exit": 0, "r_codes": [], "result_dta": str(self.approved)}):
+            path = verify._run(self.result, self.result.path.read_text(), "stata", "success", "assembly.dta", record=record)
+        self.assertEqual(self.approved, path)
+        self.assertEqual("passed", record["status"])
+        self.assertTrue(Path(record["log_path"]).is_file())
+        self.assertEqual("passed", json.loads(Path(record["scratch_dir"], "run.json").read_text())["status"])
+
+    def test_interrupt_preserves_receipt_and_verification_report(self):
+        events = []
+        with mock.patch.dict(sys.modules, {"export_do": SimpleNamespace(replay_export=lambda result: self.expected)}), \
+                mock.patch.object(verify.stata_exec, "run_guarded", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                verify.verify_export(self.result, stata_exe=sys.executable, before_stata=events.append)
+        self.assertEqual(1, len(events))
+        log = Path(events[0]["log_path"])
+        self.assertTrue(log.is_file())
+        self.assertEqual("interrupted", json.loads(log.with_name("run.json").read_text())["status"])
+        report = json.loads(verify._report_path(self.result).read_text())
+        self.assertEqual("interrupted", report["status"])
+        self.assertEqual("assembly_run", report["phase"])
+        self.assertFalse(report["repairable"])
+        self.assertFalse(self.result.programs_path.exists())
+
+    def test_candidates_outside_work_and_symlink_iterations_are_refused(self):
+        original = self.result.path
+        self.result.path = self.survey / "Programs" / "elsewhere.do"
+        with self.assertRaisesRegex(verify.ExportVerificationError, "inside.*Work"):
+            verify._iteration_scratch(self.result, "outside")
+        self.result.path = original
+        link = self.work / "linked"
+        target = self.work / "real"
+        target.mkdir()
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except OSError:
+            self.skipTest("Symbolic links are unavailable on this platform")
+        self.result.path = link / "candidate.do"
+        with self.assertRaisesRegex(verify.ExportVerificationError, "symbolic link"):
+            verify._iteration_scratch(self.result, "linked")
+
+    def test_input_change_after_runs_remains_nonrepairable(self):
+        snapshots = verify._snapshots(self.result, self.result.path.read_text())
+        with mock.patch.object(verify, "_snapshots", side_effect=[snapshots, {**snapshots, "new": "changed"}]):
+            report = self.finish()
+        self.assertEqual("failed", report["status"])
+        self.assertEqual("input_recheck", report["phase"])
+        self.assertFalse(report["repairable"])
+
+    def test_input_change_during_failed_stata_run_does_not_invite_repair(self):
+        def run(*args, **kwargs):
+            (self.raw / "persons.dta").write_bytes(b"changed input")
+            return {"exit": 0, "r_codes": [109]}
+        with mock.patch.dict(sys.modules, {"export_do": SimpleNamespace(replay_export=lambda result: self.expected)}), \
+                mock.patch.object(verify.stata_exec, "run_guarded", side_effect=run):
+            report = verify.verify_export(self.result, stata_exe=sys.executable)
+        self.assertEqual("failed", report["status"])
+        self.assertEqual("input_recheck", report["phase"])
+        self.assertFalse(report["repairable"])
+        self.assertIn("input changed", report["repair"]["messages"][0])
 
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "Set GLD_STATA_EXE for local Stata parity")
@@ -253,8 +426,31 @@ class TestRealStata(ExportFixture):
         with mock.patch.dict(sys.modules, {"export_do": SimpleNamespace(replay_export=lambda result: self.expected)}):
             report = verify.verify_export(self.result, stata_exe=os.environ["GLD_STATA_EXE"])
         self.assertEqual("passed", report["status"], report)
+        self.assertEqual(2, len(report["runs"]))
+        for run in report["runs"]:
+            self.assertEqual("passed", run["status"])
+            self.assertTrue(Path(run["log_path"]).is_file())
+            self.assertTrue(Path(run["log_path"]).is_relative_to(self.result.path.parent.resolve()))
         self.assertFalse((self.survey / "ActualOutput").exists())
         self.assertFalse(self.result.programs_path.exists())
+
+    def test_real_stata_failure_identifies_last_started_variable_block(self):
+        text = self.result.path.read_text().replace("generate float age = raw_age + 0.1",
+                                                   '*<_age_>\ngenerate float age = "bad"\n*</_age_>')
+        self.result.path.write_text(text)
+        manifest = json.loads(self.result.manifest_path.read_text())
+        manifest["candidate_sha256"] = verify._sha(self.result.path)
+        self.result.manifest_path.write_text(json.dumps(manifest))
+        with mock.patch.dict(sys.modules, {"export_do": SimpleNamespace(replay_export=lambda result: self.expected)}):
+            report = verify.verify_export(self.result, stata_exe=os.environ["GLD_STATA_EXE"])
+        self.assertEqual("failed", report["status"], report)
+        self.assertTrue(report["repairable"], report)
+        self.assertEqual("final_run", report["phase"])
+        self.assertEqual("age", report["repair"]["block"])
+        self.assertIn(109, report["repair"]["r_codes"])
+        self.assertEqual(text.splitlines().index("*<_age_>") + 1, report["repair"]["candidate_line"])
+        self.assertTrue(Path(report["runs"][-1]["log_path"]).is_file())
+        self.assertFalse((self.survey / "ActualOutput").exists())
 
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "Set GLD_STATA_EXE for local Stata parity")

@@ -81,6 +81,7 @@ if str(READINESS) not in sys.path:
 
 import progress  # noqa: E402
 import theme  # noqa: E402
+import session_limits  # noqa: E402
 
 # The GLD Schema folder of the repository, relative to its root.
 GLD_SCHEMA = Path("Environment Prepping") / "GLD Schema"
@@ -174,15 +175,25 @@ ALL_DECIDED = "Every variable has a decision."
 RESUME_PROMPT = ("Continue where you left off at {variable}? Type yes to "
                  "continue the run for {survey}; any other response spawns an "
                  "agent. ")
-REPLAY_PROMPT = ("Type yes to replay the run for free and show its summary for "
-                 "{survey}; any other response spawns an agent. ")
+REPLAY_PROMPT = ("Type yes to replay saved cards for free, show the summary and "
+                 "finalize the do-file for {survey}; any other response spawns "
+                 "an agent. ")
 # The line of a resumed run when the saved run cannot be read (decision D19).
-SAVED_RUN_LINE = ("A saved run exists. yes resumes it. A model request starts "
-                  "only when a variable needs one.")
+SAVED_RUN_LINE = ("A saved run exists. yes resumes it. A harmonization model "
+                  "request starts only when a variable needs one.")
 # CHANGED (2026-10-01, B4b simulation fix F3): the maximum of a resumed run.
 # Before, only the page of a first run gave "at most 200 requests in all".
-REQUESTS_LEFT = "at most {count} requests in this run"
-NO_REQUEST_LEFT = "no model request in this run"
+REQUESTS_LEFT = "at most {count} requests for harmonization sessions in this run"
+NO_REQUEST_LEFT = "no model request for harmonization sessions in this run"
+EXPORT_PLAN = (
+    "After the last GLD variable, the run automatically creates the draft "
+    "do-file, checks it in Stata and saves a complete verified file in Programs.",
+    "Initial generation and Stata checks are free. Failed checks may start "
+    f"billable code repair automatically: at most {session_limits.MAX_EXPORT_REQUESTS} extra requests and "
+    f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts; stop after "
+    f"{session_limits.MAX_EXPORT_NO_PROGRESS} consecutive requests without progress.",
+    "If finalization cannot finish, the draft and report stay in Work.",
+)
 # CHANGED (2026-10-02, the fresh run): the third answer at the resume prompt
 # (fresh_run.ANSWER). Owner, 2026-10-02: "yes --fresh would be good.. put
 # that in the pipeline". The brief: "The resume prompt gets a third answer,
@@ -778,6 +789,7 @@ class PlanPage:
         s = self.screen
         if not self.confirmation_only and self.resuming():
             self.saved_run()
+            self.export_plan()
             return
         s.rule("planned harmonization run" if self.confirmation_only
                else "what this run does")
@@ -822,7 +834,8 @@ class PlanPage:
                 counts.append(part + ",")
         counts[-1] = counts[-1][:-1]
         limit = ("each agent: one questionnaire read and one fill; at most "
-                 f"{session_limits.max_requests(agents)} requests in all")
+                 f"{session_limits.max_requests(agents)} requests in all "
+                 "for harmonization sessions")
         for piece in [*counts, *textwrap.wrap(limit, 60)]:
             s.dim(piece, 7)
         self.row(4, "calculate and check", s.c("dim", "free, local Python"),
@@ -845,6 +858,15 @@ class PlanPage:
             s.dim(waiting)
         if self.confirmation_only:
             self.failed_finds()
+        else:
+            self.export_plan()
+
+    def export_plan(self) -> None:
+        """Disclose finalization and its separate repair budget before yes."""
+        self.screen.blank()
+        for paragraph in EXPORT_PLAN:
+            for line in textwrap.wrap(paragraph, LINE_LIMIT - 2):
+                self.screen.dim(line)
 
     def failed_finds(self) -> None:
         """The failed finds of --plan-only (Added 2026-10-03, retry

@@ -1,0 +1,250 @@
+"""Automatic repair boundaries and persistence, using a scripted agent."""
+from dataclasses import replace
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import export_do
+import export_repair as repair
+import export_run
+import export_verify
+import plan_page
+import template_locals
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.survey = Path(tmp.name).resolve() / 'TST_2026_LFS'
+        self.folder = self.survey / 'Work/harmonization/full-test-run/test/iteration-001'
+        self.folder.mkdir(parents=True)
+        raw = self.survey / 'Data/Stata'
+        raw.mkdir(parents=True)
+        (raw / 'persons.dta').write_bytes(b'invented raw fixture')
+        data = self.survey / 'Work/assembled.dta'
+        data.write_bytes(b'invented approved fixture')
+        self.text = '\n'.join(['clear', f'local path_in_stata "{raw.as_posix()}"',
+            'local path_output "unused"', 'local out_file "final.dta"',
+            template_locals.HEAD_13, 'use "`path_in_stata\'/persons.dta", clear',
+            'gen byte helper = 1', export_verify.ASSEMBLY_END,
+            '*<_age_>', 'gen double age = bad_age', 'label var age "Age in years"',
+            '*</_age_>', '*<_male_>', 'gen byte male = .', '*</_male_>',
+            export_verify.FINAL_KEEP, 'keep id age male', export_verify.FINAL_SAVE,
+            'save "`path_output\'/`out_file\'", replace', ''])
+        path = self.folder / 'TST_2026_LFS_V01_M_V01_A_GLD_ALL.do'
+        path.write_text(self.text)
+        manifest = self.folder / 'export.json'
+        manifest.write_text(json.dumps({'candidate_sha256': repair._digest(self.text),
+            'dataset_sha256': export_verify._sha(data)}))
+        report = self.folder / 'report.md'
+        report.write_text('Stata verification has not run.\n')
+        self.result = export_do.ExportResult(path, report, manifest, ('age',), {'male': 'skipped'},
+            'ready_for_verification', self.survey, data,
+            self.survey / 'Programs' / path.name, row_key=('id',),
+            plan={'master': 'persons.dta', 'master_key': ['id'], 'steps': []})
+        self.failure = {'status': 'failed', 'repairable': True, 'repair': {
+            'phase': 'final_run', 'block': 'age', 'candidate_line': 12, 'r_codes': [111],
+            'messages': ['variable not found']}, 'reason': 'Stata stopped.'}
+        self.patch = {'explanation': 'Use the approved source variable name.',
+            'edits': [{'block': 'age', 'before': 'gen double age = bad_age',
+                       'after': 'gen double age = raw_age'}]}
+        self.lines = []
+
+    def session(self, verify=None, factory=None):
+        return repair.RepairSession(self.result, self.failure, say=self.lines.append,
+            verify=verify or (lambda result: {'status': 'passed'}), runner_factory=factory)
+
+
+class Patches(Fixture):
+    def test_simple_fix_keeps_labels_markers_and_skipped_block(self):
+        fixed = repair.apply_edits(self.result, self.text, self.patch['edits'])
+        self.assertIn('gen double age = raw_age', fixed)
+        self.assertIn('label var age "Age in years"', fixed)
+        self.assertIn('gen byte male = .', fixed)
+
+    def test_conditioned_compute_and_safe_conversion_options(self):
+        for line in ("replace `result' = age if (`scope' == 1) & !missing(age)",
+                     'tostring age, replace format(%12.0f)',
+                     'destring age, replace ignore(" ")'):
+            with self.subTest(line=line):
+                repair._compute_lines(line)
+
+    def test_blocks_io_and_compute_escape_routes(self):
+        bad = ['shell dir', 'quietly shell dir', 'capture replace age = 1',
+            'gen age = 1; shell dir', 'gen age = 1 ///', 'gen age = 1\n}',
+            'gen age = 1 /*', 'gen age = 1 // hide', 'gen age = 1\n#delimit ;',
+            'gen age = filewrite("/tmp/out", "x")', 'gen age = fileread("/tmp/private")',
+            "gen age = file`missing'write(\"/tmp/out\", \"x\")",
+            "gen age = `function'(1)", 'egen age = arbitrary_ado(raw_age)',
+            'egen age = group(raw_age), label', 'recode age (1=1 "bad"), gen(other)',
+            'label var age "changed"', 'gen age = $ANYTHING', 'local fn filewrite',
+            'rename age male\nuse "elsewhere.dta"']
+        for after in bad:
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                repair.apply_edits(self.result, self.text,
+                    [{**self.patch['edits'][0], 'after': after}])
+
+    def test_rejects_skips_partial_lines_and_noops(self):
+        for edits in ([{'block': 'male', 'before': 'gen byte male = .', 'after': 'gen byte male = 1'}],
+                      [{'block': 'age', 'before': 'gen double age', 'after': 'gen double age2'}],
+                      [{**self.patch['edits'][0], 'after': self.patch['edits'][0]['before']}],
+                      [{'block': 'assembly', 'before': 'use "`path_in_stata\'/persons.dta", clear',
+                        'after': 'use "elsewhere.dta", clear'}]):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                repair.apply_edits(self.result, self.text, edits)
+
+    def test_assembly_remains_editable_after_first_patch(self):
+        edits = [{'block': 'assembly', 'before': 'gen byte helper = 1', 'after': 'gen byte helper = 2'}]
+        text = repair.apply_edits(self.result, self.text, edits)
+        text = repair.apply_edits(self.result, text,
+            [{'block': 'assembly', 'before': 'gen byte helper = 2', 'after': 'gen byte helper = 3'}])
+        self.assertIn('gen byte helper = 3', text)
+
+
+class Session(Fixture):
+    def test_draft_is_on_disk_before_verification_and_old_iteration_survives(self):
+        def verify(result):
+            self.assertEqual('iteration-002', result.path.parent.name)
+            self.assertTrue(result.path.is_file())
+            self.assertTrue((result.path.parent / 'repair.json').is_file())
+            self.assertEqual(self.text, self.result.path.read_text())
+            return {'status': 'passed'}
+        session = self.session(verify)
+        reply = json.loads(session.dispatch('submit_export_repair', self.patch))
+        self.assertEqual('saved', reply['status'], reply)
+        self.assertEqual('passed', session.report['status'])
+        self.assertTrue(session.should_stop())
+        self.assertNotEqual(self.result.path, session.result.path)
+
+    def test_crlf_parent_and_new_draft_use_actual_byte_hashes(self):
+        self.result.path.write_bytes(self.text.replace("\n", "\r\n").encode())
+        parent_hash = export_verify._sha(self.result.path)
+        session = self.session()
+        reply = json.loads(session.dispatch('submit_export_repair', self.patch))
+        self.assertEqual('saved', reply['status'], reply)
+        manifest = json.loads(session.result.manifest_path.read_text())
+        self.assertEqual(parent_hash, manifest['repair']['parent_sha256'])
+        self.assertEqual(export_verify._sha(session.result.path), manifest['candidate_sha256'])
+        self.assertNotIn(b'\r\n', session.result.path.read_bytes())
+
+    def test_three_refusals_stop_and_do_not_create_drafts(self):
+        session = self.session()
+        for _ in range(3):
+            self.assertEqual('refused', json.loads(session.dispatch('wrong_tool', {}))['status'])
+        self.assertTrue(session.should_stop())
+        self.assertEqual(0, session.repairs)
+        self.assertEqual('stopped', json.loads(session.dispatch('submit_export_repair', self.patch))['status'])
+
+    def test_changed_inputs_stop_without_a_new_candidate(self):
+        session = self.session()
+        self.result.dataset_path.write_bytes(b'changed')
+        reply = json.loads(session.dispatch('submit_export_repair', self.patch))
+        self.assertEqual('refused', reply['status'])
+        self.assertTrue(session.should_stop())
+        self.assertEqual(0, session.repairs)
+
+    def test_candidate_is_kept_if_verifier_raises(self):
+        session = self.session(verify=mock.Mock(side_effect=OSError('log write failed')))
+        self.assertEqual('refused', json.loads(session.dispatch('submit_export_repair', self.patch))['status'])
+        self.assertTrue(session.result.path.is_file())
+        self.assertIn('raw_age', session.result.path.read_text())
+        self.assertTrue(self.result.path.is_file())
+
+    def test_repeat_candidate_and_three_repair_drafts_are_bounded(self):
+        session = self.session(verify=lambda result: self.failure)
+        for number in range(3):
+            before = 'bad_age' if not number else f'raw_age{number}'
+            patch = {'explanation': 'test', 'edits': [{'block': 'age',
+                'before': f'gen double age = {before}', 'after': f'gen double age = raw_age{number + 1}'}]}
+            self.assertEqual('saved', json.loads(session.dispatch('submit_export_repair', patch))['status'])
+        self.assertTrue(session.should_stop())
+        self.assertEqual(3, session.repairs)
+        self.assertEqual(4, len(list(self.folder.parent.glob('iteration-*'))))
+
+    def test_real_chat_runner_enforces_refusal_stop_and_keeps_request_log(self):
+        import readiness_chat
+        from transport_control import RequestControl
+        calls = []
+        def factory(provider, system, tools, dispatch, observer):
+            control = RequestControl()
+            def turn(text):
+                for number in range(30):
+                    if not control.begin_request():
+                        break
+                    calls.append(dispatch('unknown', {}))
+                    observer({'request_no': number + 1, 'status': 'completed'})
+                return ''
+            return readiness_chat.ChatRunner('company', system, [], turn, control=control)
+        session = self.session(factory=factory)
+        session.run()
+        self.assertEqual(3, len(calls))
+        self.assertTrue(session.audit_complete)
+        self.assertEqual(3, len((self.folder.parent / 'repair-requests.jsonl').read_text().splitlines()))
+
+    def test_accepted_draft_survives_transport_failure_after_submit(self):
+        import readiness_chat
+        from transport_control import RequestControl
+        def factory(provider, system, tools, dispatch, observer):
+            control = RequestControl()
+            def turn(text):
+                control.begin_request()
+                dispatch('submit_export_repair', self.patch)
+                observer({'request_no': 1, 'status': 'completed'})
+                raise TimeoutError('scripted transport error')
+            return readiness_chat.ChatRunner('company', system, [], turn, control=control)
+        session = self.session(factory=factory)
+        result, report = session.run()
+        self.assertEqual('passed', report['status'])
+        self.assertTrue(result.path.exists())
+        self.assertTrue(session.audit_complete)
+
+    def test_missing_request_audit_retains_verified_draft_but_marks_incomplete(self):
+        import readiness_chat
+        from transport_control import RequestControl
+        def factory(provider, system, tools, dispatch, observer):
+            control = RequestControl()
+            def turn(text):
+                control.begin_request()
+                dispatch('submit_export_repair', self.patch)
+                return ''  # An observer failure or missing request row.
+            return readiness_chat.ChatRunner('company', system, [], turn, control=control)
+        session = self.session(factory=factory)
+        result, report = session.run()
+        self.assertEqual('passed', report['status'])
+        self.assertTrue(result.path.exists())
+        self.assertFalse(session.audit_complete)
+
+
+class AutomaticRun(Fixture):
+    def run_export(self, reports, *, factory=None):
+        screen = plan_page.Screen(say=self.lines.append,
+            ask=lambda _: self.fail('No second confirmation should be asked.'), plain=True)
+        patches = [mock.patch.object(export_do, 'export_survey', return_value=self.result),
+                   mock.patch.object(export_verify, 'verify_export', side_effect=reports),
+                   mock.patch.object(export_verify, 'publish_export', return_value=self.result.programs_path)]
+        with patches[0], patches[1], patches[2] as publish:
+            status = export_run.run(self.survey, screen, runner_factory=factory)
+            return status, publish.call_count
+
+    def test_success_is_automatic_and_opens_no_model(self):
+        status, published = self.run_export([{'status': 'passed'}], factory=mock.Mock(side_effect=AssertionError('no model')))
+        self.assertEqual((0, 1), (status, published))
+        self.assertIn('Saving in Programs folder…', self.lines)
+        self.assertTrue((self.folder.parent / 'run.jsonl').is_file())
+
+    def test_missing_stata_or_pending_approval_does_not_call_model_or_publish(self):
+        for report in ({'status': 'unavailable', 'repairable': False},):
+            status, published = self.run_export([report], factory=mock.Mock(side_effect=AssertionError('no model')))
+            self.assertEqual((2, 0), (status, published))
+        self.result = replace(self.result, status='draft')
+        status, published = self.run_export([self.failure], factory=mock.Mock(side_effect=AssertionError('no model')))
+        self.assertEqual((2, 0), (status, published))
+
+
+if __name__ == '__main__':
+    unittest.main()

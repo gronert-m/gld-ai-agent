@@ -40,8 +40,8 @@ import test_section_run as geo_run  # noqa: E402
 SURVEY = "TST_2024_LFS"
 RESUME = ("Continue where you left off at {variable}? Type yes to continue the "
           f"run for {SURVEY}; any other response spawns an agent. ")
-REPLAY = ("Type yes to replay the run for free and show its summary for "
-          f"{SURVEY}; any other response spawns an agent. ")
+REPLAY = ("Type yes to replay saved cards for free, show the summary and "
+          f"finalize the do-file for {SURVEY}; any other response spawns an agent. ")
 
 
 class ThePageTests(rebuild.PausedRunCase):
@@ -104,8 +104,10 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertIn(plan_page.ALL_DECIDED, [line.strip() for line in lines])
         self.assertIn(REPLAY, text)
         self.assertNotIn("Continue where you left off", text)
-        # The other direction: "yes" replays the run for free.
-        code, lines, _held = self.page("yes", "yes")
+        # Saved cards replay for free, then the separate finalization flow runs.
+        with mock.patch.object(harmonize, "finish_export", return_value=0) as finish:
+            code, lines, _held = self.page("yes", "yes")
+        finish.assert_called_once()
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("0 requests", text)
