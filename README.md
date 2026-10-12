@@ -1,6 +1,13 @@
 # GLD AI Agent Workplan
 
-To set up the tools on a Windows laptop, follow the [setup guide](docs/setup-guide.md).
+To install the tools on a Windows laptop, open the
+[Windows installation instructions](https://github.com/gronert-m/gld-ai-agent/blob/gld-stable/docs/windows-install.md).
+Use GitHub's copy button on the PowerShell code box and paste the commands into
+PowerShell. You do not need to retype them. The installer asks for any missing
+personal settings.
+
+The [source setup guide](docs/setup-guide.md) is for working directly from a
+development checkout.
 
 ## The change log and the glossary
 
