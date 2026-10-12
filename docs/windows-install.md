@@ -4,14 +4,18 @@ This installer is for the internal team. It installs the local GLD suite and
 exposes its Python code to the person who installs it. Clients who must not
 receive the orchestration code need the separate cloud runner.
 
-## First release status
+## First installation package
 
-The installer is under development. Do not run the two commands below until a
-maintainer publishes the first tested `gld-stable` release. A development
-checkout without `release.json` is deliberately refused. Publishing the
-development branch does not publish an installer release.
+Version `0.1.0-rc1` is the first installation candidate for the internal team.
+The commands below download the prepared package from `gld-stable`. The
+`installer` branch holds its development code and is not the installation
+source. A development checkout without `release.json` is deliberately refused.
 
-## Two commands after a release is published
+The package is for a first test on a managed Windows laptop. Automated Windows
+checks cannot establish whether the Bank's application-control policy allows
+the environment, or whether a person's Stata and gateway access work.
+
+## Install with two commands
 
 Use PowerShell on a prepared laptop with IT-approved **64-bit Python 3.12 or
 3.13**, Git on PATH, Stata, and access to the private repository. Authenticate
@@ -102,8 +106,11 @@ curated release history.
 
 ## Maintainer release checks
 
-1. Merge the installer changes into `harmonization-2` after review. Use a clean
-   checkout with the pinned knowledge commits available locally.
+1. Use a clean, committed checkout with the pinned knowledge commits available
+   locally. The first candidate comes from `installer`, based on
+   `harmonization-2`; publishing it does not merge either development branch.
+   Later releases should use the reviewed development commit selected for that
+   release.
 2. Run `python -m unittest discover -s Codes/install/tests -v` and the relevant
    pipeline regression tests. Run the **Windows installer checks** workflow
    on both Python 3.12 and 3.13. It installs in an isolated test location and
@@ -113,7 +120,9 @@ curated release history.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
    results, test fixtures, logs, secrets, skills and design documents.
-4. Test that exported tree on a managed Windows laptop before calling it ready.
+4. Publish a release candidate for the first managed-laptop test only after the
+   automated Windows checks pass. Test that package on a managed Windows laptop
+   before calling it production-ready.
    Confirm the six commands, Stata discovery, Desktop/App settings, copy-safe
    Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
    A real survey run is a separate, normally approved billable test.
