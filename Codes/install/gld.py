@@ -246,7 +246,7 @@ def prepare(root, source, bootstrap_python):
         run([env_python(release), "-m", "pip", "install", "--ignore-installed",
              "--only-binary=:all:", "--no-deps", "-r",
              release / "code/Codes/install/requirements.lock"], timeout=1200)
-        print("Checking the six commands and bundled schemas. No paid calls.")
+        print("Checking the six commands and their runtime resources. No paid calls.")
         smoke(release)
         return name, manifest
     except BaseException:

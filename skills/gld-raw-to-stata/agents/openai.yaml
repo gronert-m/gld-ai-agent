@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Raw-To-Stata"
+  short_description: "Separate raw-format conversion from GLD harmonization."
+  default_prompt: "Use this skill to create or review the raw-folder Stata conversion workflow so non-Stata source files are imported in _V##_M/Programs and saved as .dta in _V##_M/Data/Stata before harmonization."

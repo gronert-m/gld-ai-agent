@@ -1,0 +1,3 @@
+display_name: GLD Coding Issue Notes
+short_description: Write human-readable GLD coding issue and comparison notes
+default_prompt: Write short decision-ready notes for GLD coding differences using questionnaire meaning, GLD coding, comparator coding, and the practical consequence.
