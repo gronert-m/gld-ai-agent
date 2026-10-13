@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Quality Checks"
+  short_description: "Customize and run survey Q-checks."
+  default_prompt: "Use this skill to copy the standard GLD single-survey quality-checks template, update the helper, harmonized data, and output paths for the current survey, save the customized checks do-file in the survey Work folder, and run or review the checks there."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD GitHub Programs Only"
+  short_description: "Copy GLD do-files to GitHub layout."
+  default_prompt: "Use $gld-github-programs-only to copy this GLD harmonization do-file into the minimal GitHub _A_GLD/Programs structure."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Education Levels"
+  short_description: "Map raw attainment to GLD educat7, educat5, and educat4."
+  default_prompt: "Use this skill to map a survey education-attainment variable into GLD education levels and validate that the derived education variables are not left all missing."

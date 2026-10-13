@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD SharePoint Upload"
+  short_description: "Upload GLD folders safely."
+  default_prompt: "Use this skill to upload finalized GLD folders to the synced SharePoint Current Contributors area, replacing only matching local survey-year folders and leaving remote-only years untouched."

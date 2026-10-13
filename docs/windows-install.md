@@ -6,10 +6,11 @@ receive the orchestration code need the separate cloud runner.
 
 ## Current installation package
 
-Version `0.1.0-rc2` is the current installation candidate for the internal team.
-It replaces the package whose installation guide was edited after packaging,
-which caused the installer to report “Release file failed its check.” It also
-includes the approved do-file export and automatic Stata test-run changes.
+Version `0.1.0-rc3` is the current installation candidate for the internal team.
+It restores the document classifier's required prompt-version file and the
+GLD skills used by `wba`. Setup now loads the runtime resources before
+activating an installation. It includes the do-file export and automatic
+Stata test-run changes from rc2.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
 `harmonization-2`; `installer` was the first package's development branch.
@@ -63,6 +64,11 @@ Office itself and a Stata license must already be supplied by IT.
 Installation performs no model call. A successful local check does not prove
 that your account can access the bank gateway. Your first survey command
 checks sign-in and retains the pipeline's normal billable confirmation.
+
+If rc2 installed but document review stopped because `PROMPT_VERSIONS.md` was
+missing, run `gld update`, then rerun `harmonization-readiness` for the survey.
+The [dependency audit](installer-dependencies.md) explains what is bundled and
+which applications and credentials the laptop must supply.
 
 ## Use the commands
 
@@ -143,10 +149,11 @@ nor `--export-do`. See the
    on both Python 3.12 and 3.13. It installs in an isolated test location and
    makes no gateway calls.
 3. Export the release with
-   `python Codes/install/release.py --version 0.1.0-rc2 --output C:\Temp\gld-release --note "Windows installer candidate with automatic do-file testing"`.
+   `python Codes/install/release.py --version 0.1.0-rc3 --output C:\Temp\gld-release --note "Include and check all audited runtime resources"`.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
-   results, test fixtures, logs, secrets, skills and design documents.
+   results, test fixtures, logs and secrets. Runtime Markdown and the GLD
+   skills, including their companion references and scripts, are included.
 4. Publish a release candidate for the first managed-laptop test only after the
    automated Windows checks pass. Test that package on a managed Windows laptop
    before calling it production-ready.
@@ -154,7 +161,7 @@ nor `--export-do`. See the
    Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
    A real survey run is a separate, normally approved billable test.
 5. Publish the tested tree to a **separate release history** on `gld-stable`
-   and give that same commit an immutable tag, such as `gld-v0.1.0-rc2`. For the first
+   and give that same commit an immutable tag, such as `gld-v0.1.0-rc3`. For the first
    release, use a new Git repository initialized from the export; do not branch
    from the development history. Later releases descend from the previous
    release commit. Never rewrite a tag or reuse a version number. Push is a
