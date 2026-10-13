@@ -5,10 +5,10 @@ on:
     branches: [harmonization-2, installer]
     paths:
       - 'install.py'
-      - 'Codes/install/**'
-      - 'Codes/assembly/**'
-      - 'Codes/harmonization/**'
-      - 'Codes/readiness/managed_source.py'
+      - 'Codes/**'
+      - 'wba/**'
+      - 'skills/**'
+      - 'Environment Prepping/**'
       - 'docs/**'
       - '.gitattributes'
       - '.github/workflows/windows-install.yml'
@@ -16,10 +16,10 @@ on:
   pull_request:
     paths:
       - 'install.py'
-      - 'Codes/install/**'
-      - 'Codes/assembly/**'
-      - 'Codes/harmonization/**'
-      - 'Codes/readiness/managed_source.py'
+      - 'Codes/**'
+      - 'wba/**'
+      - 'skills/**'
+      - 'Environment Prepping/**'
       - 'docs/**'
       - '.gitattributes'
       - '.github/workflows/windows-install.yml'
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Lifecycle tests, without network or model calls
-        run: python -m unittest discover -s Codes/install/tests -v
+      - name: Standard-library lifecycle tests, without network or model calls
+        run: python -m unittest discover -s Codes/install/tests -p test_install.py -v
       - name: Install and invoke the release in a temporary user folder
         run: python Codes/install/windows_check.py

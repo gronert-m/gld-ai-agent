@@ -256,6 +256,11 @@ class InstallTests(unittest.TestCase):
     def test_package_release_allowlist(self):
         for path in (*gld.COMMANDS.values(), "Codes/readiness/prompts/brief.md",
                      ".github/workflows/release-integrity.yml", "docs/windows-install.md",
+                     "Codes/docreview/PROMPT_VERSIONS.md",
+                     "Codes/docreview/future-prompt-reference.md",
+                     "skills/gld_labor_status/SKILL.md",
+                     "skills/gld_labor_status/references/sources.md",
+                     "skills/gld-report-pr-workflow/scripts/publish_report_pr.sh",
                      "Codes/harmonization/templates/template.do",
                      "Environment Prepping/GLD Schema/output schema/output_age.json",
                      "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
@@ -263,7 +268,7 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(release_export.included(path), path)
         for path in ("runs/results/a/console.log", "GEO/raw.dta", "credentials.env",
                      ".github/workflows/windows-install.yml",
-                     "Codes/readiness/tests/fixtures/data.dta", "skills/a/SKILL.md",
+                     "Codes/readiness/tests/fixtures/data.dta", "skills/a/tests/fixture.dta",
                      "Codes/harmonization/tests/test_a.py", "Environment Prepping/build_specs/build.md",
                      "Environment Prepping/harmonization_block_design.md", "All_skills_in_one.docx"):
             self.assertFalse(release_export.included(path), path)

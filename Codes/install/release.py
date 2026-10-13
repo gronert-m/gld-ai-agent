@@ -10,11 +10,14 @@ import subprocess
 
 from gld import COMMANDS, InstallError, VERSION, atomic_json, verify_release
 
-RUNTIME_SUFFIXES = {".py", ".json", ".yaml", ".yml", ".do", ".ado", ".csv", ".txt"}
+# Markdown is also runtime data: the document classifier reads its prompt
+# version ledger, and reference tools read procedures alongside the code.
+RUNTIME_SUFFIXES = {".py", ".json", ".yaml", ".yml", ".do", ".ado", ".csv", ".txt", ".md"}
 ROOT_FILES = {"install.py", "README.md", "SECURITY.md", "CHANGELOG.md", ".gitattributes",
               "Codes/install/requirements.lock", "Codes/install/requirements.in",
               ".github/workflows/release-integrity.yml"}
-DOCS = {"docs/windows-install.md", "docs/setup-guide.md", "Codes/harmonization/export-do.md"}
+DOCS = {"docs/windows-install.md", "docs/setup-guide.md", "docs/installer-dependencies.md",
+        "Codes/harmonization/export-do.md"}
 
 
 def included(name):
@@ -25,14 +28,18 @@ def included(name):
     if name in ROOT_FILES | DOCS:
         return True
     if path.parts[0] in {"Codes", "wba"}:
-        return path.suffix in RUNTIME_SUFFIXES or path.name in {"README.md", "SETUP.md"} or (
-            path.suffix == ".md" and "prompts" in path.parts)
+        return path.suffix in RUNTIME_SUFFIXES
+    if path.parts[0] == "skills":
+        # Keep companion references, templates and helper scripts with each
+        # procedure. wba's gld_skill tool reads this installed directory.
+        return path.suffix in RUNTIME_SUFFIXES | {".sh"}
     if name.startswith("Environment Prepping/GLD Schema/"):
         return path.suffix in {".md", ".json", ".csv", ".py"}
     if path.parts[0] == "Environment Prepping" and len(path.parts) == 2:
         return path.suffix in {".yaml", ".json"} or path.name in {
             "merge_investigation_playbook.md", "GFFS_Structure_and_Naming_Convention.md",
-            "Doc_Folder_Naming_Convention.md", "Where is this data from - ReadMe.txt"}
+            "Doc_Folder_Naming_Convention.md", "Where is this data from - ReadMe.txt",
+            "ai_classifier_output.README.md"}
     return False
 
 

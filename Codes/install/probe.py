@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import importlib
 import importlib.metadata
 import json
@@ -9,6 +10,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import types
+import uuid
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -57,8 +61,169 @@ def package_checks():
     return problems, versions
 
 
+@contextmanager
+def _runtime_modules(repo):
+    """Load this release's readers without reusing a different tree's cache."""
+    repo = Path(repo).resolve()
+    previous_modules = set(sys.modules)
+    name = "_gld_runtime_probe_" + uuid.uuid4().hex
+    package = types.ModuleType(name)
+    package.__path__ = [str(repo)]
+    sys.modules[name] = package
+    previous_path = sys.path[:]
+    # Older tool modules use sibling imports. The classifier and template
+    # loaders use the private package so another module named contracts (or
+    # another checkout's cached tables) cannot satisfy this release's check.
+    sys.path[:0] = [str(repo / "Codes/tools"), str(repo / "Codes/readiness")]
+    try:
+        yield lambda relative: importlib.import_module(name + "." + relative)
+    finally:
+        sys.path[:] = previous_path
+        for key, module in list(sys.modules.items()):
+            path = getattr(module, "__file__", None)
+            local_import = (key not in previous_modules and path
+                            and Path(path).resolve().is_relative_to(repo))
+            if local_import or key == name or key.startswith(name + "."):
+                del sys.modules[key]
+
+
+def _document_assets(repo, load, failed):
+    """Exercise live document-classifier startup without building a transport.
+
+    Fixture mode skips prompt attribution, so command help and fixture tests
+    cannot detect a release missing the prompt-version ledger. Use the same
+    live config loader and prompt renderer as a survey run, with only a
+    synthetic file context and a zero-call budget.
+    """
+    try:
+        config_module = load("Codes.docreview.classifier_config")
+        contracts_module = load("Codes.docreview.contracts")
+        model_module = load("Codes.docreview.model_adapter")
+    except Exception as exc:
+        failed("Document classifier imports", exc)
+        return
+
+    config = contracts = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="gld-runtime-probe-") as scratch:
+            path = Path(scratch) / "classifier.yaml"
+            # JSON is also valid YAML and safely quotes paths on Windows.
+            path.write_text(json.dumps({
+                "mode": "live",
+                "prompt": {"path": str(repo / "Codes/docreview/classifier_prompt.txt")},
+                "model": {"provider": "wb_gateway"},
+            }), encoding="utf-8")
+            config = config_module.load_classifier_config(path)
+    except Exception as exc:
+        failed("Document classifier live configuration", exc)
+    try:
+        contracts = contracts_module.load_contracts(repo / "Environment Prepping")
+    except Exception as exc:
+        failed("Document classifier contracts", exc)
+    if config is not None and contracts is not None:
+        try:
+            # The base adapter has no live transport. Never use the gateway
+            # adapter, response provider or classify() in this local check.
+            adapter = model_module.ModelAdapter(config, contracts, budget=model_module.CallBudget(0))
+            stable, context = adapter.render_prompt({
+                "current_file_name": "installation-check.txt", "extension": ".txt",
+                "readability_status": "readable", "handover_mode": "text",
+                "survey_identifier_determined": False,
+            })
+            if not stable.strip() or not context.strip():
+                raise ValueError("the rendered classifier prompt is empty")
+        except Exception as exc:
+            failed("Document classifier prompt rendering", exc)
+
+
+def runtime_assets(repo=None):
+    """Read bundled runtime resources using production loaders; never call a model."""
+    repo = Path(repo if repo is not None else REPO).resolve()
+    problems = []
+
+    def failed(stage, exc):
+        detail = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+        problems.append(f"{stage} failed ({type(exc).__name__}): {detail}")
+
+    with _runtime_modules(repo) as load:
+        _document_assets(repo, load, failed)
+        try:
+            from jsonschema.validators import validator_for
+            dataset = load("Codes.assembly.dataset_classification")
+            vocabulary = dataset.load_vocabulary()
+            if not vocabulary["words"] or not vocabulary["gld_concepts"]:
+                raise ValueError("classification_vocabulary.yaml has no classification words or GLD concepts")
+            if not dataset.load_prompt(vocabulary).strip():
+                raise ValueError("prompts/dataset-classification.md is empty")
+            schema = dataset.load_schema()
+            validator_for(schema).check_schema(schema)
+        except Exception as exc:
+            failed("Dataset classifier vocabulary / prompt / schema", exc)
+        try:
+            keys = load("Codes.assembly.key_columns")
+            if not keys.currency_names():
+                raise ValueError("currency_names.yaml has no currencies")
+            keys._currency_pattern()
+        except Exception as exc:
+            failed("Assembly currency_names.yaml", exc)
+        for module_name, prompt_reader, schema_reader in (
+                ("Codes.docmap.docmap_mapper", "prompt_text", "answer_schema"),
+                ("Codes.questionnaire_index.question_index", "load_prompt", "load_schema")):
+            try:
+                module = load(module_name)
+                if not getattr(module, prompt_reader)().strip():
+                    raise ValueError(f"{module.PROMPT_PATH.name} is empty")
+                schema = getattr(module, schema_reader)()
+                validator_for(schema).check_schema(schema)
+            except Exception as exc:
+                failed(module_name + " prompt / schema", exc)
+        for relative in ("Codes/docmap/schemas/document_map.schema.json",
+                         "Codes/varprofile/schemas/reviewed-labels.schema.json",
+                         "Codes/varprofile/schemas/questionnaire-label-proposals.schema.json"):
+            try:
+                schema = json.loads((repo / relative).read_text(encoding="utf-8"))
+                validator_for(schema).check_schema(schema)
+            except Exception as exc:
+                failed(relative, exc)
+        try:
+            wba = load("wba.wba")
+            entries = wba._skill_index()
+            if not entries:
+                raise ValueError("no skills/*/SKILL.md files were found")
+            wba.gld_skill()
+            for name, _description in entries:
+                path = repo / "skills" / name / "SKILL.md"
+                if not path.read_text(encoding="utf-8").strip():
+                    raise ValueError(f"skills/{name}/SKILL.md is empty")
+                if not wba.gld_skill(name).startswith(f'<skill name="{name}">'):
+                    raise ValueError(f"skills/{name}/SKILL.md cannot be loaded")
+        except Exception as exc:
+            failed("WBA skill catalog", exc)
+        try:
+            tables = load("Codes.tools.classifications")
+            for classification in ("isic", "isco"):
+                try:
+                    tables.code_lists(classification)
+                except Exception as exc:
+                    failed(f"Classification resource {classification}_codes.txt", exc)
+            for name, entry in tables.CROSSWALK_FILES.items():
+                try:
+                    tables.crosswalk_links(name)
+                except Exception as exc:
+                    failed(f"Classification crosswalk {entry.file}", exc)
+        except Exception as exc:
+            failed("Classification resource loader", exc)
+        try:
+            templates = load("Codes.harmonization.template_adapter")
+            templates.Template.from_path().check_catalog()
+        except Exception as exc:
+            failed("GLD template GLD_Harmonization_Template.do / template-source.json", exc)
+    return problems
+
+
 def smoke():
     problems, versions = package_checks()
+    problems.extend(runtime_assets())
     for command, relative in COMMANDS.items():
         try:
             done = subprocess.run([sys.executable, str(REPO / relative), "--help"],
@@ -79,14 +244,11 @@ def smoke():
     except Exception as exc:
         problems.append(f"Bundled schema check failed ({type(exc).__name__})")
     try:
-        sys.path.insert(0, str(REPO / "Codes/harmonization"))
-        import schema_catalog
-        sources = json.loads((schema_catalog.ROOT / "schema-sources.json").read_text(encoding="utf-8"))
-        for variable in sources["files"]:
-            schema_catalog.load_guidance(variable, sources)
-        templates = list((REPO / "Codes/harmonization/templates").glob("*.do"))
-        if not templates:
-            problems.append("The Stata template is absent")
+        with _runtime_modules(REPO) as load:
+            catalog = load("Codes.harmonization.schema_catalog")
+            sources = json.loads((catalog.ROOT / "schema-sources.json").read_text(encoding="utf-8"))
+            for variable in sources["files"]:
+                catalog.load_guidance(variable, sources)
         for name in ("Where is this data from - ReadMe.txt", "gffs_folder_schema.yaml"):
             if not (REPO / "Environment Prepping" / name).is_file():
                 problems.append("A readiness reference file is absent: " + name)
