@@ -71,7 +71,11 @@ def main():
                              f"Exit: {export_check.returncode}\n"
                              f"{export_check.stdout}{export_check.stderr}")
         if not published:
+            # Runtime-resource tests need the just-installed locked packages.
             # Tests belong to the development tree, not the installed package.
+            subprocess.run([str(python), "-m", "unittest", "discover", "-s",
+                            str(repo / "Codes/install/tests"), "-v"],
+                           env=env, check=True)
             subprocess.run([str(python), "-m", "unittest", "discover", "-s",
                             str(repo / "Codes/harmonization/tests"), "-p", "test_export_*.py", "-v"],
                            env=env, check=True)

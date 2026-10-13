@@ -20,6 +20,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 0.1.0-rc3: include and check runtime reference files (hash: pending)
+
+What changed: the installer includes runtime Markdown and all 53 GLD skills
+with their companion references, templates and scripts. It checks live
+document-classifier configuration and prompt rendering locally, reads the
+skill catalog, classification tables, schemas and canonical Stata template,
+and refuses activation if those resources cannot be loaded.
+
+Why: the release filter omitted PROMPT_VERSIONS.md, which the document
+classifier requires, and the skills folder, which wba reads. Installation
+and command-help checks had not exercised either reader. The repository's
+existing .gitignore was not the cause and has not changed.
+
+What you will see: gld update installs the corrected package. Readiness can
+pass the prompt-version check, and wba can read its GLD procedures. Setup and
+doctor now check the bundled resources without model calls. Bank sign-in,
+licensed Stata and Office remain supplied by the laptop.
+
 ## 2026-10-12: correct the Windows installation package (hash: pending)
 
 What changed: installation candidate 0.1.0-rc2 includes the latest do-file
