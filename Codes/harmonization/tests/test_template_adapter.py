@@ -98,20 +98,20 @@ def constant():
 
 
 def calculation(operator='divide'):
-    # CHANGED (2026-10-08, the arithmetic operation): the fixture builds a
-    # weight proposal; it built a whours proposal. The output schemas of
-    # whours, unempldur_l, unempldur_u and wage_no_compen lost the expression
-    # form of calculation_or_derivation, because the operation arithmetic
-    # replaces it. weight keeps the form, and every use of the fixture gives
-    # the same error text with weight (the spec probe fixture_probe.py).
-    p = base('weight')
+    """A legacy numeric expression on a target that still accepts that form.
+
+    The synthetic source stores interview years multiplied by 100. Weight
+    formulas use the structured arithmetic operation instead.
+    """
+    p = base('int_year')
     p['construction'] = {
         'strategy': 'calculation_or_derivation',
         'expression': {'operator': operator,
-                       'arguments': [{'input': {'source_id': 'raw_value'}}, {'literal': 60}],
+                       'arguments': [{'input': {'source_id': 'raw_value'}}, {'literal': 100}],
                        'parameters': []},
-        'input_units': [{'input': {'source_id': 'raw_value'}, 'unit_or_format': 'minutes'}],
-        'evidence_refs': ['e1'], 'explanation': 'Convert minutes to hours.',
+        'input_units': [{'input': {'source_id': 'raw_value'},
+                        'unit_or_format': 'interview year multiplied by 100'}],
+        'evidence_refs': ['e1'], 'explanation': 'Restore the documented interview year.',
     }
     return p
 
@@ -272,12 +272,16 @@ class TemplateAdapterTests(unittest.TestCase):
     def test_constant_and_numeric_expression(self):
         self.assertIn("replace `gld_result2' = 2024", render(constant()))
         rendered = render(calculation(), column_types={'raw_value': 'numeric'})
-        self.assertIn('(raw_value / 60)', rendered)
-        self.assertIn('(60 != 0)', rendered)
-        # CHANGED (2026-10-08, the arithmetic operation): the assertion
-        # 'replace whours = . if lstatus != 1' in rendered moved to
-        # tests/test_arithmetic.py, on the rendered block of an arithmetic
-        # whours proposal, because the fixture is a weight proposal now.
+        self.assertIn('(raw_value / 100)', rendered)
+        self.assertIn('(100 != 0)', rendered)
+
+    def test_weights_reject_legacy_expression_constructions(self):
+        for variable in ('weight', 'weight_q'):
+            with self.subTest(variable=variable):
+                proposal = calculation()
+                proposal['variable'] = variable
+                with self.assertRaises(ValidationError):
+                    render(proposal, column_types={'raw_value': 'numeric'})
 
     def test_interval_imputation_and_original_zero(self):
         result = render(age_bands(), column_types={'raw_value': 'string'})
@@ -519,10 +523,8 @@ class TemplateAdapterTests(unittest.TestCase):
             {'input': {'source_id': 'left'}, 'unit_or_format': 'text'},
             {'input': {'source_id': 'right'}, 'unit_or_format': 'text'},
         ]
-        # CHANGED (2026-10-08, the arithmetic operation): the target is weight
-        # (the fixture calculation()); it was whours.
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
-                                    'target weight is numeric'):
+                                    'target int_year is numeric'):
             render(p, column_types={'left': 'string', 'right': 'string'})
 
     def test_forward_gld_dependencies_are_rejected_by_template_order(self):
@@ -536,12 +538,8 @@ class TemplateAdapterTests(unittest.TestCase):
                                     'Forward GLD dependency whours'):
             render(p)
 
-        # CHANGED (2026-10-08, the arithmetic operation): the fixture is a
-        # weight proposal now, and age comes after weight in template order.
-        # So the dependency is year (the fixture constant()), and the batch is
-        # [constant(), p]; they were age and [age_exact(), p], and the
-        # rendered expression was '(age + 1)'. Each assertion keeps its error
-        # text (the spec probe fixture_probe.py).
+        # year precedes int_year in the template, so it is a valid dependency
+        # once its result has been approved.
         p = calculation('add')
         p['sources'] = []
         p['dependencies'] = ['year']

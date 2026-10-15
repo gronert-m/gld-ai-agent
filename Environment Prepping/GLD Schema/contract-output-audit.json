@@ -364,12 +364,12 @@
         "branch": "feat/variable-domain-tools"
       },
       "weight": {
-        "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
-        "branch": "harmonization-2"
+        "commit": "9fb4410d6987644d1badfb96e5539a3e9a2c4a05",
+        "branch": "fix/weight-arithmetic"
       },
       "weight_q": {
-        "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
-        "branch": "harmonization-2"
+        "commit": "9fb4410d6987644d1badfb96e5539a3e9a2c4a05",
+        "branch": "fix/weight-arithmetic"
       },
       "whours": {
         "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
@@ -1114,10 +1114,10 @@
       "runtime_adapter_commit": "9211703240befdfa4da03b7566830b7c08a2f270",
       "runtime_constructive_case": "SUPPORTED_SUBSET",
       "runtime_fully_supported_strategies": "direct_copy|recode_or_standardize|verified_gld_variable_retained",
-      "runtime_conditionally_supported_strategies": "calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]",
+      "runtime_conditionally_supported_strategies": "calculation_or_derivation[operation_arithmetic_only]",
       "runtime_review_required_strategy_cases": "",
-      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all|expression:extract_year|expression:extract_month|expression:completed_years|expression:age_at_interview|expression:count_by_group|expression:normalize_weights",
-      "runtime_closed_operations": "divide_by_periods",
+      "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
+      "runtime_closed_operations": "divide_by_periods|arithmetic",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {
@@ -1145,12 +1145,12 @@
       "authority": "structural_alignment_no_confirmed_incompatibility",
       "issue": "No structural label, literal-domain, scope, or template incompatibility was confirmed. Semantic requirement prose was not audited.",
       "resolution": "Retain the structurally reviewed contract and output schema; use targeted semantic tests and domain review for substantive rules.",
-      "allowed_strategies": "verified_gld_variable_retained|direct_copy|recode_or_standardize",
+      "allowed_strategies": "verified_gld_variable_retained|direct_copy|recode_or_standardize|calculation_or_derivation",
       "constructive_probe": "PASS",
       "constructive_probe_detail": "",
       "unsupported_strategy_case": "multi_question_construction",
       "unsupported_strategy_probe": "PASS_REJECTED",
-      "unsupported_operation_case": "calculation_strategy_forbidden_and_unknown_operator",
+      "unsupported_operation_case": "unknown_operator_outside_declared_expression_enum",
       "unsupported_operation_probe": "PASS_REJECTED",
       "missing_dependency_revisions_probe": "PASS_REJECTED",
       "extra_dependency_revision_probe": "PASS_REJECTED",
@@ -1158,10 +1158,10 @@
       "runtime_adapter_commit": "9211703240befdfa4da03b7566830b7c08a2f270",
       "runtime_constructive_case": "SUPPORTED_SUBSET",
       "runtime_fully_supported_strategies": "direct_copy|recode_or_standardize|verified_gld_variable_retained",
-      "runtime_conditionally_supported_strategies": "",
+      "runtime_conditionally_supported_strategies": "calculation_or_derivation[operation_arithmetic_only]",
       "runtime_review_required_strategy_cases": "",
       "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all",
-      "runtime_closed_operations": "",
+      "runtime_closed_operations": "arithmetic",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {

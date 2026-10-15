@@ -74,6 +74,20 @@ def copy_proposal(variable="weight", column="wgt"):
     return proposal
 
 
+def arithmetic_proposal(variable="weight", column="wgt"):
+    """A documented scale conversion that keeps the source's time basis."""
+    proposal = copy_proposal(variable, column)
+    proposal["construction"] = {
+        "strategy": "calculation_or_derivation", "operation": "arithmetic",
+        "formula": {"multiply": [
+            {"source_id": column, "unit": "thousands of people", "if_blank": "blank"},
+            {"number": 1000}]},
+        "evidence_refs": ["e1"],
+        "explanation": "The invented documentation stores the weight in thousands.",
+    }
+    return proposal
+
+
 def facts(verdict, *, source="wgt", population=TOTAL, period="quarter", periods=4):
     """Invented facts of the rule, as code_built.weight_facts gives them."""
     return {"source": source, "verdict": verdict, "population": population,
@@ -239,8 +253,8 @@ class TheSchemaTests(unittest.TestCase):
         self.assertEqual(("calculation_or_derivation", ("weight",), False),
                          (operation.strategy, operation.variables, operation.code_only))
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
-        self.assertEqual(["divide_by_periods"], policies["weight"]["operations"])
-        self.assertNotIn("operations", policies["weight_q"])
+        self.assertEqual(["divide_by_periods", "arithmetic"], policies["weight"]["operations"])
+        self.assertEqual(["arithmetic"], policies["weight_q"]["operations"])
         rule = next(item for item in policies["weight"]["requirements"]
                     if item["id"] == "time_basis")
         self.assertEqual("User decision", rule["source_heading"])
@@ -308,6 +322,56 @@ class TheCheckTests(unittest.TestCase):
         self.assertEqual({"verdict", "source", "population", "periods", "period",
                           "close", "ratio_whole", "ratio_periods"},
                          set(found["metrics"]))
+
+    def test_arithmetic_reviews_documented_scale_for_every_source_verdict(self):
+        for variable in ("weight", "weight_q"):
+            for verdict in ("annual", "period", "other", "no_population", None):
+                with self.subTest(variable=variable, verdict=verdict):
+                    rule = facts(verdict) if verdict is not None else None
+                    snapshot = json.dumps(rule, sort_keys=True)
+                    found = self.check(variable, arithmetic_proposal(variable), rule)
+                    self.assertEqual("review", found["status"])
+                    self.assertEqual("arithmetic", found["metrics"]["operation"])
+                    self.assertEqual(verdict, found["metrics"]["verdict"])
+                    self.assertIn("documented formula and scale factor", found["message"])
+                    self.assertIn("output time basis", found["message"])
+                    self.assertIn("Population ratios do not validate", found["message"])
+                    self.assertEqual(snapshot, json.dumps(rule, sort_keys=True))
+                    if rule is not None:
+                        for key, value in rule.items():
+                            self.assertEqual(value, found["metrics"][key])
+                    if variable == "weight_q":
+                        self.assertIn("do not turn it into an annual weight", found["message"])
+
+    def test_arithmetic_keeps_monthly_output_totals_and_weight_checks(self):
+        proposal = arithmetic_proposal("weight_q")
+        result = handler_result(
+            "weight_q", "weight",
+            {"weight_q": [1000.0, 2000.0, None, 0.0, -10.0], "month": [1, 2, 2, 3, 3]},
+            p=proposal, ctx={"period_keys": ["month"],
+                             "weight_rule": facts("period", period="month", periods=3)})
+        rule = finding(result, "weight_rule")
+        self.assertEqual("review", rule["status"])
+        self.assertEqual("month", rule["metrics"]["period"])
+        summary = finding(result, "weight_summary")["metrics"]
+        self.assertEqual(2990.0, summary["sum"])
+        self.assertEqual(4, summary["nonmissing"])
+        self.assertEqual({"period": "month", "period_count": 3,
+                          "sums": [{"code": 1, "sum": 1000.0},
+                                   {"code": 2, "sum": 2000.0},
+                                   {"code": 3, "sum": -10.0}]}, summary["periods"])
+        self.assertEqual("review", finding(result, "weight_positive")["status"])
+        self.assertEqual("review", finding(result, "weight_zero")["status"])
+
+    def test_arithmetic_with_multiple_sources_needs_review_without_a_source_verdict(self):
+        proposal = arithmetic_proposal("weight_q")
+        proposal["sources"].append(source("adjustment"))
+        proposal["construction"]["formula"]["multiply"].append({
+            "source_id": "adjustment", "unit": "factor", "if_blank": "blank"})
+        found = self.check("weight_q", proposal, None)
+        self.assertEqual("review", found["status"])
+        self.assertIsNone(found["metrics"]["source"])
+        self.assertIsNone(found["metrics"]["verdict"])
 
 
 def write_benchmarks(work: Path, values: dict) -> None:
@@ -680,7 +744,8 @@ class TheWeightQPageTests(unittest.TestCase):
         for kept in ("Record whether it is a person or household weight and which "
                      "population universe it covers.",
                      "Do not divide or multiply `weight_q` to make an annual total.",
-                     "Rescaling the delivered quarterly weight inside `weight_q`.",
+                     "Changing a period weight into an annual weight inside `weight_q`, "
+                     "or applying an undocumented scale factor.",
                      "gen weight_q = ."):
             with self.subTest(kept=kept):
                 self.assertIn(kept, page)

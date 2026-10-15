@@ -802,7 +802,7 @@
       "verified_gld_variable_retained": "Retain a verified person-analysis weight with known universe and time basis.",
       "direct_copy": "Copy a delivered weight matching the person universe and period of the harmonized file.",
       "recode_or_standardize": "Normalize source storage or documented scale without changing the identified weight meaning.",
-      "calculation_or_derivation": "Divide a weight for each period by k with the operation divide_by_periods when the weight rule gives \"period\". In other cases, construct or rescale a weight only when survey-design evidence supports the exact adjustment."
+      "calculation_or_derivation": "Use divide_by_periods for source / k when the source is a weight for each period and no scale conversion is needed. Use arithmetic for a documented scale conversion or survey-design calculation, including source * 1000 when weights are expressed in thousands. If scale conversion and period adjustment are both needed, express both in the formula and justify the period count."
     },
     "requirements": [
       {
@@ -822,13 +822,18 @@
       },
       {
         "id": "time_basis",
-        "statement": "Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios.",
+        "statement": "Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios. These copy/division defaults apply when no documented scale conversion or other design calculation is needed; otherwise use arithmetic with evidence for the resulting scale and time basis.",
         "source_heading": "User decision"
       },
       {
         "id": "diagnostics",
         "statement": "Review nonpositive weights, discontinuities, matched-universe benchmark totals and full-file versus period totals.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank. Use blank for missing weights; zero for a component requires survey evidence that blank means zero. Explain each factor, input unit, population universe and resulting time basis. Source benchmark ratios describe the untransformed source, so review the resulting totals too; do not choose a factor merely to force a population match.",
+        "source_heading": "User decision"
       }
     ],
     "family": "weight",
@@ -837,19 +842,22 @@
       "The table contains imputation and fixed-value examples; current guidance does not authorize manufacturing weights or fitting them to a benchmark. The weight rule compares the sums with the population only to decide between an annual weight and a weight for each period. The operation divide_by_periods divides by k, the number of periods in the file, and not by a ratio to the population."
     ],
     "operations": [
-      "divide_by_periods"
+      "divide_by_periods",
+      "arithmetic"
     ]
   },
   "weight_q": {
     "allowed_strategies": [
       "verified_gld_variable_retained",
       "direct_copy",
-      "recode_or_standardize"
+      "recode_or_standardize",
+      "calculation_or_derivation"
     ],
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain a verified delivered quarterly weight.",
       "direct_copy": "Copy a source weight that the weight rule gives as a weight for each period.",
-      "recode_or_standardize": "Only losslessly normalize storage and placeholders; preserve the delivered quarterly scale."
+      "recode_or_standardize": "Losslessly normalize storage and placeholders; use arithmetic for a documented scale conversion that preserves the period estimation basis.",
+      "calculation_or_derivation": "Use arithmetic for a documented scale conversion or survey-design calculation while preserving the population universe and period basis, including a monthly source. Do not annualize weight_q."
     },
     "requirements": [
       {
@@ -859,8 +867,8 @@
       },
       {
         "id": "preserve_scale",
-        "statement": "Keep the delivered quarterly scale; any annual construction belongs in weight, not weight_q.",
-        "source_heading": "Construction notes"
+        "statement": "Preserve the period estimation basis. A documented conversion of source units, such as thousands of people to people, is allowed with arithmetic; any annual construction belongs in weight, not weight_q.",
+        "source_heading": "User decision"
       },
       {
         "id": "wave_consistency",
@@ -869,7 +877,12 @@
       },
       {
         "id": "period_rule",
-        "statement": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing.",
+        "statement": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing. These copy/division defaults apply when no documented scale conversion or other design calculation is needed; otherwise use arithmetic with evidence for the resulting scale and time basis.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank. Use blank for missing weights; zero for a component requires survey evidence that blank means zero. Explain each factor, input unit, population universe and resulting time basis. Source benchmark ratios describe the untransformed source, so review the resulting totals too; do not choose a factor merely to force a population match. Keep the period estimation basis; annual adjustment belongs in weight.",
         "source_heading": "User decision"
       }
     ],
@@ -879,6 +892,9 @@
     ],
     "cautions": [
       "Observed arithmetic constructions in the table are not permission to annualize weight_q."
+    ],
+    "operations": [
+      "arithmetic"
     ]
   },
   "wave": {

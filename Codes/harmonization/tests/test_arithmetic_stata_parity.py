@@ -59,6 +59,13 @@ input int y byte mo float yf float h byte d byte w1 byte w2 byte w3 byte w4 byte
   .  .  .      3    .  . . . . . . .    .        .       .     .      .      .     .
 end
 replace mo = .a in 13
+generate double raw_weight = wf / 1000
+replace raw_weight = 1.23456789 in 1
+replace raw_weight = . in 3
+replace raw_weight = .a in 4
+replace raw_weight = -99 in 5
+replace raw_weight = 0 in 6
+replace raw_weight = .z in 13
 save "cases.dta", replace
 clear
 set obs 3000
@@ -115,6 +122,9 @@ CASES = [
      {"z": [99]}),
     ("M battery of the ten forms with a byte divisor", "wage_no_compen", "battery.dta",
      BATTERY_TEN, {"z": [99]}),
+    *[(f"{variable} thousands (double) x 1000", variable, "cases.dta",
+       {"multiply": [col("raw_weight", "thousands of people"), num(1000)]},
+       {"raw_weight": [-99]}) for variable in ("weight", "weight_q")],
 ]
 
 
@@ -186,7 +196,33 @@ class StorageTypeParityTests(unittest.TestCase):
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
-        self.assertEqual(14 * 11 + 3000 * 2, rows)
+        self.assertEqual(14 * 13 + 3000 * 2, rows)
+
+    def test_weight_rescaling_keeps_raw_target_and_extended_missing_values(self):
+        from test_weight_arithmetic import preserve_source, scaled_weight
+
+        text = ["clear all", "set more off"]
+        for variable in ("weight", "weight_q"):
+            columns = {variable: list(self.frames["cases.dta"]["raw_weight"])}
+            proposal = preserve_source(scaled_weight(variable, variable))
+            execution = executor.execute_variable(
+                proposal, columns, column_types={variable: "numeric"})
+            values = list(execution.result.after[variable])
+            self.assertAlmostEqual(1234.56789, values[0], places=9)
+            self.assertEqual([None, None, None, 0.0], values[2:6])
+            self.assertIsNone(values[12])
+            block = render(proposal, column_types={variable: "numeric"},
+                           available_columns={variable})
+            text += [f'use "{self.folder / "cases.dta"}", clear',
+                     f"rename raw_weight {variable}", block.rstrip("\n"),
+                     *assertion_lines(variable, values),
+                     f"assert {variable}_provided == .a in 4",
+                     f"assert {variable}_provided == .z in 13",
+                     f"assert {variable}_provided == -99 in 5",
+                     f"assert {variable}_provided == 1.23456789 in 1"]
+        text.append(f'display "{PASSED}"')
+        output = run_stata("\n".join(text) + "\n")
+        self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
     def test_a_python_row_that_differs_fails_in_stata(self):
         for case in CASES:
