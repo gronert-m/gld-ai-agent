@@ -105,9 +105,10 @@ OPERATIONS = {
     # node forms ("Ten parts"). age stays an integer and gets nothing (owner:
     # "age should just be integer"). The row goes last, so the operations of
     # wage_no_compen are band_midpoint, then arithmetic.
+    # Weight conversions share this engine and keep their time-basis review.
     'arithmetic': Operation('arithmetic', 'calculation_or_derivation',
                             ('whours', 'unempldur_l', 'unempldur_u',
-                             'wage_no_compen'), False),
+                             'wage_no_compen', 'weight', 'weight_q'), False),
 }
 # The approved GLD column that the operation data_minimum reads.
 DATA_MINIMUM_AGE = 'age'
@@ -1141,7 +1142,7 @@ def definitions(variable, value):
                 'document prints. Code counts each step.')}
     result.update(route=route, interval=interval)
     # CHANGED (2026-10-08, the arithmetic operation): the formula tree of
-    # the four variables of the operation arithmetic.
+    # the variables registered for the operation arithmetic.
     if variable in OPERATIONS['arithmetic'].variables:
         result['formula'] = formula_definition()
     return result

@@ -5829,6 +5829,10 @@ def weight_rule_line(metrics: Mapping[str, Any] | None) -> str | None:
     ratios, and the agent reasons." """
     if not isinstance(metrics, Mapping):
         return None
+    if metrics.get("operation") == "arithmetic":
+        return ("rule: arithmetic adjustment. Review the documented formula, scale, "
+                "population universe and time basis; matching population ratios do "
+                "not validate the adjustment.")
     verdict = metrics.get("verdict")
     source = _terminal_text(metrics.get("source") or "unknown")
     words = _POPULATION_WORDS.get(str(metrics.get("population")), "population")
@@ -5945,7 +5949,8 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         categories=[("positive", summary["positive_rows"]),
                     ("zero", summary["zero_rows"]),
                     ("below 0 (impossible)", summary["below_zero_rows"])],
-        other=0, missing=summary["missing_rows"], blank_label="Blank")
+        other=0, missing=summary["missing_rows"], blank_label="Blank",
+        between=_arithmetic_number_lines(screen, proposal, diagnostics))
     if below:
         # CHANGED (2026-10-02, lighter checks): weight_positive is a review,
         # so the line is a flag (plausibility_mark).

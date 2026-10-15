@@ -32,7 +32,8 @@
           "enum": [
             "verified_gld_variable_retained",
             "direct_copy",
-            "recode_or_standardize"
+            "recode_or_standardize",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -100,10 +101,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
+      "commit": "9fb4410d6987644d1badfb96e5539a3e9a2c4a05",
       "path": "Environment Prepping/GLD Schema/SUR/VAR-weight_q.md",
-      "sha256": "bbc399fc5781c9e588db576d97e0c92912a42d583d89a559a985af55e8f529f9",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a/Environment%20Prepping/GLD%20Schema/SUR/VAR-weight_q.md"
+      "sha256": "dc809933d22f6477e4a3ff612116cf942254bf3a5e39e365de76b2c8dc216d3e",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/9fb4410d6987644d1badfb96e5539a3e9a2c4a05/Environment%20Prepping/GLD%20Schema/SUR/VAR-weight_q.md"
     },
     "canonical_label": "Survey weights for each quarter",
     "module": "MOD-SUR",
@@ -122,7 +123,8 @@
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified delivered quarterly weight.",
       "direct_copy": "Copy a source weight that the weight rule gives as a weight for each period.",
-      "recode_or_standardize": "Only losslessly normalize storage and placeholders; preserve the delivered quarterly scale."
+      "recode_or_standardize": "Losslessly normalize storage and placeholders; use arithmetic for a documented scale conversion that preserves the period estimation basis.",
+      "calculation_or_derivation": "Use arithmetic for a documented scale conversion or survey-design calculation while preserving the population universe and period basis, including a monthly source. Do not annualize weight_q."
     },
     "semantic_requirements": [
       {
@@ -132,8 +134,8 @@
       },
       {
         "id": "preserve_scale",
-        "statement": "Keep the delivered quarterly scale; any annual construction belongs in weight, not weight_q.",
-        "source_heading": "Construction notes"
+        "statement": "Preserve the period estimation basis. A documented conversion of source units, such as thousands of people to people, is allowed with arithmetic; any annual construction belongs in weight, not weight_q.",
+        "source_heading": "User decision"
       },
       {
         "id": "wave_consistency",
@@ -142,16 +144,21 @@
       },
       {
         "id": "period_rule",
-        "statement": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing.",
+        "statement": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing. These copy/division defaults apply when no documented scale conversion or other design calculation is needed; otherwise use arithmetic with evidence for the resulting scale and time basis.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "arithmetic_formula",
+        "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank. Use blank for missing weights; zero for a component requires survey evidence that blank means zero. Explain each factor, input unit, population universe and resulting time basis. Source benchmark ratios describe the untransformed source, so review the resulting totals too; do not choose a factor merely to force a population match. Keep the period estimation basis; annual adjustment belongs in weight.",
         "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`weight_q` is the sampling weight used to produce estimates for each survey period of the file. The period is usually a quarter.",
-      "Construction notes": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing. The weight rule of `weight` gives this verdict from the sums of the source weight and the population of its universe.\n\nThe period is usually a quarter. A weight for each month also goes into `weight_q`, because `weight_m` is not an active variable. Record whether it is a person or household weight and which population universe it covers.\n\nKeep the delivered quarterly scale. Do not divide or multiply `weight_q` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.",
+      "Construction notes": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing. These copy/division defaults apply when no documented scale conversion or other design calculation is needed; otherwise use arithmetic with evidence for the resulting scale and time basis. The weight rule of `weight` gives this verdict from the sums of the source weight and the population of its universe.\n\nThe period is usually a quarter. A weight for each month also goes into `weight_q`, because `weight_m` is not an active variable. Record whether it is a person or household weight and which population universe it covers.\n\nPreserve the period estimation basis. Use the operation `arithmetic` when a documented scale conversion or other survey-design calculation is needed; for example, multiply a source expressed in thousands of people by 1000. State the input units, reason for the factor, and resulting universe and period. The source-weight comparison above describes the untransformed source; review the resulting totals as well. Do not choose a factor merely to force agreement with a population benchmark.\n\nDo not divide or multiply `weight_q` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction. Use the blank rule `blank` for a missing weight. A declared missing code gives a blank result, and a row with every formula column blank stays blank. Use `zero` for a component only when the survey documents that a blank means zero.",
       "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- The quarter identified by `wave` must agree with the source weight's time basis.\n- Missingness must match the documented universe in every quarterly file or stacked quarter.\n- Quarterly weighted totals should be compared across quarters and with a matched population benchmark when available.",
       "Escalation triggers": "- The sums do not decide between an annual weight and a weight for each period, and the design documents do not decide it.\n- Quarterly files use different weight definitions or universes.",
-      "Common mistakes": "- Copying an annual weight into `weight_q`.\n- Rescaling the delivered quarterly weight inside `weight_q`.\n- Filling people outside the documented quarterly weight universe."
+      "Common mistakes": "- Copying an annual weight into `weight_q`.\n- Changing a period weight into an annual weight inside `weight_q`, or applying an undocumented scale factor.\n- Filling people outside the documented quarterly weight universe."
     },
     "cautions": [
       "Observed arithmetic constructions in the table are not permission to annualize weight_q."
@@ -171,6 +178,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }
