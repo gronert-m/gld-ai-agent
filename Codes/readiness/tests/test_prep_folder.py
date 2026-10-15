@@ -136,8 +136,7 @@ class TestEveryOutputGoesToThePrepFolder(unittest.TestCase):
         screen = self.outcome["screen"]
         self.assertIn(f"reports: {self.prep_dir}", screen)
         self.assertIn(f"Reports are under {self.prep_dir}", screen)
-        panel = self.outcome["panels"][0]
-        self.assertIn(f"  do-file: {self.prep_dir / 'assembly.do'}", panel)
+        self.assertIn(f"  do-file: {self.prep_dir / 'assembly.do'}", screen)
 
     def test_the_prep_folder_is_the_one_find_work_folder_finds(self):
         from run_readiness import find_work_folder
@@ -514,12 +513,12 @@ class TestTheAliasIsNeverShownOrWritten(unittest.TestCase):
         self.assertNotIn(prep_run.ALIAS_NAME, self.outcome["screen"])
         self.assertNotIn(prep_run.ALIAS_NAME, self.outcome["errors"])
 
-    def test_no_panel_before_a_typed_yes_names_the_alias(self):
-        self.assertEqual(2, len(self.outcome["panels"]))
-        for panel in self.outcome["panels"]:
-            self.assertNotIn(prep_run.ALIAS_NAME, "\n".join(panel))
-            self.assertIn(f"  do-file: {self.prep_dir / 'assembly.do'}",
-                          panel)
+    def test_automatic_stata_notices_name_the_durable_folder(self):
+        screen = self.outcome["screen"]
+        self.assertEqual([], self.outcome["panels"])
+        self.assertEqual(2, screen.count("Now running data assembly in Stata."))
+        self.assertNotIn(prep_run.ALIAS_NAME, screen)
+        self.assertIn(f"  do-file: {self.prep_dir / 'assembly.do'}", screen)
 
     def test_no_chat_answer_or_chat_panel_names_the_alias(self):
         self.assertIn("Stata ran assembly.do to the end",

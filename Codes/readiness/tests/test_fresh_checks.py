@@ -506,6 +506,7 @@ class TestThePrepGate(Case):
                                   side_effect=lambda prompt: ""), \
                 contextlib.redirect_stdout(output):
             code = prep.main([str(s.survey), "--no-profile", "--no-labels",
+                              "--no-classify", "--no-assemble",
                               "--no-chat", "--no-install",
                               "--no-short-paths", *extra])
         return code, output.getvalue()

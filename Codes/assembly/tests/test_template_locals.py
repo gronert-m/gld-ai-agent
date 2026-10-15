@@ -599,11 +599,12 @@ class TestTheThaCaseInRealStataWithTheTemplate(unittest.TestCase):
     def test_the_check_run_the_typed_keep_and_the_final_run(self):
         self.assertEqual(0, self.outcome["code"],
                          self.outcome["screen"][-3000:])
-        panels = self.outcome["panels"]
-        self.assertEqual(2, len(panels))
-        self.assertIn("as a check run", panels[0][1])
-        self.assertIn("SAVE", panels[1][1])
-        self.assertIn(", keep 1 3", "\n".join(panels[1]))
+        screen = self.outcome["screen"]
+        self.assertEqual([], self.outcome["panels"])
+        self.assertEqual(2, screen.count("Now running data assembly in Stata."))
+        self.assertIn("as a check run", screen)
+        self.assertIn("RUN the final assembly.do IN STATA and SAVE", screen)
+        self.assertIn(", keep 1 3", screen)
         self.assertIn("_merge == 2:    1  row(s) of "
                       f"{lf.THA_CROSSWALK} with no match",
                       self.outcome["screen"])

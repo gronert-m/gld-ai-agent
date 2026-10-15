@@ -2,7 +2,7 @@
 """Tests for the dataset classification step inside harmonization-prep.
 
 The step itself is tested in Codes/assembly/tests. These tests cover the
-wiring: the consent shape, the board row, and the run that prints the
+wiring: the automatic start, the board row, and the run that prints the
 table on the real screen. No model and no network: a fake adapter answers
 every call, and a test that expects no call hands over an adapter that
 raises if it is reached.
@@ -97,12 +97,12 @@ class TestThePlan(unittest.TestCase):
         options.update(kwargs)
         return prep.classification_plan(**options)
 
-    def test_the_default_asks_because_the_call_is_billable(self):
+    def test_the_default_runs_and_discloses_the_billable_call(self):
         action, lines, _ = self.plan()
-        self.assertEqual("ask", action)
+        self.assertEqual("run", action)
         self.assertTrue(any("BILLABLE" in line for line in lines))
 
-    def test_the_flag_is_the_consent_so_it_does_not_ask(self):
+    def test_the_legacy_live_flag_still_runs_without_asking(self):
         self.assertEqual("run", self.plan(explicit=True)[0])
 
     def test_no_classify_skips_and_names_its_own_flag(self):
@@ -225,15 +225,13 @@ class TestTheRun(unittest.TestCase):
             code = prep.main([str(self.survey), "--force", "--no-labels",
                               "--no-profile",
                               "--no-chat", "--no-install", "--no-short-paths",
-                              # The assembly step runs after this one and
-                              # asks its own question. These tests are
-                              # about the classification step, and a run
-                              # with no keyboard must not answer for it.
+                              # Isolate classification from the required
+                              # key search and Stata assembly.
                               "--no-assemble", *extra])
         return code, output.getvalue(), adapter
 
-    def test_the_flag_runs_the_step_and_prints_the_table(self):
-        code, screen, adapter = self.run_prep(["--classify-live"])
+    def test_the_default_runs_the_step_and_prints_the_table(self):
+        code, screen, adapter = self.run_prep([])
         self.assertEqual(0, code)
         self.assertEqual(1, adapter.calls)
         self.assertIn("dataset classification", screen)
@@ -263,10 +261,10 @@ class TestTheRun(unittest.TestCase):
         self.assertIn("--no-classify was given", screen)
         self.assertFalse((self.metadata / dc.JSON_NAME).exists())
 
-    def test_no_backend_skips_without_asking(self):
+    def test_no_backend_fails_the_required_step_without_asking(self):
         code, screen, _ = self.run_prep([], adapter=RefusingAdapter(),
                                         backend=None)
-        self.assertEqual(0, code)
+        self.assertEqual(1, code)
         self.assertIn("no model backend", screen)
 
     def test_the_flag_with_no_backend_is_a_failed_step(self):
@@ -320,7 +318,7 @@ class TestTheRun(unittest.TestCase):
         self.assertTrue((self.metadata / dc.CACHE_NAME).is_file(),
                         "the answer cache is money already spent and stays")
 
-    def test_a_declined_step_removes_the_table_an_earlier_run_wrote(self):
+    def test_an_interrupted_step_removes_the_table_an_earlier_run_wrote(self):
         self.run_prep(["--classify-live"])
         self.assertTrue((self.metadata / dc.MD_NAME).is_file())
         with mock.patch.object(prep, "step_consent", return_value=False):

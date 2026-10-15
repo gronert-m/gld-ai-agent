@@ -68,6 +68,7 @@ class TestTheReadmeOfferAtThePrepGate(Case):
                                   return_value=FAKE_DAY), \
                 contextlib.redirect_stdout(output):
             code = prep.main([str(s.survey), "--no-profile", "--no-labels",
+                              "--no-classify", "--no-assemble",
                               "--no-chat", "--no-install",
                               "--no-short-paths"])
         self.assertEqual([], seq, "not every answer was asked for")

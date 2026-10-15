@@ -20,6 +20,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Prep runs the required assembly steps in sequence (unreleased)
+
+What changed: after the label step, prep classifies the datasets, finds
+their IDs and joins, and runs the Stata assembly without separate launch
+questions. The screen names the work in progress and says which model
+steps are billable. The existing call limits stay in place.
+
+Why: skipping classification also skipped assembly, so an optional-looking
+question could leave the survey unable to start harmonization.
+
+What you will see: "Now running data classification", "Now finding dataset
+IDs and joins", then "Now running data assembly". Choices about which
+merge records to keep, label review and duplicate handling still ask.
+Explicit partial-run flags still work and say that assembly will not be
+produced. A failed required model step is reported as a failure.
+
 ## 0.1.0-rc8: read dense questionnaires by question (hash: pending)
 
 What changed: before offering a paid map, code estimates the reading cost.
