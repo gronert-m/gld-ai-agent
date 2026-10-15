@@ -298,6 +298,12 @@ def sentence(entry: dict[str, Any]) -> str:
     if kind == "not_archived":
         return (f"{_name(get('file'))} stays where it is: "
                 f"{get('why', 'no reason recorded')}.")
+    if kind == "not_moved":
+        # Added (2026-10-15, held file): a move or a rename of the chat
+        # that the system refused. Nothing changed on the disk.
+        verb = "renamed" if get("action") == "rename" else "moved"
+        return (f"{get('from')} was not {verb} to {get('to')}: "
+                f"{get('why', 'no reason recorded')}.")
     if kind == "not_waived":
         return (f"The waiver for {_name(get('file'))} could not be "
                 f"recorded: {get('why', 'no reason recorded')}. "

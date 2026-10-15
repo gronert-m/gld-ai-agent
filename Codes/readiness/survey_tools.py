@@ -165,6 +165,17 @@ COPY_DATA_FLAG = (
 _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
                 "recorded in the run log; nothing changed. Open the chat "
                 "through the pipeline, which passes the metadata folder.")
+# What move_file and rename_file say when the system refuses the rename
+# because another program holds the file. Added 2026-10-15 (held file). The
+# owner's case: OneDrive held a data file, the old move copied it into
+# Data/Original/Archive, and the original stayed in Data/Original.
+HELD_FILE = ("Nothing was {done}: {system} says another program is using "
+             "{name} (for example OneDrive or an open program). Close it or "
+             "wait for OneDrive to finish, then ask again.")
+# The note of move_file when the archive already holds the same bytes under
+# the same name. Added 2026-10-15 (held file).
+IDENTICAL_COPY = ("An identical copy of {name} is already in {archive}, "
+                  "probably from a move that did not finish.")
 
 # --- write_readme ----------------------------------------------------------
 # The owner, 2026-10-02: "Can you also let it create or edit a readme.txt
@@ -1405,6 +1416,34 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _file_retry():
+    """Codes/harmonization/file_retry.py, the rule for a file that the
+    system holds: try the rename again after short waits (5 seconds in
+    total), then raise FileHeldError. The harmonization folder is on the
+    path only for the import, as prep imports label_gate. Added
+    2026-10-15 (held file)."""
+    folder = str(Path(__file__).resolve().parent.parent / "harmonization")
+    added = folder not in sys.path
+    if added:
+        sys.path.insert(0, folder)
+    try:
+        import file_retry  # noqa: PLC0415
+    finally:
+        if added and folder in sys.path:
+            sys.path.remove(folder)
+    return file_retry
+
+
+def _same_content(one: Path, two: Path) -> bool:
+    """True when two regular files hold the same bytes (sha256)."""
+    try:
+        return (one.is_file() and two.is_file()
+                and one.stat().st_size == two.stat().st_size
+                and _sha256(one) == _sha256(two))
+    except OSError:
+        return False
+
+
 def _plain(text: str) -> str:
     """The NFKC form of a name, case-folded.
 
@@ -2463,14 +2502,59 @@ class SurveyTools:
             return "refusing: the target appeared in the meantime; nothing changed."
         if action == "copy":
             failed = _copy_verified(source, target)
-            if failed:
-                return failed
         else:
-            shutil.move(str(source), str(target))
+            failed = self._rename_only(action, source, target, rel_from,
+                                       rel_to)
+        if failed:
+            return failed
         self._record_change(action, rel_from, rel_to)
         done = "copied" if action == "copy" else f"{action}d"
         return (f"{done}: {rel_from} -> {rel_to}. Recorded in "
                 f"{CHANGES_FILENAME}.")
+
+    def _rename_only(self, action: str, source: Path, target: Path,
+                     rel_from: str, rel_to: str) -> str:
+        """Move or rename one file with one rename. "" when it is done.
+
+        CHANGED (2026-10-15, held file): the move used shutil.move. When
+        Windows refused the rename because another program held the file
+        (OneDrive, an open program, an antivirus program), shutil.move
+        copied the file to the target and then failed to delete the
+        source. The copy stayed, the original stayed, the error reached
+        the chat, and no change was recorded. The owner, 2026-10-15: "it
+        says it cannot move the file out of Archive. It only created a
+        copy." The source and the target are in the same survey folder,
+        so a rename is enough. file_retry.rename tries again after short
+        waits. When the rename still fails, nothing is copied and nothing
+        changes, the answer says why in plain words, and the run log
+        records the failed attempt. The change is recorded only when the
+        source is gone and the target is there.
+        """
+        done = "moved" if action == "move" else "renamed"
+        try:
+            _file_retry().rename(source, target)
+        except PermissionError:
+            system = "Windows" if os.name == "nt" else "the system"
+            answer = HELD_FILE.format(done=done, system=system,
+                                      name=source.name)
+            why = "another program is using the file"
+        except OSError as exc:
+            why = f"{type(exc).__name__}: {exc.strerror or exc}"
+            answer = (f"Nothing was {done}: the system refused it ({why}). "
+                      f"{rel_from} stays where it is.")
+        else:
+            if not os.path.lexists(source) and target.is_file():
+                return ""
+            why = "the file was not in its new place after the rename"
+            answer = (f"The {action} of {rel_from} did not finish: {why}. "
+                      "Nothing was recorded. List both folders before you "
+                      "ask again.")
+        log = self._run_log(rel_from)
+        if log is not None:
+            log.record("not_moved", outcome="failed", actor="person via chat",
+                       action=action, why=why,
+                       **{"from": rel_from, "to": rel_to})
+        return answer
 
     def rename_file(self, path: str, new_name: str, confirm=input) -> str:
         """Rename one file in place, after a typed yes at the keyboard."""
@@ -2491,6 +2575,12 @@ class SurveyTools:
         oldcopy2.pdf, and the panel says so before the question. The owner
         chose "Number on a name clash". A taken name in any other folder is
         still refused, because nothing is ever overwritten.
+
+        CHANGED (2026-10-15, held file): when the archive file of that name
+        holds the same bytes (sha256), the panel also says that an
+        identical copy is there, probably from a move that did not finish.
+        The old move left such a copy when Windows held the file. The move
+        takes the numbered name as before.
         """
         source = self._inside(path)
         dest_dir = self._inside(destination)
@@ -2503,8 +2593,10 @@ class SurveyTools:
             free = free_archive_name(dest_dir, name)
             if free is not None:
                 shown = dest_dir.relative_to(self.root).as_posix()
-                notes = (f"{name} already exists in {shown}. Nothing is "
-                         f"overwritten: the file takes the name {free}.",)
+                if _same_content(source, dest_dir / name):
+                    notes += (IDENTICAL_COPY.format(name=name, archive=shown),)
+                notes += (f"{name} already exists in {shown}. Nothing is "
+                          f"overwritten: the file takes the name {free}.",)
                 name = free
         return self._gated_file_change(
             "move", path, str(dest_dir / name), confirm, notes=notes

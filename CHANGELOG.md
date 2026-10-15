@@ -20,6 +20,35 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-15: a move in the chat never leaves a copy behind (hash: pending)
+
+What changed: `move_file` and `rename_file` in the readiness chat now
+move a file with one rename. When Windows refuses the rename because
+another program uses the file, the chat tries again for a few seconds.
+If the file is still in use, nothing is copied and nothing changes. The
+chat says: "Nothing was moved: Windows says another program is using
+<file> (for example OneDrive or an open program). Close it or wait for
+OneDrive to finish, then ask again." The data log or the doc log keeps
+the failed attempt. A move is recorded only when the file is in its new
+place and gone from the old place. When the archive already holds a file
+with the same name and the same content, the question says before the
+yes: "An identical copy of <file> is already in <archive>, probably from
+a move that did not finish." The file then takes the numbered name, as
+before.
+
+Why: the owner asked the chat to move an unreadable data file to
+`Data/Original/Archive`. OneDrive held the file. The old move copied the
+file into the archive and could not remove the original, so the file
+stayed in `Data/Original`, data-check flagged it again, and the chat
+showed an error. The owner: "It only created a copy." The later message
+that the file "cannot move out of Archive" came from the rule that
+nothing is ever overwritten: the original was still in `Data/Original`,
+so the copy could not go back on top of it. That rule stays.
+
+What you will see: a move of a file in use says that nothing moved and
+what to do. A copy left by the old fault is named in the question of the
+next move.
+
 ## 0.1.0-rc8: read dense questionnaires by question (hash: pending)
 
 What changed: before offering a paid map, code estimates the reading cost.
