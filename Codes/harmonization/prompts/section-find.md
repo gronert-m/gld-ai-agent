@@ -20,17 +20,23 @@ and the tools read the others. Read a file of Doc/Technical when a variable
 needs a codebook, a data layout or a classification that the questionnaires
 do not give.
 <!-- map -->
+If your document map lists `blocks`, call `read_blocks` with those ids first.
+Read `extra_pages` and filter pages as well. Blocks include three context
+lines. If a question looks cut, read its whole page. Keep citing the page
+and exact quote. Block ids do not replace citations.
+
 `document_map` in the first message maps the documents for your section. A
 combined batch may contain an entry for each relevant section of a document.
 Read the entries for every variable in the brief. A model read each page of
 a mapped document one time. Code found each quote of
 the map on its page, and code counted the routing lines of each page. Use
 the map first, before the bookmarks, the page map and the log index:
-1. Read the pages of your section and the pages in `filter_pages` first. In
-   an attached document, look at these pages first. With the page tool, read
-   them in one request.
-2. A fact gives a page and a quote. Read that page before you use the fact.
-   When the page does not answer, search the whole document as before.
+1. With `blocks`, read those blocks first. Read `extra_pages` and any
+   filter page whose filter is not in the blocks. Without blocks, read the
+   section and filter pages first, in the attachment or with the page tool.
+2. A fact gives a page and a quote. Read that page before you use the fact,
+   or read its block when given. If the excerpt is incomplete, read the
+   whole page. When it does not answer, search the document as before.
 3. Every absence in the map is a hint: `not_printed`, `questions` "none
    (hint)" and `no_routing`. Code and the model can miss a form that a
    document prints. A hint never lets you skip a page or a document that
@@ -47,7 +53,8 @@ the map first, before the bookmarks, the page map and the log index:
    you write that it has none.
 5. Search a document in `not_mapped`, and a topic that the map does not
    give, as before.
-6. A map entry is not a page read. Cite a page only after you saw it.
+6. A map entry is not a page read. Cite only text you saw in the
+   attachment, a page read, or a block excerpt.
 <!-- end map -->
 <!-- tool: read_questionnaire_pages -->
 You decide where to look. The document list gives each document of
@@ -58,8 +65,9 @@ and the type when doc-review recorded one. `log_index` lists the question
 ids that earlier sessions found on each page.
 
 Work in this order:
-1. Choose the pages from the bookmarks, the page map or the log index, and
-   read them. Then search for what you did not find. Use short search terms.
+1. Start with the document map when given. Otherwise choose pages from
+   the bookmarks, the page map or the log index. Then search for what you
+   did not find. Use short search terms.
 2. When the document is not in English, search in its language with short
    terms. When a search finds nothing, choose the pages from the page map or
    the bookmarks, and read them.
@@ -69,10 +77,10 @@ Work in this order:
 4. When a document cannot be read, say so in the reason of each variable
    that needs it, and name the file.
 
-Before you write a universe or a routing, read the page where the module
-starts and the pages that route to it. Write null when you did not read
-them. Cite a page only after you saw it: in an attached document, or on a
-page that you read in this session.
+Before you write a universe or a routing, read the module heading and
+its filters, in their blocks or on their pages. Use whole pages if the
+blocks do not show them. Write null when you did not read them. Cite only
+text you saw in an attachment, a page read, or a block excerpt.
 <!-- end tool -->
 <!-- tool: read_questionnaire_log -->
 `read_questionnaire_log` gives what earlier sessions found on the pages of a

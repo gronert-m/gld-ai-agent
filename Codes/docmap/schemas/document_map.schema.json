@@ -7,6 +7,177 @@
   "required": ["schema_version", "status", "document", "outline", "features",
                "receipt"],
   "properties": {
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "block_id",
+          "kind",
+          "agent",
+          "page",
+          "first_line",
+          "end_page",
+          "last_line"
+        ],
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "question",
+              "heading",
+              "table",
+              "note"
+            ]
+          },
+          "agent": {
+            "enum": [
+              "SUR",
+              "DEM",
+              "GEO",
+              "EDU",
+              "LS",
+              "JOB",
+              "IND",
+              "OCC",
+              "WAGE",
+              null
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "first_line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "end_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lines_on_page": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "reading": {
+      "type": "object",
+      "required": [
+        "mode",
+        "reason",
+        "decided_by",
+        "measures"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "blocks",
+            "attach",
+            "pages"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "dense_text",
+            "light",
+            "above_attach_limit",
+            "text_unknown",
+            "fallback"
+          ]
+        },
+        "decided_by": {
+          "const": "code"
+        },
+        "measures": {
+          "type": "object",
+          "required": [
+            "pages",
+            "text_tokens",
+            "scan_pages",
+            "heavy_page_tokens",
+            "attach_estimate",
+            "blocks_estimate"
+          ],
+          "properties": {
+            "pages": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "text_tokens": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "scan_pages": {
+              "$ref": "#/$defs/page_list"
+            },
+            "heavy_page_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "attach_estimate": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "blocks_estimate": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "agent",
+          "page",
+          "said"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "fallback_pages",
+              "scan_page",
+              "read_past"
+            ]
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "said": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "schema_version": {"const": 1},
     "status": {"enum": ["mapped", "partial", "outline_only"]},
     "document": {
@@ -115,6 +286,7 @@
       "additionalProperties": false,
       "required": ["page", "quote", "check"],
       "properties": {
+        "block_id": {"type": "string"},
         "page": {},
         "quote": {},
         "value": {"type": ["string", "integer", "null"]},
@@ -126,6 +298,7 @@
       "additionalProperties": false,
       "required": ["pages", "filter", "not_printed"],
       "properties": {
+        "blocks": {"type": "array", "items": {"type": "string"}},
         "pages": {"type": "array",
                   "items": {"type": "array", "minItems": 2, "maxItems": 2,
                             "items": {"type": "integer", "minimum": 1}}},

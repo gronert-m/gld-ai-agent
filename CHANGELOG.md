@@ -20,6 +20,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 0.1.0-rc8: read dense questionnaires by question (hash: pending)
+
+What changed: before offering a paid map, code estimates the reading cost.
+Light documents stay whole and need no paid map. For dense documents, the
+model marks question lines once. Each find can read its own questions with
+three lines of context, then read whole pages when needed. Old page maps
+still work. Citations still use a page and a quote.
+
+Why: attaching a small but dense PDF to every find repeats a lot of text.
+Question pointers can reduce that reading without changing the evidence.
+
+What you will see: the document list says how each file will be read. A
+saved map lists questions by section. Yellow lines show a scan, a failed
+map, or a page that a find used outside its map. These lines ask no new
+question and do not appear on variable cards. A failed question map falls
+back to page reading. The free `docmap.py --show` and `--recall` commands
+show the maps and their flags. Run `gld update` to install this release.
+Updating starts no paid model call; a new question map still asks for the
+usual billable yes.
+
 ## 0.1.0-rc7: required variables first and a shorter tier 1 run (hash: pending)
 
 What changed: a section command now reviews its missing prerequisites first.

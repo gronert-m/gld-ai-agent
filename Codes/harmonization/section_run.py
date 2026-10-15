@@ -2079,7 +2079,12 @@ def run_agent(
         line of a log write that fails is one flag line."""
         if given is not default:
             return {}
-        return {"say": lambda text: screen.mark("flag", text, whole=True)}
+        def say(text: str) -> None:
+            if text.startswith("▶ "):
+                screen.line(text)
+            else:
+                screen.mark("flag", text.removeprefix("⚑ "), whole=True)
+        return {"say": say}
 
     def dim_option(given: Callable, default: Callable) -> dict[str, Any]:
         """The ``dim`` of the default find (Added 2026-10-05, find check):
