@@ -128,7 +128,9 @@ def _current_record(survey: Path, variable: str, inputs: Any):
         raise ExportError("The approval does not match its saved input context.")
     proposal = _read(attempt / "proposal.json")
     validation = run_common._validation_inputs(payload, proposal, shared, task,
-                                                variable=variable)
+                                                variable=variable,
+                                                **run_common._batch_dependency_context(
+                                                    shared))
     proposal_runtime.validate_submission({"variable": variable, "proposal": proposal},
                                          **validation)
     result = _read(attempt / proposal_review.RESULT_RECORD)
@@ -416,6 +418,55 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases)
     return text
 
 
+def _defer_reverse_template_dependencies(selected, pending, template):
+    """Exclude blocks whose approved inputs cannot run in template order.
+
+    Replay follows the dependency graph, while the exported do-file keeps the
+    pinned GLD template order. A model may therefore propose a valid acyclic
+    dependency that points to a later template block. Such a block must stay
+    pending until its proposal or the template is revised; otherwise Python
+    review can pass while Stata reads the raw or not-yet-created column.
+    """
+    positions = {name: index for index, name in enumerate(template.blocks)}
+    blocked: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for variable, record in selected.items():
+            if variable in blocked:
+                continue
+            # ``inputs`` also contains provenance pins that a rendered block
+            # does not read (for example icls_v is pinned to lstatus). The
+            # same-batch facility applies to declared dependencies, so only
+            # those can create this execution-order hazard.
+            dependencies = approved_columns.declared(record.proposal)
+            unavailable = next(
+                (name for name in dependencies if name in blocked), None)
+            if unavailable is not None:
+                blocked[variable] = (
+                    f"approved input {unavailable} cannot be exported in the "
+                    "pinned template order"
+                )
+                changed = True
+                continue
+            later = next(
+                (name for name in dependencies
+                 if name in selected
+                 and positions.get(name, -1) > positions.get(variable, -1)),
+                None,
+            )
+            if later is not None:
+                blocked[variable] = (
+                    f"approved input {later} appears after {variable} in the "
+                    "pinned template; revise the proposal or template before "
+                    "verification"
+                )
+                changed = True
+    for variable, reason in blocked.items():
+        selected.pop(variable, None)
+        pending[variable] = reason
+
+
 def _selection_paths(survey, scopes, inputs, selected):
     """Pin the exact control files, including absent decisions, used by export."""
     root = run_common._harmonization_root(survey)
@@ -608,6 +659,7 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
 
     for variable in template.blocks:
         select(variable)
+    _defer_reverse_template_dependencies(selected, pending, template)
     records = tuple(selected.values())
     raw_names = tuple(columns)
     aliases = _preservations(records, raw_names, template)

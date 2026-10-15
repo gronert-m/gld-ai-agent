@@ -20,7 +20,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 0.1.0-rc6: match codebook entries by meaning (hash: pending)
+## 0.1.0-rc7: required variables first and a shorter tier 1 run (hash: pending)
+
+What changed: a section command now reviews its missing prerequisites first.
+For JOB, this starts with age, then minimum labor age and labor status.
+Current approvals are reused. The new `--tier 1` command covers the 13
+priority variables plus six supporting variables in one shared find and one
+shared fill session, using the existing tools, schemas and colored cards.
+
+Why: starting a job section used to leave its cards waiting for labor status.
+A shortened run also needed to share its questionnaire work across sections,
+instead of opening a separate agent for each section.
+
+What you will see: the plan names the required variables or the tier 1 list.
+Tier 1 allows up to 10 find requests and 20 fill requests; these are limits,
+not a promised bill. You still review each card, and calculations use approved
+parents. Skipping a required parent leaves its children waiting. Saved tier
+approvals can be reused by section and full runs, and vice versa. These
+selected runs end after their cards; the full run or `--export-do` handles
+the final do-file. No paid call starts merely because the software updates.
+
+## 0.1.0-rc6: match codebook entries by meaning (hash: 5d6c1036)
 
 What changed: the agents can connect a codebook entry to a data column even
 when their names differ. Find can record the suggested column and its reason.

@@ -199,13 +199,30 @@ def _docmap_use() -> Any:
 
 
 def map_slice(survey: Path | str, documents: Any,
-              agent: str) -> dict[str, Any] | None:
+              agent: str, variables: Sequence[str] | None = None
+              ) -> dict[str, Any] | None:
     """The ``document_map`` part of the opening of ``agent``, or None when
     no listed document has a stored map with model facts (Added 2026-10-06,
     document map). A survey with no stored map gets None, so its opening
     and its prompt keep their bytes. An error gives None."""
     try:
-        return _docmap_use().slice_for(survey, documents, agent)
+        use = _docmap_use()
+        if agent != "TIER1":
+            return use.slice_for(survey, documents, agent)
+        sections = list(dict.fromkeys(
+            section_session.schema_catalog.agent_of(name) for name in variables or []))
+        slices = [found for code in sections if code is not None
+                  for found in [use.slice_for(survey, documents, code)]
+                  if found is not None]
+        if not slices:
+            return None
+        return {
+            "section": agent,
+            "documents": [{**item, "section": found["section"]}
+                          for found in slices for item in found["documents"]],
+            "not_mapped": list(dict.fromkeys(
+                name for found in slices for name in found.get("not_mapped", []))),
+        }
     except Exception:  # noqa: BLE001 - a map never stops a session
         return None
 
@@ -716,7 +733,8 @@ class QuestionnaireReadSession:
                 section_session.prompt_for_section(
                     prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
                                    self.document_map is not None),
-                    getattr(self, "section", None)), self.tools),
+                    getattr(self, "section", None),
+                    getattr(self, "variables", None)), self.tools),
             self.tools, self.dispatch, observer=self._observe_request,
         )
         section_session.set_prompt_cache_key(
@@ -1376,6 +1394,9 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
             # CHANGED (2026-10-01, B4a item 8): optional, so a saved find of
             # before stays valid.
             "layout_variables": {"type": "array", "items": layout_schema()},
+            **({"labor_universe": extract_schema(output_schemas[names[0]])[
+                "properties"]["labor_universe"]}
+               if {"minlaborage", "lstatus"}.intersection(names) else {}),
             "shortlist": {
                 "type": "object",
                 "properties": {name: {"oneOf": branches(name)}
@@ -1468,6 +1489,9 @@ def validate_find(
     if found:
         return found[:MAX_LOCATIONS]
     found = _question_errors(find["questions"], page_counts)
+    if find.get("labor_universe") is not None:
+        found += _place_errors("/labor_universe", find["labor_universe"],
+                               page_counts)
     if "layout_variables" in find:
         found += _layout_errors(find["layout_variables"], page_counts, sheets,
                                 column_names)
@@ -2546,7 +2570,7 @@ def find_or_load(
         log_entries=entries,
         on_accept=save,
         # CHANGED (2026-10-06, document map): the slice of this section.
-        document_map=map_slice(survey, documents, section),
+        document_map=map_slice(survey, documents, section, names),
         # CHANGED (2026-10-08): the find has no run_calculation. Owner,
         # 2026-10-08: "ok yes please remove that tool out of find and
         # fill". It was added on 2026-10-07 (calculation tool).

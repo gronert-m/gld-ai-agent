@@ -256,8 +256,13 @@ def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
 
 
 def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
-          *, codes: Iterable[str]) -> StartCheck | None:
+          *, codes: Iterable[str], variables: Iterable[str] | None = None
+          ) -> StartCheck | None:
     """The questions before any paid step. None stops the run (exit 0).
+
+    Current attempts of ``variables`` can come from a different run mode.
+    Their source modes join the rebuild check, but only ``codes`` execute
+    finds. Omitted variables default to every variable of those codes.
 
     CHANGED (2026-10-02, benchmarks): the benchmark questions come last
     (benchmark_tools.start). They never stop the run.
@@ -279,7 +284,13 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
         return None
     if not confirm_questionnaires(survey, screen):
         return None
-    scan = resume_scan.scan(survey, confirmation=confirmation, codes=tuple(codes))
+    codes = tuple(str(code).upper() for code in codes)
+    names = tuple(variables) if variables is not None else tuple(
+        name for code in codes for name in resume_scan.payload_variables(code))
+    source_codes = resume_scan.source_codes(survey, names)
+    scan = resume_scan.scan(survey, confirmation=confirmation,
+                            codes=tuple(dict.fromkeys((*codes, *source_codes))),
+                            variables=names)
     if not confirm_rebuild(scan, screen):
         return None
     # CHANGED (2026-10-02, benchmarks): the fetch question and the look-up
@@ -288,7 +299,12 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     benchmark_tools.start(survey, screen)
     # CHANGED (2026-10-03, retry question): the last question before the
     # first paid step. Owner: "yes".
-    retry = confirm_retry(survey, scan, screen)
+    # A source mode can require a rebuild warning without being executed:
+    # switching to Tier 1 does not rerun an old DEM find, or vice versa.
+    executing = resume_scan.ResumeScan(
+        tuple(agent for agent in scan.agents if agent.code in codes),
+        scan.left_off, scan.all_decided)
+    retry = confirm_retry(survey, executing, screen)
     return StartCheck(rebuild=frozenset(item.code for item in scan.stale_agents()),
                       scan=scan, retry=retry)
 

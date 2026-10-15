@@ -377,6 +377,25 @@ AGENTS = (
 )
 AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
+# Tier 1 shares one find/fill across these variables. It is a virtual agent,
+# so the regular full run and each variable's canonical owner stay unchanged.
+TIER1_PRIORITY = (
+    'weight', 'age', 'hhid', 'pid', 'ed_mod_age', 'educat7', 'minlaborage',
+    'lstatus', 'empstat', 'industrycat_isic', 'industrycat10', 'occup_isco',
+    'occup',
+)
+TIER1_SUPPORT = (
+    'weight_q', 'industry_orig', 'occup_orig', 'icls_v', 'isic_version',
+    'isco_version',
+)
+TIER1_VARIABLES = (
+    'hhid', 'pid', 'weight', 'weight_q', 'age', 'ed_mod_age', 'educat7',
+    'minlaborage', 'lstatus', 'icls_v', 'empstat',
+    'industry_orig', 'industrycat_isic', 'isic_version', 'industrycat10',
+    'occup_orig', 'occup_isco', 'isco_version', 'occup',
+)
+TIER1_AGENT = Agent('TIER1', 'Tier 1', 'Tier 1', TIER1_VARIABLES)
+
 # CHANGED (2026-10-02, card titles): the section title of the do-file
 # template (templates/GLD_Harmonization_Template.do) that holds the variables
 # of each agent. The title box of a card names it, for example "Survey & ID
@@ -608,12 +627,19 @@ PAIRS = {
 }
 
 
-def agent_variables(code):
-    """Return the variables of one agent, in card order."""
+def agent_for(code):
+    """Return a regular or virtual agent without changing the full-run list."""
+    if code == TIER1_AGENT.code:
+        return TIER1_AGENT
     for agent in AGENTS:
         if agent.code == code:
-            return agent.variables
+            return agent
     raise ValueError(f'Unknown agent: {code}')
+
+
+def agent_variables(code):
+    """Return the variables of one agent, in card order."""
+    return agent_for(code).variables
 
 
 def agent_of(variable):

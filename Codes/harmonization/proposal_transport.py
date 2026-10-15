@@ -26,6 +26,7 @@ DEFAULT_MAX_PROPOSAL_BYTES = 2_000_000
 DEFAULT_MAX_JSON_DEPTH = 100
 DEFAULT_MAX_PATCH_OPERATIONS = 128
 DEFAULT_MAX_PATCH_BYTES = 65_536
+DRAFT_DEPENDENCY_REVISION = "DRAFT"
 
 
 class ProposalTransportError(ValueError):
@@ -207,6 +208,9 @@ def decode_submission(
     expected_row_unit: str | None = None,
     questionnaire_documents: Mapping[str, int] | None = None,
     expected_dependency_revisions: Mapping[str, str] | None = None,
+    allowed_batch_variables: Iterable[str] | None = None,
+    deferred_dependencies: Iterable[str] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
     max_proposal_bytes: int = DEFAULT_MAX_PROPOSAL_BYTES,
     max_json_depth: int = DEFAULT_MAX_JSON_DEPTH,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -234,6 +238,9 @@ def decode_submission(
             expected_row_unit=expected_row_unit,
             questionnaire_documents=questionnaire_documents,
             expected_dependency_revisions=expected_dependency_revisions,
+            allowed_batch_variables=allowed_batch_variables,
+            deferred_dependencies=deferred_dependencies,
+            batch_proposals=batch_proposals,
             max_proposal_bytes=max_proposal_bytes,
             max_json_depth=max_json_depth,
         )
@@ -254,6 +261,7 @@ def decode_submission(
     del expected_shared_payload_sha256
     del expected_survey_id, expected_row_unit, questionnaire_documents
     del expected_dependency_revisions
+    del allowed_batch_variables, deferred_dependencies, batch_proposals
     raise ProposalTransportError(safe_message)
 
 
@@ -269,6 +277,9 @@ def _decode_submission(
     expected_row_unit: str | None,
     questionnaire_documents: Mapping[str, int] | None,
     expected_dependency_revisions: Mapping[str, str] | None,
+    allowed_batch_variables: Iterable[str] | None,
+    deferred_dependencies: Iterable[str] | None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None,
     max_proposal_bytes: int,
     max_json_depth: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -283,6 +294,9 @@ def _decode_submission(
         expected_row_unit=expected_row_unit,
         questionnaire_documents=questionnaire_documents,
         expected_dependency_revisions=expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+        batch_proposals=batch_proposals,
         max_proposal_bytes=max_proposal_bytes,
         max_json_depth=max_json_depth,
     )
@@ -294,6 +308,8 @@ def _decode_submission(
         expected_survey_id=expected_survey_id,
         expected_row_unit=expected_row_unit,
         expected_dependency_revisions=expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
         max_proposal_bytes=max_proposal_bytes,
         max_json_depth=max_json_depth,
     )
@@ -301,6 +317,10 @@ def _decode_submission(
         proposal,
         available_columns=available_columns,
         proposal_schema=proposal_schema,
+        expected_dependency_revisions=expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+        batch_proposals=batch_proposals,
     )
     return proposal, validation
 
@@ -328,6 +348,9 @@ class ProposalDraftSession:
         questionnaire_documents: Mapping[str, int] | None = None,
         require_questionnaire_evidence: bool = False,
         expected_dependency_revisions: Mapping[str, str] | None = None,
+        allowed_batch_variables: Iterable[str] | None = None,
+        deferred_dependencies: Iterable[str] | None = None,
+        batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
         max_proposal_bytes: int = DEFAULT_MAX_PROPOSAL_BYTES,
         max_json_depth: int = DEFAULT_MAX_JSON_DEPTH,
         max_patch_operations: int = DEFAULT_MAX_PATCH_OPERATIONS,
@@ -344,6 +367,9 @@ class ProposalDraftSession:
             expected_row_unit=expected_row_unit,
             questionnaire_documents=questionnaire_documents,
             expected_dependency_revisions=expected_dependency_revisions,
+            allowed_batch_variables=allowed_batch_variables,
+            deferred_dependencies=deferred_dependencies,
+            batch_proposals=batch_proposals,
             max_proposal_bytes=max_proposal_bytes,
             max_json_depth=max_json_depth,
         )
@@ -365,6 +391,19 @@ class ProposalDraftSession:
             None if expected_dependency_revisions is None
             else deepcopy(dict(expected_dependency_revisions))
         )
+        allowed_order = tuple(allowed_batch_variables or ())
+        _batch_names(allowed_order, "allowed_batch_variables")
+        self._allowed_batch_variables = allowed_order
+        self._deferred_dependencies = _batch_names(
+            deferred_dependencies, "deferred_dependencies")
+        if not self._deferred_dependencies <= set(self._allowed_batch_variables):
+            raise ValueError(
+                "deferred_dependencies must be included in allowed_batch_variables"
+            )
+        # Deliberately retain the caller-owned mapping. The section session
+        # adds each proposal only after its acceptance receipt is durable, so
+        # every later slot validates against the accepted graph as it exists.
+        self._batch_proposals = batch_proposals
         self._max_proposal_bytes = max_proposal_bytes
         self._max_json_depth = max_json_depth
         self._max_patch_operations = max_patch_operations
@@ -511,6 +550,9 @@ def _submit_draft(
         proposal_schema=session._proposal_schema,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
+        allowed_batch_variables=session._allowed_batch_variables,
+        deferred_dependencies=session._deferred_dependencies,
+        batch_proposals=session._batch_proposals,
         semantic_check=session._semantic_check,
         person_basis=bool(getattr(session, "person_basis", False)),
         route_rule=getattr(session, "route_rule", None),
@@ -549,6 +591,9 @@ def _repair_draft(
         proposal_schema=session._proposal_schema,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
+        allowed_batch_variables=session._allowed_batch_variables,
+        deferred_dependencies=session._deferred_dependencies,
+        batch_proposals=session._batch_proposals,
         semantic_check=session._semantic_check,
         person_basis=bool(getattr(session, "person_basis", False)),
         route_rule=getattr(session, "route_rule", None),
@@ -582,6 +627,9 @@ def _apply_code_rule(session: ProposalDraftSession,
         proposal_schema=session._proposal_schema,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
+        allowed_batch_variables=session._allowed_batch_variables,
+        deferred_dependencies=session._deferred_dependencies,
+        batch_proposals=session._batch_proposals,
         semantic_check=session._semantic_check,
         person_basis=bool(getattr(session, "person_basis", False)),
         route_rule=getattr(session, "route_rule", None),
@@ -608,13 +656,25 @@ def _fill_task_identity(proposal: dict[str, Any],
     # dependency_revisions from the trusted approvals, so the model does not
     # copy the pins." A name without an approval keeps the model's pins, and
     # the dependency check then refuses the proposal.
-    expected = session._expected_dependency_revisions
+    expected = session._expected_dependency_revisions or {}
+    deferred = getattr(session, "_deferred_dependencies", frozenset())
+    allowed = getattr(session, "_allowed_batch_variables", frozenset())
     dependencies = proposal.get("dependencies")
-    if expected is not None and isinstance(dependencies, list) \
-            and all(isinstance(name, str) and name in expected
-                    for name in dependencies):
-        proposal["dependency_revisions"] = {
-            name: expected[name] for name in dependencies}
+    if isinstance(dependencies, list) and all(isinstance(name, str)
+                                              for name in dependencies):
+        pins: dict[str, str] = {}
+        for name in dependencies:
+            if name in expected:
+                pins[name] = expected[name]
+            elif name in deferred and name in allowed:
+                pins[name] = DRAFT_DEPENDENCY_REVISION
+            else:
+                # Leave the model's mapping in place. The dependency check
+                # below gives the ordinary repairable unapproved-reference
+                # error without manufacturing an identity for this name.
+                break
+        else:
+            proposal["dependency_revisions"] = pins
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
@@ -675,6 +735,39 @@ def _normalize_allowed_variables(variables: Iterable[str]) -> list[str]:
     return result
 
 
+def _batch_names(values: Iterable[str] | None, label: str) -> frozenset[str]:
+    """Return a checked set of trusted active-variable names."""
+    if values is None:
+        return frozenset()
+    if isinstance(values, (str, bytes)):
+        raise ValueError(f"{label} must be a collection of active variables")
+    try:
+        names = tuple(values)
+    except TypeError:
+        raise ValueError(
+            f"{label} must be a collection of active variables") from None
+    active = set(schema_catalog.catalog_scopes()["active"])
+    if not all(isinstance(name, str) and name in active for name in names):
+        raise ValueError(f"{label} contains an unknown or inactive variable")
+    if len(set(names)) != len(names):
+        raise ValueError(f"{label} contains a duplicate variable")
+    return frozenset(names)
+
+
+def _check_batch_proposals(
+    proposals: Mapping[str, Mapping[str, Any]] | None,
+    allowed: frozenset[str],
+) -> None:
+    if proposals is None:
+        return
+    if not isinstance(proposals, Mapping):
+        raise ValueError("batch_proposals must be a trusted mapping")
+    for variable, proposal in proposals.items():
+        if variable not in allowed or not isinstance(proposal, Mapping) \
+                or proposal.get("variable") != variable:
+            raise ValueError("batch_proposals contains an invalid proposal")
+
+
 def _check_trusted_context(
     *,
     expected_variable: str,
@@ -686,6 +779,9 @@ def _check_trusted_context(
     expected_row_unit: str | None,
     questionnaire_documents: Mapping[str, int] | None,
     expected_dependency_revisions: Mapping[str, str] | None,
+    allowed_batch_variables: Iterable[str] | None = None,
+    deferred_dependencies: Iterable[str] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
     max_proposal_bytes: int,
     max_json_depth: int,
 ) -> None:
@@ -753,6 +849,18 @@ def _check_trusted_context(
                 raise _SafeProposalTransportError(
                     "The trusted dependency revisions are invalid"
                 )
+    try:
+        allowed = _batch_names(
+            allowed_batch_variables, "allowed_batch_variables")
+        deferred = _batch_names(
+            deferred_dependencies, "deferred_dependencies")
+        if not deferred <= allowed:
+            raise ValueError(
+                "deferred_dependencies must be included in allowed_batch_variables"
+            )
+        _check_batch_proposals(batch_proposals, allowed)
+    except ValueError as error:
+        raise _SafeProposalTransportError(str(error)) from None
 
 
 def _load_bound_submission(
@@ -764,6 +872,8 @@ def _load_bound_submission(
     expected_survey_id: str | None,
     expected_row_unit: str | None,
     expected_dependency_revisions: Mapping[str, str] | None,
+    allowed_batch_variables: Iterable[str] | None,
+    deferred_dependencies: Iterable[str] | None,
     max_proposal_bytes: int,
     max_json_depth: int,
 ) -> dict[str, Any]:
@@ -785,6 +895,8 @@ def _load_bound_submission(
         expected_survey_id=expected_survey_id,
         expected_row_unit=expected_row_unit,
         expected_dependency_revisions=expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
     )
     return proposal
 
@@ -831,6 +943,8 @@ def _assert_bound_proposal(
     expected_survey_id: str | None,
     expected_row_unit: str | None,
     expected_dependency_revisions: Mapping[str, str] | None,
+    allowed_batch_variables: Iterable[str] | None,
+    deferred_dependencies: Iterable[str] | None,
 ) -> None:
     if proposal.get("variable") != expected_variable:
         raise _SafeProposalTransportError(
@@ -857,7 +971,12 @@ def _assert_bound_proposal(
         raise _SafeProposalTransportError(
             "The proposal was built for a different assembled row unit"
         )
-    problem = _dependency_problem(proposal, expected_dependency_revisions)
+    problem = _dependency_problem(
+        proposal,
+        expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+    )
     if problem is not None:
         raise _SafeProposalTransportError(problem[0])
 
@@ -881,24 +1000,156 @@ _STALE_DEPENDENCY = (
 def _dependency_problem(
     proposal: Mapping[str, Any],
     expected: Mapping[str, str] | None,
+    *,
+    allowed_batch_variables: Iterable[str] | None = None,
+    deferred_dependencies: Iterable[str] | None = None,
 ) -> tuple[str, str] | None:
     """Return the fixed message and the pointer of a dependency fault.
 
     A dependency without an approved result, or a revision that differs
     from the approved result, is a fault. None means no fault."""
-    if expected is None:
+    if expected is None and allowed_batch_variables is None \
+            and deferred_dependencies is None:
         return None
+    approved = dict(expected or {})
+    allowed = set(allowed_batch_variables or ())
+    deferred = set(deferred_dependencies or ())
     dependencies = proposal.get("dependencies")
     revisions = proposal.get("dependency_revisions")
     if not isinstance(dependencies, list) \
             or not all(isinstance(name, str) for name in dependencies) \
             or not isinstance(revisions, Mapping):
         return None
-    if any(name not in expected for name in dependencies):
+    variable = proposal.get("variable")
+    if variable in dependencies:
+        return "A proposal cannot depend on itself", "/dependencies"
+    if any(name not in approved and not (name in allowed and name in deferred)
+           for name in dependencies):
         return _UNAPPROVED_DEPENDENCY, "/dependencies"
-    if dict(revisions) != {name: expected[name] for name in dependencies}:
+    wanted = {
+        name: (DRAFT_DEPENDENCY_REVISION
+               if name in allowed and name in deferred
+               else approved[name])
+        for name in dependencies
+    }
+    if dict(revisions) != wanted:
         return _STALE_DEPENDENCY, "/dependency_revisions"
     return None
+
+
+def _schema_allowing_draft_revisions(
+    proposal_schema: Mapping[str, Any],
+    *,
+    allow_draft: bool,
+) -> dict[str, Any]:
+    """Return the exact schema with one runtime-owned draft marker added.
+
+    The task schema shown to the model continues to require real SHA-256
+    revisions. The transport, rather than the model, writes ``DRAFT`` only
+    for a trusted same-batch dependency that has no result yet.
+    """
+    schema = deepcopy(dict(proposal_schema))
+    if not allow_draft:
+        return schema
+    properties = schema.get("properties")
+    dependency_schema = (properties.get("dependency_revisions")
+                         if isinstance(properties, dict) else None)
+    if not isinstance(dependency_schema, dict):
+        raise _SafeProposalTransportError(
+            "The exact task output schema has no dependency revision mapping"
+        )
+    value_schema = dependency_schema.get("additionalProperties")
+    if not isinstance(value_schema, Mapping):
+        raise _SafeProposalTransportError(
+            "The exact task output schema has no dependency revision value rule"
+        )
+    dependency_schema["additionalProperties"] = {
+        "anyOf": [deepcopy(dict(value_schema)),
+                  {"const": DRAFT_DEPENDENCY_REVISION}],
+    }
+    return schema
+
+
+def _batch_parents(variable: str, proposal: Mapping[str, Any] | None) -> set[str]:
+    parents = set(schema_catalog.NEEDS.get(variable, ()))
+    detail = schema_catalog.CODE_INPUTS.get(variable)
+    if isinstance(detail, str):
+        parents.add(detail)
+    if isinstance(proposal, Mapping):
+        dependencies = proposal.get("dependencies")
+        if isinstance(dependencies, list):
+            parents.update(name for name in dependencies if isinstance(name, str))
+        parents.update(schema_catalog.operation_reads(dict(proposal)))
+    return parents
+
+
+def validate_batch_dependency_graph(
+    proposals: Mapping[str, Mapping[str, Any]],
+    *,
+    allowed_batch_variables: Iterable[str],
+    approved_variables: Iterable[str] = (),
+) -> tuple[str, ...]:
+    """Validate the trusted batch graph and return a parent-first order.
+
+    All allowed variables participate because their fixed ``NEEDS`` and
+    ``CODE_INPUTS`` edges are known before a proposal is returned. Declared
+    and operation edges are added as proposals arrive. An edge may point
+    outside the batch only when that variable already has an approved result.
+    """
+    try:
+        allowed_order = tuple(allowed_batch_variables)
+        allowed = _batch_names(allowed_order, "allowed_batch_variables")
+        approved = _batch_names(approved_variables, "approved_variables")
+        _check_batch_proposals(proposals, allowed)
+    except ValueError as error:
+        raise _SafeProposalTransportError(str(error)) from None
+
+    rank = {name: index for index, name in enumerate(allowed_order)}
+    edges: dict[str, set[str]] = {name: set() for name in allowed_order}
+    for variable in allowed_order:
+        proposal = proposals.get(variable)
+        for parent in _batch_parents(variable, proposal):
+            if parent == variable:
+                raise _SafeProposalTransportError(
+                    f"The batch dependency graph contains a self-cycle at {variable}"
+                )
+            if parent in allowed:
+                edges[variable].add(parent)
+            elif proposal is not None \
+                    and parent in set(proposal.get("dependencies") or ()) \
+                    and parent not in approved:
+                raise _SafeProposalTransportError(
+                    f"The proposal for {variable} names a dependency outside "
+                    "the trusted batch and approved results"
+                )
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    order: list[str] = []
+    path: list[str] = []
+
+    def visit(variable: str) -> None:
+        if variable in visited:
+            return
+        if variable in visiting:
+            start = path.index(variable)
+            cycle = path[start:] + [variable]
+            raise _SafeProposalTransportError(
+                "The batch dependency graph contains a cycle: "
+                + " -> ".join(cycle)
+            )
+        visiting.add(variable)
+        path.append(variable)
+        for parent in sorted(edges[variable], key=rank.__getitem__):
+            visit(parent)
+        path.pop()
+        visiting.remove(variable)
+        visited.add(variable)
+        order.append(variable)
+
+    for variable in allowed_order:
+        visit(variable)
+    return tuple(order)
 
 
 def _check_encoded_size(value: Any, label: str, max_bytes: int) -> None:
@@ -1001,14 +1252,21 @@ def _validate_candidate(
     proposal_schema: Mapping[str, Any],
     require_questionnaire_evidence: bool = False,
     expected_dependency_revisions: Mapping[str, str] | None = None,
+    allowed_batch_variables: Iterable[str] | None = None,
+    deferred_dependencies: Iterable[str] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
     semantic_check: Callable[[Mapping[str, Any]], list] | None = None,
     person_basis: bool = False,
     route_rule: Callable[[Mapping[str, Any], bool], list] | None = None,
 ) -> dict[str, Any]:
+    local_schema = _schema_allowing_draft_revisions(
+        proposal_schema,
+        allow_draft=bool(tuple(deferred_dependencies or ())),
+    )
     # CHANGED (2026-10-08, the arithmetic operation): a broken formula gets
     # the locations of the narrowed check (_operation_errors), in the same
     # message form as the schema check below.
-    count, narrowed = _operation_errors(proposal, proposal_schema)
+    count, narrowed = _operation_errors(proposal, local_schema)
     if count:
         raise _CandidateValidationError(
             f"The submitted proposal failed its local schema check in "
@@ -1019,7 +1277,7 @@ def _validate_candidate(
         )
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
     # error with its location, so that one repair can fix them all.
-    schema_errors = _schema_errors(proposal, proposal_schema)
+    schema_errors = _schema_errors(proposal, local_schema)
     if len(schema_errors) > 1:
         variable = proposal.get("variable")
         locations: list[str] = []
@@ -1038,7 +1296,7 @@ def _validate_candidate(
     try:
         result = schema_catalog.validate_proposal(
             proposal, available_columns=available_columns,
-            output_schema=proposal_schema,
+            output_schema=local_schema,
         )
     except Exception as error:
         # jsonschema error strings embed the rejected instance, which can expose
@@ -1063,13 +1321,35 @@ def _validate_candidate(
 
     # CHANGED (2026-09-29, check cleanup): a dependency without an approved
     # result is a repairable error, not the end of the attempt.
-    problem = _dependency_problem(proposal, expected_dependency_revisions)
+    problem = _dependency_problem(
+        proposal,
+        expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+    )
     if problem is not None:
         message, pointer = problem
         raise _CandidateValidationError(
             f"{message} (DependencyApprovalError at proposal:{pointer})",
             locations=(pointer,),
         )
+
+    if allowed_batch_variables:
+        combined = dict(batch_proposals or {})
+        variable = proposal.get("variable")
+        if isinstance(variable, str):
+            combined[variable] = proposal
+        try:
+            validate_batch_dependency_graph(
+                combined,
+                allowed_batch_variables=allowed_batch_variables,
+                approved_variables=(expected_dependency_revisions or {}).keys(),
+            )
+        except _SafeProposalTransportError as error:
+            raise _CandidateValidationError(
+                str(error) + " (DependencyGraphError at proposal:/dependencies)",
+                locations=("/dependencies",),
+            ) from None
 
     if require_questionnaire_evidence \
             and proposal.get("status") in {"proposed", "partial"}:

@@ -72,6 +72,10 @@ class PreparedProposal:
     # CHANGED (2026-09-29, check cleanup): the reason when the Stata
     # template cannot write the proposal and the caller continues.
     render_note: str | None = None
+    # A same-batch draft keeps ``DRAFT`` pins on disk. This execution-only
+    # copy replaces them with the real approved parent revisions without
+    # changing the proposal or its acceptance fingerprint.
+    execution_proposal: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +168,72 @@ def _dependency_revisions(
     return revisions
 
 
+def deferred_dependency_names(proposal: Mapping[str, Any]) -> frozenset[str]:
+    """Return the dependencies whose durable proposal pin is ``DRAFT``."""
+    if not isinstance(proposal, Mapping):
+        raise ProposalRuntimeError("proposal must be a trusted mapping")
+    dependencies = proposal.get("dependencies")
+    revisions = proposal.get("dependency_revisions")
+    # A few old recovery paths can still present a pre-dependency proposal.
+    # Its canonical schema validation remains responsible for rejecting it;
+    # this probe only decides whether the executor needs an execution-bound
+    # copy before that validation runs.
+    if dependencies is None and revisions is None:
+        return frozenset()
+    if not isinstance(dependencies, list) or not isinstance(revisions, Mapping):
+        raise ProposalRuntimeError("proposal dependency fields are malformed")
+    return frozenset(
+        name for name in dependencies
+        if isinstance(name, str)
+        and revisions.get(name) == proposal_transport.DRAFT_DEPENDENCY_REVISION
+    )
+
+
+def bind_deferred_dependencies(
+    proposal: Mapping[str, Any],
+    *,
+    approved_dependencies: Mapping[str, Mapping[str, Any]],
+    expected_survey_id: str,
+    expected_input_revision: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bind a durable draft to current complete approvals for execution.
+
+    The returned copy is never persisted as the model proposal. Every real
+    pin is checked too, so an approval that changed after acceptance cannot
+    silently rebind an older proposal.
+    """
+    if not isinstance(proposal, Mapping):
+        raise ProposalRuntimeError("proposal must be a trusted mapping")
+    approved = _dependency_revisions(
+        approved_dependencies,
+        expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+    )
+    bound = copy.deepcopy(dict(proposal))
+    dependencies = bound.get("dependencies")
+    revisions = bound.get("dependency_revisions")
+    if not isinstance(dependencies, list) \
+            or not all(isinstance(name, str) for name in dependencies) \
+            or not isinstance(revisions, Mapping) \
+            or set(revisions) != set(dependencies):
+        raise ProposalRuntimeError("proposal dependency fields are malformed")
+    bound_revisions: dict[str, str] = {}
+    for name in dependencies:
+        if name not in approved:
+            raise ProposalRuntimeError(
+                f"proposal dependency {name} has no complete approved result"
+            )
+        pin = revisions[name]
+        if pin != proposal_transport.DRAFT_DEPENDENCY_REVISION \
+                and pin != approved[name]:
+            raise ProposalRuntimeError(
+                f"proposal dependency {name} changed after acceptance"
+            )
+        bound_revisions[name] = approved[name]
+    bound["dependency_revisions"] = bound_revisions
+    return bound
+
+
 def validate_submission(
     arguments: str | Mapping[str, Any],
     *,
@@ -176,6 +246,9 @@ def validate_submission(
     proposal_schema: Mapping[str, Any],
     approved_dependencies: Mapping[str, Mapping[str, Any]],
     questionnaire_documents: Mapping[str, int] | None = None,
+    allowed_batch_variables: Sequence[str] | set[str] | frozenset[str] | None = None,
+    deferred_dependencies: Sequence[str] | set[str] | frozenset[str] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Validate a tool submission without compiling or executing it.
 
@@ -208,6 +281,9 @@ def validate_submission(
         expected_row_unit=expected_row_unit,
         questionnaire_documents=questionnaire_documents,
         expected_dependency_revisions=dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+        batch_proposals=batch_proposals,
     )
     return copy.deepcopy(proposal), copy.deepcopy(validation)
 
@@ -228,6 +304,9 @@ def prepare_submission(
     crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
     render_required: bool = True,
     labor_age_rule: bool = False,
+    allowed_batch_variables: Sequence[str] | set[str] | frozenset[str] | None = None,
+    deferred_dependencies: Sequence[str] | set[str] | frozenset[str] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> PreparedProposal:
     """Validate a tool submission and render its official template block.
 
@@ -252,13 +331,22 @@ def prepare_submission(
         proposal_schema=proposal_schema,
         approved_dependencies=approved_dependencies,
         questionnaire_documents=questionnaire_documents,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+        batch_proposals=batch_proposals,
+    )
+    execution_proposal = bind_deferred_dependencies(
+        proposal,
+        approved_dependencies=approved_dependencies,
+        expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
     )
     if type(render_required) is not bool:
         raise ProposalRuntimeError("render_required must be boolean")
     render_note = None
     try:
         rendered = template_adapter.render_proposal(
-            proposal,
+            execution_proposal,
             available_columns=available_columns,
             expected_survey_id=expected_survey_id,
             expected_input_revision=expected_input_revision,
@@ -290,6 +378,7 @@ def prepare_submission(
         rendered_block=rendered,
         proposal_revision=_canonical_revision(proposal),
         render_note=render_note,
+        execution_proposal=execution_proposal,
     )
 
 
@@ -325,6 +414,9 @@ def run_submission(
     defensive_copy_before: bool = True,
     render_required: bool = True,
     labor_age_rule: bool = False,
+    allowed_batch_variables: Sequence[str] | set[str] | frozenset[str] | None = None,
+    deferred_dependencies: Sequence[str] | set[str] | frozenset[str] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> CheckedProposal:
     """Run one submission through the fixed validation-to-check sequence.
 
@@ -411,6 +503,9 @@ def run_submission(
         crosswalks=crosswalks,
         render_required=render_required,
         labor_age_rule=labor_age_rule,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+        batch_proposals=batch_proposals,
     )
     execution = executor(prepared.rendered_block)
     if not isinstance(execution, ExecutionResult):
@@ -423,7 +518,8 @@ def run_submission(
         expected_survey_id=expected_survey_id,
         expected_input_revision=input_revision,
     )
-    dependencies = frozenset(prepared.proposal.get("dependencies", []))
+    execution_proposal = prepared.execution_proposal or prepared.proposal
+    dependencies = frozenset(execution_proposal.get("dependencies", []))
     if not dependencies <= approved_revisions.keys():
         raise ProposalRuntimeError("proposal dependency has no trusted approval record")
     if not isinstance(execution.dependency_revisions, Mapping):
@@ -449,7 +545,7 @@ def run_submission(
     # lighter checks (owner: "Ok"): "Keep one cheap per-card line 'the
     # proposal is well formed' that reuses the submit-time result".
     context["submission_receipt"] = checker_layer.submission_receipt(
-        prepared.proposal, columns)
+        execution_proposal, columns)
     # CHANGED (2026-10-02, lighter checks, verifier round 1): an outside
     # executor gets the defensive snapshot (the default), and the checker
     # keeps its mapping replay for it. Only the trusted in-process executor
@@ -461,7 +557,7 @@ def run_submission(
         expected_variable,
         before_snapshot,
         execution.after,
-        proposal=prepared.proposal,
+        proposal=execution_proposal,
         context=context,
     )
     report = copy.deepcopy(report)
