@@ -971,8 +971,9 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
 
     CHANGED (2026-10-01, B4b item 16): weight and weight_q get the key
     ``weight_rule``, the facts of code_built.weight_facts for the source
-    column of the proposal (the source of a copy, of a retained column or of
-    divide_by_periods). Owner, 2026-10-01: "compare the sums with the
+    column of the proposal (the source of a copy, of a retained column, of
+    divide_by_periods, or the sole distinct source of an arithmetic formula).
+    Owner, 2026-10-01: "compare the sums with the
     population of the weight's universe". The facts hold sums and ratios
     only."""
     found: dict[str, Any] = {}
@@ -991,6 +992,16 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
     if variable in schema_catalog.WEIGHT_VARIABLES and isinstance(proposal, Mapping):
         construction = proposal.get("construction")
         source = construction.get("source_id") if isinstance(construction, Mapping) else None
+        if isinstance(construction, Mapping) and construction.get("operation") == "arithmetic":
+            try:
+                columns = schema_catalog.formula_columns(construction.get("formula"))
+                sources = {node.get("source_id") for node in columns}
+            except ValueError:
+                sources = set()
+            # A one-source adjustment still has useful raw-weight facts.
+            # Several inputs have no single source whose annual/period
+            # verdict describes the formula, so do not choose one.
+            source = next(iter(sources)) if len(sources) == 1 else None
         if isinstance(source, str):
             facts = code_built.weight_facts(survey, shared, before, source)
             if facts is not None:

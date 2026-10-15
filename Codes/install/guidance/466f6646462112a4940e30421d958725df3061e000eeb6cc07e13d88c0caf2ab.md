@@ -60,7 +60,11 @@ Identify all source weight candidates. For each candidate, establish whether it 
 
 Require universe evidence from the source label, technical report, sampling documentation, or observed file coverage. A weight found only in an adult or labor module does not automatically cover children or people in other modules. Leave records outside the documented weight universe missing and explain the gap.
 
-Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios.
+Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios. These copy/division defaults apply when no documented scale conversion or other design calculation is needed; otherwise use arithmetic with evidence for the resulting scale and time basis.
+
+When the source needs a documented scale conversion or other survey-design calculation, use the operation `arithmetic`. For example, a weight expressed in thousands of people becomes `source * 1000`. State each input's unit, the reason for the factor, and the resulting population universe and time basis. If both a scale conversion and a period adjustment are needed, include both in the formula. The source-weight comparison above describes the untransformed source; review the resulting totals as well. Do not choose a factor merely to force agreement with a population benchmark.
+
+Use the blank rule `blank` for a missing weight. A declared missing code gives a blank result, and a row with every formula column blank stays blank. Use `zero` for a component only when the survey documents that a blank means zero.
 
 Template implementation:
 
@@ -92,6 +96,7 @@ label var weight "Survey sampling weight"
 - Applying an adult-module weight to people outside its universe.
 - Summing a period weight across stacked periods as if it were an annual weight.
 - Dividing an annual source weight by the number of periods.
+- Confusing a conversion from thousands of people with a change from period to annual weights.
 
 ## Change log
 
@@ -100,3 +105,4 @@ label var weight "Survey sampling weight"
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added weight unit, universe, time-basis, and diagnostic rules | GLADA knowledge audit |
 | 2026-10-01 | 0.3 | The weight rule: an annual source weight gives weight = source; a weight for each period gives weight_q = source and weight = source / k | Owner (Angelo), B4b |
+| 2026-10-14 | 0.4 | Allow documented arithmetic conversions and review the resulting scale and time basis | Owner (Angelo) |

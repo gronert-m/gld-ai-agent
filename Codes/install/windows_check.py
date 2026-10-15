@@ -76,6 +76,10 @@ def main():
             subprocess.run([str(python), "-m", "unittest", "discover", "-s",
                             str(repo / "Codes/install/tests"), "-v"],
                            env=env, check=True)
+            for pattern in ("test_arithmetic*.py", "test_weight*.py"):
+                subprocess.run([str(python), "-m", "unittest", "discover", "-s",
+                                str(repo / "Codes/harmonization/tests"), "-p", pattern, "-v"],
+                               env=env, check=True)
             subprocess.run([str(python), "-m", "unittest", "discover", "-s",
                             str(repo / "Codes/harmonization/tests"), "-p", "test_export_*.py", "-v"],
                            env=env, check=True)

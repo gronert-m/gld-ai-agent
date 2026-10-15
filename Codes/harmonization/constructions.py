@@ -54,6 +54,9 @@ involving numbers, like wage, like unempldur_l, whours. etc...", and the
 choice "Ten parts"). A declared missing code of a formula column gives a
 blank result, and a row with every formula column blank stays blank (the
 choice "Per column, codes blank").
+
+The same arithmetic operation supports weight and weight_q for documented
+scale conversions and survey-design calculations.
 """
 from __future__ import annotations
 

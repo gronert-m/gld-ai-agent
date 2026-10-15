@@ -280,6 +280,20 @@ shows. Code runs it. A calculation with an expression does not run, also
 with the operators `extract_year`, `extract_month` and `concatenate`. Use
 the operation.
 
+<!-- section: SUR -->
+weight and weight_q may use the operation `arithmetic` for a documented
+scale conversion or survey-design calculation, for example a weight
+expressed in thousands of people converted to people. The formula uses
+only the node forms of the output schema. Give each column node its unit
+and its blank rule. Use "blank" for missing weights; use "zero" for a
+component only when the survey documents that a blank means zero. A
+declared missing code gives a blank result, and a row with every formula
+column blank stays blank. Explain the factor, resulting universe and time
+basis. Keep the period basis of weight_q, including a monthly source;
+annual adjustment belongs in weight. Source benchmark ratios describe the
+untransformed weights. Review the formula's resulting totals too, and do
+not choose a factor just to force a population match.
+<!-- end section -->
 <!-- section: JOB -->
 whours, unempldur_l and unempldur_u may use the operation `arithmetic`
 when the survey stores the value in parts or in another unit, for
@@ -311,15 +325,20 @@ month is a direct copy. With no interview date the variable stays missing:
 send an unresolved proposal with the limitation.
 
 weight and weight_q: the evidence holds `weight_rule` for each candidate
-weight column. Code compared its sums with the total population and the
-population aged 15 and over (WDI, or ILOSTAT when WDI gives none). When
+weight column. Code compared its untransformed sums with the total population
+and the population aged 15 and over (WDI, or ILOSTAT when WDI gives none).
+When no documented scale conversion or other design calculation is needed,
+use these defaults. When
 the verdict is "annual", weight is a copy of the column, and weight_q
 stays missing: send an unresolved weight_q with the limitation "The
 source weight is annual, so weight_q stays missing." When the verdict is
 "period", weight_q is a copy of the column, and weight uses the
 operation `divide_by_periods` with the period column of the verdict.
 With any other verdict, reason from the design documents and the ratios,
-and state the reason in a limitation.
+and state the reason in a limitation. When a documented conversion is
+needed, use `arithmetic` and explain it instead of forcing a copy. If
+weight needs both a scale conversion and a period adjustment, include both
+in the formula and justify the period count. Do not annualize weight_q.
 
 wage_no_compen: keep a valid exact cash amount. When the survey has only
 earnings bands and no exact amount, use the operation `band_midpoint`.

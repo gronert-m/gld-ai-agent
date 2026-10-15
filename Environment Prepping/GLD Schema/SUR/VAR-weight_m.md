@@ -52,6 +52,8 @@ source_hints:
 
 `weight_m` is the sampling weight used to produce estimates for each survey month.
 
+`weight_m` is not an active output of the current harmonization workflow. A monthly source weight uses the active period-weight variable `weight_q` and its arithmetic operation; record that the period is a month.
+
 ## Conceptual intent
 
 This variable preserves a delivered monthly weight and its monthly estimation basis. It does not represent an annual weight unless the source documentation says so.
@@ -60,7 +62,7 @@ This variable preserves a delivered monthly weight and its monthly estimation ba
 
 Populate `weight_m` only when the source documentation or weight behavior establishes that the weight expands one survey month. Record whether it is a person or household weight and which population universe it covers.
 
-Keep the delivered monthly scale. Do not divide or multiply `weight_m` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.
+Preserve the monthly estimation basis. A documented scale conversion, such as multiplying a source expressed in thousands of people by 1000, is permitted. Record the factor, input units and evidence. Keep missing weights missing. Do not divide or multiply a monthly weight to make an annual total here. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.
 
 Template implementation:
 
@@ -84,7 +86,7 @@ label var weight_m "Survey sampling weight to obtain national estimates for each
 ## Common mistakes
 
 - Copying an annual or quarterly weight into `weight_m` because monthly records are present.
-- Rescaling the delivered monthly weight inside `weight_m`.
+- Changing a monthly weight into an annual weight, or applying an undocumented scale factor.
 - Filling people outside the documented monthly weight universe.
 
 ## Change log
@@ -93,3 +95,4 @@ label var weight_m "Survey sampling weight to obtain national estimates for each
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added monthly scale, universe, and preservation rules | GLADA knowledge audit |
+| 2026-10-14 | 0.3 | Clarified that the active workflow uses weight_q for monthly weights and permits documented scale conversions | Owner (Angelo) |
