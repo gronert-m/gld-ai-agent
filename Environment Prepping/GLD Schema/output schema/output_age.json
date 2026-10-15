@@ -616,6 +616,43 @@
               }
             }
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "arithmetic"
+            },
+            "formula": {
+              "$ref": "#/$defs/formula",
+              "description": "Ten node forms: a column, a number, add (2 to 8 terms), subtract (2 terms), multiply (2 to 8 terms), divide (2 terms), minimum (2 to 8 terms), maximum (2 to 8 terms), round (a term and a step to) and floor (a term). Code computes left to right."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "formula",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code computes the value of each row from number columns with the formula. A declared missing code of a formula column gives a blank result, and a row with every formula column blank stays blank. Use it when the survey stores the value in parts or in another unit."
         }
       ]
     },
@@ -1582,6 +1619,198 @@
         "evidence_refs"
       ],
       "additionalProperties": false
+    },
+    "formula": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A number column of sources with the kind raw_answer."
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 30,
+              "not": {
+                "pattern": "[()\\r\\n]"
+              },
+              "description": "The unit of the column in a few words, for example \"years\". No brackets."
+            },
+            "if_blank": {
+              "enum": [
+                "zero",
+                "blank"
+              ],
+              "description": "zero: a blank answer counts as 0, because it means none of that part. blank: a blank answer gives a blank result."
+            }
+          },
+          "required": [
+            "source_id",
+            "unit",
+            "if_blank"
+          ],
+          "additionalProperties": false,
+          "description": "column: the value of one number column."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "number",
+              "minimum": -1000000000000000.0,
+              "maximum": 1000000000000000.0
+            }
+          },
+          "required": [
+            "number"
+          ],
+          "additionalProperties": false,
+          "description": "number: a fixed number, at most 1e15 in size."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formula"
+              },
+              "minItems": 2,
+              "maxItems": 8
+            }
+          },
+          "required": [
+            "add"
+          ],
+          "additionalProperties": false,
+          "description": "add: the sum of 2 to 8 terms, from left to right."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "subtract": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formula"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "subtract"
+          ],
+          "additionalProperties": false,
+          "description": "subtract: the first term minus the second term."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "multiply": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formula"
+              },
+              "minItems": 2,
+              "maxItems": 8
+            }
+          },
+          "required": [
+            "multiply"
+          ],
+          "additionalProperties": false,
+          "description": "multiply: the product of 2 to 8 terms, from left to right."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "divide": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formula"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "divide"
+          ],
+          "additionalProperties": false,
+          "description": "divide: the first term divided by the second term. A division by 0 gives a blank."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "minimum": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formula"
+              },
+              "minItems": 2,
+              "maxItems": 8
+            }
+          },
+          "required": [
+            "minimum"
+          ],
+          "additionalProperties": false,
+          "description": "minimum: the smallest of 2 to 8 terms. A blank term gives a blank."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "maximum": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formula"
+              },
+              "minItems": 2,
+              "maxItems": 8
+            }
+          },
+          "required": [
+            "maximum"
+          ],
+          "additionalProperties": false,
+          "description": "maximum: the largest of 2 to 8 terms. A blank term gives a blank."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "round": {
+              "$ref": "#/$defs/formula"
+            },
+            "to": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000000.0
+            }
+          },
+          "required": [
+            "round",
+            "to"
+          ],
+          "additionalProperties": false,
+          "description": "round: the term rounded to the nearest multiple of to (above 0); a half rounds up."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "floor": {
+              "$ref": "#/$defs/formula"
+            }
+          },
+          "required": [
+            "floor"
+          ],
+          "additionalProperties": false,
+          "description": "floor: the term rounded down to a whole number."
+        }
+      ]
     }
   },
   "allOf": [
@@ -1779,7 +2008,8 @@
                   }
                 },
                 "required": [
-                  "strategy"
+                  "strategy",
+                  "expression"
                 ]
               }
             }
@@ -1818,6 +2048,34 @@
                 "required": [
                   "date_evidence"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "arithmetic"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "source_form": {
+                    "const": "exact_age_years"
+                  }
+                }
               }
             }
           }

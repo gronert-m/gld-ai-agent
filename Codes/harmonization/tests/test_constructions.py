@@ -281,7 +281,7 @@ class OperationSchemaTests(unittest.TestCase):
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
         for variable, policy in policies.items():
             catalog.policy_operations(variable, policy)
-        self.assertEqual(["date_year"], catalog.policy_operations(
+        self.assertEqual(["date_year", "arithmetic"], catalog.policy_operations(
             "int_year", policies["int_year"]))
         cases = (
             ("int_year", {**policies["int_year"], "operations": ["date_month"]},
@@ -299,64 +299,36 @@ class OperationSchemaTests(unittest.TestCase):
                     catalog.policy_operations(variable, policy)
 
     def test_the_contract_and_the_output_schema_hold_the_operations(self):
-        # CHANGED (2026-10-01, B3, R1): the test asserted that the contract
-        # lists exactly [name]. industrycat_isic and occup_isco now have two
-        # operations, so the contract must list exactly the operations that
-        # the registry has for the variable, in registry order, and the
-        # policy must list the same. Owner: "Yes, they should keep to 4
-        # digits, if only the 0 is missing in the beginning, and everything
-        # matches then lets keep it to four digits."
+        # The compiled menu combines domain operations with shared numeric
+        # capabilities. Raw policies need not repeat the shared operation.
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
-        for name, operation in catalog.OPERATIONS.items():
-            for variable in operation.variables:
-                with self.subTest(variable=variable):
-                    contract = json.loads((catalog.ROOT / "contract schema"
-                                           / f"contract_{variable}.json").read_text())
-                    registered = [other for other, item in catalog.OPERATIONS.items()
-                                  if variable in item.variables]
-                    self.assertIn(name, registered)
-                    self.assertEqual(registered, contract["x-gld"]["operations"])
-                    self.assertEqual(registered, policies[variable]["operations"])
-                    shapes = output_schema(variable)["properties"]["construction"]["oneOf"]
-                    found = [shape for shape in shapes
-                             if shape.get("properties", {}).get("operation") == {"const": name}]
-                    self.assertEqual(1, len(found))
-                    self.assertEqual(operation.code_only,
-                                     found[0].get("x-code-only", False))
-        # A variable without operations keeps its shapes.
-        contract = json.loads((catalog.ROOT / "contract schema"
-                               / "contract_age.json").read_text())
-        self.assertNotIn("operations", contract["x-gld"])
+        for variable, policy in policies.items():
+            with self.subTest(variable=variable):
+                contract = json.loads((catalog.ROOT / "contract schema"
+                                       / f"contract_{variable}.json").read_text())
+                expected = [name for name in catalog.OPERATIONS
+                            if catalog.operation_supports(name, variable)]
+                self.assertEqual(expected, contract["x-gld"].get("operations", []))
+                self.assertEqual(expected, catalog.policy_operations(variable, policy))
+                shapes = output_schema(variable)["properties"]["construction"]["oneOf"]
+                found = {shape["properties"]["operation"]["const"]: shape
+                         for shape in shapes
+                         if "operation" in shape.get("properties", {})}
+                self.assertEqual(expected, list(found))
+                for name, shape in found.items():
+                    self.assertEqual(catalog.OPERATIONS[name].code_only,
+                                     shape.get("x-code-only", False))
+        # A string metadata output still has no numeric operation.
+        self.assertEqual([], catalog.policy_operations("survey", policies["survey"]))
 
     def test_the_fill_shows_only_the_model_operations(self):
-        # CHANGED (2026-10-01, B3, R1): EXECUTABLE_OPERATIONS holds pad_full,
-        # and occup_isco gets two operations. Owner: "Yes, they should keep
-        # to 4 digits, if only the 0 is missing in the beginning, and
-        # everything matches then lets keep it to four digits."
-        # CHANGED (2026-10-01, B4b items 16 and 17): items 16 and 17 add two
-        # model operations, divide_by_periods and band_midpoint, at the end
-        # of the registry. Owner, 2026-10-01: "a period weight gives weight_q
-        # = source and weight = source / k" and "Ok if no exact amount then
-        # lets impute the wage_no_compen using the midpoint, for the top band,
-        # just use the minimum". The map of the five variables below does not
-        # change, because none of them has a new operation.
-        # CHANGED (2026-10-04, build D2b): build D2b adds the model operation
-        # crosswalk at the end of the registry, for industrycat_isic and
-        # occup_isco, so occup_isco gets three operations; the tuple ended
-        # with "band_midpoint" and occup_isco had ["pad_two_digit",
-        # "pad_full"]. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
-        # CHANGED (2026-10-08, the arithmetic operation): the build adds the
-        # model operation arithmetic at the end of the registry, so the tuple
-        # ends with "arithmetic"; it ended with "crosswalk". The map of the
-        # five variables below does not change, because none of them has
-        # the new operation. Owner, 2026-10-08: "We should expouse artihmetic
-        # operations for the variables involving numbers".
         self.assertEqual(("date_year", "date_month", "pad_two_digit", "pad_full",
                           "divide_by_periods", "band_midpoint", "crosswalk",
                           "arithmetic"),
                          section_session.EXECUTABLE_OPERATIONS)
-        self.assertEqual({"int_year": ["date_year"],
-                          "occup_isco": ["pad_two_digit", "pad_full", "crosswalk"]},
+        self.assertEqual({"int_year": ["date_year", "arithmetic"],
+                          "occup_isco": ["pad_two_digit", "pad_full", "crosswalk"],
+                          "age": ["arithmetic"], "occup": ["arithmetic"]},
                          section_session.executable_operations(
                              ["int_year", "hhid", "occup_isco", "age", "occup"]))
         hhid = section_session.model_schema(output_schema("hhid"))
@@ -392,7 +364,7 @@ class FillOpeningTests(unittest.TestCase):
             [[geo.call("subnatid1", geo.subnatid1_recode())]],
             variables=list(names), find=find)
         opening = json.loads(runners[0].texts[0])
-        self.assertEqual({"int_year": ["date_year"]},
+        self.assertEqual({"int_year": ["date_year", "arithmetic"]},
                          opening["runtime"]["executable_operations"])
         packed = opening["tasks"]["output_schemas"]
         hhid = section_session.unpack_output_schema(packed, "hhid")

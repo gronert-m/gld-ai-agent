@@ -87,7 +87,7 @@ class ContractOutputAuditTests(unittest.TestCase):
 
     def test_official_and_runtime_sources_are_pinned(self):
         document = audit.build_document()
-        self.assertEqual(document['audit_version'], '1.2')
+        self.assertEqual(document['audit_version'], '1.3')
         self.assertIn('not compared with the official manuals',
                       document['audit_scope']['not_checked'])
         official = document['official_baseline']
@@ -414,25 +414,51 @@ class ContractOutputAuditTests(unittest.TestCase):
             self.assertEqual(row['runtime_constructive_case'], 'SUPPORTED_SUBSET')
             self.assertEqual(row['runtime_verdict'], 'REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES')
             self.assertIn('condition:contains_any', row['runtime_review_required_operation_cases'])
+            self.assertEqual('current_compiled_contract_and_output_schema',
+                             row['runtime_capability_source'])
         self.assertIn('expression:age_at_interview', rows['age']['runtime_review_required_operation_cases'])
         for variable in ('weight', 'weight_q'):
             row = rows[variable]
             self.assertIn('arithmetic', row['runtime_closed_operations'].split('|'))
-            self.assertIn('calculation_or_derivation[operation_arithmetic_only]',
+            self.assertIn('calculation_or_derivation[closed_operations]',
                           row['runtime_conditionally_supported_strategies'])
             gaps = row['runtime_review_required_operation_cases']
             self.assertNotIn('expression:', gaps)
             self.assertNotIn('arithmetic', gaps)
             self.assertIn('condition:contains_any', gaps)
             self.assertIn('condition:contains_all', gaps)
-        # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs ("can
-        # we remove t_hours_total and t_hours-others here and njobs?"), so
-        # its row has no runtime case now. hsize is an active variable with
-        # the same operation case.
+        # Deferred outputs have no runtime capabilities. Active numeric
+        # outputs use closed operations and no longer expose legacy group
+        # expressions, while age retains its date-expression review case.
         self.assertEqual('', rows['njobs']['runtime_review_required_operation_cases'])
-        self.assertIn('expression:count_by_group', rows['hsize']['runtime_review_required_operation_cases'])
+        self.assertNotIn('expression:', rows['hsize']['runtime_review_required_operation_cases'])
         self.assertIn('imputation:donor_mean', rows['wage_no_compen']['runtime_review_required_strategy_cases'])
         self.assertIn('multi_response_storage', rows['lstatus']['runtime_review_required_strategy_cases'])
+
+    def test_audit_reports_compiled_shared_capabilities(self):
+        document = audit.build_document()
+        rows = {row['variable']: row for row in document['rows']}
+        policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
+        # This raw policy has neither arithmetic nor a calculation strategy;
+        # the audit must nevertheless report both compiled capabilities.
+        self.assertNotIn('arithmetic', policies['male'].get('operations', []))
+        self.assertNotIn('calculation_or_derivation', policies['male']['allowed_strategies'])
+        for variable in catalog.catalog_scopes()['active']:
+            row = rows[variable]
+            numeric = catalog.operation_supports('arithmetic', variable)
+            self.assertEqual(numeric, 'arithmetic' in row['runtime_closed_operations'].split('|'))
+            if numeric:
+                self.assertIn('calculation_or_derivation', row['allowed_strategies'].split('|'))
+                self.assertNotEqual('calculation_or_derivation', row['unsupported_strategy_case'])
+        self.assertEqual('', rows['njobs']['runtime_closed_operations'])
+        self.assertIn('historical', document['runtime_capability_basis'])
+
+    def test_audit_refuses_disagreeing_compiled_capabilities(self):
+        contract = json.loads((catalog.ROOT / 'contract schema' / 'contract_male.json').read_text())
+        output = json.loads((catalog.ROOT / 'output schema' / 'output_male.json').read_text())
+        contract['x-gld']['operations'] = []
+        with self.assertRaisesRegex(ValueError, 'operations differ'):
+            audit._compiled_capabilities('male', contract, output)
 
     def test_metadata_override_annotations_are_sparse(self):
         annotated = set()

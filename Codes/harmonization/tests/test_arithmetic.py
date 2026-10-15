@@ -6,10 +6,12 @@ and "we need to be able to combine months and years ... Then we need to be
 able to convert this". The owner's answers: the ten node forms ("Ten
 parts"), a blank rule for each column with a declared missing code that
 always gives a blank ("Per column, codes blank"), the four variables
-whours, unempldur_l, unempldur_u and wage_no_compen (age stays an integer),
-and the same formula for both bounds of one exact duration. The active
-weights, weight and weight_q, also support arithmetic for documented scale
-adjustments. Inactive weight_m remains outside the operation.
+whours, unempldur_l, unempldur_u and wage_no_compen, and the same formula for
+both bounds of one exact duration. Later changes added active weights and
+made arithmetic a shared capability of every numeric output, including
+numeric category codes. The original six-variable examples below remain
+regressions for their units and missing rules; test_arithmetic_shared covers
+the broader capability. Deferred variables remain outside the operation.
 
 Each rule is tested in both directions. Every attempt goes through the real
 executor, the real runtime with the checker and the real persistence step:
@@ -281,9 +283,9 @@ def contract(variable):
 
 
 class RegistryTests(unittest.TestCase):
-    def test_supported_variables_are_registered_in_registry_order(self):
+    def test_shared_operation_keeps_registry_order_without_variable_allowlist(self):
         operation = catalog.OPERATIONS["arithmetic"]
-        self.assertEqual(ARITHMETIC_VARIABLES, operation.variables)
+        self.assertEqual((), operation.variables)
         self.assertEqual("calculation_or_derivation", operation.strategy)
         self.assertFalse(operation.code_only)
         self.assertEqual("arithmetic", list(catalog.OPERATIONS)[-1])
@@ -291,19 +293,20 @@ class RegistryTests(unittest.TestCase):
         for variable in ARITHMETIC_VARIABLES:
             with self.subTest(variable=variable):
                 registered = [name for name, item in catalog.OPERATIONS.items()
-                              if variable in item.variables]
+                              if catalog.operation_supports(name, variable)]
                 self.assertEqual(registered, contract(variable)["x-gld"]["operations"])
-                self.assertEqual(registered, held[variable]["operations"])
+                self.assertEqual(registered, catalog.policy_operations(variable, held[variable]))
         self.assertEqual(["band_midpoint", "arithmetic"],
-                         held["wage_no_compen"]["operations"])
+                         catalog.policy_operations("wage_no_compen", held["wage_no_compen"]))
 
-    def test_another_policy_that_lists_it_raises(self):
+    def test_numeric_policy_needs_no_explicit_arithmetic_entry(self):
         held = policies()
         for variable in ("age", "firmsize_l"):
             with self.subTest(variable=variable):
-                with self.assertRaisesRegex(ValueError, "not registered"):
-                    catalog.policy_operations(
-                        variable, {**held[variable], "operations": ["arithmetic"]})
+                policy = {**held[variable], "operations": []}
+                self.assertEqual(["arithmetic"], catalog.policy_operations(variable, policy))
+        with self.assertRaisesRegex(ValueError, "not registered"):
+            catalog.policy_operations("hhid", {**held["hhid"], "operations": ["arithmetic"]})
 
     def test_supported_variables_have_number_contract_values_with_no_labels(self):
         for variable in ARITHMETIC_VARIABLES:
@@ -313,11 +316,9 @@ class RegistryTests(unittest.TestCase):
                 self.assertNotIn("enum", value)
                 self.assertFalse(contract(variable)["x-gld"].get("value_labels"))
 
-    def test_no_other_variable_lists_the_operation(self):
-        listed = sorted(name for name, policy in policies().items()
-                        if "arithmetic" in policy.get("operations", []))
-        self.assertEqual(sorted(ARITHMETIC_VARIABLES), listed)
+    def test_deferred_weight_has_no_arithmetic_capability(self):
         self.assertNotIn("weight_m", catalog.catalog_scopes()["active"])
+        self.assertFalse(catalog.operation_supports("arithmetic", "weight_m"))
 
     def test_the_policies_hold_the_owner_rule(self):
         held = policies()
@@ -402,8 +403,8 @@ class SchemaTests(unittest.TestCase):
                     proposal = arithmetic_proposal(variable, formula)
                     self.assertTrue(catalog.validate_proposal(proposal)["schema_valid"])
 
-    def test_the_construction_fails_for_other_variables(self):
-        for variable in ("age", "int_year", "firmsize_l"):
+    def test_the_construction_fails_for_string_outputs(self):
+        for variable in ("hhid", "pid", "industry_orig"):
             with self.subTest(variable=variable):
                 with self.assertRaises(ValidationError):
                     catalog.validate_proposal(arithmetic_proposal(variable, HOURS))
@@ -930,24 +931,31 @@ class PromptTests(unittest.TestCase):
                           " ".join(passage.split()))
             for form in ("minimum", "maximum", "subtract", "multiply", "divide", "`add`"):
                 self.assertNotIn(form, passage)
-        self.assertEqual({"whours": ["arithmetic"], "unempldur_l": ["arithmetic"]},
+        self.assertEqual({"whours": ["arithmetic"], "unempldur_l": ["arithmetic"],
+                          "empstat": ["arithmetic"]},
                          section_session.executable_operations(["whours", "unempldur_l",
                                                                 "empstat"]))
-        self.assertEqual({"wage_no_compen": ["band_midpoint", "arithmetic"]},
+        self.assertEqual({"wage_no_compen": ["band_midpoint", "arithmetic"],
+                          "unitwage": ["arithmetic"]},
                          section_session.executable_operations(["wage_no_compen", "unitwage"]))
 
-    def test_the_other_fills_hold_neither(self):
+    def test_every_section_sees_the_shared_numeric_capability(self):
         text = section_session.FILL_PROMPT.read_text(encoding="utf-8")
         for section in ("DEM", "LS", "EDU"):
             with self.subTest(section=section):
                 shown = " ".join(section_session.prompt_for_section(text, section).split())
-                self.assertNotIn("may use the operation `arithmetic`", shown)
+                self.assertIn("Every numeric output can use `arithmetic`", shown)
                 self.assertNotIn("<!--", shown.split("A variable may use an operation")[1]
                                  .split("int_year and int_month")[0])
         for variables in (catalog.agent_variables("DEM"), catalog.agent_variables("LS"),
                           catalog.agent_variables("EDU")):
             operations = section_session.executable_operations(variables)
-            self.assertFalse(any("arithmetic" in names for names in operations.values()))
+            numeric_variables = {
+                variable for variable in variables
+                if catalog.operation_supports("arithmetic", variable)}
+            self.assertTrue(numeric_variables)
+            self.assertEqual(numeric_variables, {
+                variable for variable, names in operations.items() if "arithmetic" in names})
 
 
 class ArithmeticCardCase(number_tests.NumberCardCase):

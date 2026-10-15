@@ -37,8 +37,8 @@ class StataConstructionTests(unittest.TestCase):
             ('clear\ninput raw_value\n1\n2\n3\n.\nend\n', recode(),
              'assert male == 1 in 1\nassert male == 0 in 2\nassert missing(male) in 3/4'),
             ('clear\nset obs 4\n', constant(), 'assert year == 2024'),
-            # int_year keeps the legacy expression form; the following whours
-            # case covers structured arithmetic and its employment condition.
+            # The same structured arithmetic works for interview years and
+            # hours; the hours block additionally applies its labor universe.
             ('clear\ninput raw_value\n202400\n202500\n.\n202600\nend\n', calculation(),
              'assert int_year == 2024 in 1\nassert int_year == 2025 in 2\n'
              'assert missing(int_year) in 3\nassert int_year == 2026 in 4'),

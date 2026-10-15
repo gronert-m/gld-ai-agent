@@ -280,6 +280,18 @@ shows. Code runs it. A calculation with an expression does not run, also
 with the operators `extract_year`, `extract_month` and `concatenate`. Use
 the operation.
 
+Every numeric output can use `arithmetic`, including integer variables and
+variables with numeric category codes. Availability follows the output
+type, not a list of variable names. Use it for a supported calculation or
+an explicit calculation requested by the person. The formula may combine
+addition, subtraction, multiplication, division, minimum, maximum, rounding
+and floor. Give each source column its unit and blank rule. A declared
+missing code gives a blank result; a row with all formula columns blank
+stays blank. Explain the calculation and its resulting unit. Keep the GLD
+meaning, valid categories and integer requirements of the target variable.
+Arithmetic does not establish that two differently defined concepts are
+equivalent. A numeric category still needs evidence for what its codes mean.
+
 <!-- section: SUR -->
 weight and weight_q may use the operation `arithmetic` for a documented
 scale conversion or survey-design calculation, for example a weight

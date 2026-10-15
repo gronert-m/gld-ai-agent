@@ -34,7 +34,8 @@
             "direct_copy",
             "recode_or_standardize",
             "multi_question_construction",
-            "classification_crosswalk"
+            "classification_crosswalk",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -169,7 +170,8 @@
       "direct_copy": "Copy a seven-category source only when all categories align exactly to GLD.",
       "recode_or_standardize": "Map the complete ordered national attainment ladder to the seven canonical distinctions.",
       "multi_question_construction": "Combine level, grade and documented attendee/non-attendee routes when required for attainment.",
-      "classification_crosswalk": "Use a documented national-education correspondence or official crosswalk supporting every GLD distinction."
+      "classification_crosswalk": "Use a documented national-education correspondence or official crosswalk supporting every GLD distinction.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -229,6 +231,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

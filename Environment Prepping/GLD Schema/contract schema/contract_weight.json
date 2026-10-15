@@ -122,7 +122,7 @@
       "verified_gld_variable_retained": "Retain a verified person-analysis weight with known universe and time basis.",
       "direct_copy": "Copy a delivered weight matching the person universe and period of the harmonized file.",
       "recode_or_standardize": "Normalize source storage or documented scale without changing the identified weight meaning.",
-      "calculation_or_derivation": "Use divide_by_periods for source / k when the source is a weight for each period and no scale conversion is needed. Use arithmetic for a documented scale conversion or survey-design calculation, including source * 1000 when weights are expressed in thousands. If scale conversion and period adjustment are both needed, express both in the formula and justify the period count."
+      "calculation_or_derivation": "Use divide_by_periods for source / k when the source is a weight for each period and no scale conversion is needed. Use arithmetic for a documented scale conversion or survey-design calculation, including source * 1000 when weights are expressed in thousands. If scale conversion and period adjustment are both needed, express both in the formula and justify the period count. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {

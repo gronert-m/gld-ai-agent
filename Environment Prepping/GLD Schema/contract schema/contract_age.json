@@ -211,7 +211,8 @@
               }
             },
             "required": [
-              "strategy"
+              "strategy",
+              "expression"
             ]
           }
         }
@@ -250,6 +251,34 @@
             "required": [
               "date_evidence"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "arithmetic"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "source_form": {
+                "const": "exact_age_years"
+              }
+            }
           }
         }
       }
@@ -474,7 +503,7 @@
       "verified_gld_variable_retained": "Retain a verified existing GLD age in completed years after checking source meaning and missing codes.",
       "direct_copy": "Copy a usable exact reported age in completed years.",
       "recode_or_standardize": "Losslessly convert exact numeric text or clean documented placeholders without inferring a new age.",
-      "calculation_or_derivation": "When exact age is unusable or absent, calculate completed years from documented birth and interview dates.",
+      "calculation_or_derivation": "When exact age is unusable or absent, calculate completed years from documented birth and interview dates. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks.",
       "imputation": "Only after exact-age and supported-date options fail, use documented age-band bounds with lower integer median or upper-open lower bound."
     },
     "semantic_requirements": [
@@ -553,6 +582,9 @@
         "min": 0,
         "max": 200
       }
-    }
+    },
+    "operations": [
+      "arithmetic"
+    ]
   }
 }
