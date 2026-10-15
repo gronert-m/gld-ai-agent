@@ -114,6 +114,20 @@ with its label, the document id, the page (1 for a file that is not a PDF)
 and the sheet name (null when the document is not a workbook). Copy the text
 exactly. Leave `layout_variables` out when no document lists variables.
 
+The printed name is not required to equal a data column name. Link entries
+by their meaning: question wording, variable labels, response options and
+codes, module, universe and routing. Similar spelling or overlapping codes
+alone do not establish a match. If a name search finds nothing, search by
+the question's topic or wording and inspect the surrounding entries.
+Keep `name` exactly as printed. When the evidence suggests a link, add
+`column_matches`: each item has `column` (an exact name from the column
+index) and `reason` (the evidence for the link and any remaining ambiguity).
+One entry may describe several columns, such as repeated measurements;
+explain each link separately. These are suggestions for fill to evaluate,
+not confirmed labels. If the link is unresolved, omit `column_matches` or
+leave it empty and keep the relevant entry for fill to investigate. Do not
+discard it merely because its printed name differs from the data name.
+
 Put one entry for each variable of the brief in `shortlist`:
 
 - `columns`: up to 5 names from the column index that can give the

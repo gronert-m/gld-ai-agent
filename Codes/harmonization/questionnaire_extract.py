@@ -286,12 +286,18 @@ def layout_schema() -> dict[str, Any]:
     SPEC.md item 8: "the name, the label, the codes and their labels, the
     file and the sheet or page". The file is the document id, as for a
     question. A PDF item has its page and ``sheet`` null. A workbook item has
-    page 1 and its sheet. Any other file has page 1 and ``sheet`` null."""
+    page 1 and its sheet. Any other file has page 1 and ``sheet`` null.
+    Optional column matches are the agent's interpretation, separate from
+    the printed name and labels. A document-only reader may leave them out."""
     return {
         "type": "object",
         "description": "One variable that a data layout or a codebook lists.",
         "properties": {
-            "name": {"type": "string", "minLength": 1, "maxLength": 128},
+            "name": {"type": "string", "minLength": 1, "maxLength": 128,
+                     "description": (
+                         "The variable name or item identifier as printed in "
+                         "the document; it may differ from the assembled "
+                         "column name.")},
             "label": {"type": ["string", "null"], "minLength": 1},
             "codes": {"type": "array", "items": {
                 "type": "object",
@@ -302,6 +308,30 @@ def layout_schema() -> dict[str, Any]:
             "document_id": {"type": "string", "minLength": 1},
             "page": {"type": "integer", "minimum": 1},
             "sheet": {"type": ["string", "null"], "minLength": 1},
+            "column_matches": {
+                "type": "array",
+                "description": (
+                    "Suggested matches to assembled columns, based on meaning, "
+                    "wording, response codes and survey context. Names need not "
+                    "match. Omit or leave empty when the link is unresolved or "
+                    "the column inventory is unavailable; fill can investigate."),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "column": {"type": "string", "minLength": 1,
+                                   "description": (
+                                       "An exact name from the assembled "
+                                       "column inventory.")},
+                        "reason": {"type": "string", "minLength": 1,
+                                   "description": (
+                                       "The evidence supporting this link and "
+                                       "any remaining ambiguity; this is "
+                                       "reasoning, not a source quotation.")},
+                    },
+                    "required": ["column", "reason"],
+                    "additionalProperties": False,
+                },
+            },
         },
         "required": ["name", "label", "codes", "document_id", "page", "sheet"],
         "additionalProperties": False,
@@ -428,15 +458,20 @@ def _question_errors(questions: Sequence[Mapping[str, Any]],
 
 def _layout_errors(items: Sequence[Mapping[str, Any]],
                    page_counts: Mapping[str, int],
-                   sheets: Mapping[str, Sequence[str]] | None = None
+                   sheets: Mapping[str, Sequence[str]] | None = None,
+                   column_names: Sequence[str] | None = None,
                    ) -> list[str]:
     """The value-free errors of the layout variables (Added 2026-10-01, B4a
     item 8): an unknown document or a page outside it; with ``sheets``, a
     workbook item with no sheet or an unknown sheet, and a sheet on another
     document; a variable named twice in one document and sheet; a code
-    given twice in one item. No location holds a submitted value."""
+    given twice in one item. Suggested column matches must name existing
+    columns when an inventory is available and give a reason. Printed and
+    assembled names are never required to match. No location holds a
+    submitted value."""
     found: list[str] = []
     seen: set[tuple[Any, ...]] = set()
+    known = set(column_names) if column_names is not None else None
     for index, item in enumerate(items):
         prefix = f"/layout_variables/{index}"
         found += _place_errors(prefix, item, page_counts)
@@ -460,6 +495,17 @@ def _layout_errors(items: Sequence[Mapping[str, Any]],
             if code in codes:
                 found.append(f"{prefix}/codes/{number}/code (repeated code)")
             codes.add(code)
+        matches: set[str] = set()
+        for number, match in enumerate(item.get("column_matches") or []):
+            location = f"{prefix}/column_matches/{number}"
+            column = match["column"]
+            if known is not None and column not in known:
+                found.append(f"{location}/column (unknown column)")
+            if column in matches:
+                found.append(f"{location}/column (repeated column)")
+            matches.add(column)
+            if not match["reason"].strip():
+                found.append(f"{location}/reason (empty reason)")
     return found
 
 
@@ -1423,7 +1469,8 @@ def validate_find(
         return found[:MAX_LOCATIONS]
     found = _question_errors(find["questions"], page_counts)
     if "layout_variables" in find:
-        found += _layout_errors(find["layout_variables"], page_counts, sheets)
+        found += _layout_errors(find["layout_variables"], page_counts, sheets,
+                                column_names)
     known = set(column_names)
     ids = {question["id"] for question in find["questions"]}
     for variable in variables:
