@@ -439,9 +439,17 @@ class AttachTests(DocCase):
             output_root=self.work, attempt_id="today", variables=list(geo.GEO),
             runner_factory=factory(holder, []))
         self.assertEqual(today._initial_text, runners[0].texts[0])
+        # CHANGED (reading by blocks): attached PDFs still offer page tools.
+        # The opening and submit tool stay the same; whole pages remain an escape.
+        tools = runners[0].tools
+        self.assertEqual(["search_questionnaire", "read_questionnaire_pages"],
+                         [tool["name"] for tool in tools[:2]])
         self.assertEqual(json.dumps(holder[0].tools, sort_keys=True),
-                         json.dumps(runners[0].tools, sort_keys=True))
-        self.assertEqual(holder[0].system, runners[0].system)
+                         json.dumps(tools[2:], sort_keys=True))
+        # Page-tool instructions are now present, even with an attached set.
+        self.assertNotIn("You decide where to look", holder[0].system)
+        self.assertIn("You decide where to look", runners[0].system)
+        self.assertIn("Your only job is to submit one find result", runners[0].system)
         self.assertEqual(3, len(runners[0].documents))
         self.assertIn('"questionnaires":', runners[0].texts[0])
         self.assertNotIn('"documents":', runners[0].texts[0])
@@ -1205,7 +1213,9 @@ class ScreenTests(DocCase):
         self.technical_pdf()
         self.technical_workbook()
         lines = self.page()
-        self.assertIn(plan_page.QUESTIONNAIRE_RULE, "\n".join(lines))
+        # CHANGED (reading by blocks): light PDFs use the shared mockup heading.
+        self.assertIn("-- questionnaires ", "\n".join(lines))
+        self.assertIn("19 pages   whole", "\n".join(lines))
         self.assertIn("Doc/Technical", "\n".join(lines))
         self.assertIn("2 files, read when an agent asks", "\n".join(lines))
         self.assertIn("3 files and 23 pages go to every find. After yes, a "

@@ -1175,7 +1175,10 @@ class PlanPage:
             s.line(QUESTIONNAIRE_TECHNICAL_ONLY.format(files=technical)
                    if technical else QUESTIONNAIRE_NONE)
             return
-        s.rule(QUESTIONNAIRE_RULE_LISTED if listed else QUESTIONNAIRE_RULE)
+        question_reading = any(info.get("reading", {}).get("mode") in {"blocks", "attach"}
+                               for info in view.readings.values())
+        s.rule("questionnaires" if question_reading else
+               QUESTIONNAIRE_RULE_LISTED if listed else QUESTIONNAIRE_RULE)
         # The second column starts after the longest name, at column 60 at
         # most. A longer name folds its detail onto the next line (fit).
         names = [item.name for item in held.files]
@@ -1184,12 +1187,22 @@ class PlanPage:
         width = min(max(len(name) for name in names) + 2, 60)
         rows: list[tuple[str, str]] = []
         for item in held.files:
+            info = view.readings.get(item.ref, {})
+            reading = info.get("reading", {})
             if not item.pdf:
                 detail = s.c("dim", QUESTIONNAIRE_OTHER)
             elif item.pages is None:
                 detail = s.c("y", QUESTIONNAIRE_UNREADABLE)
             elif item.ref in view.same_as:
                 detail = s.c("dim", "same as " + view.same_as[item.ref])
+            elif info.get("by_blocks"):
+                detail = f"{progress.count(item.pages, 'page')}   by question   {info['mapped']} mapped"
+            elif reading.get("mode") == "blocks" and item.ref in view.attached:
+                rows.append(("⚑ " + item.name, s.c("y", "dense, no map: every find reads the whole file")))
+                rows.append((f'    map it: python Codes\\docmap\\docmap.py "{self.tasks.survey}" --map', ""))
+                continue
+            elif reading.get("mode") == "attach" and item.ref in view.attached:
+                detail = f"{progress.count(item.pages, 'page')}   whole"
             elif listed and item.ref not in view.attached:
                 detail = QUESTIONNAIRE_LISTED.format(
                     pages=progress.count(item.pages, "page"))
@@ -1222,7 +1235,8 @@ class PlanPage:
         s = self.screen
         if len(name) + 2 <= width \
                 and 2 + width + progress.visible_length(detail) <= LINE_LIMIT:
-            s.line(f"{name:<{width}}{detail}")
+            text = f"{name:<{width}}{detail}"
+            s.line(s.c("y", text) if name.startswith("⚑") else text)
             return
         for text in self.fit(name, detail):
             s.line(text)

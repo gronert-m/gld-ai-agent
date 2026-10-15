@@ -1,0 +1,24 @@
+DOC MAP
+main.pdf   3 pages   dense   read by question   about 113,000 fewer tokens
+roster.pdf   1 page   light   read whole
+billable step: map main.pdf
+The model reads 3 pages once and marks each question.
+About 18,000 input and 3,000 output tokens (estimated).
+If the map cannot be read, the agents read whole pages.
+Type yes to run it (Enter skips):
+
+✓ main.pdf   58 questions mapped
+  SUR   A1-A6   page 1
+  DEM   A7-A15   page 1
+  EDU   C1-C8   page 2   age 5+
+  LS    B1-B24   pages 2-3   age 15+ · last 7 days · skips on page 2
+  JOB   B25-B40   page 3
+  WAGE  B41-B44   page 3
+  GEO, IND, OCC   not in this file
+
+⚑ main.pdf   map failed: read by pages
+annex.pdf   by page
+⚑ annex.pdf   page 3 is a scan: read whole
+
+▶ LS find   reading B1-B24 (pages 2-3)
+⚑ LS also used page 1, which its map did not cover: added to the next map

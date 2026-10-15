@@ -13,7 +13,7 @@ sys.path.insert(0, str(INSTALL))
 import release
 
 
-# These are runtime reader inputs, not filenames inferred from arbitrary code
+# These are runtime reader resources, not filenames inferred from arbitrary code
 # strings. Loading and corruption checks belong to test_runtime_probe.py.
 RUNTIME_ASSETS = (
     "Codes/docreview/classifier_config.yaml",
@@ -39,6 +39,9 @@ RUNTIME_ASSETS = (
     "Codes/assembly/currency_names.yaml",
     "Codes/assembly/prompts/dataset-classification.md",
     "Codes/assembly/schemas/dataset-classification.schema.json",
+    "Codes/docmap/docmap_blocks.py",
+    "Codes/docmap/docmap_view.py",
+    "Codes/docmap/prompts/document-blocks.md",
     "Codes/docmap/prompts/document-map.md",
     "Codes/docmap/schemas/document_map_answer.schema.json",
     "Codes/docmap/schemas/document_map.schema.json",

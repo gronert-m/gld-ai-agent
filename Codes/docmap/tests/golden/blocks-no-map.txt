@@ -1,0 +1,6 @@
+
+-- questionnaires --------------------------------------------------
+11:23:45 ⚑ main.pdf  dense, no map: every find reads the whole file
+11:23:45     map it: python Codes\docmap\docmap.py "<survey folder>" --map
+11:23:45 roster.pdf  1 page   whole
+11:23:45 2 files and 4 pages go to every find.

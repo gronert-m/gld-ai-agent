@@ -58,7 +58,8 @@ class CommandTests(cases.MapperCase):
             _, said = self.run_command(survey, "--map", answer="yes")
         self.assertIn("2 of 2 documents mapped", said)
         _, said = self.run_command(survey, "--recall")
-        self.assertIn("No find has checked a map yet.", said)
+        self.assertIn("main.pdf   by page   no flag", said)
+        self.assertIn("roster.pdf   by page   no flag", said)
 
 
 if __name__ == "__main__":

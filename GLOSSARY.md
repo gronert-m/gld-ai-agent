@@ -4,6 +4,23 @@ The objects this pipeline works with, in plain words, from the largest
 to the smallest. Every tool and every entry in
 [CHANGELOG.md](CHANGELOG.md) uses these words in exactly this meaning.
 
+**Question block.** A pointer to lines that belong together in a document,
+such as one question and its answers. The model chooses the first and last
+line. Code adds three lines on each side. A block can span pages. It is a
+reading aid, not a new citation or a rule about what the agent may read.
+
+**Dense page.** A page whose text is at least the configured token estimate.
+The starting threshold is 1,500 tokens, estimated at four characters per
+token. `GLD_HEAVY_PAGE_TOKENS` changes it in the user settings or environment.
+
+**Reading mode.** How an agent first reads a document: the whole attached
+file, listed pages, or question blocks. Page tools stay available.
+
+**Document map flag.** One yellow sentence about a reading problem. The
+stored codes are `fallback_pages` (use pages after a failed question map),
+`scan_page` (read the page image), and `read_past` (add a page that a find
+used outside its map to its next slice). A flag does not stop a run.
+
 ## The survey and what is inside it
 
 **Survey.** One folder from a statistics office, for one survey in one

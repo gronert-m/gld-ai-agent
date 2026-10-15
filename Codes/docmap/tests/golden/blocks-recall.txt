@@ -1,0 +1,5 @@
+main.pdf   by question   58 mapped
+  ⚑ LS    page 1   used by the LS find, not in its map: added to the next map
+annex.pdf   by page
+  ⚑ page 3 is a scan: read whole
+roster.pdf   whole   no flag

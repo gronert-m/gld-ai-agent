@@ -330,7 +330,7 @@ class RecallTests(cases.MapperCase):
         # page is named.
         self.assertEqual(["provided_status"], main["not_printed"])
         self.assertIn("also cited pages 1", main["earlier_find"])
-        self.assertEqual(1, len(use.recall_lines(store.folder_for(survey))))
+        self.assertEqual(2, len(use.recall_lines(store.folder_for(survey))))
 
     def test_a_find_in_a_document_with_no_section_refutes_the_hint(self):
         survey = self.survey()

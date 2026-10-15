@@ -318,7 +318,10 @@ class SectionFindTests(unittest.TestCase):
         runner = runners[0]
         self.assertEqual(1, len(runner.documents))
         self.assertEqual("labor-form.pdf", runner.documents[0]["filename"])
-        self.assertEqual([qx.FIND_TOOL], [tool["name"] for tool in runner.tools])
+        # CHANGED (reading by blocks): attached PDFs also have a whole-page escape.
+        page_tools = ["search_questionnaire", "read_questionnaire_pages"]
+        self.assertEqual([*page_tools, qx.FIND_TOOL],
+                         [tool["name"] for tool in runner.tools])
         # A listed file that is not a PDF gets the file tool.
         import openpyxl
 
@@ -339,7 +342,7 @@ class SectionFindTests(unittest.TestCase):
                               {"document_id": "roster"}),
                              (qx.FIND_TOOL, file_find)]]))
         runner = runners[0]
-        self.assertEqual([section_session.FILE_TOOL, qx.FIND_TOOL],
+        self.assertEqual([*page_tools, section_session.FILE_TOOL, qx.FIND_TOOL],
                          [tool["name"] for tool in runner.tools])
         self.assertIn("Q12", runner.replies[0][0]["text"])
         self.assertEqual("accepted", runner.replies[0][1]["status"])

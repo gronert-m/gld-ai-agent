@@ -28,6 +28,7 @@ for _folder in (HERE, CODES / "readiness", CODES / "harmonization"):
 import docmap_mapper as mapper  # noqa: E402
 import docmap_store as store  # noqa: E402
 import docmap_use as use  # noqa: E402
+import docmap_view as view  # noqa: E402
 
 
 def _state_lines(plan: mapper.Plan) -> list[str]:
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="map the documents with the model (billable)")
     parser.add_argument("--recall", action="store_true",
                         help="print the recall checks of the maps")
+    parser.add_argument("--show", action="store_true", help="show the saved question maps (free)")
     args = parser.parse_args(argv)
     import survey_paths  # noqa: PLC0415
 
@@ -70,7 +72,17 @@ def main(argv: list[str] | None = None) -> int:
     folder = store.folder_for(survey)
     if args.recall:
         lines = use.recall_lines(folder)
-        print("\n".join(lines) if lines else "No find has checked a map yet.")
+        import child_screen
+        screen = child_screen.Screen()
+        view.show_lines(lines or ["No find has checked a map yet."], screen.line, screen.c)
+        return 0
+    if args.show:
+        import child_screen
+        screen = child_screen.Screen()
+        for path in sorted(folder.glob("*.json")):
+            held = store.load(folder, path.stem)
+            if held:
+                view.show_lines(view.map_lines(held), screen.line, screen.c)
         return 0
     plan = mapper.prepare(survey)
     for line in _state_lines(plan):
@@ -79,12 +91,13 @@ def main(argv: list[str] | None = None) -> int:
     if not args.map:
         return 0
     if not plan.groups:
-        print("Every document has a map. Nothing is sent.")
+        print("No paid map is needed. Nothing is sent.")
         return 0
     import child_screen  # noqa: PLC0415
 
     screen = child_screen.Screen()
-    screen.box(mapper.CONSENT_TITLE, mapper.consent_lines(plan))
+    view.show_lines(view.decision_lines(plan), screen.line, screen.c)
+    screen.box(view.consent_title(plan), mapper.consent_lines(plan))
     answer = screen.ask("Type yes to run it (Enter skips): ")
     if not child_screen.is_yes(answer):
         print("No model call was made. The free outline is kept.")
@@ -98,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {event}: {said}")
 
     result = mapper.run_map(plan, adapter, on_group=hear)
+    view.show_lines(view.plan_lines(plan), screen.line, screen.c)
     print(mapper.summary_line(plan, result))
     if result.stop_reason:
         print(f"The step stopped: {result.stop_reason}.")
