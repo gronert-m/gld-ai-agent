@@ -36,6 +36,8 @@ import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
 import specialized_checks  # noqa: E402
+from test_arithmetic import (ArithmeticCardCase, arithmetic_proposal, col,
+                             num)  # noqa: E402
 from test_checker_layer import handler_result  # noqa: E402
 from test_keys import KEY, ROLES, KeysRunCase, master  # noqa: E402
 from test_schema_catalog import base  # noqa: E402
@@ -153,10 +155,10 @@ class WeightRunCase(KeysRunCase):
         super().setUp()
         self.findings(master(KEY, ROLES))
 
-    def run_card(self):
+    def run_card(self, proposal=None):
         script = rf.RunScript()
         script.find_columns["weight"] = ["weight"]
-        script.proposals["weight"] = lambda opening: weight_retained()
+        script.proposals["weight"] = lambda opening: proposal or weight_retained()
         # The constants card, countrycode, the keys card (2 answers), wave,
         # int_year, int_month, the weight card, weight_q and survey.
         # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
@@ -265,6 +267,92 @@ class TheBelowZeroWeightTests(WeightRunCase):
         self.assertNotIn("A fail result cannot be approved.", text)
         self.assertNotIn("weight skipped for now", text)
         self.assertIn("weight approved", text)
+
+
+class TheArithmeticWeightContextTests(WeightRunCase):
+    """Formula inputs retain raw-weight evidence only when unambiguous."""
+
+    def context(self, variable, formula):
+        before = {"weight": [1.25, 1.5, 0.75, 2.0],
+                  "adjustment": [1.0, 1.0, 2.0, 2.0]}
+        shared = {"columns": [{"variable": name, "storage_type": "double"}
+                              for name in before]}
+        return section_run._b2_context(
+            self.survey, variable, before, shared,
+            proposal=arithmetic_proposal(variable, formula))
+
+    def test_repeated_formula_source_keeps_its_raw_facts(self):
+        for variable in ("weight", "weight_q"):
+            with self.subTest(variable=variable):
+                context = self.context(variable, {"add": [
+                    col("weight"), {"divide": [col("weight"), num(1000)]}]})
+                facts = context["weight_rule"]
+                self.assertEqual("weight", facts["source"])
+                self.assertEqual("no_population", facts["verdict"])
+
+    def test_multiple_formula_sources_do_not_pick_one(self):
+        for variable in ("weight", "weight_q"):
+            with self.subTest(variable=variable):
+                context = self.context(variable, {"multiply": [
+                    col("weight"), col("adjustment")]})
+                self.assertNotIn("weight_rule", context)
+
+    def test_the_card_and_saved_checker_do_not_approve_a_scale_from_ratios(self):
+        (self.work / "benchmarks.json").write_text(json.dumps({
+            "survey": "TST_2024_LFS", "country": "TST", "year": 2024,
+            "sources": {"wdi": {"url": "fixture", "values": {
+                "SP.POP.TOTL": 5.5}}}}), encoding="utf-8")
+        proposal = arithmetic_proposal("weight", {
+            "multiply": [col("weight", "thousands of persons"), num(1000)]})
+        proposal["preserve_and_compare"] = {
+            "provided_source_ids": ["weight"],
+            "preserved_names": [{"source_id": "weight", "name": "weight_provided"}],
+            "comparison": "requested", "reason": "Keep the original scale for comparison."}
+        card, text = self.run_card(proposal)
+        flat = " ".join(card.split())
+        self.assertIn("rule: arithmetic adjustment.", flat)
+        self.assertIn("matching population ratios do not validate the adjustment", flat)
+        self.assertNotIn("weight_q stays missing", flat)
+        self.assertRegex(numbers_block(card), r"sum of weights \(whole file\) +5,500")
+        self.assertIn("weight approved", text)
+        checker = json.loads((self.attempt("weight") / "checker.json").read_text())
+        rule = finding(checker["report"], "weight_rule")
+        self.assertEqual("review", rule["status"])
+        self.assertEqual("arithmetic", rule["metrics"]["operation"])
+        self.assertEqual("annual", rule["metrics"]["verdict"])
+        self.assertEqual("weight", rule["metrics"]["source"])
+
+
+class TheArithmeticWeightCardTests(ArithmeticCardCase):
+    """Saved arithmetic results show formula and every nonzero blank reason."""
+
+    def test_weight_cards_show_the_arithmetic_blank_and_zero_rules(self):
+        formula = {"divide": [{"add": [col("wgt"), col("adj", rule="zero")]},
+                              col("divisor")]}
+        before = {"wgt": [10, 10, None, 99, 10, None, 10],
+                  "adj": [None, 2, None, 1, 0, 1, 0],
+                  "divisor": [2, 0, None, 2, None, 2, 2]}
+        for variable in ("weight", "weight_q"):
+            with self.subTest(variable=variable):
+                proposal = arithmetic_proposal(variable, formula, missing={"wgt": [99]})
+                root = self.arithmetic_attempt(proposal, before, {}, name=variable)
+                card = self.text(root)
+                flat = " ".join(card.split())
+                numbers = numbers_block(card)
+                self.assertIn("arithmetic", flat)
+                self.assertIn(f"formula: {variable} = (wgt (units) + adj (units)) / "
+                              "divisor (units)", flat)
+                self.assertRegex(numbers, r"Blank +5 +71\.4%")
+                self.assertIn("a missing code (wgt 99): 1", numbers)
+                self.assertIn("every column blank: 1", numbers)
+                self.assertIn("wgt or divisor blank: 2", numbers)
+                self.assertIn("a division by 0: 1", numbers)
+                self.assertIn("adj blank, counted as 0: 1", numbers)
+                self.assertIn("matching population ratios do not validate the adjustment", flat)
+                checker = json.loads((root / "checker.json").read_text())
+                rule = finding(checker["report"], "weight_rule")
+                self.assertEqual("review", rule["status"])
+                self.assertEqual("arithmetic", rule["metrics"]["operation"])
 
 
 if __name__ == "__main__":

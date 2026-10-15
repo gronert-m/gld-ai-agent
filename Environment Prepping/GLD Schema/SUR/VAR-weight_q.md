@@ -58,11 +58,13 @@ This variable preserves a delivered weight for each period and its estimation ba
 
 ## Construction notes
 
-weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing. The weight rule of `weight` gives this verdict from the sums of the source weight and the population of its universe.
+weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing. These copy/division defaults apply when no documented scale conversion or other design calculation is needed; otherwise use arithmetic with evidence for the resulting scale and time basis. The weight rule of `weight` gives this verdict from the sums of the source weight and the population of its universe.
 
 The period is usually a quarter. A weight for each month also goes into `weight_q`, because `weight_m` is not an active variable. Record whether it is a person or household weight and which population universe it covers.
 
-Keep the delivered quarterly scale. Do not divide or multiply `weight_q` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.
+Preserve the period estimation basis. Use the operation `arithmetic` when a documented scale conversion or other survey-design calculation is needed; for example, multiply a source expressed in thousands of people by 1000. State the input units, reason for the factor, and resulting universe and period. The source-weight comparison above describes the untransformed source; review the resulting totals as well. Do not choose a factor merely to force agreement with a population benchmark.
+
+Do not divide or multiply `weight_q` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction. Use the blank rule `blank` for a missing weight. A declared missing code gives a blank result, and a row with every formula column blank stays blank. Use `zero` for a component only when the survey documents that a blank means zero.
 
 Template implementation:
 
@@ -86,7 +88,7 @@ label var weight_q "Survey sampling weight to obtain national estimates for each
 ## Common mistakes
 
 - Copying an annual weight into `weight_q`.
-- Rescaling the delivered quarterly weight inside `weight_q`.
+- Changing a period weight into an annual weight inside `weight_q`, or applying an undocumented scale factor.
 - Filling people outside the documented quarterly weight universe.
 
 ## Change log
@@ -96,3 +98,4 @@ label var weight_q "Survey sampling weight to obtain national estimates for each
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added quarterly scale, universe, and preservation rules | GLADA knowledge audit |
 | 2026-10-01 | 0.3 | The weight rule: weight_q is the source weight only when it is a weight for each period, also a month; an annual source weight leaves weight_q missing | Owner (Angelo), B4b |
+| 2026-10-14 | 0.4 | Allow documented arithmetic conversions while keeping the period estimation basis | Owner (Angelo) |

@@ -7,7 +7,9 @@ able to convert this". The owner's answers: the ten node forms ("Ten
 parts"), a blank rule for each column with a declared missing code that
 always gives a blank ("Per column, codes blank"), the four variables
 whours, unempldur_l, unempldur_u and wage_no_compen (age stays an integer),
-and the same formula for both bounds of one exact duration.
+and the same formula for both bounds of one exact duration. The active
+weights, weight and weight_q, also support arithmetic for documented scale
+adjustments. Inactive weight_m remains outside the operation.
 
 Each rule is tested in both directions. Every attempt goes through the real
 executor, the real runtime with the checker and the real persistence step:
@@ -54,7 +56,8 @@ from test_schema_catalog import base, source  # noqa: E402
 from test_template_adapter import output_schema, render  # noqa: E402
 
 NAN = float("nan")
-FOUR = ("whours", "unempldur_l", "unempldur_u", "wage_no_compen")
+ARITHMETIC_VARIABLES = ("whours", "unempldur_l", "unempldur_u", "wage_no_compen",
+                        "weight", "weight_q")
 ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _HELD_CONNECT = None
 
@@ -256,6 +259,11 @@ ARITHMETIC_CASES = [
                 {"x": [10.0, 4.0, -6.0, 3.0, 8.0],
                  "y": [2.0, NAN, 0.0, 1.0, 99.0],
                  "z": [5.0, 2.0, 2.0, NAN, 4.0]}, {"y": [99]}),
+    *[parity_case(f"{variable} documented scale x 1000", variable,
+                  {"multiply": [col("raw_weight", "thousands of people"), num(1000)]},
+                  {"raw_weight": [1.25, 0.00125, NAN, -99.0, 0.0, 2.000125]},
+                  {"raw_weight": [-99]})
+      for variable in ("weight", "weight_q")],
 ]
 
 
@@ -273,14 +281,14 @@ def contract(variable):
 
 
 class RegistryTests(unittest.TestCase):
-    def test_the_four_are_registered_in_registry_order(self):
+    def test_supported_variables_are_registered_in_registry_order(self):
         operation = catalog.OPERATIONS["arithmetic"]
-        self.assertEqual(FOUR, operation.variables)
+        self.assertEqual(ARITHMETIC_VARIABLES, operation.variables)
         self.assertEqual("calculation_or_derivation", operation.strategy)
         self.assertFalse(operation.code_only)
         self.assertEqual("arithmetic", list(catalog.OPERATIONS)[-1])
         held = policies()
-        for variable in FOUR:
+        for variable in ARITHMETIC_VARIABLES:
             with self.subTest(variable=variable):
                 registered = [name for name, item in catalog.OPERATIONS.items()
                               if variable in item.variables]
@@ -297,8 +305,8 @@ class RegistryTests(unittest.TestCase):
                     catalog.policy_operations(
                         variable, {**held[variable], "operations": ["arithmetic"]})
 
-    def test_the_four_have_a_number_contract_value_with_no_labels(self):
-        for variable in FOUR:
+    def test_supported_variables_have_number_contract_values_with_no_labels(self):
+        for variable in ARITHMETIC_VARIABLES:
             with self.subTest(variable=variable):
                 value = contract(variable)["$defs"]["value"]
                 self.assertIn(value.get("type"), ("number", "integer"))
@@ -308,11 +316,12 @@ class RegistryTests(unittest.TestCase):
     def test_no_other_variable_lists_the_operation(self):
         listed = sorted(name for name, policy in policies().items()
                         if "arithmetic" in policy.get("operations", []))
-        self.assertEqual(sorted(FOUR), listed)
+        self.assertEqual(sorted(ARITHMETIC_VARIABLES), listed)
+        self.assertNotIn("weight_m", catalog.catalog_scopes()["active"])
 
     def test_the_policies_hold_the_owner_rule(self):
         held = policies()
-        for variable in FOUR:
+        for variable in ARITHMETIC_VARIABLES:
             with self.subTest(variable=variable):
                 rule = next(item for item in held[variable]["requirements"]
                             if item["id"] == "arithmetic_formula")
@@ -385,8 +394,8 @@ def node_count(formula):
 
 
 class SchemaTests(unittest.TestCase):
-    def test_each_form_validates_for_each_of_the_four(self):
-        for variable in FOUR:
+    def test_each_form_validates_for_every_supported_variable(self):
+        for variable in ARITHMETIC_VARIABLES:
             for form, formula in ONE_OF_EACH.items():
                 with self.subTest(variable=variable, form=form):
                     self.assertEqual([], construction_errors(variable, formula))
@@ -399,13 +408,13 @@ class SchemaTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     catalog.validate_proposal(arithmetic_proposal(variable, HOURS))
 
-    def test_the_expression_form_left_the_four_and_stays_for_age(self):
+    def test_arithmetic_variables_exclude_legacy_expression_but_age_keeps_it(self):
         def expression_shapes(variable):
             return [shape for shape in output_schema(variable)["properties"]
                     ["construction"]["oneOf"]
                     if "expression" in (shape.get("properties") or {})]
 
-        for variable in FOUR:
+        for variable in ARITHMETIC_VARIABLES:
             with self.subTest(variable=variable):
                 self.assertEqual([], expression_shapes(variable))
                 self.assertIn("calculation_or_derivation",
@@ -889,6 +898,15 @@ class SeveralQuestionTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
+    def test_survey_fill_offers_arithmetic_to_both_active_weights(self):
+        text = section_session.FILL_PROMPT.read_text(encoding="utf-8")
+        shown = " ".join(section_session.prompt_for_section(text, "SUR").split())
+        self.assertIn("weight and weight_q may use the operation `arithmetic`", shown)
+        operations = section_session.executable_operations(catalog.agent_variables("SUR"))
+        self.assertEqual(["divide_by_periods", "arithmetic"], operations["weight"])
+        self.assertEqual(["arithmetic"], operations["weight_q"])
+        self.assertNotIn("weight_m", operations)
+
     def test_the_job_and_wage_fills_hold_their_passage(self):
         text = section_session.FILL_PROMPT.read_text(encoding="utf-8")
         job = " ".join(section_session.prompt_for_section(text, "JOB").split())
@@ -920,13 +938,14 @@ class PromptTests(unittest.TestCase):
 
     def test_the_other_fills_hold_neither(self):
         text = section_session.FILL_PROMPT.read_text(encoding="utf-8")
-        for section in ("DEM", "SUR", "LS", "EDU"):
+        for section in ("DEM", "LS", "EDU"):
             with self.subTest(section=section):
                 shown = " ".join(section_session.prompt_for_section(text, section).split())
                 self.assertNotIn("may use the operation `arithmetic`", shown)
                 self.assertNotIn("<!--", shown.split("A variable may use an operation")[1]
                                  .split("int_year and int_month")[0])
-        for variables in (catalog.agent_variables("DEM"), catalog.agent_variables("SUR")):
+        for variables in (catalog.agent_variables("DEM"), catalog.agent_variables("LS"),
+                          catalog.agent_variables("EDU")):
             operations = section_session.executable_operations(variables)
             self.assertFalse(any("arithmetic" in names for names in operations.values()))
 

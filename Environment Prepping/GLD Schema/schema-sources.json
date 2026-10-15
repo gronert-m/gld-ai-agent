@@ -199,12 +199,12 @@
       "branch": "feat/variable-domain-tools"
     },
     "weight": {
-      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
-      "branch": "harmonization-2"
+      "commit": "9fb4410d6987644d1badfb96e5539a3e9a2c4a05",
+      "branch": "fix/weight-arithmetic"
     },
     "weight_q": {
-      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
-      "branch": "harmonization-2"
+      "commit": "9fb4410d6987644d1badfb96e5539a3e9a2c4a05",
+      "branch": "fix/weight-arithmetic"
     },
     "whours": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",

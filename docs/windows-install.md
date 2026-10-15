@@ -6,11 +6,12 @@ receive the orchestration code need the separate cloud runner.
 
 ## Current installation package
 
-Version `0.1.0-rc3` is the current installation candidate for the internal team.
-It restores the document classifier's required prompt-version file and the
-GLD skills used by `wba`. Setup now loads the runtime resources before
-activating an installation. It includes the do-file export and automatic
-Stata test-run changes from rc2.
+Version `0.1.0-rc4` is the current installation candidate for the internal team.
+It enables arithmetic for `weight` and `weight_q`, including a documented
+conversion such as source weight multiplied by 1000. Monthly weights use
+`weight_q` in the current workflow. The weight card shows the formula and
+flags its scale and time basis for review. It retains rc3's complete runtime
+resources and installation checks, and rc2's do-file export and Stata test run.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
 `harmonization-2`; `installer` was the first package's development branch.
@@ -69,6 +70,13 @@ If rc2 installed but document review stopped because `PROMPT_VERSIONS.md` was
 missing, run `gld update`, then rerun `harmonization-readiness` for the survey.
 The [dependency audit](installer-dependencies.md) explains what is bundled and
 which applications and credentials the laptop must supply.
+
+To gain weight arithmetic from an earlier installation, run `gld update`.
+Then reopen the survey with `harmonization` and accept the Survey (SUR)
+payload rebuild prompt when it appears. It lists the saved decisions that
+will not be reused; their files remain on disk. Use the new weight card's
+agent conversation to request the formula. A saved or approved copy is not
+silently replaced with a rescaled result.
 
 ## Use the commands
 
@@ -149,7 +157,7 @@ nor `--export-do`. See the
    on both Python 3.12 and 3.13. It installs in an isolated test location and
    makes no gateway calls.
 3. Export the release with
-   `python Codes/install/release.py --version 0.1.0-rc3 --output C:\Temp\gld-release --note "Include and check all audited runtime resources"`.
+   `python Codes/install/release.py --version 0.1.0-rc4 --output C:\Temp\gld-release --note "Enable arithmetic for survey weights"`.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
    results, test fixtures, logs and secrets. Runtime Markdown and the GLD
@@ -161,7 +169,7 @@ nor `--export-do`. See the
    Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
    A real survey run is a separate, normally approved billable test.
 5. Publish the tested tree to a **separate release history** on `gld-stable`
-   and give that same commit an immutable tag, such as `gld-v0.1.0-rc3`. For the first
+   and give that same commit an immutable tag, such as `gld-v0.1.0-rc4`. For the first
    release, use a new Git repository initialized from the export; do not branch
    from the development history. Later releases descend from the previous
    release commit. Never rewrite a tag or reuse a version number. Push is a

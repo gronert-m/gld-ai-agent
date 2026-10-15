@@ -20,7 +20,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 0.1.0-rc3: include and check runtime reference files (hash: pending)
+## 0.1.0-rc4: arithmetic for survey weights (hash: pending)
+
+What changed: the agent can use the existing arithmetic operation for
+weight and weight_q, including a documented source weight multiplied by
+1000. Monthly source weights continue to use weight_q. The contracts,
+output schemas and prompt agree on the available operation. The weight
+card shows the formula and missing-value counts, and asks the person to
+review its scale and time basis alongside the resulting totals.
+
+Why: the earlier arithmetic implementation enabled wages, hours and
+unemployment duration, but left out weights. The older weight schema
+advertised a calculation form that the live workflow could not execute,
+and its checker assumed only copying or division by period count.
+
+What you will see: after gld update, the weight agent can propose the
+calculation, run it locally, and show the result for review. Approved code
+uses the same formula in the exported Stata do-file. Missing weights stay
+missing under the blank rule, existing source weights are preserved before
+replacement, and a scale conversion does not silently change a period
+weight into an annual weight. A saved Survey payload needs rebuilding for
+the changed schemas; the prompt lists prior decisions that will not be
+reused and keeps their files. Tests cover both weight variables in Python
+and real Stata.
+
+## 0.1.0-rc3: include and check runtime reference files (hash: 4201affc)
 
 What changed: the installer includes runtime Markdown and all 53 GLD skills
 with their companion references, templates and scripts. It checks live

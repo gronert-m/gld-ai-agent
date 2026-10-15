@@ -415,7 +415,16 @@ class ContractOutputAuditTests(unittest.TestCase):
             self.assertEqual(row['runtime_verdict'], 'REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES')
             self.assertIn('condition:contains_any', row['runtime_review_required_operation_cases'])
         self.assertIn('expression:age_at_interview', rows['age']['runtime_review_required_operation_cases'])
-        self.assertIn('expression:normalize_weights', rows['weight']['runtime_review_required_operation_cases'])
+        for variable in ('weight', 'weight_q'):
+            row = rows[variable]
+            self.assertIn('arithmetic', row['runtime_closed_operations'].split('|'))
+            self.assertIn('calculation_or_derivation[operation_arithmetic_only]',
+                          row['runtime_conditionally_supported_strategies'])
+            gaps = row['runtime_review_required_operation_cases']
+            self.assertNotIn('expression:', gaps)
+            self.assertNotIn('arithmetic', gaps)
+            self.assertIn('condition:contains_any', gaps)
+            self.assertIn('condition:contains_all', gaps)
         # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs ("can
         # we remove t_hours_total and t_hours-others here and njobs?"), so
         # its row has no runtime case now. hsize is an active variable with

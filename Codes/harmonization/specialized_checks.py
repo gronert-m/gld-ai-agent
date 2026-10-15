@@ -1060,6 +1060,22 @@ def _weight_rule(run):
     shows the ratios, and the agent reasons." The metrics hold names, sums
     and ratios only."""
     facts = run.context.get('weight_rule')
+    construction = run.proposal.get('construction') or {}
+    if construction.get('operation') == 'arithmetic':
+        # The source sums describe its delivered units. They cannot establish
+        # whether a documented scale adjustment or output time basis is right.
+        facts = facts if isinstance(facts, Mapping) else {}
+        metrics = {'operation': 'arithmetic', 'verdict': facts.get('verdict'),
+                   'source': facts.get('source'),
+                   **{name: facts.get(name) for name in _WEIGHT_RULE_FACTS}}
+        message = ('Review the documented formula and scale factor, population '
+                   'universe and output time basis. Population ratios do not '
+                   'validate the adjustment.')
+        if run.variable == 'weight_q':
+            message += (' Keep the weight for each survey period; do not turn '
+                        'it into an annual weight.')
+        run.add('weight_rule', 'review', message, **metrics)
+        return
     if not isinstance(facts, Mapping):
         run.add('weight_rule', 'review', 'No population in benchmarks.json, or no source weight column: the weight rule cannot run.', verdict=None)
         return
@@ -1073,7 +1089,6 @@ def _weight_rule(run):
     if verdict == 'other':
         run.add('weight_rule', 'review', 'No sum is within 10% of a population. The agent reasons; the card shows the ratios.', **metrics)
         return
-    construction = run.proposal.get('construction') or {}
     period, k = facts.get('period'), facts.get('periods')
     if verdict == 'annual':
         if run.variable == 'weight' and _weight_copy(construction, source):
