@@ -962,10 +962,15 @@ class QuestionnaireToolProvider:
         page_form: str = "both",
         offered: Iterable[str] | None = None,
         attached: Iterable[str] | None = None,
+        block_maps: Mapping[str, Any] | None = None,
+        map_folder: Path | None = None,
     ) -> None:
         if page_form not in PAGE_FORMS:
             raise SectionSessionError("The page form must be both or once")
         self.page_form = page_form
+        self.block_maps = dict(block_maps or {})
+        self.map_folder = map_folder
+        self._block_reads: set[tuple[str, str, int]] = set()
         self.manifest = _manifest_documents(shared_payload)
         self.file_manifest = _manifest_files(shared_payload)
         file_ids = {str(item.get("id")) for item in self.file_manifest}
@@ -976,6 +981,9 @@ class QuestionnaireToolProvider:
         )
         self.offered = None if offered is None else tuple(sorted(
             str(item) for item in offered))
+        if self.block_maps:
+            # Whole-page tools remain available, including attached files.
+            self.offered = None
         if self.offered is not None and any(
                 item not in self.library.document_ids for item in self.offered):
             raise SectionSessionError("An offered questionnaire is not listed")
@@ -1059,12 +1067,16 @@ class QuestionnaireToolProvider:
             self.tool_document_ids, image=self.page_form == "once")
         if self._files:
             schemas.append(_file_tool_schema(self.file_ids))
+        if self.block_maps:
+            schemas.append(self._blocks_module().tool_schema())
         return schemas
 
     def full_attachments(self) -> list[dict[str, str]]:
         return self.library.full_attachments(self.attached)
 
     def handles(self, name: str) -> bool:
+        if name == "read_blocks":
+            return bool(self.block_maps)
         if name == FILE_TOOL:
             return bool(self._files)
         return name in self.TOOL_NAMES and bool(self.tool_document_ids)
@@ -1480,10 +1492,84 @@ class QuestionnaireToolProvider:
             QuestionnaireLibrary._attachment(filename, buffer.getvalue())]),
             fresh)
 
+    @staticmethod
+    def _blocks_module():
+        path = str(HERE.parent / "docmap")
+        if path not in sys.path:
+            sys.path.insert(0, path)
+        import docmap_blocks
+        return docmap_blocks
+
+    def read_blocks(self, arguments: Mapping[str, Any], *, request: int | None = None) -> PageRead:
+        """Read line pointers through the existing page budget and citation path."""
+        blocks = self._blocks_module()
+        document_id = arguments.get("document_id") if isinstance(arguments, Mapping) else None
+        if not isinstance(document_id, str):
+            return PageRead("not in the map", False)
+        held = self.block_maps.get(document_id)
+        asked = arguments.get("block_ids", []) if isinstance(arguments, Mapping) else []
+        if not held or not isinstance(asked, list):
+            return PageRead("not in the map", False)
+        if not blocks.has_blocks(held):
+            return PageRead("Map unavailable: read whole pages with read_questionnaire_pages.", False)
+        entries, images = [], []
+        fresh = False
+        try:
+            for name in asked:
+                chosen = blocks.select(held.get("blocks", []), [name])
+                if not chosen:
+                    entries.append({"block_id": name, "note": "not in the map"})
+                for block in chosen:
+                    for number in range(block["page"], block["end_page"] + 1):
+                        key = (document_id, block["block_id"], number)
+                        if key in self._block_reads:
+                            entries.append({"block_id": block["block_id"], "page": number,
+                                            "note": "already read; use the whole page if needed"})
+                            continue
+                        if self.whole_read_chars >= FILE_READ_BUDGET_CHARS:
+                            entries.append({"block_id": block["block_id"], "page": number,
+                                            "note": PAGE_BUDGET_REFUSAL.format(budget=FILE_READ_BUDGET_CHARS)})
+                            continue
+                        text = self.library.page_text(document_id, number)
+                        entry = blocks.excerpt(block, number, text if blocks.usable_text(text) else None)
+                        if not blocks.usable_text(text) or self.library.needs_image(document_id, number):
+                            if number not in images:
+                                images.append(number)
+                                self.pages_read_as_image += 1
+                                self.whole_read_chars += session_limits.PAGE_IMAGE_CHARS
+                            if not blocks.usable_text(text):
+                                note = blocks.save_flag(self.map_folder, held, "scan_page", page=number)
+                                if note and self.progress:
+                                    self.progress("⚑ " + note["said"])
+                        self._block_reads.add(key)
+                        self.pages_seen.add((document_id, number))
+                        self.pages_read += 1
+                        self.whole_read_chars += len(entry["text"])
+                        entries.append(entry)
+                        fresh = True
+            if images:
+                from pypdf import PdfWriter
+                writer = PdfWriter()
+                for number in images:
+                    writer.add_page(self.library.page_object(document_id, number))
+                buffer = io.BytesIO()
+                writer.write(buffer)
+                attachment = QuestionnaireLibrary._attachment(f"{document_id}-questions.pdf", buffer.getvalue())
+                return PageRead(ToolResult(_canonical_json(entries), [attachment]), fresh)
+            return PageRead(_canonical_json(entries), fresh)
+        except Exception:
+            note = blocks.save_flag(self.map_folder, held, "fallback_pages")
+            if note and self.progress:
+                self.progress("⚑ " + note["said"])
+            # The find retains its normal page tools and no exception reaches it.
+            return PageRead("Map unavailable: read whole pages with read_questionnaire_pages.", False)
+
     def dispatch(
         self, name: str, arguments: Mapping[str, Any], *,
         request: int | None = None,
     ) -> str | ToolResult:
+        if name == "read_blocks":
+            return self.read_blocks(arguments, request=request).reply
         if name == FILE_TOOL and self._files:
             return self.file_read(arguments, request=request).reply
         if name == "search_questionnaire" and self.tool_document_ids:

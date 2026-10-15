@@ -134,7 +134,9 @@ class QuestionnaireExtractTests(unittest.TestCase):
                 status=lambda **fields: told.append(fields))
             self.assertEqual(good_extract(), extract)
             runner = runners[0]
-            self.assertEqual([qx.TOOL_NAME], runner.tools)
+            # CHANGED (reading by blocks): page tools stay available on attachments.
+            self.assertEqual(["search_questionnaire", "read_questionnaire_pages",
+                              qx.TOOL_NAME], runner.tools)
             self.assertEqual(qx.MAX_READ_REQUESTS, runner.max_requests)
             self.assertEqual(1, len(runner.documents))
             self.assertEqual(["repair_required", "accepted"],

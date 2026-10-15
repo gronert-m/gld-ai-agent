@@ -39,6 +39,28 @@ def answer() -> dict:
 
 
 class TestTheDocumentMap(unittest.TestCase):
+    def setUp(self):
+        # Keep the existing page-map consent and retry tests in pages mode.
+        patcher = mock.patch.dict("os.environ", {"GLD_ATTACH_MAX_PAGES": "0"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_light_document_does_not_offer_a_paid_map(self):
+        original = sf.clean_survey
+
+        def light_survey(root):
+            survey = original(root)
+            fakes.write_pdf(survey / "CLN_2024_LFS_V01_M" / "Doc" / "Questionnaires" / FORM,
+                            [fakes.page("Roster: age and sex")])
+            return survey
+
+        with mock.patch.dict("os.environ", {"GLD_ATTACH_MAX_PAGES": "25"}), \
+                mock.patch.object(sf, "clean_survey", side_effect=light_survey):
+            screen, script, survey, built = self.run_clean(["y"])
+        self.assertIn("light   read whole", screen)
+        self.assertNotIn("billable step: map", screen)
+        self.assertEqual([], built)
+
     def run_clean(self, answers, *, adapter=None, flags=("--no-chat",),
                   responses=None):
         holder = tempfile.TemporaryDirectory()
@@ -76,7 +98,7 @@ class TestTheDocumentMap(unittest.TestCase):
     def test_enter_makes_no_call_and_keeps_the_outline(self):
         screen, script, survey, built = self.run_clean(["y", ""])
         self.assertIn("DOC MAP", screen)
-        self.assertIn("map the documents", screen)
+        self.assertIn(f"map {FORM}", screen)
         self.assertIn("input tokens and", screen)
         self.assertIn("output tokens", screen)
         self.assertIn("You skipped it. No model call was made. The free "

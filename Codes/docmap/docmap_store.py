@@ -53,6 +53,8 @@ PARTIAL = "partial"
 OUTLINE_ONLY = "outline_only"
 MODEL_STATUSES = (MAPPED, PARTIAL)
 _SHA = re.compile(r"[0-9a-f]{64}")
+# The unchanged page prompt before optional block fields were added.
+PAGE_PROMPT_V1 = "03a9d4dc8c2be54fd9e2d0dba6a0c9f9c6651e0d6826dac4009513e691ee21b6"
 
 
 def now() -> str:
@@ -95,8 +97,11 @@ def is_valid(held: Any, prompt_sha256: str | None) -> bool:
     status = held.get("status")
     if status in MODEL_STATUSES:
         receipt = held.get("receipt") or {}
-        return prompt_sha256 is not None \
-            and receipt.get("prompt_sha256") == prompt_sha256
+        accepted = {prompt_sha256, PAGE_PROMPT_V1}
+        if (held.get("reading") or {}).get("mode") == "blocks":
+            from docmap_mapper import block_prompt_sha256
+            accepted = {block_prompt_sha256()}
+        return prompt_sha256 is not None and receipt.get("prompt_sha256") in accepted
     if status == OUTLINE_ONLY:
         return (held.get("outline") or {}).get("outline_version") \
             == outline_module.OUTLINE_VERSION

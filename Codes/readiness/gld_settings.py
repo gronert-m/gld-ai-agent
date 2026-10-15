@@ -46,6 +46,7 @@ KNOWN_KEYS = (
     "MAIFACTORY_API",
     "MAIFACTORY_STATE",
     "GLD_USAGE_LEDGER",
+    "GLD_HEAVY_PAGE_TOKENS",
 )
 
 # Secrets that never go in config.json. The App sign-in reads the secret
@@ -84,6 +85,15 @@ def get(name: str, default: str = "") -> str:
         return value
     value = str(load().get(name, "") or "").strip()
     return value or default
+
+
+def heavy_page_tokens() -> int:
+    """Dense-page threshold. A bad setting keeps the default, not a stop."""
+    try:
+        value = int(get("GLD_HEAVY_PAGE_TOKENS", "1500"))
+        return value if value > 0 else 1500
+    except (TypeError, ValueError):
+        return 1500
 
 
 def save(values: dict) -> Path:

@@ -6,14 +6,15 @@ receive the orchestration code need the separate cloud runner.
 
 ## Current installation package
 
-Version `0.1.0-rc7` is the current installation candidate for the internal team.
-Section commands now review missing prerequisite variables first. The new
-`--tier 1` option covers the priority variables in one shared find and one
-shared fill session, followed by the usual review cards. Current approvals
-carry across tier, section and full runs.
-It retains rc6's codebook matching, rc5's shared arithmetic for numeric
-variables, rc3's complete runtime resources and installation checks, and rc2's
-do-file export and Stata test run.
+Version `0.1.0-rc8` is the current installation candidate for the internal team.
+Dense questionnaires can be mapped once into question blocks. Each find reads
+its relevant blocks and can still open whole pages. Light documents stay whole
+and need no paid map. A failed block map falls back to page reading. The screen
+shows the reading mode and any yellow flags; these flags do not stop a run.
+It retains rc7's prerequisites and tier 1 run, rc6's codebook matching, rc5's
+shared arithmetic, rc3's runtime resource checks, and rc2's do-file export and
+Stata test run. Updating the software starts no paid model call. Existing page
+maps remain usable; creating a question map uses the usual billable yes.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
 `harmonization-2`; `installer` was the first package's development branch.
@@ -181,7 +182,7 @@ nor `--export-do`. See the
    on both Python 3.12 and 3.13. It installs in an isolated test location and
    makes no gateway calls.
 3. Export the release with
-   `python Codes/install/release.py --version 0.1.0-rc6 --output C:\Temp\gld-release --note "Match codebook entries to data columns by meaning"`.
+   `python Codes/install/release.py --version 0.1.0-rc8 --output C:\Temp\gld-release --note "Read dense questionnaires by question, with whole pages available"`.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
    results, test fixtures, logs and secrets. Runtime Markdown and the GLD
@@ -193,7 +194,7 @@ nor `--export-do`. See the
    Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
    A real survey run is a separate, normally approved billable test.
 5. Publish the tested tree to a **separate release history** on `gld-stable`
-   and give that same commit an immutable tag, such as `gld-v0.1.0-rc6`. For the first
+   and give that same commit an immutable tag, such as `gld-v0.1.0-rc8`. For the first
    release, use a new Git repository initialized from the export; do not branch
    from the development history. Later releases descend from the previous
    release commit. Never rewrite a tag or reuse a version number. Push is a

@@ -71,6 +71,10 @@ def wrong_quote_answer():
 
 class MapperCase(unittest.TestCase):
     def setUp(self):
+        # These tests exercise the existing page mapper, not the attach choice.
+        patcher = mock.patch.dict("os.environ", {"GLD_ATTACH_MAX_PAGES": "0"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         self.root = Path(holder.name)

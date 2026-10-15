@@ -243,7 +243,9 @@ class TierOnePromptTests(unittest.TestCase):
         self.assertIn("labor", section_session.prompt_for_section(text, "LS"))
 
     def test_combined_document_map_reads_the_canonical_sections(self):
-        def sliced(_survey, _documents, section):
+        # CHANGED (reading by blocks): a bundled slice keeps its shared read-past pages.
+        def sliced(_survey, _documents, section, *, extra_agent=None):
+            self.assertEqual("TIER1", extra_agent)
             return {"section": section, "documents": [{"document_id": "form"}],
                     "not_mapped": ["manual"]}
 
