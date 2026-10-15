@@ -278,6 +278,12 @@ def replay(
     if proposal.get("variable") != variable:
         raise ApprovedColumnsError(f"The saved proposal is not a {variable} proposal.")
     chosen = store.inputs_for(variable, proposal)
+    execution_proposal = proposal_runtime.bind_deferred_dependencies(
+        proposal,
+        approved_dependencies=store.complete(),
+        expected_survey_id=survey.name,
+        expected_input_revision=payload.input_revision,
+    )
     before = column_loader() if column_loader is not None \
         else run_common._load_columns(payload)
     # CHANGED (2026-10-01, B1 run loop, verifier round 1): the replay reads
@@ -288,7 +294,8 @@ def replay(
         dependency_columns=chosen.dependency_columns)
     if variable == "lstatus":
         execution = proposal_executor.execute_lstatus(
-            proposal, before, dependency_columns=chosen.dependency_columns,
+            execution_proposal, before,
+            dependency_columns=chosen.dependency_columns,
             dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
             approved_columns=chosen.approved_columns)
     else:
@@ -298,7 +305,8 @@ def replay(
         # trusted display formats too, so an approved date operation gives
         # its approved result_revision again (B2 plan, R4).
         execution = proposal_executor.execute_variable(
-            proposal, before, dependency_columns=chosen.dependency_columns,
+            execution_proposal, before,
+            dependency_columns=chosen.dependency_columns,
             dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
             column_types=run_common._column_types(shared),
             categorical_profiles=categorical,

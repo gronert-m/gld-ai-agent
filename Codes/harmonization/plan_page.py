@@ -711,7 +711,7 @@ class PlanPage:
             # table gives its variables in card order.
             self.section_variables = tuple(
                 schema_catalog.agent_variables(self.section)
-                if self.section in schema_catalog.AGENT_CODES
+                if self.section in (*schema_catalog.AGENT_CODES, "TIER1")
                 else schema_catalog.section_variables(self.section))
         # The facts of the assembled dataset that the page showed
         # (assembly_facts). A yes saves this dataset.
@@ -970,6 +970,31 @@ class PlanPage:
         sessions and their request limits. A resumed run prints one line."""
         s = self.screen
         name = self.section
+        import run_selection
+        import schema_catalog
+
+        if name == "TIER1":
+            s.rule("tier 1")
+            s.line(f"One agent for {len(schema_catalog.TIER1_PRIORITY)} priority variables "
+                   f"and {len(schema_catalog.TIER1_SUPPORT)} supporting fields.")
+            s.line("One shared find and one shared fill; each session may use several requests.")
+            limit = session_limits.MAX_READ_REQUESTS + session_limits.fill_requests(name)
+            s.dim(f"At most {limit} requests for these two harmonization sessions.")
+            s.dim("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY) + ".")
+            s.dim("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT) + ".")
+            s.dim("weight_q applies only when the survey needs it. Current approvals "
+                  "and a saved shared find are reused.")
+            s.dim("Drafts may refer to other variables in this batch. A dependent "
+                  "result runs only after its prerequisites are approved.")
+            s.dim("The existing automatic derivatives follow their reviewed parents.")
+        elif name in schema_catalog.AGENT_CODES:
+            prerequisites = run_selection.prerequisite_names(name)
+            if prerequisites:
+                s.rule("required variables")
+                s.line("First harmonize any missing prerequisites: "
+                       + ", ".join(prerequisites) + ".")
+                s.dim("Current approvals are reused. Missing prerequisites use "
+                      "their agents' billable find/fill sessions and normal review cards.")
         if not self.confirmation_only and self.resuming():
             s.rule(name)
             s.line(f"A saved {name} attempt exists. yes resumes it. A model "
@@ -981,8 +1006,6 @@ class PlanPage:
         # CHANGED (2026-10-01, B4b item 13): [s] on a card opens a
         # conversation with the agent. Owner, 2026-10-01: "lets just do A...
         # then that convesatoin agent can also revise the proposal".
-        import session_limits  # noqa: PLC0415
-
         s.rule("what this run does")
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
@@ -1006,10 +1029,8 @@ class PlanPage:
         self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
         self.row(6, "show one card per variable", s.c("dim", "free"))
         s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")
-        if name == "LS":
-            s.dim(LS_AGE_RULE)
-        s.dim(f"The run stays within {name}. Approve or skip moves to the next "
-              "variable.")
+        s.dim("Review follows dependency order. Approve or skip moves to the "
+              "next variable; skipped prerequisites leave dependent cards waiting.")
 
     # CHANGED (2026-10-05, option B): pilot(), the labor-status page, is
     # gone. It named the lstatus session of the pilot loop ("propose
@@ -1295,13 +1316,18 @@ class PlanPage:
         # is its questionnaire read. It said "the labor-status payloads" and
         # "fill and lstatus session".
         if self.section == "LS" and not self.confirmation_only:
-            return ("Type yes to build the LS payload, start the billable "
+            return ("Type yes to harmonize missing prerequisites, build the LS payload, start the billable "
                     "questionnaire read or find and the fill when needed, and "
                     f"show the labor-status cards for {self.survey_name}; any "
                     "other response spawns an agent. ")
         if self.section and not self.confirmation_only:
+            if self.section == "TIER1":
+                return ("Type yes to run tier 1 with one shared find and fill "
+                        "when needed, then review each variable for "
+                        f"{self.survey_name}; any other response spawns an agent. ")
             return (f"Type yes to build the {self.section} payload, start the "
-                    "billable find and fill sessions when needed, and show the "
+                    "billable find and fill sessions for it and its missing "
+                    "prerequisites when needed, and show the "
                     f"{self.section} cards for {self.survey_name}; any other "
                     "response spawns an agent. ")
         # CHANGED (2026-10-05, option B): the two prompts of the labor-status

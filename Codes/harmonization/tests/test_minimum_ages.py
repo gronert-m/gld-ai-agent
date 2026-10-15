@@ -389,7 +389,10 @@ class LookOnceTests(unittest.TestCase):
         for variable in ("minlaborage", "ed_mod_age"):
             contract = json.loads((catalog.ROOT / "contract schema"
                                    / f"contract_{variable}.json").read_text())
-            self.assertEqual(["data_minimum"], contract["x-gld"]["operations"])
+            # rc5 added shared arithmetic to every active numeric output;
+            # the minimum-age operation remains available alongside it.
+            self.assertEqual(["data_minimum", "arithmetic"],
+                             contract["x-gld"]["operations"])
         # The other direction: no other contract holds the rules.
         self.assertNotIn("look_once", self.requirements("school"))
         self.assertNotIn("data_minimum", self.requirements("icls_v"))

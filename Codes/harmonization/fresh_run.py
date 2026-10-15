@@ -246,10 +246,12 @@ def is_answer(text: str | None) -> bool:
 
 
 def _agent(code: str) -> schema_catalog.Agent:
-    for agent in schema_catalog.AGENTS:
-        if agent.code == str(code).upper():
-            return agent
-    raise FreshRunError(f"The agent {code} is not in the agent table.")
+    import run_selection
+
+    try:
+        return run_selection.agent_for(code)
+    except ValueError as error:
+        raise FreshRunError(str(error)) from None
 
 
 def _automatic(names: Iterable[str]) -> list[str]:

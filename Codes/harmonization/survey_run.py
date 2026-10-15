@@ -189,6 +189,7 @@ def run(
             screen.dim(FAILED_MESSAGE)
             summary_line(screen, survey, state)
             return 1
+        section_run.replay_saved(survey, state=state, confirmation=confirmation)
         for agent in schema_catalog.AGENTS:
             result = section_run.run_agent(
                 survey, agent.code, screen=screen, state=state,

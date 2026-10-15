@@ -1352,7 +1352,11 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
         "Follow the contract knowledge and conform to the complete output schema.",
         "Cite evidence and retain uncertainty; do not invent a source, "
         "code meaning, route, or skip condition.",
-        "Use only dependencies whose approved revision is present in this task.",
+        ("A draft may reference another assigned Tier 1 variable before its "
+         "approval. Do not invent dependency revisions; code binds those "
+         "references only after the parent is approved."
+         if section == "TIER1" else
+         "Use only dependencies whose approved revision is present in this task."),
     ]
     if has_questionnaires:
         if structured_routing:

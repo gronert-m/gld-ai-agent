@@ -1576,10 +1576,29 @@ of the variable; on the other cards `s` asks for a note and starts one
 small fill session for that variable alone (changed in build B4b). A rerun
 makes no request for a saved step and starts at the
 first variable with no decision. Before the agent runs, the section run
-replays the **approved columns** of the earlier agents for free and writes
-nothing for them. The last line gives the decisions, the requests and the
-tokens of the agent. The code is `section_run.py`. (Changed on 2026-09-30,
-build B1: before, only GEO could run.)
+reuses current **approved columns**, including approvals from a tier run.
+It reviews missing **prerequisites** first, using only the needed variables
+of their agents. The last line gives the decisions, requests and tokens of
+this selection. The code is `section_run.py`.
+
+**Prerequisite.** A GLD variable needed to calculate another variable. For
+example, labor status needs approved age and minimum labor age. A section
+command schedules missing prerequisites before the requested section. A
+skipped prerequisite leaves its dependent card waiting; it is never treated
+as an approval.
+
+**Tier 1.** The shortened run selected by `harmonization "<survey>" --tier 1`.
+It covers weight, age, hhid, pid, ed_mod_age, educat7, minlaborage, lstatus,
+empstat, industrycat_isic, industrycat10, occup_isco and occup, plus their
+six supporting variables: weight_q, industry_orig, occup_orig, icls_v,
+isic_version and isco_version. One shared find session and one shared fill
+session serve the whole selection. The existing cards still appear one by
+one, with required parents first, and the automatic education, industry
+and occupation outputs follow their parents. A saved proposal may refer to
+another tier variable that is not approved yet. Code waits for that actual
+approval before calculating the dependent result. Each session can contain
+several model requests. Tier 1 does not change the normal full-run agent list
+and does not automatically finalize the complete do-file.
 
 > Added on 2026-09-30 (build B1, the run loop). The owner approved the
 > spec: "R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from
