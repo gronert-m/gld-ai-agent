@@ -133,7 +133,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD unempldur_l only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy exact months or an explicitly recorded lower month bound from the applicable unemployment-duration source.",
       "recode_or_standardize": "Map source duration intervals to their documented lower endpoint in months.",
-      "calculation_or_derivation": "Convert a documented source time unit to months with the operation arithmetic, and apply the same formula to both bounds."
+      "calculation_or_derivation": "Convert a documented source time unit to months with the operation arithmetic, and apply the same formula to both bounds. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {

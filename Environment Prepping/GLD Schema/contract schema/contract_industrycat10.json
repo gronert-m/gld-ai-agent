@@ -193,7 +193,7 @@
       "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
       "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
       "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
-      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
+      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks.",
       "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
     },
     "semantic_requirements": [
@@ -275,7 +275,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "isic_broad_group"
+      "isic_broad_group",
+      "arithmetic"
     ]
   }
 }

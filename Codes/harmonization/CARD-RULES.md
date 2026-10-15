@@ -513,9 +513,10 @@ top band.
 
 The formula lines of the operation arithmetic (2026-10-08). Owner,
 2026-10-08: "We should expouse artihmetic operations for the variables
-involving numbers, like wage, like unempldur_l, whours. etc...". A whours,
-unempldur_l, unempldur_u or wage_no_compen from a formula shows two LOGIC
-lines:
+involving numbers, like wage, like unempldur_l, whours. etc...". Since the
+October 14 update, every active numeric output can use the same formula
+and card display, including integer variables and numeric categories.
+A variable constructed from a formula shows two LOGIC lines:
 - `formula: unempldur_l = 12 x s5q2 (years) + s5q3 (months)`. x and / come
   before + and -. A term gets brackets when its form ranks lower than its
   parent, or when it is a later term of the same rank, for example

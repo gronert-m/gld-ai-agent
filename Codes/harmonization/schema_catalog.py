@@ -32,12 +32,13 @@ PROPOSAL_SCHEMA_VERSION = '3.4'
 # (decision E1 of the B2 spec). An operation is a named construction shape.
 # Code runs it in Python (constructions.py) and in Stata
 # (constructions.stata_lines). The model only picks one and fills its
-# fields; it never writes code. Each operation has a strategy that the
-# variable's policy already allows. A code-only operation is built by code
+# fields; it never writes code. Domain-specific operations use a strategy
+# allowed by their variable policy; shared arithmetic adds its calculation
+# strategy to every numeric target. A code-only operation is built by code
 # (hhid, pid and the two derivations of S7). The fill does not show it, and
 # a model proposal that uses it gets the unresolved card.
 class Operation(NamedTuple):
-    """One operation of the closed set."""
+    """One operation; shared capabilities use operation_supports for scope."""
     name: str
     strategy: str
     variables: tuple
@@ -97,18 +98,10 @@ OPERATIONS = {
     # gets the youngest approved age with an answer in that column.
     'data_minimum': Operation('data_minimum', 'fixed_value_or_metadata',
                               ('minlaborage', 'ed_mod_age'), True),
-    # CHANGED (2026-10-08, the arithmetic operation): a formula of number
-    # columns. Owner, 2026-10-08: "We should expouse artihmetic operations
-    # for the variables involving numbers, like wage, like unempldur_l,
-    # whours. etc...", and "we need to be able to combine months and years
-    # ... Then we need to be able to convert this". The owner chose the ten
-    # node forms ("Ten parts"). age stays an integer and gets nothing (owner:
-    # "age should just be integer"). The row goes last, so the operations of
-    # wage_no_compen are band_midpoint, then arithmetic.
-    # Weight conversions share this engine and keep their time-basis review.
-    'arithmetic': Operation('arithmetic', 'calculation_or_derivation',
-                            ('whours', 'unempldur_l', 'unempldur_u',
-                             'wage_no_compen', 'weight', 'weight_q'), False),
+    # Arithmetic is a shared capability of numeric outputs. Its eligibility
+    # comes from the target value schema, never a variable-name list. The
+    # other operations keep their domain-specific and code-only restrictions.
+    'arithmetic': Operation('arithmetic', 'calculation_or_derivation', (), False),
 }
 # The approved GLD column that the operation data_minimum reads.
 DATA_MINIMUM_AGE = 'age'
@@ -570,7 +563,7 @@ def operation_reads(proposal):
     construction = proposal.get('construction')
     name = construction.get('operation') if isinstance(construction, dict) else None
     operation = OPERATIONS.get(name) if isinstance(name, str) else None
-    if operation is None or proposal.get('variable') not in operation.variables:
+    if operation is None or not operation_supports(name, proposal.get('variable')):
         return ()
     return tuple(OPERATION_INPUTS.get(name, ()))
 
@@ -893,6 +886,63 @@ def target_value(metadata):
     return schema
 
 
+def numeric_target(value_schema):
+    """Whether the target contract describes numbers, including numeric codes.
+
+    Categorical and binary GLD outputs often have only an enum, with no type
+    declaration. Boolean and string enums do not make a numeric target.
+    """
+    if not isinstance(value_schema, dict):
+        return False
+    kind = value_schema.get('type')
+    if kind in ('integer', 'number'):
+        return True
+    codes = value_schema.get('enum')
+    return (kind is None and isinstance(codes, list) and bool(codes)
+            and all(isinstance(code, (int, float)) and not isinstance(code, bool)
+                    for code in codes))
+
+
+def operation_supports(name, variable, *, value_schema=None):
+    """Check an operation against its domain or the numeric output capability.
+
+    Schema compilation passes its effective value schema so a new numeric
+    output does not need an existing generated contract. Runtime callers use
+    the active catalog and its canonical contract, which retain the output's
+    ranges, integer rules and category codes.
+    """
+    operation = OPERATIONS.get(name)
+    if operation is None:
+        return False
+    if name != 'arithmetic':
+        return variable in operation.variables
+    if value_schema is None:
+        if variable not in catalog_scopes()['active']:
+            return False
+        path = ROOT / 'contract schema' / f'contract_{variable}.json'
+        if not path.is_file():
+            return False
+        value_schema = json.loads(path.read_text())['$defs']['value']
+    return numeric_target(value_schema)
+
+
+def effective_policy(policy, value_schema):
+    """Add shared numeric capabilities without changing variable policy files."""
+    result = copy.deepcopy(policy)
+    if numeric_target(value_schema):
+        strategy = OPERATIONS['arithmetic'].strategy
+        if strategy not in result['allowed_strategies']:
+            result['allowed_strategies'].append(strategy)
+        note = ('The shared arithmetic operation may calculate this numeric '
+                'output from documented numeric raw answers. Its result must '
+                'still satisfy the GLD definition, output codes, range, units '
+                'and semantic checks.')
+        previous = result['strategy_notes'].get(strategy)
+        result['strategy_notes'][strategy] = (previous + ' ' + note if previous
+                                              else note)
+    return result
+
+
 def condition_forms(input_schema, child):
     """Return the forms of one condition language.
 
@@ -1141,9 +1191,7 @@ def definitions(variable, value):
                 'With chain_source "data": each step of the chain that no '
                 'document prints. Code counts each step.')}
     result.update(route=route, interval=interval)
-    # CHANGED (2026-10-08, the arithmetic operation): the formula tree of
-    # the variables registered for the operation arithmetic.
-    if variable in OPERATIONS['arithmetic'].variables:
+    if numeric_target(value):
         result['formula'] = formula_definition()
     return result
 
@@ -1692,12 +1740,13 @@ def formula_problem(formula, sources):
     return None
 
 
-def policy_operations(variable, policy):
+def policy_operations(variable, policy, *, value_schema=None):
     """The operations of one policy, after the registry check.
 
-    Added (2026-10-01, B2 new constructions). An unknown operation, an
-    operation that is not registered for the variable and an operation whose
-    strategy the policy does not allow raise ValueError."""
+    Domain-specific operations must be explicitly registered and allowed by
+    the policy. Arithmetic is added for every numeric output, with its
+    calculation strategy supplied by effective_policy during compilation.
+    """
     names = policy.get('operations', []) if isinstance(policy, dict) else []
     if not isinstance(names, list) or len(set(names)) != len(names):
         raise ValueError('Invalid operations policy: ' + variable)
@@ -1705,12 +1754,16 @@ def policy_operations(variable, policy):
         operation = OPERATIONS.get(name)
         if operation is None:
             raise ValueError(f'Unknown operation {name} in the policy of {variable}')
-        if variable not in operation.variables:
+        if not operation_supports(name, variable, value_schema=value_schema):
             raise ValueError(f'The operation {name} is not registered for {variable}')
-        if operation.strategy not in policy.get('allowed_strategies', []):
+        if name != 'arithmetic' and operation.strategy not in policy.get('allowed_strategies', []):
             raise ValueError(f'The operation {name} needs the strategy '
                              f'{operation.strategy}, which {variable} does not allow')
-    return list(names)
+    names = list(names)
+    if operation_supports('arithmetic', variable, value_schema=value_schema) \
+            and 'arithmetic' not in names:
+        names.append('arithmetic')
+    return names
 
 
 def domain_shape(variable, policy):
@@ -1895,10 +1948,21 @@ def variable_constraints(variable):
         for strategy in ['direct_copy','verified_gld_variable_retained','recode_or_standardize']:
             constraints.append(on(strategy,{'properties':{'domain':{'properties':{'source_form':{'const':'exact_age_years'}}}}}))
         constraints.append(on('direct_copy',{'properties':{'construction':{'properties':{'conversion':{'enum':['identity','lossless_numeric']}}}}}))
-        constraints.append(on('calculation_or_derivation',{'properties':{
+        date_calculation = on('calculation_or_derivation',{'properties':{
             'construction':{'properties':{'expression':{'properties':{'operator':{'const':'age_at_interview'}},'required':['operator']}}},
             'domain':{'properties':{'source_form':{'const':'age_from_dates'},'preferred_sources_unavailable':{
-                'contains':{'properties':{'source_form':{'const':'exact_age_years'}}}}},'required':['date_evidence']}}}))
+                'contains':{'properties':{'source_form':{'const':'exact_age_years'}}}}},'required':['date_evidence']}}})
+        date_calculation['if']['properties']['construction']['required'].append('expression')
+        constraints.append(date_calculation)
+        # A numeric age conversion starts from observed age, while the
+        # separate legacy date expression retains its date-evidence rules.
+        constraints.append({
+            'if': {'properties': {'construction': {'type': 'object',
+                'properties': {'operation': {'const': 'arithmetic'}},
+                'required': ['operation']}}},
+            'then': {'properties': {'domain': {'properties': {
+                'source_form': {'const': 'exact_age_years'}}}}},
+        })
         constraints.append(on('imputation',{'properties':{
             'construction':{'properties':{'method':{'const':'age_band_median'},'closed_band_rule':{'const':'lower_integer_median'},
                                           'open_lower_rule':{'const':'not_supported'},'intervals':{'items':{'properties':{'lower':{'type':'integer','minimum':0},'upper':{'type':['integer','null'],'minimum':0}}}}}},
@@ -1992,6 +2056,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     effective_metadata = {**metadata, **metadata_overrides}
     value = target_value(effective_metadata)
     value.update(policy.get('literal_constraints',{}).get('schema',{}))
+    policy = effective_policy(policy, value)
     # CHANGED (2026-10-07, the later list, item g): a route of firmsize_u may
     # give a blank (BLANK_ROUTE_VARIABLES), so the contract lets its route
     # value be null too. Every other value of the variable stays a number.
@@ -2028,7 +2093,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         contract['x-gld']['household_level'] = True
     # CHANGED (2026-10-01, B2 new constructions): the closed operations of the
     # variable, as build A added household_level.
-    operations = policy_operations(variable, policy)
+    operations = policy_operations(variable, policy, value_schema=value)
     if operations:
         contract['x-gld']['operations'] = operations
     defs=definitions(variable,value)
@@ -2080,13 +2145,12 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
         # CHANGED (2026-10-08, the arithmetic operation): a variable with
         # the operation arithmetic loses the expression form of
-        # calculation_or_derivation, because it never ran, as the number
-        # routes lost the expression form of their assign. The contract
-        # keeps the strategy, because the operation needs it. age keeps the
-        # form.
+        # calculation_or_derivation, because it never ran. Age retains its
+        # distinct legacy date-expression shape and the evidence it needs.
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']
                                                    if not (s == 'calculation_or_derivation'
-                                                           and 'arithmetic' in operations)]
+                                                           and 'arithmetic' in operations
+                                                           and variable != 'age')]
                         + [operation_shape(name) for name in operations]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':preserve_and_compare,
@@ -2562,7 +2626,7 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     if not equal:
                         _refuse('Exact-age normalization must preserve numeric age',
                                 [('construction','mapping',index)])
-        if construction['strategy']=='calculation_or_derivation':
+        if construction['strategy']=='calculation_or_derivation' and 'expression' in construction:
             expression=construction['expression']
             if len(expression['arguments'])!=2:
                 _refuse('Completed years needs birth and interview inputs',

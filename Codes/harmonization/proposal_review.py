@@ -1525,19 +1525,27 @@ def _check_arithmetic(diagnostics: Mapping[str, Any], summary: Any,
     if held is None and formula is None:
         return
     problem = ProposalReviewError("result.json does not contain valid arithmetic counts")
+    missing = None
+    if isinstance(summary, Mapping):
+        missing = summary.get("missing_rows")
+        if missing is None and isinstance(summary.get("distribution"), list):
+            blanks = [item.get("rows") for item in summary["distribution"]
+                      if isinstance(item, Mapping) and item.get("code") is None]
+            if len(blanks) == 1:
+                missing = blanks[0]
     if formula is None or not isinstance(held, Mapping) \
             or set(held) != {*_ARITHMETIC_BLANKS, _COUNTED_AS_ZERO} \
             or not all(_summary_count(held.get(name)) for name in _ARITHMETIC_BLANKS) \
             or not isinstance(summary, Mapping) \
-            or not _summary_count(summary.get("missing_rows")) \
+            or not _summary_count(missing) \
             or not _summary_count(summary.get("total_rows")):
         raise problem
-    blank = summary["missing_rows"] - _count(diagnostics.get("out_of_scope_rows")) \
+    blank = missing - _count(diagnostics.get("out_of_scope_rows")) \
         - _count(diagnostics.get("scope_unknown_rows"))
     if sum(held[name] for name in _ARITHMETIC_BLANKS) != blank:
         raise problem
     counted = held.get(_COUNTED_AS_ZERO)
-    with_value = summary["total_rows"] - summary["missing_rows"]
+    with_value = summary["total_rows"] - missing
     if not isinstance(counted, list) \
             or [item.get("source_id") if isinstance(item, Mapping) else None
                 for item in counted] != _formula_names(formula, "zero") \
@@ -1690,7 +1698,7 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     # CHANGED (2026-10-05, option B): and the counts of the data steps of a
     # chain from the data (_check_chain_steps below).
     optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY, _TEMPLATE_CLEARED,
-                _CHAIN_STEPS}
+                _CHAIN_STEPS, _ARITHMETIC}
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - optional - {_AFTER_RULE} != expected_diagnostics:
         raise ProposalReviewError(
@@ -1703,7 +1711,7 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     for name in (*_DIAGNOSTIC_COUNTS,
                  *(item for item in optional
                    if item in diagnostics
-                   and item not in (_TEMPLATE_CLEARED, _CHAIN_STEPS))):
+                   and item not in (_TEMPLATE_CLEARED, _CHAIN_STEPS, _ARITHMETIC))):
         count = diagnostics.get(name)
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise ProposalReviewError(
@@ -1758,6 +1766,8 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     if _CHAIN_STEPS in diagnostics:
         _check_chain_steps(diagnostics,
                            _read_json(_artifact_path(root, "proposal.json")))
+    _check_arithmetic(diagnostics, summary,
+                      _read_json(_artifact_path(root, "proposal.json")))
     return result
 
 
@@ -2127,6 +2137,7 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     # from the data, when the display holds them (routes with chain_source
     # "data"). persist_checked_attempt checks them.
     steps = display.get(_CHAIN_STEPS)
+    arithmetic = display.get(_ARITHMETIC)
     return {
         "route_counts": routes,
         "labor_age_gate": {
@@ -2139,6 +2150,8 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
            if isinstance(cleared, list) and cleared else {}),
         **({_CHAIN_STEPS: copy.deepcopy(list(steps))}
            if isinstance(steps, list) else {}),
+        **({_ARITHMETIC: copy.deepcopy(dict(arithmetic))}
+           if isinstance(arithmetic, Mapping) else {}),
     }
 
 
@@ -2289,6 +2302,7 @@ def persist_checked_attempt(
         # steps needs their counts, as a route result of another variable.
         _check_chain_steps(diagnostics, checked.prepared.proposal,
                            required=True)
+        _check_arithmetic(diagnostics, summary, checked.prepared.proposal)
     else:
         # CHANGED (2026-09-30, GEO section run): the executor's display
         # gives the summary. It is checked with the reader's rules and bound
@@ -3230,6 +3244,12 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     strategy = construction.get("strategy")
     if strategy is None:
         return ["no construction (the proposal is unresolved)"]
+    operation = _operation_line(construction, str(proposal.get("variable")))
+    if operation is not None:
+        lines = _fold(operation)
+        if construction.get("operation") == _ARITHMETIC:
+            lines += _fold(blank_rule_line(proposal) or "")
+        return lines
     if strategy in {"verified_gld_variable_retained", "direct_copy"}:
         source = _terminal_text(construction.get("source_id") or "unknown")
         conversion = _words(construction.get("conversion") or "identity")
@@ -3729,6 +3749,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=_count(summary["unexpected_rows"]),
         missing=missing, blank_label=blank_label,
+        between=_arithmetic_number_lines(screen, proposal, diagnostics),
         head=_labor_age_lines(screen, proposal,
                               gate if isinstance(gate, Mapping) else {}),
         universe=_scope_words(proposal))
@@ -6287,7 +6308,9 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     lines = _universe_numbers(
         screen, shown, total=total, diagnostics=diagnostics,
         categories=categories, other=other, missing=missing,
-        blank_label="Blank", between=_fill_number_lines(screen, diagnostics),
+        blank_label="Blank", between=(_fill_number_lines(screen, diagnostics)
+                                      + _arithmetic_number_lines(
+                                          screen, proposal, diagnostics)),
         head=head, before=before, universe=universe, pending=pending)
     lines = _head_number_lines(screen, diagnostics, root=root,
                                result=result) + lines

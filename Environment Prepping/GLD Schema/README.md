@@ -683,13 +683,17 @@ household key columns (`key_source_ids`) and the rule
 other members of the household share; a household with two or more values
 fills no member. No other variable has the step.
 
-### The closed operations (build B2)
+### Shared arithmetic and specialized operations
 
 Added (2026-10-01, B2 new constructions). A policy may list `operations`:
 the named constructions of the closed set that code runs in Python and in
 Stata (decision E1 of the B2 spec). The registry is
-`schema_catalog.OPERATIONS`. Each operation has a strategy that the policy
-already allows, so no strategy enum changes:
+`schema_catalog.OPERATIONS`. General arithmetic is available by output type.
+The schema builder adds its calculation strategy to every numeric output,
+including integer and numeric-category outputs. A new numeric variable does
+not need a separate arithmetic permission. Specialized operations still
+describe particular GLD methods, such as period-weight adjustment or an
+industry crosswalk.
 
 | Operation | Strategy | Variables | Who picks it |
 |---|---|---|---|
@@ -703,17 +707,27 @@ already allows, so no strategy enum changes:
 | `divide_by_periods` | `calculation_or_derivation` | weight | model |
 | `band_midpoint` | `imputation` | wage_no_compen | model |
 | `crosswalk` | `classification_crosswalk` | industrycat_isic, occup_isco | model |
-| `arithmetic` | `calculation_or_derivation` | whours, unempldur_l, unempldur_u, wage_no_compen | model |
+| `arithmetic` | `calculation_or_derivation` | Every active numeric output, including numeric categories | model |
 
 The arithmetic build (2026-10-08; owner: "We should expouse artihmetic
 operations for the variables involving numbers", and the choice "Ten
-parts") adds `arithmetic`: a formula of number columns in ten node forms
-(`$defs.formula` of the four output schemas). The output schemas of the
-four have no expression form of `calculation_or_derivation` now, because it
-never ran; the contracts keep the strategy, because the operation needs it.
-The policies hold the requirement `arithmetic_formula` (User decision). The
-audit writes `calculation_or_derivation[operation_arithmetic_only]` and no
-`expression:*` case for these four.
+parts") added `arithmetic`: a formula of number columns in ten node forms.
+The October 14 change removes its variable-name allowlist. The schema
+builder derives the capability from the target value type, adds
+`$defs.formula`, and makes the same capability available to the initial
+agent and the change conversation. Numeric calculations use this executable
+form instead of the older expression form. Age retains its separate legacy
+date-expression schema; an ordinary arithmetic conversion does not have to
+claim that it calculated age from birth and interview dates.
+
+The result still has to meet the variable's GLD definition. Numeric category
+codes retain their meaning and permitted domain, and integer requirements
+still apply. Missing-code handling, source preservation, local checks and
+the Python/Stata translation remain in place. A calculation requested in a
+card conversation produces a new proposal and a newly calculated card; a
+temporary calculation used to answer a question does not replace an approved
+result. Deferred variables remain deferred, and string outputs do not accept
+an arithmetic result.
 
 Build B4b (2026-10-01) adds `divide_by_periods` (the weight rule: weight is
 a weight for each period divided by k, the number of periods in the file)
@@ -737,8 +751,9 @@ The contract copies the list into `x-gld.operations`, and the output schema
 adds one shape for each operation to the construction `oneOf`, next to the
 strategy shapes. A code-only shape has `"x-code-only": true`; the fill does
 not show it to the model. The build refuses an unknown operation, an
-operation that is not registered for the variable and an operation whose
-strategy the policy does not allow. A `pad_two_digit` proposal of
+specialized operation that does not apply to the variable, and an operation
+with an incompatible result type. Arithmetic does not require a per-variable
+entry in `schema-policies.json`. A `pad_two_digit` proposal of
 industrycat_isic or occup_isco declares the numeric representation with two
 accepted detail digits. A `pad_full` proposal (build B3, the full-detail
 rule) has the width 4 and declares the numeric representation with four

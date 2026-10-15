@@ -1457,6 +1457,7 @@ def _execute_lstatus(
         dependency_columns=dependency_columns)
     executor = proposal_executor.LstatusRuntimeExecutor(
         proposal, inputs["before"], copy_inputs=False,
+        column_types=inputs.get("column_types"),
         dependency_columns=dependency_columns,
         dependency_revisions=dict(chosen.dependency_revisions) if chosen else {},
         approved_columns=approved_names,
@@ -1471,14 +1472,13 @@ def _execute_lstatus(
         tell(action="running checks")
         return execution
 
-    # CHANGED (2026-09-29, check cleanup): the Stata template may not write
-    # every route. The labor-status executor ignores the block, so the run
-    # continues and the card shows the reason as one note.
+    # Existing routes may continue with a rendering note. An operation must
+    # render successfully so its approved Python result has a Stata block.
     checked = proposal_runtime.run_submission(
         {"variable": LSTATUS, "proposal": proposal},
         executor=run_routes,
         defensive_copy_before=False,
-        render_required=False,
+        render_required=constructions.operation_of(proposal.get("construction")) is not None,
         labor_age_rule=labor_age_rule,
         **inputs,
     )

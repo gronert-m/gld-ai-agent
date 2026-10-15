@@ -167,7 +167,7 @@
       "direct_copy": "Copy a source classification only if all six meanings and household-head treatment already match.",
       "recode_or_standardize": "Map the country-specific relationcs meanings to six GLD groups using documented relationship logic.",
       "multi_question_construction": "Use several source questions only when one source label cannot place a member in the six GLD groups.",
-      "calculation_or_derivation": "Calculate the six groups only when no recode can express them. Do not calculate the head: code gives each household one head after the mapping."
+      "calculation_or_derivation": "Calculate the six groups only when no recode can express them. Do not calculate the head: code gives each household one head after the mapping. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -221,6 +221,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

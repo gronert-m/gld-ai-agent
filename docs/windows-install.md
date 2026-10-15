@@ -6,11 +6,12 @@ receive the orchestration code need the separate cloud runner.
 
 ## Current installation package
 
-Version `0.1.0-rc4` is the current installation candidate for the internal team.
-It enables arithmetic for `weight` and `weight_q`, including a documented
-conversion such as source weight multiplied by 1000. Monthly weights use
-`weight_q` in the current workflow. The weight card shows the formula and
-flags its scale and time basis for review. It retains rc3's complete runtime
+Version `0.1.0-rc5` is the current installation candidate for the internal team.
+It makes arithmetic available to every active numeric output, including
+integer variables and numeric category codes. The change agent can revise
+a formula without a variable-specific software update. Cards show the new
+result and retain the variable's GLD checks. Monthly weights use `weight_q`
+in the current workflow. It retains rc3's complete runtime
 resources and installation checks, and rc2's do-file export and Stata test run.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
@@ -71,12 +72,12 @@ missing, run `gld update`, then rerun `harmonization-readiness` for the survey.
 The [dependency audit](installer-dependencies.md) explains what is bundled and
 which applications and credentials the laptop must supply.
 
-To gain weight arithmetic from an earlier installation, run `gld update`.
-Then reopen the survey with `harmonization` and accept the Survey (SUR)
-payload rebuild prompt when it appears. It lists the saved decisions that
-will not be reused; their files remain on disk. Use the new weight card's
-agent conversation to request the formula. A saved or approved copy is not
-silently replaced with a rescaled result.
+To gain shared arithmetic from an earlier installation, run `gld update`.
+Then reopen the survey with `harmonization` and accept affected sections'
+payload rebuild prompts when they appear. They list saved decisions that
+will not be reused; their files remain on disk. Use the variable card's
+agent conversation to request the formula. A saved or approved result is not
+silently replaced with a newly calculated result.
 
 ## Use the commands
 
@@ -157,7 +158,7 @@ nor `--export-do`. See the
    on both Python 3.12 and 3.13. It installs in an isolated test location and
    makes no gateway calls.
 3. Export the release with
-   `python Codes/install/release.py --version 0.1.0-rc4 --output C:\Temp\gld-release --note "Enable arithmetic for survey weights"`.
+   `python Codes/install/release.py --version 0.1.0-rc5 --output C:\Temp\gld-release --note "Enable shared arithmetic for numeric variables"`.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
    results, test fixtures, logs and secrets. Runtime Markdown and the GLD
