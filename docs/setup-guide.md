@@ -566,12 +566,21 @@ The screen goes through these steps:
    Type a or d. Enter keeps Desktop:
    ```
 
-2. **DATA.** The data check runs. For each file that is not in Stata format,
+2. **DATA.** The data check runs. If it finds a reading problem, it offers
+   the data agent before conversion. The agent can inspect encoding,
+   separators and quoting and propose a repair. A CSV stays a CSV at the
+   same path and filename. One confirmation covers saving the checked
+   repair and moving the untouched original to `Data\Original\Archive`.
+   Enter declines. The data check runs again after an agent change.
+   For each file that is not in Stata format,
    the screen asks `Convert <file> to Stata?`. If you say no, it asks whether
    to move the file to `Data\Original\Archive`.
 3. **The data agent.** The data agent is a model chat about the data files.
    The screen offers it only when the data check finds a problem. The data
    agent is billable.
+   A reader investigation already offered before conversion is not offered
+   again unless conversion fails. Repair and Stata conversion are separate
+   actions with separate confirmations.
 4. **DOCUMENTS.** This is doc-review, the classification of the documents. A
    box titled `billable step: classify the documents` shows how many
    documents go to the model and the maximum number of model calls. The

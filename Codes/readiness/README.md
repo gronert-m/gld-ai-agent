@@ -37,6 +37,9 @@ keeps the long screens of before.
 1. **DATA**: data-check runs quiet, and the block gives its state (OK,
    REVIEW, BLOCKED or NOT RUN), its counts one a line, and one line for each
    file with a finding. `data_check.md` keeps the table.
+   Text files also get a bounded structural check, including a CSV with no
+   Stata copy to compare it against. When a reader problem is found, the
+   data agent is offered here, before conversion.
 2. **conversion**, for each file that needs converting: "Convert income.csv
    to Stata?" On a yes Stata converts that file (`ensure_stata_inputs.py
    --only`), and data-check runs again. On a no: "Move income.csv to
@@ -48,6 +51,8 @@ keeps the long screens of before.
    it (Enter skips):`. `SECURITY.md` keeps what it sends and can change.
    When the agent changed something, data-check runs again, and the doc
    check runs again before the closing. With no change, nothing runs again.
+   A reader investigation already offered before conversion is not offered
+   a second time unless conversion fails. The final chat remains available.
 4. **DOCUMENTS**: the billable box of doc-review counts every file it sends,
    the misnamed files of the Doc subfolders too, and its cap. doc-review
    then prints its result in the block, the numbered actions, the doc agent

@@ -182,7 +182,7 @@ class TestFixtures(unittest.TestCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], "Data check for GEO_2024_LFS: REVIEW")
         self.assertIn("4 names: 1 single file, nothing to compare, 3 not checked, "
-                      "1 to convert, "
+                      "1 to convert, 1 files needing reader investigation, "
                       "3 formats not read", lines)
         body = table_body(text)
         self.assertEqual(len(body), 4)

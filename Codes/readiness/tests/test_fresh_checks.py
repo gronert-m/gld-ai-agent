@@ -189,7 +189,7 @@ class TestTheChangeRecords(Case):
         s = self.make()
         marks = fresh_checks.log_marks(s.meta)
         self.assertEqual({"data": 0, "doc": 0, "receipt": 0,
-                          "conversion": ""}, marks)
+                          "conversion": "", "repair": 0}, marks)
         self.assertEqual([], fresh_checks.changes_since(s.meta, marks))
 
     def test_each_gated_change_of_the_agent_counts(self):

@@ -53,6 +53,7 @@ DATA_STOP_WORDS = {
     "conversions_needed": "file(s) still need converting",
     "duplicate_file_groups": "duplicate file group(s) in the data folders",
     "formats_not_read": "format(s) no reader could open",
+    "reading_issues": "file(s) need reader investigation before conversion",
     "possible_variant_groups": ("group(s) of possible alternate "
                                 "representations of one dataset in Data/Stata"),
 }
@@ -97,9 +98,13 @@ STEP_BY_STOP = {
         "other copy to the Archive of its own folder, Data/Original/Archive "
         "or Data/Stata/Archive."),
     "formats_not_read": (
-        "Keep a companion of a readable .dta where it is. A companion is "
-        "never moved. Until the companion-file rule exists, only --force "
-        "passes this stop."),
+        "Ask the readiness data agent to inspect the file and propose a "
+        "same-format repair if possible. Repair asks for confirmation and "
+        "keeps the original in its Archive."),
+    "reading_issues": (
+        "Ask the readiness data agent to investigate the reading issue. "
+        "Approve a same-format repair only after the proposed reader has "
+        "passed its checks, then rerun data-check."),
     "duplicate_file_groups": (
         "Move the extra copy in each duplicate group to the Archive of its "
         "own folder, Data/Original/Archive or Data/Stata/Archive."),
@@ -110,7 +115,7 @@ STEP_BY_STOP["names_not_checked"] = STEP_BY_STOP["names_disagreed"]
 # The order of the data steps on the screen.
 _STEP_ORDER = ("conversions_needed", "names_disagreed", "names_not_checked",
                "formats_not_read", "duplicate_file_groups",
-               "possible_variant_groups")
+               "possible_variant_groups", "reading_issues")
 STEP_DATA_WAIVERS = ("data-check does not read waivers, so a waiver on a "
                      "data file does not let harmonization-prep start.")
 STEP_RERUN_DATA = "Rerun data-check (rerun_check in the chat)."

@@ -10,7 +10,8 @@ Two callers use this module.
   * harmonization-readiness, when an agent closes. The agent session made
     a change when the data log or the doc log holds a new change entry by
     "person via chat", or the chat's receipt chat_changes.json or
-    conversion_history.json grew. Then data-check and the doc check run
+    conversion_history.json grew, or a completed data repair was recorded.
+    Then data-check and the doc check run
     again, so the recorded runs describe the survey as it is now. With no
     change, nothing runs again.
   * harmonization-prep, at its readiness gate. When the last recorded
@@ -51,7 +52,7 @@ AGENT_ACTOR = "person via chat"
 # The kinds of a log entry that change the survey or its waivers. A run, a
 # consent, a needs_human row and a failed attempt change nothing.
 CHANGE_KINDS = frozenset({
-    "renamed", "moved", "copied", "converted", "converted_dataset",
+    "renamed", "moved", "copied", "converted", "converted_dataset", "repaired_dataset",
     "archived", "folder_created", "split_pdf", "merged_pdfs", "waived",
     "waiver_revoked", "filed", "doc_promoted", "readme_moved",
     "readme_written",
@@ -60,6 +61,7 @@ CHANGE_KINDS = frozenset({
 KIND_WORDS = {
     "renamed": "renamed", "moved": "moved", "copied": "copied",
     "converted": "converted", "converted_dataset": "converted",
+    "repaired_dataset": "repaired",
     "archived": "archived", "folder_created": "folder made",
     "split_pdf": "PDF split", "merged_pdfs": "PDFs merged",
     "waived": "waived", "waiver_revoked": "waiver revoked",
@@ -102,11 +104,25 @@ def _last_conversion(metadata_dir: Path) -> str:
     return str(runs[-1].get("at_utc") or "")
 
 
+def _repair_count(metadata_dir: Path) -> int:
+    """Completed same-format repairs also trigger rechecks if a log failed."""
+    count = 0
+    for path in (metadata_dir / "data_repairs").glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("status") == "repaired":
+            count += 1
+    return count
+
+
 def log_marks(metadata_dir: Path | str) -> dict[str, Any]:
     """The place of each change record now, before an agent session opens.
 
-    The entry count of each log, the length of the chat's receipt, and
-    the time of the last conversion. changes_since reads what came after.
+    The entry count of each log, the length of the chat's receipt, the
+    time of the last conversion and the number of completed repairs.
+    changes_since reads what came after.
     """
     metadata_dir = Path(metadata_dir)
     return {
@@ -114,6 +130,7 @@ def log_marks(metadata_dir: Path | str) -> dict[str, Any]:
         "doc": _count_entries(metadata_dir / "doc_log.jsonl"),
         "receipt": _receipt_count(metadata_dir),
         "conversion": _last_conversion(metadata_dir),
+        "repair": _repair_count(metadata_dir),
     }
 
 
@@ -141,6 +158,9 @@ def changes_since(metadata_dir: Path | str,
         items += ["changed"] * max(extra, 0)
     if not items and _last_conversion(metadata_dir) != marks.get("conversion"):
         items.append("converted")
+    if not items:
+        extra = _repair_count(metadata_dir) - int(marks.get("repair") or 0)
+        items += ["repaired"] * max(extra, 0)
     return items
 
 

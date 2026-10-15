@@ -29,9 +29,10 @@ Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
 assess_readiness writes readiness_assessment.json, and rerun_check snapshots
 the old report into history/ before refreshing it. The gated file verbs
-(rename, move, copy, convert, create a folder, split, merge, write a note)
-change survey files, each behind its own typed yes; nothing is ever deleted
-or overwritten, and an edit of a note keeps the old version. An Archive
+(rename, move, copy, repair, convert, create a folder, split, merge, write a note)
+change survey files, each behind its own typed yes. Originals are retained:
+a dataset repair archives the original before replacing its current path,
+and an edit of a note keeps the old version. An Archive
 folder sits directly inside the folder of the files it holds:
 Data/Original/Archive, Data/Stata/Archive, Doc/Technical/Archive and
 Doc/Questionnaires/Archive (ARCHIVE_RULE). No file verb puts a file or a
@@ -78,6 +79,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from uuid import uuid4
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1218,6 +1220,14 @@ def _load_dataset_profile():
     import dataset_profile  # noqa: PLC0415 - lazy so the chat runs without pandas
 
     return dataset_profile
+
+
+def _load_data_repair():
+    if str(_DATACHECK_DIR) not in sys.path:
+        sys.path.insert(0, str(_DATACHECK_DIR))
+    import data_repair  # noqa: PLC0415 - the normal chat needs no reader
+
+    return data_repair
 
 
 def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | None = None):
@@ -2944,6 +2954,197 @@ class SurveyTools:
             result["mode_requested"] = asked
             result.setdefault("notes", []).append(note)
         return _capped(json.dumps(result, ensure_ascii=False, default=str))
+
+    def inspect_dataset_reading(self, path: str) -> str:
+        """Inspect a failed reader locally; return structure, never row values."""
+        try:
+            source = self._inside(path)
+        except PermissionError as exc:
+            return str(exc)
+        if source.name == PROTECTED_FILENAME:
+            return README_REFUSAL
+        if not source.is_file():
+            return f"{path!r} is not a file in this survey."
+        if is_archived(self.root, source):
+            return "refusing: this file is already archived; inspect the current delivery."
+        repair = _load_data_repair()
+        try:
+            result = repair.probe_file(source)
+        except (repair.DataRepairError, OSError) as exc:
+            return f"the reading inspection could not finish: {exc}"
+        result["path"] = source.relative_to(self.root).as_posix()
+        return _capped(json.dumps(result, ensure_ascii=False, default=str))
+
+    def repair_dataset(self, path: str, encoding: str, delimiter: str,
+                       reason: str, quotechar: str = '"',
+                       escapechar: str | None = None, doublequote: bool = True,
+                       confirm=input) -> str:
+        """Validate a same-format repair, then ask once to save and archive.
+
+        This data-check action keeps the filename and extension. The source
+        bytes go to the proper data archive; Stata conversion is separate.
+        The validation compares every parsed string cell, not survey meaning.
+        """
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
+        try:
+            source = self._inside(path)
+        except PermissionError as exc:
+            return str(exc)
+        if source.name == PROTECTED_FILENAME:
+            return README_REFUSAL
+        if not source.is_file():
+            return f"{path!r} is not a file in this survey."
+        if is_archived(self.root, source):
+            return "refusing: this file is already archived; nothing changed."
+        home = next((parent for parent in source.parents
+                     if parent != self.root.parent
+                     and parent.name.casefold() in _NO_ARCHIVE_INSIDE
+                     and parent.parent.name.casefold() == "data"
+                     and _is_survey_top(self.root, parent.parent)), None)
+        if home is None:
+            return ("refusing: repair a current file in Data/Original or "
+                    "Data/Stata so its original has a known archive. Nothing changed.")
+        reason = " ".join(str(reason).split())
+        reason = "".join(ch for ch in reason if ch.isprintable())[:500]
+        if not reason:
+            return "a repair needs the reading problem and a reason for this format."
+        try:
+            archive = self._inside(str(_existing_archive_folder(home)
+                                       or home / "Archive"))
+        except PermissionError as exc:
+            return str(exc)
+        refusal = self._archive_refusal("the original dataset", archive)
+        if refusal:
+            return refusal
+        name = free_archive_name(archive, source.name)
+        if name is None:
+            return "refusing: the data archive has no free numbered name; nothing changed."
+        archived = archive / name
+        rel = source.relative_to(self.root).as_posix()
+        rel_archive = archived.relative_to(self.root).as_posix()
+        repair = _load_data_repair()
+        options = dict(encoding=encoding, delimiter=delimiter,
+                       quotechar=quotechar, escapechar=escapechar,
+                       doublequote=doublequote)
+        try:
+            staging = self.metadata_dir / "data_repairs" / "staging"
+            staging.mkdir(parents=True, exist_ok=True)
+            prepared = repair.prepare_repair(source, options, staging_dir=staging)
+        except (repair.DataRepairError, OSError) as exc:
+            log = self._run_log(rel)
+            if log is not None:
+                log.record("not_repaired", actor="person via chat", outcome="failed",
+                           file=rel, why=str(exc))
+            return f"the repair could not be verified: {exc} Nothing changed."
+        receipt_path = self.metadata_dir / "data_repairs" / f"{uuid4().hex}.json"
+        receipt = {
+            "schema_version": 1, "status": "prepared", "source": rel,
+            "archive": rel_archive, "reason": reason,
+            "at_utc": datetime.now(timezone.utc).isoformat(),
+            "source_sha256": prepared.source_sha256,
+            "repaired_sha256": prepared.repaired_sha256,
+            "options": prepared.options, "validation": prepared.summary,
+        }
+
+        def save_receipt(status: str) -> None:
+            receipt["status"] = status
+            _write_json_atomic(receipt_path, receipt)
+
+        try:
+            try:
+                receipt_path.parent.mkdir(parents=True, exist_ok=True)
+                save_receipt("prepared")
+            except OSError:
+                return "the repair record could not be saved; nothing changed."
+            shown = lambda text: "".join(ch for ch in str(text) if ch.isprintable())
+            read_delimiter = repr(prepared.options["delimiter"])
+            write_delimiter = repr(prepared.summary["output_delimiter"])
+            ui.confirm_panel("repair this dataset", [
+                f"REPAIR {shown(rel)} in the same format:",
+                f"  reason: {reason}",
+                f"  read: {prepared.options['encoding']}, separator {read_delimiter}",
+                f"  quoting: {repr(prepared.options['quotechar'])}, "
+                f"escape {repr(prepared.options['escapechar'])}, "
+                f"doubled quotes {prepared.options['doublequote']}",
+                f"  save: UTF-8, separator {write_delimiter}",
+                f"  repaired file: {shown(rel)}",
+                f"  untouched original: {shown(rel_archive)}",
+                *([f"The archive already holds {shown(source.name)}; "
+                   f"the original takes the numbered name {shown(name)}."]
+                  if name != source.name else []),
+                f"Checked {prepared.rows:,} records and {prepared.columns:,} columns.",
+                "Every parsed cell and column name matches the temporary repaired file.",
+                "These checks preserve the chosen reading; they do not prove its meaning.",
+                "The filename and extension stay the same. Stata conversion comes later.",
+                "Yes, y or yeah mean yes. Anything else means no, including Enter.",
+            ])
+            try:
+                answer = confirm("  Type yes to repair this dataset: ")
+            except EOFError:
+                answer = ""
+            except KeyboardInterrupt:
+                self._record_decline(f"repair {rel} (interrupted)", rel)
+                try:
+                    save_receipt("interrupted")
+                except OSError:
+                    pass
+                raise
+            if not ui.is_yes(answer):
+                self._record_decline(f"repair {rel}", rel)
+                try:
+                    save_receipt("declined")
+                except OSError:
+                    return ("the person at the keyboard did not confirm; nothing changed. "
+                            "The decline receipt could not be updated.")
+                return "the person at the keyboard did not confirm; nothing changed."
+            # Recheck actual paths after the human prompt, which can wait.
+            try:
+                if self._inside(str(source)) != source or self._inside(str(archived)) != archived:
+                    raise PermissionError("a repair path changed while confirmation waited")
+                if self._archive_refusal("the original dataset", archived.parent):
+                    raise PermissionError("the archive location changed while confirmation waited")
+                save_receipt("approved")
+                repair.publish_repair(prepared, archived)
+            except (KeyboardInterrupt, SystemExit):
+                try:
+                    save_receipt("interrupted")
+                except OSError:
+                    pass
+                log = self._run_log(rel)
+                if log is not None:
+                    log.record("not_repaired", actor="person via chat", outcome="interrupted",
+                               file=rel, why="The repair was interrupted during publication.")
+                raise
+            except (repair.DataRepairError, OSError) as exc:
+                receipt["failure"] = str(exc)
+                try:
+                    save_receipt("failed")
+                except OSError:
+                    pass
+                return f"the repair was not completed: {exc}"
+            receipt_note = ""
+            try:
+                save_receipt("repaired")
+            except OSError:
+                receipt_note = " The repair succeeded, but its final record could not be updated."
+            log = self._run_log(rel)
+            if log is not None:
+                log.record("repaired_dataset", actor="person via chat", file=rel,
+                           archive=rel_archive, reason=reason,
+                           source_sha256=prepared.source_sha256,
+                           repaired_sha256=prepared.repaired_sha256,
+                           options=prepared.options, validation=prepared.summary)
+            try:
+                self._record_receipt("repair dataset", rel, rel)
+            except OSError:
+                receipt_note += " The chat change receipt could not be updated."
+            return (f"repaired: {rel}. The untouched original is in {rel_archive}. "
+                    f"{prepared.rows:,} records and {prepared.columns:,} columns checked; "
+                    "all parsed cells preserved. Data-check must run again before conversion."
+                    + receipt_note)
+        finally:
+            prepared.close()
 
     def convert_document(self, path: str, confirm=input) -> str:
         """Convert one document the pipeline cannot read, after a typed yes.
@@ -5862,6 +6063,55 @@ def tool_schemas() -> list[dict]:
                                        f"ceiling {INSPECT_MAX_OUTPUT_CHARS}"},
                 },
                 "required": ["path"],
+            },
+        },
+        {
+            "name": "inspect_dataset_reading",
+            "description": "Diagnose why a dataset reader failed, locally and "
+                           "without sending row values. Returns encoding, separator "
+                           "and record-width evidence for CSV, TSV, TAB and TXT. "
+                           "Use the evidence to choose reading options; a consistent "
+                           "parse alone does not prove its meaning. Other formats "
+                           "are reported as unsupported, not repaired or waived.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string",
+                                            "description": "current dataset path relative to the survey"}},
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "repair_dataset",
+            "description": "Repair a delimited dataset DURING DATA CHECK, keeping "
+                           "its filename and extension. Inspect its reading first "
+                           "and explain why these options fit. Tests the entire "
+                           "read locally, preserving parsed strings, headers and "
+                           "records in a temporary UTF-8 file. One typed yes saves "
+                           "that file at the current path and archives the untouched "
+                           "original in Data/Original/Archive or Data/Stata/Archive. "
+                           "Numbered archive names prevent overwriting. A declined "
+                           "or unverified repair leaves the original in place. "
+                           "No Stata conversion, row dropping, inferred values or "
+                           "model-written code. Only CSV/TSV/TAB/TXT are supported. "
+                           "Reports and checks must be refreshed after success.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "encoding": {"type": "string",
+                                 "description": "source encoding supported by the inspection"},
+                    "delimiter": {"type": "string",
+                                  "description": "one-character source separator, such as comma or tab"},
+                    "reason": {"type": "string",
+                               "description": "reading problem and evidence for the chosen interpretation"},
+                    "quotechar": {"type": "string",
+                                  "description": "one-character source quote, default double quote"},
+                    "escapechar": {"type": ["string", "null"],
+                                   "description": "one-character escape, or null (default)"},
+                    "doublequote": {"type": "boolean",
+                                    "description": "whether doubled quotes escape a quote; default true"},
+                },
+                "required": ["path", "encoding", "delimiter", "reason"],
             },
         },
         {

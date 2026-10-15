@@ -113,6 +113,7 @@ from dataset_profile import (  # noqa: E402
     variant_difference_lines,
     variant_names_correspond,
 )
+from data_repair import probe_file, TEXT_EXTENSIONS  # noqa: E402
 
 # Reuse rather than redefine. If somebody adds a junk filename or a helper token
 # in ensure_stata_inputs.py, this check picks it up for free. Two copies of a
@@ -1976,6 +1977,28 @@ def dataset_profiles_payload(cache: ProfileCache) -> dict[str, Any]:
     }
 
 
+def reading_issues(records: dict[str, StemRecord]) -> list[dict[str, Any]]:
+    """Probe text structure even when no second format exists to compare.
+
+    This bounded check does not certify the whole file or change its bytes.
+    A repair must still read and verify every record before it is published.
+    """
+    issues = []
+    for record in records.values():
+        for ref in record.files:
+            if ref.path.suffix.lower() not in TEXT_EXTENSIONS:
+                continue
+            try:
+                probe = probe_file(ref.path)
+            except (OSError, ValueError) as exc:
+                probe = {"needs_repair": True,
+                         "reason": f"The structural check failed ({type(exc).__name__})."}
+            if probe.get("needs_repair"):
+                issues.append({"file": ref.name, "folder": ref.folder,
+                               "reason": probe["reason"]})
+    return issues
+
+
 def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) -> dict[str, Any]:
     """The whole check. Returns the summary that gets written to JSON."""
     raw_folder, harm_folder = infer_folders(survey_dir)
@@ -2064,6 +2087,9 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
     opened = cache.opened()
     rows = [build_row(records[key], opened) for key in sorted(records)]
     counts = counts_of(records)
+    read_issues = reading_issues(records)
+    if read_issues:
+        counts["reading_issues"] = len(read_issues)
     counts["duplicate_file_groups"] = len(duplicates)
     if variants:
         # The count and the report field are absent when there is no group,
@@ -2091,6 +2117,7 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
         # moves the alternates to Data/Stata/Archive, the status is not success,
         # so the data log is not clean and harmonization-prep stops.
         or counts.get("possible_variant_groups", 0)
+        or read_issues
     )
     status = "completed_with_findings" if has_findings else "success"
 
@@ -2119,6 +2146,8 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
     )
     if variants:
         summary["possible_variant_groups"] = variants
+    if read_issues:
+        summary["reading_issues"] = read_issues
     return summary
 
 
@@ -2322,6 +2351,16 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
         "hide that.",
         "",
     ]
+
+    if summary.get("reading_issues"):
+        lines += ["## Files needing a different reader", "",
+                  "These are structural findings from a bounded sample, not a full-file validation. "
+                  "The readiness data agent can investigate and propose a same-format repair before "
+                  "Stata conversion. Each repair asks for confirmation and keeps the original in Archive.",
+                  "", "| File | Finding |", "|---|---|"]
+        lines += [f"| {_escape_cell(item['file'])} | {_escape_cell(item['reason'])} |"
+                  for item in summary["reading_issues"]]
+        lines.append("")
 
     # One line per archive, and only when the folder exists, so a survey
     # without one gets the same report as before the archives were part of
@@ -2830,6 +2869,7 @@ def counts_line(counts: dict[str, Any]) -> str:
     parts.append(f"{counts.get('conversions_needed', 0)} to convert")
     line = f"{counts.get('names_total', 0)} names: " + ", ".join(parts)
     extras = [
+        (counts.get("reading_issues", 0), "files needing reader investigation"),
         (counts.get("formats_not_read", 0), "formats not read"),
         (counts.get("duplicate_file_groups", 0), "duplicate file groups"),
         (counts.get("possible_variant_groups", 0),
@@ -3034,7 +3074,7 @@ def _plain_rows(columns: list[str], cells: list[list[Any]]) -> None:
 # that is above zero, and readiness_rule.DATA_STOP_WORDS says them in words.
 RECORDED_STOPS = ("names_disagreed", "names_not_checked", "conversions_needed",
                   "duplicate_file_groups", "formats_not_read",
-                  "possible_variant_groups")
+                  "possible_variant_groups", "reading_issues")
 
 
 def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
