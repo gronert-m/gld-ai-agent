@@ -321,7 +321,7 @@ class RunPlanPageTests(unittest.TestCase):
             text = self.text()
         self.assertIn("2 automatic variables, by code after their parent", text)
 
-    def test_section_ls_shows_the_fill_row_and_the_labor_age_line(self):
+    def test_section_ls_adds_missing_age_and_keeps_its_find_and_fill(self):
         text = self.text(section="LS", whole_run=False)
         # CHANGED (2026-10-05, option B): the LS page has the rows of every
         # agent: the find row with the questionnaire read, and the fill row
@@ -341,13 +341,15 @@ class RunPlanPageTests(unittest.TestCase):
         # to 10."
         self.assertIn(f"One session, at most {session_limits.MAX_FILL_REQUESTS} "
                       "requests.", text)
-        self.assertIn("The labor-age rule runs after age and minlaborage are "
-                      "approved.", text)
-        self.assertNotIn("The labor-age rule waits", text)
+        self.assertIn("First harmonize any missing prerequisites: age.", text)
+        self.assertIn("Current approvals are reused.", text)
+        self.assertIn("Review follows dependency order.", text)
+        self.assertIn("skipped prerequisites leave dependent cards waiting.", text)
         # CHANGED (2026-10-05, option B): the prompt names one LS payload,
         # the read or the find, and the fill. It named "the labor-status
         # payloads" and the lstatus session, which is gone.
-        self.assertIn("Type yes to build the LS payload, start the billable "
+        self.assertIn("Type yes to harmonize missing prerequisites, build the LS "
+                      "payload, start the billable "
                       "questionnaire read or find and the fill when needed, and "
                       "show the labor-status cards for GEO_2024_LFS", text)
         self.assertNotIn("lstatus session", text)
@@ -367,6 +369,39 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("find the GEO sources", text)
         self.assertIn("GEO variables: subnatid1, urban.", text)
         self.assertNotIn("run 9 agents", text)
+
+    def test_tier_one_names_its_batch_sessions_limits_and_review_rules(self):
+        text = self.text(section="TIER1", whole_run=False)
+        words = " ".join(word for word in text.split() if word != fx.CLOCK)
+        self.assertIn("One agent for 13 priority variables and 6 supporting fields.", words)
+        self.assertIn("One shared find and one shared fill; each session may use "
+                      "several requests.", words)
+        self.assertIn("At most 30 requests for these two harmonization sessions.", words)
+        self.assertIn("One session, at most 10 requests", words)
+        self.assertIn("One session, at most 20 requests", words)
+        self.assertIn("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY), words)
+        self.assertIn("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT), words)
+        self.assertIn("Current approvals and a saved shared find are reused.", words)
+        self.assertIn("A dependent result runs only after its prerequisites are approved.", words)
+        self.assertIn("skipped prerequisites leave dependent cards waiting.", words)
+        self.assertIn("Type yes to run tier 1 with one shared find and fill", words)
+        self.assertNotIn("questionnaire read of at most", words)
+        self.assertNotIn("automatically creates the draft", words)
+        self.assertNotIn("run 9 agents", words)
+        with mock.patch.object(session_limits, "TIER1_FILL_REQUESTS", 21):
+            changed = self.text(section="TIER1", whole_run=False)
+        self.assertIn("At most 31 requests", changed)
+
+    def test_job_plan_discloses_missing_prerequisites_and_normal_approvals(self):
+        text = self.text(section="JOB", whole_run=False)
+        words = " ".join(word for word in text.split() if word != fx.CLOCK)
+        self.assertIn("First harmonize any missing prerequisites: age, minlaborage, "
+                      "lstatus, icls_v.", words)
+        self.assertIn("Current approvals are reused.", words)
+        self.assertIn("Missing prerequisites use their agents' billable find/fill "
+                      "sessions and normal review cards.", words)
+        self.assertIn("skipped prerequisites leave dependent cards waiting.", words)
+        self.assertNotIn("automatically creates the draft", words)
 
     def test_the_run_page_imports_no_model_module(self):
         names = ("model_adapter", "openai", "wb_auth", "readiness_chat",

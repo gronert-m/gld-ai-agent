@@ -12,6 +12,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import harmonize
 import plan_page
+import run_start
+import section_run
+import survey_run
 
 
 class ExportEntryTests(unittest.TestCase):
@@ -46,7 +49,8 @@ class ExportEntryTests(unittest.TestCase):
                 self.controller.run.assert_called_with(self.survey, self.screen, stata_exe=None)
 
     def test_export_conflicting_flags_are_refused(self):
-        for flags in (("--fresh",), ("--section", "DEM"), ("--plan-only",), ("--lstatus-pilot",)):
+        for flags in (("--fresh",), ("--section", "DEM"), ("--tier", "1"),
+                      ("--plan-only",), ("--lstatus-pilot",)):
             with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit) as stopped:
                 harmonize.main([str(self.survey), "--export-do", *flags])
@@ -68,8 +72,6 @@ class ExportEntryTests(unittest.TestCase):
         self.screen.ask.assert_not_called()
 
     def test_only_completed_whole_run_finalizes_and_propagates_result(self):
-        import run_start
-        import survey_run
         for status in (0, 1, 2, 130):
             with self.subTest(status=status), \
                     mock.patch.object(run_start, "check", return_value=object()), \
@@ -80,21 +82,25 @@ class ExportEntryTests(unittest.TestCase):
                 self.assertEqual(finish.call_count, int(status == 0))
 
     def test_start_check_stop_does_not_finalize(self):
-        import run_start
-        import survey_run
         with mock.patch.object(run_start, "check", return_value=None), \
                 mock.patch.object(survey_run, "run") as run:
             self.assertEqual(harmonize.continue_with_run(self.survey, self.screen, object()), 0)
         run.assert_not_called()
         self.controller.run.assert_not_called()
 
-    def test_section_completion_does_not_finalize(self):
-        import run_start
-        import section_run
-        with mock.patch.object(run_start, "check", return_value=object()), \
-                mock.patch.object(section_run, "run", return_value=0):
-            result = harmonize.continue_with_section(self.survey, self.screen, object(), section="DEM")
-        self.assertEqual(result, 0)
+    def test_selected_completion_does_not_finalize(self):
+        for section in ("DEM", "TIER1"):
+            with self.subTest(section=section), \
+                    mock.patch.object(section_run, "replay_saved") as replay, \
+                    mock.patch.object(run_start, "check", return_value=object()), \
+                    mock.patch.object(section_run, "run", return_value=0) as run:
+                confirmation = object()
+                result = harmonize.continue_with_section(
+                    self.survey, self.screen, confirmation, section=section)
+                self.assertEqual(result, 0)
+                replay.assert_called_once()
+                self.assertIs(replay.call_args.kwargs["confirmation"], confirmation)
+                self.assertTrue(run.call_args.kwargs["with_prerequisites"])
         self.controller.run.assert_not_called()
 
 

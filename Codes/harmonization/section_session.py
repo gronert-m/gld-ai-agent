@@ -2882,11 +2882,17 @@ _SECTION_PASSAGE = re.compile(
     re.M | re.S)
 
 
-def prompt_for_section(text: str, section: str | None) -> str:
-    """The prompt text for a session of ``section``: the passage of a marked
-    section stays only in a session of that section."""
+def prompt_for_section(text: str, section: str | None,
+                       variables: Sequence[str] | None = None) -> str:
+    """Keep the instructions of the variables assigned to this conversation.
+
+    The section fallback preserves callers that have no variable batch, such
+    as the questionnaire reader. A combined tier keeps all relevant passages.
+    """
+    sections = ({section} if variables is None else
+                {schema_catalog.agent_of(name) for name in variables})
     return _SECTION_PASSAGE.sub(
-        lambda found: found["body"] if found["section"] == section else "",
+        lambda found: found["body"] if found["section"] in sections else "",
         str(text))
 
 
@@ -3217,6 +3223,7 @@ class VariableAgentSession:
         questionnaire_extract: Mapping[str, Any] | None = None,
         documents: Any = None,
         start_steps: bool = True,
+        batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         # The live line of the caller: ``status(action=...)`` names the
         # current tool call, ``status(tokens=...)`` counts one model reply.
@@ -3449,6 +3456,13 @@ class VariableAgentSession:
                 and (manifest or questionnaire_tools.file_ids)
             ),
             expected_dependency_revisions=dependency_revisions,
+            **({
+                "allowed_batch_variables": list(assigned),
+                "deferred_dependencies": [name for name in assigned
+                              if name != variable
+                              and name not in dependency_revisions],
+                "batch_proposals": batch_proposals,
+            } if self.shared_payload.get("section") == "TIER1" else {}),
             # CHANGED (2026-10-01, B4b item 14): the recode label rule.
             semantic_check=self._label_problems,
         )
@@ -4682,7 +4696,7 @@ class SectionFillSession(VariableAgentSession):
         CHANGED (2026-10-05, option B): the passages of another section are
         left out (prompt_for_section)."""
         return prompt_for_section(FILL_PROMPT.read_text(encoding="utf-8"),
-                                  self.section)
+                                  self.section, self.variables)
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """The gated tools of a session with a person at the keyboard.
@@ -4737,6 +4751,7 @@ class SectionFillSession(VariableAgentSession):
         documents: Any = None,
         chain_check: Mapping[str, Any] | None = None,
         column_index: bool = False,
+        batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
         keys: Any = None,
         stop_question: Callable[[list[str], Callable[[str], bool]], None]
         | None = None,
@@ -4789,6 +4804,8 @@ class SectionFillSession(VariableAgentSession):
         self.agent_name = self.AGENT_NAME
         # One slot per variable. Each slot runs the task and hash checks.
         self.slots: dict[str, VariableAgentSession] = {}
+        self._batch_proposals: dict[str, Mapping[str, Any]] = copy.deepcopy(
+            dict(batch_proposals or {}))
         for variable in names:
             if variable not in task_payloads or variable not in attempt_roots:
                 raise SectionSessionError(
@@ -4810,6 +4827,7 @@ class SectionFillSession(VariableAgentSession):
                 # CHANGED (2026-10-08, s-start-speed): a slot signs in to
                 # nothing, so it tells no start step.
                 start_steps=False,
+                batch_proposals=self._batch_proposals,
                 # CHANGED (2026-10-05, option B): the row-unit gate of
                 # lstatus, which the lstatus session had.
                 allowed_row_units=(LSTATUS_ROW_UNITS if variable == VARIABLE
@@ -4866,8 +4884,11 @@ class SectionFillSession(VariableAgentSession):
         # CHANGED (2026-10-05, option B): the column index for the LS fill
         # (``column_index``). Each slot holds the index of its payload.
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
-                                      find, names, labor_universe, weight_rule,
-                                      first.column_index if column_index else None)
+                                      find, names,
+                                      labor_universe if labor_universe is not None
+                                      else find.get("labor_universe"), weight_rule,
+                                      first.column_index if column_index
+                                      or "lstatus" in names else None)
         # CHANGED (2026-10-08, category thesaurus): the matches of the
         # thesaurus and their rules go into the evidence as ``thesaurus``.
         # With no match the evidence has no such key and the submit tool has
@@ -5055,6 +5076,10 @@ class SectionFillSession(VariableAgentSession):
                 # a questionnaire the runtime has no route_chain part.
                 **({"route_chain": self._chain_facts()}
                    if self._chain_facts() is not None else {}),
+                **({"deferred_dependencies": [
+                    name for name in self.shared_payload["assigned_variables"]
+                    if name not in self.shared_payload["approved_dependencies"]
+                ]} if self.section == "TIER1" else {}),
                 "request_limit": self.REQUEST_LIMIT,
                 "rules": [
                     "One submit call is one variable. A reply may hold "
@@ -5296,6 +5321,8 @@ class SectionFillSession(VariableAgentSession):
             return slot.dispatch(name, arguments)
         finally:
             # A slot that raises has already refreshed its own state.
+            if slot.accepted_persisted:
+                self._batch_proposals[variable] = slot._accepted_proposal
             if slot._request_made_progress:
                 self._request_made_progress = True
             if slot._request_stalled:
@@ -6162,6 +6189,7 @@ def run_section_fill(
     status: Callable[..., None] | None = None,
     labor_universe: Mapping[str, Any] | None = None,
     column_index: bool = False,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
     keys: Any = None,
     stop_question: Callable[[list[str], Callable[[str], bool]], None]
     | None = None,
@@ -6282,6 +6310,7 @@ def run_section_fill(
             documents=inputs.documents,
             chain_check=chain_check_of(survey, find, names),
             column_index=column_index,
+            batch_proposals=batch_proposals,
             keys=keys,
             stop_question=stop_question,
         )

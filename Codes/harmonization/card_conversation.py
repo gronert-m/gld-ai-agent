@@ -1346,6 +1346,7 @@ def talk(
     readme: Callable[[Mapping[str, Any]], str] | None = None,
     column_index: bool = False,
     calc_ask: Callable[[list[str]], bool | None] | None = None,
+    batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -1412,6 +1413,7 @@ def talk(
                       section=section, find=find, message=text,
                       column_loader=column_loader, runner_factory=factory,
                       labor_universe=labor_universe, column_index=column_index,
+                      batch_proposals=batch_proposals,
                       mode=mode, earlier=earlier,
                       earlier_provider=earlier_provider, **extra)
 
@@ -1612,6 +1614,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            held: dict[str, Any],
            readme: Callable[[Mapping[str, Any]], str] | None = None,
            column_index: bool = False,
+           batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
            mode: str = CHANGE_MODE,
            earlier: Iterable[Mapping[str, Any]] | None = None,
            temporary: Mapping[str, Any] | None = None,
@@ -1701,6 +1704,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
                                                    [variable]),
         # CHANGED (2026-10-05, option B): the column index of an LS card.
         column_index=column_index,
+        batch_proposals=batch_proposals,
         # CHANGED (2026-10-08, s-start-speed): the start of the message.
         prep_started=prep_started,
     )

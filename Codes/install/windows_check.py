@@ -50,8 +50,9 @@ def main():
         export_help = subprocess.run(
             ["cmd.exe", "/d", "/c", "harmonization", "--help"],
             env=env, check=True, capture_output=True, text=True)
-        if "--export-do" not in export_help.stdout:
-            raise SystemExit("The installed harmonization command lacks --export-do.")
+        for flag in ("--export-do", "--section", "--tier"):
+            if flag not in export_help.stdout:
+                raise SystemExit(f"The installed harmonization command lacks {flag}.")
         subprocess.run(["cmd.exe", "/d", "/c", "gld", "--version"], env=env, check=True)
         doctor = subprocess.run(["cmd.exe", "/d", "/c", "gld", "doctor"], env=env)
         if doctor.returncode != 2:
@@ -76,7 +77,8 @@ def main():
             subprocess.run([str(python), "-m", "unittest", "discover", "-s",
                             str(repo / "Codes/install/tests"), "-v"],
                            env=env, check=True)
-            for pattern in ("test_arithmetic*.py", "test_weight*.py"):
+            for pattern in ("test_arithmetic*.py", "test_weight*.py",
+                            "test_run_selection.py", "test_tier*.py"):
                 subprocess.run([str(python), "-m", "unittest", "discover", "-s",
                                 str(repo / "Codes/harmonization/tests"), "-p", pattern, "-v"],
                                env=env, check=True)

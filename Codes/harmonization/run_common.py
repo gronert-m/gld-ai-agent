@@ -29,7 +29,7 @@ import re
 import sys
 import threading
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent / "readiness"):
@@ -460,6 +460,9 @@ def _validation_inputs(
     task: Mapping[str, Any],
     *,
     variable: str = "lstatus",
+    approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    allowed_batch_variables: Sequence[str] | set[str] | frozenset[str] | None = None,
+    deferred_dependencies: Sequence[str] | set[str] | frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Build the trusted, value-free inputs for proposal acceptance.
 
@@ -473,7 +476,9 @@ def _validation_inputs(
     shared_sha = (shared_pointer.get("sha256")
                   if isinstance(shared_pointer, Mapping) else None)
     scope = shared.get("scope")
-    dependencies = shared.get("approved_dependencies")
+    dependencies = (shared.get("approved_dependencies")
+                    if approved_dependencies is None
+                    else approved_dependencies)
     survey_record = shared.get("survey")
     survey_id = survey_record.get("id") if isinstance(survey_record, Mapping) else None
     row_count = scope.get("row_count") if isinstance(scope, Mapping) else None
@@ -488,7 +493,7 @@ def _validation_inputs(
             or not isinstance(survey_id, str) or not survey_id):
         raise RunError(
             f"The trusted {_label(variable)} runtime inputs are incomplete.")
-    return {
+    result = {
         "expected_variable": variable,
         "available_columns": payload.available_columns,
         "expected_survey_id": survey_id,
@@ -498,6 +503,34 @@ def _validation_inputs(
         "proposal_schema": schema,
         "approved_dependencies": dict(dependencies),
         "questionnaire_documents": _document_pages(shared),
+    }
+    if allowed_batch_variables is not None:
+        result["allowed_batch_variables"] = tuple(allowed_batch_variables)
+    if deferred_dependencies is not None:
+        result["deferred_dependencies"] = tuple(deferred_dependencies)
+    return result
+
+
+def _batch_dependency_context(shared: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """Return the trusted same-batch acceptance context of a Tier 1 payload.
+
+    The names come from the hash-checked shared payload, never from a model
+    proposal. Variables without an approval when that payload was built are
+    the only variables whose saved proposal may carry a ``DRAFT`` pin.
+    """
+    if shared.get("section") != "TIER1":
+        return {}
+    assigned = shared.get("assigned_variables")
+    approved = shared.get("approved_dependencies")
+    if not isinstance(assigned, list) or not assigned \
+            or not all(isinstance(name, str) and name for name in assigned) \
+            or len(set(assigned)) != len(assigned) \
+            or not isinstance(approved, Mapping):
+        raise RunError("The trusted Tier 1 dependency context is incomplete.")
+    return {
+        "allowed_batch_variables": tuple(assigned),
+        "deferred_dependencies": tuple(
+            name for name in assigned if name not in approved),
     }
 
 

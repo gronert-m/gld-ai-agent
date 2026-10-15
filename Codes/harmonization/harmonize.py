@@ -607,13 +607,20 @@ def continue_with_section(
     questionnaire question first, as for the whole run."""
     import run_start  # noqa: PLC0415
     import section_run  # noqa: PLC0415
+    import run_selection  # noqa: PLC0415
 
-    start = run_start.check(survey, screen, confirmation, codes=(section,))
+    saved = section_run.RunState()
+    section_run.replay_saved(survey, state=saved, confirmation=confirmation)
+    selection = run_selection.plan(tier=1) if section == "TIER1" \
+        else run_selection.plan(section=section, approved=saved.approved.complete())
+    start = run_start.check(survey, screen, confirmation,
+                            codes=tuple(group.section for group in selection.groups),
+                            variables=selection.variables)
     if start is None:
         return 0
     return section_run.run(
         survey, section=section, screen=screen, confirmation=confirmation,
-        start=start)
+        start=start, with_prerequisites=True)
 
 
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
@@ -764,11 +771,14 @@ def main(argv: list[str] | None = None) -> None:
     import schema_catalog  # noqa: PLC0415
 
     codes = list(schema_catalog.AGENT_CODES)
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
         "--section", choices=codes, default=None,
-        help="run one agent after yes (" + ", ".join(codes) + "): find, fill "
-             "and one card per variable",
+        help="run one section and harmonize its missing prerequisites first ("
+             + ", ".join(codes) + ")",
     )
+    selection.add_argument("--tier", type=int, choices=(1,),
+                           help="run tier 1 with one shared find and fill, then review each variable")
     # Keep the old switch as a harmless compatibility alias. It no longer
     # changes behavior: with no flag, the command runs the whole survey.
     # CHANGED (2026-10-05, option B): the pilot loop that it named is gone.
@@ -788,6 +798,8 @@ def main(argv: list[str] | None = None) -> None:
              "credentials; World Bank network only, not on the VPN) or "
              "desktop (the bank's desktop sign-in)")
     args = parser.parse_args(argv)
+    if args.tier == 1:
+        args.section = "TIER1"
 
     if args.stata_exe and not args.export_do:
         parser.error("--stata-exe requires --export-do")

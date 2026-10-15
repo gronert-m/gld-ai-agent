@@ -107,10 +107,9 @@ def cause_text(cause: str | None, detail: str | None = None) -> str:
 
 
 def _agent(code: str) -> schema_catalog.Agent:
-    for agent in schema_catalog.AGENTS:
-        if agent.code == code:
-            return agent
-    raise ValueError(f"The agent {code} is not in the agent table.")
+    import run_selection
+
+    return run_selection.agent_for(code)
 
 
 def payload_variables(code: str) -> tuple[str, ...]:
@@ -147,6 +146,62 @@ def _pointer_revision(survey: Path, section: str) -> str | None:
         return None
     return revision if isinstance(revision, str) and _SHA256.fullmatch(revision) \
         else None
+
+
+def _source_records(survey: Path | str, variables: Iterable[str]
+                    ) -> dict[str, tuple[str, str]]:
+    """Find each current attempt's owning mode and payload revision.
+
+    The immutable attempt task supplies the section even when its payload is
+    stale. Only known variable names and confined, hash-checked task pointers
+    are read; an old attempt elsewhere in its folder is never selected.
+    """
+    survey = Path(survey).resolve()
+    agents = (*schema_catalog.AGENTS, _agent("TIER1"))
+    owners = {agent.code: set(agent.variables) for agent in agents}
+    names = set(variables) & {name for members in owners.values() for name in members}
+    found: dict[str, tuple[str, str]] = {}
+    try:
+        work = _work(survey)
+    except (OSError, ValueError):
+        return {}
+    for variable in sorted(names):
+        try:
+            pointer_path = work / "variables" / variable / "current.json"
+            payload_builder._assert_output_path(pointer_path, work)
+            pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+            revision = pointer.get("payload_revision")
+            attempt_id = pointer.get("attempt_id")
+            if pointer.get("variable") != variable \
+                    or not isinstance(revision, str) or not _SHA256.fullmatch(revision) \
+                    or not isinstance(attempt_id, str) \
+                    or not _SAFE_ATTEMPT.fullmatch(attempt_id) or ".." in attempt_id:
+                continue
+            expected = f"variables/{variable}/attempts/{attempt_id}"
+            task_pointer = pointer.get("task")
+            if pointer.get("attempt_ref") != expected \
+                    or not isinstance(task_pointer, dict) \
+                    or task_pointer.get("ref") != f"{expected}/task.json":
+                continue
+            task_path = work / expected / "task.json"
+            payload_builder._assert_output_path(task_path, work)
+            if task_pointer.get("sha256") != _sha256(task_path):
+                continue
+            task = json.loads(task_path.read_text(encoding="utf-8"))
+            code = task.get("section")
+            if code in owners and variable in owners[code] \
+                    and task.get("variable") == variable \
+                    and task.get("payload_revision") == revision:
+                found[variable] = (code, revision)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return found
+
+
+def source_codes(survey: Path | str, variables: Iterable[str]) -> tuple[str, ...]:
+    """Return current source modes in run order, including stale payloads."""
+    found = {code for code, _revision in _source_records(survey, variables).values()}
+    return tuple(code for code in (*schema_catalog.AGENT_CODES, "TIER1") if code in found)
 
 
 @dataclass(frozen=True)
@@ -208,6 +263,8 @@ class AgentResume:
     ``decided`` names the variables decided under a current payload.
     ``stale_decided`` counts the decided variables of a stale payload, which
     the rebuild does not reuse (decision D10).
+    ``selected_variables`` narrows card counts and failed-find retries when
+    a section supplies only a few prerequisite variables.
 
     CHANGED (2026-10-05, option B): ``payloads`` held the LAB payload too,
     for the agent with a route (LS)."""
@@ -218,6 +275,7 @@ class AgentResume:
     saved_find: bool = False
     stale_decided: int = 0
     stale_variables: tuple[str, ...] = field(default=())
+    selected_variables: tuple[str, ...] | None = None
 
     @property
     def stale(self) -> bool:
@@ -500,7 +558,8 @@ def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...
             continue
         names: list[str] = []
         reasons: list[str] = []
-        for variable in agent.variables:
+        for variable in (resumed.selected_variables if resumed.selected_variables is not None
+                         else agent.variables):
             reason = _failed_card(survey, variable, own.revision, agent.code)
             if reason is not None:
                 names.append(variable)
@@ -571,7 +630,10 @@ def _legacy_attempt(survey: Path, agent: schema_catalog.Agent) -> bool:
 
 
 def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
-                  confirmation: Any, confirmation_error: bool) -> AgentResume:
+                  confirmation: Any, confirmation_error: bool,
+                  variables: set[str] | None = None) -> AgentResume:
+    names = tuple(name for name in agent.variables
+                  if variables is None or name in variables)
     own = payload_status(survey, agent.code, confirmation=confirmation,
                          variables=payload_variables(agent.code),
                          confirmation_error=confirmation_error)
@@ -587,21 +649,33 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
     # waits for a decision, or a failed attempt. Only a decision counts as a
     # decided card. Before, a proposal with no decision gave no question, and
     # the LS fill replaced it with a new paid proposal.
-    if own.state == "none" and _legacy_attempt(survey, agent):
+    if LEGACY_VARIABLE in names and own.state == "none" and _legacy_attempt(survey, agent):
         own = PayloadState(agent.code, "stale", "code", VARIABLES_CHANGED)
     states = [own]
     held: list[str] = []
     stale_count = 0
     stale_names: list[str] = []
-    for variable in agent.variables:
-        if own.state == "current":
+    sources = _source_records(survey, names)
+    older_revisions: set[str] = set()
+    for variable in names:
+        source = sources.get(variable)
+        if source is not None and source[0] == agent.code and source[1] != own.revision:
+            stale_names.append(variable)
+            if decided(survey, variable, source[1]):
+                stale_count += 1
+            if source[1] not in older_revisions:
+                states.append(PayloadState(
+                    agent.code, "stale", "code",
+                    "current cards use an earlier payload revision", source[1]))
+                older_revisions.add(source[1])
+        elif own.state == "current":
             if decided(survey, variable, own.revision):
                 held.append(variable)
         elif own.state == "stale":
             stale_names.append(variable)
             if decided(survey, variable, own.revision):
                 stale_count += 1
-    if own.state == "stale" and _legacy_lstatus(survey, agent):
+    if LEGACY_VARIABLE in names and own.state == "stale" and _legacy_lstatus(survey, agent):
         stale_count += 1
     saved_find = False
     try:
@@ -614,12 +688,17 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
     except Exception:  # noqa: BLE001 - no Work folder means no saved find
         saved_find = False
     return AgentResume(agent.code, tuple(states), tuple(held), saved_find,
-                       stale_count, tuple(stale_names))
+                       stale_count, tuple(stale_names), names if variables is not None else None)
 
 
 def scan(survey: Path | str, *, confirmation: Any = None,
-         codes: Iterable[str] = schema_catalog.AGENT_CODES) -> ResumeScan:
+         codes: Iterable[str] = schema_catalog.AGENT_CODES,
+         variables: Iterable[str] | None = None) -> ResumeScan:
     """Read the saved run of the agents of ``codes``, in run order.
+
+    ``variables`` narrows the inspected cards, while each agent's full
+    payload still has to validate. Cards tied to an older payload revision
+    are stale even if that agent already has a newer, current payload.
 
     Without a confirmation, the scan reads the confirmed dataset once
     (plan_choices.confirmed_dataset_confirmation). A dataset that cannot
@@ -627,6 +706,7 @@ def scan(survey: Path | str, *, confirmation: Any = None,
     "assembly". It never builds a payload and never writes a file."""
     survey = Path(survey).resolve()
     wanted = {str(code).upper() for code in codes}
+    selected = set(variables) if variables is not None else None
     confirmation_error = False
     if confirmation is None:
         try:
@@ -635,14 +715,16 @@ def scan(survey: Path | str, *, confirmation: Any = None,
             confirmation_error = True
     agents: list[AgentResume] = []
     left_off: str | None = None
-    for agent in schema_catalog.AGENTS:
+    for agent in (*schema_catalog.AGENTS, _agent("TIER1")):
         if agent.code not in wanted:
             continue
         found = _agent_resume(survey, agent, confirmation=confirmation,
-                              confirmation_error=confirmation_error)
+                              confirmation_error=confirmation_error, variables=selected)
         agents.append(found)
         if left_off is None:
             for variable in agent.variables:
+                if selected is not None and variable not in selected:
+                    continue
                 if variable not in found.decided:
                     left_off = variable
                     break
@@ -669,4 +751,5 @@ __all__ = [
     "pointer_exists",
     "retry_lead",
     "scan",
+    "source_codes",
 ]

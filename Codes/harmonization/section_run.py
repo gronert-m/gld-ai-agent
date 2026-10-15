@@ -196,6 +196,7 @@ import progress  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
+import proposal_transport  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import resume_scan  # noqa: E402
 import reuse_cards  # noqa: E402
@@ -462,6 +463,7 @@ class RunState:
     def __init__(self) -> None:
         self.usage: dict[str, int] = {"requests": 0, "tokens": 0}
         self.payloads: dict[str, payload_builder.PayloadBuild] = {}
+        self.payload_sections: dict[str, str] = {}
         self.attempt: Path | None = None
         self.approved = approved_columns.ApprovedColumns()
         self.rebuild: frozenset[str] | None = None
@@ -492,10 +494,12 @@ def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
 
 
 def _agent(section: str) -> schema_catalog.Agent:
-    for agent in schema_catalog.AGENTS:
-        if agent.code == section:
-            return agent
-    raise SectionRunError(f"The agent {section} is not in the agent table.")
+    import run_selection
+
+    try:
+        return run_selection.agent_for(section)
+    except ValueError as error:
+        raise SectionRunError(str(error)) from None
 
 
 def payload_variables(section: str) -> tuple[str, ...]:
@@ -1113,6 +1117,9 @@ def _runtime_inputs(
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
     approved_names: Sequence[str] = (),
     attempt: Path | None = None,
+    approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    allowed_batch_variables: Sequence[str] | None = None,
+    deferred_dependencies: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """The trusted runtime inputs of one variable.
 
@@ -1133,8 +1140,12 @@ def _runtime_inputs(
     CHANGED (2026-10-01, B2 new constructions, stage 3): the keys of the
     industry and occupation cards (_classification_context). ``attempt`` is
     the attempt of the proposal, so a derived card finds the model's map."""
-    inputs = run_common._validation_inputs(payload, proposal, shared, task,
-                                           variable=variable)
+    inputs = run_common._validation_inputs(
+        payload, proposal, shared, task, variable=variable,
+        approved_dependencies=approved_dependencies,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+    )
     before = column_loader() if column_loader is not None \
         else run_common._load_columns(payload)
     try:
@@ -1210,7 +1221,7 @@ def _execute_and_persist(
         return _execute_lstatus(survey, payload, attempt, section=section,
                                 status=status, column_loader=column_loader,
                                 approved=approved)
-    shared, tasks, categorical, _assigned = _verified_records(payload, section)
+    shared, tasks, categorical, assigned = _verified_records(payload, section)
     if variable not in tasks:
         raise SectionRunError(f"The {section} payload has no {variable} task.")
     task = tasks[variable]
@@ -1218,9 +1229,11 @@ def _execute_and_persist(
         attempt / "proposal.json", f"{variable} proposal")
     if proposal.get("variable") != variable:
         raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
+    batch_context = run_common._batch_dependency_context(shared)
     if not (attempt / section_session.ACCEPTANCE_RECEIPT).exists():
         inputs = run_common._validation_inputs(payload, proposal, shared, task,
-                                               variable=variable)
+                                               variable=variable,
+                                               **batch_context)
         validated, validation = proposal_runtime.validate_submission(
             {"variable": variable, "proposal": proposal}, **inputs)
         if validated != proposal:
@@ -1234,11 +1247,18 @@ def _execute_and_persist(
                                       variable=variable)
     chosen = (approved.inputs_for(variable, proposal) if approved is not None
               else approved_columns.NO_INPUTS)
+    frozen_dependencies = shared.get("approved_dependencies", {})
+    if not isinstance(frozen_dependencies, Mapping):
+        raise SectionRunError("The shared approved dependencies are malformed.")
+    live_dependencies = (approved.complete() if approved is not None
+                         else dict(frozen_dependencies))
     inputs = _runtime_inputs(survey, payload, proposal, shared, task,
                              section=section, variable=variable,
                              column_loader=column_loader,
                              approved_names=tuple(chosen.approved_columns),
-                             attempt=attempt)
+                             attempt=attempt,
+                             approved_dependencies=live_dependencies,
+                             **batch_context)
     # CHANGED (2026-10-01, B1 run loop, verifier round 1): an approved
     # column takes the place of the assembled column with its name, as in
     # the do-file after the earlier block. The executor and the checker read
@@ -1248,8 +1268,16 @@ def _execute_and_persist(
     inputs["before"] = proposal_executor.columns_for_block(
         inputs["before"], chosen.approved_columns,
         dependency_columns=chosen.dependency_columns)
+    execution_proposal = proposal
+    if proposal_runtime.deferred_dependency_names(proposal):
+        execution_proposal = proposal_runtime.bind_deferred_dependencies(
+            proposal,
+            approved_dependencies=live_dependencies,
+            expected_survey_id=inputs["expected_survey_id"],
+            expected_input_revision=inputs["expected_input_revision"],
+        )
     executor = proposal_executor.VariableRuntimeExecutor(
-        proposal, inputs["before"], copy_inputs=False,
+        execution_proposal, inputs["before"], copy_inputs=False,
         dependency_columns=dict(chosen.dependency_columns),
         dependency_revisions=dict(chosen.dependency_revisions),
         approved_columns=dict(chosen.approved_columns),
@@ -1341,6 +1369,9 @@ def _lstatus_runtime_inputs(
     *,
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
     approved_names: Sequence[str] = (),
+    approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    allowed_batch_variables: Sequence[str] | None = None,
+    deferred_dependencies: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """The trusted runtime inputs of an lstatus proposal: the validation
     inputs with the row units person and person_period, the assembled
@@ -1358,7 +1389,12 @@ def _lstatus_runtime_inputs(
     executor takes outside the declared dependencies (decision D1: age and
     minlaborage). The checker reads only these names as trusted columns
     (the context key ``approved_columns``)."""
-    inputs = run_common._validation_inputs(payload, proposal, shared, task)
+    inputs = run_common._validation_inputs(
+        payload, proposal, shared, task,
+        approved_dependencies=approved_dependencies,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+    )
     scope = shared["scope"]
     row_count = scope["row_count"]
     before = column_loader() if column_loader is not None \
@@ -1422,10 +1458,12 @@ def _execute_lstatus(
     proposal, proposal_sha256 = run_common._read_json_snapshot(
         attempt / "proposal.json", "labor-status proposal"
     )
+    batch_context = run_common._batch_dependency_context(shared)
     acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
     if not acceptance_path.exists():
         validation_inputs = run_common._validation_inputs(payload, proposal,
-                                                          shared, task)
+                                                          shared, task,
+                                                          **batch_context)
         validated, validation = proposal_runtime.validate_submission(
             {"variable": LSTATUS, "proposal": proposal},
             **validation_inputs,
@@ -1443,9 +1481,16 @@ def _execute_lstatus(
               else None)
     dependency_columns = dict(chosen.dependency_columns) if chosen else {}
     approved_names = dict(chosen.approved_columns) if chosen else {}
+    frozen_dependencies = shared.get("approved_dependencies", {})
+    if not isinstance(frozen_dependencies, Mapping):
+        raise SectionRunError("The shared approved dependencies are malformed.")
+    live_dependencies = (approved.complete() if approved is not None
+                         else dict(frozen_dependencies))
     inputs = _lstatus_runtime_inputs(survey, payload, proposal, shared, task,
                                      column_loader=column_loader,
-                                     approved_names=tuple(approved_names))
+                                     approved_names=tuple(approved_names),
+                                     approved_dependencies=live_dependencies,
+                                     **batch_context)
     # CHANGED (2026-10-01, B1 run loop, verifier round 1): the approved age
     # takes the place of a raw column age, as in the do-file after the age
     # block (`clonevar age_orig = age`, `drop age`, `rename ... age`). The
@@ -1455,8 +1500,16 @@ def _execute_lstatus(
     inputs["before"] = proposal_executor.columns_for_block(
         inputs["before"], approved_names,
         dependency_columns=dependency_columns)
+    execution_proposal = proposal
+    if proposal_runtime.deferred_dependency_names(proposal):
+        execution_proposal = proposal_runtime.bind_deferred_dependencies(
+            proposal,
+            approved_dependencies=live_dependencies,
+            expected_survey_id=inputs["expected_survey_id"],
+            expected_input_revision=inputs["expected_input_revision"],
+        )
     executor = proposal_executor.LstatusRuntimeExecutor(
-        proposal, inputs["before"], copy_inputs=False,
+        execution_proposal, inputs["before"], copy_inputs=False,
         column_types=inputs.get("column_types"),
         dependency_columns=dependency_columns,
         dependency_revisions=dict(chosen.dependency_revisions) if chosen else {},
@@ -1664,7 +1717,7 @@ def stale_count(state: RunState, variables: Sequence[str]) -> int:
 
 
 def end_line(screen: plan_page.Screen, survey: Path, section: str,
-             state: RunState) -> None:
+             state: RunState, *, selected: Sequence[str] | None = None) -> None:
     """The end line of the one-agent command.
 
     CHANGED (2026-09-30, B1 run loop): spec R6, "The counts keep unresolved
@@ -1672,7 +1725,7 @@ def end_line(screen: plan_page.Screen, survey: Path, section: str,
 
     CHANGED (2026-10-01, B2 new constructions): and the automatic variables
     whose parent is in the agent (B2 plan, section 3.4)."""
-    own = _agent(section).variables
+    own = tuple(selected) if selected is not None else _agent(section).variables
     variables = [*own, *automatic_names(own)]
     counts = count_outcomes(survey, state, variables)
     screen.mark("done" if not counts["open"] else "flag", screen.sep.join([
@@ -1702,6 +1755,7 @@ def run_agent(
     read_questionnaire: Callable = questionnaire_extract.read_or_load,
     extract_find: Callable = questionnaire_extract.find_from_extract,
     talk: Callable = card_conversation.talk,
+    active_variables: Sequence[str] | None = None,
 ) -> str:
     """Run or resume one agent of the harmonization run.
 
@@ -1807,7 +1861,11 @@ def run_agent(
     except ValueError:
         raise SectionRunError(session_limits.ATTACH_ERROR) from None
     agent = _agent(section)
-    variables = agent.variables
+    variables = tuple(active_variables) if active_variables is not None else agent.variables
+    if not set(variables) <= set(agent.variables):
+        raise SectionRunError(f"The {section} selection contains another agent's variables.")
+    if not variables:
+        return "done"
     # CHANGED (2026-10-05, option B): the agent whose find code builds from
     # the questionnaire read (LS). It replaces the route variable of the
     # agent (lstatus).
@@ -1910,11 +1968,11 @@ def run_agent(
     # CHANGED (2026-10-05, option B): one payload, one section and one
     # column loader for every variable of the agent. lstatus had the LAB
     # payload, the section LAB and the columns of that payload.
-    def payload_of(_variable: str) -> Any:
-        return payload
+    def payload_of(variable: str) -> Any:
+        return state.payloads.get(variable, payload)
 
-    def section_of(_variable: str) -> str:
-        return section
+    def section_of(variable: str) -> str:
+        return state.payload_sections.get(variable, section)
 
     def loader_of(_variable: str) -> Callable[[], Mapping[str, Any]]:
         return held["columns"]
@@ -1955,6 +2013,37 @@ def run_agent(
             return None
         return run_common._read_json(attempt / "proposal.json",
                                      "attempt proposal")
+
+    def saved_batch_proposals() -> dict[str, Mapping[str, Any]]:
+        """Include earlier accepted drafts in the shared session's graph.
+
+        Only current model attempts of this exact payload participate. The
+        receipt and full local schema are checked before any paid request.
+        Code-built proposals have fixed dependencies in the catalog.
+        """
+        if section != "TIER1":
+            return {}
+        shared, tasks, _categorical, assigned = _verified_records(payload, section)
+        batch_context = run_common._batch_dependency_context(shared)
+        saved: dict[str, Mapping[str, Any]] = {}
+        for variable in assigned:
+            attempt = run_common._current_attempt(survey, payload, variable=variable)
+            if attempt is None or _origin(attempt) is not None \
+                    or not (attempt / section_session.ACCEPTANCE_RECEIPT).is_file():
+                continue
+            proposal, sha = run_common._read_json_snapshot(
+                attempt / "proposal.json", f"{variable} accepted proposal")
+            run_common._verify_acceptance(attempt, sha, variable=variable)
+            inputs = run_common._validation_inputs(
+                payload, proposal, shared, tasks[variable], variable=variable,
+                **batch_context)
+            verified, _validation = proposal_runtime.validate_submission(
+                {"variable": variable, "proposal": proposal},
+                batch_proposals=saved, **inputs)
+            if verified != proposal:
+                raise SectionRunError(f"The saved {variable} proposal changed during validation.")
+            saved[variable] = proposal
+        return saved
 
     def route_read(*, status: Callable | None = None,
                    before_read: Callable | None = None) -> Any:
@@ -2202,14 +2291,15 @@ def run_agent(
         build stay, because the model fills them."""
         if "find_variables" not in held:
             built = set(constants_by_code())
-            if any(name in code_built.KEYS for name in own):
+            if any(name in code_built.KEYS for name in variables):
                 built |= set(keys_by_code()[1])
             # CHANGED (2026-10-07, harmonize-compare, part B): a variable
             # whose current attempt is a reused card leaves the find.
-            built |= {name for name in own
+            built |= {name for name in variables
                       if _origin(state_of(name)[0]) == reuse_cards.REUSED}
             held["find_variables"] = [
-                name for name in own
+                name for name in variables
+                if name not in store
                 if name not in schema_catalog.CODE_DERIVED
                 and name not in schema_catalog.CODE_COUNTED
                 and name not in built]
@@ -2488,6 +2578,8 @@ def run_agent(
         # the fill and its help line, when the fill takes them and stdin is
         # a terminal.
         options: dict[str, Any] = {}
+        if section == "TIER1" and fill is section_session.run_section_fill:
+            options["batch_proposals"] = saved_batch_proposals()
         keys = KEYS() if _takes_stop(fill) else None
         if keys is not None:
             options.update(keys=keys, stop_question=stop_question)
@@ -2720,6 +2812,8 @@ def run_agent(
             # the live line.
             options["calc_ask"] = card_conversation.calc_asker(
                 screen, pause=live.close, resume=before_turn)
+            if section_of(variable) == "TIER1" and talk is card_conversation.talk:
+                options["batch_proposals"] = saved_batch_proposals()
             earlier = state.paid_step
             try:
                 return talk(survey, payload_of(variable), variable=variable,
@@ -2944,6 +3038,8 @@ def run_agent(
                     converse = waits_converse(missing)
             decision = show_card(variable, attempt, state_record, converse)
             if decision.decision in {"approve", "skip", "revised"}:
+                if decision.decision == "revised" and section == "TIER1":
+                    return "reordered"
                 continue
             if decision.decision == "none":
                 return "paused"
@@ -3427,7 +3523,7 @@ def run_agent(
         and one flag line says why. A plan that is not used gives its line
         once in the run. No model call."""
         built, refused, problem = reuse_cards.build_attempts(
-            survey, payload, section=section, variables=own,
+            survey, payload, section=section, variables=variables,
             has_attempt=lambda name: state_of(name)[0] is not None)
         if problem and problem not in state.reuse_said:
             state.reuse_said.add(problem)
@@ -3541,7 +3637,9 @@ def run_agent(
             options["rebuild"] = state.rebuild
         payload = build_payload(survey, section=section, **options)
         for name in own:
-            state.payloads[name] = payload
+            if name not in store:
+                state.payloads[name] = payload
+                state.payload_sections[name] = section
         held["columns"] = run_common._column_loader(payload)
         # CHANGED (2026-10-05, option B): no second payload. The LAB payload
         # of lstatus (section LAB, current.json) is no longer built or read;
@@ -3670,19 +3768,33 @@ def run_agent(
                 for variable, note in small:
                     fill_and_mark([variable], note, found)
         shown: set[tuple[str, ...]] = set()
-        for variable in variables:
+        remaining = set(variables)
+        card_order = variables
+        reorder = section == "TIER1"
+        while remaining:
+            if reorder:
+                card_order = proposal_transport.validate_batch_dependency_graph(
+                    saved_batch_proposals(), allowed_batch_variables=variables,
+                    approved_variables=store.names())
+                reorder = False
+            variable = next(name for name in card_order if name in remaining)
             # Step 7 (B2): a group card at its first member.
             for members in (code_built.CONSTANTS, code_built.KEYS):
                 if variable in members and members not in shown:
                     shown.add(members)
                     if group_step(members) == "paused":
                         return "paused"
-            if the_card(variable) == "paused":
+            outcome = the_card(variable)
+            if outcome == "paused":
                 return "paused"
+            if outcome == "reordered":
+                reorder = True
+                continue
             # Step 8 (B2): the automatic cards after their parent.
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
                 if automatic(child, variable) == "paused":
                     return "paused"
+            remaining.remove(variable)
         state.attempt = None
         return "done"
     finally:
@@ -3735,10 +3847,84 @@ def replay_earlier(
                 approved_columns.adopt(
                     survey, payload, attempt, store=store,
                     section=agent.code, column_loader=loader)
+                if variable in store:
+                    state.payloads[variable] = payload
+                    state.payload_sections[variable] = agent.code
             except (run_common.RunError,
                     proposal_review.ProposalReviewError,
                     section_session.SectionSessionError, OSError, ValueError):
                 continue
+
+
+def replay_saved(
+    survey: Path, *, state: RunState,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+    codes: Sequence[str] | None = None,
+) -> None:
+    """Reuse current approvals across a tier run and ordinary section runs.
+
+    The current variable pointer chooses its payload; an older approval is
+    never resurrected. Replaying in the usual variable order supplies the
+    reviewed parents before their children, without a model call or a write.
+    """
+    import run_selection
+
+    available: dict[str, Any] = {}
+    for code in codes or (*schema_catalog.AGENT_CODES, "TIER1"):
+        try:
+            found = payload_builder.load_current_payload(
+                survey, section=code, confirmation=confirmation)
+            if tuple(found.task_paths) == tuple(run_selection.agent_for(code).variables):
+                available[code] = found
+        except payload_builder.PayloadBuildError:
+            continue
+    loaders: dict[str, Callable] = {}
+    pending = []
+    for agent in schema_catalog.AGENTS:
+        for variable in agent.variables:
+            if variable in state.approved:
+                continue
+            for code in (agent.code, "TIER1"):
+                payload = available.get(code)
+                if payload is None or variable not in payload.task_paths:
+                    continue
+                try:
+                    attempt = run_common._current_attempt(survey, payload, variable=variable)
+                    if attempt is None:
+                        continue
+                    if approved_columns.approval_identity(attempt) is not None:
+                        proposal = run_common._read_json(attempt / "proposal.json",
+                                                         "approved proposal")
+                        pending.append((variable, payload, attempt, code, proposal))
+                    break
+                except (run_common.RunError, proposal_review.ProposalReviewError,
+                        section_session.SectionSessionError, OSError, ValueError):
+                    continue
+    # A tier proposal may name a parent from a later ordinary section.
+    # Retry only waiting children after a new parent enters the store.
+    while pending:
+        waiting = []
+        added = False
+        for variable, payload, attempt, code, proposal in pending:
+            if state.approved.missing(variable, proposal):
+                waiting.append((variable, payload, attempt, code, proposal))
+                continue
+            try:
+                if payload.revision not in loaders:
+                    loaders[payload.revision] = run_common._column_loader(payload)
+                approved_columns.adopt(survey, payload, attempt,
+                                       store=state.approved, section=code,
+                                       column_loader=loaders[payload.revision])
+                if variable in state.approved:
+                    state.payloads[variable] = payload
+                    state.payload_sections[variable] = code
+                    added = True
+            except (run_common.RunError, proposal_review.ProposalReviewError,
+                    section_session.SectionSessionError, OSError, ValueError):
+                continue
+        if not added:
+            break
+        pending = waiting
 
 
 def run(
@@ -3751,6 +3937,7 @@ def run(
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     start: Any = None,
+    with_prerequisites: bool = False,
     **injectables: Any,
 ) -> int:
     """Run or resume one agent (``--section <code>``). The return value is
@@ -3767,7 +3954,7 @@ def run(
     section = str(section).upper()
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
-    if section not in SECTIONS:
+    if section not in (*SECTIONS, "TIER1"):
         screen.mark("fail", f"The section run supports {', '.join(SECTIONS)} only.",
                     whole=True)
         return 1
@@ -3777,19 +3964,40 @@ def run(
     # CHANGED (2026-10-03, retry question): state.retry holds the agent of a
     # yes to the retry question.
     state.retry = frozenset(getattr(start, "retry", None) or ())
+    selected: Sequence[str] | None = None
     try:
         # CHANGED (2026-09-30, B1 run loop): the approved results of the
         # earlier agents, for free and with no write (spec R5).
-        replay_earlier(survey, section, state=state, confirmation=confirmation)
-        result = run_agent(survey, section, screen=screen, state=state,
-                           confirmation=confirmation,
-                           runner_factory=runner_factory, **injectables)
+        if with_prerequisites or section == "TIER1":
+            import run_selection
+
+            replay_saved(survey, state=state, confirmation=confirmation)
+            selection = run_selection.plan(
+                tier=1 if section == "TIER1" else None,
+                section=None if section == "TIER1" else section,
+                approved=state.approved.complete())
+            selected = selection.variables
+            result = "done"
+            for group in selection.groups:
+                if group.prerequisite:
+                    screen.dim("Required first: " + ", ".join(group.variables) + ".")
+                result = run_agent(
+                    survey, group.section, screen=screen, state=state,
+                    active_variables=group.variables, confirmation=confirmation,
+                    runner_factory=runner_factory, **injectables)
+                if result == "paused":
+                    break
+        else:
+            replay_earlier(survey, section, state=state, confirmation=confirmation)
+            result = run_agent(survey, section, screen=screen, state=state,
+                               confirmation=confirmation,
+                               runner_factory=runner_factory, **injectables)
         if result == "paused":
             screen.dim(f"The {section} review is waiting for your "
                        "decision. Run the command again to resume.")
-            end_line(screen, survey, section, state)
+            end_line(screen, survey, section, state, selected=selected)
             return REVIEW_PENDING
-        end_line(screen, survey, section, state)
+        end_line(screen, survey, section, state, selected=selected)
         return 0
     except KeyboardInterrupt:
         if screen.asking:

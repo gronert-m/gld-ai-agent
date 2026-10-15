@@ -6,13 +6,14 @@ receive the orchestration code need the separate cloud runner.
 
 ## Current installation package
 
-Version `0.1.0-rc6` is the current installation candidate for the internal team.
-It lets the agents connect codebook entries to differently named data columns
-using their meaning and survey context. Relevant codebook labels now reach
-fill even when find has not resolved the match. Existing saved proposals are
-kept; use the card conversation to reconsider one after updating.
-It retains rc5's shared arithmetic for numeric variables, rc3's complete runtime
-resources and installation checks, and rc2's do-file export and Stata test run.
+Version `0.1.0-rc7` is the current installation candidate for the internal team.
+Section commands now review missing prerequisite variables first. The new
+`--tier 1` option covers the priority variables in one shared find and one
+shared fill session, followed by the usual review cards. Current approvals
+carry across tier, section and full runs.
+It retains rc6's codebook matching, rc5's shared arithmetic for numeric
+variables, rc3's complete runtime resources and installation checks, and rc2's
+do-file export and Stata test run.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
 `harmonization-2`; `installer` was the first package's development branch.
@@ -87,6 +88,28 @@ harmonization-prep "C:\Surveys\GEO_2024_LFS"
 harmonization "C:\Surveys\GEO_2024_LFS"
 ```
 
+Choose a section or the priority batch when you do not need the whole run:
+
+```powershell
+harmonization "C:\Surveys\GEO_2024_LFS" --section JOB
+harmonization "C:\Surveys\GEO_2024_LFS" --tier 1
+```
+
+`--section JOB` first harmonizes missing `age`, `minlaborage`, `lstatus` and `icls_v`;
+`icls_v` records the labor standard alongside `lstatus`. Other sections
+likewise add only their required variables. Existing current
+approvals are reused. Every new result still gets a review card, and skipping
+a prerequisite leaves dependent cards waiting.
+
+`--tier 1` uses one agent, one shared find session and one shared fill session
+for 13 priorities plus six supporting fields. Its limits are 10 requests for
+find and 20 for fill, at most 30 across those sessions; a session can make
+several requests. The batch is drafted together and reviewed in dependency
+order, with dependent results calculated only after their parents are approved.
+It reuses current approvals and a saved shared find. Use either selection
+flag, and keep that flag when resuming. The [setup guide](setup-guide.md#run-harmonization)
+lists the variables and supporting fields.
+
 `harmonize-compare`, `survey-board` and `wba` are also installed. Their arguments
 and approval questions are unchanged. Each managed launch prints its release
 number. No virtual environment activation, administrator account, PowerShell
@@ -141,7 +164,7 @@ Starting with `0.1.0-rc2`, a completed whole-survey review creates and tests the
 Failed checks may start billable repair, bounded separately at 10 requests,
 3 repair drafts and 3 consecutive requests without progress. Complete
 verified files go to Programs; drafts and reports stay under
-`Work/harmonization/full-test-run`. Section-only runs do not finalize
+`Work/harmonization/full-test-run`. Section and Tier 1 runs do not finalize
 automatically. Version `0.1.0-rc1` contains neither automatic finalization
 nor `--export-do`. See the
 [export guide](../Codes/harmonization/export-do.md).
