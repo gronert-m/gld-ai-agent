@@ -6,12 +6,12 @@ receive the orchestration code need the separate cloud runner.
 
 ## Current installation package
 
-Version `0.1.0-rc5` is the current installation candidate for the internal team.
-It makes arithmetic available to every active numeric output, including
-integer variables and numeric category codes. The change agent can revise
-a formula without a variable-specific software update. Cards show the new
-result and retain the variable's GLD checks. Monthly weights use `weight_q`
-in the current workflow. It retains rc3's complete runtime
+Version `0.1.0-rc6` is the current installation candidate for the internal team.
+It lets the agents connect codebook entries to differently named data columns
+using their meaning and survey context. Relevant codebook labels now reach
+fill even when find has not resolved the match. Existing saved proposals are
+kept; use the card conversation to reconsider one after updating.
+It retains rc5's shared arithmetic for numeric variables, rc3's complete runtime
 resources and installation checks, and rc2's do-file export and Stata test run.
 The commands below download the prepared package from `gld-stable`. The
 installer code is now maintained together with the pipeline on
@@ -158,7 +158,7 @@ nor `--export-do`. See the
    on both Python 3.12 and 3.13. It installs in an isolated test location and
    makes no gateway calls.
 3. Export the release with
-   `python Codes/install/release.py --version 0.1.0-rc5 --output C:\Temp\gld-release --note "Enable shared arithmetic for numeric variables"`.
+   `python Codes/install/release.py --version 0.1.0-rc6 --output C:\Temp\gld-release --note "Match codebook entries to data columns by meaning"`.
    The output directory must not exist. The export comes from the committed
    tree, not local working changes. It excludes survey folders, mailbox
    results, test fixtures, logs and secrets. Runtime Markdown and the GLD
@@ -170,7 +170,7 @@ nor `--export-do`. See the
    Ctrl+C behavior, a failed update, rollback and existing-launcher restoration.
    A real survey run is a separate, normally approved billable test.
 5. Publish the tested tree to a **separate release history** on `gld-stable`
-   and give that same commit an immutable tag, such as `gld-v0.1.0-rc4`. For the first
+   and give that same commit an immutable tag, such as `gld-v0.1.0-rc6`. For the first
    release, use a new Git repository initialized from the export; do not branch
    from the development history. Later releases descend from the previous
    release commit. Never rewrite a tag or reuse a version number. Push is a

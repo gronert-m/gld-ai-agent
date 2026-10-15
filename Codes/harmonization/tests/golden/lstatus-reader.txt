@@ -48,6 +48,12 @@ code with its label, the document id, the page (1 for a file that is not a
 PDF) and the sheet name (null when the document is not a workbook). Copy the
 text exactly. Leave `layout_variables` out when no document lists variables.
 
+Keep each relevant entry even if its printed name differs from a data
+variable name. This reader has no raw column inventory, so leave the
+optional `column_matches` out. Fill will reason about the link using the
+entry's wording, labels, response codes, module, universe and routing. Do
+not rename a printed entry or guess a data column from its question number.
+
 Put the universe filter that the questionnaire prints for the labor module,
 for example "persons aged 15 and older", in `labor_universe`, with its
 document id and page. People outside this filter were not asked the labor
@@ -135,6 +141,30 @@ after the runtime accepts the extract.
                 },
                 "type": "array"
               },
+              "column_matches": {
+                "description": "Suggested matches to assembled columns, based on meaning, wording, response codes and survey context. Names need not match. Omit or leave empty when the link is unresolved or the column inventory is unavailable; fill can investigate.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "column": {
+                      "description": "An exact name from the assembled column inventory.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "The evidence supporting this link and any remaining ambiguity; this is reasoning, not a source quotation.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "column",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "document_id": {
                 "minLength": 1,
                 "type": "string"
@@ -147,6 +177,7 @@ after the runtime accepts the extract.
                 ]
               },
               "name": {
+                "description": "The variable name or item identifier as printed in the document; it may differ from the assembled column name.",
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"

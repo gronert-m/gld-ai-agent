@@ -234,6 +234,57 @@ class TheQuoteTests(unittest.TestCase):
         self.assertEqual(["quote_not_found"],
                          [item.kind for item in problems(proposal, find=find)])
 
+    def test_a_codebook_name_and_codes_can_differ_from_the_raw_column(self):
+        column = "attainment_answer"
+        find = {"layout_variables": [{
+            "document_id": "education-book", "page": 1, "sheet": "Education",
+            "name": "education_level", "label": "Highest completed education",
+            "codes": [{"code": 1, "label": "No schooling"},
+                      {"code": 2, "label": "Primary"}]}]}
+        proposal = with_source(
+            recode(column=column), document="education-book", page=1,
+            reference="education-book:Education", printed="education_level",
+            column=column, wording="original_english", quote="No schooling")
+        for row, link, stored in zip(proposal["construction"]["mapping"],
+                                     proposal["bindings"][0]["code_map"], (10, 20)):
+            row["source_codes"] = [stored]
+            link["stored_codes"] = [stored]
+        proposal["bindings"][0]["explanation"] = (
+            "The education meaning and respondent universe identify the raw "
+            "column; the documented recoding maps stored 10 and 20 to "
+            "printed options 1 and 2.")
+        observed = source_labels.observed_labels(profile({10: "", 20: ""}))
+        profiles = {column: observed}
+        texts = texts_of(find)
+
+        self.assertEqual([], source_labels.problems(proposal, profiles, texts))
+        for stored, label in ((10, "No schooling"), (20, "Primary")):
+            with self.subTest(stored=stored):
+                found = source_labels.label_source(
+                    proposal, column, str(stored), "numeric")
+                self.assertIsNotNone(found)
+                self.assertEqual(
+                    (label, "education_level", "education-book", 1, "Education",
+                     ("e2",)),
+                    (found.label, found.printed_id, found.document_id, found.page,
+                     found.sheet, found.evidence_ids))
+
+        for case in ("missing map", "wrong stored code", "unprinted option"):
+            with self.subTest(case=case):
+                bad = copy.deepcopy(proposal)
+                links = bad["bindings"][0]["code_map"]
+                if case == "missing map":
+                    links.clear()
+                elif case == "wrong stored code":
+                    links[0]["stored_codes"] = [1]
+                else:
+                    links[0]["question_code"] = 99
+                failures = source_labels.problems(bad, profiles, texts)
+                self.assertEqual(["no_label"], [item.kind for item in failures])
+                self.assertIn("10", failures[0].keys)
+                self.assertIsNone(source_labels.label_source(
+                    bad, column, "10", "numeric"))
+
 
 class TheStoredKeyTests(unittest.TestCase):
     """Test 6 of 3.4.6: the keys did not change with the move."""

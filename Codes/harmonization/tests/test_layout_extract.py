@@ -98,7 +98,52 @@ class SchemaTests(LayoutCase):
         item = qx.layout_schema()
         self.assertEqual(["name", "label", "codes", "document_id", "page",
                           "sheet"], item["required"])
+        self.assertNotIn("column_matches", item["required"])
         self.assertFalse(item["additionalProperties"])
+
+    def test_a_printed_name_can_match_a_different_assembled_column(self):
+        find = geo.good_find()
+        find["layout_variables"] = [
+            {**pdf_item("AREA_CODE"), "column_matches": [{
+                "column": "Region",
+                "reason": "The residence label and all three region codes agree."}]},
+            {**workbook_item("SETTLEMENT_CLASS"), "column_matches": [{
+                "column": "Urban_Rural",
+                "reason": "The urban and rural response meanings agree."}]},
+        ]
+        self.assertEqual([], self.check_find(find))
+        self.assertEqual(["AREA_CODE", "SETTLEMENT_CLASS"],
+                         [item["name"] for item in find["layout_variables"]])
+
+    def test_column_matches_require_known_distinct_columns_and_a_reason(self):
+        cases = [
+            ([{"column": NAME_SENTINEL, "reason": "The meanings agree."}],
+             "/column_matches/0/column"),
+            ([{"column": "region", "reason": "The meanings agree."}],
+             "/column_matches/0/column"),
+            ([{"column": "Region", "reason": "The meanings agree."},
+              {"column": "Region", "reason": "The code sets also agree."}],
+             "/column_matches/1/column"),
+            ([{"column": "Region", "reason": " \t\n "}],
+             "/column_matches/0/reason"),
+        ]
+        for matches, pointer in cases:
+            with self.subTest(matches=matches):
+                find = geo.good_find()
+                find["layout_variables"] = [
+                    {**pdf_item("AREA_CODE"), "column_matches": matches}]
+                errors = self.check_find(find)
+                self.assertTrue(any(error.startswith(
+                    "/layout_variables/0" + pointer + " (") for error in errors),
+                    errors)
+                self.assertNotIn(NAME_SENTINEL, json.dumps(errors))
+
+    def test_a_reader_extract_needs_no_raw_column_match(self):
+        schema = qx.extract_schema(self.task["output"]["schema"])
+        extract = extract_tests.good_extract()
+        extract["layout_variables"] = [pdf_item("CODEBOOK_AREA_IDENTIFIER")]
+        self.assertEqual([], qx.validate_extract(extract, schema, self.pages,
+                                                 sheets=SHEETS))
 
     def test_a_good_layout_part_passes_and_each_fault_has_its_location(self):
         good = geo.good_find()
@@ -174,7 +219,12 @@ class SavedPartTests(LayoutCase):
     def test_the_find_saves_the_layout_part_and_loads_it_for_free(self):
         build = self.geo_build()
         found = geo.good_find()
-        found["layout_variables"] = [workbook_item(), pdf_item()]
+        found["layout_variables"] = [workbook_item(), {
+            **pdf_item("AREA_CODE"),
+            "column_matches": [{
+                "column": "Region",
+                "reason": "The region description and observed code set agree."}],
+        }]
         bad = copy.deepcopy(found)
         bad["layout_variables"][0]["sheet"] = "Record 9"
         runners: list = []
@@ -234,6 +284,33 @@ class SavedPartTests(LayoutCase):
 
 
 class ExtractFindTests(rf.RunCase):
+    def test_ls_empty_shortlists_keep_mapped_and_unmapped_layout_evidence(self):
+        build = section_run._load_or_build_payload(self.survey, section="LS")
+        shared = json.loads(Path(build.shared_path).read_text(encoding="utf-8"))
+        document = shared["questionnaires"]["documents"][0]["id"]
+        extract = rf.extract(document)
+        extract["layout_variables"] = [{
+            "name": "WORK_LAST_WEEK", "label": "Worked last week",
+            "codes": [{"code": 1, "label": "Yes"}],
+            "document_id": document, "page": 1, "sheet": None,
+            "column_matches": [{
+                "column": "q_work",
+                "reason": "The question wording and yes code agree."}],
+        }, {
+            "name": "UNBOUND_JOB_STATUS", "label": "Status in the job",
+            "codes": [{"code": 1, "label": "Employee"}],
+            "document_id": document, "page": 1, "sheet": None,
+        }]
+        found = qx.find_from_extract(self.survey, build, extract, section="LS",
+                                     extract_revision="4" * 64)
+        self.assertTrue(all(not entry["columns"]
+                            for entry in found["shortlist"].values()))
+        index = qx.column_index(shared, None)
+        evidence = section_session.trim_evidence(
+            shared, None, found, list(found["shortlist"]), column_index=index)
+        self.assertEqual(extract["layout_variables"], evidence["layout_variables"])
+        self.assertEqual(index, evidence["column_index"])
+
     def test_the_ls_find_copies_a_nonempty_layout_part(self):
         build = section_run._load_or_build_payload(self.survey, section="LS")
         shared = json.loads(Path(build.shared_path).read_text(encoding="utf-8"))
@@ -270,7 +347,7 @@ class TrimTests(LayoutCase):
         return section_session.trim_evidence(shared, geo.geo_categories(),
                                              find, list(geo.GEO))
 
-    def test_a_layout_variable_of_a_shortlisted_column_passes(self):
+    def test_unmapped_layout_names_do_not_filter_the_evidence(self):
         plain = self.evidence(geo.good_find())
         self.assertEqual({"columns_shown", "columns", "categories", "questions",
                           "shortlist"}, set(plain))
@@ -278,20 +355,60 @@ class TrimTests(LayoutCase):
         find = geo.good_find()
         find["layout_variables"] = [district, pdf_item("region")]
         trimmed = self.evidence(find)
-        # "region" is the shortlisted column Region of subnatid1 (case does
-        # not count); District is no shortlisted column.
-        self.assertEqual([pdf_item("region")], trimmed["layout_variables"])
+        # Old cached extracts have no matches. Keep their printed entries
+        # available for the fill to reason about, including different names.
+        self.assertEqual([district, pdf_item("region")],
+                         trimmed["layout_variables"])
         self.assertEqual(plain, {key: value for key, value in trimmed.items()
                                  if key != "layout_variables"})
-        # The other direction: a layout part with no shortlisted column
-        # gives the evidence of a find with no layout part.
         find["layout_variables"] = [district]
-        self.assertEqual(plain, self.evidence(find))
+        self.assertEqual([district], self.evidence(find)["layout_variables"])
+
+    def test_suggested_matches_never_filter_out_other_batch_evidence(self):
+        build = self.geo_build()
+        shared, _tasks = payload_builder.load_verified_payload_records(
+            build, list(geo.GEO))
+        matched = {**pdf_item("AREA_CODE"), "column_matches": [{
+            "column": "Region", "reason": "The region codes agree."}]}
+        other_batch = {**pdf_item("Region"), "column_matches": [{
+            "column": "Urban_Rural", "reason": "The urban/rural meanings agree."}]}
+        find = geo.good_find()
+        find["layout_variables"] = [matched, other_batch]
+        evidence = section_session.trim_evidence(
+            shared, geo.geo_categories(), find, ["subnatid1"])
+        # Matches are suggestions for the fill to assess. Neither a printed
+        # name nor a suggestion outside this batch may hide source evidence.
+        self.assertEqual([matched, other_batch], evidence["layout_variables"])
+
+    def test_an_empty_column_shortlist_keeps_suggested_layout_matches(self):
+        find = geo.good_find()
+        for entry in find["shortlist"].values():
+            entry["columns"] = []
+        item = {**pdf_item("AREA_CODE"), "column_matches": [{
+            "column": "Region", "reason": "The region meanings agree."}]}
+        find["layout_variables"] = [item]
+        evidence = self.evidence(find)
+        self.assertEqual([], evidence["columns"])
+        self.assertNotIn("column_index", evidence)
+        self.assertEqual([item], evidence["layout_variables"])
+
+    def test_one_printed_entry_can_support_more_than_one_raw_column(self):
+        find = geo.good_find()
+        item = {**pdf_item("RESIDENCE_CLASS"), "column_matches": [
+            {"column": "Region", "reason": "The region part of the entry agrees."},
+            {"column": "Urban_Rural", "reason": "The settlement part agrees."},
+        ]}
+        find["layout_variables"] = [item]
+        self.assertEqual([], self.check_find(find))
+        self.assertEqual([item], self.evidence(find)["layout_variables"])
 
     def test_the_fill_opening_holds_the_passed_item(self):
         build = self.geo_build()
         find = geo.good_find()
-        find["layout_variables"] = [pdf_item("URBAN_RURAL")]
+        item = {**pdf_item("SETTLEMENT_CLASS"), "column_matches": [{
+            "column": "Urban_Rural",
+            "reason": "The response meanings and two observed codes agree."}]}
+        find["layout_variables"] = [item]
         runners: list = []
         section_session.run_section_fill(
             self.root, build, section="GEO", variables=list(geo.GEO),
@@ -300,11 +417,19 @@ class TrimTests(LayoutCase):
                 geo.call("subnatid1", geo.subnatid1_recode()),
                 geo.call("urban", geo.urban_recode())]]))
         opening = json.loads(runners[0].texts[0])
-        self.assertEqual([pdf_item("URBAN_RURAL")],
-                         opening["evidence"]["layout_variables"])
+        self.assertEqual([item], opening["evidence"]["layout_variables"])
 
 
 class QuoteTests(LayoutCase):
+    def test_a_column_match_reason_is_not_presented_as_printed_source_text(self):
+        item = {**pdf_item("AREA_CODE"), "column_matches": [{
+            "column": "Region",
+            "reason": "INFERRED_MATCH_ONLY: meanings and codes agree."}]}
+        texts = qx.page_texts({"layout_variables": [item]}, "labor-form", 2)
+        self.assertEqual(["AREA_CODE", "Region of residence (layout)",
+                          "Alpha region", "Beta region"], texts)
+        self.assertNotIn("INFERRED_MATCH_ONLY", " ".join(texts))
+
     def test_a_layout_label_is_an_extract_text_of_its_page(self):
         find = geo.good_find()
         find["layout_variables"] = [pdf_item(), workbook_item()]
