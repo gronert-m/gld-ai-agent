@@ -34,6 +34,12 @@ The system is organized around two layers: a standing context that encodes the G
   goes to Programs; drafts and reports stay in Work. Section-only runs
   do not finalize automatically. See the
   [export guide](Codes/harmonization/export-do.md).
+- `harmonization "<survey>" --section JOB` first reviews missing age and
+  labor-status prerequisites, reusing current approvals. `--tier 1` runs
+  the shortened priority list with one shared find session and one shared
+  fill session, followed by the same variable review cards. Section and
+  tier runs keep their results for later runs and do not finalize a
+  complete do-file automatically.
 - `Codes/harmonization/harmonize_compare.py`: the free command
   `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
   variables of a new year with a year that has a GLD do-file, gives each GLD

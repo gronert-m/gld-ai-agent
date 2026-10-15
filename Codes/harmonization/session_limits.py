@@ -46,6 +46,8 @@ MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
 # find and questionnaire read, and [s] also on a JOB card. fill_requests()
 # gives the fill limit of an agent.
 JOB_FILL_REQUESTS = 20
+# Tier 1 shares one fill across the priority variables and their supports.
+TIER1_FILL_REQUESTS = 20
 # CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
 # The approved default: "retry a server error once at once, inside the
 # request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
@@ -97,11 +99,9 @@ def attach_max_pages() -> int:
 
 
 def fill_requests(code: object) -> int:
-    """The request limit of one fill of the agent with this code: 20 for
-    JOB (JOB_FILL_REQUESTS), MAX_FILL_REQUESTS for every other agent.
-    Added (2026-10-08, JOB fill of 20). The card conversation of [s] does
-    not use it: each message keeps MAX_TALK_REQUESTS."""
-    return JOB_FILL_REQUESTS if str(code) == "JOB" else MAX_FILL_REQUESTS
+    """The fill ceiling; a card conversation keeps MAX_TALK_REQUESTS."""
+    return {"JOB": JOB_FILL_REQUESTS, "TIER1": TIER1_FILL_REQUESTS}.get(
+        str(code), MAX_FILL_REQUESTS)
 
 
 def max_requests(agents: Iterable | None = None) -> int:

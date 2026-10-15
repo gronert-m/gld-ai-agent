@@ -657,15 +657,52 @@ The results are in `Work\harmonization-prep`. The assembled dataset is
 harmonization "C:\path\to\ABC_2024_LFS"
 ```
 
-The screen goes through these steps:
+That command runs the whole survey. To work on a section, name its code:
+
+```powershell
+harmonization "C:\path\to\ABC_2024_LFS" --section JOB
+```
+
+The run first harmonizes any missing prerequisites and shows their normal
+review cards. For `JOB`, these are `age`, `minlaborage`, `lstatus` and `icls_v`; for
+`LS`, it is `age`. `icls_v` records the labor standard alongside `lstatus`.
+Current approvals are reused. Only the missing prerequisite
+variables are added, not their entire sections. You still approve each
+result. Skipping a prerequisite leaves its dependent cards waiting.
+
+To prepare the priority variables together, use Tier 1:
+
+```powershell
+harmonization "C:\path\to\ABC_2024_LFS" --tier 1
+```
+
+Tier 1 uses one agent with one shared find session and one shared fill
+session across these variables:
+
+- The 13 priorities: `weight`, `age`, `hhid`, `pid`, `ed_mod_age`, `educat7`,
+  `minlaborage`, `lstatus`, `empstat`, `industrycat_isic`, `industrycat10`,
+  `occup_isco` and `occup`.
+- Six supporting fields: `weight_q`, `industry_orig`, `occup_orig`, `icls_v`,
+  `isic_version` and `isco_version`. `weight_q` applies only when the survey
+  needs it; the preparation records supply the period context.
+
+One session can make several model requests. Tier 1 has limits of 10 requests
+for find and 20 for fill, at most 30 across those two sessions. It drafts the
+batch together, then calculates and presents cards in dependency order.
+A draft can refer to another variable in the batch, but its result uses that
+parent only after approval. Current approvals and the saved shared find are
+reused. The existing automatic derivatives follow their approved parents.
+Choose either `--section` or `--tier`, not both.
+
+The whole-survey command goes through these steps:
 
 1. **The sign-in question.** It comes, as in readiness.
 2. **The plan page.** A box shows the title: `GLD HARMONIZATION`, the survey
    name and `plan`. Under it, the rule `what this run does` lists five steps,
    and it marks each step free or billable. Only the third step,
    `run 9 agents in order`, is billable. The page also
-   shows the maximum number of model calls for the run: 180 in all. The page
-   calls a model call a "request".
+   shows the maximum number of model requests for the selected run. This is
+   a ceiling, not the number of requests that every run will use.
 
    At the plan page, any typed answer other than `yes` opens the planning
    agent, and the planning agent is billable. Type `yes` in full to start the
@@ -706,9 +743,13 @@ The screen goes through these steps:
    A card of a minimum age that comes from the data keeps the `s` key, so
    that you can give a documented age.
 
-The run writes everything into `Work\harmonization`. It writes nothing into
-`Programs` or `Data\Harmonized`. The harmonization code of each card is in a
-file named `rendered-block.do`.
+The run saves cards and their code under `Work\harmonization`; each card's
+code is in `rendered-block.do`. After a whole-survey review, automatic
+finalization creates and tests the do-file in Stata. A complete verified file
+goes into `Programs`; unfinished drafts and reports stay in Work. Section
+and Tier 1 runs do not automatically finalize the do-file. The normal section
+pauses are unchanged. See the [export guide](../Codes/harmonization/export-do.md)
+for finalization from saved approvals with `--export-do`.
 
 ### Know what is billable
 
@@ -716,10 +757,12 @@ file named `rendered-block.do`.
 |---|---|---|
 | `harmonization-readiness` | DATA (the data check and the conversion), the move to the archive, the filing | The data agent, DOCUMENTS (doc-review), the `doc agent`, the chat, a new doc check after the data agent or the chat changes the survey (it asks first) |
 | `harmonization-prep` | READINESS (the check of the readiness result), PROFILE, the second LABELS question (it writes the chosen labels), ASSEMBLY | A new doc check at READINESS (it asks first), the first LABELS question, DATASETS, KEYS, the prep agent |
-| `harmonization` | The plan page, the input that the run builds for each agent, the checks, the keys `a`, `k` and `c`, the benchmark fetch | The find and the fill of each agent, the planning agent, the key `s` |
+| `harmonization` | The plan page, the input that the run builds for each agent, the checks, the keys `a`, `k` and `c`, the benchmark fetch, initial do-file generation and Stata tests | The find and the fill of each agent, missing prerequisites' sessions, the planning agent, the key `s`, automatic code repair after failed finalization checks |
 
 Each message in an `s` conversation can make up to 10 model calls. An agent
 session stops after 3 requests in a row with no progress.
+Automatic finalization has a separate repair limit of 10 requests and three
+repair drafts. These requests are outside the harmonization-session ceiling.
 
 ### Stop and resume a run
 
@@ -752,7 +795,8 @@ run also counts the stop as a skip.
 In an `s` conversation, Esc stops only the current message. The gateway can
 still bill a message that you stopped.
 
-To resume `harmonization`, type the same command again. The plan page asks
+To resume `harmonization`, type the same command again, keeping its `--section`
+or `--tier 1` flag when used. The whole-run plan page asks
 `Continue where you left off at <variable>?`. Type `yes`. The run starts at
 the first variable that has no decision.
 

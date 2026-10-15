@@ -719,6 +719,38 @@ Existing destination files are not overwritten. See
 [export-do.md](export-do.md) for the behavior and installation release
 boundary. The published `0.1.0-rc1` package does not include this flow.
 
+### Section prerequisites and tier 1
+
+Owner, 2026-10-15: JOB should begin with age, minimum labor age and labor
+status when needed. A separate tier 1 run should use one shared find/fill
+agent for the shortened selection. Reuse the existing infrastructure.
+
+`run_selection.py` schedules missing prerequisites from the existing catalog,
+including education age inputs and classification version companions.
+The front door passes this selection to `section_run.run_agent`; prerequisite
+groups expose only their needed variables to find/fill. Existing full section
+payloads stay reusable. Current approved results load across regular and tier
+runs, without resurrecting an older decision over a newer current pointer.
+
+`--tier 1` selects 13 priorities and six support variables through a virtual
+TIER1 catalog entry; it does not enter the nine-agent full run. It uses the
+existing find, fill, tools, schema validation and colored cards. The normal
+find also records the cited labor universe, so this bundle needs no separate
+labor questionnaire read. The find permits 10 requests and the fill 20,
+with the existing stop after three requests without progress.
+
+Same-batch dependencies stay draft references until their parents are
+approved. Runtime binds them to the real approved result for calculation and
+Stata rendering, while retaining the original accepted proposal and receipt.
+Saved drafts participate in cycle checks on resume. Review follows dependency
+order; skip never supplies a parent value. Current source modes participate in
+the existing stale-work warning even when the user switches run mode.
+
+Tier and section selections stop after review, as section runs did before.
+The whole run and `--export-do` retain the finalization flow above. Validation
+uses scripted model replies through real payload, dispatch, execution, card,
+approval, replay and export stages; no paid calls are part of these checks.
+
 ### Activities (separate from the builds)
 
 1. Audit the consistency between each VAR page and its contract. Owner,
