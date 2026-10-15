@@ -372,8 +372,33 @@ def _official_source(module):
     }[module]
 
 
-def _runtime_compatibility(variable, policy):
-    allowed = set(policy['allowed_strategies'])
+def _compiled_capabilities(variable, contract, output):
+    """Read the capabilities actually offered by the generated schema pair.
+
+    Shared operations are added during compilation, so the raw variable
+    policy alone is not a complete capability declaration.
+    """
+    allowed = contract['properties']['construction']['properties']['strategy']['enum']
+    shapes = output['properties']['construction']['oneOf']
+    strategies = {shape['properties']['strategy']['const'] for shape in shapes
+                  if 'strategy' in shape.get('properties', {})}
+    operations = [shape['properties']['operation']['const'] for shape in shapes
+                  if 'operation' in shape.get('properties', {})]
+    if strategies != set(allowed):
+        raise ValueError('Compiled contract/output strategies differ: ' + variable)
+    if operations != contract['x-gld'].get('operations', []):
+        raise ValueError('Compiled contract/output operations differ: ' + variable)
+    return {
+        'allowed_strategies': allowed,
+        'operations': operations,
+        'legacy_calculation_expression': any(
+            shape.get('properties', {}).get('strategy') == {'const': 'calculation_or_derivation'}
+            and 'expression' in shape['properties'] for shape in shapes),
+    }
+
+
+def _runtime_compatibility(variable, capabilities):
+    allowed = set(capabilities['allowed_strategies'])
     fully_supported = allowed & {
         'verified_gld_variable_retained', 'direct_copy',
         'recode_or_standardize', 'fixed_value_or_metadata',
@@ -383,14 +408,10 @@ def _runtime_compatibility(variable, policy):
     review_operations = ['condition:contains_any', 'condition:contains_all']
     if 'classification_crosswalk' in allowed:
         conditional.append('classification_crosswalk[supplied_validated_rows_required]')
-    # CHANGED (2026-10-08, the arithmetic operation): a policy with the
-    # operation arithmetic has no expression form in its output schema, so
-    # its calculation runs only through the operation, and it has no
-    # expression review case.
-    if 'calculation_or_derivation' in allowed and 'arithmetic' in policy.get('operations', []):
-        conditional.append('calculation_or_derivation[operation_arithmetic_only]')
-    elif 'calculation_or_derivation' in allowed:
-        conditional.append('calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]')
+    if 'calculation_or_derivation' in allowed:
+        conditional.append('calculation_or_derivation[closed_operations]')
+    if capabilities['legacy_calculation_expression']:
+        conditional.append('calculation_or_derivation[legacy_expression_review_required]')
         review_operations.extend([
             'expression:extract_year', 'expression:extract_month',
             'expression:completed_years', 'expression:age_at_interview',
@@ -408,19 +429,18 @@ def _runtime_compatibility(variable, policy):
     # does not use one.
     return {
         'runtime_adapter_commit': '9211703240befdfa4da03b7566830b7c08a2f270',
+        'runtime_capability_source': 'current_compiled_contract_and_output_schema',
         'runtime_constructive_case': 'SUPPORTED_SUBSET',
         'runtime_fully_supported_strategies': '|'.join(sorted(fully_supported)),
         'runtime_conditionally_supported_strategies': '|'.join(conditional),
         'runtime_review_required_strategy_cases': '|'.join(review_strategies),
         'runtime_review_required_operation_cases': '|'.join(review_operations),
-        # CHANGED (2026-10-01, B2 new constructions): the closed operations of
-        # the policy, which code runs in Python and in Stata.
-        'runtime_closed_operations': '|'.join(policy.get('operations', [])),
+        'runtime_closed_operations': '|'.join(capabilities['operations']),
         'runtime_verdict': 'REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES',
     }
 
 
-def _probe(variable, policy):
+def _probe(variable, capabilities):
     proposal = constructive_proposal(variable)
     constructive = 'PASS'
     detail = ''
@@ -431,7 +451,7 @@ def _probe(variable, policy):
         detail = f'{type(exc).__name__}: {exc}'.replace('\n', ' ')[:500]
 
     forbidden = next(strategy for strategy in ALL_STRATEGIES
-                     if strategy not in policy['allowed_strategies'])
+                     if strategy not in capabilities['allowed_strategies'])
     invalid = copy.deepcopy(proposal)
     invalid['construction']['strategy'] = forbidden
     try:
@@ -456,8 +476,10 @@ def _probe(variable, policy):
     else:
         operation_result = 'FAIL_ACCEPTED'
     operation_case = ('calculation_strategy_forbidden_and_unknown_operator' if
-                      'calculation_or_derivation' not in policy['allowed_strategies'] else
-                      'unknown_operator_outside_declared_expression_enum')
+                      'calculation_or_derivation' not in capabilities['allowed_strategies'] else
+                      'unknown_operator_outside_declared_expression_enum'
+                      if capabilities['legacy_calculation_expression'] else
+                      'calculation_expression_not_in_compiled_schema')
 
     revision_results = []
     missing_revisions = copy.deepcopy(proposal)
@@ -662,6 +684,12 @@ def build_document(alignment=None):
         p.stem.removeprefix('contract_'): json.loads(p.read_text())
         for p in (ROOT / 'contract schema').glob('contract_*.json')
     }
+    capabilities = {
+        variable: _compiled_capabilities(
+            variable, contracts[variable],
+            json.loads((ROOT / 'output schema' / f'output_{variable}.json').read_text()))
+        for variable in policies
+    }
     rows = []
     for variable in initial:
         initial_scope = ('deferred' if variable == 'educat_isced' else
@@ -732,7 +760,7 @@ def build_document(alignment=None):
             'authority': kind,
             'issue': issue,
             'resolution': resolution,
-            'allowed_strategies': '|'.join(policies[variable]['allowed_strategies']) if variable in policies else '',
+            'allowed_strategies': '|'.join(capabilities[variable]['allowed_strategies']) if variable in policies else '',
             'constructive_probe': 'NOT_APPLICABLE',
             'constructive_probe_detail': '',
             'unsupported_strategy_case': 'NOT_APPLICABLE',
@@ -743,6 +771,7 @@ def build_document(alignment=None):
             'extra_dependency_revision_probe': 'NOT_APPLICABLE',
             'malformed_dependency_revision_probe': 'NOT_APPLICABLE',
             'runtime_adapter_commit': '',
+            'runtime_capability_source': '',
             'runtime_constructive_case': 'NOT_APPLICABLE',
             'runtime_fully_supported_strategies': '',
             'runtime_conditionally_supported_strategies': '',
@@ -757,8 +786,8 @@ def build_document(alignment=None):
              row['unsupported_operation_case'], row['unsupported_operation_probe'],
              row['missing_dependency_revisions_probe'],
              row['extra_dependency_revision_probe'],
-             row['malformed_dependency_revision_probe']) = _probe(variable, policies[variable])
-            row.update(_runtime_compatibility(variable, policies[variable]))
+             row['malformed_dependency_revision_probe']) = _probe(variable, capabilities[variable])
+            row.update(_runtime_compatibility(variable, capabilities[variable]))
         rows.append(row)
     baseline = sources['official_gld_audit_baseline']
     summary = {
@@ -800,12 +829,12 @@ def build_document(alignment=None):
         },
     }
     return {
-        'audit_version': '1.2',
+        'audit_version': '1.3',
         'audit_scope': {
             'checked': [
                 'catalog scope', 'manual heading presence', 'template block presence',
                 'canonical and template labels', 'value-label code/text domains',
-                'schema construction and rejection probes', 'runtime capability declarations',
+                'schema construction and rejection probes', 'current compiled runtime capability declarations',
             ],
             'not_checked': 'General semantic requirement prose is not compared with the official manuals. Targeted regression tests cover selected high-risk rules.',
         },
@@ -819,6 +848,10 @@ def build_document(alignment=None):
             'template_sha256': alignment['template_sha256'],
         },
         'runtime_adapter_baseline': sources['runtime_adapter_audit_baseline'],
+        'runtime_capability_basis': (
+            'Capability declarations come from the current compiled contracts and '
+            'output schemas. The pinned adapter baseline remains historical '
+            'template evidence, not a claim that its commit implements later operations.'),
         'catalog_guidance_baseline': {
             'repository': 'gronert-m/gld-ai-agent',
             'default': {
@@ -871,7 +904,7 @@ def render_markdown(document):
         'The four true automatic derivatives are `educat4`, `educat5`, `industrycat4`, and `occup_skill`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
         'The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` are deferred. The official template only creates blank placeholders for them. The owner deferred `subnatidsurvey` on 2026-09-30: it needs the official report to see how the results were disaggregated. The owner deferred the other three on the same day: "can we remove t_hours_total and t_hours-others here and njobs?"', '',
         'The owner also deferred `panel` on 2026-09-30 ("lets ignore panel for now") and every second-job variable ("Lets not code secondary employment for now"): `empstat_2`, `ocusec_2`, `industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`, `occup_2`, `whours_2`, and the automatic `industrycat4_2` and `occup_skill_2`.', '',
-        'Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable. The closed operations of `runtime_closed_operations` (builds B2, B3 and B4b: `date_year`, `date_month`, `pad_two_digit`, `pad_full`, `concatenate_padded`, `isic_broad_group`, `isco_major_group`, `divide_by_periods` and `band_midpoint`) run in Python and in Stata; the expression operators, among them `extract_year`, `extract_month` and `concatenate`, stay review-required.', '',
+        'Runtime capability declarations come from the current compiled contract and output schemas, including shared arithmetic for every numeric output. `runtime_closed_operations` records the actual operation shapes, and `allowed_strategies` includes strategies added during compilation. The historical adapter baseline remains pinned at `9211703240befdfa4da03b7566830b7c08a2f270` for template evidence; it does not date or certify later operations. Legacy expression shapes, donor-mean imputation, and multi-response storage retain explicit review cases. Execution and Python/Stata parity are established by runtime tests, not this structural audit.', '',
         f"Proposal schema `{catalog.PROPOSAL_SCHEMA_VERSION}` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.", '',
         '## Template labels and value labels', '',
         'Every one of the 73 variables has exactly one `**variable**` heading in its mapped official manual and exactly one `<_variable_>` block in the official template. These checks are generated from the pinned bytes; missing or duplicate headings/tags stop audit generation.', '',

@@ -133,7 +133,7 @@
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified GLD household size after reconciling it with person-record coverage.",
       "direct_copy": "Copy reported household size only when consistent with the documented household membership and roster coverage.",
-      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain. Code does this with the operation household_count on the approved hhid (User decision)."
+      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain. Code does this with the operation household_count on the approved hhid (User decision). The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -180,7 +180,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "household_count"
+      "household_count",
+      "arithmetic"
     ]
   }
 }

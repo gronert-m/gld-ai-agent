@@ -33,7 +33,8 @@
             "verified_gld_variable_retained",
             "direct_copy",
             "recode_or_standardize",
-            "multi_question_construction"
+            "multi_question_construction",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -142,7 +143,8 @@
       "verified_gld_variable_retained": "Retain a verified GLD current-attendance indicator.",
       "direct_copy": "Copy an explicit current-attendance source already using 0/1 meanings.",
       "recode_or_standardize": "Map documented current-attendance responses to 1 or explicit eligible nonattendance to 0.",
-      "multi_question_construction": "Combine explicit current-attendance questions or documented split routes within their proper respondent universes."
+      "multi_question_construction": "Combine explicit current-attendance questions or documented split routes within their proper respondent universes.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -186,6 +188,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

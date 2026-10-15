@@ -20,7 +20,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 0.1.0-rc4: arithmetic for survey weights (hash: pending)
+## 0.1.0-rc5: shared arithmetic for numeric variables (hash: pending)
+
+What changed: arithmetic is available to every active numeric GLD output,
+including integer variables and numeric category codes. The initial agent
+and the change agent receive the same capability. There is no separate list
+of variable names to enable for a calculation. The schema builder derives
+the capability from the variable's output type.
+
+Why: the earlier code limited arithmetic to a few named variables. A simple
+request could fail even though the calculation engine already knew how to
+perform it. Adding weights fixed one case but kept that unnecessary limit.
+
+What you will see: request a numeric formula in the variable's conversation.
+The agent submits a revised proposal, code recalculates the result, and the
+card shows the formula, missing-value counts and updated statistics. GLD
+definitions, category and integer checks, missing handling and source
+preservation still apply. Labor-status calculations retain the labor-age
+rule. The exported Stata code uses the same formula. Updating an existing
+survey may ask to rebuild affected section payloads; the prompt identifies
+the decisions that need fresh review and keeps their earlier files.
+
+## 0.1.0-rc4: arithmetic for survey weights (hash: 0e741a8c)
 
 What changed: the agent can use the existing arithmetic operation for
 weight and weight_q, including a documented source weight multiplied by

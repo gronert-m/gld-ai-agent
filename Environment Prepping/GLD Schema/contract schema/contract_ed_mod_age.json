@@ -31,7 +31,8 @@
         "strategy": {
           "enum": [
             "verified_gld_variable_retained",
-            "fixed_value_or_metadata"
+            "fixed_value_or_metadata",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -126,7 +127,8 @@
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the school attendance question.",
-      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question. Use 0 when the question applies to all ages."
+      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question. Use 0 when the question applies to all ages.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -177,7 +179,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "data_minimum"
+      "data_minimum",
+      "arithmetic"
     ]
   }
 }

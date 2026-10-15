@@ -133,7 +133,7 @@
       "verified_gld_variable_retained": "Retain an existing verified interview-start month.",
       "direct_copy": "Copy a source field that records interview-start month.",
       "recode_or_standardize": "Normalize documented month codes or storage representation.",
-      "calculation_or_derivation": "Extract month from a supported interview date; if household and individual dates differ, use the earliest applicable start.",
+      "calculation_or_derivation": "Extract month from a supported interview date; if household and individual dates differ, use the earliest applicable start. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks.",
       "fixed_value_or_metadata": "Assign a single month only when documented interviewing dates establish that value for the affected records."
     },
     "semantic_requirements": [
@@ -180,7 +180,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "date_month"
+      "date_month",
+      "arithmetic"
     ]
   }
 }
