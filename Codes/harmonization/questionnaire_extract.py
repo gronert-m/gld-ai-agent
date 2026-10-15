@@ -212,7 +212,7 @@ def map_slice(survey: Path | str, documents: Any,
         sections = list(dict.fromkeys(
             section_session.schema_catalog.agent_of(name) for name in variables or []))
         slices = [found for code in sections if code is not None
-                  for found in [use.slice_for(survey, documents, code)]
+                  for found in [use.slice_for(survey, documents, code, extra_agent="TIER1")]
                   if found is not None]
         if not slices:
             return None
@@ -227,14 +227,31 @@ def map_slice(survey: Path | str, documents: Any,
         return None
 
 
+def _show_map_read(slice_: dict | None, say: Callable | None) -> None:
+    try:
+        _docmap_use()
+        import docmap_view
+        for line in docmap_view.live_lines(slice_):
+            _say_line(say, line)
+    except Exception:
+        pass
+
+
 def _recall_check(survey: Path | str, documents: Any, agent: str,
-                  result: Any, source: str) -> None:
+                  result: Any, source: str, say: Callable | None = None) -> None:
     """The free recall check of an accepted find or read (Added
     2026-10-06, document map): code compares its cited pages and facts with
     the stored maps and writes docmap/recall.jsonl. It never stops a run."""
     try:
-        _docmap_use().recall_check(survey, documents, agent, result,
-                                   source=source)
+        sections = None
+        if agent == "TIER1" and isinstance(result, Mapping):
+            sections = list(dict.fromkeys(section_session.schema_catalog.agent_of(name)
+                                          for name in result.get("shortlist", {})))
+        records = _docmap_use().recall_check(survey, documents, agent, result,
+                                            source=source, sections=sections)
+        for record in records:
+            for flag in record.get("flags", []):
+                _say_line(say, "⚑ " + flag["said"])
     except Exception:  # noqa: BLE001 - the check is free and optional
         pass
 
@@ -669,8 +686,10 @@ class QuestionnaireReadSession:
         holder = documents.holder() if documents is not None else shared_payload
         self.provider = section_session.QuestionnaireToolProvider(
             holder, questionnaire_paths, page_form="once",
-            offered=documents.listed_pdfs if self.new_document else (),
-            attached=documents.attached if documents is not None else None)
+            offered=documents.pdf_ids if documents is not None else (),
+            attached=documents.attached if documents is not None else None,
+            block_maps=getattr(documents, "block_maps", None),
+            map_folder=getattr(documents, "map_folder", None))
         self.provider.progress = lambda text: self._tell(action=text)
         self.page_counts = section_session.questionnaire_page_counts(holder)
         self.attached = (documents.attached if documents is not None
@@ -1087,6 +1106,13 @@ class QuestionnaireReadSession:
                 tuple(sorted(asked)) if isinstance(asked, list) else None,
                 arguments.get("max_results", 12)))
             return section_session._canonical_json(found)
+        if name == "read_blocks" and self.provider.handles(name):
+            self._tell(action="reading " + ", ".join(str(x) for x in arguments.get("block_ids", [])))
+            read = self.provider.read_blocks(arguments, request=self.observed_requests + 1)
+            if read.fresh:
+                self._progress = True
+            # A pointer miss is not a model refusal. The agent can read a page.
+            return read.reply
         if name == "read_questionnaire_pages" and self.provider.handles(name):
             self._tell(action=self._pages_words(arguments))
             pages = self.provider.read_pages(
@@ -2154,11 +2180,12 @@ def read_or_load(
         # CHANGED (2026-10-06, document map): the LS slice of the map.
         document_map=map_slice(survey, documents, EXTRACT_FIND_SECTION),
     )
+    _show_map_read(session.document_map, say)
     extract = _kept_run(session, what="questionnaire extract", say=say)
     if not session.saved:
         save(extract)
     _recall_check(survey, documents, EXTRACT_FIND_SECTION, extract,
-                  source=questionnaire_log.EXTRACT_SOURCE)
+                  source=questionnaire_log.EXTRACT_SOURCE, say=say)
     _log_result(root, extract, documents, session,
                 source=questionnaire_log.EXTRACT_SOURCE,
                 revision=payload.revision,
@@ -2575,13 +2602,14 @@ def find_or_load(
         # 2026-10-08: "ok yes please remove that tool out of find and
         # fill". It was added on 2026-10-07 (calculation tool).
     )
+    _show_map_read(session.document_map, say)
     find = _kept_run(session, what=f"{section} find", say=say)
     if session.dropped:
         _say_line(dim, dropped_line(section, session.dropped))
     if not session.saved:
         save(find)
     _recall_check(survey, documents, section, find,
-                  source=questionnaire_log.FIND_SOURCE.format(section=section))
+                  source=questionnaire_log.FIND_SOURCE.format(section=section), say=say)
     _log_result(root, find, documents, session,
                 source=questionnaire_log.FIND_SOURCE.format(section=section),
                 revision=payload.revision,

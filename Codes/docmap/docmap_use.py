@@ -54,6 +54,7 @@ if str(HERE) not in sys.path:
 import docmap_claims as claims  # noqa: E402
 import docmap_store as store  # noqa: E402
 import docmap_topics as topics  # noqa: E402
+import docmap_blocks as blocks  # noqa: E402
 
 QUOTE_CHARS = 120
 # The recall facts: the field of a find question and the map fact it shows.
@@ -153,7 +154,7 @@ def _model_routing(held: Mapping[str, Any]) -> bool:
 
 
 def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
-           recall: Mapping[str, Any] | None) -> dict[str, Any]:
+           recall: Mapping[str, Any] | None, extra_agent: str | None = None) -> dict[str, Any]:
     """The slice entry of one mapped document."""
     refuted = set((recall or {}).get("refuted") or [])
     entry: dict[str, Any] = {
@@ -170,6 +171,9 @@ def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
         if NO_QUESTIONS not in refuted:
             entry["questions"] = "none (hint)"
     else:
+        if blocks.has_blocks(held):
+            entry["blocks"] = section.get("blocks", [])
+            entry["reading"] = "blocks"
         pages = _pages_of(section.get("pages"))
         own_pages = set(pages) | {
             int(point["page"]) for point in section.get("filter") or []
@@ -202,6 +206,11 @@ def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
     if outside:
         entry["earlier_find"] = ("an earlier find of this agent also cited "
                                  f"pages {_ranges(outside)}")
+    extra = sorted({int(flag["page"]) for flag in held.get("flags", [])
+                    if flag.get("code") == "read_past" and flag.get("agent") in {agent, extra_agent}
+                    and isinstance(flag.get("page"), int)})
+    if extra:
+        entry["extra_pages"] = extra
     outline = held.get("outline") or {}
     features = held.get("features") or {}
     routing = features.get("skip_rules") or {}
@@ -222,7 +231,8 @@ def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
 
 
 def slice_for(survey: Path | str, documents: Any, agent: str, *,
-              folder: Path | str | None = None) -> dict[str, Any] | None:
+              folder: Path | str | None = None,
+              extra_agent: str | None = None) -> dict[str, Any] | None:
     """The ``document_map`` part of an opening for ``agent``, or None when
     no listed document has a valid map with model facts."""
     try:
@@ -240,7 +250,7 @@ def slice_for(survey: Path | str, documents: Any, agent: str, *,
             if held is not None and held.get("status") in store.MODEL_STATUSES \
                     and store.is_valid(held, current):
                 mapped.append(_entry(item, held, str(agent),
-                                     recall.get((sha, str(agent)))))
+                                     recall.get((sha, str(agent))), extra_agent))
             elif ref.suffix.lower() == ".pdf" and "Questionnaires" in ref.parts:
                 missing.append(ref.name)
         if not mapped:
@@ -287,7 +297,8 @@ def _cited(result: Mapping[str, Any]) -> dict[str, dict[str, set[int]]]:
 
 def recall_check(survey: Path | str, documents: Any, agent: str,
                  result: Any, *, source: str,
-                 folder: Path | str | None = None) -> list[dict[str, Any]]:
+                 folder: Path | str | None = None,
+                 sections: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """Compare an accepted find or LS read with the maps, and append one
     line for each mapped document that it cited to recall.jsonl. Returns
     the lines. Never raises."""
@@ -311,6 +322,13 @@ def recall_check(survey: Path | str, documents: Any, agent: str,
                 continue
             pages = held_cited["pages"]
             section = (held.get("sections") or {}).get(str(agent))
+            if sections is not None:
+                # A bundled find owns the union of its sections, not an
+                # invented section named TIER1 in the document map.
+                selected = [held.get("sections", {}).get(code, {}) for code in sections]
+                section = {"pages": [pair for entry in selected for pair in entry.get("pages", [])],
+                           "filter": [point for entry in selected for point in entry.get("filter", [])],
+                           "not_printed": []}
             refuted: list[str] = []
             if section is None:
                 inside: set[int] = set()
@@ -338,6 +356,10 @@ def recall_check(survey: Path | str, documents: Any, agent: str,
                 "refuted": refuted,
             }
             store.append_line(where, store.RECALL, line)
+            if blocks.has_blocks(held):
+                line["flags"] = [flag for page in outside
+                                 if (flag := blocks.save_flag(where, held, "read_past",
+                                                              agent=str(agent), page=page))]
             lines.append(line)
         return lines
     except Exception:  # noqa: BLE001 - the check is free and never stops a run
@@ -348,6 +370,29 @@ def recall_lines(folder: Path | str) -> list[str]:
     """One line for each document and agent of recall.jsonl (the latest
     check), for the command."""
     found = []
+    for path in sorted(Path(folder).glob("*.json")):
+        held = store.load(folder, path.stem)
+        if not held:
+            continue
+        name = held["document"]["file"]
+        mode = held.get("reading", {}).get("mode", "pages")
+        detail = (f"by question   {blocks.question_count(held)} mapped" if blocks.has_blocks(held)
+                  else "whole" if mode == "attach" else "by page")
+        flags = held.get("flags", [])
+        found.append(f"{name}   {detail}" + ("   no flag" if not flags else ""))
+        for flag in flags:
+            agent, page = flag.get("agent"), flag.get("page")
+            if flag.get("code") == "read_past":
+                said = f"{agent}    page {page}   used by the {agent} find, not in its map: added to the next map"
+            elif flag.get("code") == "scan_page":
+                said = f"page {page} is a scan: read whole"
+            elif flag.get("code") == "fallback_pages":
+                said = "map failed: read by pages"
+            else:
+                said = flag["said"]
+            found.append("  ⚑ " + said)
+    if found:
+        return found
     for (sha, agent), line in sorted(_latest_recall(Path(folder)).items(),
                                      key=lambda pair: (pair[0][1], pair[0][0])):
         refuted = ", ".join(line.get("refuted") or []) or "none"

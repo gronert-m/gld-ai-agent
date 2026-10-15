@@ -125,6 +125,8 @@ class DocumentSet:
     questionnaire_ids: frozenset[str] = frozenset()
     ddi: tuple[dict, ...] = ()
     same_as: tuple[tuple[str, str], ...] = ()
+    block_maps: dict[str, dict] = field(default_factory=dict)
+    map_folder: Path | None = None
 
     @property
     def pdf_ids(self) -> tuple[str, ...]:
@@ -144,7 +146,7 @@ class DocumentSet:
         """True when the list holds a Doc/Questionnaires PDF that is not
         attached, or a document that the payload manifest does not list (a
         Doc/Technical file or a DDI codebook). A session with no new
-        document keeps the opening, the tools and the checks of before."""
+        document keeps its opening and checks. Page tools remain available."""
         questionnaire_pdfs = [item for item in self.pdf_ids
                               if item in self.questionnaire_ids]
         return (any(item not in self.attached for item in questionnaire_pdfs)
@@ -355,6 +357,7 @@ class PlanView:
     listed: bool = False
     same_as: Mapping[str, str] = field(default_factory=dict)
     technical: int = 0
+    readings: Mapping[str, dict] = field(default_factory=dict)
 
 
 # The sha256 of an empty file. technical_count leaves empty files out.
@@ -404,9 +407,30 @@ def plan_view(survey: Path | str, held: Any) -> PlanView:
     attached = frozenset(item.ref for item in counted) \
         if counted and sum(item.pages for item in counted) <= limit \
         else frozenset()
+    readings = {item.ref: reading_info(survey, item.path, item.sha256) for item in counted}
+    attached = frozenset(ref for ref in attached if not readings[ref].get("by_blocks")
+                         and not readings[ref].get("force_pages"))
     return PlanView(attached=attached,
                     listed=any(item.ref not in attached for item in pdfs),
-                    same_as=same_as, technical=technical_count(survey))
+                    same_as=same_as, technical=technical_count(survey), readings=readings)
+
+
+def reading_info(survey: Path, path: Path, sha: str) -> dict:
+    """Reading facts only. A map is optional and never stops document access."""
+    try:
+        module = str(HERE.parent / "docmap")
+        if module not in sys.path:
+            sys.path.insert(0, module)
+        import docmap_blocks
+        held = docmap_blocks.load_for(survey, sha)
+        reading = (held or {}).get("reading") or docmap_blocks.measure(path, sha)
+        return {"reading": reading, "by_blocks": docmap_blocks.has_blocks(held),
+                "mapped": docmap_blocks.question_count(held or {}), "held": held,
+                # No new map means today's attach behavior, including old
+                # page maps. A saved fallback explicitly asks for pages.
+                "force_pages": bool((held or {}).get("reading")) and reading.get("mode") == "pages"}
+    except Exception:
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +542,16 @@ def document_set(survey: Path | str, shared: Mapping[str, Any], *,
     base = _questionnaire_holder(shared)
     key = (str(root), _canonical_sha(base), _technical_key(root, save_hashes),
            limit, chosen, _canonical_sha(_column_names(shared)))
+    # Maps can gain flags or be rebuilt during this process. Include their
+    # small saved records in the set key; never retain an old attach choice.
+    readings = {str(item["id"]): reading_info(root, root / item["ref"], item.get("sha256", ""))
+                for item in base["documents"]}
+    map_folder = _map_folder(root)
+    try:
+        map_stamp = map_folder.stat().st_mtime_ns if map_folder else 0
+    except OSError:
+        map_stamp = 0
+    key = (*key, _canonical_sha(readings), map_stamp)
     if key in _SETS:
         return _SETS[key]
     technical = _technical(root, shared, chosen, save_hashes)
@@ -534,6 +568,8 @@ def document_set(survey: Path | str, shared: Mapping[str, Any], *,
         ddi.append(book)
     documents = [*base["documents"], *sorted(
         technical.documents, key=lambda item: str(item["ref"]).casefold())]
+    for item in technical.documents:
+        readings[str(item["id"])] = reading_info(root, root / item["ref"], item.get("sha256", ""))
     files = [*base.get("files", []), *sorted(
         [*technical.files,
          *({"id": book["id"], "ref": book["ref"], "sha256": book["sha256"],
@@ -556,6 +592,9 @@ def document_set(survey: Path | str, shared: Mapping[str, Any], *,
     attached = frozenset(str(item["id"]) for item in counted) \
         if counted and sum(int(item.get("pages") or 0) for item in counted) <= limit \
         else frozenset()
+    attached = frozenset(identity for identity in attached
+                         if not readings.get(identity, {}).get("by_blocks")
+                         and not readings.get(identity, {}).get("force_pages"))
     facts = tuple(_facts(root, item, attached=str(item["id"]) in attached,
                          pdf=True, questionnaire=str(item["id"]) in questionnaire_ids,
                          same=same_as.get(str(item["id"])),
@@ -574,9 +613,20 @@ def document_set(survey: Path | str, shared: Mapping[str, Any], *,
         questionnaire_ids=questionnaire_ids,
         ddi=tuple({"id": book["id"], "path": book["path"],
                    "sha256": book["sha256"], "ref": book["ref"]} for book in ddi),
-        same_as=tuple(sorted(same_as.items())))
+        same_as=tuple(sorted(same_as.items())),
+        block_maps={identity: info["held"] for identity, info in readings.items()
+                    if info.get("by_blocks")},
+        map_folder=_map_folder(root))
     _SETS[key] = result
     return result
+
+
+def _map_folder(survey: Path) -> Path | None:
+    try:
+        import docmap_store
+        return docmap_store.folder_for(survey)
+    except Exception:
+        return None
 
 
 def holder(survey: Path | str, shared: Mapping[str, Any]) -> dict:

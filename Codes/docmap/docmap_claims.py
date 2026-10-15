@@ -192,6 +192,8 @@ def _point(part: Part, item: Any, where: str, errors: list[str],
     held = {"page": page, "quote": quote, "check": check}
     if "value" in item:
         held["value"] = item.get("value")
+    if "block_id" in item:
+        held["block_id"] = item["block_id"]
     return held
 
 

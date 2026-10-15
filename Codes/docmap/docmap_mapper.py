@@ -60,8 +60,10 @@ import docmap_claims as claims  # noqa: E402
 import docmap_outline as outline_module  # noqa: E402
 import docmap_store as store  # noqa: E402
 import docmap_topics as topics  # noqa: E402
+import docmap_blocks as blocks  # noqa: E402
 
 PROMPT_PATH = HERE / "prompts" / "document-map.md"
+BLOCK_PROMPT_PATH = HERE / "prompts" / "document-blocks.md"
 ANSWER_SCHEMA_PATH = HERE / "schemas" / "document_map_answer.schema.json"
 MAP_SCHEMA_PATH = HERE / "schemas" / "document_map.schema.json"
 SYSTEM_SENTENCE = (
@@ -111,10 +113,11 @@ def answer_schema() -> dict[str, Any]:
     return json.loads(ANSWER_SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
-def prompt_text() -> str:
+def prompt_text(mode: str = "pages") -> str:
     """The prompt with the topic list. ``{{OUTPUT_SCHEMA}}`` and
     ``{{FILE_CONTEXT}}`` stay: the adapter fills them."""
-    return PROMPT_PATH.read_text(encoding="utf-8").replace(
+    path = BLOCK_PROMPT_PATH if mode == "blocks" else PROMPT_PATH
+    return path.read_text(encoding="utf-8").replace(
         "{{TOPICS}}", topics.prompt_lines())
 
 
@@ -140,6 +143,10 @@ def schema_errors(obj: Any) -> list[str]:
     return found[:claims.MAX_ERRORS]
 
 
+def block_prompt_sha256() -> str:
+    return hashlib.sha256((prompt_sha256() + prompt_text("blocks")).encode("utf-8")).hexdigest()
+
+
 class ClaimError(ValueError):
     """The answer fits the schema, but a page or a quote failed its check."""
 
@@ -151,8 +158,13 @@ class MapContracts:
     def __init__(self) -> None:
         self.raw = {"ai_classifier_schema": answer_schema()}
         self.parts: list[claims.Part] = []
+        self.mode = "pages"
 
     def validate_classifier_output(self, obj: Any) -> None:
+        if self.mode == "blocks":
+            # A block is a pointer. Parse it once after the call, then use
+            # pages if it cannot be read. Never spend a repair on boundaries.
+            return
         problems = schema_errors(obj)
         if problems:
             raise ValueError("The answer does not fit the schema:\n- "
@@ -179,6 +191,7 @@ class Document:
     model: bool
     kind: str = "pdf"
     pages: outline_module.Pages | None = None
+    reading: dict[str, Any] = field(default_factory=dict)
 
     @property
     def file(self) -> str:
@@ -298,6 +311,12 @@ def outline_record(document: Document) -> dict[str, Any]:
     }
     if problem:
         record["document"]["problem"] = problem
+    if document.kind == "pdf":
+        document.reading = blocks.decide(document.pages)
+        record["reading"] = document.reading
+        record["flags"] = []
+        for page in document.reading["measures"]["scan_pages"]:
+            blocks.flag(record, "scan_page", page=page)
     return record
 
 
@@ -335,7 +354,8 @@ class Plan:
 
     @property
     def max_calls(self) -> int:
-        return min(MAX_STEP_CALLS, len(self.groups) * ANSWERS_PER_GROUP)
+        return min(MAX_STEP_CALLS, sum(1 if group[0].document.reading.get("mode") == "blocks"
+                                      else ANSWERS_PER_GROUP for group in self.groups))
 
 
 def _clean(text: str) -> str:
@@ -356,6 +376,9 @@ def _left_pages(held: dict[str, Any] | None, total: int) -> list[int]:
 def _chunks(document: Document, pages: list[int]) -> list[Chunk]:
     texts = document.pages.texts if document.pages else []
     images = set(document.pages.image_pages if document.pages else [])
+    if document.reading.get("mode") == "blocks":
+        return [Chunk(document, pages, sum(len(texts[p - 1]) for p in pages),
+                      len(images & set(pages)))]
     found: list[Chunk] = []
     current: list[int] = []
     chars = count = 0
@@ -381,6 +404,12 @@ def _groups(chunks: list[Chunk]) -> list[list[Chunk]]:
     current: list[Chunk] = []
     pages = chars = images = 0
     for chunk in chunks:
+        if chunk.document.reading.get("mode") == "blocks":
+            if current:
+                groups.append(current)
+                current, pages, chars, images = [], 0, 0, 0
+            groups.append([chunk])
+            continue
         if current and (pages + len(chunk.pages) > MAX_CALL_PAGES
                         or chars + chunk.chars > MAX_CALL_CHARS
                         or images + chunk.images > MAX_CALL_IMAGES):
@@ -409,6 +438,9 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
     chunks: list[Chunk] = []
     for document in plan.documents:
         held = store.load(folder, document.sha256)
+        if held:
+            document.reading = held.get("reading", {"mode": "pages", "measures": {
+                "pages": held.get("document", {}).get("pages", 0)}})
         if document.model and held is not None \
                 and held.get("status") == store.MAPPED \
                 and store.is_valid(held, current):
@@ -425,6 +457,8 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
                 copy["document"]["folder"] = document.folder
                 copy.setdefault("receipt", {})["copied_from"] = str(source)
                 store.save(folder, copy)
+                document.reading = copy.get("reading", {"mode": "pages", "measures": {
+                    "pages": copy.get("document", {}).get("pages", 0)}})
                 if copy.get("status") == store.MAPPED:
                     plan.copied.append(document.file)
                     continue
@@ -441,7 +475,13 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
             plan.outlined.append(document.file)
             held = None
         elif stale_model or held.get("status") == store.OUTLINE_ONLY:
+            if not stale_model and held.get("reading", {}).get("reason") != "fallback":
+                # A free setting change can change how an outline is read.
+                # Keep a failed paid map in pages mode until a new map works.
+                store.save(folder, record)
             held = None
+        if document.reading.get("mode") == "attach":
+            continue
         if not document.model or record["document"].get("problem") \
                 or not record["document"]["pages"]:
             continue
@@ -460,24 +500,26 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
 # ---------------------------------------------------------------------------
 
 
-def _prompt_tokens() -> int:
+def _prompt_tokens(mode: str = "pages") -> int:
     schema = json.dumps(answer_schema(), sort_keys=True, indent=2)
-    text = prompt_text().replace("{{OUTPUT_SCHEMA}}", schema)
+    text = prompt_text(mode).replace("{{OUTPUT_SCHEMA}}", schema)
     return len(SYSTEM_SENTENCE + text) // CHARS_PER_TOKEN
 
 
 def estimate(plan: Plan) -> tuple[int, int]:
     """(input tokens, output tokens) of the plan, repairs included (A)."""
-    prompt = _prompt_tokens()
     tokens_in = tokens_out = 0
     for group in plan.groups:
+        prompt = _prompt_tokens(group[0].document.reading.get("mode", "pages"))
         sent = prompt + sum(chunk.chars // CHARS_PER_TOKEN
                             + PAGE_HEADER_TOKENS * len(chunk.pages)
                             + IMAGE_PAGE_TOKENS * chunk.images
                             for chunk in group)
-        tokens_in += sent
-        tokens_out += OUTPUT_TOKENS_PER_CALL + OUTPUT_TOKENS_PER_FILE * len(group)
-    return int(tokens_in * REPAIR_FACTOR), int(tokens_out * REPAIR_FACTOR)
+        by_blocks = group[0].document.reading.get("mode") == "blocks"
+        factor = 1 if by_blocks else REPAIR_FACTOR
+        tokens_in += int(sent * factor)
+        tokens_out += int((OUTPUT_TOKENS_PER_CALL + (0 if by_blocks else OUTPUT_TOKENS_PER_FILE * len(group))) * factor)
+    return tokens_in, tokens_out
 
 
 def _count(number: int, word: str) -> str:
@@ -491,6 +533,10 @@ def consent_lines(plan: Plan) -> list[str]:
     groups = len(plan.groups)
     # The box of the vertical screen shows three lines (blocks.Blocks.box).
     documents = len(plan.to_map)
+    if plan.groups and all(group[0].document.reading.get("mode") == "blocks" for group in plan.groups):
+        return [f"The model reads {_count(plan.pages, 'page')} once and marks each question.",
+                f"About {tokens_in:,} input and {tokens_out:,} output tokens (estimated).",
+                "If the map cannot be read, the agents read whole pages."]
     return [
         f"{_count(documents, 'document')} ({_count(plan.pages, 'page')}) "
         f"{'has' if documents == 1 else 'have'} no map. The model reads each "
@@ -556,10 +602,18 @@ def build_packet(survey_id: str, group: list[Chunk], *,
             text = texts[page - 1] if page - 1 < total else ""
             if page in image_pages:
                 name = f"f{number}-page-{page:03d}.pdf"
-                lines.append(f"[page {page}] no text layer: attached as {name}")
+                numbered = document.reading.get("mode") == "blocks" and blocks.usable_text(text)
+                lines.append(f"[page {page}] " + ("numbered text below; " if numbered else "no text layer: ")
+                             + f"attached as {name}")
+                if numbered:
+                    lines.extend(f"{i}: {line}" for i, line in enumerate(text.splitlines(), 1))
                 if with_images:
                     images.append({"name": name,
                                    "base64": _page_pdf(document.path, page)})
+                continue
+            if document.reading.get("mode") == "blocks":
+                lines.append(f"[page {page} | {len(text.splitlines())} lines]")
+                lines.extend(f"{i}: {line}" for i, line in enumerate(text.splitlines(), 1))
                 continue
             held = outline_module.text_hash(text)
             if held is not None and held in seen:
@@ -761,9 +815,24 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
                                   f"{MAX_STEP_CALLS} model calls")
             break
         hear("start", number, group)
-        packet, parts = build_packet(survey_id, group)
+        mode = group[0].document.reading.get("mode", "pages")
+        try:
+            packet, parts = build_packet(survey_id, group)
+        except Exception:
+            for chunk in group:
+                _fallback(plan.folder, chunk.document)
+            hear("failed", number, group, "map failed: read by pages")
+            continue
         if contracts is not None and hasattr(contracts, "parts"):
             contracts.parts = parts
+            contracts.mode = mode
+        # The existing adapter owns transport retries. Block answers get
+        # one attempt, with no schema or boundary repair.
+        if hasattr(adapter, "config"):
+            import dataclasses
+            adapter.config = dataclasses.replace(adapter.config, retry=dataclasses.replace(
+                adapter.config.retry, repair_attempts=0 if mode == "blocks" else REPAIRS))
+            adapter._prompt_text = prompt_text(mode)
         files = [chunk.document.file for chunk in group]
         record: dict[str, Any] = {"when": store.now(), "group": number,
                                   "files": files,
@@ -774,6 +843,9 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
         try:
             outcome = adapter.classify(packet)
         except Exception as error:  # noqa: BLE001 - transport, refusal, budget
+            if mode == "blocks":
+                for chunk in group:
+                    _fallback(folder, chunk.document)
             record["error"] = f"{type(error).__name__}: {error}"[:300]
             store.append_line(folder, store.RECEIPTS, record)
             reason = f"the model call failed: {type(error).__name__}"
@@ -801,6 +873,26 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
                        "errors": [str(error)[:600] for error in
                                   getattr(outcome, "errors", ())][:6]})
         obj = getattr(outcome, "obj", None)
+        if mode == "blocks":
+            entries = obj.get("documents", []) if isinstance(obj, dict) else []
+            for chunk, part in zip(group, parts):
+                entry = next((item for item in entries if isinstance(item, dict)
+                              and item.get("file") == part.label), None) if isinstance(entries, list) else None
+                kept = blocks.keep(entry, part.texts)
+                if kept is None:
+                    _fallback(folder, chunk.document)
+                    result.stopped.append((chunk.document.file, "map failed: read by pages"))
+                else:
+                    try:
+                        _save_blocks(folder, chunk.document, kept, calls, tokens_in, tokens_out)
+                        result.mapped.append(chunk.document.file)
+                    except Exception:
+                        _fallback(folder, chunk.document)
+                        result.stopped.append((chunk.document.file, "map failed: read by pages"))
+            record["prompt_sha256"] = block_prompt_sha256()
+            store.append_line(folder, store.RECEIPTS, record)
+            hear("done", number, group)
+            continue
         if not getattr(outcome, "valid", False) and schema_errors(obj):
             store.append_line(folder, store.RECEIPTS, record)
             reason = (f"the model answer failed its checks {calls} times")
@@ -840,6 +932,37 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
     return result
 
 
+def _fallback(folder: Path, document: Document) -> None:
+    """Keep the free facts and one flag. A failed map cannot stop readiness."""
+    try:
+        held = outline_record(document)
+        held["reading"].update(mode="pages", reason="fallback")
+        blocks.flag(held, "fallback_pages")
+        store.save(folder, held)
+    except Exception:
+        pass
+
+
+def _save_blocks(folder: Path, document: Document, entry: dict,
+                 calls: int, tokens_in: int, tokens_out: int) -> None:
+    held = outline_record(document)
+    # Existing fact checks stay, but never change a block or request a repair.
+    part = claims.Part(document.file, document.sha256, len(document.pages.texts),
+                       list(range(1, len(document.pages.texts) + 1)),
+                       document.pages.texts, document.pages.image_pages)
+    _, checked = claims.check_answer({"documents": [entry]}, [part])
+    sections = checked.get(document.file, {}).get("sections", {})
+    for agent, section in entry["sections"].items():
+        sections.setdefault(agent, {"filter": [], "not_printed": []})
+        sections[agent].update(pages=section["pages"], blocks=section["blocks"])
+    held.update(status=store.MAPPED, summary=str(entry.get("summary", ""))[:300],
+                blocks=entry["blocks"], sections=sections)
+    held["receipt"] = {"mapped_at": store.now(), "model_id": model_id(),
+                       "prompt_sha256": block_prompt_sha256(), "calls": calls,
+                       "input_tokens": tokens_in, "output_tokens": tokens_out}
+    store.save(folder, held)
+
+
 def _refuted(entry: dict[str, Any]) -> int:
     count = 0
     for section in (entry.get("sections") or {}).values():
@@ -852,7 +975,10 @@ def _refuted(entry: dict[str, Any]) -> int:
 
 def summary_line(plan: Plan, result: MapResult | None) -> str:
     """The one line of the DOCUMENT MAP block after the step."""
-    total = len([document for document in plan.documents if document.model])
+    total = len([document for document in plan.documents if document.model
+                 and document.reading.get("mode") != "attach"])
+    if total == 0:
+        return "light documents are read whole; no paid map is needed"
     mapped = len(plan.ready) + len(plan.copied) + (
         len(result.mapped) if result else 0)
     said = f"{mapped} of {total} documents mapped"

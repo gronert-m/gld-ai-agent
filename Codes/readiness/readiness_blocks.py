@@ -885,15 +885,20 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
     except Exception as error:  # noqa: BLE001 - the map never stops readiness
         run.map_line = f"the free outline failed ({type(error).__name__})"
         view.label("DOC MAP", view.state_text(blocks.NOT_RUN))
-        view.line(run.map_line[0].upper() + run.map_line[1:] + ".")
+        view.flag(run.map_line[0].upper() + run.map_line[1:] + ". Read by pages.")
         return
     mapped = [document for document in plan.documents if document.model]
     if not mapped:
         return
     view.label("DOC MAP", f"{len(mapped):,} "
                f"{'document' if len(mapped) == 1 else 'documents'}")
+    import docmap_view
+    for line in docmap_view.decision_lines(plan):
+        view.line(line)
     if not plan.groups:
         run.map_line = mapper.summary_line(plan, None)
+        for line in docmap_view.plan_lines(plan):
+            view.line(line, color="y" if line.startswith("⚑") else "g" if line.startswith("✓") else None)
         view.line(run.map_line[0].upper() + run.map_line[1:] + ".")
         return
     if backend is None or run.args.docs_live is False:
@@ -903,7 +908,7 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
                      else "you gave --no-docs."))
         return
     view.blank()
-    view.box(mapper.CONSENT_TITLE, mapper.consent_lines(plan))
+    view.box(docmap_view.consent_title(plan), mapper.consent_lines(plan))
     view.dim(DOCS_KEPT)
     view._last_question = "billable step: map the documents"
     answer = view.prompt(prep_screen.BILLABLE_PROMPT, back=False,
@@ -932,10 +937,12 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
                                 on_group=hear)
     except Exception as error:  # noqa: BLE001 - the map never stops readiness
         run.map_line = f"the map step failed ({type(error).__name__})"
-        view.fail(run.map_line[0].upper() + run.map_line[1:] + ". The free "
+        view.flag(run.map_line[0].upper() + run.map_line[1:] + ". The free "
                   "outline is kept.")
         return
     run.map_line = mapper.summary_line(plan, result)
+    for line in docmap_view.plan_lines(plan):
+        view.line(line, color="y" if line.startswith("⚑") else "g" if line.startswith("✓") else None)
     view.fact("map", run.map_line)
     if result.refuted:
         view.fact("refuted", f"{result.refuted:,} claim(s) failed the code "

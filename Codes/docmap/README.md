@@ -1,5 +1,48 @@
 # The document map
 
+## Reading by question
+
+Before a paid map, code measures each PDF page at four characters per text
+token. A dense page has at least `GLD_HEAVY_PAGE_TOKENS` (default 1500).
+The setting uses the normal user settings file, with the environment first.
+An invalid threshold keeps 1500 and does not stop a run.
+
+The free estimate assumes nine readers, one equal share each, 25% overlap
+for context, 1000 tokens per extra request, and 3000 tokens per image page.
+The mapping answer is estimated at 3000 output tokens. These are starting
+assumptions to measure, not a bill or a promised saving.
+
+Light PDFs need no paid map. A dense PDF within the attach limit uses
+questions when that estimate is lower. Above the limit, or with an unknown
+text measure, it keeps page reading. Until a dense PDF has a question map,
+the existing attach rule still applies. A saved question map changes the
+find's attachments, not the payload identity or its citations.
+
+The block prompt receives raw extracted text with numbered lines. The
+model chooses the question boundaries. `read_blocks(document_id, block_ids)`
+returns those lines with three lines on each side. A line past the page end
+returns the whole page. A scan returns the page image. Bad or empty maps
+fall back to pages with one flag. Block answers get no boundary repair.
+
+The tool shares the existing page read budget. It records a page read for
+citation checks, but leaves a later whole-page read available. The recode
+label quote check is unchanged. Unknown question ids return `not in the map`.
+The page tools remain available to finds and questionnaire reads, including
+when a PDF is attached in full.
+
+Each map stores its reading decision and value-free flags. A find that
+cites another page adds it to the next slice. Flags do not enter variable
+cards. Old page maps, including the prior page prompt, still count.
+
+```text
+python Codes/docmap/docmap.py "<survey>" --show
+python Codes/docmap/docmap.py "<survey>" --recall
+```
+
+The first command shows saved maps without a model call. The second lists
+reading modes and flags. `--map` still asks for the normal billable yes.
+The older page mapping path and its fact checks below stay in place.
+
 The document map tells each harmonization agent where its questions are in
 the survey documents, so the agent reads the right pages first. The design
 is `document-map-DESIGN.md`, with the changes of the skeptic's review
@@ -22,7 +65,7 @@ slice in each section find and in the LS read.
    four facts with a page and a quote, and the topics that the document does
    not print (`docmap_mapper.py`, `prompts/document-map.md`,
    `schemas/document_map_answer.schema.json`).
-3. **The checks.** Code checks every page and every quote. A wrong one goes
+3. **The page-map checks.** Code checks every page and every quote. A wrong one goes
    back to the model with its page named, up to 2 times. After that the
    claim is kept as "refuted", and no reader uses it. A section whose
    anchor is refuted keeps no page range (`docmap_claims.py`).
@@ -33,7 +76,8 @@ slice in each section find and in the LS read.
 5. **The slice.** A section find and the LS read get `document_map` in their
    first message when the survey has a valid map (`docmap_use.py`,
    `Codes/harmonization/questionnaire_extract.py`). A survey with no map
-   gets no slice, so its first message and its prompt stay as they were.
+   gets no slice and keeps its first message. Attached finds also have page
+   tools and their instructions, so they can ask for a page again.
 6. **The recall check.** After an accepted find or LS read, code compares
    the cited pages with the map, for free, and writes `recall.jsonl`.
 
@@ -57,7 +101,7 @@ slice in each section find and in the LS read.
   The outline knows only "1." and "1)", and a questionnaire can print
   "[1] Yes", "1 - Yes" or "Yes ..... 1".
 
-## The limits of the mapping step
+## The limits of the page mapping step
 
 | Limit | Value | Where |
 |---|---|---|
@@ -69,7 +113,11 @@ slice in each section find and in the LS read.
 | Model calls of the step | 60 | `MAX_STEP_CALLS` |
 | Call groups in a row that fail before the step stops | 2 | `STOP_AFTER_GROUPS` |
 
-The numbers of the estimate (4 characters a token, 40 tokens a page
+Block mapping sends one document, within the attach limit, in one answer
+attempt. It does not split or repair its pointers. The existing transport
+retry and step budget still apply.
+
+The numbers of the page-mode estimate (4 characters a token, 40 tokens a page
 header, 3,000 tokens an image page, 3,000 output tokens a call and 1,000 a
 file, a factor of 1.5 for the repairs) are assumptions. Each call writes
 its real token numbers to `receipts.jsonl`.
@@ -98,7 +146,7 @@ the find and in the LS read.
 
 ## Not in this build
 
-The fill, `route_chain.chain_check`, the [s] conversation, the attach rule
-of `document_access` and the prep label fill do not read the map yet. A
+The fill, `route_chain.chain_check`, the [s] conversation and the prep label
+fill do not read the map yet. The find's attach rule uses saved block maps. A
 survey that passed readiness before this build gets its map from the next
 readiness run, or from `docmap.py --map`.
