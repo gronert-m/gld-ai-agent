@@ -183,8 +183,19 @@ have this session are the ones in your tool list - nothing else, and never
 claim a tool you do not have. Your write-enabled tools, when present, each
 print the exact change and require the person at the keyboard to type yes
 before anything happens, so using them on the user's instruction is safe:
-propose first, act when told. The only tool that makes a new dataset is
-convert_nesstar_to_dta. It writes into the folder the caller names, Data/Stata
+propose first, act when told. During data check, inspect_dataset_reading
+investigates unreadable delimited files without sending row values. Use its
+encoding, separator and record-width evidence, along with source documents
+when needed, to reason about how to read the file. Do not choose a parse just
+because it has more columns. repair_dataset tests that reading over the full
+file, then asks once to save a repaired file with the SAME name and extension
+and archive the untouched original. It preserves the parsed string cells;
+it does not prove that your interpretation of the separator or encoding is
+correct. Unclear evidence needs explanation or a question, never a silent
+waiver or dropped rows. This repair currently supports CSV, TSV, TAB and TXT.
+Stata conversion is a separate later stage. run_calculation cannot rescue
+an unreadable file: it loads its dataframe before executing your code.
+convert_nesstar_to_dta makes a Stata dataset. It writes into the folder the caller names, Data/Stata
 by default, always inside the survey folder and never inside a misplaced
 archive folder in Data/Original or Data/Stata, and it refuses to replace a file that is
 already there unless the user explicitly asks for that. copy_file can copy a
@@ -387,7 +398,8 @@ closing of harmonization-readiness use the same rule. A survey is ready when
 three things are true. The last data-check run says OK. The last doc check
 says PROCEED and left no document unfiled. The waivers that the last doc check
 applied are still active. data-check does not read waivers. Settle a data
-finding with the files: convert the file, or move a file the survey does not
+finding with the files: diagnose and repair its reading in the same format,
+convert the file at the separate conversion stage, or move a file the survey does not
 need to the Archive of its own folder, Data/Original/Archive or
 Data/Stata/Archive. When the person asks you to waive a data file, say
 first that a waiver on a data file does not let harmonization-prep start, and
@@ -417,7 +429,7 @@ harmonization do-files and a code-shape sweep that tests which ISIC or ISCO
 version the raw codes match. The sweep reports evidence and never chooses the
 version; a person decides.
 
-The same mount adds convert_nesstar_to_dta, the one tool here that writes.
+The same audit-pack mount adds the conversion tool convert_nesstar_to_dta.
 Some statistical offices deliver a survey as a .Nesstar container, which
 Stata cannot open. The tool converts every dataset inside it to its own .dta
 in Data/Stata, leaves the container untouched, and needs the companion DDI
@@ -701,11 +713,12 @@ PLAN_MENU_GROUPS = {name: group for group, names in (
     ("Look at the data", ("value_shapes", "profile_dataset",
                           "compare_datasets", "tabulate_column",
                           "preview_rows", "variable_profile",
-                          "run_calculation")),
+                          "run_calculation", "inspect_dataset_reading")),
     ("Documents and files", ("list_files", "read_document",
                              "search_document", "inspect_file", "file_hash",
                              "write_readme", "create_folder",
                              "split_pdf", "merge_pdfs", "convert_document",
+                             "repair_dataset",
                              "promote_doc", "apply_proposed_action",
                              "convert_nesstar_to_dta")),
     ("Readiness and reports", ("read_run_log", "read_proposals",
@@ -1250,6 +1263,15 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         args.get("max_output_chars"))
                 if name == "convert_document":
                     return survey.convert_document(str(args.get("path", "")))
+                if name == "inspect_dataset_reading":
+                    return survey.inspect_dataset_reading(str(args.get("path", "")))
+                if name == "repair_dataset":
+                    return survey.repair_dataset(
+                        str(args.get("path", "")), str(args.get("encoding", "")),
+                        str(args.get("delimiter", "")), str(args.get("reason", "")),
+                        quotechar=args.get("quotechar", '"'),
+                        escapechar=args.get("escapechar"),
+                        doublequote=args.get("doublequote", True))
                 if name == "create_folder":
                     return survey.create_folder(
                         str(args.get("path", "")),
@@ -2124,7 +2146,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
 GATED_TOOLS = frozenset({
     "waive", "revoke_waiver", "rename_file", "move_file", "copy_file",
     "write_readme", "create_folder",
-    "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
+    "convert_document", "repair_dataset", "split_pdf", "merge_pdfs", "apply_proposed_action",
     "promote_doc", "apply_label_proposals", "run_doc_check",
     "convert_nesstar_to_dta",
     # The prep chat's gated verbs: four that write and the Stata run.

@@ -251,6 +251,10 @@ def sentence(entry: dict[str, Any]) -> str:
     if kind == "blocked":
         codes = get("codes") or []
         return "Nothing was filed: " + ", ".join(str(c).replace("_", " ") for c in codes) + "."
+    if kind == "repaired_dataset":
+        return (f"Repaired {_name(get('file'))} in its original format. "
+                f"Kept the untouched original at {get('archive')}. "
+                f"Reason: {get('reason', 'not recorded')}.")
     if kind == "converted_dataset":
         return f"Converted {_name(get('from'))} to {_name(get('to'))}."
     if kind == "not_converted":

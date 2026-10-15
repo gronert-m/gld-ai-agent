@@ -10,11 +10,14 @@ GEO_2024_LFS_V01_M_V01_A_GLD inside it. That is the same folder data-check takes
 This command answers ONE question: are this survey's data and documents
 in order. Nothing else belongs in it.
 
-  1. data-check      compares the dataset copies, reports what needs converting
+  1. data-check      compares dataset copies and probes text-file structure.
+                     Reading problems open the data agent before conversion;
+                     a confirmed repair preserves the original file format.
   2. conversion      offered when .dta files are missing: the plan is shown,
                      a person types yes, Stata writes into Data/Stata, and
                      data-check re-runs so the fresh .dta files are verified
-  3. the data agent  offered once the datasets are settled and BEFORE
+  3. the data agent  offered for remaining findings, if not already offered,
+                     and BEFORE
                      doc-review spends anything, so a person can work on the
                      data without buying document classification first.
                      When it changed something, data-check runs again, and
@@ -786,6 +789,7 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
         return "review", "nothing delivered yet: Data/Original and Data/Stata are empty"
     counts = summary.get("counts", {})
     findings = [
+        ("files needing reader investigation", counts.get("reading_issues", 0)),
         ("disagreed", counts.get("names_disagreed", 0)),
         ("not checked", counts.get("names_not_checked", 0)),
         ("to convert", counts.get("conversions_needed", 0)),
@@ -805,6 +809,13 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     # ok about a run data-check itself marked as having findings.
     flagged = bool(open_items) or summary.get("status") == "completed_with_findings"
     return ("review" if flagged else "ok"), finding
+
+
+def needs_reading_help(report: Any) -> bool:
+    """Offer reader recovery before conversion, including lone text files."""
+    return isinstance(report, dict) and bool(
+        report.get("reading_issues")
+        or report.get("counts", {}).get("formats_not_read", 0))
 
 
 
@@ -1479,6 +1490,162 @@ def main() -> None:
     )
     record_data_check(code, _LAST_ELAPSED, data_check_started)
 
+    ran_docs = False
+    docs_started = 0.0
+    needs_person: list[list[str]] = []
+
+    def record_doc_review(code: int) -> None:
+        """The doc-review row, from its own outputs. A re-run replaces it.
+
+        ONE function for the first run and for the re-run after the agent.
+        A second copy would drift, and the gate into phase two reads the
+        row this writes.
+        """
+        nonlocal ran_docs, needs_person
+        # Exit 1 is a per-file filing failure, which still writes the review
+        # table and the audit log. Only 2 and 3 mean nothing was produced.
+        ran_docs = code in (0, 1)
+        if not ran_docs:
+            board_replace("FAIL", "doc-review", f"exited with code {code}",
+                          _LAST_ELAPSED)
+            return
+        logs = sorted(docreview_dir.glob("doc_actions_*.log"),
+                      key=lambda path: path.stat().st_mtime)
+        newest = logs[-1] if logs else None
+        mark, finding, needs_person = doc_review_row(
+            docreview_dir / "review_table.csv", newest,
+            waived=active_waiver_names(metadata_dir, doc_dir))
+        filed = filed_count(newest)
+        if filed:
+            finding += f"; {filed} filed"
+        if code == 1:
+            mark, finding = "FAIL", finding + "; a file failed to move"
+        board_replace(mark, "doc-review", finding, _LAST_ELAPSED)
+
+    def build_chat_command(with_docs: bool = True) -> list[str]:
+        """The agent's command line, scoped to what it may look at.
+
+        The data agent is given the metadata folder only. Handing it the
+        document folder before doc-review has run would point it at
+        reports that do not exist yet.
+        """
+        command = [sys.executable, str(HERE / "readiness_chat.py"),
+                   "--data", str(metadata_dir), "--survey", str(survey),
+                   "--provider", "company",
+                   # This chat belongs to the readiness stage: the
+                   # merge-investigation verbs answer with a pointer to
+                   # harmonization-prep instead of starting prep's work.
+                   "--stage", "readiness"]
+        # The final chat also gets the doc folders when an earlier live
+        # run wrote the doc reports and live_config.yaml. The readiness
+        # rule then may ask for run_doc_check, and the chat can run it.
+        if with_docs and doc_dir is not None and (
+                ran_docs or (docreview_dir / "live_config.yaml").is_file()):
+            command += ["--docs", str(docreview_dir),
+                        "--doc-dir", str(doc_dir)]
+        return command
+
+    def offer_data_agent(*, reading: bool = False) -> None:
+        """Offer reader recovery before conversion, or help with later findings.
+
+        Beside the work, which is the same rule every other question in
+        this run follows: it opens BEFORE doc-review spends anything, so
+        a person can look at the data without buying document
+        classification first. When the agent changed something, data-check
+        runs again here and the doc check runs again before the closing,
+        so what it settles counts on the board the prep gate reads. With
+        no change, nothing runs again.
+
+        The document agent is not offered here any more. doc-review asks
+        its own agent question in-flow, inside run_full, right where the
+        proposed actions are approved one by one.
+        """
+        reason = agent_offer_reason(args.no_chat, detect_model_backend())
+        if reason == "--no-chat was given":
+            # Turned off for the whole run, so it does not announce itself.
+            return
+        ui.step("data agent")
+        if reason:
+            # Asked nothing: it could not run on a yes, or has nothing to
+            # read. The remedy is in the run header, said once for the run.
+            print(f"   not offered: {reason}.")
+            return
+        # HOW TO LEAVE IT is the line that earns its place here. A person
+        # who does not know that opens the agent, finishes, and then sits
+        # in a prompt wondering whether closing the window loses the run.
+        lines = [
+            "OPEN the harmonization readiness agent over the data check.",
+            "",
+            "  It answers questions about it: which datasets",
+            "  disagree, why one could not be read, and what the",
+            "  conversion did. It can propose a same-format repair before conversion.",
+            "",
+            "  It sends report text to the World Bank gateway, and the tools",
+            "  it picks send what they read. describe_dataset and",
+            "  value_shapes send no data value. preview_rows,",
+            "  tabulate_column, analyze_gld_classification, profile_dataset",
+            "  and compare_datasets send data values.",
+            "  read_document and search_document send the rows of a .csv,",
+            "  .tsv or .txt dataset. read_document also sends the rows of an",
+            "  .asc dataset. inspect_file sends the first bytes of a text",
+            "  file or a document outside a Data folder.",
+            "",
+            "  It can act on what it finds: waive a finding, rename a file,",
+            "  move one, or repair a text dataset. Every change prints first",
+            "  and waits for a typed yes, and is written to the run log.",
+            "  Nothing is deleted.",
+            "",
+            "Type exit in the agent when you are done. When the agent "
+            "changed something, the run checks the data and the "
+            "documents again. Then it goes on to doc-review.",
+            "",
+            "This step is BILLABLE.",
+        ]
+        if not ask_to("open the agent", lines, "open the data check agent"):
+            data_consent("open the data check agent", False)
+            print("   not opened.")
+            return
+        data_consent("open the data check agent", True)
+        print()
+        marks = fresh_checks.log_marks(metadata_dir)
+        command = build_chat_command(with_docs=False)
+        if reading:
+            command += ["--ask", (
+                "Investigate the data-check reading problems before conversion. "
+                "Use inspect_dataset_reading and propose repair_dataset with "
+                "evidenced reading options. Preserve format, filename and "
+                "location; archive the original only after validation and "
+                "the person's confirmation. Do not convert to Stata here.")]
+        subprocess.run(command)
+        # The owner, 2026-10-02: a change made with the agent re-runs the
+        # checks, so the recorded runs are up to date. data-check is free
+        # and local, so it runs here. The doc check runs before the
+        # closing: doc-review below reads the documents again when it
+        # runs, and otherwise the closing runs the doc check from the
+        # answer cache. With no change, nothing runs again.
+        changes = fresh_checks.changes_since(metadata_dir, marks)
+        if not changes:
+            ui.styled("   The agent changed nothing, so no check runs "
+                      "again.", "dim")
+            return
+        ui.styled("   " + fresh_checks.changes_line(changes)
+                  + " data-check and the doc check run again.", "dim")
+        stale["doc"] = True
+        started = time.time()
+        record_data_check(
+            run_step("data-check (after the agent)",
+                     [str(CODES / "datacheck" / "data_check.py"), str(survey),
+                      "--metadata-dir", str(metadata_dir)]),
+            _LAST_ELAPSED, started)
+
+    # A record that an agent change made stale. "doc" is True when the
+    # data agent changed something and the doc check has not read the
+    # survey since.
+    stale = {"doc": False}
+    reading_agent_offered = needs_reading_help(accepted["report"])
+    if reading_agent_offered:
+        offer_data_agent(reading=True)
+
     # -- step 1b: conversion, gated on a typed yes -------------------------
     if args.convert is False:
         board_row("skip", "conversion", "--no-convert was given")
@@ -1548,7 +1715,7 @@ def main() -> None:
             ui.styled_pair("Nothing to convert", first, "")
             for line in rest:
                 ui.styled("   " + line, "yellow")
-            if not agent_offer_reason(args.no_chat, detect_model_backend()):
+            if not reading_agent_offered and not agent_offer_reason(args.no_chat, detect_model_backend()):
                 ui.styled("Would you like to spawn the data-check agent? "
                           "If not, we go on to doc-check.", "dim")
         elif stata_exe is None and to_convert:
@@ -1624,151 +1791,8 @@ def main() -> None:
                                                    accepted["report"])
                     board_row(mark, "conversion", finding, convert_elapsed)
 
-    ran_docs = False
-    docs_started = 0.0
-    needs_person: list[list[str]] = []
-
-    def record_doc_review(code: int) -> None:
-        """The doc-review row, from its own outputs. A re-run replaces it.
-
-        ONE function for the first run and for the re-run after the agent.
-        A second copy would drift, and the gate into phase two reads the
-        row this writes.
-        """
-        nonlocal ran_docs, needs_person
-        # Exit 1 is a per-file filing failure, which still writes the review
-        # table and the audit log. Only 2 and 3 mean nothing was produced.
-        ran_docs = code in (0, 1)
-        if not ran_docs:
-            board_replace("FAIL", "doc-review", f"exited with code {code}",
-                          _LAST_ELAPSED)
-            return
-        logs = sorted(docreview_dir.glob("doc_actions_*.log"),
-                      key=lambda path: path.stat().st_mtime)
-        newest = logs[-1] if logs else None
-        mark, finding, needs_person = doc_review_row(
-            docreview_dir / "review_table.csv", newest,
-            waived=active_waiver_names(metadata_dir, doc_dir))
-        filed = filed_count(newest)
-        if filed:
-            finding += f"; {filed} filed"
-        if code == 1:
-            mark, finding = "FAIL", finding + "; a file failed to move"
-        board_replace(mark, "doc-review", finding, _LAST_ELAPSED)
-
-    def build_chat_command(with_docs: bool = True) -> list[str]:
-        """The agent's command line, scoped to what it may look at.
-
-        The data agent is given the metadata folder only. Handing it the
-        document folder before doc-review has run would point it at
-        reports that do not exist yet.
-        """
-        command = [sys.executable, str(HERE / "readiness_chat.py"),
-                   "--data", str(metadata_dir), "--survey", str(survey),
-                   "--provider", "company",
-                   # This chat belongs to the readiness stage: the
-                   # merge-investigation verbs answer with a pointer to
-                   # harmonization-prep instead of starting prep's work.
-                   "--stage", "readiness"]
-        # The final chat also gets the doc folders when an earlier live
-        # run wrote the doc reports and live_config.yaml. The readiness
-        # rule then may ask for run_doc_check, and the chat can run it.
-        if with_docs and doc_dir is not None and (
-                ran_docs or (docreview_dir / "live_config.yaml").is_file()):
-            command += ["--docs", str(docreview_dir),
-                        "--doc-dir", str(doc_dir)]
-        return command
-
-    def offer_data_agent() -> None:
-        """Offer the data agent when the datasets are settled.
-
-        Beside the work, which is the same rule every other question in
-        this run follows: it opens BEFORE doc-review spends anything, so
-        a person can look at the data without buying document
-        classification first. When the agent changed something, data-check
-        runs again here and the doc check runs again before the closing,
-        so what it settles counts on the board the prep gate reads. With
-        no change, nothing runs again.
-
-        The document agent is not offered here any more. doc-review asks
-        its own agent question in-flow, inside run_full, right where the
-        proposed actions are approved one by one.
-        """
-        reason = agent_offer_reason(args.no_chat, detect_model_backend())
-        if reason == "--no-chat was given":
-            # Turned off for the whole run, so it does not announce itself.
-            return
-        ui.step("data agent")
-        if reason:
-            # Asked nothing: it could not run on a yes, or has nothing to
-            # read. The remedy is in the run header, said once for the run.
-            print(f"   not offered: {reason}.")
-            return
-        # HOW TO LEAVE IT is the line that earns its place here. A person
-        # who does not know that opens the agent, finishes, and then sits
-        # in a prompt wondering whether closing the window loses the run.
-        lines = [
-            "OPEN the harmonization readiness agent over the data check.",
-            "",
-            "  It answers questions about it: which datasets",
-            "  disagree, why one could not be read, and what the",
-            "  conversion did.",
-            "",
-            "  It sends report text to the World Bank gateway, and the tools",
-            "  it picks send what they read. describe_dataset and",
-            "  value_shapes send no data value. preview_rows,",
-            "  tabulate_column, analyze_gld_classification, profile_dataset",
-            "  and compare_datasets send data values.",
-            "  read_document and search_document send the rows of a .csv,",
-            "  .tsv or .txt dataset. read_document also sends the rows of an",
-            "  .asc dataset. inspect_file sends the first bytes of a text",
-            "  file or a document outside a Data folder.",
-            "",
-            "  It can act on what it finds: waive a finding, rename a file,",
-            "  move one. Every change prints first and waits for a typed yes",
-            "  of its own, and each one is written to the run log.",
-            "  Nothing is deleted.",
-            "",
-            "Type exit in the agent when you are done. When the agent "
-            "changed something, the run checks the data and the "
-            "documents again. Then it goes on to doc-review.",
-            "",
-            "This step is BILLABLE.",
-        ]
-        if not ask_to("open the agent", lines, "open the data check agent"):
-            data_consent("open the data check agent", False)
-            print("   not opened.")
-            return
-        data_consent("open the data check agent", True)
-        print()
-        marks = fresh_checks.log_marks(metadata_dir)
-        subprocess.run(build_chat_command(with_docs=False))
-        # The owner, 2026-10-02: a change made with the agent re-runs the
-        # checks, so the recorded runs are up to date. data-check is free
-        # and local, so it runs here. The doc check runs before the
-        # closing: doc-review below reads the documents again when it
-        # runs, and otherwise the closing runs the doc check from the
-        # answer cache. With no change, nothing runs again.
-        changes = fresh_checks.changes_since(metadata_dir, marks)
-        if not changes:
-            ui.styled("   The agent changed nothing, so no check runs "
-                      "again.", "dim")
-            return
-        ui.styled("   " + fresh_checks.changes_line(changes)
-                  + " data-check and the doc check run again.", "dim")
-        stale["doc"] = True
-        started = time.time()
-        record_data_check(
-            run_step("data-check (after the agent)",
-                     [str(CODES / "datacheck" / "data_check.py"), str(survey),
-                      "--metadata-dir", str(metadata_dir)]),
-            _LAST_ELAPSED, started)
-
-    # A record that an agent change made stale. "doc" is True when the
-    # data agent changed something and the doc check has not read the
-    # survey since.
-    stale = {"doc": False}
-    offer_data_agent()
+    if not reading_agent_offered:
+        offer_data_agent()
 
     # -- who the model steps would touch, settled once ---------------------
     # The document step below and the label proposals at the end both need

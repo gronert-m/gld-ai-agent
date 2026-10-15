@@ -12,7 +12,9 @@ The screen of one run, in order:
 * the blue title box "GLD READINESS · <survey> · <time>" and the back line;
 * SIGN-IN, when the run can make a model call;
 * DATA: data-check runs quiet, and the block gives its state, one fact a
-  line, and one line for each file with a finding. For each file that
+  line, and one line for each file with a finding. A reading problem offers
+  the data agent first; a confirmed repair keeps the same file format and
+  causes a recheck. For each file that
   needs converting, the conversion flow of the owner (2026-10-02): convert
   it to Stata? If no, move it to Data/Original/Archive? If no, it stays an
   open item, and the data agent question names it;
@@ -109,6 +111,7 @@ class Run:
     answered: list[Answered] = field(default_factory=list)
     data_dirty: bool = False
     agent_asked: bool = False
+    reading_agent_asked: bool = False
     agent_offered: bool = False
     docs_asked: bool = False
     docs_done: bool = False
@@ -210,6 +213,8 @@ def _file_rows(report: dict | None) -> list[list[str]]:
     if not isinstance(report, dict):
         return []
     rows: list[list[str]] = []
+    for issue in report.get("reading_issues") or []:
+        rows.append([issue["file"], issue["reason"]])
     for group in report.get("duplicate_files") or []:
         names = sorted({str(entry.get("name") or "")
                         for entry in group.get("files") or []},
@@ -588,17 +593,22 @@ def rerun_hooks(view: blocks.Blocks, why_not: str
     return panel, confirm
 
 
-def ask_agent(run: Run) -> None:
+def ask_agent(run: Run, *, reading: bool = False) -> None:
     """The data agent question, when data-check has a finding (option
     B2). The name and one prompt line; SECURITY.md keeps the facts."""
     view = run.view
-    left = _open_files(run)
+    left = ([item["file"] for item in (run.report or {}).get("reading_issues", [])]
+            if reading else _open_files(run))
     about = ", ".join(left[:3]) + (f" and {len(left) - 3} more"
                                    if len(left) > 3 else "")
     opened = view.agent("data agent", about=about)
-    run.agent_asked = True
+    if reading:
+        run.reading_agent_asked = True
+    else:
+        run.agent_asked = True
     _consent(run, "open the data check agent", opened)
-    run.answered.append(Answered("agent", "", "yes" if opened else "no"))
+    run.answered.append(Answered("reading-agent" if reading else "agent", "",
+                                 "yes" if opened else "no"))
     if not opened:
         return
     rr = _rr()
@@ -606,7 +616,16 @@ def ask_agent(run: Run) -> None:
     command = [sys.executable, str(HERE / "readiness_chat.py"),
                "--data", str(run.metadata_dir), "--survey", str(run.survey),
                "--provider", "company", "--stage", "readiness"]
-    if left:
+    if reading:
+        command += ["--ask", (
+            "Investigate the data-check reading problems before conversion. "
+            "Use inspect_dataset_reading to inspect the file structure, reason "
+            "about the correct reading options, and use repair_dataset if a "
+            "same-format repair is supported. A CSV must stay a CSV with the "
+            "same name and location; archive its original only after validation "
+            "and the person's confirmation. Do not convert to Stata in this "
+            "session. Explain any unresolved ambiguity. " + about)]
+    elif left:
         # The agent opens on the files of the flow (owner, 2026-10-02:
         # "No, then would ask to spawn the agent."). Names only.
         command += ["--ask", (f"Help me with {about}. data-check found no "
@@ -977,6 +996,8 @@ def data_items(run: Run) -> list[tuple[str, str]]:
         else:
             items.append(("data", f"Convert {name}, or move it to "
                                   f"{archive_shown(run, name)}."))
+    for issue in report.get("reading_issues") or []:
+        items.append(("data", f"Investigate {issue['file']}: {issue['reason']}"))
     for entry in report.get("names") or []:
         for comparison in entry.get("comparisons") or []:
             verdict = comparison.get("verdict")
@@ -1190,8 +1211,11 @@ def _undo_last(run: Run) -> bool:
     elif last.kind == "archive":
         run.status[last.name] = "not converted"
         view.undone(said or f"back to the archive question of {last.name}")
-    elif last.kind == "agent":
-        run.agent_asked = False
+    elif last.kind in {"agent", "reading-agent"}:
+        if last.kind == "reading-agent":
+            run.reading_agent_asked = False
+        else:
+            run.agent_asked = False
         view.undone("back to the data agent question. What the agent "
                     "changed stays.")
     elif last.kind == "docs":
@@ -1204,7 +1228,10 @@ def _undo_last(run: Run) -> bool:
 
 def next_question(run: Run) -> str:
     """The next question of the run: "convert:<file>", "archive:<file>",
-    "agent", "docs" or ""."""
+    "reading-agent", "agent", "docs" or ""."""
+    if not run.reading_agent_asked and _rr().needs_reading_help(run.report) \
+            and agent_possible(run):
+        return "reading-agent"
     for name in run.files:
         status = run.status.get(name, "")
         if status == "":
@@ -1214,7 +1241,8 @@ def next_question(run: Run) -> str:
     if run.data_dirty:
         _data_check(run)
         run.view.state(_data_state(run), "data-check ran again")
-    if not run.agent_asked and _data_state(run) != blocks.OK \
+    if not run.agent_asked and (not run.reading_agent_asked or run.conversion_failed) \
+            and _data_state(run) != blocks.OK \
             and agent_possible(run):
         return "agent"
     if not run.docs_asked:
@@ -1256,6 +1284,11 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
                 ask_archive(run, question.split(":", 1)[1])
             elif question == "agent":
                 ask_agent(run)
+            elif question == "reading-agent":
+                ask_agent(run, reading=True)
+                # A repair, rename or archive can change the conversion inputs.
+                # Plan again from the fresh report, never from the old names.
+                plan_conversion(run)
             elif question == "docs":
                 ask_docs(run, doc_dir)
         except blocks.Back:
