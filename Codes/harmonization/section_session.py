@@ -4432,10 +4432,10 @@ def trim_evidence(
     too. Owner, 2026-10-01: "shouldnt find agent, once seeing that, just do
     an extract of that as well, i mean the excel file?" and "Yes!". SPEC.md
     item 8: "The trim passes these variables to the fill, as it passes the
-    questions." An item passes when its name, without case, is a
-    shortlisted column of the batch. With no such item the evidence has no
-    ``layout_variables`` key, so the evidence of a find with no layout part
-    keeps its bytes.
+    questions." Keep the relevant entries selected by the section find or
+    reader, including those whose links still need reasoning by fill. Neither
+    a printed name nor a suggested match is an evidence filter. Older extracts
+    without column matches stay usable, including document-only LS extracts.
 
     CHANGED (2026-10-01, B4b item 16): ``weight_rule`` holds the facts of
     the weight rule for each candidate weight column (code_built.weight_facts).
@@ -4493,12 +4493,11 @@ def trim_evidence(
         "questions": questions,
         "shortlist": entries,
     }
-    folded = {str(name).casefold() for name in names}
+    # Find already selected relevant entries for the section. Keep them even
+    # when its suggested column was not shortlisted; fill can revise the link.
     layout = [copy.deepcopy(dict(item))
               for item in find.get("layout_variables") or []
-              if isinstance(item, Mapping)
-              and isinstance(item.get("name"), str)
-              and item["name"].casefold() in folded]
+              if isinstance(item, Mapping)]
     if layout:
         evidence["layout_variables"] = layout
     if labor_universe is not None:

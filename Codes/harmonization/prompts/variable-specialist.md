@@ -49,6 +49,15 @@ available, retain that evidence gap rather than guessing.
 Take the meaning of a stored code from its printed response option
 through the binding `code_map`.
 
+The codebook's printed identifier does not have to match the raw column
+name. Use question wording, labels, response codes, module, universe and
+routing to reason about the connection. A name or code overlap alone is
+not proof. Keep the printed identifier in `printed_id`, the actual column
+name in `sources` and the binding, and explain the link in `explanation`.
+Use `code_map` to record any supported translation from stored codes to
+printed codes. When a name search fails, search by topic or wording. Keep
+an ambiguous link uncertain and describe the missing evidence.
+
 A limitation does not by itself justify an unresolved proposal. First
 construct every independently supported route and quantify the unresolved
 remainder.
