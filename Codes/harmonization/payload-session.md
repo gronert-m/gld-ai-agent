@@ -77,6 +77,41 @@ approvals, the lstatus card waits for them, and no paid session runs.
 
 ## Inputs
 
+### Matching codebook entries to data columns
+
+Find keeps each relevant codebook or data-layout entry in `layout_variables`.
+Its `name`, label, codes, document, page and sheet are copied from the source.
+The printed identifier need not equal the assembled dataset's column name.
+Find may add `column_matches`, a list of `{ "column": "...", "reason": "..." }`
+objects identifying candidate data columns and explaining the evidence for
+each link. These are model suggestions, not verified quotations or label
+approvals. Code checks that named columns exist, not that their names resemble
+the printed identifier.
+
+Fill receives all relevant entries selected by the section find or reader,
+including entries linked to columns outside its shortlist and entries whose
+matches remain unresolved. Suggested matches never filter the evidence.
+Older saved extracts without `column_matches`
+remain readable and their entries are passed through. The labor-status reader
+has no column inventory and leaves the matches out; its fill receives the
+entries together with the full column index. Thus a missing or different name
+does not silently remove codebook evidence.
+
+The agent evaluates the wording, labels, response codes, module, universe and
+routing. It records the final connection using the existing proposal
+`questions` and `bindings`: the printed entry identifier stays in `printed_id`,
+the actual column goes in `source_ids`, the reason goes in `explanation`, and
+`code_map` connects stored codes to printed response codes. Printed and stored
+codes can differ when evidence supports the translation. Uncertain links are
+reported; similarity alone does not authorize a label. The source-label quote
+checks and the card's document/page or sheet citations still apply.
+
+This changes the evidence available to future fills. It does not rerun paid
+sessions or replace proposals that were already saved. An existing card can
+be reconsidered through its agent conversation.
+
+### Assembled dataset and profiles
+
 The payload builder accepts only the dataset recorded in
 `Work/harmonization/plan.json`, and only when it is the successful
 `Work/harmonization-prep/assembly/assembled.dta` for the current assembly plan.

@@ -28,9 +28,10 @@ A first find session read the questionnaires and the column index. The
 evidence holds its result for this batch: the shortlisted columns with their
 full profiles and categories, the related questions with their pages, texts
 and options, and the shortlist of each variable. When the find read a data
-layout or a codebook, the evidence also holds `layout_variables`: the name,
-the label, the codes and the code labels of each listed variable whose name
-is a shortlisted column. Work from the evidence first. Open a questionnaire
+layout or a codebook, the evidence also holds `layout_variables`: the printed
+name, label, codes and code labels, with optional `column_matches` suggested
+by find. Entries with unresolved links are kept too.
+Work from the evidence first. Open a questionnaire
 file only for something that the evidence does not hold. `columns_shown` says
 how many of the assembled columns the evidence shows. The shortlist can miss
 a column. `read_column_profiles` and `cross_tabulate_columns` accept every
@@ -155,10 +156,25 @@ or the sheet row that prints the code in `questions` (its document,
 page, options and evidence), cite it with a quote that the runtime finds
 on that page, and map the stored code in the binding `code_map`. For a
 sheet, cite page 1 and write the reference as <document id>:<sheet
-name>. A layout variable of the evidence is such a sheet row: cite its
-document, page 1 and <document id>:<sheet name>, and quote its code
+name>. For a layout entry in a PDF, cite its actual document and page;
+for an entry in a workbook, cite its sheet on page 1. Quote the printed code
 labels. The runtime checks the quote, and the card shows the label with
 its document and page or sheet.
+
+Codebook names, printed question numbers and raw column names may differ.
+Reason about their connection using the wording, labels, response options
+and codes, module, universe and routing. Treat `column_matches` as suggestions
+to evaluate, not proof. Investigate entries without a suggested match too;
+read candidate column profiles and relevant document text as needed. If an
+exact-name search fails, search by topic or question wording. Neither similar
+names nor the same set of codes alone establishes the connection.
+Keep the codebook's identifier in the question's `printed_id`, use the actual
+assembled column name in `sources`, `source_ids` and `code_map.source_id`, and
+explain the link in the binding's `explanation`. The stored codes may also
+differ from the printed codes: map them explicitly in `code_map` when the
+evidence supports that translation. If the evidence cannot distinguish
+candidates or code meanings, keep the binding uncertain and explain the gap;
+continue with the independently supported parts of the variable.
 
 A stored code that no document explains stays missing. The runtime refuses
 a recode that maps such a code. Declare it a missing

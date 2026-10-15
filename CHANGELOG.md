@@ -20,7 +20,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 0.1.0-rc5: shared arithmetic for numeric variables (hash: pending)
+## 0.1.0-rc6: match codebook entries by meaning (hash: pending)
+
+What changed: the agents can connect a codebook entry to a data column even
+when their names differ. Find can record the suggested column and its reason.
+Fill receives all relevant extracted entries, including entries whose matches
+are still uncertain, and evaluates the wording, labels, response codes and
+survey context. Printed identifiers and data column names remain separate.
+
+Why: the handoff previously dropped an entry unless its printed name matched
+a shortlisted data column. Useful value labels could disappear before the
+agent had a chance to reason about them, including in the labor-status step.
+
+What you will see: the agent can explain a supported connection between
+differently named entries and columns. The card retains the source document,
+page or sheet for recovered labels. Similar names or codes alone do not prove
+a match. Existing saved proposals are kept; use the card conversation to
+reconsider one. This update does not start a paid run automatically.
+
+## 0.1.0-rc5: shared arithmetic for numeric variables (hash: 81d0443a)
 
 What changed: arithmetic is available to every active numeric GLD output,
 including integer variables and numeric category codes. The initial agent

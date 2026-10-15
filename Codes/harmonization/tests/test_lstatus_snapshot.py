@@ -6,6 +6,11 @@ lstatus texts of commit 757909d. They were made once, before the first
 change to a production file. This test builds each text again from the
 same fixtures and compares it with its file.
 
+The codebook matching change updates only lstatus-reader.txt: the reader
+keeps entries whose printed identifiers differ from data names, and its
+layout schema permits optional column matches for find. Card snapshots and
+proposal outputs remain unchanged.
+
 Never change a golden file to make a change pass. A difference means that
 the change touched the lstatus path.
 
