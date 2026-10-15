@@ -33,7 +33,8 @@
             "verified_gld_variable_retained",
             "direct_copy",
             "recode_or_standardize",
-            "multi_question_construction"
+            "multi_question_construction",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -134,7 +135,8 @@
       "verified_gld_variable_retained": "Retain an existing verified 1-male/0-female GLD variable.",
       "direct_copy": "Copy source sex only when its codes and universe already match.",
       "recode_or_standardize": "Map documented male to 1 and female to 0; exclude unknown or unrepresented source categories.",
-      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize."
+      "multi_question_construction": "Combine the answers of two or more questions through ordered routes when no single question gives the GLD codes. One question uses recode_or_standardize.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -173,6 +175,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

@@ -31,7 +31,8 @@
         "strategy": {
           "enum": [
             "verified_gld_variable_retained",
-            "direct_copy"
+            "direct_copy",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -118,7 +119,8 @@
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified literal copy of the original country-specific relationship codes.",
-      "direct_copy": "Copy substantive source codes and their original value labels literally."
+      "direct_copy": "Copy substantive source codes and their original value labels literally.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -162,6 +164,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

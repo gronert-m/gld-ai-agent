@@ -224,6 +224,53 @@ class StorageTypeParityTests(unittest.TestCase):
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
+    def test_new_numeric_targets_agree_with_python_and_hand_calculated_values(self):
+        from test_arithmetic_shared import SHARED_CASES
+        from test_construction_stata_parity import setup_lines
+
+        text = ["clear all", "set more off"]
+        for name, make, columns, approved, expected in SHARED_CASES:
+            proposal = make()
+            variable = proposal["variable"]
+            types = {column: "numeric" for column in columns}
+            execution = executor.execute_variable(
+                proposal, columns, column_types=types, approved_columns=approved)
+            self.assertEqual(expected, list(execution.result.after[variable]), name)
+            data = {**columns, **approved}
+            block = render(proposal, available_columns=set(columns), column_types=types,
+                           labor_age_rule=variable == "lstatus")
+            text += [f"* case: {name}", *setup_lines(
+                data, {column: "numeric" for column in data}), block.rstrip("\n"),
+                *assertion_lines(variable, expected)]
+        text.append(f'display "{PASSED}"')
+        output = run_stata("\n".join(text) + "\n")
+        self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
+
+    def test_new_numeric_target_preserves_extended_missing_values_in_original(self):
+        from test_arithmetic_shared import age_months, male_codes
+
+        text = ["clear all", "set more off"]
+        for variable, make, raw, missing_code, expected in (
+                ("age", age_months, 216, 9999, 18),
+                ("male", male_codes, 2, 9, 0)):
+            proposal = make(variable)
+            proposal["preserve_and_compare"] = {
+                "provided_source_ids": [variable],
+                "preserved_names": [{"source_id": variable, "name": variable + "_provided"}],
+                "comparison": "requested", "reason": "Preserve original values and missing codes."}
+            block = render(proposal, available_columns={variable},
+                           column_types={variable: "numeric"})
+            text += ["clear", f"input double {variable}", str(raw), ".a", ".z",
+                     str(missing_code), "end", block.rstrip("\n"),
+                     f"assert {variable} == {expected} in 1",
+                     f"assert missing({variable}) in 2/4",
+                     f"assert {variable}_provided == .a in 2",
+                     f"assert {variable}_provided == .z in 3",
+                     f"assert {variable}_provided == {missing_code} in 4"]
+        text.append(f'display "{PASSED}"')
+        output = run_stata("\n".join(text) + "\n")
+        self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
+
     def test_a_python_row_that_differs_fails_in_stata(self):
         for case in CASES:
             with self.subTest(case=case[0]):

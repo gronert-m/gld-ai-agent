@@ -332,7 +332,7 @@ def executable_operations(variables: Sequence[str]) -> dict[str, list[str]]:
     result: dict[str, list[str]] = {}
     for variable in variables:
         names = [name for name in EXECUTABLE_OPERATIONS
-                 if variable in schema_catalog.OPERATIONS[name].variables]
+                 if schema_catalog.operation_supports(name, variable)]
         if names:
             result[variable] = names
     return result

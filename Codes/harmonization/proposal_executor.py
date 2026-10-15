@@ -885,6 +885,7 @@ def execute_lstatus(
     dependency_revisions: Optional[Mapping[str, str]] = None,
     copy_inputs: bool = True,
     approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+    column_types: Optional[Mapping[str, str]] = None,
 ) -> LstatusExecution:
     """Execute one schema-valid lstatus proposal over trusted in-memory columns.
 
@@ -967,10 +968,20 @@ def execute_lstatus(
     interpreter = _Interpreter(proposal_copy, base_columns, dependency_values)
     construction = proposal_copy.get("construction")
     strategy = construction.get("strategy") if construction else None
-    if strategy is not None and strategy not in _SUPPORTED_STRATEGIES:
+    operation = constructions.operation_of(construction)
+    if strategy is not None and strategy not in _SUPPORTED_STRATEGIES \
+            and operation is None:
         raise ProposalExecutionError(
             f"Unsupported lstatus construction strategy: {strategy}"
         )
+    operation_row = None
+    if operation is not None:
+        try:
+            operation_row = constructions.row_function(
+                proposal_copy, base_columns, column_types=column_types,
+                approved_columns={**dependency_values, **approved_values})
+        except constructions.OperationError as error:
+            raise ProposalExecutionError(str(error)) from None
     preserved_target = any(
         item["source_id"] == "lstatus"
         for item in proposal_copy.get("preserve_and_compare", {}).get(
@@ -1007,6 +1018,7 @@ def execute_lstatus(
     # with a value in a counted source column.
     counted = _answered_anyway_columns(proposal_copy)
     answered_anyway_rows = 0
+    in_scope = [False] * row_count
 
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
@@ -1017,7 +1029,16 @@ def execute_lstatus(
         if applicable is None:
             scope_unknown_rows += 1
             continue
+        in_scope[row] = True
         if construction is None:
+            continue
+
+        if operation_row is not None:
+            try:
+                values[row], counted_row = operation_row(row)
+            except constructions.OperationError as error:
+                raise ProposalExecutionError(str(error)) from None
+            unmapped_rows += int(counted_row)
             continue
 
         if strategy in {"verified_gld_variable_retained", "direct_copy"}:
@@ -1121,6 +1142,12 @@ def execute_lstatus(
         template_cleared=template_cleared,
     )
     display["route_counts_after_rule"] = True
+    if operation is not None:
+        display["operation"] = operation
+        arithmetic = constructions.arithmetic_summary(
+            proposal_copy, base_columns, in_scope, values, cleared_rows)
+        if arithmetic is not None:
+            display["arithmetic"] = arithmetic
     # CHANGED (2026-10-05, option B): the counts of each data step of a
     # route with the chain source "data", as for the other category
     # variables (execute_variable). Code counts each step from the bound
@@ -1150,6 +1177,7 @@ class LstatusRuntimeExecutor:
         dependency_revisions: Optional[Mapping[str, str]] = None,
         copy_inputs: bool = True,
         approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+        column_types: Optional[Mapping[str, str]] = None,
     ) -> None:
         self._proposal = copy.deepcopy(dict(proposal))
         self._before = _prepare_columns(
@@ -1165,6 +1193,7 @@ class LstatusRuntimeExecutor:
             approved_columns or {}, label="approved_columns",
             copy_inputs=copy_inputs,
         )
+        self._column_types = dict(column_types or {})
         self.last_execution: Optional[LstatusExecution] = None
 
     def __call__(self, rendered_block: str) -> proposal_runtime.ExecutionResult:
@@ -1177,6 +1206,7 @@ class LstatusRuntimeExecutor:
             dependency_revisions=self._dependency_revisions,
             copy_inputs=False,
             approved_columns=self._approved_columns,
+            column_types=self._column_types,
         )
         return self.last_execution.result
 
@@ -2128,6 +2158,7 @@ def execute_variable(
             proposal, before, dependency_columns=dependency_columns,
             dependency_revisions=dependency_revisions, copy_inputs=copy_inputs,
             approved_columns=approved_columns,
+            column_types=column_types,
         )
     proposal_copy = copy.deepcopy(dict(proposal))
     variable = proposal_copy.get("variable")

@@ -30,7 +30,8 @@
       "properties": {
         "strategy": {
           "enum": [
-            "fixed_value_or_metadata"
+            "fixed_value_or_metadata",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -126,7 +127,8 @@
     },
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
-      "fixed_value_or_metadata": "Store the labour-module eligibility age documented by questionnaire routing as the same whole-number threshold for every survey record."
+      "fixed_value_or_metadata": "Store the labour-module eligibility age documented by questionnaire routing as the same whole-number threshold for every survey record.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -187,7 +189,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "data_minimum"
+      "data_minimum",
+      "arithmetic"
     ]
   }
 }

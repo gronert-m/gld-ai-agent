@@ -33,7 +33,8 @@
             "verified_gld_variable_retained",
             "direct_copy",
             "recode_or_standardize",
-            "multi_question_construction"
+            "multi_question_construction",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -149,7 +150,8 @@
       "verified_gld_variable_retained": "Retain an existing verified GLD marital classification.",
       "direct_copy": "Copy a source classification already using all relevant GLD codes and meanings.",
       "recode_or_standardize": "Map documented marital/union categories to GLD codes 1 through 5.",
-      "multi_question_construction": "Combine direct marital/union questions only when their explicit routing resolves the canonical categories without household proxies."
+      "multi_question_construction": "Combine direct marital/union questions only when their explicit routing resolves the canonical categories without household proxies.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -191,6 +193,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }

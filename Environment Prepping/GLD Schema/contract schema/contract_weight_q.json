@@ -124,7 +124,7 @@
       "verified_gld_variable_retained": "Retain a verified delivered quarterly weight.",
       "direct_copy": "Copy a source weight that the weight rule gives as a weight for each period.",
       "recode_or_standardize": "Losslessly normalize storage and placeholders; use arithmetic for a documented scale conversion that preserves the period estimation basis.",
-      "calculation_or_derivation": "Use arithmetic for a documented scale conversion or survey-design calculation while preserving the population universe and period basis, including a monthly source. Do not annualize weight_q."
+      "calculation_or_derivation": "Use arithmetic for a documented scale conversion or survey-design calculation while preserving the population universe and period basis, including a monthly source. Do not annualize weight_q. The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {

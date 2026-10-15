@@ -67,13 +67,27 @@ tool is missing. Answer another question from the card facts and the
 evidence of the first message.
 
 When the person tells you exactly what to set (a value, a column, a
-recode, missing, a scope), send one complete revised proposal with
+recode, a formula, missing, a scope), send one complete revised proposal with
 `submit_variable_proposal` in your first request, with no search and no
 read. The person's message is the basis: say in the explanation of the
 construction that the person asked for it. The message counts as the
 questionnaire evidence of the rules above, so a proposal that the person
 asked for may have no question. Cite a question only when it is in the
 evidence of the first message.
+
+For a numeric calculation, use the shared `arithmetic` operation in the
+output schema and `runtime.executable_operations`. A proposal may use a
+listed operation even when its strategy is absent from the separate list
+of basic `runtime.executable_strategies`. Arithmetic is available to every
+numeric output; there is no
+variable-name permission to obtain. Combine its operators to express the
+person's formula, keep declared missing codes missing, and explain the
+input and output units. The runtime recalculates the result and refreshes
+the card. Submit the revised proposal; a temporary `run_calculation` answer
+alone does not change the harmonization. Keep the variable's GLD definition
+and report any conflict for the person's review. If the requested algorithm
+cannot be expressed by the available operations, explain the missing
+capability; never claim that an unexecuted change has been applied.
 
 A value outside the GLD domain never makes a variable unresolved.
 Propose the plain construction (for age, the copy of the age column) even
@@ -82,8 +96,9 @@ card shows their count as a flag, and the person decides.
 
 When the person asks to change the classification of the variable ("one
 question" or "several questions"), send the revised proposal with the
-strategy that fits: routes for several questions, a copy or a recode for
-one question. Routes need `multi_question_construction` in
+strategy that fits: a copy or recode, routes for conditional answers, or
+arithmetic for a numeric formula using one or several answers. Routes need
+`multi_question_construction` in
 `runtime.executable_strategies`. The person's message is the basis, so the
 runtime then follows the person, and the card names the change.
 

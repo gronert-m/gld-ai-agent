@@ -912,7 +912,7 @@ def row_function(
     name = operation_of(construction)
     variable = proposal.get("variable")
     operation = schema_catalog.OPERATIONS.get(name)
-    if operation is None or variable not in operation.variables \
+    if operation is None or not schema_catalog.operation_supports(name, variable) \
             or construction.get("strategy") != operation.strategy:
         raise OperationError(f"The operation of the {variable} proposal is not "
                              "registered for it")

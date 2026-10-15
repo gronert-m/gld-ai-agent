@@ -103,13 +103,14 @@ def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
     operation = construction.get("operation") if isinstance(construction, Mapping) else None
     detail = schema_catalog.CODE_INPUTS.get(variable)
     known = schema_catalog.OPERATIONS.get(operation) if isinstance(operation, str) else None
-    if known is not None and variable in known.variables \
+    supported = known is not None and schema_catalog.operation_supports(operation, variable)
+    if supported \
             and operation in schema_catalog.OPERATION_INPUTS:
         return list(schema_catalog.OPERATION_INPUTS[operation])
-    if known is not None and not known.code_only and variable in known.variables:
+    if supported and not known.code_only:
         return list(schema_catalog.OPERATION_INPUTS.get(operation, ()))
     if detail is None or known is None or not known.code_only \
-            or variable not in known.variables:
+            or not supported:
         return []
     versions = [version for version, partner in schema_catalog.VERSION_PARTNERS.items()
                 if partner == detail]

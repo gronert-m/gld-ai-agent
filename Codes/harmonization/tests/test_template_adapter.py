@@ -98,19 +98,13 @@ def constant():
 
 
 def calculation(operator='divide'):
-    """A legacy numeric expression on a target that still accepts that form.
-
-    The synthetic source stores interview years multiplied by 100. Weight
-    formulas use the structured arithmetic operation instead.
-    """
+    """The synthetic source stores interview years multiplied by 100."""
     p = base('int_year')
     p['construction'] = {
-        'strategy': 'calculation_or_derivation',
-        'expression': {'operator': operator,
-                       'arguments': [{'input': {'source_id': 'raw_value'}}, {'literal': 100}],
-                       'parameters': []},
-        'input_units': [{'input': {'source_id': 'raw_value'},
-                        'unit_or_format': 'interview year multiplied by 100'}],
+        'strategy': 'calculation_or_derivation', 'operation': 'arithmetic',
+        'formula': {operator: [
+            {'source_id': 'raw_value', 'unit': 'interview year x 100',
+             'if_blank': 'blank'}, {'number': 100}]},
         'evidence_refs': ['e1'], 'explanation': 'Restore the documented interview year.',
     }
     return p
@@ -269,17 +263,25 @@ class TemplateAdapterTests(unittest.TestCase):
         self.assertNotIn('recode raw_value', result)
         self.assertNotIn("replace `gld_result2' = raw_value", result)
 
-    def test_constant_and_numeric_expression(self):
+    def test_constant_and_shared_numeric_arithmetic(self):
         self.assertIn("replace `gld_result2' = 2024", render(constant()))
         rendered = render(calculation(), column_types={'raw_value': 'numeric'})
-        self.assertIn('(raw_value / 100)', rendered)
-        self.assertIn('(100 != 0)', rendered)
+        self.assertIn('(raw_value / 100.0)', rendered)
+        self.assertIn('!missing(raw_value)', rendered)
 
-    def test_weights_reject_legacy_expression_constructions(self):
-        for variable in ('weight', 'weight_q'):
+    def test_numeric_outputs_reject_legacy_expression_constructions(self):
+        for variable in ('int_year', 'male', 'weight', 'weight_q'):
             with self.subTest(variable=variable):
-                proposal = calculation()
-                proposal['variable'] = variable
+                proposal = base(variable)
+                proposal['construction'] = {
+                    'strategy': 'calculation_or_derivation',
+                    'expression': {'operator': 'divide', 'arguments': [
+                        {'input': {'source_id': 'raw_value'}}, {'literal': 100}],
+                        'parameters': []},
+                    'input_units': [{'input': {'source_id': 'raw_value'},
+                                    'unit_or_format': 'units'}],
+                    'evidence_refs': ['e1'], 'explanation': 'Obsolete expression shape.',
+                }
                 with self.assertRaises(ValidationError):
                     render(proposal, column_types={'raw_value': 'numeric'})
 
@@ -484,14 +486,12 @@ class TemplateAdapterTests(unittest.TestCase):
 
     def test_expression_type_arity_and_target_compatibility(self):
         p = calculation('minimum')
-        p['construction']['expression']['arguments'] = [
-            {'input': {'source_id': 'raw_value'}}]
-        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
-                                    'at least two'):
+        p['construction']['formula']['minimum'].pop()
+        with self.assertRaises(ValidationError):
             render(p, column_types={'raw_value': 'numeric'})
 
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
-                                    'requires numeric'):
+                                    'not a number column'):
             render(calculation('add'), column_types={'raw_value': 'string'})
 
         p = base('hhid')
@@ -515,16 +515,8 @@ class TemplateAdapterTests(unittest.TestCase):
         result = render(p, column_types={'left': 'string', 'right': 'string'})
         self.assertIn('left + "-" + right', result)
 
-        p = calculation('concatenate')
-        p['sources'] = [source('left'), source('right')]
-        p['construction']['expression']['arguments'] = [
-            {'input': {'source_id': 'left'}}, {'input': {'source_id': 'right'}}]
-        p['construction']['input_units'] = [
-            {'input': {'source_id': 'left'}, 'unit_or_format': 'text'},
-            {'input': {'source_id': 'right'}, 'unit_or_format': 'text'},
-        ]
-        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
-                                    'target int_year is numeric'):
+        p['variable'] = 'int_year'
+        with self.assertRaises(ValidationError):
             render(p, column_types={'left': 'string', 'right': 'string'})
 
     def test_forward_gld_dependencies_are_rejected_by_template_order(self):
@@ -541,22 +533,19 @@ class TemplateAdapterTests(unittest.TestCase):
         # year precedes int_year in the template, so it is a valid dependency
         # once its result has been approved.
         p = calculation('add')
-        p['sources'] = []
         p['dependencies'] = ['year']
         p['dependency_revisions'] = {'year': 'c' * 64}
-        p['construction']['expression']['arguments'] = [
-            {'input': {'gld_variable': 'year'}}, {'literal': 1}]
-        p['construction']['input_units'] = [
-            {'input': {'gld_variable': 'year'}, 'unit_or_format': 'years'}]
+        p['scope']['applies_if'] = {
+            'input': {'gld_variable': 'year'}, 'operator': 'ge', 'value': 2024}
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'no trusted approved result'):
-            render(p)
+            render(p, column_types={'raw_value': 'numeric'})
 
         # A same-batch proposal is still only a proposal. The downstream card
         # must be regenerated after year has an approved result revision.
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'no trusted approved result'):
-            render_batch([constant(), p])
+            render_batch([constant(), p], column_types={'raw_value': 'numeric'})
 
         approved = {
             'year': {
@@ -567,7 +556,8 @@ class TemplateAdapterTests(unittest.TestCase):
                 'approval_scope': 'complete',
             },
         }
-        self.assertIn('(year + 1)', render(p, approved_dependencies=approved))
+        self.assertIn('(year >= 2024)', render(
+            p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
 
         approved['year']['result_revision'] = 'e' * 64
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
@@ -581,7 +571,8 @@ class TemplateAdapterTests(unittest.TestCase):
             render(p, approved_dependencies=approved)
         approved['year']['result_revision'] = 'c' * 64
         approved['year']['shared_payload_sha256'] = 'e' * 64
-        self.assertIn('(year + 1)', render(p, approved_dependencies=approved))
+        self.assertIn('(year >= 2024)', render(
+            p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
         approved['year']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
         with self.assertRaisesRegex(ValueError, 'trusted revision'):
             render(p, approved_dependencies=approved)
@@ -689,7 +680,7 @@ class TemplateAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'completed_years|age_at_interview'):
             render(age_dates())
         p = calculation('normalize_weights')
-        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'normalize_weights'):
+        with self.assertRaises(ValidationError):
             render(p)
         p = age_exact()
         p['scope']['applies_if'] = {'input': {'source_id': 'raw_value'},

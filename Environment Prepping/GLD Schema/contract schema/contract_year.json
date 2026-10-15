@@ -32,7 +32,8 @@
           "enum": [
             "verified_gld_variable_retained",
             "direct_copy",
-            "fixed_value_or_metadata"
+            "fixed_value_or_metadata",
+            "calculation_or_derivation"
           ]
         },
         "value": {
@@ -120,7 +121,8 @@
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing verified survey-start year.",
       "direct_copy": "Copy a source field documenting the survey-start year.",
-      "fixed_value_or_metadata": "Assign the documented survey-start year from survey metadata."
+      "fixed_value_or_metadata": "Assign the documented survey-start year from survey metadata.",
+      "calculation_or_derivation": "The shared arithmetic operation may calculate this numeric output from documented numeric raw answers. Its result must still satisfy the GLD definition, output codes, range, units and semantic checks."
     },
     "semantic_requirements": [
       {
@@ -157,6 +159,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "arithmetic"
+    ]
   }
 }
