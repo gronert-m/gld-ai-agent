@@ -27,6 +27,10 @@ DEFAULT_MAX_JSON_DEPTH = 100
 DEFAULT_MAX_PATCH_OPERATIONS = 128
 DEFAULT_MAX_PATCH_BYTES = 65_536
 DRAFT_DEPENDENCY_REVISION = "DRAFT"
+SOURCE_LABEL_OVERRIDE_NOTE = (
+    "Applied at your request. Source labels could not be verified automatically: "
+)
+SOURCE_LABEL_OVERRIDE_EVIDENCE = "A verified codebook or questionnaire label mapping."
 
 
 class ProposalTransportError(ValueError):
@@ -558,6 +562,7 @@ def _submit_draft(
         route_rule=getattr(session, "route_rule", None),
     )
     validation = _apply_code_rule(session, validation)
+    _record_label_override(session, validation)
     session._validation = validation
     return session.accepted()
 
@@ -599,8 +604,60 @@ def _repair_draft(
         route_rule=getattr(session, "route_rule", None),
     )
     validation = _apply_code_rule(session, validation)
+    _record_label_override(session, validation)
     session._validation = validation
     return session.accepted()
+
+
+def _record_label_override(session: ProposalDraftSession,
+                           validation: Mapping[str, Any]) -> None:
+    """Keep the warning with the proposal even if its receipt is recovered."""
+    if session._semantic_check is None \
+            or session._draft.get("status") not in {"proposed", "partial"}:
+        return
+    override = validation.get("source_label_override")
+    candidate = deepcopy(session._draft)
+    # A new revision may supply the missing evidence. Replace only this
+    # generated warning after the label check runs, preserving other notes.
+    candidate["limitations"] = [
+        item for item in candidate["limitations"]
+        if not (item["issue"].startswith(SOURCE_LABEL_OVERRIDE_NOTE)
+                and item["needed_evidence"] == SOURCE_LABEL_OVERRIDE_EVIDENCE)
+    ]
+    if override:
+        problems = override["problems"]
+        affected = list(dict.fromkeys(problem["column"] for problem in problems))
+        detail = "; ".join(
+            problem["column"] + " (codes " + ", ".join(problem["codes"]) + ")"
+            for problem in problems
+        )
+        candidate["limitations"].append({
+            "affected_refs": affected,
+            "issue": SOURCE_LABEL_OVERRIDE_NOTE + detail + ".",
+            "needed_evidence": SOURCE_LABEL_OVERRIDE_EVIDENCE,
+        })
+    if candidate == session._draft:
+        return
+    if candidate.get("status") == "partial" and not candidate["limitations"]:
+        session._draft = candidate
+        raise _CandidateValidationError(
+            "The source-label evidence is now verified. Set status to proposed "
+            "if the proposal is complete, or describe the remaining limitation "
+            "for a partial proposal.",
+            locations=("/status", "/limitations"),
+        )
+    # The fixed warning uses the existing proposal shape and checker. It
+    # survives restarts and rebuilt-input carry, and makes the card yellow.
+    schema_catalog.validate_proposal(
+        candidate,
+        available_columns=session._available_columns,
+        output_schema=_schema_allowing_draft_revisions(
+            session._proposal_schema,
+            allow_draft=bool(session._deferred_dependencies),
+        ),
+    )
+    _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
+    session._draft = candidate
 
 
 def _apply_code_rule(session: ProposalDraftSession,
@@ -1416,11 +1473,32 @@ def _validate_candidate(
             and proposal.get("status") in {"proposed", "partial"}:
         found = semantic_check(proposal)
         if found:
-            raise _CandidateValidationError(
-                source_labels.problem_message(found),
-                locations=source_labels.problem_pointers(found),
-                error_count=len(found),
-            )
+            if not person_basis or any(
+                    not isinstance(problem, source_labels.Problem)
+                    or problem.kind not in {"no_label", "quote_not_found"}
+                    for problem in found):
+                raise _CandidateValidationError(
+                    source_labels.problem_message(found),
+                    locations=source_labels.problem_pointers(found),
+                    error_count=len(found),
+                )
+            # A requested card revision can use the person's interpretation.
+            # Keep the failed evidence check in the acceptance receipt so the
+            # card flags it, including after a restart. This does not change
+            # source labels or claim that the document was verified.
+            result["source_label_override"] = {
+                "basis": "person_instruction",
+                "problems": [{
+                    "kind": problem.kind,
+                    "column": problem.column,
+                    "codes": list(problem.keys),
+                    "locations": list(problem.pointers),
+                    "document_id": problem.document_id,
+                    "page": problem.page,
+                    "question_id": problem.question,
+                    "evidence_id": problem.evidence_id,
+                } for problem in found],
+            }
     # CHANGED (2026-09-29, check cleanup): the questionnaire citations are
     # not checked against the manifest. A citation changes no number. The
     # page reader skips a bad citation, and the quote check shows it as
