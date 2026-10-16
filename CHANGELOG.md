@@ -20,6 +20,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Reply style: no cut of card notes (hash: pending)
+
+What changed: a note in the NOTES block of a variable card (a limitation,
+the evidence it needs, its basis, the Stata note) shows every line. It
+showed two lines and ended with "...". On a card that [s] revised, your
+message ("set by you in the conversation: ...") folds on as many lines as
+it needs. It was cut to one line.
+
+Why: the owner's rule of 2026-10-08: "we don't like trunctation".
+
+What you will see: longer NOTES blocks with the whole text. A message of
+many words takes many lines. The question wording in a route chain keeps
+its 40 characters (decision B4b-D17).
+
 ## Reply style: each line of a reply stays a line (hash: pending)
 
 What changed: every chat shows a reply in the same dim box with white

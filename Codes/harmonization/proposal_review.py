@@ -2691,24 +2691,18 @@ def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
     return textwrap.wrap(_terminal_text(text), width=width) or [""]
 
 
-NOTE_LINES = 2
-_CUT_MARK = "..."
-
-
 def _note(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
-    """One note on at most two card lines. A note that is cut ends with
-    "...".
+    """One note, folded at words on as many card lines as it needs.
 
     Added (2026-10-01, B2 new constructions, stage 3): late addition L3 of
     the B1 free simulation. A cut note stopped in the middle of a sentence
-    with no mark."""
-    pieces = _fold(text, width)
-    if len(pieces) <= NOTE_LINES:
-        return pieces
-    last = pieces[NOTE_LINES - 1]
-    if len(last) + len(_CUT_MARK) > width:
-        last = last[:width - len(_CUT_MARK)].rstrip()
-    return pieces[:NOTE_LINES - 1] + [last + _CUT_MARK]
+    with no mark.
+
+    CHANGED (2026-10-15, reply style): every folded line shows. A note kept
+    two lines and ended with "..." (NOTE_LINES and _CUT_MARK are gone).
+    The owner's rule of 2026-10-08 is no cut on the screens: "we don't like
+    trunctation"."""
+    return _fold(text, width)
 
 
 def _shared_payload(root: Path) -> tuple[dict[str, Any], Path] | None:
@@ -7640,10 +7634,12 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-02, direct instruction): the card of a proposal that
     # the [s] conversation revised names the message of the person, cut to
     # one line. Owner, 2026-10-02: "it should just do what i told it to do".
+    # CHANGED (2026-10-15, reply style): the message folds on as many lines
+    # as it needs (_note). It was cut to one line with "...".
     asked = (_terminal_text(task.get("human_review_feedback")).strip()
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
-        notes = [_cut(SET_BY_YOU + asked, LINE_LIMIT - CARD_LABEL - 4)] + notes
+        notes = _note(SET_BY_YOU + asked) + notes
     # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
     # wrote, for example a version rule that differs from the declared
     # version ("When the rule differs from the declared version, NOTES flags
@@ -8014,11 +8010,13 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-04, lstatus fix A1, F4): the message of the person
     # that the conversation followed, cut to one line (_render_variable_review
     # has the same line).
+    # CHANGED (2026-10-15, reply style): the message folds on as many lines
+    # as it needs (_note). It was cut to one line with "...".
     task = _task_record(root)
     asked = (_terminal_text(task.get("human_review_feedback")).strip()
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
-        notes = [_cut(SET_BY_YOU + asked, LINE_LIMIT - CARD_LABEL - 4)] + notes
+        notes = _note(SET_BY_YOU + asked) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
