@@ -205,10 +205,22 @@ class TestWhatCountsAsYes(unittest.TestCase):
 
     def test_a_word_that_merely_starts_with_yes_is_no(self) -> None:
         """The set is exact. Nothing is matched by prefix, so a sentence
-        that happens to begin with yes does not consent to anything."""
-        for answer in ("yesterday", "yes please", "YES please", "yes but",
+        that happens to begin with yes does not consent to anything.
+
+        CHANGED (2026-10-15, reply style): "yes please" and "YES please"
+        left this list, because the owner's plan of 2026-10-15 made "yes
+        please" a word of the set. "yes no" and "yes please no" took their
+        place: they begin with a yes word and are still no."""
+        for answer in ("yesterday", "yes no", "yes please no", "yes but",
                        "yes?"):
             self.assertFalse(ui.is_yes(answer), answer)
+
+    def test_the_words_of_2026_10_15_work(self) -> None:
+        # Added (2026-10-15, reply style). Owner, 2026-10-15: "make sure
+        # that yes, y, yeah, yup, etc. is recognized".
+        for answer in ("sure", "ok", "okay", "yes please", "YES please",
+                       "Sure.", "OK!", "yes, please"):
+            self.assertTrue(ui.is_yes(answer), answer)
 
     def test_the_confirm_panel_says_what_is_accepted(self) -> None:
         """A rule nobody is told about is a rule that surprises people."""
