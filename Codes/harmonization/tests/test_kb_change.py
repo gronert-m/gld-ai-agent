@@ -899,6 +899,13 @@ class ThePullRequestTests(KBCase):
         self.assertIn("Nothing was pushed.", text)
         self.assertEqual([], self.kb_branches())
         self.assertEqual({}, self.world.github.pulls)
+        # Added (2026-10-15, no plan labels): the reply holds no code of the
+        # refusal, and the record keeps the code in front of the message.
+        self.assertNotRegex(text, r"\bR\d:")
+        stopped = [entry for entry in self.ledger() if entry.get("outcome") == "stopped"]
+        self.assertEqual(1, len(stopped), stopped)
+        self.assertRegex(stopped[0]["why"], r"^R\d: ")
+        self.assertIn(stopped[0]["why"][len("R0: "):], text)
 
     def test_f4_names_the_open_kb_branches_only(self):
         first = fakes.git(self.world.seed, "rev-list", "--max-parents=0", "HEAD")

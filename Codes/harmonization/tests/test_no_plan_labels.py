@@ -226,7 +226,7 @@ class TheScanTests(unittest.TestCase):
                 'X = "R2"',
                 'X = ("R1", "R7")',
                 'X = "the question B4_q5"',
-                'X = "A key ghp_Q7xR2Q7xR2"',
+                'X = "the invented code Q7xR2"',
                 'X = "Option To start, type yes."',
                 'X = "approve d1-d6"',
                 'X = "B-2 and D 4"',
