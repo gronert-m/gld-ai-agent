@@ -661,14 +661,30 @@ def ask(prompt: str) -> str:
 
     CHANGED (2026-10-02, screens build, option F5): the styled prompt
     escapes rich markup. rich read "[a]ccept, [e]dit, [r]eject" as three
-    markup tags, so the label review showed "ccept, dit, eject"."""
+    markup tags, so the label review showed "ccept, dit, eject".
+
+    CHANGED (2026-10-15, reply style): the prompt is the question color of
+    theme.py (cyan). It was bold magenta. Every question to the person has
+    that one color."""
     _drop_pending_input()
     c = _rich()
     if c:
         from rich.markup import escape  # noqa: PLC0415
 
-        return c.input(f"[bold magenta]{escape(prompt)}[/bold magenta]")
+        style = _question_style()
+        return c.input(f"[{style}]{escape(prompt)}[/{style}]")
     return input(prompt)
+
+
+def _question_style() -> str:
+    """The rich style of a question: theme.QUESTION_STYLE, or cyan when
+    theme cannot be imported. Added (2026-10-15, reply style)."""
+    try:
+        import theme  # noqa: PLC0415
+
+        return str(theme.QUESTION_STYLE)
+    except Exception:  # noqa: BLE001 - the color is only a display
+        return "cyan"
 
 
 def reply_panel(text: str):

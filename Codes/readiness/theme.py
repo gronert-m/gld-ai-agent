@@ -64,6 +64,17 @@ _RED = "\x1b[31m"
 COLORS = {"c": _CYAN, "y": _YELLOW, "g": _GREEN, "r": _RED,
           "dim": _DIM, "b": _BOLD}
 
+# The one color of a line that asks the person to type an answer: the
+# readiness, prep, plan, run start, card and doc-check questions, the chat
+# prompts and the [s] question. QUESTION_COLOR is the tag of paint(), and
+# QUESTION_STYLE is the same color as a rich style. Billable boxes, flags and
+# warnings keep yellow. Added (2026-10-15, reply style). Owner, 2026-10-15:
+# "they should be all consistent, when asking spawn agent, there is a color
+# right?... make sure we do that". The [s] question was cyan since
+# 2026-10-02 (card_conversation.QUESTION_COLOR).
+QUESTION_COLOR = "c"
+QUESTION_STYLE = "cyan"
+
 # The three glyph sets of the mock. "unicode" is for Windows Terminal
 # and every other platform, "cp437" for the older Windows console,
 # and "plain" for a pipe, a log and GLD_PLAIN.

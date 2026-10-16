@@ -64,11 +64,11 @@
   [31m✗[0m eligible coverage: One route still needs a person to review it.
 
   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
-[1mlstatus ▶ [0ma
+[36mlstatus ▶ [0ma
   [31m✗ A fail result cannot be approved.[0m
 
   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
-[1mlstatus ▶ [0m
+[36mlstatus ▶ [0m
   [2mNo review decision was saved.[0m
 == decision ==
 {

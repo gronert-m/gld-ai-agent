@@ -364,7 +364,9 @@ def ask_until_answer(screen: plan_page.Screen,
     """One answer that is not an empty line, without its end spaces, or
     None at the end of input. An empty line shows the prompt again."""
     while True:
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the question color of
+        # theme.py (cyan). It was bold, the default of Screen.ask.
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             return None
         if answer.strip():

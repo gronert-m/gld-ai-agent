@@ -20,6 +20,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Reply style: one color for every question (hash: pending)
+
+What changed: every line where you type an answer is cyan now. This holds
+for the chat prompts ("you> ", "wba> "), the typed yes of a tool, the plan
+page question, the questions at the start of a run, the card keys and their
+note, the stop question, the token and fetch questions, the questions of
+the readiness and prep screens and the doc check, and the [s] question. The
+chat prompts were bold magenta, the plan page and card questions were bold,
+and the questions of the readiness screens were yellow. One setting in
+theme.py holds the color.
+
+Why: the owner, 2026-10-15: "they should be all consistent, when asking
+spawn agent, there is a color right?... make sure we do that".
+
+What you will see: a question looks the same on every screen. Billable
+boxes, flags and warnings stay yellow. A plain screen (a pipe or
+GLD_PLAIN) shows the same words with no color.
+
 ## Reply style: one yes rule at every question (hash: pending)
 
 What changed: every question that waits for a typed yes now takes the same

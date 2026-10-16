@@ -216,6 +216,7 @@ import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
+import theme  # noqa: E402 - Codes/readiness
 
 TALK_PROMPT = HERE / "prompts" / "card-conversation.md"
 # CHANGED (2026-10-04, lstatus fix A1): the rules of a labor-status route
@@ -246,7 +247,8 @@ README_TOOL = "write_readme"
 # and the reply comes under the dim label AGENT_LABEL. The plain reply
 # lines start with REPLY_BAR. MARKERS are the markdown markers that the
 # plain screen removes.
-QUESTION_COLOR = "c"
+# CHANGED (2026-10-15, reply style): the one question color of theme.py.
+QUESTION_COLOR = theme.QUESTION_COLOR
 AGENT_LABEL = "agent"
 REPLY_BAR = "│ "
 MARKERS = re.compile(r"\*\*|`")
@@ -1174,7 +1176,7 @@ def readme_tool(survey: Path | str, screen: Any, *,
             screen.line(line, 4)
 
     def confirm(prompt: str) -> str:
-        answer = screen.ask(prompt)
+        answer = screen.ask(prompt, color=QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             return ""
@@ -1221,7 +1223,8 @@ def calc_asker(screen: Any, *,
             screen.blank()
             for line in lines:
                 screen.line(shown(line), 4)
-            answer = screen.ask("Type yes to run this calculation: ")
+            answer = screen.ask("Type yes to run this calculation: ",
+                                color=QUESTION_COLOR)
             if answer is None:
                 screen.end_prompt_line()
                 return None

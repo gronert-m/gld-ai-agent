@@ -114,6 +114,7 @@ for _folder in (HERE, CODES / "readiness", CODES / "benchmarks",
 import benchmarks  # noqa: E402
 import document_text  # noqa: E402
 import shortlist  # noqa: E402
+import theme  # noqa: E402 - Codes/readiness
 # CHANGED (2026-10-15, reply style): every yes question takes the one
 # yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
 # 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
@@ -464,7 +465,8 @@ def bind_store(survey: Path | str, store: Any) -> None:
 
 def _answer(screen: Any, prompt: str) -> str | None:
     """One answer without its end spaces, or None at the end of input."""
-    answer = screen.ask(prompt)
+    # CHANGED (2026-10-15, reply style): the question color of theme.py.
+    answer = screen.ask(prompt, color=theme.QUESTION_COLOR)
     if answer is None:
         try:
             screen.end_prompt_line()

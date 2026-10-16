@@ -371,7 +371,9 @@ def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
         return None
 
     def typed(prompt: str) -> str | None:
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the question color of
+        # theme.py (cyan).
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             return None

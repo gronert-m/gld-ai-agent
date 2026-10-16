@@ -473,7 +473,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
         while True:
             screen.blank()
             screen.line(keys)
-            answer = screen.ask(prompt)
+            answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
             if answer is None:
                 screen.end_prompt_line()
                 screen.dim("No review decision was saved.")
@@ -503,7 +503,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(prompt)
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             screen.dim("No review decision was saved.")
@@ -811,7 +811,7 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
     while True:
         screen.blank()
         screen.line(row)
-        answer = screen.ask(prompt)
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             screen.dim("No review decision was saved.")

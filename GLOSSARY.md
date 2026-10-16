@@ -660,6 +660,13 @@ with a `raw_variable_profile` sheet and a `categorical_values` sheet.
 Accepted labels fill only its blank cells, and each row's `label_source`
 says where its label came from.
 
+**Question color.** The one color of a line where the person types an
+answer: cyan, `theme.QUESTION_COLOR` in `Codes/readiness/theme.py`. The chat
+prompts, the typed yes of a tool, the plan page, the run start, the card
+keys, the stop question, the readiness and prep screens, the doc check and
+[s] use it. Billable boxes, flags and warnings keep yellow. Added on
+2026-10-15 (owner: "they should be all consistent").
+
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.
 The current `harmonization` front door instead uses one **harmonization run

@@ -37,5 +37,5 @@
   merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
   [2mPrep assembled it on 2026-09-24.[0m
 
-[1mType yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. [0m
+[36mType yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. [0m
   [2mNothing ran.[0m

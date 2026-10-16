@@ -136,7 +136,9 @@ def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
     """One answer without its end spaces, or None at the end of input.
     An empty line shows the prompt again."""
     while True:
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the question color of
+        # theme.py (cyan). It was bold, the default of Screen.ask.
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             screen.asking = False
@@ -249,7 +251,7 @@ def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
     for item in failed:
         screen.line(item.line, 4)
     screen.line(screen.c("y", retry_cost(failed)))
-    answer = screen.ask(RETRY_PROMPT)
+    answer = screen.ask(RETRY_PROMPT, color=plan_page.theme.QUESTION_COLOR)
     if answer is None:
         screen.end_prompt_line()
         screen.asking = False

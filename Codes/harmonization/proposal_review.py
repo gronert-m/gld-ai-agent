@@ -2624,6 +2624,8 @@ SURVEY_BOX = "GLD HARMONIZATION · {survey}"
 # The longest card title that keeps the box at theme.WIDTH: the box adds two
 # spaces before the title, two at the end and the two border characters.
 TITLE_WIDTH = plan_page.theme.WIDTH - 6
+# The color of a question to the person (Added 2026-10-15, reply style).
+QUESTION_COLOR = plan_page.theme.QUESTION_COLOR
 
 
 def _place_ranges(numbers: Sequence[int]) -> str:
@@ -8454,9 +8456,11 @@ def review_failed_attempt(
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the key question and the
+        # note question have the question color of theme.py (cyan).
+        answer = screen.ask(prompt, color=QUESTION_COLOR)
         if answer is not None and answer.strip().casefold() == "s":
-            answer = screen.ask(_NOTE_PROMPT)
+            answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
             # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
             # printable character is no note, as on the review card.
             if answer is not None and not _terminal_text(answer).strip():
@@ -8612,7 +8616,8 @@ def review_attempt(
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(_key_prompt(screen, variable))
+        answer = screen.ask(_key_prompt(screen, variable),
+                            color=QUESTION_COLOR)
         if by_code and not talks and answer is not None \
                 and answer.strip().casefold() in {"s", "spawn"}:
             screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)
@@ -8627,7 +8632,7 @@ def review_attempt(
                 render_review(screen, root, pair)
             continue
         if answer is not None and answer.strip().casefold() == "s":
-            answer = screen.ask(_NOTE_PROMPT)
+            answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
             # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
             # printable character (an Escape and Enter) is no note, as an
             # empty line. Before, "\x1b" was saved as the note, and a paid

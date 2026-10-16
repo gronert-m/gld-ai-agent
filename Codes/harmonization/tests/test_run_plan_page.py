@@ -78,6 +78,13 @@ and line 14 of the styled file), and the fold does not change.
 The automatic-finalization change adds its repair budget to both goldens
 and identifies the existing maximum as harmonization sessions. The diff
 was reviewed to keep all other plan rows unchanged.
+
+CHANGED (2026-10-15, reply style): run-plan-styled.txt changed in one
+place. The prompt "Type yes to run the 9 agents ..." starts with
+"\x1b[36m" (cyan) in place of "\x1b[1m" (bold), the question color of
+theme.py. Owner, 2026-10-15: "they should be all consistent". A diff of
+the old and the new file holds only that code. run-plan-plain.txt did not
+change.
 """
 from __future__ import annotations
 

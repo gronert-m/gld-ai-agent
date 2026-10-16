@@ -10,7 +10,8 @@ The pieces here follow the mock:
 
 * ``Screen`` prints the lines: the status marks (done, flag, fail),
   the dim details, the cyan start line, the yellow billable box, a
-  free question with its dim facts, and the bold prompts. The styled
+  free question with its dim facts, and the prompts in the question
+  color of theme.py (cyan, since 2026-10-15; bold before). The styled
   form needs a terminal with VT processing. The plain form (a pipe, a
   log, GLD_PLAIN, GLD_THEME=plain) prints the same words with the mark
   words ok, FAIL and flag, and no color and no glyph. In the quiet
@@ -280,10 +281,14 @@ class Screen:
                 self.dim(part)
 
     def ask(self, prompt: str, ask: Callable | None = None) -> str | None:
-        """One typed line. None at the end of input. The prompt is bold
-        and indented like the other lines."""
+        """One typed line. None at the end of input. The prompt is
+        indented like the other lines.
+
+        CHANGED (2026-10-15, reply style): the prompt has the question
+        color of theme.py (cyan). It was bold."""
         pad = "  " if self.styled else ""
-        shown = pad + (self.bold(prompt) if self.styled else prompt)
+        shown = pad + (self.c(theme.QUESTION_COLOR, prompt) if self.styled
+                       else prompt)
         if ask is None:
             _drop_pending_input()
             ask = input
