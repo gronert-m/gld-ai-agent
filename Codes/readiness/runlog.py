@@ -48,8 +48,14 @@ SCHEMA = 1
 # CHANGED (2026-10-07, calculation tool): the calculation log, calc_log.jsonl
 # and calc_log.md. A calculation is an observation, not a decision or a
 # change, so it gets its own log, and the other three stay as they are.
+# CHANGED (2026-10-16, resume change): the start log of harmonization,
+# start_log.jsonl and start_log.md in Work/harmonization. It holds each
+# answer to the resume question (run_start.confirm_rebuild) with its list of
+# changes. The restriction audit (IN-14) found that the start check of
+# harmonization recorded no answer, and the owner asked on 2026-10-15 to
+# record every start answer.
 KINDS = {"data": "Data log", "doc": "Document log", "prep": "Prep log",
-         "calc": "Calculation log"}
+         "calc": "Calculation log", "start": "Start log"}
 
 
 def _durable(text: str) -> str:
@@ -223,6 +229,15 @@ def sentence(entry: dict[str, Any]) -> str:
         count = get("count")
         tail = f" ({count} file(s))" if count is not None else ""
         return f"{word}: {question}{tail}."
+    if kind == "start_answer":
+        # Added (2026-10-16, resume change): one answer to the resume
+        # question of harmonization, with the kinds of its changes.
+        kinds = ", ".join(str(item.get("kind")) for item in get("changes") or []
+                          if isinstance(item, dict)) or "a change"
+        return (f"Resume question ({kinds}): the answer was "
+                f"{get('answer', 'stop')}"
+                + (f", typed as {get('typed')!r}" if get("typed") is not None
+                   else ", with no typed answer") + ".")
     if kind == "converted":
         return (f"Converted {_name(get('from'))} to {_name(get('to'))}"
                 + (f" with {get('converter')}" if get("converter") else "") + ".")

@@ -1708,7 +1708,41 @@ with its cause and the decided cards that a rebuild does not reuse, and
 only "yes" rebuilds them. A payload that stops loading later in the run,
 for an agent that the question did not name, stops the run with its cause.
 A **gateway error** stops the run with one line that names the agent, the
-step and the status.
+step and the status. Since 2026-10-16 the rebuild question is the **resume
+question**.
+
+**Resume question.** The question at the start of a run when the saved
+work of an agent no longer matches the survey. A flag block in yellow
+names each change exactly: a file of Doc/Questionnaires that was added,
+removed or changed, a new prep run with its date and the rows before and
+now, the variables whose reviewed labels changed, or the variables whose
+GLD rules a code update changed. It also counts the decided cards. Then it
+asks "Continue from <variable> with your saved work?", and the Type line
+offers `yes` and `fresh`. The question and the Type line have the one
+question color (cyan). `yes` builds the inputs again for free and makes
+each saved card a **kept card**, with no model request. `fresh` runs the
+finds and fills of the changed agents again (billable), and no other
+agent. Any other answer, an empty line and the end of input stop the run
+before any paid step. Each answer goes in the **start log** and in the
+**card log**. The code is `run_start.py` and `resume_change.py`. Owner,
+2026-10-15: "it should flag and say, something has changed... mention what
+file changed exactly".
+
+**Kept card.** A saved card that the **resume question**'s yes copies for
+the new inputs. The copy names the saved card in `task.json`
+(`carried_from`). An approved card runs again for free on the new inputs.
+When its numbers are the same, it keeps its approval. When they change,
+the card shows again, and its NOTES say that the numbers changed. A skipped
+card keeps its skip. A card with no decision waits where the person
+stopped. A decided card under GLD rules that a code update changed keeps
+its decision with the note "made under the old rules" (`old_rules` in
+`task.json`).
+
+**Start log.** The run log of the harmonization start, in
+`Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
+It keeps each answer to the **resume question** (yes, fresh or stop), the
+typed text, the changes, the agents and the decided cards. It holds names,
+paths, dates and counts only, never a data value.
 
 **Saved run.** The saved work that a rerun of the **whole run** reuses for
 free. The **plan page** shows it in the block "the saved run" when a
@@ -3542,7 +3576,10 @@ envelope: `event_id`, `schema_version`, `at` (UTC), `survey_id`, `run_id`,
 codes, counts, check results, paths and hashes. It never holds a
 respondent value. The only free text is `payload.text` of a
 `person_message`, which is the text that the person typed. The schema is
-`Codes/harmonization/schemas/card_event.schema.json`.
+`Codes/harmonization/schemas/card_event.schema.json`. Since 2026-10-16 the
+event `resume_answer` records the answer to the **resume question** (yes,
+fresh or stop) with its changes. It names the variable where the run left
+off and has no attempt.
 
 **Card log.** The file `Work/harmonization/card-log.jsonl`, with one
 **card event** per line. A line is only added, never changed.

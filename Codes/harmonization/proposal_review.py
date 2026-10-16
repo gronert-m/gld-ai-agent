@@ -7652,6 +7652,9 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-04, build D2b): the basis of the version of the pair.
     if pair is not None:
         notes = notes + version_notes(screen, pair)
+    # CHANGED (2026-10-16, resume change): a card that the resume kept for
+    # the rebuilt inputs flags the old rules and a changed number.
+    notes = carried_notes(screen, root, task) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -7749,6 +7752,42 @@ def reused_renames(task: Mapping[str, Any]) -> list[str]:
         if old and new and line not in held:
             held.append(line)
     return held
+
+
+# CHANGED (2026-10-16, resume change): the NOTES flags of a card that the
+# yes to the resume question kept for the rebuilt inputs (section_run,
+# _carried_attempt). Owner, 2026-10-15: a card under changed rules keeps
+# its approval "with the note "made under the old rules"", and a card whose
+# numbers change shows again for the person's decision.
+CARRIED_OLD_RULES = "made under the old rules"
+CARRIED_CHANGED = ("the check on the new inputs gave other numbers than "
+                   "the ones you approved before")
+
+
+def carried_notes(screen: plan_page.Screen, root: Path,
+                  task: Mapping[str, Any]) -> list[str]:
+    """The flag lines of a carried card: the old rules (task.json
+    old_rules), and other numbers than the approval of the saved attempt
+    (task.json carried_from). Any read error gives no line about the
+    numbers."""
+    source = task.get("carried_from")
+    if not isinstance(source, str) or not source:
+        return []
+    lines: list[str] = []
+    if task.get("old_rules") is True:
+        lines.append(_flagged(screen, "flag", CARRIED_OLD_RULES))
+    try:
+        before = _read_decision(_attempt_root(root.parent / source))
+        result = _read_result(root)
+        identity = before[2].get("identity") if before and before[0] == "approve" else None
+        if isinstance(identity, Mapping) and isinstance(result, Mapping) \
+                and identity.get("result_revision") != result.get("result_revision"):
+            pieces = _fold(CARRIED_CHANGED, LINE_LIMIT - CARD_LABEL - 8)
+            lines += [_flagged(screen, "flag", pieces[0]),
+                      *("  " + piece for piece in pieces[1:])]
+    except (ProposalReviewError, OSError, ValueError):
+        pass
+    return lines
 
 
 # CHANGED (2026-10-01, B4b item 28): the first NOTES line of a card whose

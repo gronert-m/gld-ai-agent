@@ -20,6 +20,61 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The resume question names the change and keeps your saved work (hash: pending)
+
+What changed: a change after you stopped a harmonization run gave the
+question "Type yes to rebuild and run them again". The question named the
+cause in general words, for example "the files in Doc/Questionnaires
+changed". A yes ran the finds and fills again (billable), and the decided
+cards were lost. Now the **resume question** names each change exactly:
+
+    ⚑ Something changed since you stopped.
+
+        Doc/Questionnaires/LFS_2024_annex.pdf was added.
+        Your 34 decided cards were made without this file.
+
+      Continue from int_year with your saved work?
+      The run checks the decided cards again for free.
+
+      Type yes to continue, or fresh to run the finds and fills again (billable):
+
+(The file name and the counts are an invented example.) The other changes
+have their own words: a new prep run gives its date and the rows before
+and now, a code update names the variables whose rules changed, a removed
+or changed file is named, and a label change names the variables. Several
+changes make one block with one line each.
+
+- `yes` builds the inputs again for free and keeps every decided card. Each
+  approved card runs again on the new inputs for free. When its numbers are
+  the same, it keeps its approval. When they change, the card shows again
+  for your decision, and its NOTES say so. A card under rules that a code
+  update changed keeps its approval with the note "made under the old
+  rules". The run goes on from where you stopped. It sends no model
+  request for this.
+- `fresh` runs the finds and fills of the changed agents again (billable),
+  as yes did before, with the same billable notice. Other agents do not run
+  again.
+- Any other answer, an empty line and no answer stop the run before any
+  paid step, as before. A run with no keyboard (the mailbox) stops.
+
+Every answer goes in a new **start log**
+(`Work/harmonization/start_log.jsonl` and `start_log.md`) with its list of
+changes, and in one card event `resume_answer` in the **card log**.
+
+Why: the owner, 2026-10-15: "small things would stop it from resuming... It
+should not make that decision, instead, it should flag and say, something
+has changed... mention what file changed exactly... Then, ask the human
+user... should we still continue from where we left off?". He approved the
+screen and asked for white space and one non-white color for the action
+lines. The question and the Type line have the one question color (cyan)
+of every question; the flag block is yellow.
+
+What you will see: the new screen after a change. One dim line per agent
+after a yes, for example "DEM: 6 decided cards kept and checked again for
+free.", and a flag line when a card shows again. The plan page above the
+question still says "nothing" for a changed agent; its owner changes it
+next.
+
 ## No plan label in the card of a construction that cannot run (hash: pending)
 
 What changed: the card of a proposal that needs a construction the run

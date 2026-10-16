@@ -13,9 +13,11 @@ append_event(survey, event) is the event writer. It checks one card event
 against schemas/card_event.schema.json and adds one line to
 <Work>/harmonization/card-log.jsonl with file_retry.append. It never
 raises into a run: it returns False, and the caller can print FAILED_LINE
-as one dim line. Nothing calls it yet. Step 2 of the build calls it for
-the events that no record keeps today: the [s] messages and replies, the
-refused revisions, and the reasons of the approvals and skips.
+as one dim line. Step 2 of the build calls it for the events that no
+record keeps today: the [s] messages and replies, the refused revisions,
+and the reasons of the approvals and skips. CHANGED (2026-10-16, resume
+change): run_start.record_answer calls it for the event resume_answer, the
+answer to the resume question.
 
 export(survey) rebuilds the card events of a survey from the records that
 already exist in <Work>/harmonization. It writes them, one per line and
@@ -99,6 +101,10 @@ EVENT_TYPES = (
     "revision_submitted", "revision_refused", "revision_accepted",
     "approved", "skipped", "reopened", "retry_requested",
     "result_changed", "exported",
+    # CHANGED (2026-10-16, resume change): the answer of the person to the
+    # resume question (run_start.confirm_rebuild): yes, fresh or stop, with
+    # the changes. The run writes it at the start, so it has no attempt.
+    "resume_answer",
 )
 ACTORS = ("model", "code", "person")
 _RANK = {name: index for index, name in enumerate(EVENT_TYPES)}

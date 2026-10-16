@@ -1994,6 +1994,99 @@ def saved_shared_payload(survey_dir: Path | str,
     return revision, shared
 
 
+def saved_payload_parts(survey_dir: Path | str, section: str
+                        ) -> tuple[str, dict[str, Any], dict[str, Any],
+                                   dict[str, dict[str, Any]]] | None:
+    """The revision, the shared payload, the reviewed labels and the tasks
+    that the saved pointer of one section names, or None.
+
+    Added (2026-10-16, resume change). resume_change names the exact change
+    of a stale payload with it. The checks are those of
+    saved_shared_payload: the pointer, the manifest identity and the bytes
+    of each artifact. It does not check the assembly, the labels, the
+    questionnaires or the contracts, because those are the changes that it
+    names. No pointer, and any error, gives None. It writes nothing."""
+    held = saved_shared_payload(survey_dir, section)
+    if held is None:
+        return None
+    revision, shared = held
+    try:
+        survey = Path(survey_dir).resolve()
+        payload_root = _harmonization_output_root(survey) / PAYLOAD_FOLDER
+        root = (payload_root / revision).resolve()
+        root.relative_to(payload_root.resolve())
+        manifest, _bytes = _load_json_bytes(root / MANIFEST_NAME)
+        artifacts = manifest["artifacts"]
+        reviewed = _decode_artifact(
+            _read_artifact(_confined_artifact(root, REVIEWED_LABELS_NAME),
+                           artifacts[REVIEWED_LABELS_NAME]), "reviewed labels")
+        tasks: dict[str, dict[str, Any]] = {}
+        for variable in shared.get("assigned_variables") or []:
+            ref = f"tasks/{variable}.json"
+            tasks[str(variable)] = _decode_artifact(
+                _read_artifact(_confined_artifact(root, ref), artifacts[ref]),
+                "variable task")
+    except (PayloadBuildError, OSError, ValueError, TypeError, KeyError):
+        return None
+    return revision, shared, reviewed, tasks
+
+
+def rules_changed(tasks: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The variables of saved tasks whose GLD contract or output schema
+    changed after the payload was built, in the order of ``tasks``.
+
+    Added (2026-10-16, resume change). It is the check of the cause "code"
+    of load_current_payload, for every task: that check stops at the first
+    task. A task that cannot be read counts as changed."""
+    changed: list[str] = []
+    for variable, task in tasks.items():
+        try:
+            contract_ref = _confined_repo_ref(task["contract"]["ref"])
+            output_ref = _confined_repo_ref(task["output"]["ref"])
+            same = (_fingerprint(contract_ref)[1] == task["contract"]["sha256"]
+                    and _fingerprint(output_ref)[1] == task["output"]["sha256"])
+        except (PayloadBuildError, OSError, KeyError, TypeError):
+            same = False
+        if not same:
+            changed.append(str(variable))
+    return changed
+
+
+@dataclass(frozen=True)
+class AssemblyFacts:
+    """The assembled dataset of harmonization-prep now (Added 2026-10-16,
+    resume change): its input revision, the row count and the time of the
+    last saved Stata run of the assembly plan. A fact that the plan does not
+    hold is None."""
+
+    input_revision: InputRevision
+    rows: int | None
+    at_utc: str | None
+
+
+def assembly_facts(
+    survey_dir: Path | str,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+) -> AssemblyFacts:
+    """The facts of the confirmed assembled dataset, with the checks of
+    _assembly_inputs. A dataset that cannot be confirmed raises
+    PayloadBuildError. Added (2026-10-16, resume change). It writes
+    nothing."""
+    inputs = _assembly_inputs(survey_dir, confirmation)
+    plan = inputs.plan
+    stata = plan.get("stata") if isinstance(plan.get("stata"), Mapping) else {}
+    final_run = stata.get("final_run") if isinstance(stata.get("final_run"), Mapping) \
+        else {}
+    final = final_run.get("final") if isinstance(final_run.get("final"), Mapping) \
+        else {}
+    rows = final.get("rows")
+    at_utc = final_run.get("at_utc") or plan.get("assembled_at_utc")
+    return AssemblyFacts(
+        inputs.input_revision,
+        int(rows) if isinstance(rows, int) and not isinstance(rows, bool) else None,
+        at_utc if isinstance(at_utc, str) and at_utc else None)
+
+
 def load_current_payload(
     survey_dir: Path | str,
     *,
@@ -2209,14 +2302,18 @@ def load_current_payload(
 
 
 __all__ = [
+    "AssemblyFacts",
     "InputRevision",
     "PayloadBuild",
     "PayloadBuildError",
+    "assembly_facts",
     "build_and_persist_lstatus_payload",
     "build_and_persist_payload",
     "current_name",
     "load_verified_payload_records",
     "load_current_payload",
+    "rules_changed",
+    "saved_payload_parts",
     "saved_shared_payload",
     "questionnaire_change",
 ]

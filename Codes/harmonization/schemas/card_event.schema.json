@@ -40,7 +40,7 @@
         "person_message", "agent_reply", "change_requested",
         "revision_submitted", "revision_refused", "revision_accepted",
         "approved", "skipped", "reopened", "retry_requested",
-        "result_changed", "exported"
+        "result_changed", "exported", "resume_answer"
       ]
     },
     "actor": {"enum": ["model", "code", "person"]},
@@ -92,6 +92,22 @@
     {
       "if": {"properties": {"event": {"const": "exported"}}, "required": ["event"]},
       "then": {"properties": {"payload": {"required": ["included", "do_file"]}}}
+    },
+    {
+      "description": "The answer to the resume question of the run start: yes, fresh or stop, and the changes since the stop (files, variables, dates and counts, never a data value). Added 2026-10-16.",
+      "if": {"properties": {"event": {"const": "resume_answer"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "actor": {"const": "person"},
+          "payload": {
+            "required": ["answer", "changes"],
+            "properties": {
+              "answer": {"enum": ["yes", "fresh", "stop"]},
+              "changes": {"type": "array", "items": {"type": "object"}}
+            }
+          }
+        }
+      }
     }
   ],
   "definitions": {
