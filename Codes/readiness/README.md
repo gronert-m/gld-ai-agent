@@ -154,10 +154,18 @@ beside them. A survey is ready when three things are true:
 3. The waivers that the last doc check applied are still active.
 
 A waiver counts only where a check applies it. The doc check applies a
-waiver to a file directly in `Doc` that needs a person. data-check reads no
-waiver, so a waiver on a data file does not let prep start: convert the file,
-or move a file the survey does not need to the Archive of its own folder,
-`Data/Original/Archive` or `Data/Stata/Archive`. A missing
+waiver to a file directly in `Doc` that needs a person. To settle a data
+finding, convert the file, or move a file the survey does not need to the
+Archive of its own folder, `Data/Original/Archive` or `Data/Stata/Archive`.
+A waiver on a data file applies to a file in `Data/Original` only
+(2026-10-15). After the reason and one typed yes, the waiver moves the file
+to `Data/Original/Archive`, which no check reads, and records the move. This
+file is a **waived data file**. The verdict and the data-check report name
+it, for example `LFS_2019.sav: waived by you on 2026-10-15 and moved to
+Data/Original/Archive: unreadable copy of the Stata file.` A waiver on a
+data file in another folder is not done, and the chat offers `move_file`.
+When another program holds the file, nothing is waived and nothing moves. A
+missing
 questionnaire, a scanned questionnaire and a waived questionnaire are flags
 on the doc screen and never a stop. The agents read a scanned page as an
 image.
@@ -168,7 +176,7 @@ When the rule says no, prep gives the reasons and the next steps:
 $ harmonization-prep GHA_2025_QLFS
 not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
   - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive. A helper table that the converter skips passes only with --force for now.
-  - data-check does not read waivers, so a waiver on a data file does not let harmonization-prep start.
+  - A waiver applies to a data file in Data/Original only. It moves the file to Data/Original/Archive, which no check reads, and the verdict names the file with your reason.
   - Rerun data-check (rerun_check in the chat).
   - Fix the block. For a duplicate, archive it (apply_proposed_action in the chat). A waiver never clears a block.
   - Run the doc check again: run_doc_check in the readiness chat, or run harmonization-readiness on the survey.
@@ -181,7 +189,8 @@ shorter until each check runs again. An older record is read as before: it
 is not stopped because of its age.
 
 When the survey is ready because of a waiver, prep says so on one dim line,
-for example `readiness clear, relying on 1 waiver(s): Doc/notes.pdf.`
+for example `readiness clear, relying on 1 waiver(s): Doc/notes.pdf.` The
+line also names each waived data file with its reason.
 
 There is no point checking the labels of a dataset that is still going to be
 converted, or labelling a survey whose documents nobody has filed. `--force`
@@ -791,7 +800,7 @@ what will happen and waits for a typed yes at the keyboard.
 
 | Tool | What it does |
 |---|---|
-| `waive` | records a human dismissal of a finding |
+| `waive` | records a human dismissal of a finding; for a data file in `Data/Original`, it also moves the file to `Data/Original/Archive` |
 | `rename_file` | renames one file in place |
 | `move_file` | moves one file into an existing survey folder |
 | `copy_file` | copies one file, data files included, into an existing survey folder; the source does not change |

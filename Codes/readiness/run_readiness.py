@@ -1216,8 +1216,15 @@ def closing_lines(doc_items: list[str], data_items: list[str],
     next_line = (f"next: harmonization-prep {survey} for the label check, "
                  "the variable labels, the dataset classification and the "
                  "assembly", "dim")
+    # Added 2026-10-15 (data waiver): the data files that a waiver moved to
+    # Data/Original/Archive, with the reason, under a ready verdict.
+    caveats = list(getattr(readiness, "caveats", []) or [])
     if ready:
         lines = [next_line]
+        if caveats:
+            lines.append(("Waived data files, in the archive and out of "
+                          "every check:", "yellow"))
+            lines += [(f"  - {caveat}", "") for caveat in caveats]
         items = [*doc_items, *data_items]
         if items:
             lines.append(("Also open. These do not stop harmonization-prep, "

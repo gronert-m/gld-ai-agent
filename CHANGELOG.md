@@ -20,6 +20,47 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-15: a waiver on a data file moves it to the archive (hash: pending)
+
+What changed: a waiver on a data file in the readiness chat now applies
+to a file in `Data/Original` only, directly in it or in a subfolder that
+is not an archive. The person gives a reason and types yes once. The
+waiver then moves the file to `Data/Original/Archive` with the move of
+the entry below, and the file becomes a **waived data file**. The waiver
+record keeps the file name, its sha256, the reason, the date and the old
+and the new path, in `waivers.json`, `chat_changes.json` and the data log.
+No check reads an archive, so data-check, the converter of
+harmonization-readiness and harmonization-prep do not see the file after
+data-check runs again. The readiness verdict of the chat, the prep gate
+line, the long closing of harmonization-readiness and the data-check
+report name the file: "LFS_2019.sav: waived by you on 2026-10-15 and moved to
+Data/Original/Archive: unreadable copy of the Stata file." When another
+program holds the file, the chat says: "Nothing was waived: Windows says
+another program is using LFS_2019.sav (for example OneDrive or an open
+program). Close it or wait for OneDrive to finish, then ask again."
+Nothing moves and no waiver is recorded. A waiver on a data file in any
+other folder is not done: "Nothing was waived: a waiver applies to a data
+file in Data/Original only. To take <file> out of the checks, move it to
+the Archive of its own folder, Data/Original/Archive or
+Data/Stata/Archive, with move_file." A waiver on a document in `Doc` works
+as before. A revoked data waiver leaves the file in the archive.
+
+Why: the owner waived an unreadable data file that the survey does not
+need, and readiness still stopped on it. The owner: "I don't like that its
+not flexible to do that". Then the owner set the rule: "the waived data
+file is only in Original... and the waived data file goes to Archive,
+that should be ensured... so tahat it doesnt affect harmonization-prep".
+Before, a waiver on a data file was recorded and settled nothing (the
+decision of 2026-10-01).
+
+What you will see: the waiver question shows the move (from, to, reason)
+before the yes. After the yes, the file is in `Data/Original/Archive`.
+Run data-check again (`rerun_check` in the chat), and the stop is gone.
+The verdict and the data-check report list the waived file with its
+reason. The vertical screen of harmonization-readiness (the default
+screen) does not list it yet, because another build changes that screen
+now.
+
 ## 2026-10-15: a move in the chat never leaves a copy behind (hash: pending)
 
 What changed: `move_file` and `rename_file` in the readiness chat now

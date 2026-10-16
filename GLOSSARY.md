@@ -684,11 +684,27 @@ typed yes: the entry is removed from the store, the removal is
 recorded in the run log with the original reason, and the finding
 returns on the next run. A waiver counts for the **readiness rule** only
 where a check applies it: the doc check applies a waiver to a file
-directly in `Doc` that needs a person. data-check reads no waiver, so a
-waiver on a data file does not let harmonization-prep start. The chat
-says so when a person asks to waive a data file, and offers `move_file`
-to the Archive of its folder, `Data/Original/Archive` or
-`Data/Stata/Archive`.
+directly in `Doc` that needs a person. A waiver on a data file applies to
+a file in `Data/Original` only, and it moves the file to the archive: see
+**Waived data file**. The chat refuses a waiver on any other data file in
+one line and offers `move_file` to the Archive of its folder,
+`Data/Original/Archive` or `Data/Stata/Archive`. Until 2026-10-15 a
+waiver on a data file was recorded and settled nothing.
+
+**Waived data file.** A data file in `Data/Original` (directly in it, or
+in a subfolder that is not an archive) that a person waived in the
+readiness chat with a reason and one typed yes. The waiver moves the file
+to `Data/Original/Archive` with one rename, under a numbered name when the
+name is taken. No check reads an archive, so data-check, the converter of
+harmonization-readiness and harmonization-prep do not see the file. The
+record in `waivers.json` holds the file name, its sha256, the reason, the
+date and the old and the new path. The move is also in
+`chat_changes.json` and the data log. The readiness verdict and the
+data-check report name the file: "LFS_2019.sav: waived by you on
+2026-10-15 and moved to Data/Original/Archive: unreadable copy of the
+Stata file." When another program holds the file, nothing is waived and
+nothing moves. A revoked waiver leaves the file in the archive. Added
+2026-10-15.
 
 **Finding context.** The findings that the doc check showed before it
 opened the doc-check agent. Each one is a file, its finding in words, and

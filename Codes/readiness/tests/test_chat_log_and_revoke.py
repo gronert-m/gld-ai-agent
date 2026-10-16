@@ -33,6 +33,12 @@ def make_survey(tmp: Path) -> Path:
     (survey / "Data" / "Stata" / "b.csv").write_text("id,wage\n1,20\n")
     (survey / "Data" / "a.csv").write_text("id,wage\n1,99\n")
     (survey / "Doc" / "note.txt").write_text("The 2024 round notes.")
+    # Added 2026-10-15 (data waiver): the files of TestRevokeWaiver. A
+    # waiver on a data file outside Data/Original is not done now.
+    (survey / "Doc" / "Technical").mkdir()
+    (survey / "Doc" / "a.csv").write_text("id,wage\n1,10\n")
+    (survey / "Doc" / "b.csv").write_text("id,wage\n1,20\n")
+    (survey / "Doc" / "Technical" / "a.csv").write_text("id,wage\n1,99\n")
     return survey
 
 
@@ -138,18 +144,29 @@ class TestRevokeWaiver(LogAndRevokeCase):
     """The gated revoke: every active entry for the target goes, the
     others stay, and the store is read again at write time."""
 
+    # CHANGED (2026-10-15, data waiver): the tests of this class waived
+    # three data files: a.csv and b.csv in Data/Stata, and a.csv directly in
+    # Data. A waiver on a data file now applies only to a file in
+    # Data/Original, and it moves the file to Data/Original/Archive. The
+    # owner, 2026-10-15: "the waived data file is only in Original". The
+    # revoke rules do not depend on the folder, so the tests waive files in
+    # Doc: Doc/a.csv, Doc/b.csv and Doc/Technical/a.csv, and Doc/zzz.csv is
+    # the target with no waiver. Every assertion stays. The decline of
+    # test_a_decline_changes_nothing is now in the doc log, because the file
+    # is in Doc. test_data_waiver.py tests the revoke of a data waiver.
+
     def test_removes_every_active_entry_and_keeps_others(self):
         # The store can hold duplicates for one file, and the readers
         # build {name: reason} dicts. One surviving duplicate would keep
         # the finding silenced, so the revoke must remove both.
-        self.waive_yes("Data/Stata/a.csv", "first reason")
-        self.waive_yes("Data/Stata/a.csv", "second reason")
-        self.waive_yes("Data/Stata/b.csv", "keep this one")
-        out = self.tools.revoke_waiver("Data/Stata/a.csv",
+        self.waive_yes("Doc/a.csv", "first reason")
+        self.waive_yes("Doc/a.csv", "second reason")
+        self.waive_yes("Doc/b.csv", "keep this one")
+        out = self.tools.revoke_waiver("Doc/a.csv",
                                        confirm=lambda _: "yes")
         self.assertIn("2 recorded entries removed", out)
         self.assertIn("returns on the next run", out)
-        self.assertEqual(["Data/Stata/b.csv"], self.store_targets())
+        self.assertEqual(["Doc/b.csv"], self.store_targets())
 
     def test_logs_waiver_revoked_and_renders_in_the_markdown(self):
         self.waive_yes("Doc/note.txt", "reused questionnaire")
@@ -169,30 +186,30 @@ class TestRevokeWaiver(LogAndRevokeCase):
         self.assertIn("reused questionnaire", rendered)
 
     def test_a_decline_changes_nothing(self):
-        self.waive_yes("Data/Stata/a.csv", "reviewed and fine")
+        self.waive_yes("Doc/a.csv", "reviewed and fine")
         before = self.waivers_path.read_text()
-        out = self.tools.revoke_waiver("Data/Stata/a.csv",
+        out = self.tools.revoke_waiver("Doc/a.csv",
                                        confirm=lambda _: "")
         self.assertIn("did not confirm", out)
         self.assertEqual(before, self.waivers_path.read_text())
-        entries = self.log_entries("data")
+        entries = self.log_entries("doc")
         self.assertEqual([], [e for e in entries
                               if e["kind"] == "waiver_revoked"])
         declines = [e for e in entries if e["kind"] == "consent"
                     and e.get("answer") == "no"]
         self.assertEqual(1, len(declines))
-        self.assertEqual("revoke the waiver for Data/Stata/a.csv",
+        self.assertEqual("revoke the waiver for Doc/a.csv",
                          declines[0]["question"])
 
     def test_the_original_reason_is_shown_before_the_yes(self):
-        self.waive_yes("Data/Stata/a.csv", "reviewed and fine")
+        self.waive_yes("Doc/a.csv", "reviewed and fine")
         with mock.patch.object(survey_tools_mod.ui,
                                "confirm_panel") as panel:
-            self.tools.revoke_waiver("Data/Stata/a.csv",
+            self.tools.revoke_waiver("Doc/a.csv",
                                      confirm=lambda _: "yes")
         shown = "\n".join(panel.call_args[0][1])
         self.assertIn("reviewed and fine", shown)
-        self.assertIn("Data/Stata/a.csv", shown)
+        self.assertIn("Doc/a.csv", shown)
 
     def test_the_doc_check_reader_no_longer_sees_the_waiver(self):
         # doc_check.load_waivers is the reader that silences findings on
@@ -211,8 +228,8 @@ class TestRevokeWaiver(LogAndRevokeCase):
                          doc_check.load_waivers(self.waivers_path, doc_dir))
 
     def test_a_waiver_recorded_while_the_prompt_waits_survives(self):
-        self.waive_yes("Data/Stata/a.csv", "to be revoked")
-        self.waive_yes("Data/Stata/b.csv", "stays")
+        self.waive_yes("Doc/a.csv", "to be revoked")
+        self.waive_yes("Doc/b.csv", "stays")
 
         def concurrent_writer_then_yes(prompt):
             blob = json.loads(self.waivers_path.read_text())
@@ -226,60 +243,60 @@ class TestRevokeWaiver(LogAndRevokeCase):
             self.waivers_path.write_text(json.dumps(blob, indent=2))
             return "yes"
 
-        out = self.tools.revoke_waiver("Data/Stata/a.csv",
+        out = self.tools.revoke_waiver("Doc/a.csv",
                                        confirm=concurrent_writer_then_yes)
         self.assertIn("is revoked", out)
-        self.assertEqual(["Data/Stata/b.csv", "Doc/note.txt"],
+        self.assertEqual(["Doc/b.csv", "Doc/note.txt"],
                          self.store_targets())
 
     def test_a_store_corrupted_while_the_prompt_waits_refuses(self):
-        self.waive_yes("Data/Stata/a.csv", "seeded")
-        corrupt = '{"waivers": [{"target": "Data/Stata/a.csv"'
+        self.waive_yes("Doc/a.csv", "seeded")
+        corrupt = '{"waivers": [{"target": "Doc/a.csv"'
 
         def corrupter_then_yes(prompt):
             self.waivers_path.write_text(corrupt)
             return "yes"
 
-        out = self.tools.revoke_waiver("Data/Stata/a.csv",
+        out = self.tools.revoke_waiver("Doc/a.csv",
                                        confirm=corrupter_then_yes)
         self.assertIn("refusing to write", out)
         self.assertEqual(corrupt, self.waivers_path.read_text())
 
     def test_a_void_waiver_has_nothing_to_revoke(self):
-        self.waive_yes("Data/Stata/a.csv", "reviewed and fine")
-        (self.survey / "Data" / "Stata" / "a.csv").write_text(
+        self.waive_yes("Doc/a.csv", "reviewed and fine")
+        (self.survey / "Doc" / "a.csv").write_text(
             "id,wage\n1,10\n2,11\n")
-        out = self.tools.revoke_waiver("Data/Stata/a.csv",
+        out = self.tools.revoke_waiver("Doc/a.csv",
                                        confirm=lambda _: "yes")
         self.assertIn("already void", out)
         self.assertIn("nothing to revoke", out)
-        self.assertEqual(["Data/Stata/a.csv"], self.store_targets())
+        self.assertEqual(["Doc/a.csv"], self.store_targets())
 
     def test_an_unwaived_target_reads_plainly(self):
-        self.waive_yes("Data/Stata/b.csv", "seeded")
-        out = self.tools.revoke_waiver("Data/Stata/zzz.csv",
+        self.waive_yes("Doc/b.csv", "seeded")
+        out = self.tools.revoke_waiver("Doc/zzz.csv",
                                        confirm=lambda _: "yes")
         self.assertIn("no waiver is recorded", out)
-        self.assertIn("Data/Stata/b.csv", out)
+        self.assertIn("Doc/b.csv", out)
 
     def test_a_bare_name_resolves_when_it_is_unambiguous(self):
-        self.waive_yes("Data/Stata/b.csv", "reviewed and fine")
+        self.waive_yes("Doc/b.csv", "reviewed and fine")
         out = self.tools.revoke_waiver("b.csv", confirm=lambda _: "yes")
-        self.assertIn("the waiver for Data/Stata/b.csv is revoked", out)
+        self.assertIn("the waiver for Doc/b.csv is revoked", out)
         self.assertEqual([], self.store_targets())
 
     def test_a_bare_name_shared_by_two_targets_is_refused(self):
-        self.waive_yes("Data/Stata/a.csv", "one")
-        self.waive_yes("Data/a.csv", "two")
+        self.waive_yes("Doc/a.csv", "one")
+        self.waive_yes("Doc/Technical/a.csv", "two")
         out = self.tools.revoke_waiver("a.csv", confirm=lambda _: "yes")
         self.assertIn("share that name", out)
-        self.assertEqual(["Data/Stata/a.csv", "Data/a.csv"],
+        self.assertEqual(["Doc/a.csv", "Doc/Technical/a.csv"],
                          self.store_targets())
 
     def test_no_metadata_folder_refuses(self):
         bare = SurveyTools(self.survey)
         self.assertIn("no metadata folder",
-                      bare.revoke_waiver("Data/Stata/a.csv",
+                      bare.revoke_waiver("Doc/a.csv",
                                          confirm=lambda _: "yes"))
 
 

@@ -386,19 +386,20 @@ assess_readiness gives the one readiness verdict. harmonization-prep and the
 closing of harmonization-readiness use the same rule. A survey is ready when
 three things are true. The last data-check run says OK. The last doc check
 says PROCEED and left no document unfiled. The waivers that the last doc check
-applied are still active. data-check does not read waivers. Settle a data
+applied are still active. Settle a data
 finding with the files: convert the file, or move a file the survey does not
 need to the Archive of its own folder, Data/Original/Archive or
-Data/Stata/Archive. When the person asks you to waive a data file, say
-first that a waiver on a data file does not let harmonization-prep start, and
-offer move_file to the Archive of its folder for a file the survey does not
-need. A waiver
+Data/Stata/Archive. A waiver on a data file applies to a file in
+Data/Original only: waive moves the file to Data/Original/Archive with the
+person's reason, and no check reads it there. For any other data file,
+offer move_file. A waiver on a document
 clears only a document that needs a person, and only for a file directly in
 Doc. Waive a file after it has its final name. A waiver never clears a block.
 No questionnaire is a flag on the doc screen, never a stop. A scanned
 questionnaire is a flag too, never a stop: the agents read a scanned page
 as an image. After a change in
-Data, call rerun_check. After a change in Doc, or after a waiver, call
+Data, and after a waiver on a data file, call rerun_check. After a change
+in Doc, or after a waiver on a document, call
 run_doc_check. Then call assess_readiness. In harmonization-readiness, both
 checks also run again when the session closes after a change. Never say that a survey is ready
 unless assess_readiness says ready, and give its reasons as it gives them.

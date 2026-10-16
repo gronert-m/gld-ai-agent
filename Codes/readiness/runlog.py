@@ -269,14 +269,23 @@ def sentence(entry: dict[str, Any]) -> str:
             text += f"; the old version is in {get('history')}"
         return text + "."
     if kind == "waived":
+        if get("to"):
+            # Added (2026-10-15, data waiver): the waiver moved the data
+            # file into Data/Original/Archive.
+            return (f"Waived {_name(get('file'))} and moved it to "
+                    f"{get('to')}: {get('why', 'no reason recorded')}.")
         return f"Waived {_name(get('file'))}: {get('why', 'no reason recorded')}."
     if kind == "waiver_void":
         return (f"The waiver for {_name(get('file'))} is void: "
                 f"{get('why', 'the file changed')}.")
     if kind == "waiver_revoked":
+        # CHANGED (2026-10-15, data waiver): a waiver that moved a data file
+        # leaves the file in the archive ("stays"), so no finding returns.
+        tail = (f"The file stays in {get('stays')}." if get("stays")
+                else "The finding returns on the next run.")
         return (f"Revoked the waiver for {_name(get('file'))}. "
                 f"The original reason was: {get('why', 'no reason recorded')}. "
-                "The finding returns on the next run.")
+                + tail)
     if kind == "not_filed":
         return f"{_name(get('from'))} was not filed: {get('why', 'no reason recorded')}."
     if kind == "doc_promoted":
