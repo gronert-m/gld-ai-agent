@@ -326,6 +326,32 @@ class TheChangeTalkTests(GeoTalkCase):
                          accepted["payload"]["moved"])
         self.assertNotIn(PLANTED, self.log.read_text(encoding="utf-8"))
 
+    def test_a_text_revision_gives_the_counts_of_its_targets(self):
+        # Added (2026-10-16, the moved counts of a text result). subnatid1
+        # maps Region code 2 to "1 - Alpha" (it was "2 - Beta"). The card
+        # result has the values form, and the revised result has the short
+        # text table of the counts form. Both count the recode targets.
+        revised = geo.subnatid1_recode(targets=("1 - Alpha", "1 - Alpha",
+                                                "3 - Gamma"))
+        queue = [[(SUBMIT, {"variable": "subnatid1", "proposal": revised,
+                            card_conversation.REASON_FIELD: REASON})]]
+        script = run_tests.Script()
+        script.talk_with = run_tests.change_then(
+            lambda opening, first: queue.pop(0) if queue else [])
+        code, lines, text = self.run_geo(script, "yes", "s",
+                                         "Region 2 belongs to Alpha.", "a", "a")
+        self.assertEqual(0, code, text)
+        accepted, = self.of("revision_accepted")
+        self.assertEqual([{"category": "1 - Alpha", "before": 1, "after": 3},
+                          {"category": "2 - Beta", "before": 2, "after": 0}],
+                         accepted["payload"]["moved"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            card_log.main([str(self.case.survey), "--show", "subnatid1"])
+        self.assertIn("2 people moved from 2 - Beta to 1 - Alpha.",
+                      out.getvalue())
+        self.assertNotIn("No count changed.", out.getvalue())
+
 
 # ---------------------------------------------------------------------------
 # 3. the screen does not change, and a failed write gives one dim line
@@ -553,7 +579,41 @@ class TheLstatusTalkTests(unittest.TestCase):
         accepted = events[-1]["payload"]
         self.assertEqual(REASON, accepted["reason_for_change"])
         self.assertIsInstance(accepted["changed"], list)
-        self.assertIn("moved", accepted)
+        # CHANGED (2026-10-16, the moved counts of lstatus): the test asserted
+        # only that the key "moved" exists, so it passed with null. The
+        # lstatus summary has no form, and moved was always null. This
+        # change gives the same counts, so moved is an empty list.
+        self.assertEqual([], accepted["moved"])
+
+    def test_an_lstatus_revision_that_moves_a_count_logs_the_counts(self):
+        # Added (2026-10-16, the moved counts of lstatus). The revised
+        # residual route assigns 2 Unemployed (it was 3), so the 2 invented
+        # people of that route move from 3 to 2.
+        ls = self.ls
+
+        def revised(first):
+            proposal = copy.deepcopy(ls.change_proposal(self.case, first))
+            proposal["construction"]["routes"][1]["assign"]["value"] = 2
+            return proposal
+
+        script = rf.RunScript()
+        script.talk_with = rf.change_then(lambda opening, first: [(
+            SUBMIT, {"variable": "lstatus", "proposal": revised(first),
+                     card_conversation.REASON_FIELD: REASON})])
+        code, lines, _prompts = self.case.run_ls(script, "a", "s", ls.CHANGE,
+                                                 "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        accepted, = [event for event in self.events()
+                     if event["event"] == "revision_accepted"]
+        self.assertEqual([{"category": "2 Unemployed", "before": 0, "after": 2},
+                          {"category": "3 Not-in-labor force", "before": 2,
+                           "after": 0}],
+                         accepted["payload"]["moved"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            card_log.main([str(self.case.survey), "--show", "lstatus"])
+        self.assertIn("2 people moved from 3 Not-in-labor force to 2 Unemployed.",
+                      out.getvalue())
 
 
 # ---------------------------------------------------------------------------
@@ -686,11 +746,85 @@ class TheMovedCountTests(unittest.TestCase):
                         values=[{"value": PLANTED, "rows": 6}])
         after = result("counts", total_rows=10, missing_rows=1)
         moved = card_log.moved_counts("subnatid1", before, after)
-        self.assertEqual([{"category": "not missing", "before": 6, "after": 9},
-                          {"category": ". missing", "before": 4, "after": 1}], moved)
+        # CHANGED (2026-10-16, the moved counts of a result with no
+        # categories): the list held "not missing" 6 to 9 and ". missing" 4
+        # to 1. A result with no categories now gives the missing count
+        # only, because "not missing" is not a category and the history
+        # named it as one.
+        self.assertEqual([{"category": ". missing", "before": 4, "after": 1}], moved)
         self.assertNotIn(PLANTED, json.dumps(moved))
         self.assertIsNone(card_log.moved_counts("subnatid1", None, after))
         self.assertIsNone(card_log.moved_counts("subnatid1", {"summary": []}, after))
+
+    def test_the_lstatus_summary_with_no_form_gives_the_codes(self):
+        # Added (2026-10-16). The lstatus summary has the codes form but no
+        # "form" key. One invented person moves from code 1 to code 3.
+        def lstatus(employed, outside):
+            return {"summary": {"total_rows": 4, "unexpected_rows": 0,
+                                "distribution": [
+                                    {"code": 1, "label": "Employed", "rows": employed},
+                                    {"code": 2, "label": "Unemployed", "rows": 0},
+                                    {"code": 3, "label": PLANTED, "rows": outside},
+                                    {"code": None, "label": "Missing", "rows": 0}]}}
+
+        moved = card_log.moved_counts("lstatus", lstatus(2, 2), lstatus(1, 3))
+        self.assertEqual([{"category": "1 Employed", "before": 2, "after": 1},
+                          {"category": "3 Not-in-labor force", "before": 2,
+                           "after": 3}], moved)
+        self.assertEqual(["1 person moved from 1 Employed to 3 Not-in-labor force."],
+                         card_log._moved_lines(moved))
+        self.assertNotIn(PLANTED, json.dumps(moved))
+        # The other direction: the same counts move nothing.
+        self.assertEqual([], card_log.moved_counts("lstatus", lstatus(2, 2),
+                                                   lstatus(2, 2)))
+
+    def test_a_text_result_counts_the_recode_targets_of_its_proposal(self):
+        # Added (2026-10-16). Region code 2 moves from "2 - Beta" to
+        # "1 - Alpha". The card result has the values form, and the revised
+        # result the short text table of the counts form.
+        old = geo.subnatid1_recode()
+        new = geo.subnatid1_recode(targets=("1 - Alpha", "1 - Alpha", "3 - Gamma"))
+        before = result("values", total_rows=4, missing_rows=0, distribution=[
+            {"value": "1 - Alpha", "rows": 1, "percent": 25.0},
+            {"value": "2 - Beta", "rows": 2, "percent": 50.0},
+            {"value": "3 - Gamma", "rows": 1, "percent": 25.0}])
+        after = result("counts", total_rows=4, missing_rows=0, distinct_values=2,
+                       values=[{"value": "1 - Alpha", "rows": 3},
+                               {"value": "3 - Gamma", "rows": 1}])
+        moved = card_log.moved_counts("subnatid1", before, after,
+                                      before_proposal=old, after_proposal=new)
+        self.assertEqual([{"category": "1 - Alpha", "before": 1, "after": 3},
+                          {"category": "2 - Beta", "before": 2, "after": 0}], moved)
+        self.assertEqual(["2 people moved from 2 - Beta to 1 - Alpha."],
+                         card_log._moved_lines(moved))
+        # The other direction: a value that is not a target of the proposal
+        # (an invented respondent value) gives the missing count only, so
+        # the value never reaches the log.
+        planted = copy.deepcopy(after)
+        planted["summary"]["values"][1]["value"] = PLANTED
+        moved = card_log.moved_counts("subnatid1", before, planted,
+                                      before_proposal=old, after_proposal=new)
+        self.assertEqual([{"category": ". missing", "before": 0, "after": 0}], moved)
+        self.assertNotIn(PLANTED, json.dumps(moved))
+        # And the same text with no proposal gives the missing count only.
+        self.assertEqual([{"category": ". missing", "before": 0, "after": 0}],
+                         card_log.moved_counts("subnatid1", before, after))
+
+    def test_a_result_with_no_categories_names_its_missing_count(self):
+        # Added (2026-10-16). The mean changes from 30 to 360 (invented),
+        # and the missing rows stay at 2. The history says that, and not
+        # "No count changed."
+        before = result("numbers", total_rows=10, missing_rows=2,
+                        stats={"mean": 30})
+        after = result("numbers", total_rows=10, missing_rows=2,
+                       stats={"mean": 360})
+        moved = card_log.moved_counts("wage_no_compen", before, after)
+        self.assertEqual([{"category": ". missing", "before": 2, "after": 2}], moved)
+        self.assertEqual(["Missing rows: 2 before, 2 after."],
+                         card_log._moved_lines(moved))
+        # The other direction: a codes result with the same counts still
+        # says that no count changed.
+        self.assertEqual(["No count changed."], card_log._moved_lines([]))
 
 
 class TheSchemaTests(unittest.TestCase):

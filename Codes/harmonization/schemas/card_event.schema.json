@@ -69,7 +69,7 @@
         },
         "reason_source": {"enum": ["agent", "person_message"]},
         "moved": {
-          "description": "Added 2026-10-16. The categories whose count changes from the result of the parent attempt to the result of the revision, counts only, or null when a result cannot be read.",
+          "description": "Added 2026-10-16. The categories whose count changes from the result of the parent attempt to the result of the revision, counts only. A result with no categories (numbers, weights, text that is not a recode target) gives only the missing count, changed or not. Null when a result cannot be read.",
           "anyOf": [
             {"type": "null"},
             {"type": "array", "items": {"$ref": "#/definitions/moved"}}

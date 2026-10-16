@@ -39,7 +39,11 @@ records the [s] talk of a card at the moment it happens:
   change comes from a comparison of the two proposals, for example
   "LOGIC row 4, q31 == 4, from . missing to 1 Paid employee". The counts
   that moved come from the two results, for example "57 people moved from
-  missing to Paid employee" (an invented example).
+  missing to Paid employee" (an invented example). A card with codes,
+  the lstatus card too, gives the count of each code. A card with text
+  values gives the count of each GLD value of its recode table. A card
+  with no categories, for example a wage, gives only its missing rows
+  before and after.
 
 A new command prints the history of one card in plain words, from the
 saved records and the card log together. It is free and writes no file:

@@ -75,7 +75,9 @@ keeps, at the moment they happen, with TalkLog:
                         sentence of the agent, else the last message of
                         the person, with reason_source), changed (the
                         exact change, exact_changes) and moved (the counts
-                        that change between categories, moved_counts)
+                        that change between categories, or the missing
+                        count of a result with no categories,
+                        moved_counts)
 
 revision_accepted waits for the result of the revised attempt
 (hold_revision), and the card loop writes it after the execution
@@ -165,7 +167,6 @@ MAX_REASON_CHARS = 4000
 MISSING_TEXT = ". missing"
 KEEP_TEXT = "keep the source code"
 OUTSIDE_TEXT = "outside the codes"
-NOT_MISSING_TEXT = "not missing"
 SUBMIT_TOOL = "submit_variable_proposal"
 REPAIR_TOOL = "repair_variable_proposal"
 # The statuses of a submit or repair reply that refuse the revision.
@@ -684,14 +685,30 @@ def card_codes(root: Path | str, source: str) -> tuple[list[str] | None, Any]:
     return (list(observed) if observed is not None else None), kind
 
 
-def _category_counts(variable: str, result: Any) -> dict[str, int] | None:
-    """The count of each category of a result summary, or None.
+def _mapping_targets(proposal: Any) -> set[str]:
+    """The text targets of the recode table of a proposal: the GLD values
+    that a values result can count."""
+    construction = _construction(proposal) if isinstance(proposal, Mapping) else None
+    if not _recode(construction):
+        return set()
+    return {item["target"] for item in construction["mapping"]
+            if isinstance(item, Mapping) and isinstance(item.get("target"), str)}
+
+
+def _category_counts(variable: str, result: Any, proposal: Any = None
+                     ) -> tuple[dict[str, int], bool] | None:
+    """The count of each category of a result summary and True, or only
+    the missing count and False for a form with no categories, or None.
 
     The codes form gives each GLD code of the contract, with the contract
-    label, then ". missing" and the rows outside the codes. Another form
-    with missing_rows gives ". missing" and "not missing". The names come
-    from the contract, never from result.json, and a code that is not a
-    code of the contract stays out."""
+    label, then ". missing" and the rows outside the codes. The lstatus
+    summary has no form, but it has the codes form. The values form, and
+    the short text table of the counts form, give each value and
+    ". missing" when each listed value is a target of the recode table of
+    ``proposal`` (the proposal of the result). Else, and for another form
+    with missing_rows (numbers, long text, weights), the result gives
+    ". missing" only. The names come from the contract or the proposal,
+    never from result.json alone, so no respondent value comes out."""
     summary = result.get("summary") if isinstance(result, Mapping) else None
     if not isinstance(summary, Mapping):
         return None
@@ -700,7 +717,11 @@ def _category_counts(variable: str, result: Any) -> dict[str, int] | None:
         return value if isinstance(value, int) and not isinstance(value, bool) \
             and value >= 0 else None
 
-    if summary.get("form") == "codes":
+    form = summary.get("form")
+    if form is None and "form" not in summary \
+            and {"distribution", "unexpected_rows"} <= set(summary):
+        form = "codes"
+    if form == "codes":
         counts: dict[str, int] = {}
         for item in summary.get("distribution") or []:
             if not isinstance(item, Mapping) or rows(item.get("rows")) is None:
@@ -712,20 +733,45 @@ def _category_counts(variable: str, result: Any) -> dict[str, int] | None:
         outside = rows(summary.get("unexpected_rows"))
         if outside:
             counts[OUTSIDE_TEXT] = outside
-        return counts
+        return counts, True
     missing, total = rows(summary.get("missing_rows")), rows(summary.get("total_rows"))
     if missing is None or total is None or missing > total:
         return None
-    return {NOT_MISSING_TEXT: total - missing, MISSING_TEXT: missing}
+    listed = summary.get("distribution") if form == "values" \
+        else summary.get("values") if form == "counts" else None
+    if isinstance(listed, list):
+        targets, counts = _mapping_targets(proposal), {}
+        for item in listed:
+            value = item.get("value") if isinstance(item, Mapping) else None
+            name = _value_text(variable, value) \
+                if isinstance(value, str) and value in targets else None
+            if name is None or rows(item.get("rows")) is None:
+                break
+            counts[name] = counts.get(name, 0) + item["rows"]
+        else:
+            counts[MISSING_TEXT] = missing
+            return counts, True
+    return {MISSING_TEXT: missing}, False
 
 
-def moved_counts(variable: str, before: Any, after: Any) -> list[dict[str, Any]] | None:
+def moved_counts(variable: str, before: Any, after: Any, *,
+                 before_proposal: Any = None, after_proposal: Any = None
+                 ) -> list[dict[str, Any]] | None:
     """The categories whose count changes from the result ``before`` to
-    the result ``after``: [{category, before, after}], counts only. None
-    when a result has no summary that code can read."""
-    old, new = _category_counts(variable, before), _category_counts(variable, after)
+    the result ``after``: [{category, before, after}], counts only. A form
+    with no categories (numbers, weights, text that is not a recode target)
+    gives the missing count only, changed or not, so the history names it.
+    A text result counts the recode targets of its own proposal
+    (``before_proposal``, ``after_proposal``). None when a result has no
+    summary that code can read."""
+    old = _category_counts(variable, before, before_proposal)
+    new = _category_counts(variable, after, after_proposal)
     if old is None or new is None:
         return None
+    (old, categories), (new, other) = old, new
+    if not (categories and other):
+        return [{"category": MISSING_TEXT, "before": old.get(MISSING_TEXT, 0),
+                 "after": new.get(MISSING_TEXT, 0)}]
     names = list(dict.fromkeys([*old, *new]))
     return [{"category": name, "before": old.get(name, 0), "after": new.get(name, 0)}
             for name in names if old.get(name, 0) != new.get(name, 0)]
@@ -831,7 +877,9 @@ def release_revision(survey: Path | str, attempt_root: Path | str) -> bool | Non
     try:
         payload["moved"] = moved_counts(
             str(event.get("variable")), _read_object(card / "result.json"),
-            _read_object(Path(attempt_root) / "result.json"))
+            _read_object(Path(attempt_root) / "result.json"),
+            before_proposal=_read_object(card / "proposal.json"),
+            after_proposal=_read_object(Path(attempt_root) / "proposal.json"))
     except Exception:  # noqa: BLE001 - the event goes on with no counts
         payload["moved"] = None
     return append_event(target, {**event, "payload": payload})
@@ -1613,13 +1661,18 @@ def _change_line(item: Any) -> str:
 
 def _moved_lines(moved: Any) -> list[str]:
     """The counts that moved: one sentence when one category gives N people
-    to one other category, else one line with each count."""
+    to one other category, else one line with each count. The missing
+    count alone (a result with no categories) gives the missing rows
+    before and after, because the other values can change with it."""
     if not isinstance(moved, list):
         return []
     items = [item for item in moved if isinstance(item, Mapping)
              and _text(item.get("category"))]
     if not items:
         return ["No count changed."]
+    if len(items) == 1 and items[0]["category"] == MISSING_TEXT:
+        return [f"Missing rows: {_number(items[0].get('before'))} before, "
+                f"{_number(items[0].get('after'))} after."]
     if len(items) == 2:
         down, up = sorted(items, key=lambda item: _count(item.get("after"))
                           - _count(item.get("before")))
