@@ -20,6 +20,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A chat message can hold several lines (hash: pending)
+
+What changed: in the readiness, prep, plan and doc-check chats, in wba and
+in the [s] talk of a card, a message can now be a **multi-line message**.
+Enter sends the message. Alt+Enter or Ctrl+J starts a new line. A paste of
+several lines keeps its lines and does not send them, so you can look at
+the text and then press Enter. One dim line under the opening banner of
+each chat, and at the start of each [s] talk, gives the keys:
+`Enter sends. Alt+Enter or Ctrl+J starts a new line.`
+
+The keys need the `prompt_toolkit` package. The installer now installs it
+(`prompt_toolkit` 3.0.51 and its dependency `wcwidth` 0.2.13). In a
+checkout, `python -m pip install prompt_toolkit==3.0.51` installs it. A
+run never installs it, and a run does not stop without it.
+
+Why: the owner asked, 2026-10-16: "so in powershell, if i hit enter when
+chatting an agent it is sent out right? What if i want to do another line?
+like i want to write a code and show it but the code has multiple lines",
+and then "yes, i want that alt + enter for a new line that makes sense".
+Before, each message was one line. A paste of several lines sent only its
+first line, and the other lines were lost with no notice.
+
+What you will see differently: the dim line of the keys, and messages of
+several lines. A new line starts under the start of the text after the
+prompt. A prompt wider than half of the screen, as the [s] question, puts a
+new line at the left edge, so each line keeps the width of the screen.
+Windows Terminal uses Alt+Enter for full screen by default. To free
+the key, open Settings, then Actions, find Toggle fullscreen, and delete
+its Alt+Enter key. Ctrl+J always works. A terminal that does not mark a
+paste gives each line of the paste with its own Enter. Then the first line
+is the message, and the other lines go away, as with any key typed before a
+question. In that case, type the message, and use Alt+Enter or Ctrl+J
+between its lines. A yes question, a card key and a
+number choice still read one line, and an empty message still ends the [s]
+talk. A pipe, the mailbox and a terminal with no `prompt_toolkit` read one
+line per message, as before. If the multi-line input fails, one dim line
+says so, and each later message is one line.
+
+---
+
 ## The card log keeps every [s] talk and the reason for each change (hash: pending)
 
 What changed: the **card log** (`Work/harmonization/card-log.jsonl`) now

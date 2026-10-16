@@ -1,15 +1,15 @@
 {
   "format": 1,
-  "version": "0.1.0-rc11",
-  "source_commit": "394956734ca7aa3d4301d6ac4b623f34da1f262f",
+  "version": "0.1.0-rc12",
+  "source_commit": "9146cf394271181313344db2e74bca9e8665c2f5",
   "notes": [
-    "Every [s] talk is saved in the card log: your messages, the agent's replies, the reason for each change, the exact change and the counts that move. The card itself does not change.",
-    "card_log.py --show <variable> prints the history of one card in plain words. It is free."
+    "A chat message can have several lines: Enter sends, and Alt+Enter or Ctrl+J starts a new line. A pasted block keeps its lines. This works in the readiness, prep, plan and doc-check chats, wba and the [s] talk.",
+    "Windows Terminal uses Alt+Enter for full screen by default. Free it in Settings, Actions, Toggle fullscreen, or use Ctrl+J."
   ],
   "files": {
     ".gitattributes": "0616ecc131b493d501af4ee912cd15597b33b36d575cb9b3a6c05e6a728e6e22",
     ".github/workflows/release-integrity.yml": "b2a6b8fe99c49df36174797f6e65f7aff6599468594acf8af62578a65be5fe97",
-    "CHANGELOG.md": "afe04240a0feb623061fed00d5c1a0f7041a5f91aed648b790539eaa53d54e33",
+    "CHANGELOG.md": "e3a728805a40d8eb8a1200d66af3a3e476c11f1a7149f5df3b33351218dcf8fd",
     "Codes/Summarized Data/README.md": "ee40f30093a04e8b08026d64f0997c7a5f899cc47cde2693bd76816115cb4074",
     "Codes/Summarized Data/do/00_config.do": "73da7cc289b115b371aec54f1bd6cde1ee61b1567b0524e85d23f28f4294e639",
     "Codes/Summarized Data/do/RUN_ME.do": "b9b598af5c57e8168bd7e17c7d18dbab5496be0106a3ef7479aabf26b247885a",
@@ -115,7 +115,7 @@
     "Codes/harmonization/approved_columns.py": "31e248e34db0264cec3eb28816ea90a5f38fed376c7b59c2fb12ea5fcb088905",
     "Codes/harmonization/benchmark_compare.py": "7ab058868c13eadc0944a0071912e4133c1bdd33fb07770f905acf4c8787aa9d",
     "Codes/harmonization/benchmark_tools.py": "27cff8aeb22bc1a47082953e85ef44ce8c1489385909b4f63bff0075e06381cc",
-    "Codes/harmonization/card_conversation.py": "22f7e38628d3c6d2dcabd018dd1572804019f1b5fe14617e5721272f591d0c00",
+    "Codes/harmonization/card_conversation.py": "77fd116a1964695ab8a0fa4cdd11badc705f68c657495d2af112a62247a5e5c6",
     "Codes/harmonization/card_log.py": "76c19d0ced492d7acf3c53ff02c8a8e0d21a3d59fe08b732dbcf90e064f90960",
     "Codes/harmonization/checker_layer.py": "720a4e846ae641927f1e88dfe82d9f908c70ba0c34a49b99de426755dbd55879",
     "Codes/harmonization/code_built.py": "dd632ad3c3a064cead5ba5f89a5bfbcf3afa139d51fbe8b163fbaee27a96f146",
@@ -243,10 +243,10 @@
     "Codes/install/guidance/f9803d9e5012f5a5c179d31b1606e0cc57479bf696bbc4978873a03c76ea0a59.md": "7e0dd3303f47a5899731de43282acafc53beab6ce94eb01ca5ce51257b5ad6c3",
     "Codes/install/guidance/fba338f57057863ca245ffb900807454f97cc343d17a7f4e2d61b0cb1ecf2d07.md": "acd933ddd2953783e6890bf32c66ce61bef29165a9281b7fdb4a807cf0402de9",
     "Codes/install/launcher.py": "52a9f765df480e50319ebda63a7a237ea60d08b69a9af45d0838df7beaf24f25",
-    "Codes/install/probe.py": "fae85aae7f1950c674e0712b5c46fcad781659d519da7b9e5abd9ec5900496d4",
+    "Codes/install/probe.py": "f66c079077057f3e21de803d82dfb4db7765e5dd7b3dc0b9e9f33cc3a543e492",
     "Codes/install/release.py": "b5065e5aa8993f9e007fd82629dc02403153607a5f16b42e0ca14278faaaba9f",
-    "Codes/install/requirements.in": "868d31e2f202df7db004b645bd499adac334408f4f5ca37e4bcbaf927ab21b4a",
-    "Codes/install/requirements.lock": "bae2ca9658436ca0781a608861f3e8639d02e0e91d6841c634cb7c3437bf0210",
+    "Codes/install/requirements.in": "0f1fb0c3492ebbd178a7181e486d9ea14b8ad64067273fb6b83daaf8d21f9cf5",
+    "Codes/install/requirements.lock": "5d785816541a717292dc319e7f78bbbbe33d6e3391f3af3a3ee3130191b6b242",
     "Codes/install/windows_check.py": "059a0beea9d02dba55e26233e2402030e87f348669ef57d11a86475711c0249a",
     "Codes/questionnaire_index/prompts/question-index.md": "4ba2edb1424f63d25ff4640044fe49628ec37d973d4d6764cb0e36e6a250d383",
     "Codes/questionnaire_index/question_index.py": "93a1cc65309a09762ee09b3abbd035971da0bd00ccce6158fcea5a4b4666559b",
@@ -269,7 +269,7 @@
     "Codes/readiness/prep_screen.py": "87ad024043c1620d9d86d73ed7ef1f182551fc396b20eb48c445ca84c22dc961",
     "Codes/readiness/progress.py": "1881ee55049ea27fb7e9337618e47fe9b2ca9baf35bdc1e76e7d1a352bcdf212",
     "Codes/readiness/readiness_blocks.py": "87a115deaa8b2cb4ca7a5ef60201231e3254a9d378236f423cf0799d3120c5b5",
-    "Codes/readiness/readiness_chat.py": "47b00f25979143a78f361f54215952349714857d0a218efa98fd239c12065539",
+    "Codes/readiness/readiness_chat.py": "54498fd018f38d408e67d05e4a79149175940ae81a9295eea8103102d8a2f11c",
     "Codes/readiness/readiness_rule.py": "5351190f2e71c5ea657b00b8341f26ec07d0dce1e9ed2bcc9ed0d348e0bd12d3",
     "Codes/readiness/reply-rules.md": "ebf587fffb2fe128bea4ed06b749126a27d823c3a991a94c200990e4793261c8",
     "Codes/readiness/reply_rules.py": "459f148fb91328d87d6f8cdb1ed1210ccd038cb804a6a42e8b60f5a4ff27fcd9",
@@ -285,7 +285,7 @@
     "Codes/readiness/survey_tools.py": "d15b88cf89d276d4082ad7ac1914af1c7651d20e270f2edcc7a9c29015286872",
     "Codes/readiness/theme.py": "46ad8b45abf5ad610fea05eacb99e13591f46a6f0e02e7f3d548e02597111557",
     "Codes/readiness/transport_control.py": "34be60615813113a54877bfd7f4ddac50933002894f01a0c35333d383c74c388",
-    "Codes/readiness/ui.py": "551bc63df8b25c6736e0255dca2d2178d5b0a2640c8cb0a988163d47b88e697a",
+    "Codes/readiness/ui.py": "bf205a132a2c8b5efc617f7c5681abe311b9573aafb4ccf4a7f4c859610ecc15",
     "Codes/readiness/usage_ledger.py": "eb563cb8ee3a080850b7172aea338d9bb305897c33f708fd5cb2ed06a3c317bb",
     "Codes/readiness/wb_auth.py": "fad9af35835bf6c80f15ba0f20458b7a7e9b9c8e70f4bd859b1dcfa2e3a5feb1",
     "Codes/remote/console_capture.py": "8dbf8fef8fd10a7ef4598118abfdca14122a362c679d5200b084e83a222ca162",
@@ -652,7 +652,7 @@
     "README.md": "4f9dbd12d7a72ba2115f31df8b6752225538ea371d7e88ef59099e7b4e328e5f",
     "SECURITY.md": "2743427a0b43974aa2dd7344bba6e710a6b8c31099ac61ff727dd211144c7cd3",
     "docs/installer-dependencies.md": "1232d614994cfa17a16bccea7dfac8e3ec3373d882daca76e09b9ce08594efdc",
-    "docs/setup-guide.md": "425ee50dd3e43d57ff06ae912961fc1a1680c90ccdb0ec67c41c69daaa3e0df5",
+    "docs/setup-guide.md": "f18b4a63eb4c78935be180fd869146ae9c57d939917851cc408110e6ddf6a52b",
     "docs/windows-install.md": "e98f96c4f735237c0bae1edb79e834785302324c66294eda2e1bbb7de8f590d3",
     "install.py": "246d5acac57f0b05e51a609cb2277ebbb86d55195014a3f8599b3820a4ddbf01",
     "skills/README.md": "f5984f54aaa67bd8889e41b5e7b1a5497ad93964cd0a723ceab0d46c44b58f5c",
@@ -766,6 +766,6 @@
     "skills/stata-app-location/SKILL.md": "fba725d2b62fe2c9d66780fe7e4a2c92721f670549eac587fe6febd39dfebe4e",
     "skills/stata-inlist-limits/SKILL.md": "181a27a93b67a0908aec99d143b7ec42426f56cdd5545bcd895cee9a722fd217",
     "wba/README.md": "36130a8116b23d3ff243409ae78ef52c4c5de7c3c1a7bfbe4137e436812b5369",
-    "wba/wba.py": "39a104201c7f07aa398228eea1c9d3bcfc0c4232610732621df44708d659704e"
+    "wba/wba.py": "55178c608c719385ad55e58ba5368c63928f8aedaf6d4fcadeca67b4864d97e5"
   }
 }
