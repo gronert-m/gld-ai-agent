@@ -158,6 +158,12 @@ class ThePlainScreenTests(unittest.TestCase):
                           "#3 is a code", "Region has 3 codes.", "- 1 Alpha",
                           "2 * 3 = 6, and a_b stays."], lines)
 
+    def test_a_long_path_stays_whole_on_its_line(self):
+        path = "/surveys/THA/THA_2004_LFS/" + "Work/harmonization-prep/" * 4
+        lines = ui.plain_reply_lines(f"The plan is at {path}assembly-plan.json.",
+                                     60)
+        self.assertIn(f"{path}assembly-plan.json.", lines)
+
     def test_a_folded_item_continues_two_spaces_in(self):
         lines = ui.plain_reply_lines("- " + "word " * 40, 50)
         self.assertTrue(lines[0].startswith("- "))

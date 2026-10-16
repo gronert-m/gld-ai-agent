@@ -871,7 +871,8 @@ def plain_reply_lines(text: str, width: int = REPLY_WIDTH) -> list[str]:
     Control characters become spaces. The marks "**" and the backticks of
     inline code go, and so do "# " and "> " at the start of a line, but a
     mark with no space after it stays (">15 years: 4,512 people"). A folded
-    item of a list continues two spaces in. The lines of a code block keep
+    item of a list continues two spaces in. A word longer than the line,
+    such as a path, stays whole on its line. The lines of a code block keep
     their characters and are not folded, and each fence line is a blank
     line."""
     lines: list[str] = []
@@ -888,8 +889,13 @@ def plain_reply_lines(text: str, width: int = REPLY_WIDTH) -> list[str]:
         line = _QUOTE_MARK.sub(r"\1", _HEADING_MARK.sub(r"\1", line))
         line = _CODE_MARK.sub(r"\1", _BOLD_MARK.sub("", line)).rstrip()
         indent = "  " if _ITEM.match(line) else ""
+        # A word longer than the line, such as a path, stays whole, so it
+        # can be copied and a drive alias in it can still be shown as the
+        # durable folder (short_paths.durable_screen).
         lines += (textwrap.wrap(line, width=max(int(width), 20),
-                                subsequent_indent=indent)
+                                subsequent_indent=indent,
+                                break_long_words=False,
+                                break_on_hyphens=False)
                   if line.strip() else [""])
     while lines and not lines[0]:
         lines.pop(0)
