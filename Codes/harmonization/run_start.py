@@ -402,13 +402,20 @@ def retry_cost(failed: Iterable[resume_scan.FailedFind]) -> str:
     codes = [item.code for item in failed]
     reads = sum(bool(getattr(item, "read", False)) for item in failed)
     finds = len(codes) - reads
+    limits = [session_limits.MAX_READ_REQUESTS if getattr(item, "read", False)
+              else session_limits.find_requests(item.code) for item in failed]
+    if len(set(limits)) > 1:
+        sessions = "; ".join(
+            f"{item.code} {'questionnaire read' if getattr(item, 'read', False) else 'find'} "
+            f"of at most {limit} requests" for item, limit in zip(failed, limits))
+        return f"Billable: {sessions}, then the fill of their cards."
     parts = []
     if finds:
         parts.append(progress.count(finds, "find"))
     if reads:
         parts.append(progress.count(reads, "questionnaire read"))
     return RETRY_COST.format(sessions=" and ".join(parts),
-                             limit=session_limits.MAX_READ_REQUESTS,
+                             limit=limits[0] if limits else session_limits.MAX_READ_REQUESTS,
                              each=" each" if len(codes) > 1 else "",
                              its="their" if len(codes) > 1 else "its")
 

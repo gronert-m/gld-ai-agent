@@ -383,9 +383,8 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("One agent for 13 priority variables and 6 supporting fields.", words)
         self.assertIn("One shared find and one shared fill; each session may use "
                       "several requests.", words)
-        self.assertIn("At most 30 requests for these two harmonization sessions.", words)
-        self.assertIn("One session, at most 10 requests", words)
-        self.assertIn("One session, at most 20 requests", words)
+        self.assertIn("At most 100 requests for these two harmonization sessions.", words)
+        self.assertEqual(2, words.count("One session, at most 50 requests"))
         self.assertIn("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY), words)
         self.assertIn("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT), words)
         self.assertIn("Current approvals and a saved shared find are reused.", words)
@@ -397,7 +396,7 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertNotIn("run 9 agents", words)
         with mock.patch.object(session_limits, "TIER1_FILL_REQUESTS", 21):
             changed = self.text(section="TIER1", whole_run=False)
-        self.assertIn("At most 31 requests", changed)
+        self.assertIn("At most 71 requests", changed)
 
     def test_job_plan_discloses_missing_prerequisites_and_normal_approvals(self):
         text = self.text(section="JOB", whole_run=False)
