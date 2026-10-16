@@ -655,7 +655,11 @@ class WorkspaceTools:
         return f"opened {target.name} with its default application."
 
     # -- writing (all gated) ----------------------------------------------
-    def write_file(self, path: str, content: str, confirm=input) -> str:
+    # CHANGED (2026-10-15, reply style): every gate of wba asks through
+    # ui.ask, so its typed yes has the question color of theme.py (cyan),
+    # like the gates of the readiness chat. It was the builtin input.
+    # Owner, 2026-10-15: "they should be all consistent".
+    def write_file(self, path: str, content: str, confirm=ui.ask) -> str:
         target = self._inside(path)
         exists = target.is_file()
         lines = [f"WRITE {len(str(content)):,} characters to: "
@@ -679,7 +683,7 @@ class WorkspaceTools:
                                "backed_up": exists})
         return f"wrote {target.relative_to(self.root)}{backup_note}."
 
-    def move_file(self, path: str, destination: str, confirm=input) -> str:
+    def move_file(self, path: str, destination: str, confirm=ui.ask) -> str:
         source = self._inside(path)
         target = self._inside(destination)
         if not source.is_file():
@@ -702,7 +706,7 @@ class WorkspaceTools:
                               "to": str(target.relative_to(self.root))})
         return f"moved to {target.relative_to(self.root)}."
 
-    def copy_file(self, path: str, destination: str, confirm=input) -> str:
+    def copy_file(self, path: str, destination: str, confirm=ui.ask) -> str:
         source = self._inside(path)
         target = self._inside(destination)
         if not source.is_file():
@@ -731,7 +735,7 @@ class WorkspaceTools:
         self._record("make_dir", {"path": str(target.relative_to(self.root))})
         return f"created folder {target.relative_to(self.root)}."
 
-    def merge_pdfs(self, paths, destination: str, confirm=input) -> str:
+    def merge_pdfs(self, paths, destination: str, confirm=ui.ask) -> str:
         """Join PDFs, in the order given, into one new PDF. Gated.
 
         Each source becomes a bookmark in the result, and the reply names
@@ -810,7 +814,7 @@ class WorkspaceTools:
                 "bookmark in the file. The sources were not changed.")
 
     # -- running ----------------------------------------------------------
-    def run_command(self, command: str, confirm=input) -> str:
+    def run_command(self, command: str, confirm=ui.ask) -> str:
         """One shell command in the workspace, after a typed yes.
 
         The single most consequential tool: it executes whatever was
@@ -1161,9 +1165,10 @@ def tool_schemas() -> list[dict]:
 
 
 def _pack_gate(name: str, args: dict) -> bool:
-    """The gate for any gated pack tool: the same red box the file verbs use."""
+    """The gate for any gated pack tool: the same red box the file verbs use.
+    CHANGED (2026-10-15, reply style): it asks through ui.ask (cyan)."""
     lines = [f"RUN {name} with:"] + [f"  {k}: {v!r}" for k, v in args.items()]
-    return WorkspaceTools._confirm(f"run {name}", lines, input)
+    return WorkspaceTools._confirm(f"run {name}", lines, ui.ask)
 
 
 def _calc_ask(lines: list[str]) -> bool | None:
@@ -1171,7 +1176,8 @@ def _calc_ask(lines: list[str]) -> bool | None:
     keyboard, input() raises EOFError, and None says that no person is
     here, so the code does not run. Added (2026-10-07, calculation tool)."""
     try:
-        return WorkspaceTools._confirm("run this calculation", lines, input)
+        # CHANGED (2026-10-15, reply style): ui.ask, in the question color.
+        return WorkspaceTools._confirm("run this calculation", lines, ui.ask)
     except EOFError:
         return None
 

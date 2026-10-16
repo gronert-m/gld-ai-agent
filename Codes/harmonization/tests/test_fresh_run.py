@@ -238,9 +238,29 @@ class TheMoveTests(FreshCase):
         outcome, _lines, _held = self.confirm("YES")
         self.assertEqual("moved", outcome.status)
 
+    def test_every_yes_word_moves(self) -> None:
+        # Added (2026-10-15, reply style): the fresh-run question takes the
+        # one yes rule of ui.is_yes. Owner, 2026-10-15: "make sure that yes,
+        # y, yeah, yup, etc. is recognized". The move is a fake here, so each
+        # word finds the same saved run. test_yes_in_any_case_moves makes the
+        # real move.
+        folder = self.work / fresh_run.ARCHIVE_FOLDER / STAMP
+        for word in ("y", "yeah", "yup", "sure", "ok", "Okay.", "yes please"):
+            with self.subTest(word=word), \
+                    mock.patch.object(fresh_run, "move",
+                                      return_value=folder) as move:
+                outcome, _lines, _held = self.confirm(word)
+                self.assertEqual("moved", outcome.status)
+                move.assert_called_once()
+
     def test_any_other_answer_moves_nothing(self) -> None:
         before = tree(self.work)
-        for answers in (("no",), (None,), ("", "no"), ("yes please",), ("y",)):
+        # CHANGED (2026-10-15, reply style): "yes please" and "y" left this
+        # list, because they are a yes now, by the one yes rule of ui.is_yes
+        # (test_every_yes_word_moves). "nope" and "yes no" took their place.
+        # Owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        # recognized".
+        for answers in (("no",), ("nope",), ("yes no",), (None,), ("", "no")):
             with self.subTest(answers=answers):
                 outcome, lines, _held = self.confirm(*answers)
                 self.assertEqual("kept", outcome.status)

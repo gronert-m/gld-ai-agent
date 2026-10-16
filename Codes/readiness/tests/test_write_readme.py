@@ -383,18 +383,25 @@ class TestEveryAgentHasIt(ReadmeCase):
         self.assertEqual(["text"], schema["input_schema"]["required"])
 
     def test_each_stage_mounts_and_routes_it(self):
+        # CHANGED (2026-10-15, reply style): the fake takes the confirm that
+        # the chat now gives (ui.ask, so the typed yes is cyan), and the test
+        # checks that it is ui.ask. The fake took only the positional
+        # arguments before. The routing assertion is the same.
         for stage in ("readiness", "prep", "plan"):
+            given = []
             with self.subTest(stage=stage), \
                  mock.patch.object(rc, "TOOLS_DIR",
                                    self.survey / "no-such-packs"), \
                  mock.patch.object(SurveyTools, "write_readme",
-                                   lambda self, *a: f"routed {a}"):
+                                   lambda self, *a, confirm=None:
+                                   given.append(confirm) or f"routed {a}"):
                 tools, dispatch = rc.build_tools(
                     self.meta, None, survey_root=self.survey, stage=stage)
                 self.assertIn("write_readme", [t["name"] for t in tools])
                 out = dispatch("write_readme", {"text": "n", "mode": "edit",
                                                 "folder": "Work"})
                 self.assertEqual("routed ('n', 'edit', 'Work', '')", out)
+                self.assertEqual([rc.ui.ask], given)
 
     def test_the_prompt_tells_the_agents_never_values(self):
         text = " ".join(rc.SURVEY_ADDENDUM.split())

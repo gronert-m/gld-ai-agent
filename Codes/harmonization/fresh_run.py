@@ -81,6 +81,10 @@ import proposal_review  # noqa: E402
 import resume_scan  # noqa: E402
 import schema_catalog  # noqa: E402
 import session_limits  # noqa: E402
+# CHANGED (2026-10-15, reply style): the fresh-run question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402 - Codes/readiness
 
 # The folder of the archives, below Work/harmonization.
 ARCHIVE_FOLDER = "archive"
@@ -612,9 +616,9 @@ def confirm(survey: Path | str, screen: plan_page.Screen, *,
             now: Callable[[], datetime] = datetime.now) -> Outcome:
     """Show what a fresh run sets aside, ask for a typed yes, and move it.
 
-    "nothing" when there is no saved work (no question), "kept" for any
-    answer other than yes and for the end of input, "moved" after the
-    move, and "failed" when the move failed."""
+    "nothing" when there is no saved work (no question), "kept" for an
+    answer that is not a yes (ui.is_yes) and for the end of input,
+    "moved" after the move, and "failed" when the move failed."""
     try:
         plan = scan(survey, section=section)
     except FreshRunError as error:
@@ -625,7 +629,7 @@ def confirm(survey: Path | str, screen: plan_page.Screen, *,
         return Outcome("nothing")
     prompt = PROMPT_AGENT.format(code=plan.section) if plan.section else PROMPT
     answer = _answer(screen, prompt)
-    if answer is None or answer.casefold() != "yes":
+    if answer is None or not ui.is_yes(answer):
         screen.mark("flag", KEPT, whole=True)
         return Outcome("kept")
     try:

@@ -103,8 +103,10 @@ page question, the questions at the start of a run, the card keys and their
 note, the stop question, the token and fetch questions, the questions of
 the readiness and prep screens and the doc check, and the [s] question. The
 chat prompts were bold magenta, the plan page and card questions were bold,
-and the questions of the readiness screens were yellow. One setting in
-theme.py holds the color.
+and the questions of the readiness screens were yellow. The typed yes of
+the file verbs of the chats (move, rename, copy, waive and the others), of
+the prep tools and of wba had no color. One setting in theme.py holds the
+color.
 
 Why: the owner, 2026-10-15: "they should be all consistent, when asking
 spawn agent, there is a color right?... make sure we do that".
@@ -118,9 +120,9 @@ GLD_PLAIN) shows the same words with no color.
 What changed: every question that waits for a typed yes now takes the same
 words. They are yes, y, yeah, yup, yep, sure, ok, okay, yes please and the
 other ways to type yes. The plan page, the rebuild, retry and questionnaire
-questions of a run, the stop question of one variable, the token and fetch
-questions of a comparison and the classify question of the doc check read
-only "yes" or "y" before.
+questions of a run, the fresh-run question (--fresh), the stop question of
+one variable, the token and fetch questions of a comparison and the classify
+question of the doc check read only "yes" or "y" before.
 
 Why: the owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
 recognized". A person who types "y" at one question types it at the next.

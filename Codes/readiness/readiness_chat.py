@@ -1229,27 +1229,36 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.log_proposal(
                         str(args.get("title", "")), str(args.get("proposal", ""))
                     )
+                # CHANGED (2026-10-15, reply style): each gated verb gets
+                # confirm=ui.ask, so its typed yes has the question color of
+                # theme.py (cyan), like the pack and calculation gates. The
+                # default of survey_tools is the builtin input. Owner,
+                # 2026-10-15: "they should be all consistent".
                 if name == "waive":
                     return survey.waive(
-                        str(args.get("target", "")), str(args.get("reason", ""))
-                    )
+                        str(args.get("target", "")), str(args.get("reason", "")),
+                        confirm=ui.ask)
                 if name == "revoke_waiver":
-                    return survey.revoke_waiver(str(args.get("target", "")))
+                    return survey.revoke_waiver(str(args.get("target", "")),
+                                                confirm=ui.ask)
                 if name == "rename_file":
                     return survey.rename_file(
-                        str(args.get("path", "")), str(args.get("new_name", ""))
-                    )
+                        str(args.get("path", "")), str(args.get("new_name", "")),
+                        confirm=ui.ask)
                 if name == "apply_proposed_action":
-                    return survey.apply_proposed_action(args.get("number"))
+                    return survey.apply_proposed_action(args.get("number"),
+                                                        confirm=ui.ask)
                 if name == "promote_doc":
-                    return survey.promote_doc()
+                    return survey.promote_doc(confirm=ui.ask)
                 if name == "split_pdf":
                     return survey.split_pdf(str(args.get("path", "")),
                                             str(args.get("pages", "")),
-                                            str(args.get("new_name", "")))
+                                            str(args.get("new_name", "")),
+                                            confirm=ui.ask)
                 if name == "merge_pdfs":
                     return survey.merge_pdfs(args.get("paths") or [],
-                                             str(args.get("new_name", "")))
+                                             str(args.get("new_name", "")),
+                                             confirm=ui.ask)
                 if name == "file_hash":
                     return survey.file_hash(
                         str(args.get("path", "")),
@@ -1264,26 +1273,27 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         args.get("max_bytes"),
                         args.get("max_output_chars"))
                 if name == "convert_document":
-                    return survey.convert_document(str(args.get("path", "")))
+                    return survey.convert_document(str(args.get("path", "")),
+                                                   confirm=ui.ask)
                 if name == "create_folder":
                     return survey.create_folder(
                         str(args.get("path", "")),
-                        surveys=str(args.get("surveys") or ""))
+                        surveys=str(args.get("surveys") or ""), confirm=ui.ask)
                 if name == "move_file":
                     return survey.move_file(
-                        str(args.get("path", "")), str(args.get("destination", ""))
-                    )
+                        str(args.get("path", "")), str(args.get("destination", "")),
+                        confirm=ui.ask)
                 if name == "copy_file":
                     return survey.copy_file(
                         str(args.get("path", "")),
                         str(args.get("destination", "")),
-                        str(args.get("new_name") or ""))
+                        str(args.get("new_name") or ""), confirm=ui.ask)
                 if name == "write_readme":
                     return survey.write_readme(
                         str(args.get("text") or ""),
                         str(args.get("mode") or "add"),
                         str(args.get("folder") or ""),
-                        str(args.get("name") or ""))
+                        str(args.get("name") or ""), confirm=ui.ask)
                 if name == "read_proposals":
                     return survey.read_proposals()
                 # The pipeline's own code and documents. Read-only: the
@@ -1306,13 +1316,13 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("path", "")), args.get("variables"))
                 if name == "apply_label_proposals":
                     return survey.apply_label_proposals(
-                        str(args.get("numbers") or ""))
+                        str(args.get("numbers") or ""), confirm=ui.ask)
                 if name == "survey_board":
                     return survey.survey_board()
                 if name == "rerun_check":
                     return survey.rerun_check()
                 if name == "run_doc_check":
-                    return survey.run_doc_check()
+                    return survey.run_doc_check(confirm=ui.ask)
                 if name == "diff_reports":
                     return survey.diff_reports()
                 if name == "assess_readiness":

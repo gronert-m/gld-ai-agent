@@ -387,16 +387,23 @@ class TestRegistration(unittest.TestCase):
             (survey / "Doc").mkdir(parents=True)
             meta = Path(tmp) / "metadata"
             meta.mkdir()
+            # CHANGED (2026-10-15, reply style): the fake takes the confirm
+            # that the chat now gives (ui.ask, so the typed yes is cyan),
+            # and the test checks that it is ui.ask. The fake took no
+            # confirm before. The routing assertion is the same.
+            given = []
             with mock.patch.object(rc, "TOOLS_DIR",
                                    Path(tmp) / "no-such-packs"), \
                  mock.patch.object(SurveyTools, "run_doc_check",
-                                   lambda self: "the fresh state"):
+                                   lambda self, confirm=None:
+                                   given.append(confirm) or "the fresh state"):
                 tools, dispatch = rc.build_tools(meta, None,
                                                  survey_root=survey)
                 names = [t["name"] for t in tools]
                 self.assertIn("run_doc_check", names)
                 self.assertEqual("the fresh state",
                                  dispatch("run_doc_check", {}))
+            self.assertEqual([rc.ui.ask], given)
 
 
 if __name__ == "__main__":

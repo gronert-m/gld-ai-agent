@@ -14,6 +14,7 @@ Plain mode triggers when any of these hold:
 """
 from __future__ import annotations
 
+import builtins
 import os
 import re
 import shutil
@@ -22,6 +23,10 @@ import textwrap
 from typing import Any
 
 _console = None  # None = undecided, False = plain mode decided
+# The builtin input as it was at the import. A tool that takes
+# confirm=input binds this function when Python reads its def line, so
+# gate_confirm knows it by this name too. Added (2026-10-15, reply style).
+_BUILTIN_INPUT = builtins.input
 
 
 def _rich():
@@ -637,7 +642,15 @@ def gate_confirm(action: str, lines: list[str], confirm) -> bool:
                 safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
         shown.append("".join(safe))
     confirm_panel(action, shown)
-    return is_yes(confirm(f"  Type yes to {action}: "))
+    prompt = f"  Type yes to {action}: "
+    # CHANGED (2026-10-15, reply style): a gate that gives the builtin input
+    # (the prep tools, for example) asks through ask(), so its question has
+    # the question color of theme.py (cyan), like every other question.
+    # Owner, 2026-10-15: "they should be all consistent". A gate that gives
+    # its own function keeps it.
+    if confirm is _BUILTIN_INPUT or confirm is builtins.input:
+        return is_yes(ask(prompt))
+    return is_yes(confirm(prompt))
 
 
 # What counts as yes. ONE set, used by every gate in the pipeline, because
