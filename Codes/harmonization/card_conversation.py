@@ -199,7 +199,6 @@ import io
 from pathlib import Path
 import re
 import sys
-import textwrap
 import threading
 from typing import Any, Callable, Iterable, Iterator, Mapping
 import uuid
@@ -246,14 +245,12 @@ FINISHED = "(the session has finished)"
 README_TOOL = "write_readme"
 # CHANGED (2026-10-02, the [s] conversation screen): the question is cyan,
 # and the reply comes under the dim label AGENT_LABEL. The plain reply
-# lines start with REPLY_BAR. MARKERS are the markdown markers that the
-# plain screen removes.
+# lines start with REPLY_BAR.
 # CHANGED (2026-10-15, reply style): the one question color of theme.py.
+# MARKERS and _BULLET are gone: ui.plain_reply_lines removes the marks.
 QUESTION_COLOR = theme.QUESTION_COLOR
 AGENT_LABEL = "agent"
 REPLY_BAR = "│ "
-MARKERS = re.compile(r"\*\*|`")
-_BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
 # CHANGED (2026-10-08, no word triggers): every message offers the document
 # tools, the comparison tools and, when a year is in reach, the tool of
 # another GLD year. The agent decides whether to read. The word lists
@@ -1251,21 +1248,18 @@ def reply_lines(reply: str) -> list[str]:
 
     CHANGED (2026-10-02, conversation reply): the markdown markers ** and
     backticks are removed, and a bullet line keeps its bullet. Its folded
-    lines start two spaces in."""
+    lines start two spaces in.
+
+    CHANGED (2026-10-15, reply style): the lines are ui.plain_reply_lines,
+    the one method of the plain screen of every chat. It also removes "# "
+    and "> " at the start of a line, and it keeps a mark with no space
+    after it (">15 years: 4,512 people"). A backtick that is not one of a
+    pair stays, and a code block keeps its characters."""
     if str(reply).strip() == FINISHED:
         return []
-    width = proposal_review.LINE_LIMIT - 6
-    lines: list[str] = []
-    for raw in str(reply).splitlines():
-        text = MARKERS.sub("", proposal_review._terminal_text(raw)).rstrip()
-        indent = "  " if _BULLET.match(text) else ""
-        lines += (textwrap.wrap(text, width=width, subsequent_indent=indent)
-                  if text.strip() else [""])
-    while lines and not lines[0]:
-        lines.pop(0)
-    while lines and not lines[-1]:
-        lines.pop()
-    return lines
+    import ui  # noqa: PLC0415 - Codes/readiness
+
+    return ui.plain_reply_lines(reply, proposal_review.LINE_LIMIT - 6)
 
 
 def panel_lines(reply: str, width: int) -> list[str] | None:

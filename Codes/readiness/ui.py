@@ -15,7 +15,10 @@ Plain mode triggers when any of these hold:
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import sys
+import textwrap
 from typing import Any
 
 _console = None  # None = undecided, False = plain mode decided
@@ -687,6 +690,105 @@ def _question_style() -> str:
         return "cyan"
 
 
+# The width of a reply on the plain screen: the width of the [s] reply lines
+# (proposal_review.LINE_LIMIT - 6). Added (2026-10-15, reply style).
+REPLY_WIDTH = 93
+# The markdown marks of a reply line. Added (2026-10-15, reply style). A
+# mark is a mark only with a space after it, so ">15 years: 4,512 people"
+# and "#3 is the code" stay as they are.
+_FENCE = re.compile(r"^\s{0,3}(?:```|~~~)")
+_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
+_BARE_QUOTE = re.compile(r"^(\s{0,3})>(?=\S)")
+_HEADING_MARK = re.compile(r"^(\s{0,3})#{1,6} (?=\S)")
+_QUOTE_MARK = re.compile(r"^(\s{0,3})> ")
+_BOLD_MARK = re.compile(r"\*\*")
+_CODE_MARK = re.compile(r"`([^`\n]*)`")
+
+
+def _printable(line: str) -> str:
+    """The line with each control character as one space, as
+    proposal_review._terminal_text makes it."""
+    return "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in line)
+
+
+def keep_lines(text: str) -> str:
+    """The reply with each of its lines kept as its own line in markdown.
+
+    Added (2026-10-15, reply style). Markdown joins two lines that have no
+    blank line between them, so a reply with one fact on each line showed
+    as one dense paragraph, and a line after a bullet joined that bullet.
+    A blank line now goes between two lines of text. Two items of one list,
+    the rows of a table and the lines of a code block stay together. A line
+    that starts with ">" and no space, such as ">15 years: 4,512 people", is
+    not a quote, so its ">" is escaped."""
+    out: list[str] = []
+    previous = ""
+    fence = False
+    table = False
+    for line in str(text).split("\n"):
+        if fence:
+            out.append(line)
+            fence = not _FENCE.match(line)
+            previous = line
+            continue
+        line = _BARE_QUOTE.sub(r"\1\\>", line)
+        if not line.strip():
+            table = False
+        elif _TABLE_RULE.match(line) and "|" in line and "|" in previous:
+            table = True
+        together = (not line.strip() or not previous.strip()
+                    or (_ITEM.match(line) and _ITEM.match(previous))
+                    or (table and "|" in line)
+                    or (line.lstrip().startswith("|")
+                        and previous.lstrip().startswith("|")))
+        if not together:
+            out.append("")
+            table = False
+        out.append(line)
+        fence = bool(_FENCE.match(line))
+        previous = line
+    return "\n".join(out)
+
+
+_REPLY_MARKDOWN: dict[str, Any] = {}
+
+
+def _reply_markdown_class():
+    """The markdown renderable of a reply: rich's Markdown, with table
+    columns that fold a long word in place of cutting it with an ellipsis.
+
+    Added (2026-10-15, reply style). The owner's rule is no cut on the
+    screens ("we don't like trunctation"). A rich without the table
+    element of 13.7.1 gets the plain Markdown, because the laptop may have
+    a newer rich."""
+    if "class" in _REPLY_MARKDOWN:
+        return _REPLY_MARKDOWN["class"]
+    from rich.markdown import Markdown  # noqa: PLC0415
+
+    chosen = Markdown
+    try:
+        from rich.markdown import TableElement  # noqa: PLC0415
+        from rich.table import Table  # noqa: PLC0415
+
+        class FoldTableElement(TableElement):
+            def __rich_console__(self, console, options):
+                for part in super().__rich_console__(console, options):
+                    if isinstance(part, Table):
+                        for column in part.columns:
+                            column.overflow = "fold"
+                    yield part
+
+        class ReplyMarkdown(Markdown):
+            elements = {**Markdown.elements, "table_open": FoldTableElement}
+
+        chosen = ReplyMarkdown
+    except Exception:  # noqa: BLE001 - another rich keeps its Markdown
+        chosen = Markdown
+    _REPLY_MARKDOWN["class"] = chosen
+    return chosen
+
+
 def reply_panel(text: str):
     """The renderable of a model reply: the markdown in a dim panel.
 
@@ -694,17 +796,75 @@ def reply_panel(text: str):
     chat and the [s] card conversation of harmonization show a reply with
     this one renderer. Owner, 2026-10-02: "I thought i have already fixed
     this with the previous chats where the responses are more formatted
-    see readiness and prep chats"."""
-    from rich.markdown import Markdown  # noqa: PLC0415
+    see readiness and prep chats".
+
+    CHANGED (2026-10-15, reply style): each line of the reply stays its own
+    line (keep_lines), and a table folds a long word in place of cutting
+    it (_reply_markdown_class)."""
     from rich.panel import Panel  # noqa: PLC0415
 
-    return Panel(Markdown(text), border_style="dim")
+    return Panel(_reply_markdown_class()(keep_lines(text)),
+                 border_style="dim")
+
+
+def plain_reply_lines(text: str, width: int = REPLY_WIDTH) -> list[str]:
+    """The reply as the plain screen shows it: one paragraph for each line
+    of the reply, folded at words to ``width``, with no blank line at the
+    two ends.
+
+    Added (2026-10-15, reply style), from card_conversation.reply_lines.
+    Control characters become spaces. The marks "**" and the backticks of
+    inline code go, and so do "# " and "> " at the start of a line, but a
+    mark with no space after it stays (">15 years: 4,512 people"). A folded
+    item of a list continues two spaces in. The lines of a code block keep
+    their characters and are not folded, and each fence line is a blank
+    line."""
+    lines: list[str] = []
+    fence = False
+    for raw in str(text).splitlines():
+        line = _printable(raw).rstrip()
+        if _FENCE.match(line):
+            fence = not fence
+            lines.append("")
+            continue
+        if fence:
+            lines.append(line)
+            continue
+        line = _QUOTE_MARK.sub(r"\1", _HEADING_MARK.sub(r"\1", line))
+        line = _CODE_MARK.sub(r"\1", _BOLD_MARK.sub("", line)).rstrip()
+        indent = "  " if _ITEM.match(line) else ""
+        lines += (textwrap.wrap(line, width=max(int(width), 20),
+                                subsequent_indent=indent)
+                  if line.strip() else [""])
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def _plain_width() -> int:
+    """REPLY_WIDTH, or the width of a narrower terminal minus one."""
+    try:
+        if sys.stdout.isatty():
+            return max(min(REPLY_WIDTH,
+                           shutil.get_terminal_size((100, 24)).columns - 1), 20)
+    except Exception:  # noqa: BLE001 - a stream with no terminal
+        pass
+    return REPLY_WIDTH
 
 
 def chat_reply(text: str) -> None:
-    """A model reply: markdown-rendered in a panel on a terminal."""
+    """A model reply: markdown-rendered in a panel on a terminal.
+
+    CHANGED (2026-10-15, reply style): the plain screen folds the reply at
+    words (plain_reply_lines). It printed the raw text, and one line could
+    hold 740 characters."""
     c = _rich()
     if c:
         c.print(reply_panel(text))
     else:
-        print(f"\n{text}\n")
+        print()
+        for line in plain_reply_lines(text, _plain_width()):
+            print(line)
+        print()

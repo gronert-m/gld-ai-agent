@@ -20,6 +20,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Reply style: each line of a reply stays a line (hash: pending)
+
+What changed: every chat shows a reply in the same dim box with white
+space, as the readiness and prep chats did: the readiness, prep, plan and
+doc-check chats, wba and [s]. In that box each line of the reply now stays
+its own line, with a blank line between two lines of text. A list, a table
+and a block of code stay together. A table folds a long file name or
+variable name onto a second line, in place of cutting it with "...". On a
+plain screen (a pipe or GLD_PLAIN) the reply folds at words, near 93
+columns. The plain screen removes "# " and "> " at the start of a line, but
+a line such as ">15 years: 4,512 people" stays as it is. The old Windows
+console of [s] shows the same folded text as the plain screen.
+
+Why: the owner, 2026-10-15: "pick the nicest one... the one wiht the color,
+(one of them already has this) and in a box, and uses white spaces". The
+box joined short lines into one long paragraph, the plain screen printed
+lines of hundreds of characters, and a table cut long names.
+
+What you will see: replies with one fact per line, no cut names in a table,
+and no very long lines on a plain screen.
+
 ## Reply style: one block of reply rules for every chat (hash: pending)
 
 What changed: the readiness, prep, plan and doc-check chats, wba, [s] on a
