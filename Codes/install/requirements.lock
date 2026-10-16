@@ -35,6 +35,7 @@ packaging==26.3
 pandas==2.2.3
 pillow==12.3.0
 pluggy==1.6.0
+prompt_toolkit==3.0.51
 pyarrow==26.0.0
 pycparser==3.11
 pydantic==2.14.0
@@ -61,4 +62,5 @@ typing-inspection==0.4.4
 typing_extensions==4.16.0
 tzdata==2025.2
 urllib3==2.8.0
+wcwidth==0.2.13
 xlrd==2.0.2

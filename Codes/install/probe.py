@@ -22,7 +22,8 @@ import gld_settings
 
 MODULES = ["openai", "pandas", "numpy", "pyreadstat", "jsonschema", "pypdf", "yaml",
            "docx", "rich", "openpyxl", "xlrd", "chardet", "charset_normalizer",
-           "pytest", "azure.identity", "reportlab", "nesstar_converter"]
+           "pytest", "azure.identity", "reportlab", "nesstar_converter",
+           "prompt_toolkit"]
 
 
 def package_checks():
