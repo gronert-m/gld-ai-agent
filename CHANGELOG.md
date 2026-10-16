@@ -61,9 +61,10 @@ its own line, with a blank line between two lines of text. A list, a table
 and a block of code stay together. A table folds a long file name or
 variable name onto a second line, in place of cutting it with "...". On a
 plain screen (a pipe or GLD_PLAIN) the reply folds at words, near 93
-columns. The plain screen removes "# " and "> " at the start of a line, but
-a line such as ">15 years: 4,512 people" stays as it is. The old Windows
-console of [s] shows the same folded text as the plain screen.
+columns, and a long path stays whole on its line. The plain screen removes
+"# " and "> " at the start of a line, but a line such as ">15 years: 4,512
+people" stays as it is. The old Windows console of [s] shows the same
+folded text as the plain screen.
 
 Why: the owner, 2026-10-15: "pick the nicest one... the one wiht the color,
 (one of them already has this) and in a box, and uses white spaces". The
@@ -124,10 +125,11 @@ only "yes" or "y" before.
 Why: the owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
 recognized". A person who types "y" at one question types it at the next.
 
-What you will see: the screens still say "Type yes to ...". They do not
-list the words. An empty line, "no", "nope", "yes no" and any other answer
-still mean no. At the plan page, "y" or "ok" now starts the run. It opened
-the planning agent before.
+What you will see: the questions still say "Type yes to ...", and no new
+line lists the words. An empty line, "no", "nope", "yes no" and any other
+answer still mean no. At the plan page, "y" or "ok" now starts the run. It
+opened the planning agent before. The older confirmation boxes that say
+"Yes, y or yeah all mean yes" did not change.
 
 ## 2026-10-15: rebuild the card history of a survey (hash: pending)
 
