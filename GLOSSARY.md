@@ -692,6 +692,18 @@ readiness, prep, plan and doc-check chats and wba show it
 (`Codes/readiness/chat_status.py`). Added on 2026-10-15 (owner: "it should
 update me whats happening").
 
+**Multi-line message.** A chat message that holds more than one line, for
+example a block of code. Enter sends the message. Alt+Enter or Ctrl+J
+starts a new line, and a paste keeps its line breaks. The readiness, prep,
+plan and doc-check chats, wba and the [s] talk read their messages this way
+on a terminal (`ui.ask_message` in `Codes/readiness/ui.py`, with the
+`prompt_toolkit` package). A pipe, the mailbox, the tests and a terminal
+with no `prompt_toolkit` read one line per message, as before. A yes
+question, a card key and a number choice always read one line. An empty
+message (only spaces and line breaks) means what an empty line meant: in
+[s], it ends the talk. Added on 2026-10-16 (owner: "yes, i want that alt +
+enter for a new line that makes sense").
+
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.
 The current `harmonization` front door instead uses one **harmonization run
