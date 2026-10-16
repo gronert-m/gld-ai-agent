@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "card_event.schema.json",
   "title": "card event",
-  "description": "One line of the card log (Work/harmonization/card-log.jsonl) or of the card history (card-log-history.jsonl). The envelope is the same for every event. The payload depends on the event type. The payload holds names, codes, counts, check results, paths and hashes, and never a respondent value. The only free text is payload.text of an event of the person (the text that the person typed) or of an agent_reply. Design: gld-designs/card-log/DESIGN.md, sections 2 and 3.",
+  "description": "One line of the card log (Work/harmonization/card-log.jsonl) or of the card history (card-log-history.jsonl). The envelope is the same for every event. The payload depends on the event type. The payload holds names, codes, labels, counts, check results, paths and hashes, and never a respondent value. The only free text is payload.text of an event of the person (the text that the person typed) or of an agent_reply (the full reply), and payload.reason_for_change of a revision_accepted. Design: gld-designs/card-log/DESIGN.md, sections 2 and 3, and gld-designs/card-log/MOCKUP-reason.md (2026-10-16).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -47,11 +47,36 @@
     "payload": {
       "type": "object",
       "properties": {
-        "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "text": {
+          "description": "CHANGED (2026-10-16): up to 100,000 characters, so an agent_reply keeps the full reply. A person_message keeps its limit of 4,000 (the rule of person_message below).",
+          "type": "string", "minLength": 1, "maxLength": 100000
+        },
         "proposal": {"$ref": "#/definitions/pointer"},
         "cost": {"$ref": "#/definitions/cost"},
         "changed": {
-          "description": "The names of the parts of the proposal that differ from the proposal of the parent attempt, never their values.",
+          "description": "What differs from the proposal of the parent attempt. A rebuilt event gives the names of the parts. CHANGED (2026-10-16): a live revision_accepted gives the exact change, one object for each part: the part (for example 'LOGIC row 4'), and for a recode row with a code the source ('q31 == 4') and the GLD values from and to ('. missing', '1 Paid employee'). Codes and labels only, never a data value.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {"type": "string", "minLength": 1, "maxLength": 80},
+              {"$ref": "#/definitions/change"}
+            ]
+          }
+        },
+        "reason_for_change": {
+          "description": "Added 2026-10-16. One sentence that says why the proposal changes: the sentence of the agent in the revision request, or the last message of the person (reason_source). Only in revision_accepted.",
+          "type": "string", "minLength": 1, "maxLength": 4000
+        },
+        "reason_source": {"enum": ["agent", "person_message"]},
+        "moved": {
+          "description": "Added 2026-10-16. The categories whose count changes from the result of the parent attempt to the result of the revision, counts only, or null when a result cannot be read.",
+          "anyOf": [
+            {"type": "null"},
+            {"type": "array", "items": {"$ref": "#/definitions/moved"}}
+          ]
+        },
+        "tools": {
+          "description": "Added 2026-10-16. The tools that the requests of one message of an agent_reply used, by name.",
           "type": "array",
           "items": {"type": "string", "minLength": 1, "maxLength": 80}
         }
@@ -66,7 +91,10 @@
           "actor": {"const": "person"},
           "payload": {
             "required": ["mode", "text"],
-            "properties": {"mode": {"enum": ["question", "change", "note", "retry"]}}
+            "properties": {
+              "mode": {"enum": ["question", "change", "note", "retry"]},
+              "text": {"maxLength": 4000}
+            }
           }
         }
       }
@@ -94,6 +122,37 @@
       "then": {"properties": {"payload": {"required": ["included", "do_file"]}}}
     },
     {
+      "description": "Added 2026-10-16: the reply of the agent to one message of the [s] talk, with the mode of the session (question or change).",
+      "if": {"properties": {"event": {"const": "agent_reply"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "actor": {"const": "model"},
+          "payload": {"properties": {"mode": {"enum": ["question", "change"]}}}
+        }
+      }
+    },
+    {
+      "description": "Added 2026-10-16: a revision names the attempt that it revises.",
+      "if": {
+        "properties": {"event": {"enum": ["revision_submitted", "revision_refused", "revision_accepted"]}},
+        "required": ["event"]
+      },
+      "then": {"properties": {"parent_attempt_id": {"type": "string"}}}
+    },
+    {
+      "description": "Added 2026-10-16: reason_for_change is free text, so only a revision_accepted holds it, always with reason_source.",
+      "if": {"properties": {"event": {"const": "revision_accepted"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "payload": {
+            "if": {"required": ["reason_for_change"]},
+            "then": {"required": ["reason_source"]}
+          }
+        }
+      },
+      "else": {"properties": {"payload": {"not": {"anyOf": [{"required": ["reason_for_change"]}, {"required": ["reason_source"]}]}}}}
+    },
+    {
       "description": "The answer to the resume question of the run start: yes, fresh or stop, and the changes since the stop (files, variables, dates and counts, never a data value). Added 2026-10-16.",
       "if": {"properties": {"event": {"const": "resume_answer"}}, "required": ["event"]},
       "then": {
@@ -111,6 +170,29 @@
     }
   ],
   "definitions": {
+    "change": {
+      "description": "Added 2026-10-16: one exact change of a revision (payload.changed).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part"],
+      "properties": {
+        "part": {"type": "string", "minLength": 1, "maxLength": 80},
+        "source": {"type": "string", "minLength": 1, "maxLength": 200},
+        "from": {"type": "string", "minLength": 1, "maxLength": 200},
+        "to": {"type": "string", "minLength": 1, "maxLength": 200}
+      }
+    },
+    "moved": {
+      "description": "Added 2026-10-16: the count of one category before and after a revision (payload.moved).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "before", "after"],
+      "properties": {
+        "category": {"type": "string", "minLength": 1, "maxLength": 200},
+        "before": {"type": "integer", "minimum": 0},
+        "after": {"type": "integer", "minimum": 0}
+      }
+    },
     "attempt": {
       "description": "The name of an attempt folder (variables/<v>/attempts/<id> or variables/<v>/automatic/<id>), or null.",
       "type": ["string", "null"],

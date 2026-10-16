@@ -189,6 +189,20 @@ CHANGE_PHRASES, asks_documents, asks_lookup, asks_compare, compare_only,
 names_source, asks_earlier, earlier_only, asks_change, message_mode, the
 first look-up (the field ``earlier_year``) and the refusals NOT_ASKED,
 NOT_ASKED_COMPARE, NOT_ASKED_EARLIER and COMPARE_ONLY.
+
+CHANGED (2026-10-16, card log step 2). Owner, 2026-10-16: "Just log all
+the chats, and maybe like a summary of the change from the proposal... Then
+that should be also put in log", and after the mockup: "Ok maybe no need to
+have an output for reason for change. Only the log". The screen and the
+card do not change. talk writes the card events of the talk to the card
+log (card_log.TalkLog): person_message for each typed message,
+agent_reply for each reply (the full text, the tools of its requests and
+their cost), and in change mode revision_submitted and revision_refused
+for each submit or repair call and revision_accepted for the accepted
+revision. The submit tool of change mode has the optional argument
+reason_for_change, one sentence of the agent in the same request. The
+session takes it out before the envelope check. A failed write prints one
+dim line in the talk and never stops it.
 """
 from __future__ import annotations
 
@@ -196,6 +210,7 @@ import contextlib
 import copy
 from datetime import datetime, timezone
 import io
+import json
 from pathlib import Path
 import re
 import sys
@@ -208,6 +223,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import card_log  # noqa: E402
 import earlier_years  # noqa: E402
 import escape_keys  # noqa: E402
 import proposal_review  # noqa: E402
@@ -322,6 +338,17 @@ CHANGE_NOTED = ("Noted. Code now sends the same message to a session that "
 QUESTION_ONLY = ("This session answers questions and cannot change the "
                  "proposal. When the message asks for a change, call "
                  "request_change.")
+# CHANGED (2026-10-16, card log step 2): the optional argument of the submit
+# tool of change mode. The agent writes the reason in the request that
+# submits the revision, so it costs no extra call.
+SUBMIT_TOOL = section_session.proposal_transport.TOOL_NAME
+REASON_FIELD = card_log.REASON_FIELD
+REASON_SCHEMA = {
+    "type": "string", "minLength": 1, "maxLength": 600,
+    "description": (
+        "Optional. One sentence that says why the proposal changes, from "
+        "what the person said and the documents. No respondent value."),
+}
 
 
 class MessageCut(Exception):
@@ -372,6 +399,7 @@ class CardConversation(section_session.SectionFillSession):
                  earlier_provider: Any = None,
                  calc_ask: Callable[[list[str]], bool | None] | None = None,
                  compare_ask: Callable[[int | None], bool | None] | None = None,
+                 talk_log: Any = None,
                  **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
@@ -433,6 +461,16 @@ class CardConversation(section_session.SectionFillSession):
         self._compare_allowed: bool | None = None
         self._pending: tuple[threading.Thread, Any] | None = None
         self._calls: escape_keys.MainCalls | None = None
+        # CHANGED (2026-10-16, card log step 2): the card log of the talk
+        # (card_log.TalkLog) or None, the reason_for_change of the last
+        # submit call, and the cost and the tool names of the requests of
+        # the current message and of the whole session. They exist before
+        # the fill __init__, because the request observer reads them.
+        self._talk_log = talk_log
+        self.reason_for_change: str | None = None
+        self._message_cost = _new_cost()
+        self._session_cost = _new_cost()
+        self._message_tools: list[str] = []
         self.card_facts = dict(card_facts)
         self.card_attempt = str(card_attempt)
         self.message = _message_text(message)
@@ -556,9 +594,14 @@ class CardConversation(section_session.SectionFillSession):
     def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The tools of the mode (Added 2026-10-07, small [s] context).
         Change mode keeps every tool of the fill. Question mode drops the
-        submit and repair tools and adds request_change."""
+        submit and repair tools and adds request_change.
+
+        CHANGED (2026-10-16, card log step 2): change mode adds the optional
+        string reason_for_change to the submit tool. The other tools keep
+        their bytes."""
         if self.mode != QUESTION_MODE:
-            return tools
+            return [with_reason(tool) if tool.get("name") == SUBMIT_TOOL else tool
+                    for tool in tools]
         return [*(tool for tool in tools if tool.get("name") not in CHANGE_TOOLS),
                 change_schema()]
 
@@ -647,7 +690,62 @@ class CardConversation(section_session.SectionFillSession):
             # CHANGED (2026-10-06, earlier years): in both modes (2026-10-07).
             if name == EARLIER_TOOL and self._earlier_provider is not None:
                 return self._earlier_call(arguments)
+            # CHANGED (2026-10-16, card log step 2): a submit or repair call
+            # of change mode writes its card events.
+            if name in CHANGE_TOOLS and self.mode == CHANGE_MODE:
+                return self._revision_call(name, arguments)
             return super().dispatch(name, arguments)
+
+    def _take_reason(self, arguments: Any) -> Any:
+        """The submit arguments without reason_for_change, which the
+        envelope check would refuse. A text reason is kept in
+        ``reason_for_change``; another value is dropped. Added (2026-10-16,
+        card log step 2)."""
+        held = arguments
+        if isinstance(held, str):
+            try:
+                held = json.loads(held)
+            except ValueError:
+                return arguments
+        if not isinstance(held, Mapping) or REASON_FIELD not in held:
+            return arguments
+        held = dict(held)
+        value = held.pop(REASON_FIELD)
+        text = " ".join(value.split()) if isinstance(value, str) else ""
+        if text:
+            self.reason_for_change = text
+        return held
+
+    def _revision_call(self, name: str, arguments: Any) -> Any:
+        """One submit or repair call of change mode, under the lock. The
+        call goes to the fill as before. Then revision_submitted, and for a
+        refusal revision_refused, go to the card log. A call that the
+        session stopped writes nothing. Added (2026-10-16, card log step
+        2)."""
+        if name == SUBMIT_TOOL:
+            arguments = self._take_reason(arguments)
+        log = self._talk_log
+        at = card_log.utc_text(datetime.now(timezone.utc))
+        try:
+            reply = super().dispatch(name, arguments)
+        except Exception as error:
+            if log is not None:
+                self._log_revision(log, name, arguments, at,
+                                   card_log.refused_payload(name, error=error))
+            raise
+        if log is not None and card_log.revision_status(reply) != "stopped":
+            self._log_revision(log, name, arguments, at,
+                               card_log.refused_payload(name, reply))
+        return reply
+
+    def _log_revision(self, log: Any, name: str, arguments: Any, at: str,
+                      refused: Mapping[str, Any] | None) -> None:
+        attempt = self.request_logger.attempt_id
+        envelope = {"attempt_id": attempt, "parent": self.card_attempt}
+        log.write("revision_submitted", "model",
+                  card_log.submitted_payload(name, arguments), at=at, **envelope)
+        if refused is not None:
+            log.write("revision_refused", "code", refused, **envelope)
 
     def _compare_tokens(self) -> int | None:
         """The tokens of one request of this conversation for the token
@@ -736,6 +834,39 @@ class CardConversation(section_session.SectionFillSession):
             if self._fenced:
                 return
             super()._observe_request(record)
+            # CHANGED (2026-10-16, card log step 2): the cost and the tools
+            # of the request, for agent_reply and revision_accepted.
+            self._count_request(record)
+
+    def _count_request(self, record: Mapping[str, Any]) -> None:
+        for spent in (self._message_cost, self._session_cost):
+            spent["requests"] += 1
+            for name in ("input_tokens", "output_tokens"):
+                value = record.get(name)
+                if isinstance(value, int) and not isinstance(value, bool) \
+                        and value > 0:
+                    spent[name] += value
+        for name in record.get("tool_calls") or []:
+            if isinstance(name, str) and name and name not in self._message_tools:
+                self._message_tools.append(name)
+
+    def message_cost(self) -> dict[str, Any]:
+        """payload.cost of the requests of the last message (Added
+        2026-10-16, card log step 2)."""
+        return card_log.cost(logged_as=self.request_logger.attempt_id,
+                             **self._message_cost)
+
+    def session_cost(self) -> dict[str, Any]:
+        """payload.cost of every request of the session (Added 2026-10-16,
+        card log step 2)."""
+        return card_log.cost(logged_as=self.request_logger.attempt_id,
+                             **self._session_cost)
+
+    @property
+    def message_tools(self) -> tuple[str, ...]:
+        """The tool names of the requests of the last message (Added
+        2026-10-16, card log step 2)."""
+        return tuple(self._message_tools)
 
     def _tell(self, **fields: Any) -> None:
         """The live line and the request count of the run. After a cut,
@@ -899,6 +1030,11 @@ class CardConversation(section_session.SectionFillSession):
         message ends before the next message (settle, which calls
         ``waiting`` once when it must wait)."""
         self.settle(waiting)
+        # CHANGED (2026-10-16, card log step 2): the cost and the tools of
+        # this message start at zero.
+        with self._lock:
+            self._message_cost = _new_cost()
+            self._message_tools = []
         # CHANGED (2026-10-07, calculation tool): each message is a new turn
         # of run_calculation: its cap starts again.
         self._calc_lines.clear()
@@ -1125,6 +1261,20 @@ def _chain_rewind(runner: Any, mark: Any) -> bool:
 def _can_rewind(runner: Any, mark: Any) -> bool:
     """True when the runner can rewind to ``mark``."""
     return mark is not None and callable(getattr(runner, "rewind", None))
+
+
+def _new_cost() -> dict[str, int]:
+    return {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+
+
+def with_reason(tool: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of the submit tool with the optional string reason_for_change
+    (Added 2026-10-16, card log step 2). ``required`` does not change."""
+    tool = copy.deepcopy(dict(tool))
+    schema = tool.get("input_schema")
+    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+        schema["properties"][REASON_FIELD] = dict(REASON_SCHEMA)
+    return tool
 
 
 def change_schema() -> dict[str, Any]:
@@ -1392,11 +1542,22 @@ def talk(
     request of that session. Before, the words of the message (a word of
     compare or benchmark, or a named source) brought the stored comparison
     check and the token question before the message, and the words of a
-    change request (message_mode) opened change mode at once."""
+    change request (message_mode) opened change mode at once.
+
+    CHANGED (2026-10-16, card log step 2): the talk writes its card events
+    (card_log.TalkLog) when the card attempt folder exists: person_message
+    at the Enter of each typed message, agent_reply after each reply, the
+    revision events of change mode (CardConversation._revision_call), and
+    revision_accepted, which waits for the result of the revision
+    (card_log.hold_revision). Nothing on the screen changes. A failed write
+    gives one dim line (card_log.FAILED_LINE) in the talk."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
     card_root = Path(card_attempt)
+    talk_log = (card_log.TalkLog(survey, variable=variable, section=section,
+                                 card_attempt=card_root)
+                if card_root.is_dir() else None)
     session: CardConversation | None = None
     held: dict[str, Any] = {}
     # The session of a cut message whose request can still run.
@@ -1422,7 +1583,8 @@ def talk(
                       labor_universe=labor_universe, column_index=column_index,
                       batch_proposals=batch_proposals,
                       mode=mode, earlier=earlier,
-                      earlier_provider=earlier_provider, **extra)
+                      earlier_provider=earlier_provider, talk_log=talk_log,
+                      **extra)
 
     def compare_ask(tokens: int | None) -> bool:
         """The token question of a comparison, with the live line closed
@@ -1465,6 +1627,12 @@ def talk(
             # (compare_ask).
             mode = (CHANGE_MODE if session is not None
                     and session.mode == CHANGE_MODE else START_MODE)
+            # CHANGED (2026-10-16, card log step 2): the typed message, in
+            # full, with the mode of the session that gets it. A message
+            # that request_change sends again is not typed again.
+            if talk_log is not None:
+                talk_log.message(mode, message)
+                talk_log.warn(screen)
         # CHANGED (2026-10-08, s-start-speed): the start of the message for
         # the log row of request 1 (prep_seconds): the Enter. The token
         # question of a comparison now comes at the first comparison tool
@@ -1528,6 +1696,14 @@ def talk(
         # calculation of the message.
         for line in getattr(session, "calc_lines", ()) or ():
             screen.dim(line, 4)
+        # CHANGED (2026-10-16, card log step 2): the reply in full, with the
+        # tools and the cost of the requests of the message.
+        if talk_log is not None:
+            talk_log.reply(session.mode,
+                           "" if str(reply).strip() == FINISHED else str(reply),
+                           getattr(session, "message_tools", ()),
+                           _spent(session, "message_cost"))
+            talk_log.warn(screen)
         if session.accepted:
             section_session.write_fill_task(
                 held["attempt_root"], held["root"], payload, variable=variable,
@@ -1535,6 +1711,20 @@ def talk(
                 started_at=held["started_at"], agent=TALK_AGENT_NAME,
                 fields={"conversation_of": card_root.name,
                         "human_review_feedback": message})
+            # CHANGED (2026-10-16, card log step 2): revision_accepted waits
+            # for the result of the revision; the card loop writes it after
+            # the execution (card_log.release_revision).
+            if talk_log is not None:
+                event = card_log.revision_event(
+                    talk_log, held["attempt_root"],
+                    reason=getattr(session, "reason_for_change", None),
+                    last_message=message, spent=_spent(session, "session_cost"))
+                if event is None:
+                    talk_log.failed = True
+                    talk_log.warn(screen)
+                else:
+                    card_log.hold_revision(survey, held["attempt_root"], event,
+                                           card_root)
             screen.mark("done", REVISED.format(variable=variable), whole=True)
             return True
         if session.mode == QUESTION_MODE:
@@ -1555,6 +1745,15 @@ def talk(
         elif session.limit_reached:
             screen.mark("flag", LIMIT_LINE.format(limit=MAX_TALK_REQUESTS),
                         whole=True)
+
+
+def _spent(session: Any, name: str) -> dict[str, Any] | None:
+    """payload.cost of the session (message_cost or session_cost), or None
+    when the session cannot tell (Added 2026-10-16, card log step 2)."""
+    try:
+        return dict(getattr(session, name)())
+    except Exception:  # noqa: BLE001 - the event has no cost then
+        return None
 
 
 def conversation_tokens(session: CardConversation) -> int:
@@ -1628,6 +1827,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            calc_ask: Callable[[list[str]], bool | None] | None = None,
            compare_ask: Callable[[int | None], bool | None] | None = None,
            prep_started: float | None = None,
+           talk_log: Any = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1651,7 +1851,10 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
 
     CHANGED (2026-10-08, s-start-speed): ``prep_started`` is the start of
     the message on readiness_chat.start_clock. The log row of request 1
-    counts its prep_seconds from it."""
+    counts its prep_seconds from it.
+
+    CHANGED (2026-10-16, card log step 2): ``talk_log`` goes to the session:
+    the card log of the talk, or None."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -1690,7 +1893,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         card_facts=facts, card_attempt=card_root.name, message=message,
         readme=readme, benchmark_card=card, mode=mode, earlier=earlier,
         earlier_provider=earlier_provider, calc_ask=calc_ask,
-        compare_ask=compare_ask, shared_payload=inputs.shared, task_payloads=inputs.tasks,
+        compare_ask=compare_ask, talk_log=talk_log,
+        shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,
         variables=[variable], attempt_roots={variable: attempt_root},

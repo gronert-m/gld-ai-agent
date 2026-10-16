@@ -3581,7 +3581,13 @@ respondent value. The only free text is `payload.text` of a
 `Codes/harmonization/schemas/card_event.schema.json`. Since 2026-10-16 the
 event `resume_answer` records the answer to the **resume question** (yes,
 fresh or stop) with its changes. It names the variable where the run left
-off and has no attempt.
+off and has no attempt. Since 2026-10-16 (card log step 2) the [s] talk
+writes `person_message` for each message that the person types,
+`agent_reply` for each reply of the agent (the full text, the tools of its
+requests and their cost), and `revision_submitted`, `revision_refused` and
+`revision_accepted` for a change. The free text is then also in
+`payload.text` of an `agent_reply` and in the **reason for change** of a
+`revision_accepted`.
 
 **Card log.** The file `Work/harmonization/card-log.jsonl`, with one
 **card event** per line. A line is only added, never changed.
@@ -3597,6 +3603,27 @@ export. `python Codes/harmonization/card_log.py "<survey folder>"` writes
 it to `Work/harmonization/card-log-history.jsonl`. It is free and sends no
 model request. A rebuilt event gets the same `event_id` at each export, so
 a load can skip the events that it already has.
+
+**Card history view.** The history of one variable card in plain words,
+from the **card history** and the **card log** together: the time, the
+proposal, each message of the person and each reply of the agent, each
+revision with its **reason for change**, its exact change and the counts
+that moved, the decision, and the total cost. `python
+Codes/harmonization/card_log.py "<survey folder>" --show <variable>` prints
+it. It is free, sends no model request and writes no file. No card and no
+screen of a run shows it.
+
+**Reason for change.** One sentence that says why the agent of the [s]
+talk changed a proposal, for example "Paid apprentices are treated as paid
+employees, because the questionnaire says that they get a wage" (an
+invented example). The agent writes it in the request that submits the
+revision (the field `reason_for_change` of the submit tool), so it costs
+no extra request. When the agent gives none, the last message of the
+person is the reason, and `reason_source` says `person_message`. It is
+only in the **card log**, in the event `revision_accepted`, with the exact
+change (`changed`: the part, for example "LOGIC row 4", the source code
+and the GLD values from and to) and the counts that moved between the
+categories (`moved`). The card does not show it, and nobody approves it.
 
 **Metadata folder.** `Work/harmonization-readiness/metadata`, the place
 the readiness records live: the data log and the doc log, the waivers,
