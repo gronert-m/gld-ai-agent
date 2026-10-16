@@ -1736,7 +1736,9 @@ the card shows again, and its NOTES say that the numbers changed. A skipped
 card keeps its skip. A card with no decision waits where the person
 stopped. A decided card under GLD rules that a code update changed keeps
 its decision with the note "made under the old rules" (`old_rules` in
-`task.json`).
+`task.json`). The skip of a "waits for" card gets a copy that names the
+kept card of its parent (`carried_from` in `skip.json`). A card of the
+Tier 1 run is kept in a run of its agent, and the other way round.
 
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.

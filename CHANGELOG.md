@@ -49,7 +49,9 @@ changes make one block with one line each.
   the same, it keeps its approval. When they change, the card shows again
   for your decision, and its NOTES say so. A card under rules that a code
   update changed keeps its approval with the note "made under the old
-  rules". The run goes on from where you stopped. It sends no model
+  rules". The skip of a "waits for" card stays too. A card that you
+  decided in the Tier 1 run is kept in a run of its agent, and the other
+  way round. The run goes on from where you stopped. It sends no model
   request for this.
 - `fresh` runs the finds and fills of the changed agents again (billable),
   as yes did before, with the same billable notice. Other agents do not run

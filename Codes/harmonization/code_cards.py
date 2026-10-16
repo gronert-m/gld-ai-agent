@@ -175,6 +175,42 @@ def waits_folder(survey: Path, variable: str, parent: ParentState) -> Path:
     return _folder(survey, variable, waits_id(parent))
 
 
+# The field of a copied "waits for" skip: the waits folder of the skip that
+# the person typed (Added 2026-10-16, resume change, check round 1).
+CARRIED_FROM = "carried_from"
+
+
+def carry_waits(survey: Path, variable: str, old: ParentState,
+                new: ParentState) -> bool:
+    """Copy the skip of the "waits for" card of ``variable`` from the parent
+    attempt ``old`` to the carried parent attempt ``new`` (Added 2026-10-16,
+    resume change, check round 1). Free: no model call.
+
+    The waits id holds the parent attempt (waits_id), and a yes to the
+    resume question gives the parent a carried attempt. Without the copy,
+    the card asks again for a decision that the person made. The copy names
+    the new parent attempt, as the export check of export_do wants. True
+    when the new folder holds a skip."""
+    kinds = ("skipped", "unresolved")
+    if old.decision not in kinds or new.decision not in kinds \
+            or old.name != new.name or not old.attempt or not new.attempt:
+        return False
+    source = waits_folder(survey, variable, old)
+    target = waits_folder(survey, variable, new)
+    if decision(target) == "skip":
+        return True
+    if not (source / SKIP).is_file():
+        return False
+    record = _read(source / SKIP)
+    if (record.get("decision"), record.get("variable"), record.get("waits_for"),
+            record.get("parent_attempt")) != ("skip", variable, old.name, old.attempt):
+        return False
+    _save(target, SKIP, {**record, "parent_decision": new.decision,
+                         "parent_attempt": new.attempt,
+                         CARRIED_FROM: source.name})
+    return True
+
+
 def _codes_summary(values: Sequence[Any], labels: Mapping[int, str]) -> dict[str, Any]:
     """The counts by code with the template labels, then Missing, and the
     rows with a value outside the codes."""

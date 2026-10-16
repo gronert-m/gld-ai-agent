@@ -812,15 +812,23 @@ CARRY_REFUSED = ("The saved {variable} proposal does not pass the rebuilt "
 
 
 def _earlier_attempt(survey: Path, variable: str, revision: str,
-                     section: str) -> Path | None:
+                     section: str, carry: frozenset[str]) -> Path | None:
     """The current attempt of ``variable`` when its pointer names another
     payload revision than ``revision``, or None (Added 2026-10-16, resume
     change).
 
     The checks are those of resume_scan._current_attempt for the revision
-    of the pointer. An attempt of another section (task.json "section") is
-    not carried. A model attempt of a session with no section field
-    counts as one of ``section``. Any read error gives None."""
+    of the pointer. The attempt is carried only when its agent (task.json
+    "section") is one of ``carry``, the stale agents of the yes. A model
+    attempt of a session with no section field counts as one of
+    ``section``. Any read error gives None.
+
+    CHANGED (2026-10-16, check round 1): an attempt of another run mode is
+    carried too, when its agent is in ``carry``. A card of the tier run is
+    an attempt of TIER1, and a card of an agent run is an attempt of the
+    agent, so a yes after a switch of run modes kept no saved card of the
+    other mode. Item rule: "yes keeps every decided card ... NO model call
+    on yes"."""
     try:
         root = run_common._harmonization_root(survey)
         pointer = json.loads((root / "variables" / variable / "current.json")
@@ -834,7 +842,7 @@ def _earlier_attempt(survey: Path, variable: str, revision: str,
         task = run_common._read_json(attempt / "task.json", "attempt task")
     except Exception:  # noqa: BLE001 - an unreadable attempt is not carried
         return None
-    if task.get("section", section) != section:
+    if task.get("section", section) not in carry:
         return None
     return attempt
 
@@ -3892,17 +3900,29 @@ def run_agent(
         on from where the person stopped. A copy that does not pass the
         rebuilt inputs gives the unresolved card result_changed. A decided
         card whose GLD rules changed gets the mark old_rules ("made under the
-        old rules"). One dim line per agent gives the counts."""
-        resumed = state.resume.agent(section) if state.resume is not None else None
-        old_revision = (resumed.payloads[0].revision
-                        if resumed is not None and resumed.payloads else None)
-        _carried_record(survey, payload, old_revision, section, extract=False)
-        if extract_agent:
-            _carried_record(survey, payload, old_revision, section, extract=True)
-        found = [(name, _earlier_attempt(survey, name, payload.revision, section))
-                 for name in variables]
+        old rules"). One dim line per agent gives the counts.
+
+        CHANGED (2026-10-16, check round 1): a saved card of another run
+        mode is carried when its agent is stale (_earlier_attempt), so this
+        runs after a yes for any stale agent. The skip of a "waits for"
+        card gets a copy for the carried attempt of its parent
+        (code_cards.carry_waits), so the run goes on from where the person
+        stopped."""
+        if section in state.carry:
+            resumed = state.resume.agent(section) if state.resume is not None else None
+            old_revision = (resumed.payloads[0].revision
+                            if resumed is not None and resumed.payloads else None)
+            _carried_record(survey, payload, old_revision, section, extract=False)
+            if extract_agent:
+                _carried_record(survey, payload, old_revision, section, extract=True)
+        # A variable that the replay put in the store keeps its approval
+        # under its own payload (payload_of), so it gets no copy.
+        found = [(name, _earlier_attempt(survey, name, payload.revision, section,
+                                         state.carry))
+                 for name in variables if name not in store]
         found = [(name, old) for name, old in found if old is not None]
         renamed: dict[str, str] = {}
+        copies: dict[str, tuple[Path, Path]] = {}
         kept = noted = again = 0
         for number, (variable, old) in enumerate(found, 1):
             live.step(CARRY_STEP, f"{variable}, saved card {number} of {len(found)}")
@@ -3930,6 +3950,7 @@ def run_agent(
             if new is None:
                 continue
             renamed[old.name] = new.name
+            copies[variable] = (old, new)
             if kind == "approve":
                 if keep_approval(variable, old, new, old_state):
                     kept += 1
@@ -3944,6 +3965,19 @@ def run_agent(
                     noted += marked
                 else:
                     again += 1
+        # The "waits for" skips name the parent attempt (code_cards.waits_id).
+        for variable, (old, new) in copies.items():
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                try:
+                    code_cards.carry_waits(
+                        survey, child,
+                        code_cards.ParentState(variable, proposal_review.outcome(old),
+                                               old.name),
+                        code_cards.ParentState(variable, proposal_review.outcome(new),
+                                               new.name))
+                except (code_cards.CodeCardsError, proposal_review.ProposalReviewError,
+                        run_common.RunError, OSError, ValueError):
+                    continue
         if kept:
             screen.dim(CARRY_KEPT.format(
                 code=section, cards=progress.count(kept, "decided card"),
@@ -3988,7 +4022,9 @@ def run_agent(
         # question, the saved work of a stale agent is kept for the rebuilt
         # payload, before the replay and the pre-pass, so no find and no
         # fill runs for it.
-        if section in state.carry:
+        # CHANGED (2026-10-16, check round 1): after a yes for any stale
+        # agent, so a card of another run mode is carried too.
+        if state.carry:
             carry_saved()
 
         # The approvals of an earlier pass, in card order (free).

@@ -26,6 +26,7 @@ is invented. No model call and no network call happen.
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
 import os
@@ -402,6 +403,162 @@ class TheYesTests(ResumeCase):
         self.assertEqual("approve", decision_of(self.work, "age"))
         # The other direction: a card whose rules did not change has no mark.
         self.assertNotIn(section_run.OLD_RULES, carried(self.work, "male"))
+
+
+class TheCarryTests(ResumeCase):
+    """yes after a whole run and after a switch of run modes (Added
+    2026-10-16, check round 1). The "waits for" skip of an automatic card
+    names the attempt of its parent, and the carry gives the parent a new
+    attempt. An approval of the tier run belongs to the TIER1 agent, and an
+    approval of an agent run belongs to the agent."""
+
+    def save_age(self, section: str) -> None:
+        """Approve age in a run of ``section`` (as test_tier_rebuild does)."""
+        ask, lines, held = self.answers("a")
+        result = section_run.run_agent(
+            self.survey, section, screen=plan_page.Screen(say=lines.append, ask=ask),
+            state=section_run.RunState(), active_variables=("age",),
+            runner_factory=rf.RunScript().factory)
+        self.assertEqual(("done", []), (result, held), "\n".join(lines))
+
+    def section_door(self, section: str, *answers, script=None):
+        """The command with --section ``section`` and typed answers."""
+        ask, lines, held = self.answers(*answers)
+        factory = rf.refuse if script is None else script.factory
+        with mock.patch.object(rebuild.section_session.readiness_chat,
+                               "build_runner", side_effect=factory):
+            code = rebuild.harmonize.run(
+                self.survey, gld_schema=plan_page.DEFAULT_SCHEMA, ask=ask,
+                say=lines.append,
+                after_confirmation=functools.partial(
+                    rebuild.harmonize.continue_with_section, section=section),
+                section=section)
+        return code, lines, held
+
+    def through_unitwage(self) -> dict:
+        """A whole run that decides every card before unitwage. The parents
+        of the four automatic cards get [k], so each automatic card waits
+        for its parent and gets [k]. Returns decisions()."""
+        answers = rf.card_answers()
+        first = answers[:rf.card_names().index("unitwage")]
+        ask, lines, _held = self.answers(*first)
+        code = rebuild.survey_run.run(self.survey, say=lines.append, ask=ask,
+                                      runner_factory=rf.RunScript().factory)
+        self.assertEqual(2, code, "\n".join(lines))
+        return self.decisions()
+
+    def decisions(self) -> dict:
+        """The decision of the current attempt of each variable, and the
+        class of each automatic card whose parent is skipped or unresolved
+        (code_cards.automatic_outcome on the current parent attempt)."""
+        held = {}
+        for folder in sorted((self.work / "variables").iterdir()):
+            if (folder / "current.json").is_file():
+                held[folder.name] = decision_of(self.work, folder.name)
+        for parent, children in rf.schema_catalog.AUTOMATIC_AFTER.items():
+            pointer = json.loads((self.work / "variables" / parent / "current.json")
+                                 .read_text(encoding="utf-8"))
+            attempt = self.work / pointer["attempt_ref"]
+            kind = proposal_review.outcome(attempt)
+            self.assertIn(kind, ("skipped", "unresolved"), parent)
+            found = section_run.code_cards.ParentState(parent, kind, attempt.name)
+            for child in children:
+                held[child] = section_run.code_cards.automatic_outcome(
+                    self.survey, child, found)
+        return held
+
+    def test_with_no_change_the_resume_goes_on_after_the_waits_cards(self):
+        before = self.through_unitwage()
+        for child in ("educat5", "educat4", "industrycat4", "occup_skill"):
+            self.assertEqual("unresolved", before[child], child)
+        script = rf.RunScript()
+        code, lines, _held = self.front_door("yes", "yes", script=script)
+        self.assertEqual((2, []), (code, script.sessions), "\n".join(lines))
+        self.assertNotIn(FLAG, lines)
+        self.assertEqual(["unitwage"], rf.shown_cards(lines))
+
+    def test_yes_keeps_the_waits_cards_of_a_skipped_parent(self):
+        before = self.through_unitwage()
+        rebuild.add_extra(self.survey)
+        script = rf.RunScript()
+        code, lines, held = self.front_door("yes", "yes", "yes", script=script)
+        text = "\n".join(lines)
+        self.assertEqual((2, []), (code, held), text)
+        self.assertIn("Continue from unitwage with your saved work?", lines)
+        self.assertEqual([], script.sessions)
+        # The run goes on from where the person stopped: no "waits for" card
+        # asks again, and every decision stays.
+        self.assertEqual(["unitwage"], rf.shown_cards(lines))
+        self.assertEqual(before, self.decisions())
+        # The copy of the skip names the carried attempt of the parent.
+        task = carried(self.work, "educat7")
+        self.assertIn(section_run.CARRIED_FROM, task)
+        skips = [json.loads(path.read_text(encoding="utf-8")) for path in
+                 (self.work / "variables" / "educat5" / "automatic").glob("waits-*/skip.json")]
+        self.assertEqual(sorted([task[section_run.CARRIED_FROM], task["attempt_id"]]),
+                         sorted(skip["parent_attempt"] for skip in skips))
+
+    def tier_switch(self, change: bool) -> tuple[rf.RunScript, list[str]]:
+        """A whole run, an age approval of the tier run, then the whole run
+        again with yes (with ``change``, after a new questionnaire file)."""
+        self.first_run()
+        self.save_age("TIER1")
+        self.assertEqual("TIER1", carried(self.work, "age")["section"])
+        if change:
+            rebuild.add_extra(self.survey)
+        script = rf.RunScript()
+        answers = ("yes", "yes", "yes") if change else ("yes", "yes")
+        code, lines, held = self.front_door(*answers, script=script)
+        self.assertEqual((2, []), (code, held), "\n".join(lines))
+        return script, lines
+
+    def test_with_no_change_an_approval_of_the_tier_run_stays(self):
+        script, lines = self.tier_switch(change=False)
+        self.assertEqual(([], ["subnatid1"]), (script.sessions, rf.shown_cards(lines)))
+        self.assertEqual("approve", decision_of(self.work, "age"))
+
+    def test_yes_keeps_an_approval_of_the_tier_run(self):
+        script, lines = self.tier_switch(change=True)
+        self.assertIn(FLAG, lines)
+        self.assertEqual([], script.sessions, "\n".join(lines))
+        self.assertEqual(["subnatid1"], rf.shown_cards(lines))
+        self.assertEqual("approve", decision_of(self.work, "age"))
+        task = carried(self.work, "age")
+        saved = json.loads((self.work / "variables" / "age" / "attempts"
+                            / task[section_run.CARRIED_FROM] / "task.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(("DEM", "TIER1"), (task["section"], saved["section"]))
+
+    def agent_switch(self, change: bool) -> tuple[rf.RunScript, list[str]]:
+        """An age approval of the DEM run, then the tier run with yes (with
+        ``change``, after a new questionnaire file)."""
+        self.save_age("DEM")
+        if change:
+            rebuild.add_extra(self.survey)
+        script = rf.RunScript()
+        answers = ("yes", "yes", "yes") if change else ("yes", "yes")
+        _code, lines, _held = self.section_door("TIER1", *answers, script=script)
+        return script, lines
+
+    def test_with_no_change_the_tier_run_keeps_an_agent_approval(self):
+        script, lines = self.agent_switch(change=False)
+        # The first find of the tier run, and no fill.
+        self.assertEqual(["section_find_task"], script.kinds(), "\n".join(lines))
+        self.assertEqual("approve", decision_of(self.work, "age"))
+
+    def test_yes_keeps_an_approval_of_an_agent_run_in_the_tier_run(self):
+        script, lines = self.agent_switch(change=True)
+        text = "\n".join(lines)
+        self.assertIn(FLAG, lines)
+        # The requests of the run with no change: the first find of the tier
+        # run, and no fill for age.
+        self.assertEqual(["section_find_task"], script.kinds(), text)
+        self.assertEqual("approve", decision_of(self.work, "age"))
+        task = carried(self.work, "age")
+        saved = json.loads((self.work / "variables" / "age" / "attempts"
+                            / task[section_run.CARRIED_FROM] / "task.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(("TIER1", "DEM"), (task["section"], saved["section"]))
 
 
 class TheFreshTests(ResumeCase):
