@@ -3497,6 +3497,32 @@ incomplete. A proposal already accepted before that failure remains saved.
 `ValueFreeRequestLog` in `Codes/harmonization/section_session.py` writes the
 log.
 
+**Card event.** One line that records one step in the life of a variable
+card: a proposal, a refusal, a message of the person, a revision, an
+approval, a skip, a retry or an export. Every card event has the same
+envelope: `event_id`, `schema_version`, `at` (UTC), `survey_id`, `run_id`,
+`agent`, `variable`, `attempt_id`, `parent_attempt_id`, `event`, `actor`
+(`model`, `code` or `person`) and `payload`. The payload holds names,
+codes, counts, check results, paths and hashes. It never holds a
+respondent value. The only free text is `payload.text` of a
+`person_message`, which is the text that the person typed. The schema is
+`Codes/harmonization/schemas/card_event.schema.json`.
+
+**Card log.** The file `Work/harmonization/card-log.jsonl`, with one
+**card event** per line. A line is only added, never changed.
+`card_log.append_event` writes it. A write that fails never stops a run.
+From step 2 of the card log build, the run writes the events as they
+happen. Later, one loader can copy the card logs of all surveys into one
+PostgreSQL table.
+
+**Card history.** The **card events** that code rebuilds from the
+records that already exist in `Work/harmonization`: the attempt folders,
+the automatic records, the **request log** and the `export.json` of each
+export. `python Codes/harmonization/card_log.py "<survey folder>"` writes
+it to `Work/harmonization/card-log-history.jsonl`. It is free and sends no
+model request. A rebuilt event gets the same `event_id` at each export, so
+a load can skip the events that it already has.
+
 **Metadata folder.** `Work/harmonization-readiness/metadata`, the place
 the readiness records live: the data log and the doc log, the waivers,
 the readiness reports. harmonization-readiness and the chat agent read
