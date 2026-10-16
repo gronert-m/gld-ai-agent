@@ -314,6 +314,147 @@ def unlabeled_categories():
 PAGE_ONE_QUOTE = "Did you work for pay last week"
 
 
+class PersonLabelOverrideTests(unittest.TestCase):
+    """A person's recode can proceed with a durable, visible evidence gap."""
+
+    def proposal(self):
+        proposal = recode()
+        proposal["variable"] = "marital"
+        return proposal
+
+    def session(self, proposal, *, person=False, labels=None, columns=None):
+        observed = source_labels.observed_labels(
+            profile(labels if labels is not None else {1: "", 2: ""}))
+        session = proposal_transport.ProposalDraftSession(
+            expected_variable="marital",
+            proposal_schema=proposal_transport.load_output_schema("marital"),
+            available_columns=["re_ed"] if columns is None else columns,
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            semantic_check=lambda candidate: source_labels.problems(
+                candidate, {"re_ed": observed}, texts_of()),
+        )
+        session.person_basis = person
+        return session
+
+    def submit(self, proposal, **kwargs):
+        return self.session(proposal, **kwargs).submit(
+            {"variable": "marital", "proposal": proposal})
+
+    def test_person_can_apply_the_same_unlabeled_recode_a_fill_refuses(self):
+        proposal = self.proposal()
+        before = copy.deepcopy(proposal)
+        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
+            self.submit(proposal)
+        self.assertIn("SourceLabelError", str(error.exception))
+        accepted, validation = self.submit(proposal, person=True)
+        self.assertEqual(before, proposal)
+        self.assertEqual(proposal["construction"], accepted["construction"])
+        override = validation["source_label_override"]
+        self.assertEqual("person_instruction", override["basis"])
+        self.assertEqual("no_label", override["problems"][0]["kind"])
+        self.assertEqual(["1", "2"], override["problems"][0]["codes"])
+        self.assertEqual(["re_ed"], accepted["limitations"][0]["affected_refs"])
+        self.assertIn("Source labels could not be verified automatically",
+                      accepted["limitations"][0]["issue"])
+        # The warning travels in the proposal as well as its receipt, so a
+        # recovered receipt or a copy for rebuilt inputs cannot erase it.
+        decoded, checked = proposal_transport.decode_submission(
+            {"variable": "marital", "proposal": accepted},
+            expected_variable="marital", available_columns=["re_ed"],
+            proposal_schema=proposal_transport.load_output_schema("marital"),
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+        )
+        self.assertTrue(checked["schema_valid"])
+        self.assertEqual(accepted["limitations"], decoded["limitations"])
+
+    def test_unmatched_quote_is_recorded_without_rewriting_the_citation(self):
+        proposal = with_source(self.proposal(), quote="Invented absent quotation.")
+        with self.assertRaises(proposal_transport.ProposalRepairRequired):
+            self.submit(proposal)
+        accepted, validation = self.submit(proposal, person=True)
+        finding = validation["source_label_override"]["problems"][0]
+        self.assertEqual("quote_not_found", finding["kind"])
+        self.assertEqual(("labor-form", 4, "e2"),
+                         (finding["document_id"], finding["page"], finding["evidence_id"]))
+        self.assertEqual(proposal["evidence"], accepted["evidence"])
+
+    def test_verified_evidence_or_raw_labels_need_no_override(self):
+        for proposal, labels in (
+                (with_source(self.proposal()), None),
+                (self.proposal(), {1: "Single", 2: "Married"})):
+            with self.subTest(labels=labels):
+                accepted, validation = self.submit(proposal, person=True, labels=labels)
+                self.assertNotIn("source_label_override", validation)
+                self.assertEqual([], accepted["limitations"])
+
+    def test_schema_and_column_checks_still_apply(self):
+        for change, columns in (("domain", ["re_ed"]), (None, [])):
+            proposal = self.proposal()
+            if change:
+                proposal.pop(change)
+            with self.subTest(change=change), self.assertRaises(
+                    proposal_transport.ProposalRepairRequired):
+                self.submit(proposal, person=True, columns=columns)
+
+    def test_a_later_verified_revision_removes_only_the_generated_warning(self):
+        proposal = self.proposal()
+        other = {"affected_refs": ["re_ed"], "issue": "Another coverage gap.",
+                 "needed_evidence": "Coverage documentation."}
+        proposal["limitations"].append(other)
+        accepted, _ = self.submit(proposal, person=True)
+        self.assertEqual(2, len(accepted["limitations"]))
+        verified = with_source(accepted)
+        revised, validation = self.submit(verified, person=True)
+        self.assertNotIn("source_label_override", validation)
+        self.assertEqual([other], revised["limitations"])
+
+    def test_the_model_cannot_turn_on_the_override_in_its_proposal(self):
+        proposal = self.proposal()
+        proposal["person_basis"] = True
+        with self.assertRaises(proposal_transport.ProposalRepairRequired):
+            self.submit(proposal)
+
+    def test_clearing_the_only_partial_limitation_allows_a_status_repair(self):
+        accepted, _ = self.submit(self.proposal(), person=True)
+        verified = with_source(accepted)
+        verified["status"] = "partial"
+        session = self.session(verified, person=True)
+        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
+            session.submit({"variable": "marital", "proposal": verified})
+        self.assertEqual(("/status", "/limitations"), error.exception.locations)
+        self.assertIn("now verified", str(error.exception))
+        revised, validation = session.repair({
+            "variable": "marital", "base_revision": error.exception.base_revision,
+            "patch": [{"op": "replace", "path": "/status", "value": "proposed"}],
+        })
+        self.assertEqual("proposed", revised["status"])
+        self.assertEqual([], revised["limitations"])
+        self.assertNotIn("source_label_override", validation)
+
+    def test_repair_and_code_rewrite_keep_the_warning_once(self):
+        proposal = self.proposal()
+        proposal.pop("domain")
+        session = self.session(proposal, person=True)
+
+        def rule(candidate):
+            changed = copy.deepcopy(candidate)
+            changed["construction"]["explanation"] = "Requested recode."
+            return changed, None
+
+        session.code_rule = rule
+        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
+            session.submit({"variable": "marital", "proposal": proposal})
+        accepted, validation = session.repair({
+            "variable": "marital", "base_revision": error.exception.base_revision,
+            "patch": [{"op": "add", "path": "/domain", "value": {}}],
+        })
+        self.assertIn("source_label_override", validation)
+        self.assertEqual(1, len(accepted["limitations"]))
+        self.assertEqual("Requested recode.", accepted["construction"]["explanation"])
+
+
 class TheFillGateTests(fill_tests.SectionFillCase):
     """Test 4 of 3.4.6: the rule in a scripted fill."""
 

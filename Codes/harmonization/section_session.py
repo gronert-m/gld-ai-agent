@@ -1176,6 +1176,7 @@ class QuestionnaireToolProvider:
         took those reads with it (Added 2026-10-02, document access)."""
         self._reads.clear()
         self._page_reads.clear()
+        self._block_reads.clear()
         self._shown.clear()
         self._shown_folded.clear()
         self.pages_seen.clear()
@@ -3951,6 +3952,12 @@ class VariableAgentSession:
                 tuple(sorted(int(page) for page in pages)),
                 bool(arguments.get("image")),
             )
+        if name == "read_blocks":
+            return (
+                name,
+                str(arguments.get("document_id", "")),
+                tuple(sorted(set(arguments.get("block_ids", [])))),
+            )
         raise SectionSessionError("Unknown evidence read")
 
     def _record_evidence_read(
@@ -4061,6 +4068,14 @@ class VariableAgentSession:
             else:
                 self._made_no_progress()
             return pages.reply
+        if name == "read_blocks":
+            blocks = self.questionnaire_tools.read_blocks(
+                arguments, request=self.observed_requests + 1)
+            if blocks.fresh:
+                self._record_evidence_read(name, arguments)
+            else:
+                self._made_no_progress()
+            return blocks.reply
         if name != FILE_TOOL:
             result = self.questionnaire_tools.dispatch(name, arguments)
             self._record_evidence_read(name, arguments)

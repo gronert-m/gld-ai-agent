@@ -342,7 +342,8 @@ class TheQuestionModeTests(ModeCase):
         self.assertIn(card_conversation.CHANGE_SENT, text)
         talks = talks[1:]
         opening = talks[0]["opening"]
-        self.assertEqual(FULL_KEYS, list(opening))
+        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
+                         list(opening))
         self.assertIn("output_schemas", opening["tasks"])
         self.assertIsNotNone(opening["tasks"]["variables"][0]["contract"])
         self.assertIn("columns", opening["evidence"])
@@ -359,6 +360,7 @@ class TheQuestionModeTests(ModeCase):
 class TheChangeRequestTests(ModeCase):
     def script(self):
         script = Script()
+        script.talk_reply = "Code 3 means Gamma South. I will use that mapping."
 
         def turns(opening, first):
             if first.get("mode") == "question":
@@ -390,12 +392,21 @@ class TheChangeRequestTests(ModeCase):
         self.assertIn(card_conversation.CHANGE_SENT, text)
         self.assertNotIn("A change sends the full context", text)
         self.assertNotIn("Type yes to send the message as a change", text)
-        # The change session: the full context and the same message once.
+        # The handoff now retains the explanation and change reason from
+        # this turn as well as the person's unchanged request.
         opening = change["opening"]
-        self.assertEqual(FULL_KEYS, list(opening))
+        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
+                         list(opening))
         self.assertEqual(HIDDEN, opening["person_message"])
-        self.assertNotIn("earlier_messages", opening)
+        self.assertEqual([{"person_message": HIDDEN, "reply": script.talk_reply,
+                           "agent_change_reason": "code 3 gets the label Gamma South"}],
+                         opening["earlier_messages"])
         self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn("Recalculating and updating the card...", text)
+        self.assertLess(text.index(script.talk_reply),
+                        text.index(card_conversation.CHANGE_SENT))
+        self.assertLess(text.index(card_conversation.CHANGE_SENT),
+                        text.index("Revised subnatid1 proposal received"))
         task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
         self.assertEqual(HIDDEN, task["human_review_feedback"])
         # The message was asked once: code sends it again by itself.
@@ -491,7 +502,9 @@ class TheSwitchTests(ModeCase):
         opening = change["opening"]
         self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
                          list(opening))
-        self.assertEqual([{"person_message": message, "reply": REPLY}],
+        self.assertEqual([{"person_message": message, "reply": REPLY},
+                          {"person_message": NOTE, "reply": REPLY,
+                           "agent_change_reason": "use the region labels"}],
                          opening["earlier_messages"])
         self.assertEqual(NOTE, opening["person_message"])
         table = change["replies"][0]
@@ -522,7 +535,8 @@ class TheSwitchTests(ModeCase):
         self.assertEqual(2, len(talks))
         self.assertEqual("question", talks[0]["opening"]["mode"])
         talks = talks[1:]
-        self.assertEqual(FULL_KEYS, list(talks[0]["opening"]))
+        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
+                         list(talks[0]["opening"]))
         self.assertEqual({"message_type": "person_message", "text": QUESTION},
                          talks[0]["openings"][1])
 

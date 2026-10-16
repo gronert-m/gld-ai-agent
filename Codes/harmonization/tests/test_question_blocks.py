@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).parent
 for folder in (HERE, HERE.parent, HERE.parents[1] / "docmap", HERE.parents[1] / "docmap/tests"):
@@ -22,6 +23,74 @@ import source_labels
 import test_document_map_slice as maps
 import test_section_session as sessions
 import test_source_labels as labels
+
+
+class QuestionSessionTests(unittest.TestCase):
+    def setUp(self):
+        sessions.SectionSessionCase.setUp(self)
+
+    def make_session(self):
+        held = {"status": "mapped", "reading": {"mode": "blocks"}, "blocks": [
+            {"block_id": f"Q{page}", "kind": "question", "agent": "LS",
+             "page": page, "end_page": page, "first_line": 1, "last_line": 1}
+            for page in (1, 2)]}
+        provider = session.QuestionnaireToolProvider(
+            self.shared, {"labor-form": self.pdf}, page_form="once",
+            attached=(), block_maps={"labor-form": held})
+        with mock.patch.object(session, "QuestionnaireToolProvider", return_value=provider):
+            built, _, _ = sessions.SectionSessionCase.make_session(self, lambda _: None)
+        return built, provider
+
+    def observe(self, built, request):
+        built._observe_request({"request_no": request, "status": "completed",
+                                "outcomes": ["dispatched"]})
+
+    def test_session_dispatch_reads_blocks_and_repeats_make_no_progress(self):
+        built, provider = self.make_session()
+        arguments = {"document_id": "labor-form", "block_ids": ["Q2", "Q1"]}
+        self.assertIn("read_blocks", {tool["name"] for tool in built.tools})
+        reply = json.loads(str(built.dispatch("read_blocks", arguments)))
+        self.observe(built, 1)
+        self.assertEqual({"Q1", "Q2"}, {entry["block_id"] for entry in reply})
+        self.assertTrue(all("text" in entry for entry in reply))
+        self.assertEqual(0, built.consecutive_no_progress)
+        repeat = dict(arguments, block_ids=["Q1", "Q2", "Q1"])
+        self.assertEqual(built._evidence_read_key("read_blocks", arguments),
+                         built._evidence_read_key("read_blocks", repeat))
+        self.assertNotEqual(built._evidence_read_key("read_blocks", arguments),
+                            built._evidence_read_key("read_blocks", dict(
+                                arguments, document_id="another-form")))
+        reply = json.loads(str(built.dispatch("read_blocks", repeat)))
+        self.observe(built, 2)
+        self.assertTrue(all("already read" in entry["note"] for entry in reply))
+        self.assertEqual(1, built.consecutive_no_progress)
+        self.assertEqual(1, len(built._evidence_reads))
+        self.assertEqual(2, provider.pages_read)
+
+    def test_missing_block_is_not_counted_as_evidence(self):
+        built, _ = self.make_session()
+        reply = json.loads(str(built.dispatch("read_blocks", {
+            "document_id": "labor-form", "block_ids": ["Q99"]})))
+        self.observe(built, 1)
+        self.assertEqual("not in the map", reply[0]["note"])
+        self.assertEqual(set(), built._evidence_reads)
+        self.assertEqual(1, built.consecutive_no_progress)
+
+    def test_recovered_session_can_read_the_same_block_again(self):
+        built, provider = self.make_session()
+        arguments = {"document_id": "labor-form", "block_ids": ["Q1"]}
+        first = json.loads(str(built.dispatch("read_blocks", arguments)))
+        self.observe(built, 1)
+        provider.whole_read_chars = session.FILE_READ_BUDGET_CHARS
+        built._rehydrate()
+        self.assertEqual(set(), provider._block_reads)
+        self.assertEqual(set(), built._evidence_reads)
+        self.assertEqual(0, provider.whole_read_chars)
+        again = json.loads(str(built.dispatch("read_blocks", arguments)))
+        self.observe(built, 2)
+        self.assertEqual(first, again)
+        self.assertEqual(0, built.consecutive_no_progress)
+        self.assertEqual(1, len(built._evidence_reads))
 
 
 class QuestionFindTests(unittest.TestCase):

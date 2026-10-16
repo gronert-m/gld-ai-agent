@@ -238,7 +238,7 @@ TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
 TOO_LONG = f"A message holds at most {MAX_MESSAGE_CHARS:,} characters."
 LIMIT_LINE = "The agent used the {limit} requests of this message."
 STALL_LINE = "The agent stopped after {stalls} requests with no progress."
-REVISED = "Revised {variable} proposal received"
+REVISED = "Revised {variable} proposal received. Recalculating and updating the card..."
 STOPPED = "The conversation stopped: {reason}."
 # The transport text of a turn that the session stopped. It is not shown.
 FINISHED = "(the session has finished)"
@@ -316,7 +316,7 @@ MAX_REASON_CHARS = 200
 # 2026-10-08, on the token question of a change: "what the hell is taht?
 # just send it!!!". The same message goes into a change session at once,
 # and one dim line says so.
-CHANGE_SENT = "The message asks for a change: the agent now works with the full card."
+CHANGE_SENT = "Applying the requested change..."
 CHANGE_NOTED = ("Noted. Code now sends the same message to a session that "
                 "can change the proposal. End your turn now.")
 QUESTION_ONLY = ("This session answers questions and cannot change the "
@@ -390,7 +390,9 @@ class CardConversation(section_session.SectionFillSession):
                 "The conversation mode is invalid")
         self.mode = mode
         self.earlier = [{"person_message": str(item.get("person_message", "")),
-                         "reply": str(item.get("reply", ""))}
+                         "reply": str(item.get("reply", "")),
+                         **({"agent_change_reason": str(item["agent_change_reason"])}
+                            if item.get("agent_change_reason") else {})}
                         for item in earlier or [] if isinstance(item, Mapping)]
         self.change_requested: str | None = None
         self._readme = readme
@@ -1536,17 +1538,16 @@ def talk(
             screen.mark("done", REVISED.format(variable=variable), whole=True)
             return True
         if session.mode == QUESTION_MODE:
+            shown = "" if str(reply).strip() == FINISHED else str(reply)
+            turn = {"person_message": message, "reply": shown}
             if session.change_requested is not None:
-                # CHANGED (2026-10-08): the message goes into the opening of
-                # a change session at once, with no typed yes, so the
-                # earlier messages do not repeat it. Owner, 2026-10-08:
-                # "just send it!!!".
+                turn["agent_change_reason"] = session.change_requested
+            earlier.append(turn)
+            if session.change_requested is not None:
+                # Continue without another question, carrying the mapping
+                # just explained and the agent's reason for the change.
                 screen.dim(CHANGE_SENT)
                 again = message
-                continue
-            shown = "" if str(reply).strip() == FINISHED else str(reply)
-            earlier.append({"person_message": message, "reply": shown})
-            if session.change_requested is not None:
                 continue
         if session.stalled:
             screen.mark("flag", STALL_LINE.format(
