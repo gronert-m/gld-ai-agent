@@ -20,6 +20,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-15: rebuild the card history of a survey (hash: pending)
+
+What changed: a new free command rebuilds the **card history** of one
+survey: `python Codes/harmonization/card_log.py "<survey folder>"`. It
+reads the records that the runs already keep in `Work/harmonization` and
+writes one **card event** per line, sorted by time, to
+`Work/harmonization/card-log-history.jsonl` (or to the file of `--out`).
+The events are the accepted proposals and revisions with their check
+results, the refusals, the messages of the person, the approvals, the
+skips, the retries, the exports, and the requests and tokens of each
+attempt. A revision names its parent attempt and the parts of the proposal
+that changed, for example "mapping row 4", never the values. The module
+also has the event writer for the live **card log**
+(`Work/harmonization/card-log.jsonl`), but no run calls it yet.
+
+Why: the owner wants a record of each card, from the proposal through the
+talk to the decision, to find the lessons later, for example in
+PostgreSQL. This is step 1. Step 2 adds the events that no record keeps
+today: the [s] questions and replies, the refused revisions, and the
+reasons of the approvals and skips.
+
+What you will see: nothing changes in a run. The command sends no model
+request. For each file that it cannot read, it prints one line that
+starts with "flag:", skips that file, and goes on. A second run gives
+the same event ids, so a database load can skip the events that it
+already has. `--merge` adds the events of the live card log. The events
+hold names, codes, counts, check results, paths and hashes. The only
+free text is the text that the person typed, in `payload.text` of a
+`person_message`.
+
 ## 2026-10-15: the run names no label of the build plans (hash: pending)
 
 What changed: some texts named a label of the build plans, for example
