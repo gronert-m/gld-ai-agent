@@ -46,8 +46,9 @@ MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
 # find and questionnaire read, and [s] also on a JOB card. fill_requests()
 # gives the fill limit of an agent.
 JOB_FILL_REQUESTS = 20
-# Tier 1 shares one fill across the priority variables and their supports.
-TIER1_FILL_REQUESTS = 20
+# Tier 1 shares its research and proposals across the priority variables.
+TIER1_FIND_REQUESTS = 50
+TIER1_FILL_REQUESTS = 50
 # CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
 # The approved default: "retry a server error once at once, inside the
 # request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
@@ -98,6 +99,11 @@ def attach_max_pages() -> int:
     return int(text)
 
 
+def find_requests(code: object) -> int:
+    """The shared Tier 1 find has more room than a single-section find."""
+    return TIER1_FIND_REQUESTS if code == "TIER1" else MAX_READ_REQUESTS
+
+
 def fill_requests(code: object) -> int:
     """The fill ceiling; a card conversation keeps MAX_TALK_REQUESTS."""
     return {"JOB": JOB_FILL_REQUESTS, "TIER1": TIER1_FILL_REQUESTS}.get(
@@ -139,7 +145,8 @@ def max_requests(agents: Iterable | None = None) -> int:
         agents = schema_catalog.AGENTS
     total = 0
     for agent in agents:
-        total += MAX_READ_REQUESTS + fill_requests(getattr(agent, "code", None))
+        code = getattr(agent, "code", None)
+        total += find_requests(code) + fill_requests(code)
         if getattr(agent, "extract_find", False):
             total += MAX_READ_REQUESTS
     return total
@@ -173,7 +180,7 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
         if all(name in done for name in agent.variables):
             continue
         if agent.code not in finds:
-            total += MAX_READ_REQUESTS
+            total += find_requests(agent.code)
             if getattr(agent, "extract_find", False):
                 total += MAX_READ_REQUESTS
         total += fill_requests(agent.code)

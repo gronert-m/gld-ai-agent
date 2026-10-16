@@ -20,6 +20,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Tier 1 has more room to find sources and prepare proposals (unreleased)
+
+What changed: Tier 1 can use up to 50 model requests to find sources and
+50 to prepare proposals. These are ceilings, not required calls. The
+other sections keep their existing limits. The shared gateway runner
+honors these larger limits instead of pausing after 24 tool rounds.
+
+Why: one Tier 1 batch covers several sections and needs more room to
+inspect their evidence and prepare the individual proposals.
+
+What you will see: the plan shows 50 requests for each session and 100
+in total. A resumed run reuses its saved find and approvals. Sessions
+still stop after three consecutive requests without progress; card
+conversations keep their separate limits.
+
 ## Prep runs the required assembly steps in sequence (unreleased)
 
 What changed: after the label step, prep classifies the datasets, finds

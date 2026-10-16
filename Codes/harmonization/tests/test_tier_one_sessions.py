@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -94,8 +95,8 @@ class TierOneSessionTests(unittest.TestCase):
         self.assertEqual(1, len(fill_runners))
         self.assertEqual(1, find_runners[0].requests)
         self.assertEqual(2, fill_runners[0].requests)
-        self.assertEqual(session_limits.fill_requests("TIER1"),
-                         fill_runners[0].max_requests)
+        self.assertEqual(50, find_runners[0].max_requests)
+        self.assertEqual(50, fill_runners[0].max_requests)
         opening = json.loads(fill_runners[0].texts[0])
         self.assertEqual(set(names), set(opening["runtime"]["deferred_dependencies"]))
         self.assertEqual({}, opening["shared_payload"]["approved_dependencies"])
@@ -107,6 +108,67 @@ class TierOneSessionTests(unittest.TestCase):
         # Acceptance saves drafts only. Execution and approval happen at review.
         self.assertFalse(list(self.work.rglob("approval.json")))
         self.assertFalse(list(self.work.rglob("result.json")))
+
+    def find_searches(self, count):
+        # New searches exercise the request ceiling without triggering the
+        # separate stop for repeated work.
+        return [[("search_questionnaire", {"query": f"age question {i}"})]
+                for i in range(count)]
+
+    def test_find_can_submit_on_request_50(self):
+        names = ("age",)
+        build = self.build(names, labor_document=True)
+        runners = []
+        found = qx.find_or_load(
+            self.survey, build, section="TIER1",
+            runner_factory=geo.factory(runners, self.find_searches(49) + [
+                [(qx.FIND_TOOL, self.find(names))]]))
+        self.assertEqual(self.find(names), found)
+        self.assertEqual(50, runners[0].requests)
+
+    def test_find_does_not_send_request_51(self):
+        names = ("age",)
+        build = self.build(names, labor_document=True)
+        runners = []
+        with self.assertRaisesRegex(section_session.SectionSessionError,
+                                    "no valid result"):
+            qx.find_or_load(
+                self.survey, build, section="TIER1",
+                runner_factory=geo.factory(runners, self.find_searches(50) + [
+                    [(qx.FIND_TOOL, self.find(names))]]))
+        self.assertEqual(50, runners[0].requests)
+
+    def profile_reads(self, count):
+        columns = ("age", "weight", "q_work", "digit_code", "hhid", "pid")
+        groups = (list(group) for size in range(1, len(columns) + 1)
+                  for group in itertools.combinations(columns, size))
+        return [[("read_column_profiles", {"columns": group})]
+                for group in itertools.islice(groups, count)]
+
+    def test_fill_can_submit_on_request_50(self):
+        build = self.build(("age",))
+        result, runners = self.fill(build, ["age"], self.profile_reads(49) + [
+            [geo.call("age", run_fixtures.age_retained())]])
+        self.assertEqual({}, result.failed)
+        self.assertEqual({"age"}, set(result.accepted))
+        self.assertEqual(50, runners[0].requests)
+
+    def test_fill_stops_at_50_and_reports_its_limit(self):
+        build = self.build(("age",))
+        result, runners = self.fill(build, ["age"], self.profile_reads(50) + [
+            [geo.call("age", run_fixtures.age_retained())]])
+        self.assertEqual(50, runners[0].requests)
+        self.assertEqual(50, json.loads(runners[0].texts[0])["runtime"]["request_limit"])
+        self.assertEqual("request_limit", result.stop)
+        self.assertFalse(result.accepted)
+        self.assertIn("50-request limit", result.stopped["age"])
+
+    def test_repeated_work_still_stops_before_the_higher_limit(self):
+        build = self.build(("age",))
+        result, runners = self.fill(build, ["age"], self.profile_reads(1) * 50)
+        self.assertEqual("no_progress", result.stop)
+        self.assertEqual(1 + section_session.MAX_CONSECUTIVE_NO_PROGRESS,
+                         runners[0].requests)
 
     def test_saved_find_is_reused_when_only_remaining_variables_are_filled(self):
         names = ("age", "minlaborage", "lstatus", "empstat")

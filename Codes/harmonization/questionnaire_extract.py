@@ -1619,8 +1619,8 @@ class SectionFindSession(QuestionnaireReadSession):
 
     It attaches the full questionnaires once and opens with the section
     brief and the column index. Its one submission holds the section
-    questions and the shortlist. The limits are those of the reader: the
-    request limit, and the stop after three requests with no progress.
+    questions and the shortlist. The request limit depends on the section;
+    the stop after three requests with no progress is shared with the reader.
     """
 
     AGENT = FIND_AGENT
@@ -1666,6 +1666,9 @@ class SectionFindSession(QuestionnaireReadSession):
         calc: Any = None,
     ) -> None:
         self.section = str(shared_payload.get("section"))
+        self.MAX_REQUESTS = session_limits.find_requests(self.section)
+        self.TEXTS = {**self.TEXTS,
+                      "limit": f"The find exceeded its {self.MAX_REQUESTS}-request limit."}
         self.variables = list(dict.fromkeys(str(item) for item in variables))
         if not self.variables or any(item not in task_payloads
                                      for item in self.variables):

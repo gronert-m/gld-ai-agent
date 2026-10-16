@@ -119,6 +119,19 @@ def progress_reads(count):
 class TheLimitTests(unittest.TestCase):
     """session_limits: the limit of each fill and the two counts."""
 
+    def test_tier_counts_both_50_request_sessions_and_reuses_saved_work(self):
+        tier = schema_catalog.TIER1_AGENT
+        self.assertEqual(50, session_limits.find_requests("TIER1"))
+        self.assertEqual(50, session_limits.fill_requests("TIER1"))
+        self.assertEqual(100, session_limits.max_requests([tier]))
+        self.assertEqual(100, session_limits.requests_left([tier], {}, ()))
+        self.assertEqual(50, session_limits.requests_left([tier], {}, {"TIER1"}))
+        self.assertEqual(0, session_limits.requests_left(
+            [tier], {"TIER1": tier.variables}, ()))
+        for code in schema_catalog.AGENT_CODES:
+            with self.subTest(code=code):
+                self.assertEqual(TEN, session_limits.find_requests(code))
+
     def test_the_job_fill_gets_20_and_every_other_fill_10(self):
         self.assertEqual(20, JOB_LIMIT)
         self.assertEqual(JOB_LIMIT, session_limits.fill_requests("JOB"))
@@ -332,6 +345,12 @@ class ThePageTests(unittest.TestCase):
         text = self.page("GEO")
         self.assertIn(f"One session, at most {TEN} requests. [s] on a card", text)
         self.assertNotIn(f"at most {JOB_LIMIT} requests", text)
+
+    def test_the_tier_page_shows_50_for_each_session_and_100_in_total(self):
+        text = self.page("TIER1")
+        self.assertIn("At most 100 requests for these two harmonization sessions.", text)
+        self.assertIn("One session, at most 50 requests,", text)
+        self.assertIn("One session, at most 50 requests. [s] on a card", text)
 
     def test_the_whole_run_page_counts_200(self):
         code, text = plan_tests.page_text(self.root, self.survey, self.schema,

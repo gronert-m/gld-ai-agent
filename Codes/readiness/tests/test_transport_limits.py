@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import protocol_fakes as pf
 import readiness_chat as rc
 from transport_control import BudgetExceeded, RequestControl, ToolResult
 
@@ -43,6 +45,129 @@ class FakeClient:
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
             content="done" if final else "", tool_calls=[] if final else [call]))],
             usage=self.usage)
+
+
+class BuiltRunnerLimits(unittest.TestCase):
+    """The configured allowance reaches both real transport loops."""
+
+    def setUp(self):
+        tally = mock.patch.object(rc, "_tally")
+        tally.start()
+        self.addCleanup(tally.stop)
+
+    def runner(self, transport, steps, *, fault=None, dispatch=None):
+        client = pf.make_client(transport, steps, fault)
+        runner = pf.build_runner(
+            transport, client, "rules", [],
+            dispatch or (lambda *args: "page read"))
+        return client, runner
+
+    @staticmethod
+    def reads(count):
+        return [[("read_page", {"page": number + 1})]
+                for number in range(count)]
+
+    def test_a_configured_runner_can_finish_on_request_50(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                client, runner = self.runner(transport, self.reads(49) + ["done"])
+                runner.configure_limits(max_requests=50)
+                self.assertEqual("done", runner.run_turn("begin"))
+                self.assertEqual(50, runner.request_count())
+                self.assertEqual(50, len(client.requests))
+                self.assertEqual([], client.rejections)
+
+    def test_a_tool_can_finish_request_50_without_request_51(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                completed = []
+
+                def dispatch(name, arguments):
+                    completed.append(arguments["page"])
+                    return "accepted"
+
+                client, runner = self.runner(
+                    transport, self.reads(51), dispatch=dispatch)
+                runner.configure_limits(max_requests=50,
+                                        should_stop=lambda: len(completed) == 50)
+                self.assertIn("session has finished", runner.run_turn("begin"))
+                self.assertEqual(list(range(1, 51)), completed)
+                self.assertEqual(50, runner.request_count())
+                self.assertEqual(50, len(client.requests))
+                self.assertEqual([], client.rejections)
+
+    def test_explicit_budgets_never_send_one_more_request(self):
+        for transport in pf.TRANSPORTS:
+            for limit in (0, 1, 10, 20, 50):
+                with self.subTest(transport=transport, limit=limit):
+                    client, runner = self.runner(transport, self.reads(limit + 1))
+                    runner.configure_limits(max_requests=limit)
+                    with self.assertRaisesRegex(BudgetExceeded, "model request budget"):
+                        runner.run_turn("begin")
+                    self.assertEqual(limit, runner.request_count())
+                    self.assertEqual(limit, len(client.requests))
+                    self.assertEqual([], client.rejections)
+
+    def test_an_unconfigured_runner_keeps_the_24_round_pause(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                client, runner = self.runner(transport, self.reads(24) + ["done"])
+                self.assertIn("paused after 24 tool rounds", runner.run_turn("begin"))
+                self.assertEqual(24, runner.request_count())
+                self.assertEqual(24, len(client.requests))
+                self.assertEqual("done", runner.run_turn("continue"))
+                self.assertEqual(25, runner.request_count())
+                self.assertEqual([], client.rejections)
+
+    def test_a_server_retry_can_finish_on_request_50(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                client, runner = self.runner(
+                    transport, self.reads(48) + ["done"],
+                    fault=lambda number: pf.InternalServerError("500")
+                    if number == 49 else None)
+                runner.configure_limits(max_requests=50)
+                runner.set_server_retries(1)
+                self.assertEqual("done", runner.run_turn("begin"))
+                self.assertEqual(50, runner.request_count())
+                self.assertEqual(50, len(client.requests))
+                self.assertEqual([], client.rejections)
+
+    def test_a_server_retry_cannot_send_request_51(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                client, runner = self.runner(
+                    transport, self.reads(49) + ["done"],
+                    fault=lambda number: pf.InternalServerError("500")
+                    if number == 50 else None)
+                runner.configure_limits(max_requests=50)
+                runner.set_server_retries(1)
+                with self.assertRaises(pf.InternalServerError):
+                    runner.run_turn("begin")
+                self.assertEqual(50, runner.request_count())
+                self.assertEqual(50, len(client.requests))
+                self.assertEqual([], client.rejections)
+
+    def test_lost_server_chain_recovery_keeps_the_remaining_allowance(self):
+        for failure_request in (49, 50):
+            with self.subTest(failure_request=failure_request):
+                client, runner = self.runner(
+                    "responses_server", self.reads(failure_request - 1) + ["done"],
+                    fault=lambda number: pf.BadRequestError(
+                        "Previous response with id 'old' not found.")
+                    if number == failure_request else None)
+                runner.configure_limits(max_requests=50)
+                if failure_request == 49:
+                    self.assertEqual("done", runner.run_turn(
+                        "begin", retry_text=lambda: "restored context"))
+                    self.assertIsNone(client.requests[-1]["previous_response_id"])
+                else:
+                    with self.assertRaisesRegex(BudgetExceeded, "model request budget"):
+                        runner.run_turn("begin", retry_text=lambda: "restored context")
+                self.assertEqual(1, runner.recovered)
+                self.assertEqual(50, runner.request_count())
+                self.assertEqual(50, len(client.requests))
+                self.assertEqual([], client.rejections)
 
 
 class TransportLimits(unittest.TestCase):

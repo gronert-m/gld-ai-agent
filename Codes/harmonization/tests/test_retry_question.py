@@ -61,6 +61,22 @@ GEO_LINE = f"  GEO: {REASON}"
 ONE_FIND = "Billable: 1 find of at most 10 requests, then the fill of its cards."
 
 
+class RetryBudgetTests(unittest.TestCase):
+    def test_tier_retry_discloses_50_requests(self):
+        failed = resume_scan.FailedFind("TIER1", "No result", ("age",))
+        self.assertEqual(
+            "Billable: 1 find of at most 50 requests, then the fill of its cards.",
+            run_start.retry_cost([failed]))
+
+    def test_mixed_retries_name_each_actual_limit(self):
+        failed = [resume_scan.FailedFind("TIER1", "No result", ("age",)),
+                  resume_scan.FailedFind("LS", "No result", ("lstatus",), read=True)]
+        self.assertEqual(
+            "Billable: TIER1 find of at most 50 requests; LS questionnaire read "
+            "of at most 10 requests, then the fill of their cards.",
+            run_start.retry_cost(failed))
+
+
 class RetryCase(rf.RunCase):
     """The first run that fails a find, and the rerun through the start
     check of the command."""

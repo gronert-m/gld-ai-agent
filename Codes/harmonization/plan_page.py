@@ -978,7 +978,7 @@ class PlanPage:
             s.line(f"One agent for {len(schema_catalog.TIER1_PRIORITY)} priority variables "
                    f"and {len(schema_catalog.TIER1_SUPPORT)} supporting fields.")
             s.line("One shared find and one shared fill; each session may use several requests.")
-            limit = session_limits.MAX_READ_REQUESTS + session_limits.fill_requests(name)
+            limit = session_limits.find_requests(name) + session_limits.fill_requests(name)
             s.dim(f"At most {limit} requests for these two harmonization sessions.")
             s.dim("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY) + ".")
             s.dim("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT) + ".")
@@ -1016,7 +1016,7 @@ class PlanPage:
             s.dim(LS_FIND.format(limit=session_limits.MAX_READ_REQUESTS), 4)
         else:
             s.dim((FIND_LISTED if self.documents_listed() else FIND_ATTACHED)
-                  .format(limit=session_limits.MAX_READ_REQUESTS), 4)
+                  .format(limit=session_limits.find_requests(name)), 4)
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
         # CHANGED (2026-10-08, JOB fill of 20): the fill limit of the agent,
         # 20 for JOB. Owner, 2026-10-08: "20 for JOB only".

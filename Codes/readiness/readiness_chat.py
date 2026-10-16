@@ -1392,6 +1392,16 @@ def _durable_view(prep_dir: Path | None, durable_prep: Path | None):
 # ---------------------------------------------------------------------------
 
 
+def _tool_round_limit(control: RequestControl | None) -> int:
+    """Let an explicit session budget govern longer tool conversations."""
+    if control is None or control.limit is None:
+        return MAX_TOOL_ROUNDS
+    remaining = control.limit - control.usage["requests"]
+    # One final budget check reports completion or exhaustion without sending
+    # another request. RequestControl also counts retries and recovered turns.
+    return max(MAX_TOOL_ROUNDS, remaining + 1)
+
+
 def _tool_limit_reply() -> str:
     return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
             "some requested work may be unfinished. Say 'continue' to "
@@ -1756,7 +1766,7 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     if control is not None and control.pending_documents:
         messages.append(document_message(control.pending_documents, transport="chat"))
         control.pending_documents.clear()
-    for _ in range(MAX_TOOL_ROUNDS):
+    for _ in range(_tool_round_limit(control)):
         if control is not None and not control.begin_request():
             return "(the session has finished)"
         kwargs = dict(model=model, messages=messages, tools=oa_tools)
@@ -1996,7 +2006,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     if control is not None and control.pending_documents:
         state["input"].append(document_message(control.pending_documents, transport="responses"))
         control.pending_documents.clear()
-    for _ in range(MAX_TOOL_ROUNDS):
+    for _ in range(_tool_round_limit(control)):
         if control is not None and not control.begin_request():
             return "(the session has finished)"
         kwargs = dict(

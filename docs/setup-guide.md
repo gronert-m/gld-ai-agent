@@ -687,8 +687,8 @@ session across these variables:
   `isic_version` and `isco_version`. `weight_q` applies only when the survey
   needs it; the preparation records supply the period context.
 
-One session can make several model requests. Tier 1 has limits of 10 requests
-for find and 20 for fill, at most 30 across those two sessions. It drafts the
+One session can make several model requests. Tier 1 has limits of 50 requests
+for find and 50 for fill, at most 100 across those two sessions. It drafts the
 batch together, then calculates and presents cards in dependency order.
 A draft can refer to another variable in the batch, but its result uses that
 parent only after approval. Current approvals and the saved shared find are
