@@ -2,14 +2,14 @@
 """Tests for the assembly step inside harmonization-prep.
 
 The step itself is tested in Codes/assembly/tests. These tests cover the
-wiring: the consent shape, the board row, the place in the run, and the
+wiring: the automatic start, the board row, the place in the run, and the
 screen a person really sees. No model and no network: a fake adapter
 answers the classification, a scripted fake runner drives the key agent
 through the real tools, and a test that expects no model hands over a
 runner that raises if it is reached.
 
 Stata is the fake of ``stata_fakes``, started by the real guard, so the
-typed yes answers, the keep questions and the save path are the real
+automatic Stata runs, the keep questions and the save path are the real
 ones on every machine. One class runs the command with real Stata and is
 skipped where Stata is not installed.
 """
@@ -99,12 +99,12 @@ class TestThePlan(unittest.TestCase):
         options.update(kwargs)
         return prep.assembly_plan(**options)
 
-    def test_the_default_asks_because_the_calls_are_billable(self):
+    def test_the_default_runs_and_discloses_the_billable_calls(self):
         action, lines, _ = self.plan()
-        self.assertEqual("ask", action)
+        self.assertEqual("run", action)
         self.assertTrue(any("BILLABLE" in line for line in lines))
 
-    def test_the_flag_is_the_consent_so_it_does_not_ask(self):
+    def test_the_legacy_live_flag_still_runs_without_asking(self):
         self.assertEqual("run", self.plan(explicit=True)[0])
 
     def test_no_assemble_skips_and_names_its_own_flag(self):
@@ -156,10 +156,7 @@ class TestThePlan(unittest.TestCase):
         self.assertTrue(any("No data value is sent" in line
                             for line in lines))
 
-    def test_the_plan_says_the_stata_questions_spend_nothing(self):
-        """CHANGED. The panel said the second question, run and save,
-        "spends nothing". There are two Stata questions now, the check
-        run and the final run, and the panel says they "spend nothing"."""
+    def test_the_plan_says_the_automatic_stata_runs_spend_nothing(self):
         _, lines, _ = self.plan()
         self.assertTrue(any("Stata runs assembly.do" in line
                             and "spend nothing" in line for line in lines))
@@ -296,7 +293,7 @@ class TestAOneFileSurvey(unittest.TestCase):
     """NEW (2026-10-01, build P1). The whole command line on a survey of
     one dataset, with the fake Stata behind the real guard. The owner's
     go-ahead: "Yes! please prioritize that one... thats super
-    important". Prep saves assembled.dta after two typed yes, with no
+    important". Prep saves assembled.dta automatically, with no
     keep question."""
 
     ANSWER = {"datasets": [{
@@ -342,17 +339,16 @@ class TestAOneFileSurvey(unittest.TestCase):
                 contextlib.redirect_stdout(output):
             code = prep.main([str(self.survey), "--force", "--no-labels",
                               "--no-profile", "--no-chat", "--no-install",
-                              "--no-short-paths", "--classify-live",
-                              "--assemble-live"])
+                              "--no-short-paths"])
         return code, output.getvalue(), prompts
 
     def plan_json(self) -> dict:
         return json.loads((self.prep_dir / assembly.JSON_NAME).read_text())
 
-    def test_two_yes_save_the_one_dataset(self):
-        code, screen, prompts = self.run_prep(("yes", "yes"), self.fake)
+    def test_default_prep_saves_the_one_dataset_without_launch_questions(self):
+        code, screen, prompts = self.run_prep((), self.fake)
         self.assertEqual(0, code, screen)
-        self.assertEqual(2, len(prompts), prompts)
+        self.assertEqual([], prompts)
         plan = self.plan_json()
         self.assertEqual("assembled", plan["status"])
         self.assertEqual([], plan["steps"])
@@ -404,8 +400,8 @@ class TestTheRun(unittest.TestCase):
         self.fake = str(stata_fakes.fake_exe(Path(fakes.name), FOUR_COUNTS))
 
     def run_prep(self, extra: list[str], *, runner=greedy_runner,
-                 backend="fake", answers=("yes", "1 3", "1 3", "yes"),
-                 classify: str = "--classify-live", stata=None):
+                 backend="fake", answers=("1 3", "1 3"),
+                 classify: str | None = None, stata=None):
         adapter = FakeAdapter()
         replies = iter(answers)
         output = io.StringIO()
@@ -425,12 +421,12 @@ class TestTheRun(unittest.TestCase):
                 contextlib.redirect_stdout(output):
             # --no-profile (2026-09-19): the profile question comes
             # first, and these tests are about the assembly. The typed
-            # answers are for the Stata runs. --no-profile answers the
+            # answers choose which merge records to keep. --no-profile answers the
             # label question no, so it asks nothing.
             code = prep.main([str(self.survey), "--force", "--no-labels",
                               "--no-profile",
                               "--no-chat", "--no-install", "--no-short-paths",
-                              classify, *extra])
+                              *([classify] if classify else []), *extra])
         return code, output.getvalue()
 
     def plan_json(self) -> dict:
@@ -458,7 +454,7 @@ class TestTheRun(unittest.TestCase):
         each merge, shows the three counts and a suggestion, and writes
         the typed rule into assembly.do."""
         code, screen = self.run_prep(["--assemble-live"],
-                                     answers=("yes", "3 1", "1,2,3", "yes"))
+                                     answers=("3 1", "1,2,3"))
         self.assertEqual(0, code)
         self.assertIn("RUN assembly.do IN STATA as a check run", screen)
         self.assertIn("_merge == 1:  50  row(s) of the master with no match",
@@ -475,7 +471,7 @@ class TestTheRun(unittest.TestCase):
         """NEW. An empty answer is asked again once, then the command
         stops, and Stata does not run again."""
         code, screen = self.run_prep(["--assemble-live"],
-                                     answers=("yes", "", ""))
+                                     answers=("", ""))
         self.assertEqual(0, code)
         self.assertIn("An empty answer is not one of 3, 1 3, 2 3 or 1 2 3.",
                       screen)
@@ -527,17 +523,15 @@ class TestTheRun(unittest.TestCase):
                          self.saved.resolve())
         self.assertEqual("persons_jan.dta", self.plan_json()["master"])
 
-    def test_the_saved_dataset_appears_only_after_the_yes(self):
-        """CHANGED. A no now declines the Stata check run, so nothing
-        runs and no dataset is saved anywhere, and the board says
-        "planned, Stata did not run"."""
+    def test_the_saved_dataset_requires_valid_keep_rules(self):
+        """Automatic Stata execution must not select merge rows for us."""
         code, screen = self.run_prep(["--assemble-live"], answers=("no",))
         self.assertEqual(0, code)
         self.assertFalse((self.metadata / assembly.DATA_NAME).exists())
         self.assertFalse(self.saved.exists())
         self.assertTrue((self.metadata / assembly.DO_NAME).is_file())
-        self.assertIn("planned, Stata did not run", screen)
-        self.assertEqual("planned", self.plan_json()["status"])
+        self.assertIn("no keep rule was typed", screen)
+        self.assertEqual("keep_not_chosen", self.plan_json()["status"])
 
     def test_without_stata_the_do_file_is_written_and_not_run(self):
         code, screen = self.run_prep(["--assemble-live"], stata="",
@@ -555,11 +549,11 @@ class TestTheRun(unittest.TestCase):
         self.assertIn("--no-assemble was given", screen)
         self.assertFalse((self.metadata / assembly.JSON_NAME).exists())
 
-    def test_no_backend_skips_without_asking(self):
+    def test_no_backend_fails_the_required_step_without_asking(self):
         code, screen = self.run_prep([], runner=lambda *a: RefusingRunner(),
                                      backend=None, answers=(),
                                      classify="--no-classify")
-        self.assertEqual(0, code)
+        self.assertEqual(1, code)
         self.assertIn("no model backend", screen)
 
     def test_the_flag_with_no_backend_is_a_failed_step(self):
@@ -585,7 +579,7 @@ class TestTheRun(unittest.TestCase):
             self.assertFalse((self.metadata / name).exists(), name)
         self.assertFalse(self.saved.exists())
 
-    def test_a_declined_step_removes_the_plan_an_earlier_run_wrote(self):
+    def test_an_interrupted_step_removes_the_plan_an_earlier_run_wrote(self):
         self.run_prep(["--assemble-live"])
         with mock.patch.object(prep, "step_consent", return_value=False):
             code, _ = self.run_prep([], runner=lambda *a: RefusingRunner(),
@@ -617,7 +611,7 @@ class TestTheRun(unittest.TestCase):
         keep rules, the final run, and 300 rows saved in the durable Work
         folder."""
         code, screen = self.run_prep(["--assemble-live"], stata=REAL_STATA,
-                                     answers=("yes", "1 3", "1 3", "yes"))
+                                     answers=("1 3", "1 3"))
         self.assertEqual(0, code)
         self.assertIn("Stata ran assembly.do and saved the assembled "
                       "dataset: 300 row(s)", screen)

@@ -69,14 +69,16 @@ The steps, in order:
      reads the names and the labels that the files have. Labels are
      optional (the owner, 2026-10-02). Until then this step was the label
      gate, and a no stopped the classification.
-  8. A billable model call says what each dataset is and whether it is
-     relevant to GLD. It asks first. When the profile and the labels ran,
+  8. Classification starts automatically, with a billable notice. The
+     model says what each dataset is and whether it is relevant to GLD.
+     When the profile and the labels ran,
      the call reviews each variable with its proposed label and each
      categorical variable with its category texts. The code, not the
      model, marks one relevant dataset the master; a dataset the model
      finds not relevant is X.
   9. A bounded agent session finds the unique ID key of each relevant
-     dataset. It asks first. When no key is unique, it keeps the best key
+     dataset automatically, with a billable notice. When no key is unique,
+     it keeps the best key
      it measured, and the uniqueness table shows that row FLAGGED. Then
      the duplicate step, an agent with its own question, reads the nature
      of the duplicates of each best key and submits rules the code
@@ -86,9 +88,9 @@ The steps, in order:
      the key agent's session submits the join of each U dataset, measured
      on the data after the rules. The code then builds the assembly plan
      and writes assembly.do, with the rules in section 1.3. Python plans;
-     Stata merges. After a typed yes Stata runs assembly.do as a check
-     run and the log gives the _merge counts of each merge. You type what each merge keeps, and after one
-     more typed yes Stata runs the final assembly.do and saves the
+     Stata merges. Stata runs assembly.do as a check run and the log gives
+     the _merge counts of each merge. You type what each merge keeps, and
+     Stata then runs the final assembly.do and saves the
      assembled dataset in the survey's durable Work folder. Python saves
      no dataset. An X dataset gets no key search and is not merged.
  10. The board prints what each step found.
@@ -109,8 +111,8 @@ make it minialist sure, but it has to eb organized and colored... i like
 how we organized the harmonization console, maybe we can align". The
 order of the questions there: the free profile workbook (its own
 question), the label check and the preview of the variables with no
-variable label, the label question in one billable line, the yellow boxes
-of the classification and the key search, the free Stata questions, and
+variable label, the label question in one billable line, the notices
+for classification, key search and the Stata runs, the merge keep choices, and
 the prep agent question ("Type yes to open it (Enter skips):"). A step
 that does not run prints a NOT RUN block, a stop prints its reason, and
 the run ends on one verdict with the numbered open items. The answer
@@ -1444,9 +1446,9 @@ def classification_plan(*, enabled: bool, explicit: bool,
                         ) -> tuple[str, list[str], str]:
     """What the classification step should do, and what to say first.
 
-    The same contract as model_steps_plan in run_readiness: the action is
-    "skip", "ask" or "run", where "run" means the flag was given by hand
-    and that is already the consent. ``lines`` is said once, in full, and
+    Classification is required for assembly and runs without a launch
+    question. An explicit opt-out or missing input returns "skip".
+    ``explicit`` stays compatible with older callers. ``lines`` is said once, and
     ``short`` is the same reason in a few words, for the board row.
     """
     if not enabled:
@@ -1476,7 +1478,7 @@ def classification_plan(*, enabled: bool, explicit: bool,
         "repair call, and a call that fails on the way is sent again. "
         "The worst case is six sends for this one question.",
     ]
-    return ("run" if explicit else "ask"), lines, ""
+    return "run", lines, ""
 
 
 def classification_row(result: dict) -> tuple[str, str]:
@@ -1560,7 +1562,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
     Returns the classification result, or None when the step did not
     produce one. The assembly step needs the master this step chose.
 
-    ``view`` is the short form of the pilot: the yellow billable box, the
+    ``view`` is the short form of the pilot: the required-step notice, the
     live line, the result line and the table of the mock (4.1). A cause
     of a stop that the reports do not name goes to the pilot's stop
     block (progress.record_stop).
@@ -1596,7 +1598,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
         else:
             ui.step("dataset classification")
             print("   skipped: the module could not be imported.")
-        board_row("FAIL" if explicit else "skip", "dataset classification",
+        board_row("FAIL" if enabled else "skip", "dataset classification",
                   "module could not be imported")
         return None
     action, lines, short = classification_plan(
@@ -1604,23 +1606,18 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
         datasets=len(datasets))
     if view is None:
         approved = step_consent(action, lines, "dataset classification")
-    elif action == "ask":
-        approved, how = view.classification_box(len(datasets), categories)
-        if not approved:
-            view.declined(how, "The step made no model call.")
-            view.declined_step("datasets", "The dataset classification", how)
     else:
         approved = action == "run"
         if approved:
-            view.open("DATASETS", view.count(len(datasets), "dataset")
-                      + " to describe")
-            view.dim("You gave --classify-live, so the step runs without "
-                     "a question.")
+            view.classification_notice(len(datasets), categories)
     if not approved:
-        board_row("FAIL" if explicit and backend is None else "skip",
+        board_row("FAIL" if enabled and backend is None else "skip",
                   "dataset classification", short or "not confirmed")
         return None
 
+    if view is None:
+        print("   Now running data classification. Required for assembly; "
+              "model calls are billable.", flush=True)
     started = time.perf_counter()
     try:
         adapter = module.build_adapter(backend)
@@ -1720,9 +1717,8 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
                   not_relevant: int = 0) -> tuple[str, list[str], str]:
     """What the assembly step should do, and what to say first.
 
-    The same contract as classification_plan: the action is "skip", "ask"
-    or "run", where "run" means the flag was given by hand and that is
-    already the consent.
+    Like classification_plan, the required step runs without a launch
+    question. Explicit opt-outs and missing inputs still return "skip".
 
     The caps are the shares of each dataset times the number of datasets
     the key agent works on. ``joins`` is how many of them are U and need
@@ -1784,10 +1780,11 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
         "",
         "The plan itself is built in code from the classification and the "
         "joins. A U dataset with no join makes the plan incomplete, and "
-        "Stata does not run it. Then Stata runs assembly.do, and each Stata "
-        "run asks again. Those questions spend nothing.",
+        "Stata does not run it. Then Stata runs assembly.do automatically. "
+        "You choose which merge records to keep before the final save. "
+        "The Stata runs spend nothing.",
     ]
-    return ("run" if explicit else "ask"), lines, ""
+    return "run", lines, ""
 
 
 def duplicate_plan(*, enabled: bool, explicit: bool, backend: str | None,
@@ -1971,7 +1968,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     ``blocked`` is why the step may not run at all.
 
     ``view`` is the short form of the pilot (prep_screen.PilotView): the
-    yellow box of the key search, the free Stata questions, the keep
+    notices for the key search and the Stata runs, the keep
     questions and the result lines of the mock (4.1 and 4.2). assembly.run
     then prints through prep_screen.AssemblyView.
     """
@@ -2001,7 +1998,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         else:
             ui.step("uniqueness")
             print("   skipped: the module could not be imported.")
-        board_row("FAIL" if explicit else "skip", "uniqueness",
+        board_row("FAIL" if enabled else "skip", "uniqueness",
                   "module could not be imported")
         return
     save_dir = module.stata_run.durable_save_dir(survey)
@@ -2044,25 +2041,19 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         joins=max(0, len(relevant) - 1))
     if view is None:
         approved = step_consent(action, lines, "uniqueness")
-    elif action == "ask":
-        approved, how = view.keys_box(len(relevant), max(0, len(relevant) - 1),
-                                      len(outside), caps)
-        if not approved:
-            view.declined(how, "The step made no model call.")
-            view.declined_step("keys", "The search for the unique IDs", how)
     else:
         approved = action == "run"
         if approved:
-            view.open("KEYS", view.count(len(relevant), "dataset")
-                      + (" needs" if len(relevant) == 1 else " need")
-                      + " a unique ID")
-            view.dim("You gave --assemble-live, so the step runs without a "
-                     "question.")
+            view.keys_notice(len(relevant), max(0, len(relevant) - 1),
+                             len(outside), caps)
     if not approved:
-        board_row("FAIL" if explicit and backend is None else "skip",
+        board_row("FAIL" if enabled and backend is None else "skip",
                   "uniqueness", short or "not confirmed")
         return
 
+    if view is None:
+        print("   Now finding dataset IDs and joins. Required for assembly; "
+              "model calls are billable.", flush=True)
     started = time.perf_counter()
     session = None
     try:
@@ -2084,8 +2075,12 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         return
 
     def confirm(question_lines: list[str]) -> bool:
-        return ask_to("run assembly.do in Stata", question_lines,
-                      "run assembly.do in Stata")
+        # The normal prep run includes Stata. The engine still asks for
+        # keep rules; this callback only starts a check or final save.
+        print("   Now running data assembly in Stata.", flush=True)
+        for line in question_lines:
+            print("   " + line, flush=True)
+        return True
 
     def ask(prompt: str) -> str:
         try:
@@ -2106,8 +2101,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
                                          datasets=len(names))
         confirm, ask = shown.confirm, shown.ask
         extra["say"] = shown.say
-        # CHANGED (2026-10-02, screens build): back between the questions
-        # of the Stata runs (assembly.run_in_stata).
+        # Back at a keep-rule question can rerun the Stata check.
         extra["back_errors"] = (prep_screen._blocks().Back,)
         shown.start_keys()
     try:
@@ -2405,24 +2399,22 @@ def main(argv: list[str] | None = None) -> int:
                              "makes no model call")
     parser.add_argument("--classify-live", dest="classify_live",
                         action="store_true",
-                        help="classify the datasets against the live model "
-                             "backend. On by default, and it asks first "
-                             "because the call is billable. Passing this flag "
-                             "IS the consent, so it does not ask")
+                        help="run the required dataset classification "
+                             "(billable). This is already the default; "
+                             "it starts after the labels without asking")
     parser.add_argument("--no-classify", dest="classify_live",
                         action="store_false",
-                        help="skip the dataset classification; makes no "
-                             "model call")
+                        help="partial run: skip classification and assembly; "
+                             "no assembled dataset will be produced")
     parser.add_argument("--assemble-live", dest="assemble_live",
                         action="store_true",
-                        help="find the ID keys against the live model "
-                             "backend and build the assembly plan. On by "
-                             "default, and it asks first because the calls "
-                             "are billable. Passing this flag IS the "
-                             "consent, so it does not ask")
+                        help="run the required ID key search and assembly "
+                             "(model calls are billable). Already the default; "
+                             "only data decisions such as merge keep rules ask")
     parser.add_argument("--no-assemble", dest="assemble_live",
                         action="store_false",
-                        help="skip the assembly step; makes no model call")
+                        help="partial run: skip assembly; no assembled "
+                             "dataset will be produced")
     parser.add_argument("--duplicates-live", dest="duplicates_live",
                         action="store_true",
                         help="run the duplicate step against the live model "

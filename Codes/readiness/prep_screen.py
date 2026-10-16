@@ -19,10 +19,10 @@ The screen of one run, in order:
 * LABELS: the label check, the variables with no variable label (at most
   15, with their dataset), the label question that says it is billable,
   the proposals and the review, one line for each item;
-* DATASETS: the billable box, then the classification table with the
+* DATASETS: a running notice, then the classification table with the
   master reason and the reason of a dataset that GLD does not need;
-* KEYS: the billable box, the key, one column a line, and the joins;
-* ASSEMBLY: the free Stata questions, the _merge counts of each merge and
+* KEYS: a running notice, the key, one column a line, and the joins;
+* ASSEMBLY: the Stata progress notices, the _merge counts of each merge and
   the keep rule, and the saved dataset;
 * the verdict, READY or NOT READY for harmonization, the numbered open
   items, next and details, then the prep agent question.
@@ -31,8 +31,10 @@ A step that does not run prints one block with ○ NOT RUN and the reason.
 A stop prints its reason on the screen and ends on NOT READY. A run that
 used --force keeps the --force point in its closing.
 
-A billable step keeps the yellow box of the owner's ruling of 2026-09-25,
-with "Type yes to run it (Enter skips):". The label question is one line
+A required classification or key step shows its billable notice and runs
+without a launch question. Stata checks and saves also run automatically;
+merge keep rules still need the person's choice. Optional billable steps
+keep "Type yes to run it (Enter skips):". The label question is one line
 that says it is billable (owner, 2026-10-02: "Yes label fill should say
 this is billable. Thats it no need to detail."). Every agent question
 shows the agent name and "Type yes to open it (Enter skips):" only; the
@@ -72,7 +74,6 @@ PROPOSALS_QUESTION = "Add the labels from the documents? It is billable."
 # The prompts. One form for a question: "Type yes to <verb> (Enter
 # skips):" (option C2).
 BILLABLE_PROMPT = "Type yes to run it (Enter skips):"
-STATA_PROMPT = "Type yes to run Stata (Enter skips):"
 PROFILE_PROMPT = "Type yes to build it (Enter skips):"
 LABELS_PROMPT = "Type yes to add labels (Enter skips):"
 CHOICE_PROMPT = "Type all, numbers like 1-3,7, or press Enter to skip:"
@@ -1019,25 +1020,24 @@ class PilotView:
 
     # -- the dataset classification ------------------------------------
 
-    def classification_box(self, datasets: int,
-                           profiled: bool) -> tuple[bool, str]:
-        title = ("describe the dataset" if datasets == 1
-                 else f"describe the {datasets:,} datasets")
+    def classification_notice(self, datasets: int, profiled: bool) -> None:
+        """Explain the required step without offering to skip assembly."""
         reads = ("It reads names, labels, value labels and row counts "
                  "only." if profiled else
                  "It reads file names, row counts, variable names and "
                  "labels only.")
-        self.open("DATASETS", self.count(datasets, "dataset")
-                  + " to describe")
-        return self.billable(title, [
-            "The model says what each dataset holds, and if GLD needs it.",
-            reads, "It makes 1 model call, or 6 at most with retries."],
-            back=True)
+        self.open("DATASETS", "Now running data classification")
+        self.line(self.count(datasets, "dataset")
+                  + " to describe and choose the master.")
+        self.dim("Required for assembly. Model calls are billable.")
+        self.dim(reads)
+        self.dim("It makes 1 model call, or 6 at most with retries. "
+                 "An unchanged saved answer is reused for free.")
 
     def classification_start(self, adapter: Any) -> None:
         def task(live) -> list[str]:
             used = _calls_of(adapter)
-            return [self.cs.WAITING,
+            return ["classifying datasets", self.cs.WAITING,
                     f"call {max(used, 1)}" if used is not None else None,
                     live.clock()]
 
@@ -1097,27 +1097,26 @@ class PilotView:
 
     # -- the key search ------------------------------------------------
 
-    def keys_box(self, datasets: int, joins: int, not_needed: int,
-                 caps: Any) -> tuple[bool, str]:
-        title = ("find the unique ID of the dataset" if datasets == 1
-                 else "find the unique IDs and the joins")
+    def keys_notice(self, datasets: int, joins: int, not_needed: int,
+                    caps: Any) -> None:
         worst = ((caps.REQUESTS_PER_DATASET + caps.MAX_TOOL_ROUNDS_PER_TURN)
                  * datasets + caps.MAX_TOOL_ROUNDS_PER_TURN * joins)
         calls, aim = _cap_sentences(
             worst, caps.REQUESTS_PER_DATASET * datasets,
             int(caps.SECONDS_PER_DATASET) * datasets, self)
-        self.open("KEYS", self.count(datasets, "dataset")
-                  + (" needs" if datasets == 1 else " need")
-                  + " a unique ID")
+        self.open("KEYS", "Now finding dataset IDs and joins")
+        self.line(self.count(datasets, "dataset")
+                  + (" needs" if datasets == 1 else " need") + " a unique ID.")
         # The aim of the session stays: the owner did not remove it
         # (BRAINSTORM section 9, question 3, is open).
         after = aim + ([f"The key search skips "
                         f"{self.count(not_needed, 'dataset')} that GLD does "
                         "not need."] if not_needed else [])
-        return self.billable(title, [
-            "The model proposes keys, and the code measures each key.",
-            "It sends column names, labels and counts. No data value is "
-            "sent.", *calls], after, back=True)
+        self.dim("Required for assembly. Model calls are billable.")
+        for line in ["The model proposes keys, and the code measures each key.",
+                     "It sends column names, labels and counts. No data value "
+                     "is sent.", *calls, *after]:
+            self.dim(line)
 
 
 def sign_in_block(b: Any, settle: Callable[..., tuple[str, str]],
@@ -1533,7 +1532,7 @@ class AssemblyView:
 
     assembly.run prints through a ``ui`` object. This object prints the
     KEYS and ASSEMBLY blocks: the key, one column a line, the joins, the
-    duplicate box and its result, the free Stata questions, the _merge
+    duplicate box and its result, the Stata progress notices, the _merge
     counts of each merge and the keep rule, and the saved dataset. It
     reads the uniqueness findings that assembly.run writes before the
     duplicate step (unique-id-findings.json), the joins that the key
@@ -1606,7 +1605,8 @@ class AssemblyView:
                 if isinstance(held, int):
                     measured = held
             calls = self.calls()
-            return [f"dataset {index} of {count}" if index else None,
+            return ["finding IDs and joins",
+                    f"dataset {index} of {count}" if index else None,
                     v.count(measured, "key") + " measured",
                     f"call {calls}" if calls else None,
                     live.clock()]
@@ -1854,13 +1854,13 @@ class AssemblyView:
             return
         self.assembly_open = True
         self.merge_steps = steps
-        self.v.open("ASSEMBLY", (self.v.count(steps, "merge") + " to count")
+        self.v.open("ASSEMBLY", "Now running data assembly")
+        self.v.line((self.v.count(steps, "merge") + " to count")
                     if steps else "one dataset")
 
     def confirm(self, lines: list[str]) -> bool:
-        """A free Stata question. ``lines`` are the panel lines of
-        assembly.stata_run_lines. The answer "back" raises blocks.Back,
-        which assembly.run_in_stata handles."""
+        """Show the required Stata run and start it. Keep-rule choices
+        still pass through ask; this callback does not choose any rows."""
         v = self.v
         v.stop_live()
         head = str(lines[0]) if lines else ""
@@ -1878,26 +1878,26 @@ class AssemblyView:
         limit = f"Stata stops after {STATA_MINUTES} minutes at most."
         kept = ""
         if final:
-            question = "Run assembly.do in Stata to save the assembled dataset?"
+            notice = "Saving the assembled dataset with Stata."
             facts = ["It is free and local.",
                      "It replaces " + v.path_text(self.durable_save()) + ".",
                      limit]
             kind = "final run"
             kept = SAVE_KEPT
         elif again:
-            question = ("Run assembly.do in Stata again to count the next "
-                        "merge with your keep rules?")
+            notice = ("Running Stata again to count the next merge "
+                      "with your keep rules.")
             facts = ["It is free and local. It saves no dataset.",
                      "A keep rule drops rows before this merge, so its "
                      "counts change.", limit]
             kind = "a second check run"
         elif not steps and alone:
-            question = "Run assembly.do in Stata to check the one dataset?"
+            notice = "Running Stata to check the one dataset."
             facts = ["It is free and local. It saves no dataset.", alone,
                      limit]
             kind = "check run"
         else:
-            question = "Run assembly.do in Stata to count the merges?"
+            notice = "Running Stata to count the merges."
             if len(steps) == 1:
                 _, op, name, key, expected, _ = steps[0]
                 what = (f"It merges {name} {expected} on the key."
@@ -1910,19 +1910,12 @@ class AssemblyView:
             kind = "check run"
         for item in flags:
             v.flag(item.rstrip("."))
-        v.question(question, facts)
+        v.blank()
+        v.line(notice)
+        for fact in facts:
+            v.dim(fact)
         if kept:
             v.dim(kept)
-        try:
-            approved, how = v.typed_yes(STATA_PROMPT, back=True)
-        except _blocks().Back:
-            if final or again:
-                v.b.blank()
-                v.b.undone("back to the keep rule of the merge before")
-            raise
-        if not approved:
-            v.declined(how, "Stata did not run.")
-            return False
         self.stata_kind = kind
         self.stata_started = time.monotonic()
         v.start_live(lambda live: [

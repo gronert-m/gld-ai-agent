@@ -130,6 +130,7 @@ class TestTheCLIRefuses(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = prep.main([str(self.survey), "--no-chat", "--no-labels",
+                              "--no-classify", "--no-assemble",
                               "--no-install", *extra])
         return code, buf.getvalue()
 

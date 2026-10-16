@@ -141,7 +141,7 @@ class Survey:
         return readiness_rule.decide_readiness(self.meta, self.survey)
 
     def prep(self) -> tuple[int, str]:
-        """harmonization-prep in plain mode with no model backend."""
+        """Check the prep gate in a partial run with no model backend."""
         output = io.StringIO()
         with mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "detect_model_backend",
@@ -150,6 +150,7 @@ class Survey:
                                   side_effect=lambda prompt: ""), \
                 contextlib.redirect_stdout(output):
             code = prep.main([str(self.survey), "--no-profile", "--no-labels",
+                              "--no-classify", "--no-assemble",
                               "--no-chat", "--no-install", "--no-short-paths"])
         return code, output.getvalue()
 

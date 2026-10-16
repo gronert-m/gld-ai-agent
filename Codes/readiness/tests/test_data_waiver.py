@@ -150,7 +150,17 @@ class Survey:
             return json.loads(self.tools().assess_readiness())
 
     def prep(self) -> tuple[int, str]:
-        """harmonization-prep in plain mode with no model backend."""
+        """harmonization-prep in plain mode with no model backend.
+
+        CHANGED (2026-10-16, the merge of harmonization-2 into
+        fix/prep-required-assembly): prep now runs the dataset
+        classification and the key step as required steps, so a run with no
+        model backend reports them as failed and exits 1. These tests check
+        the waiver, not the assembly, so they ask for the explicit partial
+        run --no-classify --no-assemble, which skips the classification,
+        the key search and the assembly. A test
+        that expected exit 0 still expects it, and a test that expected
+        exit 1 because readiness stops prep still expects that."""
         output = io.StringIO()
         with mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "detect_model_backend",
@@ -159,7 +169,8 @@ class Survey:
                                   side_effect=lambda prompt: ""), \
                 contextlib.redirect_stdout(output):
             code = prep.main([str(self.survey), "--no-profile", "--no-labels",
-                              "--no-chat", "--no-install", "--no-short-paths"])
+                              "--no-classify", "--no-assemble", "--no-chat",
+                              "--no-install", "--no-short-paths"])
         return code, output.getvalue()
 
 

@@ -1077,7 +1077,7 @@ class TestThePrepLaunch(unittest.TestCase):
                                              "--no-profile")
             self.assertEqual(0, code, out)
             code, _, out = self.launch("--force", backend=None)
-            self.assertEqual(0, code, out)
+            self.assertEqual(1, code, out)  # Required model steps cannot run.
             code, _, out = self.launch("--chat-only", backend=None)
             self.assertEqual(1, code, out)
         with mock.patch.object(gateway_sign_in, "settle", side_effect=trap), \

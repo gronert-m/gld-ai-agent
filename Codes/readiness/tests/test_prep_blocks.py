@@ -58,7 +58,7 @@ import test_questionnaire_label_review as tqr  # noqa: E402
 HAND = {"GLD_PILOT": "", "GLD_SCREEN": "", "GLD_PLAIN": "", "GLD_THEME": "",
         "GLD_GLYPHS": "unicode", "GLD_STOP_FILE": "", "COLUMNS": "100",
         "GLD_RUN_STARTED": "2026-10-02T10:00:00+00:00"}
-ANSWERS = ("y", "yes", "yes", "yes", "yes", "1 3", "yes")
+ANSWERS = ("y", "yes", "1 3")
 
 
 def run_hand(survey: Path, answers, *, exe, styled=False, patches=(),
@@ -138,7 +138,7 @@ class TestTheWholeRun(ThaCase):
             "ASSEMBLY")]
         self.assertEqual(sorted(order), order)
         for old in ("═══", "harmonization prep ·", "reports:",
-                    "Now running", "part 1 done", "questionnaires",
+                    "part 1 done", "questionnaires",
                     "=== summary"):
             self.assertNotIn(old, shown, old)
         self.assertIn("READY for harmonization", shown)
@@ -151,11 +151,7 @@ class TestTheWholeRun(ThaCase):
         self.assertEqual([
             "Type yes to build it (Enter skips):",
             "Type yes to add labels (Enter skips):",
-            "Type yes to run it (Enter skips):",
-            "Type yes to run it (Enter skips):",
-            "Type yes to run Stata (Enter skips):",
-            "Type what to keep (3, 1 3, 2 3 or 1 2 3):",
-            "Type yes to run Stata (Enter skips):"],
+            "Type what to keep (3, 1 3, 2 3 or 1 2 3):"],
             [prompt.split(":")[0] + ":" for prompt in ran["prompts"]])
 
     def test_the_label_block_shows_the_preview_and_one_billable_line(self):
@@ -176,23 +172,47 @@ class TestTheWholeRun(ThaCase):
         for word in ("batches", "cost", "billable step: propose", "pages"):
             self.assertNotIn(word, block)
 
-    def test_the_billable_boxes_stay_with_their_facts(self):
-        text = self.run_it(styled=True)["screen"]
-        for title in ("describe the 2 datasets",
-                      "find the unique IDs and the joins"):
-            self.assertIn("\x1b[33m╭─ billable step: " + title, text, title)
-        shown = " ".join(sf.visible(text).replace("│", " ").split())
+    def test_required_steps_show_progress_and_billable_notices(self):
+        ran = self.run_it(styled=True)
+        shown = " ".join(sf.visible(ran["screen"]).split())
+        for notice in ("Now running data classification",
+                       "Now finding dataset IDs and joins",
+                       "Now running data assembly"):
+            self.assertIn(notice, shown)
+        self.assertEqual(2, shown.count("Required for assembly. Model calls "
+                                       "are billable."))
         self.assertIn("No data value is sent.", shown)
         self.assertIn("It makes at most 92 model calls.", shown)
-        self.assertIn("It makes 1 model call, or 6 at most with retries.",
-                      shown)
-        self.assertEqual(2, shown.count("Back cannot undo this step: the "
-                                        "model calls are spent."))
+        self.assertIn("It makes 1 model call, or 6 at most with retries.", shown)
+        self.assertNotIn("Type yes to run", " ".join(ran["prompts"]))
+        self.assertEqual([], ran["left"])
 
-    def test_the_stata_questions_keep_their_facts_and_the_merge_counts(self):
+    def test_progress_is_visible_before_each_model_step_starts(self):
+        test = self
+
+        class CheckingAdapter(prep_run.ThaAdapter):
+            def classify(self, packet):
+                text = sf.visible(sys.stdout.getvalue())
+                test.assertIn("Now running data classification", text)
+                test.assertIn("Model calls are billable.", text)
+                return super().classify(packet)
+
+        def start_keys(*args):
+            text = sf.visible(sys.stdout.getvalue())
+            self.assertIn("Now finding dataset IDs and joins", text)
+            self.assertIn("It is the master because", text)
+            return prep_run.greedy_runner(*args)
+
+        ran = self.run_it(patches=[
+            mock.patch.object(dc, "build_adapter", return_value=CheckingAdapter()),
+            mock.patch.object(key_agent, "build_runner", side_effect=start_keys)])
+        self.assertEqual(0, ran["code"], ran["screen"])
+        self.assertTrue((self.prep / "assembly" / "assembled.dta").is_file())
+
+    def test_the_stata_notices_keep_their_facts_and_the_merge_counts(self):
         shown = sf.visible(self.run_it()["screen"])
         block = shown[shown.index("\nASSEMBLY"):]
-        self.assertIn("Run assembly.do in Stata to count the merges?", block)
+        self.assertIn("Running Stata to count the merges.", block)
         self.assertEqual(2, block.count("Stata stops after 20 minutes at "
                                         "most."))
         self.assertIn("It saves no dataset.", block)
@@ -226,10 +246,9 @@ class TestTheWholeRun(ThaCase):
         self.run_it()
         rows = self.log_rows()
         answers = [row for row in rows if row.get("kind") == "answer"]
-        self.assertEqual(7, len(answers))
-        self.assertIn("Run assembly.do in Stata to save the assembled "
-                      "dataset?", answers[-1]["question"])
-        self.assertEqual("1 3", answers[-2]["answer"])
+        self.assertEqual(3, len(answers))
+        self.assertIn("Type what to keep", answers[-1]["question"])
+        self.assertEqual("1 3", answers[-1]["answer"])
         # One run heading for the whole run.
         self.assertEqual(1, len({row["run"] for row in rows}))
         text = (self.prep / "prep_log.md").read_text(encoding="utf-8")
@@ -288,15 +307,14 @@ class TestTheWholeRun(ThaCase):
         self.assertEqual(0, ran["code"], ran["screen"])
         answers = [row for row in self.log_rows()
                    if row.get("kind") == "answer"]
-        self.assertEqual(8, len(answers))
+        self.assertEqual(4, len(answers))
         self.assertEqual("Open the prep agent? Type yes to open it (Enter "
                          "skips):", answers[-1]["question"])
         self.assertEqual("no", answers[-1]["answer"])
         self.assertEqual("AGENT", answers[-1]["block"])
-        # The Stata save keeps its own question and its yes.
-        self.assertIn("Run assembly.do in Stata to save the assembled "
-                      "dataset?", answers[-2]["question"])
-        self.assertEqual("yes", answers[-2]["answer"])
+        # Automatic saves must not fabricate a human answer in the log.
+        self.assertIn("Type what to keep", answers[-2]["question"])
+        self.assertEqual("1 3", answers[-2]["answer"])
         text = (self.prep / "prep_log.md").read_text(encoding="utf-8")
         self.assertIn("Open the prep agent? Type yes to open it (Enter "
                       "skips): Answer: `no`", text)
@@ -326,19 +344,32 @@ class TestTheStops(ThaCase):
                                         / "prep_log.jsonl"))
         self.assertTrue(any(row.get("kind") == "force" for row in rows))
 
-    def test_a_declined_classification_ends_not_ready(self):
-        ran = run_hand(self.survey, ["y", "no", "no"], exe=self.exe)
+    def test_an_explicit_partial_run_ends_not_ready(self):
+        ran = run_hand(self.survey, ["y", "no"], exe=self.exe,
+                       flags=("--no-chat", "--no-classify"))
         shown = sf.visible(ran["screen"])
-        self.assertIn("You said no. The step made no model call.", shown)
+        self.assertIn("--no-classify", shown)
         self.assertRegex(shown, r"KEYS\s+NOT RUN\n\s+It needs the "
                                 r"classification\.")
         self.assertRegex(shown, r"ASSEMBLY\s+NOT RUN")
         closing = shown[shown.index("NOT READY for harmonization"):]
-        self.assertIn("datasets    The dataset classification did not run: "
-                      "you said no.", closing)
+        self.assertIn("--no-classify", closing)
         # KEYS did not run because the classification did not: no item.
         self.assertNotIn("It needs the classification", closing)
         self.assertIn('next     harmonization-prep "THA_2004_LFS"', closing)
+
+    def test_failed_classification_stops_before_key_search_and_assembly(self):
+        adapter = mock.Mock()
+        adapter.attribution.return_value = {"provider": "fake", "model_id": "fake-1"}
+        adapter.classify.side_effect = RuntimeError("classification unavailable")
+        key_runner = mock.Mock(side_effect=AssertionError("no key call allowed"))
+        ran = run_hand(self.survey, ["y", "no"], exe=self.exe, patches=[
+            mock.patch.object(dc, "build_adapter", return_value=adapter),
+            mock.patch.object(key_agent, "build_runner", key_runner)])
+        self.assertEqual(1, ran["code"], ran["screen"])
+        key_runner.assert_not_called()
+        self.assertIn("NOT READY for harmonization", sf.visible(ran["screen"]))
+        self.assertFalse((self.prep / "assembly" / "assembled.dta").exists())
 
     def test_the_gate_stop_matches_the_golden(self):
         survey = prep_run.build_survey(self.root / "early",
@@ -360,7 +391,7 @@ class TestTheStops(ThaCase):
 
 class TestTheLabelQuestionWithNoProfile(ThaCase):
     def test_a_no_to_the_profile_shows_the_preview_and_the_question(self):
-        ran = run_hand(self.survey, ["no", "no", "no"], exe=self.exe)
+        ran = run_hand(self.survey, ["no", "no", "1 3"], exe=self.exe)
         sf.golden(self, "P6_labels_no_profile",
                   sf.normalize(ran["screen"][:ran["screen"].index(
                       "DATASETS")], self.root))
@@ -369,18 +400,18 @@ class TestTheLabelQuestionWithNoProfile(ThaCase):
         self.assertRegex(shown, r"weight\s+lfs461\.dta")
         self.assertIn("Add the labels from the documents? It is billable",
                       shown)
-        self.assertIn("billable step: describe the 2 datasets", shown)
+        self.assertIn("Now running data classification", shown)
 
     def test_a_yes_builds_the_workbook_and_the_proposer_names_the_values(self):
         # THA has no document for the label fill, so the earlier proposer
         # runs. It sends observed values, so it asks its own question with
         # the disclosure (BRAINSTORM section 2, "These items stay").
-        ran = run_hand(self.survey, ["no", "yes", "no", "no"], exe=self.exe)
+        ran = run_hand(self.survey, ["no", "yes", "no", "1 3"], exe=self.exe)
         prompts = [p.split(":")[0] for p in ran["prompts"]]
         self.assertEqual(["Type yes to build it (Enter skips)",
                           "Type yes to add labels (Enter skips)",
                           "Type yes to add labels (Enter skips)",
-                          "Type yes to run it (Enter skips)"], prompts)
+                          "Type what to keep (3, 1 3, 2 3 or 1 2 3)"], prompts)
         shown = sf.visible(ran["screen"])
         self.assertRegex(shown, r"PROFILE\s+2 datasets to profile")
         self.assertIn("It sends each name, its label and up to 40 observed "
@@ -403,14 +434,12 @@ class TestTheFlags(ThaCase):
     turns a step off says so in its block."""
 
     def test_the_live_flags_open_their_blocks(self):
-        ran = run_hand(self.survey, ["yes", "1 3", "yes"], exe=self.exe,
+        ran = run_hand(self.survey, ["1 3"], exe=self.exe,
                        flags=("--no-chat", "--profile", "--no-labels",
                               "--classify-live", "--assemble-live"))
         shown = sf.visible(ran["screen"])
-        self.assertRegex(shown, r"DATASETS\s+2 datasets to describe\n\s+You "
-                                r"gave --classify-live")
-        self.assertRegex(shown, r"KEYS\s+2 datasets need a unique ID\n\s+You "
-                                r"gave --assemble-live")
+        self.assertRegex(shown, r"DATASETS\s+Now running data classification")
+        self.assertRegex(shown, r"KEYS\s+Now finding dataset IDs and joins")
         self.assertIn("label proposals: you gave --no-labels", shown)
         self.assertNotIn("NOT RUN", shown)
         self.assertIn("READY for harmonization", shown)
@@ -471,36 +500,34 @@ class TestThePreviewCap(unittest.TestCase):
 
 
 class TestBack(ThaCase):
-    def test_back_at_the_classification_returns_to_the_label_question(self):
-        ran = run_hand(self.survey, ["y", "yes", "back", "no", "no"],
+    def test_back_at_the_label_question_returns_to_the_profile(self):
+        ran = run_hand(self.survey, ["y", "back", "y", "no", "1 3"],
                        exe=self.exe)
         shown = sf.visible(ran["screen"])
-        self.assertIn("back to the labels", shown)
+        self.assertIn("back to the profile", shown)
         self.assertEqual(2, shown.count("Add the labels from the documents?"))
         prompts = [p.split(":")[0] for p in ran["prompts"]]
         self.assertEqual(["Type yes to build it (Enter skips)",
                           "Type yes to add labels (Enter skips)",
-                          "Type yes to run it (Enter skips)",
+                          "Type yes to build it (Enter skips)",
                           "Type yes to add labels (Enter skips)",
-                          "Type yes to run it (Enter skips)"], prompts)
+                          "Type what to keep (3, 1 3, 2 3 or 1 2 3)"], prompts)
 
-    def test_back_between_the_keep_rule_and_the_stata_questions(self):
-        ran = run_hand(self.survey, ["y", "yes", "yes", "yes", "yes", "back",
-                                     "yes", "1 3", "back", "1 3", "yes"],
+    def test_back_at_the_keep_rule_reruns_the_stata_check(self):
+        ran = run_hand(self.survey, ["y", "yes", "back", "1 3"],
                        exe=self.exe)
         self.assertEqual(0, ran["code"], ran["screen"])
         self.golden("P8_back_keep_rules", ran["screen"][
             ran["screen"].index("ASSEMBLY"):])
         shown = sf.visible(ran["screen"])
         self.assertIn("back to the check run of Stata", shown)
-        self.assertIn("back to the keep rule of the merge before", shown)
         self.assertTrue((self.prep / "assembly" / "assembled.dta").is_file())
         plan = json.loads((self.prep / "assembly-plan.json")
                           .read_text(encoding="utf-8"))
         self.assertEqual([1, 3], plan["steps"][0]["keep"])
 
     def test_back_at_the_first_question_stays_there(self):
-        ran = run_hand(self.survey, ["back", "y", "yes", "no"], exe=self.exe)
+        ran = run_hand(self.survey, ["back", "y", "yes", "1 3"], exe=self.exe)
         shown = sf.visible(ran["screen"])
         self.assertIn("Back cannot go before this question", shown)
         self.assertEqual(2, shown.count("Build the variable profile "

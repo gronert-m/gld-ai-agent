@@ -250,15 +250,9 @@ class TestThePrepGate(VariantSurvey):
         plan = self.prep_json(assembly.JSON_NAME)
         self.assertEqual(vf.VALUE_LABELLED, plan["master"])
         self.assertEqual([], plan["steps"])
-        # CHANGED (2026-10-01, build P1, one-file survey): the test asserted
-        # the status no_plan and the reason "the survey holds one dataset,
-        # so there is nothing to assemble". The owner's go-ahead: "Yes!
-        # please prioritize that one... thats super important". The one
-        # dataset is now a one-dataset plan that Stata can save. The test
-        # keyboard answers "" to the Stata question, so Stata is declined
-        # and the plan stays planned.
-        self.assertEqual("planned", plan["status"])
-        self.assertEqual("declined", plan["stata"]["status"])
+        # A single active file now checks and saves automatically.
+        self.assertEqual("assembled", plan["status"])
+        self.assertEqual("saved", plan["stata"]["status"])
         self.assertEqual("", plan["reason"])
         self.assertTrue(assembly.one_dataset(plan))
         folder = self.folders["harmonized"] / "Work" / prep.PREP_DIRNAME
@@ -352,13 +346,9 @@ class TestTheDefinitionOfDone(VariantSurvey):
         self.assertEqual(["M"], [row["position"] for row in classification["rows"]])
         plan = self.prep_json(assembly.JSON_NAME)
         self.assertEqual([], plan["steps"])
-        # CHANGED (2026-10-01, build P1, one-file survey): the test asserted
-        # "nothing to assemble" in the reason. The owner's go-ahead: "Yes!
-        # please prioritize that one... thats super important". A one-file
-        # survey now gets a one-dataset plan with no reason. Stata is
-        # declined here, so the status is planned.
+        # No further launch answer is needed for a one-file assembly.
         self.assertEqual("", plan["reason"])
-        self.assertEqual("planned", plan["status"])
+        self.assertEqual("assembled", plan["status"])
 
 
 if __name__ == "__main__":

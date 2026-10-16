@@ -4,13 +4,12 @@ The pilot starts harmonization-prep with GLD_PILOT=1. The child then
 prints the short form of the mock (version 3, screens 4.1 to 4.3), which
 the owner approved on 2026-09-25:
 
-  * Each billable step shows the yellow box (the owner's ruling 4), with
-    the prompt "Type yes to run it (Enter skips):". Red is never a box
-    border.
+  * Required classification, key search and Stata runs show notices and
+    start automatically. Optional duplicate resolution still asks first.
   * The profile is two questions: the free workbook first, then the
     billable label proposals in their own box.
-  * The label check prints its table. The Stata runs are free questions
-    with no box. The end of part 1 prints the "part 1 done" block.
+  * The label check prints its table. Merge keep rules need a human answer.
+    The run ends on READY or NOT READY.
   * No internal word reaches the screen, and the counts use the one
     plural helper.
   * The plain form prints the same words with no color, no box glyph
@@ -170,7 +169,7 @@ class ThaCase(unittest.TestCase):
 
 
 class TestTheRunOfPartOne(ThaCase):
-    ANSWERS = ("y", "yes", "yes", "yes", "yes", "1 3", "yes")
+    ANSWERS = ("y", "yes", "1 3")
 
     def run_it(self, **options):
         return run_pilot(self.survey, self.ANSWERS, exe=self.exe, **options)
@@ -187,27 +186,19 @@ class TestTheRunOfPartOne(ThaCase):
         self.assertEqual([
             "Type yes to build it (Enter skips):",     # the profile workbook
             "Type yes to add labels (Enter skips):",   # the label proposals
-            "Type yes to run it (Enter skips):",       # the classification
-            "Type yes to run it (Enter skips):",       # the key search
-            "Type yes to run Stata (Enter skips):",    # the check run
             "Type what to keep (3, 1 3, 2 3 or 1 2 3):",
-            "Type yes to run Stata (Enter skips):",    # the final run
         ], ran["prompts"])
 
-    def test_each_billable_step_has_the_yellow_box_and_no_red(self):
+    def test_required_steps_show_the_billable_notice_without_a_question(self):
         text = self.run_it()["screen"]
-        # CHANGED (2026-10-02, screens build): the label proposals have no
-        # box. Owner, 2026-10-02: "Yes label fill should say this is
-        # billable. Thats it no need to detail." The key box has a shorter
-        # title, so it fits the box of a block (56 columns).
-        for title in ("describe the 2 datasets",
-                      "find the unique IDs and the joins"):
-            self.assertIn(YELLOW + "╭─ billable step: " + title, text, title)
-        self.assertNotIn("billable step: propose the missing labels", text)
-        self.assertIn("Add the labels from the documents? It is billable",
-                      visible(text))
-        # Red marks a contradiction or a stop only. This run has neither,
-        # and no box border is ever red.
+        shown = visible(text)
+        for notice in ("Now running data classification",
+                       "Now finding dataset IDs and joins"):
+            self.assertIn(notice, shown)
+        self.assertEqual(2, shown.count("Required for assembly. Model calls "
+                                       "are billable."))
+        self.assertNotIn("Type yes to run it", shown)
+        self.assertIn("Add the labels from the documents? It is billable", shown)
         self.assertNotIn(RED, text)
         self.assertNotIn("╔", text)
 
@@ -252,13 +243,13 @@ class TestTheRunOfPartOne(ThaCase):
         self.assertIn("lfs461: 4 no label, 3 no value labels, 0 stored as "
                       "text", detail)
 
-    def test_the_stata_runs_are_free_questions_with_no_box(self):
+    def test_the_stata_runs_have_progress_notices_with_no_question(self):
         shown = visible(self.run_it()["screen"])
         lines = shown.split("\n")
         index = next(i for i, line in enumerate(lines)
-                     if "Run assembly.do in Stata to count the merges?" in line)
+                     if "Running Stata to count the merges." in line)
         self.assertEqual("", lines[index - 1].strip(),
-                         "a blank line and no box before a free question")
+                         "a blank line and no box before the Stata notice")
         self.assertIn("It is free and local.", lines[index + 1])
         self.assertIn("Stata stops after 20 minutes at most.", shown)
         self.assertIn("Stata counted 1 merge", shown)
@@ -267,8 +258,7 @@ class TestTheRunOfPartOne(ThaCase):
         # rows and columns one a line (owner: "more veritcal").
         self.assertRegex(shown, r"_merge\s+rows\s+meaning")
         self.assertRegex(shown, r"3\s+1,140\s+matched")
-        self.assertIn("Run assembly.do in Stata to save the assembled "
-                      "dataset?", shown)
+        self.assertIn("Saving the assembled dataset with Stata.", shown)
         self.assertIn("saved assembled.dta", shown)
         self.assertRegex(shown, r"rows\s+1,140\n\s+columns\s+12")
 
@@ -310,9 +300,9 @@ class TestTheRunOfPartOne(ThaCase):
         # CHANGED (2026-10-02, screens build): the plain form of the
         # vertical screen. A block label starts the line after the clock,
         # and the verdict replaces the "part 1 done" block.
-        self.assertIn("billable step: describe the 2 datasets ---", text)
-        self.assertRegex(text, r"\d\d:\d\d:\d\d DATASETS    2 datasets to "
-                               r"describe")
+        self.assertIn("Required for assembly. Model calls are billable.", text)
+        self.assertRegex(text, r"\d\d:\d\d:\d\d DATASETS    Now running "
+                               r"data classification")
         self.assertRegex(text, r"\d\d:\d\d:\d\d {13}classified      2")
         self.assertRegex(text, r"\d\d:\d\d:\d\d READY for harmonization")
         self.assert_no_internal_word(text)
@@ -340,24 +330,15 @@ class TestTheStopsOfPartOne(ThaCase):
         return run_pilot(self.survey, answers, exe=self.exe, env=env,
                          **options)
 
-    def test_a_no_at_the_classification_prints_one_dim_line(self):
-        ran = self.run_it(["y", "no", "no"])
+    def test_explicit_no_classify_is_a_partial_run(self):
+        ran = self.run_it(["y", "no"], flags=("--no-chat", "--no-classify"))
         shown = visible(ran["screen"])
-        self.assertEqual(0, ran["code"])
-        # CHANGED (2026-10-02, screens build, option F3): the run no longer
-        # ends on the dim line. Each step that did not run prints its NOT
-        # RUN block, and the run ends on NOT READY with the item of the
-        # classification. Until then the run printed nothing more.
-        self.assertIn("You said no. The step made no model call.", shown)
+        self.assertIn("--no-classify", shown)
         self.assertRegex(shown, r"KEYS\s+○ NOT RUN")
         self.assertRegex(shown, r"ASSEMBLY\s+○ NOT RUN")
         self.assertIn("✗ NOT READY for harmonization", shown)
-        self.assertIn("The dataset classification did not run: you said no.",
-                      shown)
-        self.assertNotIn("part 1 done", shown)
         self.assertFalse((self.prep / "dataset-classification.json").exists())
-        self.assertFalse(self.stop_file().exists(),
-                         "the pilot names this cause from the reports")
+        self.assertFalse((self.prep / "assembly" / "assembled.dta").exists())
 
     # CHANGED (2026-10-02, the ready-items build): the next two tests were
     # test_a_no_at_the_label_gate_is_in_the_log_for_the_pilot and
@@ -388,7 +369,7 @@ class TestTheStopsOfPartOne(ThaCase):
         self.assertIn("Add the labels from the documents? It is billable",
                       shown)
         self.assertIn(prep.LABELS_NO, " ".join(shown.split()))
-        self.assertIn("billable step: describe the 2 datasets", shown)
+        self.assertIn("Now running data classification", shown)
         rows = [json.loads(line) for line in (self.prep / "prep_log.jsonl")
                 .read_text(encoding="utf-8").splitlines() if line.strip()]
         declined = [row for row in rows if row.get("kind") == "consent"
@@ -406,7 +387,7 @@ class TestTheStopsOfPartOne(ThaCase):
         # billable. Thats it no need to detail.").
         self.assertIn("Add the labels from the documents? It is billable",
                       shown)
-        self.assertIn("billable step: describe the 2 datasets", shown)
+        self.assertIn("Now running data classification", shown)
         self.assertFalse(self.stop_file().exists())
 
     def test_a_yes_at_the_label_question_builds_the_workbook(self):
@@ -420,13 +401,14 @@ class TestTheStopsOfPartOne(ThaCase):
         self.assertRegex(shown, r"PROFILE\s+2 datasets to profile")
         self.assertRegex(shown, r"✓ OK\n\s+datasets\s+2")
 
-    def test_an_enter_at_the_stata_check_run_skips_it(self):
-        ran = self.run_it(["y", "no", "yes", "yes", ""])
+    def test_an_empty_keep_rule_prevents_the_final_save(self):
+        ran = self.run_it(["y", "no", "", ""])
         shown = visible(ran["screen"])
-        self.assertIn("You skipped it. Stata did not run.", shown)
+        self.assertIn("Stata counted 1 merge", shown)
+        self.assertFalse((self.prep / "assembly" / "assembled.dta").exists())
         plan = json.loads((self.prep / "assembly-plan.json")
                           .read_text(encoding="utf-8"))
-        self.assertEqual("planned", plan["status"])
+        self.assertEqual("keep_not_chosen", plan["status"])
         self.assertNotIn("part 1 done", shown)
 
     def test_a_key_search_that_cannot_start_names_its_cause(self):
@@ -547,14 +529,13 @@ class TestTheLabelChoiceInThePilot(unittest.TestCase):
         # one billable line with the line of the observed values that this
         # proposer sends (owner: "Yes label fill should say this is
         # billable. Thats it no need to detail."; the disclosure of the
-        # observed values stays). No "Now running" line stays on the
-        # screen (section 10, item 6), the result is one fact a line, and
+        # observed values stays). The label result is one fact a line, and
         # each proposed label is a row of a table.
         self.assertIn("Add the labels from the documents? It is billable",
                       shown)
         self.assertIn("It sends each name, its label and up to 40 observed "
                       "values.", shown)
-        self.assertNotIn("Now running", shown)
+        self.assertNotIn("Now running", shown[:shown.index("DATASETS")])
         self.assertRegex(shown, r"proposed\s+5\n")
         self.assertIn("hh.dta: 4 proposed labels", shown)
         self.assertRegex(shown, r"\n\s+2\s+hsize\s+Number of household "
@@ -670,7 +651,7 @@ class TestTheDuplicatesInThePilot(unittest.TestCase):
 class TestOneDatasetInThePilot(unittest.TestCase):
     """NEW (2026-10-01, build P1). The owner's go-ahead: "Yes! please
     prioritize that one... thats super important". A one-file survey gets
-    the free Stata questions of any plan, in the words of one dataset:
+    the automatic Stata runs of any plan, in the words of one dataset:
     nothing to merge, so nothing to count but its rows. The THA cases
     above keep the words of the merges."""
 
@@ -680,16 +661,10 @@ class TestOneDatasetInThePilot(unittest.TestCase):
         import stata_fakes  # noqa: PLC0415
         import test_assembly as ta  # noqa: PLC0415
 
-        replies = iter(["yes", "yes"])
         out = Tty()
 
         def reader(shown):
-            try:
-                reply = next(replies)
-            except StopIteration:
-                raise EOFError from None
-            out.write(reply + "\n")
-            return reply
+            raise AssertionError("one-file assembly must not ask a launch question")
 
         cls._tmp = tempfile.TemporaryDirectory()
         root = Path(cls._tmp.name)
@@ -729,8 +704,8 @@ class TestOneDatasetInThePilot(unittest.TestCase):
         self.assertEqual("assembled", self.result["status"])
         self.assertEqual([], self.result["steps"])
 
-    def test_the_check_question_names_the_one_dataset(self):
-        self.assertIn("Run assembly.do in Stata to check the one dataset?",
+    def test_the_check_notice_names_the_one_dataset(self):
+        self.assertIn("Running Stata to check the one dataset.",
                       self.shown)
         # CHANGED (2026-10-02, screens build): one fact a line under the
         # question (owner: "more veritcal").
@@ -745,9 +720,8 @@ class TestOneDatasetInThePilot(unittest.TestCase):
         self.assertIn("Stata counted 150 rows in everything.dta", self.shown)
         self.assertNotIn("0 merges", self.shown)
 
-    def test_the_final_question_is_the_save(self):
-        self.assertIn("Run assembly.do in Stata to save the assembled "
-                      "dataset?", self.shown)
+    def test_the_final_notice_is_the_save(self):
+        self.assertIn("Saving the assembled dataset with Stata.", self.shown)
 
     def test_no_internal_word_reaches_the_screen(self):
         self.assertNotIn(RED, self.text)
@@ -777,34 +751,28 @@ class TestTheAgentAndTheRunByHand(ThaCase):
         self.assertEqual("", out.getvalue(),
                          "the pilot printed the warnings before the chat")
 
-    def test_by_hand_the_readiness_screens_stay(self):
-        # A run by hand keeps its own screens: the panel of the readiness
-        # family, the one profile question and the board.
-        prompts: list[str] = []
-
-        def ask(prompt):
-            prompts.append(str(prompt))
-            return "no"
-
+    def test_long_form_also_runs_classification_without_asking(self):
+        adapter = prep_run.ThaAdapter()
         out = io.StringIO()
         with mock.patch.dict(os.environ, HAND), \
                 mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "detect_model_backend",
                                   return_value="wb_gateway"), \
-                mock.patch.object(prep.ui, "ask", side_effect=ask), \
+                mock.patch.object(dc, "build_adapter", return_value=adapter), \
+                mock.patch.object(prep.ui, "ask",
+                                  side_effect=AssertionError("no launch question")), \
                 mock.patch.object(prep_screen, "read_line",
                                   side_effect=AssertionError("no pilot ask")), \
                 contextlib.redirect_stdout(out):
-            prep.main([str(self.survey), "--no-chat", "--no-install",
-                       "--no-short-paths", "--profile", "--no-labels"])
+            code = prep.main([str(self.survey), "--no-chat", "--no-install",
+                              "--no-short-paths", "--profile", "--no-labels",
+                              "--no-assemble"])
         text = out.getvalue()
-        self.assertEqual(["  Type yes to run them: "], prompts)
-        # The words of the readiness panel, which the pilot never shows.
-        self.assertIn("This step sends data to wb_gateway and the call is "
-                      "BILLABLE.", text)
-        self.assertIn("the profile question", text)
+        self.assertEqual(0, code, text)
+        self.assertIn("Now running data classification", text)
+        self.assertIn("BILLABLE", text)
         self.assertIn("summary", text)
-        self.assertNotIn("part 1 done", text)
+        self.assertTrue((self.prep / "dataset-classification.json").exists())
 
 
 # ---------------------------------------------------------------------------
