@@ -1262,7 +1262,12 @@ class SpecializedTests(unittest.TestCase):
                 self.assertEqual([{'check': 'household_groups', 'status': 'review',
                                    'message': specialized_checks.HOUSEHOLD_CHECKS_WAIT,
                                    'metrics': {}}], r['findings'])
-                self.assertEqual('The household checks wait for build D.',
+                # CHANGED (2026-10-15, no plan labels): the line was "The
+                # household checks wait for build D." Owner, 2026-10-15:
+                # "Please make sure that nothing says (build D) or
+                # somethign int he runs".
+                self.assertEqual('The run does not do the household checks of this '
+                                 'variable yet.',
                                  specialized_checks.HOUSEHOLD_CHECKS_WAIT)
                 # The whole report is not blocked by the household checks.
                 report = result(variable, [1, 2, 1])

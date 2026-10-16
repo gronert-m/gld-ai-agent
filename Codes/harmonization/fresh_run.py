@@ -124,8 +124,11 @@ FIRST_RUN = ("Then the run starts as a first run. Every find and fill is paid "
 FIRST_RUN_AGENT = ("Then {code} starts as a first run. Its find and fill are paid "
                    "again: at most {count} requests.")
 DEPENDENTS = "These approved cards of other agents use its results:"
+# CHANGED (2026-10-15, no plan labels): the rule names no decision of the
+# plan. It said "(decision D4)" after "again". Owner, 2026-10-15: "Please
+# make sure that nothing says (build D) or somethign int he runs".
 DEPENDENTS_RULE = ("When {code} gets new approvals with other results, the next "
-                   "run checks these cards again (decision D4). A card whose "
+                   "run checks these cards again. A card whose "
                    "result stays the same counts as stale. Any other card "
                    "becomes unresolved.")
 PROMPT = ("Type yes to set the saved run aside and start from scratch; any "

@@ -551,6 +551,10 @@ class TheSectionTests(job.JobRunCase):
         dem = [agent for agent in schema_catalog.AGENTS if agent.code == "DEM"]
         self.assertIn(fresh_run.FIRST_RUN_AGENT.format(
             code="DEM", count=f"{session_limits.max_requests(dem):,}"), " ".join(stripped))
+        # Added (2026-10-15, no plan labels): the screen shows the stale
+        # rule, and the rule names no decision of the plan.
+        self.assertIn(fresh_run.DEPENDENTS_RULE.format(code="DEM"), " ".join(stripped))
+        self.assertNotIn("decision D4", " ".join(stripped))
         # The other direction: no approved card uses a GEO result.
         self.assertEqual((), fresh_run.scan(self.survey, section="GEO").dependents)
         _outcome, lines = self.confirm("no", section="GEO")

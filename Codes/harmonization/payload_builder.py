@@ -2183,9 +2183,13 @@ def load_current_payload(
     # A saved payload that holds a candidate was built before item 7, so
     # it no longer loads, and the run builds it again once. Owner,
     # 2026-10-01: "yes lets remove that".
+    # CHANGED (2026-10-15, no plan labels): the text named no build of the
+    # plan. It ended in "which wait for build D". Owner, 2026-10-15: "Please
+    # make sure that nothing says (build D) or somethign int he runs".
     if shared["crosswalk_candidates"]:
         raise PayloadBuildError(
-            "The current payload holds crosswalk candidates, which wait for build D.",
+            "The current payload holds crosswalk candidates, which the run does "
+            "not use now.",
             cause="format")
     # CHANGED (2026-10-01, B3, R4): a payload that assigns wave is stale when
     # the period keys of prep differ from its scope, so the run builds a new
