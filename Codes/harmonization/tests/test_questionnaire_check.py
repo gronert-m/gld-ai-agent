@@ -482,7 +482,12 @@ class StartCheckTests(unittest.TestCase):
                 self.assertNotIn("flag  " + run_start.STOPPED, lines)
 
     def test_another_answer_and_the_end_of_input_stop(self) -> None:
-        for answers in (("no",), ("y",), (None,)):
+        # CHANGED (2026-10-15, reply style): "y" left this list, because it
+        # is a yes now, by the one yes rule of ui.is_yes
+        # (test_one_yes_gates.py). "nope" and "yes no" took its place.
+        # Owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        # recognized".
+        for answers in (("no",), ("nope",), ("yes no",), (None,)):
             with self.subTest(answers=answers):
                 result, lines, _asked = self.check(*answers)
                 self.assertIsNone(result)
