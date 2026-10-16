@@ -123,6 +123,10 @@ class Case(unittest.TestCase):
         with self.assertRaises(kp.Refused) as caught:
             self.plan(change, **kwargs)
         self.assertEqual(code, caught.exception.code, str(caught.exception))
+        # Added (2026-10-15, no plan labels): the text that goes back to the
+        # agent is the plain message, with no code in front.
+        self.assertEqual(caught.exception.message, str(caught.exception))
+        self.assertFalse(str(caught.exception).startswith(code), str(caught.exception))
         return str(caught.exception)
 
     def edit_change(self, *edits, **changes):

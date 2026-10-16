@@ -712,8 +712,12 @@ class TheDraftTests(KBCase):
         tools, text = self.propose(stipend(page_edits=[
             {"op": "insert_block_after", "file": EMPSTAT, "anchor": "five codes",
              "text": NEW}]))
-        self.assertTrue(text.startswith("refused: R2: the anchor \"five codes\" has 10 "
+        # CHANGED (2026-10-15, no plan labels): the text has no code. It
+        # started "refused: R2: the anchor". Owner, 2026-10-15: "Please make
+        # sure that nothing says (build D) or somethign int he runs".
+        self.assertTrue(text.startswith("refused: the anchor \"five codes\" has 10 "
                                         "characters"), text)
+        self.assertNotIn("R2", text)
         self.assertEqual(["The KB draft was not made: the anchor \"five codes\" has 10 "
                           "characters, fewer than 20. Send the whole sentence. Nearest "
                           "block: LAB/VAR-empstat.md:18."], self.echoed)
@@ -721,7 +725,12 @@ class TheDraftTests(KBCase):
 
     def test_a_quote_that_is_not_the_persons_is_refused(self):
         tools, text = self.propose(None, messages=["it coded the apprentices as missing"])
-        self.assertIn("refused: R4:", text)
+        # CHANGED (2026-10-15, no plan labels): the text has no code. The test
+        # asserted "refused: R4:". It now asserts the words of the R4 refusal
+        # and that the code is not in the text.
+        self.assertIn("refused: the quote ", text)
+        self.assertIn("is not in a message of the person in this talk", text)
+        self.assertNotIn("R4", text)
         self.assertFalse(self.world.work.exists())
 
     def test_the_work_folder_may_not_be_in_the_checkout_the_survey_or_onedrive(self):
