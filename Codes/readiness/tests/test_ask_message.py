@@ -173,6 +173,56 @@ class TheKeysTests(_Reset):
         self.assertEqual(["hold", "resume"], order)
 
 
+@unittest.skipUnless(HAS_TOOLKIT, "prompt_toolkit is not installed")
+class TheEarlierKeysTests(_Reset):
+    """prompt_toolkit keeps the keys that came in with the Enter of a
+    message and gives them to the next read. Those keys came before the
+    next question, so they go away, as in ui.ask. A paste with no paste
+    marks, for example "l1", Enter, "l2", Enter, then sends only "l1"."""
+
+    def reads(self, groups: list[str], count: int) -> list[str]:
+        """``count`` messages from one pipe. Before read n, the pipe gets
+        ``groups[n]`` (if there is one). The pipe closes before the last
+        read, so a read with no keys gives "EOFError" and never waits."""
+        from prompt_toolkit.application import create_app_session  # noqa: PLC0415
+        from prompt_toolkit.input import create_pipe_input  # noqa: PLC0415
+        from prompt_toolkit.output import DummyOutput  # noqa: PLC0415
+
+        got: list[str] = []
+        with create_pipe_input() as pipe, \
+                create_app_session(input=pipe, output=DummyOutput()), \
+                mock.patch.object(ui, "_tty", return_value=True), \
+                mock.patch.object(ui, "ask", side_effect=AssertionError(
+                    "the old path read the message")):
+            for number in range(count):
+                if number < len(groups):
+                    pipe.send_text(groups[number])
+                if number == count - 1:
+                    pipe.close()
+                try:
+                    got.append(ui.ask_message("you> "))
+                except EOFError:
+                    got.append("EOFError")
+        return got
+
+    def test_the_keys_read_with_the_last_enter_go_away(self):
+        # Two lines arrive in one read. Before the fix, the second message
+        # was "l2" with no key typed after the question.
+        self.assertEqual(["l1", "EOFError"],
+                         self.reads(["l1" + ENTER + "l2" + ENTER], 2))
+
+    def test_the_keys_typed_after_a_message_still_arrive(self):
+        # The other direction: keys that come after the first message are
+        # the next message.
+        self.assertEqual(["l1", "l2"],
+                         self.reads(["l1" + ENTER, "l2" + ENTER], 2))
+
+    def test_a_paste_after_a_message_still_keeps_its_lines(self):
+        paste = PASTE_START + "l1\rl2\rl3" + PASTE_END
+        self.assertEqual(["first", "l1\nl2\nl3"],
+                         self.reads(["first" + ENTER, paste + ENTER], 2))
+
+
 class TheLookTests(unittest.TestCase):
 
     def test_the_prompt_has_the_question_color(self):

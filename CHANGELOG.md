@@ -48,7 +48,11 @@ prompt. A prompt wider than half of the screen, as the [s] question, puts a
 new line at the left edge, so each line keeps the width of the screen.
 Windows Terminal uses Alt+Enter for full screen by default. To free
 the key, open Settings, then Actions, find Toggle fullscreen, and delete
-its Alt+Enter key. Ctrl+J always works. A yes question, a card key and a
+its Alt+Enter key. Ctrl+J always works. A terminal that does not mark a
+paste gives each line of the paste with its own Enter. Then the first line
+is the message, and the other lines go away, as with any key typed before a
+question. In that case, type the message, and use Alt+Enter or Ctrl+J
+between its lines. A yes question, a card key and a
 number choice still read one line, and an empty message still ends the [s]
 talk. A pipe, the mailbox and a terminal with no `prompt_toolkit` read one
 line per message, as before. If the multi-line input fails, one dim line

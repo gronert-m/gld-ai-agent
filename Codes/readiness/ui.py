@@ -943,7 +943,9 @@ def ask_message(prompt: str, *, color: bool | None = None) -> str:
     prompt has the question color, as in ask(). Each continuation line
     starts under the start of the text. The live line goes away before the
     prompt and comes back after it, and the keys typed before the question
-    go away. Everywhere else the message is ask(prompt), as before: a pipe,
+    go away. These include the keys that prompt_toolkit read with the Enter
+    of the last message, for example the later lines of a paste with no
+    paste marks. Everywhere else the message is ask(prompt), as before: a pipe,
     the mailbox, the tests, no prompt_toolkit, or an error inside
     prompt_toolkit. That error gives one dim line and no traceback
     (_toolkit_notes_hidden), and the later messages then read one line.
@@ -957,7 +959,14 @@ def ask_message(prompt: str, *, color: bool | None = None) -> str:
     _drop_pending_input()
     with _toolkit_notes_hidden():
         try:
+            from prompt_toolkit.input.typeahead import (  # noqa: PLC0415
+                clear_typeahead)
+
             session = _message_session(toolkit)
+            # prompt_toolkit keeps the keys that came in with the Enter of
+            # the last message and gives them to the next read. Those keys
+            # came before this question, so they go away too.
+            clear_typeahead(session.input)
             return session.prompt([(_toolkit_style(color), prompt)])
         except (EOFError, KeyboardInterrupt):
             raise
