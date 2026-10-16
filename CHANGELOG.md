@@ -20,6 +20,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-15: the run names no label of the build plans (hash: pending)
+
+What changed: some texts named a label of the build plans, for example
+"build D" or "decision D4". They now say in plain words what the run does.
+The unresolved card of a construction that the run cannot do yet ends in
+"(a later version of the app)". It ended in "(build D)" or "(a later
+build)". The household check line of relationcs says "The run does not do
+the household checks of this variable yet." The fresh run no longer says
+"(decision D4)". A refusal of the knowledge-base tool no longer starts with
+a code such as "R2:". A new test fails when a text of the code names such a
+label again.
+
+Why: the owner asked: "Please make sure that nothing says (build D) or
+somethign int he runs". A person does not know these labels, and a model
+that reads a label can repeat it to the person.
+
+What you will see: the new words on the cards, in the fresh run and in the
+replies of the knowledge-base tool. A card saved before this change keeps
+the old words in its saved lines, such as the line of a saved check,
+because the run does not change a saved record. No contract and no output
+schema changed, so no survey gets a rebuild question.
+
 ## 2026-10-15: a waiver on a data file moves it to the archive (hash: pending)
 
 What changed: a waiver on a data file in the readiness chat now applies
