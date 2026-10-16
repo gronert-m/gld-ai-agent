@@ -92,14 +92,12 @@ OTHER_WORK_FOLDERS = ("Codes/assembly/", "Codes/datacheck/", "Codes/docmap/",
                       "Codes/varprofile/")
 
 # (file, label): why the hit stays for now.
-ALLOWED = {
-    ("Codes/harmonization/proposal_review.py", "a later build"):
-        "the fallback of unresolved_logic for an unknown strategy; the "
-        "reply-style build owns the file",
-    ("Codes/harmonization/section_run.py", "a later build"):
-        "the fallback of the cannot_run reason for an unknown strategy; the "
-        "reply-style build owns the file",
-}
+# CHANGED (2026-10-16, the leftover plan labels): the list is empty. It held
+# the fallback "a later build" of proposal_review.unresolved_logic and of the
+# cannot_run reason of section_run, which the reply-style build owned. Both
+# fallbacks are schema_catalog.LATER_VERSION now, so the scan passes with no
+# entry for them.
+ALLOWED: dict[tuple[str, str], str] = {}
 
 
 def _statement_strings(tree: ast.AST) -> set[int]:
@@ -184,6 +182,27 @@ class TheTreeTests(unittest.TestCase):
                 self.assertEqual(f"needs {words} ({later})", logic)
                 self.assertIsNone(LABEL.search(logic), logic)
                 self.assertIsNone(LABEL.search(later), later)
+
+    def test_an_unknown_strategy_names_no_label(self):
+        # Added (2026-10-16, the leftover plan labels). The fallback of a
+        # strategy that STRATEGY_BUILDS does not hold, on the card and in
+        # the run, and the needed text of a construction that cannot run.
+        import section_run  # noqa: PLC0415
+
+        logic, codes_case = review.unresolved_logic(
+            {}, {"origin": "cannot_run", "strategy": "an_invented_strategy"})
+        self.assertFalse(codes_case)
+        self.assertIn(schema_catalog.LATER_VERSION, logic)
+        self.assertIsNone(LABEL.search(logic), logic)
+        needed = section_run._NEEDED["cannot_run"]
+        self.assertNotIn("build", needed.lower())
+        self.assertIsNone(LABEL.search(needed), needed)
+        for module in (section_run, review):
+            source = Path(module.__file__).read_text(encoding="utf-8")
+            self.assertEqual([], labels_in_source(source), module.__name__)
+        # The other direction: the old fallback is a label for the scan.
+        self.assertEqual(["a later build"], [hit[1] for hit in labels_in_source(
+            'X = ("a construction", "a later build")')])
 
     def test_a_refusal_of_a_kb_change_shows_the_message_only(self):
         refused = kb_pages.Refused("R2", "the anchor is too short.")

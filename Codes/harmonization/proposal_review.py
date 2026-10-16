@@ -7848,8 +7848,12 @@ def unresolved_logic(proposal: Mapping[str, Any],
         if origin in {"keys_unclear", "fill_stopped"}:
             return _UNRESOLVED_LOGIC[origin], False
         strategy = task.get("strategy")
+        # CHANGED (2026-10-16, the leftover plan labels): the fallback of an
+        # unknown strategy is LATER_VERSION. It was "a later build". Owner,
+        # 2026-10-15: no build label in any text a person or a model sees.
         words, build = schema_catalog.STRATEGY_BUILDS.get(
-            strategy, (_words(strategy) or "a construction", "a later build"))
+            strategy, (_words(strategy) or "a construction",
+                       schema_catalog.LATER_VERSION))
         return f"needs {words} ({build})", False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False

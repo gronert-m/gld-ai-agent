@@ -235,7 +235,10 @@ _NEEDED = {
     "find_failed": ("A valid find result. A rerun loads a saved find or "
                     "asks to run it again."),
     "waits_for": "An approved result of the parent variable.",
-    "cannot_run": "The build that runs this construction.",
+    # CHANGED (2026-10-16, the leftover plan labels): plain words. It was
+    # "The build that runs this construction." Owner, 2026-10-15: no build
+    # label in any text a person or a model sees.
+    "cannot_run": "A later version of the app that runs this construction.",
     "result_changed": "A new approval of the new result.",
     # CHANGED (2026-10-01, B2 new constructions): spec S2, "When prep's
     # findings are not clear (no household role, no confirmed key, or several
@@ -2987,8 +2990,10 @@ def run_agent(
                 refused = _cannot_run(attempt, column_formats=formats_of(variable))
                 if refused is not None:
                     strategy, sources, logic = refused
+                    # CHANGED (2026-10-16, the leftover plan labels): the
+                    # fallback is LATER_VERSION. It was "a later build".
                     words, build = schema_catalog.STRATEGY_BUILDS.get(
-                        strategy, ("a construction", "a later build"))
+                        strategy, ("a construction", schema_catalog.LATER_VERSION))
                     reason = (f"{logic[:1].upper()}{logic[1:]}." if logic
                               else f"The proposal needs {words}, which {build} runs.")
                     unresolved(variable, "cannot_run", reason,

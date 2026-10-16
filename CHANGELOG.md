@@ -20,6 +20,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## No plan label in the card of a construction that cannot run (hash: pending)
+
+What changed: the card of a proposal that needs a construction the run
+cannot do yet now says "a later version of the app" in every case. Before,
+a construction with no entry in the list of constructions gave "a later
+build". The NOTES line of that card now reads "needed: A later version of
+the app that runs this construction." It read "The build that runs this
+construction."
+
+Why: the owner, 2026-10-15: "Please make sure that nothing says (build D)
+or somethign int he runs". These were the last three such texts.
+
+What you will see: the new words on that card. The test that scans the
+texts of the code (test_no_plan_labels.py) now allows no hit.
+
 ## 2026-10-16: the confirmation boxes no longer list the yes words (hash: pending)
 
 What changed: the confirmation boxes of the readiness chat, the readiness
