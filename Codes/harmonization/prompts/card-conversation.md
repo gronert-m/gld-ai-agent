@@ -129,6 +129,8 @@ fill. When the runtime accepts it, end your turn; the person then sees
 the new card. You get one submission and up to two repairs in this
 conversation.
 
+`reason_for_change` of `submit_variable_proposal`: one sentence that says why the proposal changes, from what the person said and the documents; no respondent value.
+
 <!-- tool: write_readme -->
 When the person asks for a note, or a decision is worth keeping for the
 next person, offer a note with `write_readme`: by default
