@@ -77,7 +77,7 @@ class TheBlockTests(unittest.TestCase):
             self.assertIn(words, folded, words)
 
     def test_the_block_follows_its_own_rules(self):
-        self.assertNotIn("—", BLOCK)
+        self.assertNotIn("\u2014", BLOCK)
         for sentence in sentences(BLOCK):
             with self.subTest(sentence=sentence):
                 self.assertLessEqual(len(sentence.split()), 25, sentence)
