@@ -54,10 +54,13 @@ CODE_CASES = (
     # operations, so a calculation outside them waits for build D. Spec
     # decision E1: "The new constructions are a closed set of operations
     # that code runs." The line was "needs a calculation (build B2)".
+    # CHANGED (2026-10-15, no plan labels): the line names no build of the
+    # plan. Owner, 2026-10-15: "Please make sure that nothing says (build D)
+    # or somethign int he runs". The two lines ended in "(build D)".
     ("cannot_run", {"strategy": "calculation_or_derivation"},
-     "needs a calculation outside the closed operations (build D)"),
+     "needs a calculation outside the closed operations (a later version of the app)"),
     ("cannot_run", {"strategy": "multi_question_construction"},
-     "needs several questions (build D)"),
+     "needs several questions (a later version of the app)"),
     ("result_changed", {}, "the approved result changed"),
 )
 
@@ -262,10 +265,16 @@ class UnresolvedCardRunTests(unittest.TestCase):
         # operation, so it still gets the cannot_run card (B2 plan, R3). The
         # longer limit folds onto two card lines, so the test reads the card
         # with its line breaks as spaces.
-        self.assertIn("needs a calculation outside the closed operations (build D)",
-                      text)
+        # CHANGED (2026-10-15, no plan labels): the two lines name no build
+        # of the plan. They said "(build D)" and "which build D runs". Owner,
+        # 2026-10-15: "Please make sure that nothing says (build D) or
+        # somethign int he runs".
+        flat = " ".join(text.split())
+        self.assertIn("needs a calculation outside the closed operations (a later "
+                      "version of the app)", flat)
         self.assertIn("limit: The proposal needs a calculation outside the closed "
-                      "operations, which build D runs.", " ".join(text.split()))
+                      "operations, which a later version of the app runs.", flat)
+        self.assertNotIn("build D", flat)
         attempt = self.case.current("subnatid1")
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual(("cannot_run", "calculation_or_derivation"),

@@ -1772,8 +1772,9 @@ WHAT, SOURCE when a column is named, one LOGIC line with the reason, NOTES
 with the missing evidence, a flag mark, and the keys `s` and `k` only. The
 reasons: no source, the find failed, the fill failed, a **parent** with no
 approval ("waits for lstatus"), the codes cannot be read, a construction
-that a later build runs (for example "needs a calculation outside the
-closed operations (build D)"), an **operation** that code builds only, a
+that the run cannot do yet (for example "needs a calculation outside the
+closed operations (a later version of the app)"), an **operation** that
+code builds only, a
 date **operation** on a column that is no Stata date, a confirmed key of
 prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
 problem), and an approved result that changed. The counts keep unresolved

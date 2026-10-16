@@ -674,8 +674,12 @@ class RunnableGateTests(unittest.TestCase):
         self.assertEqual(("the operation concatenate_padded is built by code only",
                           False), review.unresolved_logic(join_proposal(), task))
         task.pop("logic")
-        self.assertEqual(("needs a calculation outside the closed operations (build D)",
-                          False), review.unresolved_logic(join_proposal(), task))
+        # CHANGED (2026-10-15, no plan labels): the line ended in "(build D)".
+        # Owner, 2026-10-15: "Please make sure that nothing says (build D) or
+        # somethign int he runs".
+        self.assertEqual(("needs a calculation outside the closed operations (a later "
+                          "version of the app)", False),
+                         review.unresolved_logic(join_proposal(), task))
 
 
 class StataFormTests(unittest.TestCase):

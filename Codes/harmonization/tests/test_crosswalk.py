@@ -463,7 +463,10 @@ class TheNationalClassificationTests(unittest.TestCase):
 
     def test_the_generic_crosswalk_shape_names_the_missing_table(self):
         words, build = catalog.STRATEGY_BUILDS["classification_crosswalk"]
-        self.assertEqual(("a crosswalk with no bundled table", "a later build"),
+        # CHANGED (2026-10-15, no plan labels): the second part was "a later
+        # build". Owner, 2026-10-15: "Please make sure that nothing says
+        # (build D) or somethign int he runs".
+        self.assertEqual(("a crosswalk with no bundled table", "a later version of the app"),
                          (words, build))
 
 
