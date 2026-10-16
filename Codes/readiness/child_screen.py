@@ -89,15 +89,28 @@ def cost_parts(seconds: float | None, calls: int | None = None,
     return parts
 
 
+# The yes words when ui cannot be imported: a copy of ui.YES_WORDS.
+# Added (2026-10-15, reply style). A test keeps the two equal.
+FALLBACK_YES_WORDS = frozenset({
+    "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+    "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+    "sure", "ok", "okay", "yes please",
+})
+
+
 def is_yes(answer: Any) -> bool:
-    """The yes words of the readiness screens (yes, y, yeah)."""
+    """The yes words of the readiness screens (ui.is_yes)."""
     try:
         import ui  # noqa: PLC0415
 
         return bool(ui.is_yes(answer))
     except Exception:  # noqa: BLE001 - the words stay the same
-        text = str(answer or "").strip().lower().rstrip(".!, ")
-        return text in {"yes", "y", "yeah"}
+        # CHANGED (2026-10-15, reply style): the copy of
+        # ui.YES_WORDS and of ui.yes_text. It held only yes, y and
+        # yeah. A test keeps the copy equal to ui.YES_WORDS.
+        text = " ".join(str(answer or "").lower().replace(",", " ")
+                        .split()).rstrip(".!, ")
+        return text in FALLBACK_YES_WORDS
 
 
 def _drop_pending_input() -> None:

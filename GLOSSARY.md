@@ -666,7 +666,11 @@ The current `harmonization` front door instead uses one **harmonization run
 consent**: its yes may create the payload, create or resume the current attempt,
 and start its model session. Later `a` (approve), `k` (skip) and `s` (spawn agent) keys are
 review decisions, not a new yes for each file. Silence or an empty line at the
-initial question does not consent.
+initial question does not consent. Since 2026-10-15 every question takes the
+same **yes words** (ui.YES_WORDS): yes, y, yeah, yup, yep, sure, ok, okay,
+yes please and the other ways to type yes. Case, the end spaces and an end
+"." or "!" do not matter. Any other answer, for example "yes no", is a no.
+The screens say "Type yes to ..." and do not list the words.
 
 **Repair call.** A second model call, sent when the first reply does not
 fit the schema the step asked for. It carries the errors and asks for a

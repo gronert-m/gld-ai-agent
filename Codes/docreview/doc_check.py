@@ -145,9 +145,14 @@ def _yes(answer: Any) -> bool:
     # The ui layer is optional everywhere else in this file, so it has to
     # be optional here too. Same rule, spelled out, and a test compares
     # the two so they cannot drift.
-    return str(answer or "").strip().lower().rstrip(".!, ") in {
+    # CHANGED (2026-10-15, reply style): the copy of ui.YES_WORDS and
+    # of ui.yes_text.
+    text = " ".join(str(answer or "").lower().replace(",", " ")
+                    .split()).rstrip(".!, ")
+    return text in {
         "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
-        "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+        "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+        "sure", "ok", "okay", "yes please"}
 
 
 # --- the vertical screen of harmonization-readiness ------------------------

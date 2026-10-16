@@ -54,9 +54,14 @@ def _is_yes(answer) -> str:
 
         return ui.is_yes(answer)
     except Exception:
-        return str(answer or "").strip().lower().rstrip(".!, ") in {
+        # CHANGED (2026-10-15, reply style): the copy of ui.YES_WORDS
+        # and of ui.yes_text. A test keeps them equal.
+        text = " ".join(str(answer or "").lower().replace(",", " ")
+                        .split()).rstrip(".!, ")
+        return text in {
             "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
-            "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+            "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+            "sure", "ok", "okay", "yes please"}
 
 MARK_START = "# >>> gld harmonization-readiness >>>"
 MARK_END = "# <<< gld harmonization-readiness <<<"

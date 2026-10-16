@@ -346,6 +346,33 @@ class AnswerTests(_Survey):
         self.assertEqual(0, code)
         self.assertEqual(PROMPT + " YES ", held[-1])
 
+    def test_every_yes_word_starts_and_opens_no_agent(self):
+        # Added (2026-10-15, reply style, item 5): the plan question takes
+        # the one yes rule of ui.is_yes. It read only "yes". Owner,
+        # 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        # recognized".
+        for number, word in enumerate(("y", "Yeah", "sure", "ok",
+                                       "yes please")):
+            with self.subTest(word=word):
+                survey = fx.build_survey(self.root / f"yes{number}",
+                                         "prepped")
+                code, held = self.lines(survey, word)
+                self.assertEqual(0, code)
+                self.assertEqual(PROMPT + word, held[-1])
+                self.assertEqual([], self.agent_commands)
+
+    def test_a_no_word_opens_the_agent_and_starts_nothing(self):
+        # Added (2026-10-15, reply style, item 5): the other direction.
+        for number, word in enumerate(("no", "nope", "yes no")):
+            with self.subTest(word=word):
+                self.agent_commands.clear()
+                survey = fx.build_survey(self.root / f"no{number}",
+                                         "prepped")
+                code, held = self.lines(survey, word, None)
+                self.assertEqual(0, code)
+                self.assertEqual(1, len(self.agent_commands), word)
+                self.assertIn(PROMPT + word, held)
+
     def test_an_empty_line_asks_again_and_does_nothing_else(self):
         survey = fx.build_survey(self.root, "prepped")
         code, held = self.lines(survey, "", "   ", "yes")
@@ -370,9 +397,14 @@ class AnswerTests(_Survey):
         # and then the page shows again. The run ends at the end of
         # input and not with a yes, because a yes now writes plan.json,
         # and the folder hash proves that a typed answer writes nothing.
+        # CHANGED (2026-10-15, reply style): "y" left this list, because it
+        # is a yes now, by the one yes rule of ui.is_yes
+        # (test_every_yes_word_starts_and_opens_no_agent). "nope" took its
+        # place. Owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc.
+        # is recognized".
         survey = fx.build_survey(self.root, "prepped")
         before = folder_hash(survey)
-        for text in ("no", "y", "what does it cost?"):
+        for text in ("no", "nope", "what does it cost?"):
             with self.subTest(text=text):
                 self.agent_commands.clear()
                 code, held = self.lines(survey, f" {text} ", None)

@@ -195,6 +195,10 @@ import plan_page  # noqa: E402
 import progress  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402 - Codes/readiness, through plan_page
 import proposal_runtime  # noqa: E402
 import proposal_transport  # noqa: E402
 import questionnaire_extract  # noqa: E402
@@ -376,7 +380,7 @@ def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
     if len(names) == 1:
         answer = typed(STOP_ONE.format(variable=names[0]))
         return names[0] if answer is not None \
-            and answer.casefold() == "yes" else None
+            and ui.is_yes(answer) else None
     choices = "  ".join(f"{number} {name}"
                         for number, name in enumerate(names, 1))
     while True:

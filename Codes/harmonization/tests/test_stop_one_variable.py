@@ -867,8 +867,13 @@ class TheStopQuestionTests(unittest.TestCase):
         self.assertEqual(["Stop urban? Type yes to stop it (Enter goes back): "
                           "yes"], lines)
         self.assertEqual("urban", self.ask(["urban"], " YES ")[0])
+        # CHANGED (2026-10-15, reply style): "y" stops it too, by the one
+        # yes rule of ui.is_yes; it was in the list of the other direction.
+        # "nope" and "yes no" are new there. Owner, 2026-10-15: "make sure
+        # that yes, y, yeah, yup, etc. is recognized".
+        self.assertEqual("urban", self.ask(["urban"], "y")[0])
         # The other direction: another answer stops nothing.
-        for answer in ("", "y", "1", "no", "\x1b"):
+        for answer in ("", "1", "no", "nope", "yes no", "\x1b"):
             with self.subTest(answer=answer):
                 self.assertIsNone(self.ask(["urban"], answer)[0])
 

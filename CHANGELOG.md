@@ -20,6 +20,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Reply style: one yes rule at every question (hash: pending)
+
+What changed: every question that waits for a typed yes now takes the same
+words. They are yes, y, yeah, yup, yep, sure, ok, okay, yes please and the
+other ways to type yes. The plan page, the rebuild, retry and questionnaire
+questions of a run, the stop question of one variable, the token and fetch
+questions of a comparison and the classify question of the doc check read
+only "yes" or "y" before.
+
+Why: the owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+recognized". A person who types "y" at one question types it at the next.
+
+What you will see: the screens still say "Type yes to ...". They do not
+list the words. An empty line, "no", "nope", "yes no" and any other answer
+still mean no. At the plan page, "y" or "ok" now starts the run. It opened
+the planning agent before.
+
 ## 2026-10-15: rebuild the card history of a survey (hash: pending)
 
 What changed: a new free command rebuilds the **card history** of one

@@ -83,6 +83,10 @@ import progress
 import questionnaire_set
 import resume_scan
 import session_limits
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # Codes/readiness, through plan_page
 
 QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
                       "Confirm that they all belong to {survey}.")
@@ -166,7 +170,7 @@ def confirm_questionnaires(survey: Path, screen: plan_page.Screen) -> bool:
         screen.dim(copy_line.format(
             name=copy.name, kept=copy.kept_name, how=copy.how), 4)
     answer = _answer(screen, QUESTIONNAIRE_PROMPT.format(count=held.count))
-    if answer is not None and answer.casefold() == "yes":
+    if answer is not None and ui.is_yes(answer):
         return True
     _stop(screen, held.folders)
     return False
@@ -202,7 +206,7 @@ def confirm_rebuild(scan: resume_scan.ResumeScan,
     for line in rebuild_lines(scan):
         screen.line(line, 4)
     answer = _answer(screen, REBUILD_PROMPT)
-    if answer is not None and answer.casefold() == "yes":
+    if answer is not None and ui.is_yes(answer):
         return True
     screen.mark("flag", STOPPED_KEPT, whole=True)
     return False
@@ -249,7 +253,7 @@ def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
     if answer is None:
         screen.end_prompt_line()
         screen.asking = False
-    elif answer.strip().casefold() == "yes":
+    elif ui.is_yes(answer):
         return frozenset(item.code for item in failed)
     screen.dim(RETRY_SKIPPED)
     return frozenset()

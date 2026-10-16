@@ -597,9 +597,17 @@ def gate_confirm(action: str, lines: list[str], confirm) -> bool:
 # keystroke that happens to spell an affirmative, is not a real one. What
 # IS a safety property is that silence, an empty line and anything
 # unrecognised all still mean no.
+#
+# CHANGED (2026-10-15, reply style): "sure", "ok", "okay" and "yes please"
+# are a yes too. Owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc.
+# is recognized". The screens keep "Type yes to ..." and never list the
+# words. Every gate of the pipeline calls is_yes; a module that cannot
+# import this one keeps a copy of the set, and a test keeps the copies
+# equal.
 YES_WORDS = frozenset({
     "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
     "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+    "sure", "ok", "okay", "yes please",
 })
 
 
@@ -609,9 +617,20 @@ def is_yes(answer: Any) -> bool:
     Case and surrounding space do not matter, and trailing punctuation is
     ignored, so "Yes." and " y " are both a yes. Everything else is a no,
     including an empty line, which is what a run with no keyboard gives.
+
+    CHANGED (2026-10-15, reply style): a comma or a run of spaces inside
+    the answer counts as one space, so "yes, please" is a yes. "yes no"
+    is not in the set, so it stays a no.
     """
-    text = str(answer or "").strip().lower().rstrip(".!, ")
-    return text in YES_WORDS
+    return yes_text(answer) in YES_WORDS
+
+
+def yes_text(answer: Any) -> str:
+    """The typed answer as is_yes compares it: lower case, each comma and
+    each run of spaces one space, no trailing ".", "!" or ",". Added
+    (2026-10-15, reply style)."""
+    return " ".join(str(answer or "").lower().replace(",", " ").split()
+                    ).rstrip(".!, ")
 
 
 def _drop_pending_input() -> None:

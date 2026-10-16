@@ -178,6 +178,10 @@ if str(HERE) not in sys.path:
 import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
 import prep_screen  # noqa: E402  (Codes/readiness, through plan_page)
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402  (Codes/readiness, through plan_page)
 
 GLD_SCHEMA = plan_page.GLD_SCHEMA
 
@@ -694,7 +698,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                 else:
                     nothing_ran(screen, cut=True)
                 return 0
-            if answer.casefold() == "yes":
+            if ui.is_yes(answer):
                 confirmation_started = True
                 status = on_yes(screen, page)
                 confirmation = getattr(status, "confirmation", None)

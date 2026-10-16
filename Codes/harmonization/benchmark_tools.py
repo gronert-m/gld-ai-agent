@@ -114,6 +114,10 @@ for _folder in (HERE, CODES / "readiness", CODES / "benchmarks",
 import benchmarks  # noqa: E402
 import document_text  # noqa: E402
 import shortlist  # noqa: E402
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402 - Codes/readiness
 
 LOOKUP_TOOL = "lookup_benchmark"
 SHARES_TOOL = "compute_shares"
@@ -586,7 +590,7 @@ def start(survey: Path | str, screen: Any, *, opener: Any = None) -> RunContext 
         answer = _answer(screen, FETCH_PROMPT)
         if answer is None:
             screen.dim(FETCH_NO_ANSWER)
-        elif answer.casefold() not in {"y", "yes"}:
+        elif not ui.is_yes(answer):
             screen.dim(FETCH_NO)
         else:
             try:

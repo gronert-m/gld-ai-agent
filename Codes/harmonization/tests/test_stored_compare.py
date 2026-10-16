@@ -723,8 +723,13 @@ class TheQuestionTests(unittest.TestCase):
             "No request was sent."], held.lines)
 
     def test_only_a_yes_sends(self):
+        # CHANGED (2026-10-15, reply style): "sure" is a yes now, by the one
+        # yes rule of ui.is_yes; "yes no" and "nope" are the new no answers.
+        # Owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        # recognized", and the plan he approved added "sure".
         for answer, sent in (("yes", True), ("YES", True), ("y", True), ("", False),
-                             ("no", False), ("sure", False), (None, False)):
+                             ("no", False), ("sure", True), ("yes no", False),
+                             ("nope", False), (None, False)):
             with self.subTest(answer=answer):
                 held = Asked(answer)
                 # (W) A yes; (C) any other answer and the end of input.
