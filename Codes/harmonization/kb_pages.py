@@ -82,10 +82,16 @@ MAX_NOTE = 1200
 
 
 class Refused(Exception):
-    """A refusal of a change. The text goes back to the agent."""
+    """A refusal of a change. The text goes back to the agent.
+
+    CHANGED (2026-10-15, no plan labels): the text is the message only. It
+    was "R2: <message>", and the agent can repeat the code to the person.
+    Owner, 2026-10-15: "Please make sure that nothing says (build D) or
+    somethign int he runs". ``code`` stays for the records and the tests.
+    """
 
     def __init__(self, code: str, message: str) -> None:
-        super().__init__(f"{code}: {message}")
+        super().__init__(message)
         self.code = code
         self.message = message
 

@@ -41,10 +41,12 @@ import textwrap
 import time
 from pathlib import Path
 
+import chat_status
 import code_change
 import gld_settings
 import household_guard
 import prep_paths
+import reply_rules
 import survey_tools as survey_tools_mod
 import ui
 import usage_ledger
@@ -259,9 +261,8 @@ detail around them:
 A rule you half-remember and state confidently is the worst answer you can
 give here, because it reads exactly like a correct one.
 
-Answer plainly and briefly. Lead with the answer. When you state a problem,
-name the dataset or document and quote the reason from the report, not a
-guess."""
+When you state a problem, name the dataset or document and quote the
+reason from the report, not a guess."""
 
 SURVEY_ADDENDUM = """
 
@@ -386,19 +387,20 @@ assess_readiness gives the one readiness verdict. harmonization-prep and the
 closing of harmonization-readiness use the same rule. A survey is ready when
 three things are true. The last data-check run says OK. The last doc check
 says PROCEED and left no document unfiled. The waivers that the last doc check
-applied are still active. data-check does not read waivers. Settle a data
+applied are still active. Settle a data
 finding with the files: convert the file, or move a file the survey does not
 need to the Archive of its own folder, Data/Original/Archive or
-Data/Stata/Archive. When the person asks you to waive a data file, say
-first that a waiver on a data file does not let harmonization-prep start, and
-offer move_file to the Archive of its folder for a file the survey does not
-need. A waiver
+Data/Stata/Archive. A waiver on a data file applies to a file in
+Data/Original only: waive moves the file to Data/Original/Archive with the
+person's reason, and no check reads it there. For any other data file,
+offer move_file. A waiver on a document
 clears only a document that needs a person, and only for a file directly in
 Doc. Waive a file after it has its final name. A waiver never clears a block.
 No questionnaire is a flag on the doc screen, never a stop. A scanned
 questionnaire is a flag too, never a stop: the agents read a scanned page
 as an image. After a change in
-Data, call rerun_check. After a change in Doc, or after a waiver, call
+Data, and after a waiver on a data file, call rerun_check. After a change
+in Doc, or after a waiver on a document, call
 run_doc_check. Then call assess_readiness. In harmonization-readiness, both
 checks also run again when the session closes after a change. Never say that a survey is ready
 unless assess_readiness says ready, and give its reasons as it gives them.
@@ -880,7 +882,20 @@ def plan_tiers(tools, dispatch):
 
 def system_text_for(stage: str, has_survey: bool,
                     code_changes: bool = False, menu: str = "") -> str:
-    """The system prompt for one chat, by stage.
+    """The system prompt for one chat, by stage: prompt_body_for, then the
+    shared block of reply rules (reply_rules.py) as the last rule.
+
+    CHANGED (2026-10-15, reply style): the block is new. It replaces the
+    rule "Answer plainly and briefly. Lead with the answer." of SYSTEM.
+    Owner, 2026-10-15: "I dont want any prose limit.. They should share
+    the same block I agree"."""
+    return reply_rules.with_reply_rules(
+        prompt_body_for(stage, has_survey, code_changes, menu))
+
+
+def prompt_body_for(stage: str, has_survey: bool,
+                    code_changes: bool = False, menu: str = "") -> str:
+    """The system prompt for one chat, by stage, before the reply rules.
 
     The prep stage adds its own note. It adds the code-change note only
     when the chat mounts the code-change tools. The plan stage is the
@@ -1214,27 +1229,36 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.log_proposal(
                         str(args.get("title", "")), str(args.get("proposal", ""))
                     )
+                # CHANGED (2026-10-15, reply style): each gated verb gets
+                # confirm=ui.ask, so its typed yes has the question color of
+                # theme.py (cyan), like the pack and calculation gates. The
+                # default of survey_tools is the builtin input. Owner,
+                # 2026-10-15: "they should be all consistent".
                 if name == "waive":
                     return survey.waive(
-                        str(args.get("target", "")), str(args.get("reason", ""))
-                    )
+                        str(args.get("target", "")), str(args.get("reason", "")),
+                        confirm=ui.ask)
                 if name == "revoke_waiver":
-                    return survey.revoke_waiver(str(args.get("target", "")))
+                    return survey.revoke_waiver(str(args.get("target", "")),
+                                                confirm=ui.ask)
                 if name == "rename_file":
                     return survey.rename_file(
-                        str(args.get("path", "")), str(args.get("new_name", ""))
-                    )
+                        str(args.get("path", "")), str(args.get("new_name", "")),
+                        confirm=ui.ask)
                 if name == "apply_proposed_action":
-                    return survey.apply_proposed_action(args.get("number"))
+                    return survey.apply_proposed_action(args.get("number"),
+                                                        confirm=ui.ask)
                 if name == "promote_doc":
-                    return survey.promote_doc()
+                    return survey.promote_doc(confirm=ui.ask)
                 if name == "split_pdf":
                     return survey.split_pdf(str(args.get("path", "")),
                                             str(args.get("pages", "")),
-                                            str(args.get("new_name", "")))
+                                            str(args.get("new_name", "")),
+                                            confirm=ui.ask)
                 if name == "merge_pdfs":
                     return survey.merge_pdfs(args.get("paths") or [],
-                                             str(args.get("new_name", "")))
+                                             str(args.get("new_name", "")),
+                                             confirm=ui.ask)
                 if name == "file_hash":
                     return survey.file_hash(
                         str(args.get("path", "")),
@@ -1249,26 +1273,27 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         args.get("max_bytes"),
                         args.get("max_output_chars"))
                 if name == "convert_document":
-                    return survey.convert_document(str(args.get("path", "")))
+                    return survey.convert_document(str(args.get("path", "")),
+                                                   confirm=ui.ask)
                 if name == "create_folder":
                     return survey.create_folder(
                         str(args.get("path", "")),
-                        surveys=str(args.get("surveys") or ""))
+                        surveys=str(args.get("surveys") or ""), confirm=ui.ask)
                 if name == "move_file":
                     return survey.move_file(
-                        str(args.get("path", "")), str(args.get("destination", ""))
-                    )
+                        str(args.get("path", "")), str(args.get("destination", "")),
+                        confirm=ui.ask)
                 if name == "copy_file":
                     return survey.copy_file(
                         str(args.get("path", "")),
                         str(args.get("destination", "")),
-                        str(args.get("new_name") or ""))
+                        str(args.get("new_name") or ""), confirm=ui.ask)
                 if name == "write_readme":
                     return survey.write_readme(
                         str(args.get("text") or ""),
                         str(args.get("mode") or "add"),
                         str(args.get("folder") or ""),
-                        str(args.get("name") or ""))
+                        str(args.get("name") or ""), confirm=ui.ask)
                 if name == "read_proposals":
                     return survey.read_proposals()
                 # The pipeline's own code and documents. Read-only: the
@@ -1291,13 +1316,13 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("path", "")), args.get("variables"))
                 if name == "apply_label_proposals":
                     return survey.apply_label_proposals(
-                        str(args.get("numbers") or ""))
+                        str(args.get("numbers") or ""), confirm=ui.ask)
                 if name == "survey_board":
                     return survey.survey_board()
                 if name == "rerun_check":
                     return survey.rerun_check()
                 if name == "run_doc_check":
-                    return survey.run_doc_check()
+                    return survey.run_doc_check(confirm=ui.ask)
                 if name == "diff_reports":
                     return survey.diff_reports()
                 if name == "assess_readiness":
@@ -2877,11 +2902,16 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         tools, dispatch, menu = plan_tiers(tools, dispatch)
     system_text = system_text_for(stage, bool(args.survey), code_changes,
                                   menu)
+    # CHANGED (2026-10-15, reply style): the live line of each message
+    # (chat_status.py): the request in flight and the step of each tool.
+    status = chat_status.ChatStatus()
+    dispatch = status.watch(dispatch)
 
     try:
         runner = build_runner("company", system_text, tools, dispatch)
     except wb_auth.CompanyAuthError as exc:
         sys.exit(f"company access failed: {exc}")
+    status.attach(runner)
 
     stage_name = {"readiness": "Readiness chat",
                   "plan": "Harmonization planning agent"}.get(
@@ -2902,7 +2932,7 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         if new_turn is not None:
             new_turn()
         if not block:
-            _answer(runner, text)
+            _answer(runner, text, status=status)
             return
         # CHANGED (2026-10-09, agent finding context): the first message
         # carries the findings of --context. The history keeps it, so a
@@ -2910,7 +2940,8 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         # its retry sends the findings again with the message.
         sent = with_context(block, text) if opening["first"] else text
         opening["first"] = False
-        _answer(runner, sent, retry_text=lambda: with_context(block, text))
+        _answer(runner, sent, retry_text=lambda: with_context(block, text),
+                status=status)
 
     if getattr(args, "ask", None):
         # The first question comes from the command line (the plan page
@@ -2935,18 +2966,30 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         turn(user)
 
 
-def _answer(runner: ChatRunner, text: str, retry_text=None) -> None:
+def _answer(runner: ChatRunner, text: str, retry_text=None,
+            status=None) -> None:
     """One turn of the chat: send the text and print the reply, or print
     the error and go on. ``retry_text`` goes to run_turn only when it is
-    given."""
+    given.
+
+    CHANGED (2026-10-15, reply style): ``status`` (chat_status.ChatStatus)
+    shows the live line while the turn runs, and the line goes before the
+    reply or the error."""
+    if status is not None:
+        status.begin()
     try:
         reply = (runner.run_turn(text) if retry_text is None
                  else runner.run_turn(text, retry_text=retry_text))
     except Exception as exc:
+        if status is not None:
+            status.end()
         print(f"\n[error] {type(exc).__name__}: {exc}\n"
               "If this is a 401, the bank token has expired - restart the "
               "chat to sign in again.\n")
         return
+    finally:
+        if status is not None:
+            status.end()
     ui.chat_reply(reply)
 
 

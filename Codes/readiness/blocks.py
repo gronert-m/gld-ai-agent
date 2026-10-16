@@ -15,7 +15,8 @@ of session 9c95aadc:
   line, as an aligned "name  value" list. No " · " joins two facts.
 * A thin dim rule between two blocks.
 * A question sits at the bottom of its block: the yellow question line,
-  its dim facts, and the yellow prompt, with the answer on its line.
+  its dim facts, and the prompt, with the answer on its line. The prompt
+  has the question color of theme.py (cyan, since 2026-10-15).
 * A blue heavy rule, the verdict (READY or NOT READY), the numbered open
   items, "next" and one dim "details" pointer to the report folder.
 
@@ -360,8 +361,8 @@ class Blocks:
 
     def prompt(self, prompt: str, *, back: bool = True,
                first: bool = False, why_not: str = "") -> str | None:
-        """The yellow prompt and the typed answer. None at the end of
-        input.
+        """The prompt in the question color (cyan) and the typed answer.
+        None at the end of input.
 
         The answer "back" raises ``Back`` when ``back`` is True. When it
         is False, one dim line says why back cannot go further
@@ -386,7 +387,9 @@ class Blocks:
             return answer
 
     def _read(self, prompt: str) -> str | None:
-        shown = " " * LABEL + (self.c("y", prompt.rstrip())
+        # CHANGED (2026-10-15, reply style): the prompt has the question
+        # color of theme.py (cyan). It was yellow, the color of a flag.
+        shown = " " * LABEL + (self.c(theme.QUESTION_COLOR, prompt.rstrip())
                                if self.styled else prompt.rstrip()) + " "
         reader = self._reader
         if reader is None:
@@ -461,15 +464,28 @@ class Blocks:
         return plain
 
 
+# The yes words when ui cannot be imported: a copy of ui.YES_WORDS.
+# Added (2026-10-15, reply style). A test keeps the two equal.
+FALLBACK_YES_WORDS = frozenset({
+    "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+    "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+    "sure", "ok", "okay", "yes please",
+})
+
+
 def _is_yes(answer: Any) -> bool:
-    """The yes words of the readiness screens (yes, y, yeah)."""
+    """The yes words of the readiness screens (ui.is_yes)."""
     try:
         import ui  # noqa: PLC0415
 
         return bool(ui.is_yes(answer))
     except Exception:  # noqa: BLE001 - the words stay the same
-        text = str(answer or "").strip().lower().rstrip(".!, ")
-        return text in {"yes", "y", "yeah"}
+        # CHANGED (2026-10-15, reply style): the copy of
+        # ui.YES_WORDS and of ui.yes_text. It held only yes, y and
+        # yeah. A test keeps the copy equal to ui.YES_WORDS.
+        text = " ".join(str(answer or "").lower().replace(",", " ")
+                        .split()).rstrip(".!, ")
+        return text in FALLBACK_YES_WORDS
 
 
 def details_path(path: Path | str) -> str:

@@ -1,0 +1,142 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "card_event.schema.json",
+  "title": "card event",
+  "description": "One line of the card log (Work/harmonization/card-log.jsonl) or of the card history (card-log-history.jsonl). The envelope is the same for every event. The payload depends on the event type. The payload holds names, codes, counts, check results, paths and hashes, and never a respondent value. The only free text is payload.text of an event of the person (the text that the person typed) or of an agent_reply. Design: gld-designs/card-log/DESIGN.md, sections 2 and 3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id", "schema_version", "at", "survey_id", "run_id", "agent",
+    "variable", "attempt_id", "parent_attempt_id", "event", "actor", "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "description": "A UUID. A rebuilt event has a uuid5 id, so a second export gives the same id.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "schema_version": {"const": 1},
+    "at": {
+      "description": "When the event happened, ISO 8601 in UTC with the letter Z.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "survey_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "run_id": {
+      "description": "One harmonization command, from its start to its end. A rebuilt event of an attempt has the run id 'rebuilt'. An exported event has the run folder of its export.",
+      "type": "string", "minLength": 1, "maxLength": 200
+    },
+    "agent": {
+      "description": "The agent of the variable, for example DEM or JOB, or 'unknown'.",
+      "type": "string", "minLength": 1, "maxLength": 40
+    },
+    "variable": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"},
+    "attempt_id": {"$ref": "#/definitions/attempt"},
+    "parent_attempt_id": {"$ref": "#/definitions/attempt"},
+    "event": {
+      "enum": [
+        "proposal_submitted", "proposal_refused", "proposal_accepted",
+        "card_shown",
+        "person_message", "agent_reply", "change_requested",
+        "revision_submitted", "revision_refused", "revision_accepted",
+        "approved", "skipped", "reopened", "retry_requested",
+        "result_changed", "exported", "resume_answer"
+      ]
+    },
+    "actor": {"enum": ["model", "code", "person"]},
+    "payload": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "proposal": {"$ref": "#/definitions/pointer"},
+        "cost": {"$ref": "#/definitions/cost"},
+        "changed": {
+          "description": "The names of the parts of the proposal that differ from the proposal of the parent attempt, never their values.",
+          "type": "array",
+          "items": {"type": "string", "minLength": 1, "maxLength": 80}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"event": {"const": "person_message"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "actor": {"const": "person"},
+          "payload": {
+            "required": ["mode", "text"],
+            "properties": {"mode": {"enum": ["question", "change", "note", "retry"]}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {"properties": {"actor": {"const": "person"}}, "required": ["actor"]},
+            {"properties": {"event": {"const": "agent_reply"}}, "required": ["event"]}
+          ]
+        }
+      },
+      "then": {"properties": {"payload": {"not": {"required": ["text"]}}}}
+    },
+    {
+      "if": {
+        "properties": {"event": {"enum": ["proposal_accepted", "revision_accepted"]}},
+        "required": ["event"]
+      },
+      "then": {"properties": {"payload": {"required": ["proposal"]}}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "exported"}}, "required": ["event"]},
+      "then": {"properties": {"payload": {"required": ["included", "do_file"]}}}
+    },
+    {
+      "description": "The answer to the resume question of the run start: yes, fresh or stop, and the changes since the stop (files, variables, dates and counts, never a data value). Added 2026-10-16.",
+      "if": {"properties": {"event": {"const": "resume_answer"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "actor": {"const": "person"},
+          "payload": {
+            "required": ["answer", "changes"],
+            "properties": {
+              "answer": {"enum": ["yes", "fresh", "stop"]},
+              "changes": {"type": "array", "items": {"type": "object"}}
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "attempt": {
+      "description": "The name of an attempt folder (variables/<v>/attempts/<id> or variables/<v>/automatic/<id>), or null.",
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "pointer": {
+      "description": "A file of the survey, by its path below Work/harmonization and its SHA-256.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 400},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "cost": {
+      "description": "The model requests of the attempt, from the request log. logged_as is the attempt id of the request-log lines. For a section fill it is the batch id, which all the variables of the batch share, so count each logged_as once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "input_tokens", "output_tokens", "logged_as"],
+      "properties": {
+        "requests": {"type": "integer", "minimum": 0},
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "logged_as": {"type": "string", "minLength": 1, "maxLength": 200}
+      }
+    }
+  }
+}

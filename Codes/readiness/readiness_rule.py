@@ -17,12 +17,22 @@ A survey is ready when three things are true:
   2. The last doc check left no classified document unfiled.
   3. The waivers that the last doc check applied are still the active
      waivers. A waiver counts only where a check applies it: the doc
-     check applies a waiver to a file directly in Doc. data-check reads
-     no waiver, so a waiver on a data file settles nothing.
+     check applies a waiver to a file directly in Doc.
+
+A waiver on a data file applies only to a file in Data/Original, and it
+moves the file into Data/Original/Archive (survey_tools.waive). No check
+reads an archive (survey_paths.is_archived), so the rule needs no list of
+waived files: the next data-check run does not see the file. The verdict
+names each moved file in ``caveats`` with its reason. CHANGED
+(2026-10-15, data waiver): data-check read no waiver, and a waiver on a
+data file settled nothing. The owner, 2026-10-15: "the waived data file is
+only in Original... and the waived data file goes to Archive, that should
+be ensured... so tahat it doesnt affect harmonization-prep".
 
 The module writes nothing. It never reads readiness_assessment.json or
-any other saved verdict. It reads the two run logs, waivers.json and the
-names of the files directly in Doc. The doc check's own waiver functions
+any other saved verdict. It reads the two run logs, waivers.json, the
+names of the files directly in Doc and the names of the waived files in
+Data/Original/Archive. The doc check's own waiver functions
 hash the waived files directly in Doc, which is the only file content
 that this module causes to be read.
 
@@ -70,10 +80,18 @@ RULE_TEXT = ("ready = the last data-check run says OK, the last doc check "
 # CHANGED (2026-10-06, archive rule): the advice named Data/Archive. A data
 # file goes into the Archive of its own folder. The owner, 2026-10-04: "It
 # should not create the Archive in Data or Doc top folders".
-WHY_DATA = ("data-check does not read waivers. A waiver on a data file does "
-            "not let harmonization-prep start. Convert the file or move it "
-            "to the Archive of its own folder, Data/Original/Archive or "
-            "Data/Stata/Archive.")
+# CHANGED (2026-10-15, data waiver): WHY_DATA said that data-check reads no
+# waiver and that a waiver on a data file does not let harmonization-prep
+# start. A waiver on a data file in Data/Original now moves the file to
+# Data/Original/Archive. WHY_DATA is for a recorded data waiver that moved
+# nothing, such as a waiver from before this change.
+WHY_DATA = ("this waiver moved nothing, so it changes nothing. A waiver "
+            "applies to a data file in Data/Original only, and it moves the "
+            "file to Data/Original/Archive. Or move the file to the Archive "
+            "of its own folder, Data/Original/Archive or Data/Stata/Archive.")
+# A waiver that moved a data file, whose file is not in the archive now.
+WHY_DATA_GONE = ("the waived file is no longer in the archive, so the "
+                 "waiver changes nothing.")
 WHY_SUBFOLDER = "the doc check reads waivers only for files directly in Doc."
 WHY_VOID = "void: the file changed after the waiver."
 WHY_SETTLED = ("settled: the file is no longer directly in Doc (filed or "
@@ -96,10 +114,16 @@ STEP_BY_STOP = {
         "Read data_check.md for each name. Keep the right copy, and move the "
         "other copy to the Archive of its own folder, Data/Original/Archive "
         "or Data/Stata/Archive."),
+    # CHANGED (2026-10-15, data waiver): the step said that a companion is
+    # never moved and that only --force passes this stop. The owner,
+    # 2026-10-15: "the waived data file goes to Archive". A waiver with
+    # the person's reason now moves the file out of the checks.
     "formats_not_read": (
-        "Keep a companion of a readable .dta where it is. A companion is "
-        "never moved. Until the companion-file rule exists, only --force "
-        "passes this stop."),
+        "Waive each file in Data/Original that no reader opens and that "
+        "the survey does not need, with your reason (waive in the chat). "
+        "The waiver moves the file to Data/Original/Archive, which no "
+        "check reads. Move such a file in Data/Stata to "
+        "Data/Stata/Archive."),
     "duplicate_file_groups": (
         "Move the extra copy in each duplicate group to the Archive of its "
         "own folder, Data/Original/Archive or Data/Stata/Archive."),
@@ -111,8 +135,12 @@ STEP_BY_STOP["names_not_checked"] = STEP_BY_STOP["names_disagreed"]
 _STEP_ORDER = ("conversions_needed", "names_disagreed", "names_not_checked",
                "formats_not_read", "duplicate_file_groups",
                "possible_variant_groups")
-STEP_DATA_WAIVERS = ("data-check does not read waivers, so a waiver on a "
-                     "data file does not let harmonization-prep start.")
+# CHANGED (2026-10-15, data waiver): the step said that data-check reads no
+# waiver, so a waiver on a data file does not let harmonization-prep start.
+STEP_DATA_WAIVERS = ("A waiver applies to a data file in Data/Original only. "
+                     "It moves the file to Data/Original/Archive, which no "
+                     "check reads, and the verdict names the file with your "
+                     "reason.")
 STEP_RERUN_DATA = "Rerun data-check (rerun_check in the chat)."
 STEP_BLOCKED = ("Fix the block. For a duplicate, archive it "
                 "(apply_proposed_action in the chat). A waiver never clears "
@@ -147,6 +175,9 @@ class Readiness:
     next_steps: list[str] = field(default_factory=list)
     waivers_used: list[str] = field(default_factory=list)
     waivers_not_counted: list[dict[str, str]] = field(default_factory=list)
+    # One line per data file that a waiver moved to Data/Original/Archive
+    # (added 2026-10-15, data waiver), from waiver_caveat.
+    caveats: list[str] = field(default_factory=list)
 
     @property
     def reasons(self) -> list[str]:
@@ -166,14 +197,18 @@ class Readiness:
             "waivers_used": list(self.waivers_used),
             "waivers_not_counted": [dict(item)
                                     for item in self.waivers_not_counted],
+            "caveats": list(self.caveats),
         }
 
     def waiver_line(self) -> str:
         """The one line a ready result prints when it relies on waivers."""
         if not self.waivers_used:
             return ""
-        return (f"readiness clear, relying on {len(self.waivers_used)} "
+        line = (f"readiness clear, relying on {len(self.waivers_used)} "
                 f"waiver(s): {', '.join(self.waivers_used)}.")
+        # Added 2026-10-15 (data waiver): the moved data files, with the
+        # reason. harmonization-prep prints this line under a ready gate.
+        return " ".join([line, *self.caveats])
 
     def _raise(self, verdict: str) -> None:
         if _STRENGTH[verdict] > _STRENGTH[self.verdict]:
@@ -374,8 +409,13 @@ def _decide_doc(result: Readiness, entry: dict[str, Any] | None) -> bool:
 
 def _decide_waivers(result: Readiness, metadata_dir: Path,
                     doc_dir: Path | None,
-                    doc_entry: dict[str, Any] | None) -> bool:
-    """Sort each waiver. True when a step asks for the doc check again."""
+                    doc_entry: dict[str, Any] | None,
+                    master: Path | None = None) -> bool:
+    """Sort each waiver. True when a step asks for the doc check again.
+
+    ``master`` is the folder that holds Data (find_master). The rule tests
+    only that a moved data file is in the archive. It reads no data file.
+    """
     store = metadata_dir / "waivers.json"
     entries, store_error = _read_store(store)
     rerun = False
@@ -411,7 +451,18 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
         parent = _waiver_parent(entry)
         name = PurePosixPath(target).name
         if parent == "Data" or target.startswith("Data/"):
-            why = WHY_DATA
+            # CHANGED (2026-10-15, data waiver): every data waiver had
+            # WHY_DATA. A waiver that moved its file to the archive is a
+            # caveat while the file is there.
+            if not moved_data_waiver(entry):
+                why = WHY_DATA
+            elif master is not None and (master / target).is_file():
+                if target not in result.waivers_used:
+                    result.waivers_used.append(target)
+                    result.caveats.append(waiver_caveat(entry))
+                continue
+            else:
+                why = WHY_DATA_GONE
         elif parent != "Doc":
             why = WHY_SUBFOLDER
         elif doc_dir is None:
@@ -450,6 +501,77 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
     return rerun
 
 
+def moved_data_waiver(entry: dict[str, Any]) -> bool:
+    """True for a waiver that moved its data file to Data/Original/Archive.
+
+    survey_tools.waive writes moved_from and moved_to on such an entry, and
+    the target is the new path (added 2026-10-15, data waiver)."""
+    return bool(entry.get("moved_from")) and bool(entry.get("moved_to"))
+
+
+def waiver_caveat(entry: dict[str, Any]) -> str:
+    """The one line about a data file that a waiver moved to the archive.
+
+    For example "LFS_2019.sav: waived by you on 2026-10-15 and moved to
+    Data/Original/Archive: unreadable copy of the Stata file." Only
+    printable characters of the record reach the line. Added 2026-10-15
+    (data waiver).
+    """
+    def plain(value: Any) -> str:
+        text = " ".join(str(value or "").split())
+        return "".join(ch for ch in text if ch.isprintable())
+
+    before = PurePosixPath(plain(entry.get("moved_from")).replace("\\", "/"))
+    after = PurePosixPath(_waiver_target(entry))
+    name = plain(entry.get("file")) or before.name
+    date = plain(entry.get("recorded_on"))[:10] or "an unknown date"
+    renamed = f" as {after.name}" if after.name != name else ""
+    reason = plain(entry.get("reason")).rstrip(".") or "no reason recorded"
+    return (f"{name}: waived by you on {date} and moved to "
+            f"{after.parent}{renamed}: {reason}.")
+
+
+def data_waiver_caveats(metadata_dir: Path | str,
+                        master: Path | str | None) -> list[str]:
+    """The caveat of each moved data file that is in the archive now.
+
+    data-check prints these lines in its report. ``master`` is the folder
+    that holds Data. A corrupt store gives no line: the readiness rule
+    says that the store is corrupt. Added 2026-10-15 (data waiver).
+    """
+    if master is None:
+        return []
+    entries, error = _read_store(Path(metadata_dir) / "waivers.json")
+    if error:
+        return []
+    lines: list[str] = []
+    for entry in entries:
+        if (isinstance(entry, dict) and moved_data_waiver(entry)
+                and _waiver_target(entry).startswith("Data/")
+                and (Path(master) / _waiver_target(entry)).is_file()):
+            line = waiver_caveat(entry)
+            if line not in lines:
+                lines.append(line)
+    return lines
+
+
+def find_master(survey: Path | str) -> Path | None:
+    """The folder that holds Data: *_M, then the survey, then */.
+
+    The search order of find_doc_dir, for Data. Added 2026-10-15 (data
+    waiver)."""
+    survey = Path(survey)
+    try:
+        candidates = (*sorted(survey.glob("*_M/Data")), survey / "Data",
+                      *sorted(survey.glob("*/Data")))
+        for candidate in candidates:
+            if candidate.is_dir():
+                return candidate.parent
+    except OSError:
+        return None
+    return None
+
+
 def _waiver_target(entry: dict[str, Any]) -> str:
     return str(entry.get("target") or "").replace("\\", "/").strip().strip("/")
 
@@ -476,8 +598,11 @@ def decide_readiness(metadata_dir: Path | str, survey: Path | str,
     found = Path(doc_dir) if doc_dir else find_doc_dir(survey)
     if found is not None and not found.is_dir():
         found = None
+    # The folder that holds Data: the one beside Doc, else find_master.
+    master = (found.parent if found is not None
+              and (found.parent / "Data").is_dir() else find_master(survey))
     rerun_doc = _decide_waivers(result, metadata_dir, found,
-                                doc_entry) or rerun_doc
+                                doc_entry, master) or rerun_doc
     if rerun_doc:
         result._step(STEP_RERUN_DOC)
     # The store step comes last, the order of the step table.

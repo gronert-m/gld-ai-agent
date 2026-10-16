@@ -46,7 +46,10 @@ compared. See archived_data and folder_archives. An archive directly inside
 Data/Original or Data/Stata is not a skipped folder. A folder named archive
 deeper inside Data/Original or Data/Stata is misplaced. It stays skipped and
 counted like any subfolder, and its line tells the person to move the files
-to the Archive of that folder. See skipped_pointer.
+to the Archive of that folder. See skipped_pointer. A file that a person
+waived in the readiness chat was moved into Data/Original/Archive by the
+waiver, and the report names it with the reason from waivers.json. See
+waived_data_files (added 2026-10-15).
 
 ONE DATASET STORED IN TWO WAYS IS A FINDING. Two .dta files in Data/Stata
 under different names can hold one dataset, for example raw codes in one and
@@ -585,6 +588,30 @@ def archived_data_line(archived: dict[str, Any] | None) -> str:
         line += (f" {parent}/{name} should be named {parent}/{DATA_ARCHIVE_DIRNAME}. "
                  "Rename the folder when convenient.")
     return line
+
+
+def waived_data_files(metadata_dir: Path, raw_folder: Path) -> list[str]:
+    """One line per data file that a waiver moved into the archive.
+
+    Added 2026-10-15 (data waiver). The owner, 2026-10-15: "the waived data
+    file is only in Original... and the waived data file goes to Archive".
+    The readiness chat moves a waived file from Data/Original into
+    Data/Original/Archive and records the waiver in waivers.json in the
+    metadata folder. The archive keeps the file out of this check (see
+    archived_data), so the lines only say why it is there, for example
+    "LFS_2019.sav: waived by you on 2026-10-15 and moved to
+    Data/Original/Archive: unreadable copy of the Stata file." The line
+    comes from readiness_rule.waiver_caveat, the words of the readiness
+    verdict. A store that cannot be read gives no line.
+    """
+    try:
+        if str(READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(READINESS_DIR))
+        import readiness_rule  # noqa: PLC0415
+
+        return readiness_rule.data_waiver_caveats(metadata_dir, raw_folder)
+    except Exception:
+        return []
 
 
 def build_file_ref(path: Path, folder: str) -> FileRef:
@@ -2006,6 +2033,12 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
         # Data/Original/Archive and Data/Stata/Archive, counted the same way.
         "folder_archives": folder_archives(raw_folder),
     }
+    # The files that a waiver moved into the archive, with the reason
+    # (added 2026-10-15). The key is absent when there is none, so the
+    # report of a survey without one is the same as before.
+    waived = waived_data_files(metadata_dir, raw_folder)
+    if waived:
+        summary["waived_data_files"] = waived
 
     decision = gate(original_dir, stata_dir)
     summary["gate"] = decision.message
@@ -2331,6 +2364,14 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
         archive_line = archived_data_line(archived)
         if archive_line:
             lines.extend([archive_line, ""])
+    waived = summary.get("waived_data_files") or []
+    if waived:
+        # Added 2026-10-15 (data waiver).
+        lines.extend(["## Waived data files", "",
+                      "A person waived each of these files in the readiness "
+                      "chat, and the waiver moved it to the archive. This "
+                      "check does not read them.", "",
+                      *(f"- {line}" for line in waived), ""])
 
     skipped = summary.get("skipped_subdirectories", []) or []
     if skipped:
@@ -2986,6 +3027,9 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path,
         archive_line = archived_data_line(archived)
         if archive_line:
             print(archive_line)
+    # Added 2026-10-15 (data waiver): the files that a waiver moved there.
+    for line in summary.get("waived_data_files") or []:
+        print(f"Waived: {line}")
 
     earlier = history_lines(metadata_dir, survey_dir)
     if earlier:

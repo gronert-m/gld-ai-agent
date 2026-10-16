@@ -11,10 +11,10 @@ of the card, and `card.result_summary` and `card.diagnostics` hold its
 counts. The first message holds no fill evidence: read a column with
 `read_column_profiles` when you need its label or its codes.
 
-Answer in plain text. Name the questions, columns, codes, labels and
-counts that you used. Never write a respondent value; give counts, codes,
-labels and names only. When you answer a question about a route of the
-card, name the route number, its label, its questions and its columns.
+Name the questions, columns, codes, labels and counts that you used.
+Never write a respondent value; give counts, codes, labels and names only.
+When you answer a question about a route of the card, name the route
+number, its label, its questions and its columns.
 
 A question about the data asks for a number of the data, for example
 "what is the minimum value of age who responded to s4aq1". A question is

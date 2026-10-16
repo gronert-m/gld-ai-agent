@@ -470,21 +470,28 @@ VERSION_PARTNERS = {
 
 # The words and the build of each construction that the run cannot execute
 # yet. The unresolved card names them, for example "needs several questions
-# (build D)".
+# (a later version of the app)".
 # CHANGED (2026-10-01, B2 new constructions): B2 runs the closed operations
 # (OPERATIONS). A calculation with an expression and no operation still
 # cannot run, and build D runs it. The card shows "needs a calculation
 # outside the closed operations (build D)" (B2 plan, decision B2-D31).
+# CHANGED (2026-10-15, no plan labels): the second part names no build of
+# the plan. Owner, 2026-10-15: "Please make sure that nothing says (build D)
+# or somethign int he runs". The card joins the parts as "needs {words}
+# ({build})" (proposal_review.unresolved_logic) and the run as "The proposal
+# needs {words}, which {build} runs." (section_run), so the second part is a
+# noun that reads in both. It was 'build D' or 'a later build'.
+LATER_VERSION = 'a later version of the app'
 STRATEGY_BUILDS = {
     'calculation_or_derivation': ('a calculation outside the closed operations',
-                                  'build D'),
-    'multi_question_construction': ('several questions', 'build D'),
+                                  LATER_VERSION),
+    'multi_question_construction': ('several questions', LATER_VERSION),
     # CHANGED (2026-10-04, build D2b): a crosswalk with a bundled table runs
     # (the operation crosswalk). A crosswalk with no operation names a table
     # that is not bundled, for example a national classification. It was
     # ('a crosswalk', 'build D').
-    'classification_crosswalk': ('a crosswalk with no bundled table', 'a later build'),
-    'imputation': ('an imputation', 'a later build'),
+    'classification_crosswalk': ('a crosswalk with no bundled table', LATER_VERSION),
+    'imputation': ('an imputation', LATER_VERSION),
 }
 
 # CHANGED (2026-09-30, B1 run loop): the parents of each agent variable. A

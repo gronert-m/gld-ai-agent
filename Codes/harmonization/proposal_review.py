@@ -2624,6 +2624,8 @@ SURVEY_BOX = "GLD HARMONIZATION · {survey}"
 # The longest card title that keeps the box at theme.WIDTH: the box adds two
 # spaces before the title, two at the end and the two border characters.
 TITLE_WIDTH = plan_page.theme.WIDTH - 6
+# The color of a question to the person (Added 2026-10-15, reply style).
+QUESTION_COLOR = plan_page.theme.QUESTION_COLOR
 
 
 def _place_ranges(numbers: Sequence[int]) -> str:
@@ -2689,24 +2691,18 @@ def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
     return textwrap.wrap(_terminal_text(text), width=width) or [""]
 
 
-NOTE_LINES = 2
-_CUT_MARK = "..."
-
-
 def _note(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
-    """One note on at most two card lines. A note that is cut ends with
-    "...".
+    """One note, folded at words on as many card lines as it needs.
 
     Added (2026-10-01, B2 new constructions, stage 3): late addition L3 of
     the B1 free simulation. A cut note stopped in the middle of a sentence
-    with no mark."""
-    pieces = _fold(text, width)
-    if len(pieces) <= NOTE_LINES:
-        return pieces
-    last = pieces[NOTE_LINES - 1]
-    if len(last) + len(_CUT_MARK) > width:
-        last = last[:width - len(_CUT_MARK)].rstrip()
-    return pieces[:NOTE_LINES - 1] + [last + _CUT_MARK]
+    with no mark.
+
+    CHANGED (2026-10-15, reply style): every folded line shows. A note kept
+    two lines and ended with "..." (NOTE_LINES and _CUT_MARK are gone).
+    The owner's rule of 2026-10-08 is no cut on the screens: "we don't like
+    trunctation"."""
+    return _fold(text, width)
 
 
 def _shared_payload(root: Path) -> tuple[dict[str, Any], Path] | None:
@@ -7638,10 +7634,12 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-02, direct instruction): the card of a proposal that
     # the [s] conversation revised names the message of the person, cut to
     # one line. Owner, 2026-10-02: "it should just do what i told it to do".
+    # CHANGED (2026-10-15, reply style): the message folds on as many lines
+    # as it needs (_note). It was cut to one line with "...".
     asked = (_terminal_text(task.get("human_review_feedback")).strip()
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
-        notes = [_cut(SET_BY_YOU + asked, LINE_LIMIT - CARD_LABEL - 4)] + notes
+        notes = _note(SET_BY_YOU + asked) + notes
     # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
     # wrote, for example a version rule that differs from the declared
     # version ("When the rule differs from the declared version, NOTES flags
@@ -7654,6 +7652,9 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-04, build D2b): the basis of the version of the pair.
     if pair is not None:
         notes = notes + version_notes(screen, pair)
+    # CHANGED (2026-10-16, resume change): a card that the resume kept for
+    # the rebuilt inputs flags the old rules and a changed number.
+    notes = carried_notes(screen, root, task) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -7753,6 +7754,42 @@ def reused_renames(task: Mapping[str, Any]) -> list[str]:
     return held
 
 
+# CHANGED (2026-10-16, resume change): the NOTES flags of a card that the
+# yes to the resume question kept for the rebuilt inputs (section_run,
+# _carried_attempt). Owner, 2026-10-15: a card under changed rules keeps
+# its approval "with the note "made under the old rules"", and a card whose
+# numbers change shows again for the person's decision.
+CARRIED_OLD_RULES = "made under the old rules"
+CARRIED_CHANGED = ("the check on the new inputs gave other numbers than "
+                   "the ones you approved before")
+
+
+def carried_notes(screen: plan_page.Screen, root: Path,
+                  task: Mapping[str, Any]) -> list[str]:
+    """The flag lines of a carried card: the old rules (task.json
+    old_rules), and other numbers than the approval of the saved attempt
+    (task.json carried_from). Any read error gives no line about the
+    numbers."""
+    source = task.get("carried_from")
+    if not isinstance(source, str) or not source:
+        return []
+    lines: list[str] = []
+    if task.get("old_rules") is True:
+        lines.append(_flagged(screen, "flag", CARRIED_OLD_RULES))
+    try:
+        before = _read_decision(_attempt_root(root.parent / source))
+        result = _read_result(root)
+        identity = before[2].get("identity") if before and before[0] == "approve" else None
+        if isinstance(identity, Mapping) and isinstance(result, Mapping) \
+                and identity.get("result_revision") != result.get("result_revision"):
+            pieces = _fold(CARRIED_CHANGED, LINE_LIMIT - CARD_LABEL - 8)
+            lines += [_flagged(screen, "flag", pieces[0]),
+                      *("  " + piece for piece in pieces[1:])]
+    except (ProposalReviewError, OSError, ValueError):
+        pass
+    return lines
+
+
 # CHANGED (2026-10-01, B4b item 28): the first NOTES line of a card whose
 # proposal came from the request with the last-request notice. Owner,
 # 2026-10-01: "i also want a note in the card saying submitted on the last
@@ -7850,8 +7887,12 @@ def unresolved_logic(proposal: Mapping[str, Any],
         if origin in {"keys_unclear", "fill_stopped"}:
             return _UNRESOLVED_LOGIC[origin], False
         strategy = task.get("strategy")
+        # CHANGED (2026-10-16, the leftover plan labels): the fallback of an
+        # unknown strategy is LATER_VERSION. It was "a later build". Owner,
+        # 2026-10-15: no build label in any text a person or a model sees.
         words, build = schema_catalog.STRATEGY_BUILDS.get(
-            strategy, (_words(strategy) or "a construction", "a later build"))
+            strategy, (_words(strategy) or "a construction",
+                       schema_catalog.LATER_VERSION))
         return f"needs {words} ({build})", False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False
@@ -8012,11 +8053,13 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-04, lstatus fix A1, F4): the message of the person
     # that the conversation followed, cut to one line (_render_variable_review
     # has the same line).
+    # CHANGED (2026-10-15, reply style): the message folds on as many lines
+    # as it needs (_note). It was cut to one line with "...".
     task = _task_record(root)
     asked = (_terminal_text(task.get("human_review_feedback")).strip()
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
-        notes = [_cut(SET_BY_YOU + asked, LINE_LIMIT - CARD_LABEL - 4)] + notes
+        notes = _note(SET_BY_YOU + asked) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -8454,9 +8497,11 @@ def review_failed_attempt(
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the key question and the
+        # note question have the question color of theme.py (cyan).
+        answer = screen.ask(prompt, color=QUESTION_COLOR)
         if answer is not None and answer.strip().casefold() == "s":
-            answer = screen.ask(_NOTE_PROMPT)
+            answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
             # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
             # printable character is no note, as on the review card.
             if answer is not None and not _terminal_text(answer).strip():
@@ -8612,7 +8657,8 @@ def review_attempt(
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(_key_prompt(screen, variable))
+        answer = screen.ask(_key_prompt(screen, variable),
+                            color=QUESTION_COLOR)
         if by_code and not talks and answer is not None \
                 and answer.strip().casefold() in {"s", "spawn"}:
             screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)
@@ -8627,7 +8673,7 @@ def review_attempt(
                 render_review(screen, root, pair)
             continue
         if answer is not None and answer.strip().casefold() == "s":
-            answer = screen.ask(_NOTE_PROMPT)
+            answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
             # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
             # printable character (an Escape and Enter) is no note, as an
             # empty line. Before, "\x1b" was saved as the note, and a paid

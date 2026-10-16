@@ -81,6 +81,10 @@ import proposal_review  # noqa: E402
 import resume_scan  # noqa: E402
 import schema_catalog  # noqa: E402
 import session_limits  # noqa: E402
+# CHANGED (2026-10-15, reply style): the fresh-run question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402 - Codes/readiness
 
 # The folder of the archives, below Work/harmonization.
 ARCHIVE_FOLDER = "archive"
@@ -124,8 +128,11 @@ FIRST_RUN = ("Then the run starts as a first run. Every find and fill is paid "
 FIRST_RUN_AGENT = ("Then {code} starts as a first run. Its find and fill are paid "
                    "again: at most {count} requests.")
 DEPENDENTS = "These approved cards of other agents use its results:"
+# CHANGED (2026-10-15, no plan labels): the rule names no decision of the
+# plan. It said "(decision D4)" after "again". Owner, 2026-10-15: "Please
+# make sure that nothing says (build D) or somethign int he runs".
 DEPENDENTS_RULE = ("When {code} gets new approvals with other results, the next "
-                   "run checks these cards again (decision D4). A card whose "
+                   "run checks these cards again. A card whose "
                    "result stays the same counts as stale. Any other card "
                    "becomes unresolved.")
 PROMPT = ("Type yes to set the saved run aside and start from scratch; any "
@@ -525,7 +532,9 @@ def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
     """One answer without its end spaces, or None at the end of input. An
     empty line shows the prompt again."""
     while True:
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the question color of
+        # theme.py (cyan).
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             screen.asking = False
@@ -607,9 +616,9 @@ def confirm(survey: Path | str, screen: plan_page.Screen, *,
             now: Callable[[], datetime] = datetime.now) -> Outcome:
     """Show what a fresh run sets aside, ask for a typed yes, and move it.
 
-    "nothing" when there is no saved work (no question), "kept" for any
-    answer other than yes and for the end of input, "moved" after the
-    move, and "failed" when the move failed."""
+    "nothing" when there is no saved work (no question), "kept" for an
+    answer that is not a yes (ui.is_yes) and for the end of input,
+    "moved" after the move, and "failed" when the move failed."""
     try:
         plan = scan(survey, section=section)
     except FreshRunError as error:
@@ -620,7 +629,7 @@ def confirm(survey: Path | str, screen: plan_page.Screen, *,
         return Outcome("nothing")
     prompt = PROMPT_AGENT.format(code=plan.section) if plan.section else PROMPT
     answer = _answer(screen, prompt)
-    if answer is None or answer.casefold() != "yes":
+    if answer is None or not ui.is_yes(answer):
         screen.mark("flag", KEPT, whole=True)
         return Outcome("kept")
     try:

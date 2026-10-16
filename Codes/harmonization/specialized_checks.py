@@ -140,7 +140,11 @@ def _age(run):
 # the checks, and build D can call _household_groups for the two variables.
 # CHANGED (2026-10-02, build D head rule): relationharm has its head check
 # now (_household_heads). relationcs keeps the review line.
-HOUSEHOLD_CHECKS_WAIT = 'The household checks wait for build D.'
+# CHANGED (2026-10-15, no plan labels): the line names no build of the plan.
+# It was "The household checks wait for build D." Owner, 2026-10-15: "Please
+# make sure that nothing says (build D) or somethign int he runs". A saved
+# checker.json keeps its old line, because the record does not change.
+HOUSEHOLD_CHECKS_WAIT = 'The run does not do the household checks of this variable yet.'
 HEAD_CHECK = ('Each household has exactly one head after the head rule. A '
               'household with no relationharm value does not count.')
 
