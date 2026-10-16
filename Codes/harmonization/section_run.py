@@ -159,6 +159,12 @@ card shows like a model card, with [a] [s] [k] [c]: [s] opens the
 conversation with the agent (_TALK_FROM), and a parent with no approval
 gives "waits for", as for a model card. A survey with no plan file runs as
 before.
+
+CHANGED (2026-10-16, card log step 2). The free local stages of an
+attempt (check in run_agent) end with card_log.release_revision: an [s]
+revision that the runtime accepted gets its card event revision_accepted
+with the counts that moved, after its result exists. The screen does not
+change. A failed write gives one dim line (card_log.FAILED_LINE).
 """
 from __future__ import annotations
 
@@ -181,6 +187,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
 import approved_columns  # noqa: E402
 import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
+import card_log  # noqa: E402
 import checker_layer  # noqa: E402
 import child_screen  # noqa: E402
 import code_built  # noqa: E402
@@ -2172,14 +2179,31 @@ def run_agent(
         live.step("checking", "reading the assembled dataset")
         # CHANGED (2026-10-05, option B): lstatus runs here too, with the
         # labor-age rule (_execute_and_persist gives it _execute_lstatus).
-        if default_checks:
-            # CHANGED (2026-10-04, build D2b): the pins of a version of the
-            # pair card (pair_step).
-            return execute_and_persist(survey, payload, root, section=section,
-                                       status=tell, column_loader=held["columns"],
-                                       approved=store,
-                                       **({"pins": pins} if pins else {}))
-        return execute_and_persist(survey, payload, root)
+        try:
+            if default_checks:
+                # CHANGED (2026-10-04, build D2b): the pins of a version of
+                # the pair card (pair_step).
+                return execute_and_persist(survey, payload, root, section=section,
+                                           status=tell,
+                                           column_loader=held["columns"],
+                                           approved=store,
+                                           **({"pins": pins} if pins else {}))
+            return execute_and_persist(survey, payload, root)
+        finally:
+            # CHANGED (2026-10-16, card log step 2): the revision_accepted
+            # of an [s] revision waits for this result, for its moved
+            # counts. Nothing is written for another attempt, and nothing
+            # shows unless the write fails.
+            release_revision(root)
+
+    def release_revision(root: Path) -> None:
+        try:
+            written = card_log.release_revision(survey, root)
+        except Exception:  # noqa: BLE001 - a failed append never stops a run
+            written = False
+        if written is False:
+            live.close()
+            screen.dim(card_log.FAILED_LINE)
 
     # CHANGED (2026-10-05, option B): one payload, one section and one
     # column loader for every variable of the agent. lstatus had the LAB

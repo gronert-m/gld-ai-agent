@@ -20,6 +20,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The card log keeps every [s] talk and the reason for each change (hash: pending)
+
+What changed: the **card log** (`Work/harmonization/card-log.jsonl`) now
+records the [s] talk of a card at the moment it happens:
+
+- each message that you type, in full, and each reply of the agent, in
+  full, with the tools that it used and the cost of its requests (the
+  requests and the input and output tokens). A talk with questions only
+  had no record of its cost before. Now each reply has it;
+- each revision that the agent submits, and each revision that a check
+  refuses, with the name of the check and its message (never a data
+  value);
+- each revision that the checks accept, with three new parts. The
+  **reason for change** is one sentence of the agent, which it writes in
+  the same request as the revision, so it costs no extra request. When
+  the agent gives no reason, your last message is the reason. The exact
+  change comes from a comparison of the two proposals, for example
+  "LOGIC row 4, q31 == 4, from . missing to 1 Paid employee". The counts
+  that moved come from the two results, for example "57 people moved from
+  missing to Paid employee" (an invented example). A card with codes,
+  the lstatus card too, gives the count of each code. A card with text
+  values gives the count of each GLD value of its recode table. A card
+  with no categories, for example a wage, gives only its missing rows
+  before and after.
+
+A new command prints the history of one card in plain words, from the
+saved records and the card log together. It is free and writes no file:
+
+    python Codes/harmonization/card_log.py "<survey folder>" --show empstat
+
+Why: the owner asked to log what was set in the conversation directly,
+with no approval and no reason question: "Just log all the chats, and
+maybe like a summary of the change from the proposal... Then that should
+be also put in log". After the mockup, the owner said "Ok maybe no need to
+have an output for reason for change. Only the log".
+
+What you will see differently: nothing on the cards and nothing in the
+talk. The card has no new block, and [a] and [k] ask nothing more. If the
+card log cannot be written, the talk shows one dim line, "The card log
+could not record this step. The run goes on.", and goes on. A run from the
+mailbox has no talk, so it adds no talk events.
+
 ## Prep runs the required assembly steps in sequence (unreleased)
 
 What changed: after the label step, prep classifies the datasets, finds

@@ -56,12 +56,42 @@ A rebuilt event has a stable id (stable_id), so a second export gives the
 same ids and a database load can skip the events that it already has. A
 file that cannot be read gives one flag line and is skipped. The export
 never stops on one bad file.
+
+CHANGED (2026-10-16, card log step 2). Owner, 2026-10-16: "you should
+document directly what was set in the conversation rather than making me
+approve and provide a reason... Just log all the chats, and maybe like a
+summary of the change from the proposal... Then that should be also put in
+log", and after the mockup: "Yes that looks good. Ok maybe no need to have
+an output for reason for change. Only the log". The card does not change.
+The [s] talk (card_conversation.talk) writes the events that no record
+keeps, at the moment they happen, with TalkLog:
+
+    person_message      each message that the person types (mode, text)
+    agent_reply         each reply (mode, the full text, the tools by
+                        name and the cost of the requests of the message)
+    revision_submitted  each submit or repair call of change mode
+    revision_refused    each refused call: the check and its safe message
+    revision_accepted   the accepted revision: reason_for_change (the
+                        sentence of the agent, else the last message of
+                        the person, with reason_source), changed (the
+                        exact change, exact_changes) and moved (the counts
+                        that change between categories, or the missing
+                        count of a result with no categories,
+                        moved_counts)
+
+revision_accepted waits for the result of the revised attempt
+(hold_revision), and the card loop writes it after the execution
+(release_revision). Its event id is the stable id of acceptance.json, so a
+merge keeps one copy. ``--show VARIABLE`` prints the history of one card
+in plain words (history_lines). It is free and read only.
 """
 from __future__ import annotations
 
 import argparse
+import atexit
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 import hashlib
 import json
@@ -69,6 +99,8 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import textwrap
+import threading
 from typing import Any, Iterable, Mapping, Sequence
 import uuid
 
@@ -125,6 +157,28 @@ _RECORDS = ("acceptance.json", "failure.json", "local-failure.json",
             "checker.json", "approval.json", "skip.json", "retry.json")
 # The export.json reason of a variable that is not a card.
 _NOT_A_CARD = "outside active scope"
+# CHANGED (2026-10-16, card log step 2): the optional argument of the submit
+# tool of the [s] change mode, its source words, and the text of a GLD
+# value in the exact change.
+REASON_FIELD = "reason_for_change"
+REASON_AGENT = "agent"
+REASON_PERSON = "person_message"
+MAX_REASON_CHARS = 4000
+MISSING_TEXT = ". missing"
+KEEP_TEXT = "keep the source code"
+OUTSIDE_TEXT = "outside the codes"
+SUBMIT_TOOL = "submit_variable_proposal"
+REPAIR_TOOL = "repair_variable_proposal"
+# The statuses of a submit or repair reply that refuse the revision.
+_REFUSED = {"repair_required", "repair_failed", "refused"}
+# The check name at the end of a safe check message, for example
+# "(ValidationError at proposal:/construction)".
+_CHECK_NAME = re.compile(r"\(([A-Z][A-Za-z]{2,60}?)(?: at proposal:[^)]*)?\)\s*$")
+# A name of a column or a strategy in a submitted proposal. Another text
+# stays out of the event.
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.$-]{0,79}")
+_WORD = re.compile(r"[a-z][a-z0-9_]{0,59}")
+_KEEP = object()
 
 
 class CardLogError(Exception):
@@ -278,6 +332,574 @@ def stable_id(survey: str, variable: str, attempt_id: str | None,
     return str(uuid.uuid5(NAMESPACE, name))
 
 
+# ---------------------------------------------------------------------------
+# the live events of the [s] talk (Added 2026-10-16, card log step 2)
+# ---------------------------------------------------------------------------
+
+_RUN: list[str] = []
+_RUN_LOCK = threading.Lock()
+
+
+def run_id() -> str:
+    """The run id of the live events of this process: the UTC time of the
+    first call, in the form of runlog.new_run_id. One harmonization command
+    is one process, so its events share one run id."""
+    with _RUN_LOCK:
+        if not _RUN:
+            _RUN.append(datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))
+        return _RUN[0]
+
+
+def cost(requests: int, input_tokens: int, output_tokens: int,
+         logged_as: str) -> dict[str, Any]:
+    """The payload.cost of the schema: the requests and the tokens, and the
+    attempt id of the request-log lines."""
+    return {"requests": _count(requests), "input_tokens": _count(input_tokens),
+            "output_tokens": _count(output_tokens), "logged_as": str(logged_as)}
+
+
+class TalkLog:
+    """The live card events of one [s] talk on one card.
+
+    Every event names the card attempt (the attempt that the person talks
+    to). A revision event names the attempt of the revision and has the
+    card attempt as its parent. A write never raises: a failed write sets
+    ``failed``, and warn() then prints FAILED_LINE once in the talk. The
+    writes of the worker thread of a turn only set the flag, so the dim
+    line comes in the main thread."""
+
+    def __init__(self, survey: Path | str, *, variable: str, section: str,
+                 card_attempt: Path | str) -> None:
+        self.survey = Path(survey)
+        self.variable = str(variable)
+        self.card = Path(card_attempt)
+        self.agent = _agent(self.variable, {"section": str(section)})
+        self.survey_id = survey_id(self.survey)
+        self.run_id = run_id()
+        self.failed = False
+        self._warned = False
+
+    def event(self, event: str, actor: str, payload: Mapping[str, Any], *,
+              attempt_id: str | None = None, parent: str | None = None,
+              at: str | None = None, event_id: str | None = None) -> dict[str, Any]:
+        """One event of this talk. The attempt is the card attempt unless
+        the caller gives another one."""
+        return make_event(
+            survey_id=self.survey_id, run_id=self.run_id, agent=self.agent,
+            variable=self.variable, event=event, actor=actor, payload=payload,
+            attempt_id=attempt_id if attempt_id is not None else self.card.name,
+            parent_attempt_id=parent, at=at, event_id=event_id)
+
+    def append(self, event: Mapping[str, Any]) -> bool:
+        try:
+            written = append_event(self.survey, event)
+        except Exception:  # noqa: BLE001 - a failed append never stops a run
+            written = False
+        if not written:
+            self.failed = True
+        return written
+
+    def write(self, event: str, actor: str, payload: Mapping[str, Any],
+              **envelope: Any) -> bool:
+        try:
+            item = self.event(event, actor, payload, **envelope)
+        except Exception:  # noqa: BLE001 - a failed append never stops a run
+            self.failed = True
+            return False
+        return self.append(item)
+
+    def message(self, mode: str, text: str) -> bool:
+        """person_message: one message that the person typed, in full."""
+        return self.write("person_message", "person",
+                          {"mode": str(mode), "text": str(text)})
+
+    def reply(self, mode: str, text: str, tools: Sequence[str],
+              spent: Mapping[str, Any] | None) -> bool:
+        """agent_reply: the full reply of one message, the tools that its
+        requests used, and their cost. An empty reply has no text."""
+        payload: dict[str, Any] = {"mode": str(mode),
+                                   "tools": [str(name) for name in tools]}
+        if str(text).strip():
+            payload["text"] = str(text)
+        if spent is not None:
+            payload["cost"] = dict(spent)
+        return self.write("agent_reply", "model", payload)
+
+    def warn(self, screen: Any) -> None:
+        """One dim FAILED_LINE after the first failed write of the talk."""
+        if not self.failed or self._warned:
+            return
+        self._warned = True
+        try:
+            screen.dim(FAILED_LINE)
+        except Exception:  # noqa: BLE001 - the line is only a display
+            pass
+
+
+def _reply_object(reply: Any) -> dict[str, Any]:
+    try:
+        value = json.loads(str(reply))
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def revision_status(reply: Any) -> str | None:
+    """The status of the reply of a submit or repair call, or None."""
+    return _text(_reply_object(reply).get("status"))
+
+
+def submitted_payload(tool: str, arguments: Any) -> dict[str, Any]:
+    """The payload of revision_submitted: the tool, and for a submission
+    the strategy, the source columns and the count of mapping rows. A name
+    that is not a plain name stays out."""
+    payload: dict[str, Any] = {"tool": tool if tool in (SUBMIT_TOOL, REPAIR_TOOL)
+                               else "unknown_tool"}
+    arguments = arguments if isinstance(arguments, Mapping) else {}
+    if tool == SUBMIT_TOOL and isinstance(arguments.get("proposal"), Mapping):
+        proposal = arguments["proposal"]
+        strategy = _strategy(proposal)
+        if strategy and _WORD.fullmatch(strategy):
+            payload["strategy"] = strategy
+        payload["source_ids"] = [name for name in _source_ids(proposal)
+                                 if _NAME.fullmatch(name)]
+        mapping = (_construction(proposal) or {}).get("mapping")
+        payload["mapping_rows"] = len(mapping) if isinstance(mapping, list) else 0
+    if tool == REPAIR_TOOL and isinstance(arguments.get("patch"), list):
+        payload["operations"] = len(arguments["patch"])
+    return payload
+
+
+def refused_payload(tool: str, reply: Any = None,
+                    error: BaseException | None = None) -> dict[str, Any] | None:
+    """The payload of revision_refused, or None when the reply does not
+    refuse the call. It holds the status, the check that refused it (the
+    error code at the end of the safe message of the local check, or
+    "submission rule" for a refusal of the call) and that message. The
+    runtime builds the message from the validator metadata and never from
+    the rejected value. An error that went up gives its type only."""
+    tool = tool if tool in (SUBMIT_TOOL, REPAIR_TOOL) else "unknown_tool"
+    if error is not None:
+        return {"tool": tool, "status": "failed",
+                "check": type(error).__name__[:80]}
+    answer = _reply_object(reply)
+    status = _text(answer.get("status"))
+    if status not in _REFUSED:
+        return None
+    payload: dict[str, Any] = {"tool": tool, "status": status}
+    message = _text(answer.get("detail")) or _text(answer.get("reason"))
+    found = _CHECK_NAME.search(message or "")
+    payload["check"] = found.group(1) if found else (
+        "submission rule" if status == "refused" else "local check")
+    if message:
+        payload["message"] = " ".join(message.split())[:600]
+    locations = answer.get("locations")
+    if isinstance(locations, list):
+        payload["locations"] = [item for item in locations
+                                if isinstance(item, str) and len(item) <= 200][:20]
+    return payload
+
+
+def _key_order(key: str) -> tuple:
+    """Numeric code keys by value, the other keys as text (the order of
+    the recode table of the card, proposal_review._key_order)."""
+    try:
+        number = Decimal(key)
+    except (InvalidOperation, ValueError):
+        return (1, Decimal(0), key)
+    return (0, number, "") if number.is_finite() else (1, Decimal(0), key)
+
+
+def _numeric_key(key: str) -> bool:
+    return _key_order(key)[0] == 0
+
+
+def _stored(value: Any, kind: Any = None) -> str:
+    try:
+        import source_labels  # noqa: PLC0415
+
+        return source_labels.stored_key(value, kind)
+    except Exception:  # noqa: BLE001 - a plain text key then
+        return str(value)
+
+
+@lru_cache(maxsize=None)
+def _labels(variable: str) -> tuple[tuple[Any, str], ...]:
+    """The GLD codes of the contract of a variable and their labels."""
+    try:
+        import checker_layer  # noqa: PLC0415
+
+        record = checker_layer.contract(variable) or {}
+    except Exception:  # noqa: BLE001 - no label then
+        return ()
+    knowledge = record.get("x-gld") if isinstance(record, Mapping) else None
+    items = knowledge.get("value_labels") if isinstance(knowledge, Mapping) else None
+    return tuple((item.get("value"), " ".join(item["label"].split()))
+                 for item in items or []
+                 if isinstance(item, Mapping) and isinstance(item.get("label"), str)
+                 and not isinstance(item.get("value"), bool))
+
+
+def _number_text(value: int | float) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value) if isinstance(value, int) else f"{value:g}"
+
+
+def _code_label(variable: str, code: Any) -> str | None:
+    """"1 Paid employee": a GLD code of the contract with its label, or
+    None when the code is not a code of the contract."""
+    if isinstance(code, bool) or not isinstance(code, (int, float)):
+        return None
+    for value, label in _labels(variable):
+        if isinstance(value, (int, float)) and value == code:
+            return f"{_number_text(code)} {label}"
+    return None
+
+
+def _value_text(variable: str, value: Any) -> str | None:
+    """The text of one target of a recode row: a GLD code with its label,
+    ". missing", "keep the source code", or a short GLD text value. None
+    for another value, so the row gives its part only."""
+    if value is None:
+        return MISSING_TEXT
+    if value is _KEEP:
+        return KEEP_TEXT
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _code_label(variable, value) or _number_text(value)
+    if isinstance(value, str) and 0 < len(value) <= 80 and value.isprintable():
+        return value
+    return None
+
+
+def _recode(construction: Any) -> bool:
+    return (isinstance(construction, Mapping)
+            and isinstance(construction.get("source_id"), str)
+            and isinstance(construction.get("mapping"), list))
+
+
+def _recode_targets(proposal: Mapping[str, Any], kind: Any
+                    ) -> tuple[dict[str, Any], set[str], Any]:
+    """{stored key: target} of a recode, the declared missing codes of its
+    source, and the target of a code that the table does not list."""
+    construction = _construction(proposal) or {}
+    source = construction.get("source_id")
+    entry = next((item for item in proposal.get("sources") or []
+                  if isinstance(item, Mapping) and item.get("id") == source), {})
+    declared = {_stored(code, kind) for code in entry.get("missing_codes") or []
+                if code is not None}
+    targets: dict[str, Any] = {}
+    for item in construction.get("mapping") or []:
+        if not isinstance(item, Mapping):
+            continue
+        for code in item.get("source_codes") or []:
+            key = _stored(code, kind)
+            if key not in targets:
+                targets[key] = None if key in declared else item.get("target")
+    fallback = _KEEP if construction.get("unmapped") == "preserve_nonmissing_source" \
+        else None
+    return targets, declared, fallback
+
+
+def _same(left: Any, right: Any) -> bool:
+    """True when two targets are the same: 1 and 1.0 are, 1 and True and
+    1 and "1" are not."""
+    if left is _KEEP or right is _KEEP:
+        return left is right
+    if all(isinstance(value, (int, float)) and not isinstance(value, bool)
+           for value in (left, right)):
+        return left == right
+    return type(left) is type(right) and left == right
+
+
+def _names_text(values: Sequence[str]) -> str:
+    return ", ".join(values) if values else "none"
+
+
+def exact_changes(old: Mapping[str, Any], new: Mapping[str, Any], *,
+                  variable: str, observed: Iterable[str] | None = None,
+                  kind: Any = None) -> list[dict[str, str]]:
+    """The exact change from the parent proposal ``old`` to the revised
+    proposal ``new``: a list of {part, source, from, to}.
+
+    A recode row that changes its target gives its row of the recode table
+    of LOGIC ("LOGIC row 4"), the source code ("q31 == 4") and the targets
+    as GLD codes with their contract labels ("1 Paid employee", ". missing").
+    The rows are the source codes of both proposals and the observed codes
+    of the profile (``observed``), in the order of the card. A row whose
+    source code is text from the data gives its part only. The strategy and
+    the source columns give their names. Every other part that differs
+    gives its name only, as changed_parts names it. No value of the data
+    is read."""
+    items: list[dict[str, str]] = []
+    if _strategy(old) != _strategy(new):
+        items.append({"part": "strategy", "from": _strategy(old) or "none",
+                      "to": _strategy(new) or "none"})
+    if _source_ids(old) != _source_ids(new):
+        items.append({"part": "source_ids", "from": _names_text(_source_ids(old)),
+                      "to": _names_text(_source_ids(new))})
+    before, after = _construction(old), _construction(new)
+    rows = (_recode(before) and _recode(after)
+            and before.get("source_id") == after.get("source_id"))
+    if rows:
+        source = str(after["source_id"])
+        old_targets, old_declared, old_fallback = _recode_targets(old, kind)
+        new_targets, new_declared, new_fallback = _recode_targets(new, kind)
+        keys = set(old_targets) | set(new_targets) | {
+            str(key) for key in observed or ()}
+        for number, key in enumerate(sorted(keys, key=_key_order), start=1):
+            left = old_targets.get(key, None if key in old_declared else old_fallback)
+            right = new_targets.get(key, None if key in new_declared else new_fallback)
+            if _same(left, right):
+                continue
+            item = {"part": f"LOGIC row {number}"}
+            shown = (_value_text(variable, left), _value_text(variable, right))
+            if _numeric_key(key) and None not in shown \
+                    and _NAME.fullmatch(source):
+                item.update({"source": f"{source} == {key}",
+                             "from": shown[0], "to": shown[1]})
+            items.append(item)
+    for name in changed_parts(old, new):
+        if name in ("strategy", "source_ids") or (
+                rows and name.startswith("mapping row ")):
+            continue
+        items.append({"part": name})
+    return items
+
+
+def card_codes(root: Path | str, source: str) -> tuple[list[str] | None, Any]:
+    """The observed codes of a source column in the categorical profile of
+    an attempt, by stored key, and the profile kind of the column, as the
+    recode table of the card reads them. (None, None) when the profile
+    cannot tell. Counts, codes and labels only: no data row is read."""
+    try:
+        import proposal_review  # noqa: PLC0415
+
+        root = Path(root)
+        observed = proposal_review._observed_codes(root, str(source))
+        kind = proposal_review._column_kinds(root).get(str(source))
+    except Exception:  # noqa: BLE001 - the rows are the listed codes then
+        return None, None
+    return (list(observed) if observed is not None else None), kind
+
+
+def _mapping_targets(proposal: Any) -> set[str]:
+    """The text targets of the recode table of a proposal: the GLD values
+    that a values result can count."""
+    construction = _construction(proposal) if isinstance(proposal, Mapping) else None
+    if not _recode(construction):
+        return set()
+    return {item["target"] for item in construction["mapping"]
+            if isinstance(item, Mapping) and isinstance(item.get("target"), str)}
+
+
+def _category_counts(variable: str, result: Any, proposal: Any = None
+                     ) -> tuple[dict[str, int], bool] | None:
+    """The count of each category of a result summary and True, or only
+    the missing count and False for a form with no categories, or None.
+
+    The codes form gives each GLD code of the contract, with the contract
+    label, then ". missing" and the rows outside the codes. The lstatus
+    summary has no form, but it has the codes form. The values form, and
+    the short text table of the counts form, give each value and
+    ". missing" when each listed value is a target of the recode table of
+    ``proposal`` (the proposal of the result). Else, and for another form
+    with missing_rows (numbers, long text, weights), the result gives
+    ". missing" only. The names come from the contract or the proposal,
+    never from result.json alone, so no respondent value comes out."""
+    summary = result.get("summary") if isinstance(result, Mapping) else None
+    if not isinstance(summary, Mapping):
+        return None
+
+    def rows(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) \
+            and value >= 0 else None
+
+    form = summary.get("form")
+    if form is None and "form" not in summary \
+            and {"distribution", "unexpected_rows"} <= set(summary):
+        form = "codes"
+    if form == "codes":
+        counts: dict[str, int] = {}
+        for item in summary.get("distribution") or []:
+            if not isinstance(item, Mapping) or rows(item.get("rows")) is None:
+                continue
+            code = item.get("code")
+            name = MISSING_TEXT if code is None else _code_label(variable, code)
+            if name is not None:
+                counts[name] = counts.get(name, 0) + item["rows"]
+        outside = rows(summary.get("unexpected_rows"))
+        if outside:
+            counts[OUTSIDE_TEXT] = outside
+        return counts, True
+    missing, total = rows(summary.get("missing_rows")), rows(summary.get("total_rows"))
+    if missing is None or total is None or missing > total:
+        return None
+    listed = summary.get("distribution") if form == "values" \
+        else summary.get("values") if form == "counts" else None
+    if isinstance(listed, list):
+        targets, counts = _mapping_targets(proposal), {}
+        for item in listed:
+            value = item.get("value") if isinstance(item, Mapping) else None
+            name = _value_text(variable, value) \
+                if isinstance(value, str) and value in targets else None
+            if name is None or rows(item.get("rows")) is None:
+                break
+            counts[name] = counts.get(name, 0) + item["rows"]
+        else:
+            counts[MISSING_TEXT] = missing
+            return counts, True
+    return {MISSING_TEXT: missing}, False
+
+
+def moved_counts(variable: str, before: Any, after: Any, *,
+                 before_proposal: Any = None, after_proposal: Any = None
+                 ) -> list[dict[str, Any]] | None:
+    """The categories whose count changes from the result ``before`` to
+    the result ``after``: [{category, before, after}], counts only. A form
+    with no categories (numbers, weights, text that is not a recode target)
+    gives the missing count only, changed or not, so the history names it.
+    A text result counts the recode targets of its own proposal
+    (``before_proposal``, ``after_proposal``). None when a result has no
+    summary that code can read."""
+    old = _category_counts(variable, before, before_proposal)
+    new = _category_counts(variable, after, after_proposal)
+    if old is None or new is None:
+        return None
+    (old, categories), (new, other) = old, new
+    if not (categories and other):
+        return [{"category": MISSING_TEXT, "before": old.get(MISSING_TEXT, 0),
+                 "after": new.get(MISSING_TEXT, 0)}]
+    names = list(dict.fromkeys([*old, *new]))
+    return [{"category": name, "before": old.get(name, 0), "after": new.get(name, 0)}
+            for name in names if old.get(name, 0) != new.get(name, 0)]
+
+
+def _read_object(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def revision_event(log: TalkLog, attempt_root: Path | str, *,
+                   reason: str | None, last_message: str,
+                   spent: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The revision_accepted event of a revision that the runtime accepted
+    in ``attempt_root``, with the card attempt of ``log`` as its parent, or
+    None when its acceptance.json cannot be read.
+
+    reason_for_change is the sentence of the agent (``reason``), else the
+    last message of the person, with reason_source "agent" or
+    "person_message". changed is exact_changes of the two proposal.json
+    files. The event id is the stable id of acceptance.json, as the
+    rebuild gives it, so a merge keeps one copy. moved comes at
+    release_revision, after the result exists."""
+    attempt_root = Path(attempt_root)
+    try:
+        data = (attempt_root / "acceptance.json").read_bytes()
+        acceptance = json.loads(data.decode("utf-8"))
+        proposal_path = attempt_root / "proposal.json"
+        pointer = {"path": proposal_path.resolve().relative_to(
+                       harmonization_root(log.survey)).as_posix(),
+                   "sha256": hashlib.sha256(proposal_path.read_bytes()).hexdigest()}
+    except Exception:  # noqa: BLE001 - no event, the caller says so
+        return None
+    acceptance = acceptance if isinstance(acceptance, dict) else {}
+    old = _read_object(log.card / "proposal.json") or {}
+    new = _read_object(attempt_root / "proposal.json") or {}
+    construction = _construction(new) or {}
+    observed, kind = card_codes(log.card, construction.get("source_id")) \
+        if _recode(construction) else (None, None)
+    try:
+        changed = exact_changes(old, new, variable=log.variable,
+                                observed=observed, kind=kind)
+    except Exception:  # noqa: BLE001 - the names of the parts then
+        changed = [{"part": name} for name in changed_parts(old, new)]
+    text = " ".join(str(reason or "").split())
+    if text and len(text) <= MAX_REASON_CHARS:
+        why, source = text, REASON_AGENT
+    else:
+        why, source = str(last_message), REASON_PERSON
+    payload: dict[str, Any] = {
+        "proposal": pointer, REASON_FIELD: why, "reason_source": source,
+        "changed": changed,
+    }
+    if spent is not None:
+        payload["cost"] = dict(spent)
+    moment = parse_time(acceptance.get("accepted_at_utc"))
+    return log.event(
+        "revision_accepted", "code", payload, attempt_id=attempt_root.name,
+        parent=log.card.name,
+        at=utc_text(moment or datetime.now(timezone.utc)),
+        event_id=stable_id(log.survey_id, log.variable, attempt_root.name,
+                           "revision_accepted", hashlib.sha256(data).hexdigest()))
+
+
+# The revision_accepted events that wait for the result of their attempt:
+# {attempt folder: (the survey, the event, the card attempt folder)}.
+_HELD: dict[str, tuple[Path, dict[str, Any], Path]] = {}
+_HELD_LOCK = threading.Lock()
+
+
+def _held_key(attempt_root: Path | str) -> str:
+    try:
+        return str(Path(attempt_root).resolve())
+    except OSError:
+        return str(attempt_root)
+
+
+def hold_revision(survey: Path | str, attempt_root: Path | str,
+                  event: Mapping[str, Any], card_attempt: Path | str) -> None:
+    """Keep revision_accepted until release_revision of its attempt."""
+    with _HELD_LOCK:
+        _HELD[_held_key(attempt_root)] = (Path(survey), dict(event),
+                                          Path(card_attempt))
+
+
+def release_revision(survey: Path | str, attempt_root: Path | str) -> bool | None:
+    """Write the held revision_accepted of ``attempt_root`` with moved, the
+    counts that change from the result of the card attempt to the result
+    of the revision. None when nothing is held for the attempt, else the
+    result of the append. moved is None when a result cannot be read (for
+    example a failed execution). ``survey`` is the survey of the caller;
+    the event goes to the survey of the talk."""
+    del survey
+    with _HELD_LOCK:
+        held = _HELD.pop(_held_key(attempt_root), None)
+    if held is None:
+        return None
+    target, event, card = held
+    payload = dict(event.get("payload") or {})
+    try:
+        payload["moved"] = moved_counts(
+            str(event.get("variable")), _read_object(card / "result.json"),
+            _read_object(Path(attempt_root) / "result.json"),
+            before_proposal=_read_object(card / "proposal.json"),
+            after_proposal=_read_object(Path(attempt_root) / "proposal.json"))
+    except Exception:  # noqa: BLE001 - the event goes on with no counts
+        payload["moved"] = None
+    return append_event(target, {**event, "payload": payload})
+
+
+def flush_held() -> None:
+    """Write each held revision_accepted with moved None. It runs when the
+    process ends, so a run that stops before the execution still logs the
+    revision."""
+    with _HELD_LOCK:
+        items = list(_HELD.values())
+        _HELD.clear()
+    for target, event, _card in items:
+        payload = {**dict(event.get("payload") or {}), "moved": None}
+        append_event(target, {**event, "payload": payload})
+
+
+atexit.register(flush_held)
+
+
 def _sort_key(event: Mapping[str, Any]) -> tuple:
     moment = parse_time(event.get("at")) or datetime.min.replace(
         tzinfo=timezone.utc)
@@ -291,13 +913,44 @@ def merge(rebuilt: Iterable[Mapping[str, Any]],
     """The rebuilt history and the live card log as one list, one event
     for each event_id, sorted by time. The live event wins when both have
     the same id, because it can hold more (for example the reason of an
-    approval)."""
+    approval).
+
+    CHANGED (2026-10-16, card log step 2): when both have the same id, the
+    payload is the rebuilt payload with the keys of the live payload on
+    top, so a live revision_accepted keeps the checks and the result of the
+    rebuilt one. Before, the live event replaced the whole rebuilt event. A
+    rebuilt change message (the human_review_feedback of a revision, with
+    revision_attempt) is dropped when the live log has the same message of
+    the same card, because the [s] talk logs each message as it is typed.
+    """
     by_id: dict[str, dict[str, Any]] = {}
     for event in rebuilt:
         by_id[str(event.get("event_id"))] = dict(event)
+    said: set[tuple[str, str, str]] = set()
     for event in live:
-        by_id[str(event.get("event_id"))] = dict(event)
-    return sorted(by_id.values(), key=_sort_key)
+        key = str(event.get("event_id"))
+        held = by_id.get(key)
+        event = dict(event)
+        if held is not None and isinstance(held.get("payload"), Mapping) \
+                and isinstance(event.get("payload"), Mapping):
+            event["payload"] = {**held["payload"], **event["payload"]}
+        by_id[key] = event
+        payload = event.get("payload")
+        if event.get("event") == "person_message" and isinstance(payload, Mapping):
+            said.add((str(event.get("variable")), str(event.get("attempt_id")),
+                      str(payload.get("text"))))
+
+    def covered(event: Mapping[str, Any]) -> bool:
+        payload = event.get("payload")
+        return (event.get("event") == "person_message"
+                and event.get("run_id") == REBUILT_RUN
+                and isinstance(payload, Mapping)
+                and "revision_attempt" in payload
+                and (str(event.get("variable")), str(event.get("attempt_id")),
+                     str(payload.get("text"))) in said)
+
+    return sorted((event for event in by_id.values() if not covered(event)),
+                  key=_sort_key)
 
 
 def read_events(path: Path | str, flags: list[str] | None = None) -> list[dict[str, Any]]:
@@ -960,6 +1613,231 @@ def export(survey: Path | str, out: Path | str | None = None, *,
     return ExportResult(target, tuple(events), tuple(flags))
 
 
+# ---------------------------------------------------------------------------
+# the plain history of one card (Added 2026-10-16, card log step 2)
+# ---------------------------------------------------------------------------
+
+SHOW_WIDTH = 79
+_INDENT = " " * 7
+
+
+def _fold(first: str, text: str) -> list[str]:
+    """The lines of one entry: ``first`` (the time, or the indent) before
+    the first line, the indent before the others. Each line of the text
+    keeps its own line, and a blank line stays."""
+    lines: list[str] = []
+    for line in str(text).splitlines() or [""]:
+        lead = first if not lines else _INDENT
+        if not line.strip():
+            lines.append(lead.rstrip())
+            continue
+        lines += textwrap.wrap(line, SHOW_WIDTH, initial_indent=lead,
+                               subsequent_indent=_INDENT,
+                               break_long_words=True, break_on_hyphens=False)
+    return lines
+
+
+def _number(value: Any) -> str:
+    return f"{_count(value):,}"
+
+
+def _people(count: int) -> str:
+    return f"{count:,} {'person' if count == 1 else 'people'}"
+
+
+def _change_line(item: Any) -> str:
+    """One "Changed:" line of an item of payload.changed."""
+    if isinstance(item, str):
+        return f"Changed: {item}."
+    if not isinstance(item, Mapping) or not _text(item.get("part")):
+        return "Changed: a part of the proposal."
+    words = [str(item["part"])]
+    if _text(item.get("source")):
+        words.append(str(item["source"]))
+    if _text(item.get("from")) and _text(item.get("to")):
+        words.append(f"from {item['from']} to {item['to']}")
+    return "Changed: " + ", ".join(words) + "."
+
+
+def _moved_lines(moved: Any) -> list[str]:
+    """The counts that moved: one sentence when one category gives N people
+    to one other category, else one line with each count. The missing
+    count alone (a result with no categories) gives the missing rows
+    before and after, because the other values can change with it."""
+    if not isinstance(moved, list):
+        return []
+    items = [item for item in moved if isinstance(item, Mapping)
+             and _text(item.get("category"))]
+    if not items:
+        return ["No count changed."]
+    if len(items) == 1 and items[0]["category"] == MISSING_TEXT:
+        return [f"Missing rows: {_number(items[0].get('before'))} before, "
+                f"{_number(items[0].get('after'))} after."]
+    if len(items) == 2:
+        down, up = sorted(items, key=lambda item: _count(item.get("after"))
+                          - _count(item.get("before")))
+        lost = _count(down.get("before")) - _count(down.get("after"))
+        gained = _count(up.get("after")) - _count(up.get("before"))
+        if lost > 0 and lost == gained:
+            return [f"{_people(lost)} moved from {down['category']} to "
+                    f"{up['category']}."]
+    return ["Counts: " + "; ".join(
+        f"{item['category']} {_number(item.get('before'))} to "
+        f"{_number(item.get('after'))}" for item in items) + "."]
+
+
+def _words(value: Any) -> str:
+    return str(value).replace("_", " ") if _text(value) else ""
+
+
+def _entry(event: Mapping[str, Any]) -> list[str] | None:
+    """The plain words of one event: the first line, then the more lines
+    (each one a separate entry under the indent). None for an event that
+    the view leaves out (revision_submitted, card_shown)."""
+    kind = event.get("event")
+    payload = event.get("payload")
+    payload = payload if isinstance(payload, Mapping) else {}
+    if kind in ("proposal_accepted", "proposal_submitted"):
+        sources = [name for name in payload.get("source_ids") or []
+                   if isinstance(name, str)]
+        strategy = _words(payload.get("strategy")) or "a proposal"
+        rows = _count(payload.get("mapping_rows"))
+        who = "Code made" if _text(payload.get("origin")) else "The agent proposed"
+        text = f"{who} {strategy}" + (f" of {', '.join(sources)}" if sources else "")
+        if rows:
+            text += f" with {rows} mapping row{'' if rows == 1 else 's'}"
+        return [text + "."]
+    if kind in ("proposal_refused", "revision_refused"):
+        what = "proposal" if kind == "proposal_refused" else "revision"
+        check = _text(payload.get("check")) or _text(payload.get("error_type")) \
+            or _text(payload.get("status")) or "a check"
+        lines = [f"The check refused the {what} ({check})."]
+        message = _text(payload.get("message")) or _text(payload.get("reason"))
+        if message:
+            lines.append(message)
+        return lines
+    if kind == "person_message":
+        lead = {"note": "Your note", "retry": "You asked for a retry"}.get(
+            payload.get("mode"), "You said")
+        return [f"{lead}: {payload.get('text', '')}"]
+    if kind == "agent_reply":
+        text = _text(payload.get("text"))
+        return [f"The agent replied: {text}" if text
+                else "The agent replied with no text."]
+    if kind == "change_requested":
+        return ["The agent asked for a change session."]
+    if kind == "revision_accepted":
+        lines = ["The agent revised the proposal."]
+        reason = _text(payload.get(REASON_FIELD))
+        if reason:
+            lead = "Reason for change" if payload.get("reason_source") != REASON_PERSON \
+                else "Reason for change (your message)"
+            lines.append(f"{lead}: {reason}")
+        changed = payload.get("changed")
+        if isinstance(changed, list):
+            shown = [item for item in changed
+                     if isinstance(item, str) or (isinstance(item, Mapping)
+                                                  and _text(item.get("from")))]
+            names = [str(item.get("part")) for item in changed
+                     if isinstance(item, Mapping) and not _text(item.get("from"))
+                     and _text(item.get("part"))]
+            lines += [_change_line(item) for item in shown]
+            if names:
+                lines.append("Other changed parts: " + ", ".join(names) + ".")
+        return lines + _moved_lines(payload.get("moved"))
+    if kind == "approved":
+        lines = ["You approved it."]
+        checks = [name for name in payload.get("acknowledged") or []
+                  if isinstance(name, str)]
+        if checks:
+            lines.append("Checks with a review mark: " + ", ".join(checks) + ".")
+        return lines
+    if kind == "skipped":
+        return ["You skipped it."]
+    if kind == "reopened":
+        return ["You opened it again."]
+    if kind == "retry_requested":
+        return ["You asked for a retry."]
+    if kind == "result_changed":
+        return ["The result changed."]
+    if kind == "exported":
+        do_file = payload.get("do_file")
+        name = _text(do_file.get("name")) if isinstance(do_file, Mapping) else None
+        if payload.get("included") is True:
+            return ["The export included it" + (f" in {name}." if name else ".")]
+        return [f"The export left it out ({_words(payload.get('pending')) or 'pending'})."]
+    if kind == "resume_answer":
+        return [f"You answered the resume question: {payload.get('answer')}."]
+    return None
+
+
+def total_cost(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """The requests and the tokens of the events, each request once.
+
+    The replies of a talk hold the cost of each message, and the revision
+    of the talk holds the cost of its whole session with the same
+    logged_as. A section fill gives the same batch cost to each variable of
+    the batch. So each logged_as counts once: the sum of its replies when
+    it has replies, else the largest cost of its other events."""
+    replies: dict[str, dict[str, int]] = {}
+    others: dict[str, dict[str, int]] = {}
+    for event in events:
+        payload = event.get("payload")
+        spent = payload.get("cost") if isinstance(payload, Mapping) else None
+        if not isinstance(spent, Mapping):
+            continue
+        key = str(spent.get("logged_as"))
+        numbers = {name: _count(spent.get(name))
+                   for name in ("requests", "input_tokens", "output_tokens")}
+        if event.get("event") == "agent_reply":
+            total = replies.setdefault(key, dict.fromkeys(numbers, 0))
+            for name, value in numbers.items():
+                total[name] += value
+        elif key not in others or numbers["requests"] > others[key]["requests"]:
+            others[key] = numbers
+    total = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+    for key in {**others, **replies}:
+        for name, value in (replies.get(key) or others[key]).items():
+            total[name] += value
+    return total
+
+
+def history_lines(survey: Path | str, variable: str) -> tuple[list[str], list[str]]:
+    """The plain history of the card of ``variable`` and the flag lines.
+
+    It merges the rebuilt card history and the live card log, keeps the
+    events of the variable in time order, and gives one entry for each
+    event: the time (UTC), then the plain words. The date comes on its own
+    line when it changes. The last line gives the total cost. It writes
+    nothing and sends no model request."""
+    survey = Path(survey).resolve()
+    rebuilt, flags = rebuild(survey)
+    events = [event for event in merge(rebuilt, read_events(log_path(survey), flags))
+              if event.get("variable") == variable]
+    lines = [f"{variable}, {survey_id(survey)} (times in UTC)", ""]
+    if not events:
+        return lines + ["No card event names this variable."], flags
+    day = None
+    for event in events:
+        entry = _entry(event)
+        if entry is None:
+            continue
+        moment = parse_time(event.get("at"))
+        if moment is not None and moment.date() != day:
+            day = moment.date()
+            lines.append(day.isoformat())
+        stamp = (moment.strftime("%H:%M") if moment is not None else "--:--") + "  "
+        lines += _fold(stamp, entry[0])
+        for more in entry[1:]:
+            lines += _fold(_INDENT, more)
+    spent = total_cost(events)
+    lines += ["", f"Cost: {_number(spent['requests'])} request"
+              f"{'' if spent['requests'] == 1 else 's'}, "
+              f"{_number(spent['input_tokens'])} input tokens and "
+              f"{_number(spent['output_tokens'])} output tokens."]
+    return lines, flags
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="card_log.py",
@@ -970,11 +1848,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                                        "<Work>/harmonization/" + HISTORY_NAME + ")"))
     parser.add_argument("--merge", action="store_true",
                         help="add the events of the live card log (" + LOG_NAME + ")")
+    # CHANGED (2026-10-16, card log step 2): the plain history of one card.
+    parser.add_argument("--show", metavar="VARIABLE",
+                        help=("print the history of the card of VARIABLE in "
+                              "plain words; it writes no file"))
     args = parser.parse_args(argv)
     survey = Path(args.survey)
     if not survey.is_dir():
         print("card_log: the survey folder does not exist.", file=sys.stderr)
         return 2
+    if args.show is not None:
+        if not _VARIABLE.fullmatch(args.show):
+            print("card_log: --show needs a variable name, for example empstat.",
+                  file=sys.stderr)
+            return 2
+        try:
+            lines, flags = history_lines(survey, args.show)
+        except (CardLogError, OSError) as error:
+            print(f"card_log: {error}", file=sys.stderr)
+            return 1
+        for line in [*lines, *([""] + flags if flags else [])]:
+            print(line)
+        return 0
     try:
         result = export(survey, args.out, merge_live=args.merge)
     except (CardLogError, OSError) as error:
