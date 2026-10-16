@@ -515,8 +515,9 @@ If you give the master folder or the harmonized folder,
   accept `y`. The `harmonization` plan page accepts only `yes`. The doc-review
   question `Classify the <n> new file(s)?` also accepts only `yes`. It reads
   `y` as no, and the files wait for the next run. In `harmonization`, the
-  questionnaire question and the rebuild question also accept only `yes`.
-  Any other answer stops the run before the first billable step.
+  questionnaire question also accepts only `yes`, and the resume question
+  accepts `yes` or `fresh`. Any other answer stops the run before the first
+  billable step.
 - Press Enter to skip a step. At the `harmonization` plan page, Enter shows
   the question again.
 - Type `back` to return to the question before, on the readiness and prep
@@ -717,7 +718,8 @@ The whole-survey command goes through these steps:
    - If `Doc\Questionnaires` holds two or more files, the screen asks you to
      confirm that they all belong to the survey. Any answer other than `yes`
      stops the run.
-   - After a code update, the screen can ask the rebuild question. Part 3
+   - After a change since you stopped (a new file, a new prep run, a label
+     change or a code update), the screen asks the resume question. Part 3
      explains it.
    - The screen asks
      `Fetch the benchmark rates and the population for ABC 2024?`. This step
@@ -833,14 +835,18 @@ repository, the pull can stop.
 
 Read the new entries at the top of `CHANGELOG.md`. They say in plain words
 what changed. An entry also says when a change makes `harmonization` ask the
-rebuild question.
+resume question.
 
-The rebuild question comes after some updates. An update can stop the saved
-work of one or more agents from loading. The next `harmonization` run then
-asks `Type yes to rebuild and run them again; any other answer stops the run.`
-A yes runs those agents again, and that is billable. The run does not reuse
-the decided cards of those agents. Any other answer stops the run before the
-first billable step, and the run keeps the saved work.
+The resume question comes after a change since you stopped: a new or
+removed file in `Doc\Questionnaires`, a new prep run, a label change or a
+code update. The screen names the change exactly and counts your decided
+cards. Then it asks `Continue from <variable> with your saved work?` and
+`Type yes to continue, or fresh to run the finds and fills again
+(billable):`. A yes is free: the run keeps the decided cards and checks
+them again on the new inputs. A card whose numbers change shows again for
+your decision. `fresh` runs the changed agents again, and that is billable.
+Any other answer stops the run before the first billable step, and the run
+keeps the saved work.
 
 The short commands keep working after a pull. Run
 `python Codes\remote\setup_shortcuts.py` again only after you move the

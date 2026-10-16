@@ -549,16 +549,18 @@ def asks_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
     return not (args.docs_live is False and args.no_chat)
 
 
-# Said at the foot of every confirmation box. No prompt used to state what
-# a no was, and every gate tests for the exact word, so a reader who typed
-# "y" was declined by one dim line that scrolled away.
+# CHANGED (2026-10-16): the confirmation boxes of this file no longer show
+# this sentence. The owner, 2026-10-15: "No need to mention that in the
+# console (like anyhting yes, y, yeah is recognized... tahts so ai)".
+# Every gate reads the answer with ui.is_yes. The constant stays only for
+# run_harmonization_prep.py, which imports it and belongs to the prep agent.
 CONSENT_CONTRACT = "Yes, y or yeah all mean yes. Anything else means no, including Enter."
 
 
 def ask_to(action: str, lines: list[str], title: str) -> bool:
     """Show a confirmation box and read the answer. One shape for every
     gate that spends money or writes a file."""
-    ui.confirm_panel(title, [*lines, "", CONSENT_CONTRACT])
+    ui.confirm_panel(title, list(lines))
     try:
         answer = ui.ask(f"  Type yes to {action}: ")
     except EOFError:
@@ -1216,8 +1218,15 @@ def closing_lines(doc_items: list[str], data_items: list[str],
     next_line = (f"next: harmonization-prep {survey} for the label check, "
                  "the variable labels, the dataset classification and the "
                  "assembly", "dim")
+    # Added 2026-10-15 (data waiver): the data files that a waiver moved to
+    # Data/Original/Archive, with the reason, under a ready verdict.
+    caveats = list(getattr(readiness, "caveats", []) or [])
     if ready:
         lines = [next_line]
+        if caveats:
+            lines.append(("Waived data files, in the archive and out of "
+                          "every check:", "yellow"))
+            lines += [(f"  - {caveat}", "") for caveat in caveats]
         items = [*doc_items, *data_items]
         if items:
             lines.append(("Also open. These do not stop harmonization-prep, "

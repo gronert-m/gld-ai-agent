@@ -52,6 +52,11 @@ for _folder in (HERE, HERE.parent / "readiness", HERE.parent / "benchmarks"):
 import benchmark_tools  # noqa: E402
 import benchmarks  # noqa: E402
 import shortlist  # noqa: E402
+import theme  # noqa: E402 - Codes/readiness
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402 - Codes/readiness
 
 STORED = "stored"
 # The result of a card (proposal_review.RESULT_RECORD).
@@ -408,12 +413,13 @@ def question(screen: Any, tokens: int | None, *, lead: str = NOT_STORED,
         text = TOKENS_UNKNOWN.format(low=REQUESTS[0], high=REQUESTS[1])
     for piece in textwrap.wrap(text, width=78):
         screen.line(piece)
-    answer = screen.ask(QUESTION)
+    # CHANGED (2026-10-15, reply style): the question color of theme.py.
+    answer = screen.ask(QUESTION, color=theme.QUESTION_COLOR)
     if answer is None:
         screen.end_prompt_line()
         screen.dim(skipped)
         return False
-    if answer.strip().casefold() in {"y", "yes"}:
+    if ui.is_yes(answer):
         return True
     screen.dim(skipped)
     return False

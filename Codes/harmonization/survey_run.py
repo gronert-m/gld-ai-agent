@@ -180,6 +180,10 @@ def run(
     state.rebuild = start.rebuild if start is not None else None
     state.resume = start.scan if start is not None else None
     state.retry = frozenset(getattr(start, "retry", None) or ())
+    # CHANGED (2026-10-16, resume change): the agents whose saved work the
+    # run keeps, after a yes to the resume question.
+    state.carry = frozenset(getattr(start, "carry", None) or ())
+    state.old_rules = frozenset(getattr(start, "old_rules", None) or ())
     try:
         try:
             schema_catalog.check_agent_table()

@@ -10,7 +10,8 @@ The pieces here follow the mock:
 
 * ``Screen`` prints the lines: the status marks (done, flag, fail),
   the dim details, the cyan start line, the yellow billable box, a
-  free question with its dim facts, and the bold prompts. The styled
+  free question with its dim facts, and the prompts in the question
+  color of theme.py (cyan, since 2026-10-15; bold before). The styled
   form needs a terminal with VT processing. The plain form (a pipe, a
   log, GLD_PLAIN, GLD_THEME=plain) prints the same words with the mark
   words ok, FAIL and flag, and no color and no glyph. In the quiet
@@ -89,15 +90,28 @@ def cost_parts(seconds: float | None, calls: int | None = None,
     return parts
 
 
+# The yes words when ui cannot be imported: a copy of ui.YES_WORDS.
+# Added (2026-10-15, reply style). A test keeps the two equal.
+FALLBACK_YES_WORDS = frozenset({
+    "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+    "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+    "sure", "ok", "okay", "yes please",
+})
+
+
 def is_yes(answer: Any) -> bool:
-    """The yes words of the readiness screens (yes, y, yeah)."""
+    """The yes words of the readiness screens (ui.is_yes)."""
     try:
         import ui  # noqa: PLC0415
 
         return bool(ui.is_yes(answer))
     except Exception:  # noqa: BLE001 - the words stay the same
-        text = str(answer or "").strip().lower().rstrip(".!, ")
-        return text in {"yes", "y", "yeah"}
+        # CHANGED (2026-10-15, reply style): the copy of
+        # ui.YES_WORDS and of ui.yes_text. It held only yes, y and
+        # yeah. A test keeps the copy equal to ui.YES_WORDS.
+        text = " ".join(str(answer or "").lower().replace(",", " ")
+                        .split()).rstrip(".!, ")
+        return text in FALLBACK_YES_WORDS
 
 
 def _drop_pending_input() -> None:
@@ -267,10 +281,14 @@ class Screen:
                 self.dim(part)
 
     def ask(self, prompt: str, ask: Callable | None = None) -> str | None:
-        """One typed line. None at the end of input. The prompt is bold
-        and indented like the other lines."""
+        """One typed line. None at the end of input. The prompt is
+        indented like the other lines.
+
+        CHANGED (2026-10-15, reply style): the prompt has the question
+        color of theme.py (cyan). It was bold."""
         pad = "  " if self.styled else ""
-        shown = pad + (self.bold(prompt) if self.styled else prompt)
+        shown = pad + (self.c(theme.QUESTION_COLOR, prompt) if self.styled
+                       else prompt)
         if ask is None:
             _drop_pending_input()
             ask = input

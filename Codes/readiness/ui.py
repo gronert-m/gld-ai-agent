@@ -14,11 +14,19 @@ Plain mode triggers when any of these hold:
 """
 from __future__ import annotations
 
+import builtins
 import os
+import re
+import shutil
 import sys
+import textwrap
 from typing import Any
 
 _console = None  # None = undecided, False = plain mode decided
+# The builtin input as it was at the import. A tool that takes
+# confirm=input binds this function when Python reads its def line, so
+# gate_confirm knows it by this name too. Added (2026-10-15, reply style).
+_BUILTIN_INPUT = builtins.input
 
 
 def _rich():
@@ -56,6 +64,39 @@ def _rich():
 def force_plain() -> None:
     global _console
     _console = False
+
+
+# The live line of a chat message (chat_status.ChatStatus), or None. Added
+# (2026-10-15, reply style). Every output of this module takes the line
+# away first (hold_live), so a reply box, a confirmation box or a question
+# never sits under it, and ask() shows it again after the typed answer.
+_LIVE: Any = None
+
+
+def set_live(line: Any) -> None:
+    """Make ``line`` the live line that the output takes away; None for
+    no line."""
+    global _LIVE
+    _LIVE = line
+
+
+def hold_live() -> None:
+    """Take the live line away, if there is one."""
+    line = _LIVE
+    if line is not None:
+        try:
+            line.hold()
+        except Exception:  # noqa: BLE001 - a live line is only a display
+            pass
+
+
+def _resume_live() -> None:
+    line = _LIVE
+    if line is not None:
+        try:
+            line.resume()
+        except Exception:  # noqa: BLE001 - a live line is only a display
+            pass
 
 
 # The markdown styles of a reply: the defaults of rich 13.7.1, the version
@@ -102,6 +143,7 @@ def reply_theme():
 
 
 def banner(text: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         from rich.panel import Panel  # noqa: PLC0415
@@ -112,6 +154,7 @@ def banner(text: str) -> None:
 
 
 def step(title: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         c.print(f"\n[bold cyan]═══ {title} ═══[/bold cyan]")
@@ -132,10 +175,12 @@ def _one_line(cell: Any) -> str:
 
 
 def say(text: str = "") -> None:
+    hold_live()
     print(text)
 
 
 def good(text: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         c.print(f"[green]{text}[/green]")
@@ -144,6 +189,7 @@ def good(text: str) -> None:
 
 
 def warn(text: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         c.print(f"[yellow]{text}[/yellow]")
@@ -190,6 +236,7 @@ def step_table(rows: list[tuple[str, str, str, str]]) -> None:
     like a clean one, and the column that carries the whole signal was the
     first thing lost.
     """
+    hold_live()
     if not rows:
         return
     cells = [[(mark, MARKS.get(mark, "")), name, _one_line(finding), elapsed]
@@ -205,6 +252,7 @@ def detail_table(title: str, columns: list[str], rows: list[list[str]],
     Plain mode prints the same cells, aligned with spaces and no box-drawing
     characters, because a captured run must stay ASCII.
     """
+    hold_live()
     if not rows:
         return
     rows = [[_one_line(cell) for cell in row] for row in rows]
@@ -287,6 +335,7 @@ def flat_table(columns: list[str], rows: list[list[Any]],
     hold belongs in footnotes() under the table. Plain mode prints the
     same cells aligned with spaces.
     """
+    hold_live()
     if not rows:
         return
     texts = [[_cell_text(cell) for cell in row] for row in rows]
@@ -355,6 +404,7 @@ def pairs(rows: list[tuple[str, Any]], indent: str = "  ") -> None:
     wraps: an answer too long for the line is cut with an ellipsis, and
     whatever it could not say belongs in a footnote.
     """
+    hold_live()
     if not rows:
         return
     labels = [str(label) for label, _ in rows]
@@ -382,6 +432,7 @@ def styled_pair(label: str, value: str, style: str = "") -> None:
     The label is the question and the value is the answer, so the colour
     belongs to the answer alone. Plain mode prints the same words.
     """
+    hold_live()
     c = _rich()
     if c:
         from rich.text import Text  # noqa: PLC0415
@@ -402,6 +453,7 @@ def numbered(items: list[tuple[str, str, str]], indent: str = "  ") -> None:
     stays plain. A long item wraps under its own text, so the number keeps
     the margin to itself. Plain mode prints the same words.
     """
+    hold_live()
     if not items:
         return
     c = _rich()
@@ -431,6 +483,7 @@ def footnotes(title: str, notes: list[str]) -> None:
     note longer than the line wraps under its own text, so the number stays
     in the margin. Plain mode prints one note per line.
     """
+    hold_live()
     if not notes:
         return
     c = _rich()
@@ -462,6 +515,7 @@ def styled(text: str, style: str = "", wrap: bool = True) -> None:
     path: rich would otherwise break it at an arbitrary character, and a
     path split mid-token cannot be selected or copied.
     """
+    hold_live()
     c = _rich()
     if c:
         from rich.text import Text  # noqa: PLC0415
@@ -482,6 +536,7 @@ def counts_table(title: str, counts: list[tuple[str, int, bool]]) -> None:
     The ``!`` is a CHARACTER, not a colour, so a piped or captured run keeps
     the same warning a person sees on the terminal.
     """
+    hold_live()
     if not counts:
         return
 
@@ -522,6 +577,7 @@ def counts_table(title: str, counts: list[tuple[str, int, bool]]) -> None:
 
 def verdict_panel(verdict: str, lines: list[str]) -> None:
     """The end-of-run readiness box. Plain mode prints the same words."""
+    hold_live()
     # The data-scoped names are what run_readiness passes now, so the word
     # in the box says which half of the run it judged.
     styles = {"ready": "green", "needs_human": "yellow", "not_ready": "red",
@@ -547,6 +603,7 @@ def confirm_panel(action: str, lines: list[str]) -> None:
 
     The words are identical to plain mode; only the frame is added.
     """
+    hold_live()
     c = _rich()
     if c:
         from rich.panel import Panel  # noqa: PLC0415
@@ -585,7 +642,15 @@ def gate_confirm(action: str, lines: list[str], confirm) -> bool:
                 safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
         shown.append("".join(safe))
     confirm_panel(action, shown)
-    return is_yes(confirm(f"  Type yes to {action}: "))
+    prompt = f"  Type yes to {action}: "
+    # CHANGED (2026-10-15, reply style): a gate that gives the builtin input
+    # (the prep tools, for example) asks through ask(), so its question has
+    # the question color of theme.py (cyan), like every other question.
+    # Owner, 2026-10-15: "they should be all consistent". A gate that gives
+    # its own function keeps it.
+    if confirm is _BUILTIN_INPUT or confirm is builtins.input:
+        return is_yes(ask(prompt))
+    return is_yes(confirm(prompt))
 
 
 # What counts as yes. ONE set, used by every gate in the pipeline, because
@@ -597,9 +662,17 @@ def gate_confirm(action: str, lines: list[str], confirm) -> bool:
 # keystroke that happens to spell an affirmative, is not a real one. What
 # IS a safety property is that silence, an empty line and anything
 # unrecognised all still mean no.
+#
+# CHANGED (2026-10-15, reply style): "sure", "ok", "okay" and "yes please"
+# are a yes too. Owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc.
+# is recognized". The screens keep "Type yes to ..." and never list the
+# words. Every gate of the pipeline calls is_yes; a module that cannot
+# import this one keeps a copy of the set, and a test keeps the copies
+# equal.
 YES_WORDS = frozenset({
     "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
     "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+    "sure", "ok", "okay", "yes please",
 })
 
 
@@ -609,9 +682,20 @@ def is_yes(answer: Any) -> bool:
     Case and surrounding space do not matter, and trailing punctuation is
     ignored, so "Yes." and " y " are both a yes. Everything else is a no,
     including an empty line, which is what a run with no keyboard gives.
+
+    CHANGED (2026-10-15, reply style): a comma or a run of spaces inside
+    the answer counts as one space, so "yes, please" is a yes. "yes no"
+    is not in the set, so it stays a no.
     """
-    text = str(answer or "").strip().lower().rstrip(".!, ")
-    return text in YES_WORDS
+    return yes_text(answer) in YES_WORDS
+
+
+def yes_text(answer: Any) -> str:
+    """The typed answer as is_yes compares it: lower case, each comma and
+    each run of spaces one space, no trailing ".", "!" or ",". Added
+    (2026-10-15, reply style)."""
+    return " ".join(str(answer or "").lower().replace(",", " ").split()
+                    ).rstrip(".!, ")
 
 
 def _drop_pending_input() -> None:
@@ -642,14 +726,135 @@ def ask(prompt: str) -> str:
 
     CHANGED (2026-10-02, screens build, option F5): the styled prompt
     escapes rich markup. rich read "[a]ccept, [e]dit, [r]eject" as three
-    markup tags, so the label review showed "ccept, dit, eject"."""
+    markup tags, so the label review showed "ccept, dit, eject".
+
+    CHANGED (2026-10-15, reply style): the prompt is the question color of
+    theme.py (cyan). It was bold magenta. Every question to the person has
+    that one color. The live line of a chat message goes away before the
+    prompt and comes back after the answer, so it never covers a
+    question."""
+    hold_live()
     _drop_pending_input()
     c = _rich()
-    if c:
-        from rich.markup import escape  # noqa: PLC0415
+    try:
+        if c:
+            from rich.markup import escape  # noqa: PLC0415
 
-        return c.input(f"[bold magenta]{escape(prompt)}[/bold magenta]")
-    return input(prompt)
+            style = _question_style()
+            return c.input(f"[{style}]{escape(prompt)}[/{style}]")
+        return input(prompt)
+    finally:
+        _resume_live()
+
+
+def _question_style() -> str:
+    """The rich style of a question: theme.QUESTION_STYLE, or cyan when
+    theme cannot be imported. Added (2026-10-15, reply style)."""
+    try:
+        import theme  # noqa: PLC0415
+
+        return str(theme.QUESTION_STYLE)
+    except Exception:  # noqa: BLE001 - the color is only a display
+        return "cyan"
+
+
+# The width of a reply on the plain screen: the width of the [s] reply lines
+# (proposal_review.LINE_LIMIT - 6). Added (2026-10-15, reply style).
+REPLY_WIDTH = 93
+# The markdown marks of a reply line. Added (2026-10-15, reply style). A
+# mark is a mark only with a space after it, so ">15 years: 4,512 people"
+# and "#3 is the code" stay as they are.
+_FENCE = re.compile(r"^\s{0,3}(?:```|~~~)")
+_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
+_BARE_QUOTE = re.compile(r"^(\s{0,3})>(?=\S)")
+_HEADING_MARK = re.compile(r"^(\s{0,3})#{1,6} (?=\S)")
+_QUOTE_MARK = re.compile(r"^(\s{0,3})> ")
+_BOLD_MARK = re.compile(r"\*\*")
+_CODE_MARK = re.compile(r"`([^`\n]*)`")
+
+
+def _printable(line: str) -> str:
+    """The line with each control character as one space, as
+    proposal_review._terminal_text makes it."""
+    return "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in line)
+
+
+def keep_lines(text: str) -> str:
+    """The reply with each of its lines kept as its own line in markdown.
+
+    Added (2026-10-15, reply style). Markdown joins two lines that have no
+    blank line between them, so a reply with one fact on each line showed
+    as one dense paragraph, and a line after a bullet joined that bullet.
+    A blank line now goes between two lines of text. Two items of one list,
+    the rows of a table and the lines of a code block stay together. A line
+    that starts with ">" and no space, such as ">15 years: 4,512 people", is
+    not a quote, so its ">" is escaped."""
+    out: list[str] = []
+    previous = ""
+    fence = False
+    table = False
+    for line in str(text).split("\n"):
+        if fence:
+            out.append(line)
+            fence = not _FENCE.match(line)
+            previous = line
+            continue
+        line = _BARE_QUOTE.sub(r"\1\\>", line)
+        if not line.strip():
+            table = False
+        elif _TABLE_RULE.match(line) and "|" in line and "|" in previous:
+            table = True
+        together = (not line.strip() or not previous.strip()
+                    or (_ITEM.match(line) and _ITEM.match(previous))
+                    or (table and "|" in line)
+                    or (line.lstrip().startswith("|")
+                        and previous.lstrip().startswith("|")))
+        if not together:
+            out.append("")
+            table = False
+        out.append(line)
+        fence = bool(_FENCE.match(line))
+        previous = line
+    return "\n".join(out)
+
+
+_REPLY_MARKDOWN: dict[str, Any] = {}
+
+
+def _reply_markdown_class():
+    """The markdown renderable of a reply: rich's Markdown, with table
+    columns that fold a long word in place of cutting it with an ellipsis.
+
+    Added (2026-10-15, reply style). The owner's rule is no cut on the
+    screens ("we don't like trunctation"). A rich without the table
+    element of 13.7.1 gets the plain Markdown, because the laptop may have
+    a newer rich."""
+    if "class" in _REPLY_MARKDOWN:
+        return _REPLY_MARKDOWN["class"]
+    from rich.markdown import Markdown  # noqa: PLC0415
+
+    chosen = Markdown
+    try:
+        from rich.markdown import TableElement  # noqa: PLC0415
+        from rich.table import Table  # noqa: PLC0415
+
+        class FoldTableElement(TableElement):
+            def __rich_console__(self, console, options):
+                for part in super().__rich_console__(console, options):
+                    if isinstance(part, Table):
+                        for column in part.columns:
+                            column.overflow = "fold"
+                    yield part
+
+        class ReplyMarkdown(Markdown):
+            elements = {**Markdown.elements, "table_open": FoldTableElement}
+
+        chosen = ReplyMarkdown
+    except Exception:  # noqa: BLE001 - another rich keeps its Markdown
+        chosen = Markdown
+    _REPLY_MARKDOWN["class"] = chosen
+    return chosen
 
 
 def reply_panel(text: str):
@@ -659,17 +864,82 @@ def reply_panel(text: str):
     chat and the [s] card conversation of harmonization show a reply with
     this one renderer. Owner, 2026-10-02: "I thought i have already fixed
     this with the previous chats where the responses are more formatted
-    see readiness and prep chats"."""
-    from rich.markdown import Markdown  # noqa: PLC0415
+    see readiness and prep chats".
+
+    CHANGED (2026-10-15, reply style): each line of the reply stays its own
+    line (keep_lines), and a table folds a long word in place of cutting
+    it (_reply_markdown_class)."""
     from rich.panel import Panel  # noqa: PLC0415
 
-    return Panel(Markdown(text), border_style="dim")
+    return Panel(_reply_markdown_class()(keep_lines(text)),
+                 border_style="dim")
+
+
+def plain_reply_lines(text: str, width: int = REPLY_WIDTH) -> list[str]:
+    """The reply as the plain screen shows it: one paragraph for each line
+    of the reply, folded at words to ``width``, with no blank line at the
+    two ends.
+
+    Added (2026-10-15, reply style), from card_conversation.reply_lines.
+    Control characters become spaces. The marks "**" and the backticks of
+    inline code go, and so do "# " and "> " at the start of a line, but a
+    mark with no space after it stays (">15 years: 4,512 people"). A folded
+    item of a list continues two spaces in. A word longer than the line,
+    such as a path, stays whole on its line. The lines of a code block keep
+    their characters and are not folded, and each fence line is a blank
+    line."""
+    lines: list[str] = []
+    fence = False
+    for raw in str(text).splitlines():
+        line = _printable(raw).rstrip()
+        if _FENCE.match(line):
+            fence = not fence
+            lines.append("")
+            continue
+        if fence:
+            lines.append(line)
+            continue
+        line = _QUOTE_MARK.sub(r"\1", _HEADING_MARK.sub(r"\1", line))
+        line = _CODE_MARK.sub(r"\1", _BOLD_MARK.sub("", line)).rstrip()
+        indent = "  " if _ITEM.match(line) else ""
+        # A word longer than the line, such as a path, stays whole, so it
+        # can be copied and a drive alias in it can still be shown as the
+        # durable folder (short_paths.durable_screen).
+        lines += (textwrap.wrap(line, width=max(int(width), 20),
+                                subsequent_indent=indent,
+                                break_long_words=False,
+                                break_on_hyphens=False)
+                  if line.strip() else [""])
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def _plain_width() -> int:
+    """REPLY_WIDTH, or the width of a narrower terminal minus one."""
+    try:
+        if sys.stdout.isatty():
+            return max(min(REPLY_WIDTH,
+                           shutil.get_terminal_size((100, 24)).columns - 1), 20)
+    except Exception:  # noqa: BLE001 - a stream with no terminal
+        pass
+    return REPLY_WIDTH
 
 
 def chat_reply(text: str) -> None:
-    """A model reply: markdown-rendered in a panel on a terminal."""
+    """A model reply: markdown-rendered in a panel on a terminal.
+
+    CHANGED (2026-10-15, reply style): the plain screen folds the reply at
+    words (plain_reply_lines). It printed the raw text, and one line could
+    hold 740 characters."""
+    hold_live()
     c = _rich()
     if c:
         c.print(reply_panel(text))
     else:
-        print(f"\n{text}\n")
+        print()
+        for line in plain_reply_lines(text, _plain_width()):
+            print(line)
+        print()

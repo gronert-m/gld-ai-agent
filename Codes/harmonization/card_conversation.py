@@ -199,7 +199,6 @@ import io
 from pathlib import Path
 import re
 import sys
-import textwrap
 import threading
 from typing import Any, Callable, Iterable, Iterator, Mapping
 import uuid
@@ -213,9 +212,11 @@ import earlier_years  # noqa: E402
 import escape_keys  # noqa: E402
 import proposal_review  # noqa: E402
 import readiness_chat  # noqa: E402
+import reply_rules  # noqa: E402 - Codes/readiness
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
+import theme  # noqa: E402 - Codes/readiness
 
 TALK_PROMPT = HERE / "prompts" / "card-conversation.md"
 # CHANGED (2026-10-04, lstatus fix A1): the rules of a labor-status route
@@ -244,13 +245,12 @@ FINISHED = "(the session has finished)"
 README_TOOL = "write_readme"
 # CHANGED (2026-10-02, the [s] conversation screen): the question is cyan,
 # and the reply comes under the dim label AGENT_LABEL. The plain reply
-# lines start with REPLY_BAR. MARKERS are the markdown markers that the
-# plain screen removes.
-QUESTION_COLOR = "c"
+# lines start with REPLY_BAR.
+# CHANGED (2026-10-15, reply style): the one question color of theme.py.
+# MARKERS and _BULLET are gone: ui.plain_reply_lines removes the marks.
+QUESTION_COLOR = theme.QUESTION_COLOR
 AGENT_LABEL = "agent"
 REPLY_BAR = "│ "
-MARKERS = re.compile(r"\*\*|`")
-_BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
 # CHANGED (2026-10-08, no word triggers): every message offers the document
 # tools, the comparison tools and, when a year is in reach, the tool of
 # another GLD year. The agent decides whether to read. The word lists
@@ -495,15 +495,22 @@ class CardConversation(section_session.SectionFillSession):
         labor universe as the scope.
 
         CHANGED (2026-10-07, small [s] context): question mode gets the short
-        prompt QUESTION_PROMPT only, with no fill rule."""
+        prompt QUESTION_PROMPT only, with no fill rule.
+
+        CHANGED (2026-10-15, reply style): both modes and the lstatus card
+        end with the shared block of reply rules (reply_rules.py). It
+        replaces "Answer in plain text" of card-question.md and
+        card-conversation.md. Owner, 2026-10-15: "They should share the
+        same block I agree"."""
         if self.mode == QUESTION_MODE:
-            return QUESTION_PROMPT.read_text(encoding="utf-8")
+            return reply_rules.with_reply_rules(
+                QUESTION_PROMPT.read_text(encoding="utf-8"))
         text = (super()._prompt_text().rstrip("\n") + "\n\n"
                 + TALK_PROMPT.read_text(encoding="utf-8"))
         if list(self.variables) == [LSTATUS]:
             text = (text.rstrip("\n") + "\n\n"
                     + LSTATUS_TALK_PROMPT.read_text(encoding="utf-8"))
-        return text
+        return reply_rules.with_reply_rules(text)
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """write_readme, when the conversation has a note tool.
@@ -1174,7 +1181,7 @@ def readme_tool(survey: Path | str, screen: Any, *,
             screen.line(line, 4)
 
     def confirm(prompt: str) -> str:
-        answer = screen.ask(prompt)
+        answer = screen.ask(prompt, color=QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             return ""
@@ -1221,7 +1228,8 @@ def calc_asker(screen: Any, *,
             screen.blank()
             for line in lines:
                 screen.line(shown(line), 4)
-            answer = screen.ask("Type yes to run this calculation: ")
+            answer = screen.ask("Type yes to run this calculation: ",
+                                color=QUESTION_COLOR)
             if answer is None:
                 screen.end_prompt_line()
                 return None
@@ -1240,21 +1248,18 @@ def reply_lines(reply: str) -> list[str]:
 
     CHANGED (2026-10-02, conversation reply): the markdown markers ** and
     backticks are removed, and a bullet line keeps its bullet. Its folded
-    lines start two spaces in."""
+    lines start two spaces in.
+
+    CHANGED (2026-10-15, reply style): the lines are ui.plain_reply_lines,
+    the one method of the plain screen of every chat. It also removes "# "
+    and "> " at the start of a line, and it keeps a mark with no space
+    after it (">15 years: 4,512 people"). A backtick that is not one of a
+    pair stays, and a code block keeps its characters."""
     if str(reply).strip() == FINISHED:
         return []
-    width = proposal_review.LINE_LIMIT - 6
-    lines: list[str] = []
-    for raw in str(reply).splitlines():
-        text = MARKERS.sub("", proposal_review._terminal_text(raw)).rstrip()
-        indent = "  " if _BULLET.match(text) else ""
-        lines += (textwrap.wrap(text, width=width, subsequent_indent=indent)
-                  if text.strip() else [""])
-    while lines and not lines[0]:
-        lines.pop(0)
-    while lines and not lines[-1]:
-        lines.pop()
-    return lines
+    import ui  # noqa: PLC0415 - Codes/readiness
+
+    return ui.plain_reply_lines(reply, proposal_review.LINE_LIMIT - 6)
 
 
 def panel_lines(reply: str, width: int) -> list[str] | None:
