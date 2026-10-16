@@ -2918,6 +2918,9 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
                       stage, "Harmonization-prep agent")
     ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
               "Ask a question, or 'exit'.")
+    # CHANGED (2026-10-16, multi-line messages): one dim line of the keys
+    # of a message, on a terminal that reads several lines.
+    ui.multiline_hint()
     findings = getattr(args, "findings", None) or []
     print_context(findings)
     print("Answering sends report text from the given folders (up to "
@@ -2950,7 +2953,10 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         turn(args.ask)
     while True:
         try:
-            user = ui.ask("you> ").strip()
+            # CHANGED (2026-10-16, multi-line messages): a message can hold
+            # several lines (ui.ask_message). It read one line with ui.ask,
+            # so a paste of several lines sent only its first line.
+            user = ui.ask_message("you> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break

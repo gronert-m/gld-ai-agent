@@ -1485,6 +1485,51 @@ def _stop_reason(error: BaseException) -> str:
     return section_session._safe_error_type(error)
 
 
+def _terminal(stream: Any) -> bool:
+    try:
+        return bool(stream.isatty())
+    except Exception:  # noqa: BLE001 - a closed or fake stream is no terminal
+        return False
+
+
+def terminal_screen(screen: Any) -> bool:
+    """True when ``screen`` is the screen of a run on a terminal: a
+    plan_page.Screen that reads the built-in input and writes its own lines
+    (no ``ask`` and no ``say`` given), with stdin and its stream a terminal.
+
+    Added (2026-10-16, multi-line messages). Only this screen reads the
+    message of the talk with ui.ask_message. A test or a scripted screen
+    gives its own ``ask``, so it keeps screen.ask. plan_page.py is a file of
+    the document map, so this reads the two fields that Screen sets in its
+    __init__ (``_reads_input`` and ``_say``) and does not change Screen."""
+    return (getattr(screen, "_reads_input", False) is True
+            and getattr(screen, "_say", False) is None
+            and _terminal(sys.stdin)
+            and _terminal(getattr(screen, "stream", None)))
+
+
+def _talk_message(screen: Any, terminal: bool) -> str | None:
+    """The typed message of the talk, or None at the end of input.
+
+    Added (2026-10-16, multi-line messages). On the terminal screen of a
+    run (``terminal``), ui.ask_message reads it: Enter sends it, and
+    Alt+Enter, Ctrl+J or a paste give a new line. Every other screen reads
+    one line with screen.ask, as before, and so does a terminal with no
+    prompt_toolkit. ``screen.asking`` is True during the read, as in
+    screen.ask, so a Ctrl-C at the question ends its line."""
+    import ui  # noqa: PLC0415 - Codes/readiness
+
+    if not (terminal and ui.multiline_ready()):
+        return screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
+    screen.asking = True
+    try:
+        answer = ui.ask_message(TALK_QUESTION, color=bool(screen.styled))
+    except EOFError:
+        answer = None
+    screen.asking = False
+    return answer
+
+
 def talk(
     survey: Path | str,
     payload: Any,
@@ -1598,6 +1643,14 @@ def talk(
                 before_turn()
 
     screen.dim(TALK_HELP)
+    # CHANGED (2026-10-16, multi-line messages): on the terminal screen of a
+    # run, a message can hold several lines (_talk_message), and one dim
+    # line gives the keys, once for each talk.
+    terminal = terminal_screen(screen)
+    import ui  # noqa: PLC0415 - Codes/readiness
+
+    if terminal and ui.multiline_ready():
+        screen.dim(ui.MULTILINE_HINT)
     while True:
         if again is not None:
             # After request_change: the same message, in a change
@@ -1605,7 +1658,7 @@ def talk(
             message, again = again, None
             mode = CHANGE_MODE
         else:
-            answer = screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
+            answer = _talk_message(screen, terminal)
             if answer is None:
                 screen.end_prompt_line()
                 return False
