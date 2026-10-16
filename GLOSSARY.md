@@ -680,6 +680,18 @@ sentences follow Simplified Technical English. It has no word limit. The
 agents that answer in JSON do not get it. Added on 2026-10-15 (owner: "I
 dont want any prose limit.. They should share the same block I agree").
 
+**Chat status line.** The live line of a chat message: what the agent
+does now. It has the look and the words of the live line of the card agents:
+"waiting for the gateway, request N, m:ss" while a request is in flight,
+and one short step while a tool runs, for example "reading data_check.md",
+"running the data check", "running Stata" or "calculating". The request
+number counts the requests of the message. The line goes away before a
+reply, a confirmation box and a question. A plain screen prints one line
+for each step. The line never goes to the model and holds names only. The
+readiness, prep, plan and doc-check chats and wba show it
+(`Codes/readiness/chat_status.py`). Added on 2026-10-15 (owner: "it should
+update me whats happening").
+
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.
 The current `harmonization` front door instead uses one **harmonization run

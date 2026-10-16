@@ -46,6 +46,7 @@ READINESS = HERE.parent / "Codes" / "readiness"
 GFFS_CONTRACT = HERE.parent / "Environment Prepping" / "gffs_folder_schema.yaml"
 sys.path.insert(0, str(READINESS))
 
+import chat_status  # noqa: E402 - the live line of a message
 import code_change  # noqa: E402 - changes to the pipeline's code, by pull request
 import household_guard  # noqa: E402 - no tool reads household-heads.csv
 import readiness_chat as engine  # noqa: E402 - the shared chat engine
@@ -1407,11 +1408,16 @@ def main() -> None:
     dispatch = build_dispatch(tools_obj, registry)
     mounted = set(registry.names()) if registry is not None else set()
     system_text = build_system_text(workspace, mounted)
+    # CHANGED (2026-10-15, reply style): the live line of each message, as
+    # in the readiness chat (chat_status.py).
+    status = chat_status.ChatStatus()
+    dispatch = status.watch(dispatch)
 
     try:
         runner = engine.build_runner("company", system_text, tools, dispatch)
     except wb_auth.CompanyAuthError as exc:
         sys.exit(f"company access failed: {exc}")
+    status.attach(runner)
 
     ui.banner(f"wba (World Bank gateway, {runner.model}) - workspace: "
               f"{workspace}")
@@ -1435,13 +1441,17 @@ def main() -> None:
             # CHANGED (2026-10-07, calculation tool): the cap of
             # run_calculation per turn starts again.
             registry.new_turn()
+        status.begin()
         try:
             reply = runner.run_turn(user)
         except Exception as exc:
+            status.end()
             print(f"\n[error] {type(exc).__name__}: {exc}\n"
                   "If this is a 401, the bank token has expired - restart "
                   "wba to sign in again.\n")
             continue
+        finally:
+            status.end()
         ui.chat_reply(reply)
 
 

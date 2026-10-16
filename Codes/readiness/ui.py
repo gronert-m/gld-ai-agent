@@ -61,6 +61,39 @@ def force_plain() -> None:
     _console = False
 
 
+# The live line of a chat message (chat_status.ChatStatus), or None. Added
+# (2026-10-15, reply style). Every output of this module takes the line
+# away first (hold_live), so a reply box, a confirmation box or a question
+# never sits under it, and ask() shows it again after the typed answer.
+_LIVE: Any = None
+
+
+def set_live(line: Any) -> None:
+    """Make ``line`` the live line that the output takes away; None for
+    no line."""
+    global _LIVE
+    _LIVE = line
+
+
+def hold_live() -> None:
+    """Take the live line away, if there is one."""
+    line = _LIVE
+    if line is not None:
+        try:
+            line.hold()
+        except Exception:  # noqa: BLE001 - a live line is only a display
+            pass
+
+
+def _resume_live() -> None:
+    line = _LIVE
+    if line is not None:
+        try:
+            line.resume()
+        except Exception:  # noqa: BLE001 - a live line is only a display
+            pass
+
+
 # The markdown styles of a reply: the defaults of rich 13.7.1, the version
 # of the approved screens. Added (2026-10-10, kb-c7-win2). rich is not
 # pinned, and newer versions changed these defaults. For example, the list
@@ -105,6 +138,7 @@ def reply_theme():
 
 
 def banner(text: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         from rich.panel import Panel  # noqa: PLC0415
@@ -115,6 +149,7 @@ def banner(text: str) -> None:
 
 
 def step(title: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         c.print(f"\n[bold cyan]═══ {title} ═══[/bold cyan]")
@@ -135,10 +170,12 @@ def _one_line(cell: Any) -> str:
 
 
 def say(text: str = "") -> None:
+    hold_live()
     print(text)
 
 
 def good(text: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         c.print(f"[green]{text}[/green]")
@@ -147,6 +184,7 @@ def good(text: str) -> None:
 
 
 def warn(text: str) -> None:
+    hold_live()
     c = _rich()
     if c:
         c.print(f"[yellow]{text}[/yellow]")
@@ -193,6 +231,7 @@ def step_table(rows: list[tuple[str, str, str, str]]) -> None:
     like a clean one, and the column that carries the whole signal was the
     first thing lost.
     """
+    hold_live()
     if not rows:
         return
     cells = [[(mark, MARKS.get(mark, "")), name, _one_line(finding), elapsed]
@@ -208,6 +247,7 @@ def detail_table(title: str, columns: list[str], rows: list[list[str]],
     Plain mode prints the same cells, aligned with spaces and no box-drawing
     characters, because a captured run must stay ASCII.
     """
+    hold_live()
     if not rows:
         return
     rows = [[_one_line(cell) for cell in row] for row in rows]
@@ -290,6 +330,7 @@ def flat_table(columns: list[str], rows: list[list[Any]],
     hold belongs in footnotes() under the table. Plain mode prints the
     same cells aligned with spaces.
     """
+    hold_live()
     if not rows:
         return
     texts = [[_cell_text(cell) for cell in row] for row in rows]
@@ -358,6 +399,7 @@ def pairs(rows: list[tuple[str, Any]], indent: str = "  ") -> None:
     wraps: an answer too long for the line is cut with an ellipsis, and
     whatever it could not say belongs in a footnote.
     """
+    hold_live()
     if not rows:
         return
     labels = [str(label) for label, _ in rows]
@@ -385,6 +427,7 @@ def styled_pair(label: str, value: str, style: str = "") -> None:
     The label is the question and the value is the answer, so the colour
     belongs to the answer alone. Plain mode prints the same words.
     """
+    hold_live()
     c = _rich()
     if c:
         from rich.text import Text  # noqa: PLC0415
@@ -405,6 +448,7 @@ def numbered(items: list[tuple[str, str, str]], indent: str = "  ") -> None:
     stays plain. A long item wraps under its own text, so the number keeps
     the margin to itself. Plain mode prints the same words.
     """
+    hold_live()
     if not items:
         return
     c = _rich()
@@ -434,6 +478,7 @@ def footnotes(title: str, notes: list[str]) -> None:
     note longer than the line wraps under its own text, so the number stays
     in the margin. Plain mode prints one note per line.
     """
+    hold_live()
     if not notes:
         return
     c = _rich()
@@ -465,6 +510,7 @@ def styled(text: str, style: str = "", wrap: bool = True) -> None:
     path: rich would otherwise break it at an arbitrary character, and a
     path split mid-token cannot be selected or copied.
     """
+    hold_live()
     c = _rich()
     if c:
         from rich.text import Text  # noqa: PLC0415
@@ -485,6 +531,7 @@ def counts_table(title: str, counts: list[tuple[str, int, bool]]) -> None:
     The ``!`` is a CHARACTER, not a colour, so a piped or captured run keeps
     the same warning a person sees on the terminal.
     """
+    hold_live()
     if not counts:
         return
 
@@ -525,6 +572,7 @@ def counts_table(title: str, counts: list[tuple[str, int, bool]]) -> None:
 
 def verdict_panel(verdict: str, lines: list[str]) -> None:
     """The end-of-run readiness box. Plain mode prints the same words."""
+    hold_live()
     # The data-scoped names are what run_readiness passes now, so the word
     # in the box says which half of the run it judged.
     styles = {"ready": "green", "needs_human": "yellow", "not_ready": "red",
@@ -550,6 +598,7 @@ def confirm_panel(action: str, lines: list[str]) -> None:
 
     The words are identical to plain mode; only the frame is added.
     """
+    hold_live()
     c = _rich()
     if c:
         from rich.panel import Panel  # noqa: PLC0415
@@ -668,15 +717,21 @@ def ask(prompt: str) -> str:
 
     CHANGED (2026-10-15, reply style): the prompt is the question color of
     theme.py (cyan). It was bold magenta. Every question to the person has
-    that one color."""
+    that one color. The live line of a chat message goes away before the
+    prompt and comes back after the answer, so it never covers a
+    question."""
+    hold_live()
     _drop_pending_input()
     c = _rich()
-    if c:
-        from rich.markup import escape  # noqa: PLC0415
+    try:
+        if c:
+            from rich.markup import escape  # noqa: PLC0415
 
-        style = _question_style()
-        return c.input(f"[{style}]{escape(prompt)}[/{style}]")
-    return input(prompt)
+            style = _question_style()
+            return c.input(f"[{style}]{escape(prompt)}[/{style}]")
+        return input(prompt)
+    finally:
+        _resume_live()
 
 
 def _question_style() -> str:
@@ -860,6 +915,7 @@ def chat_reply(text: str) -> None:
     CHANGED (2026-10-15, reply style): the plain screen folds the reply at
     words (plain_reply_lines). It printed the raw text, and one line could
     hold 740 characters."""
+    hold_live()
     c = _rich()
     if c:
         c.print(reply_panel(text))

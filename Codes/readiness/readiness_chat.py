@@ -41,6 +41,7 @@ import textwrap
 import time
 from pathlib import Path
 
+import chat_status
 import code_change
 import gld_settings
 import household_guard
@@ -2891,11 +2892,16 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         tools, dispatch, menu = plan_tiers(tools, dispatch)
     system_text = system_text_for(stage, bool(args.survey), code_changes,
                                   menu)
+    # CHANGED (2026-10-15, reply style): the live line of each message
+    # (chat_status.py): the request in flight and the step of each tool.
+    status = chat_status.ChatStatus()
+    dispatch = status.watch(dispatch)
 
     try:
         runner = build_runner("company", system_text, tools, dispatch)
     except wb_auth.CompanyAuthError as exc:
         sys.exit(f"company access failed: {exc}")
+    status.attach(runner)
 
     stage_name = {"readiness": "Readiness chat",
                   "plan": "Harmonization planning agent"}.get(
@@ -2916,7 +2922,7 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         if new_turn is not None:
             new_turn()
         if not block:
-            _answer(runner, text)
+            _answer(runner, text, status=status)
             return
         # CHANGED (2026-10-09, agent finding context): the first message
         # carries the findings of --context. The history keeps it, so a
@@ -2924,7 +2930,8 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         # its retry sends the findings again with the message.
         sent = with_context(block, text) if opening["first"] else text
         opening["first"] = False
-        _answer(runner, sent, retry_text=lambda: with_context(block, text))
+        _answer(runner, sent, retry_text=lambda: with_context(block, text),
+                status=status)
 
     if getattr(args, "ask", None):
         # The first question comes from the command line (the plan page
@@ -2949,18 +2956,30 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         turn(user)
 
 
-def _answer(runner: ChatRunner, text: str, retry_text=None) -> None:
+def _answer(runner: ChatRunner, text: str, retry_text=None,
+            status=None) -> None:
     """One turn of the chat: send the text and print the reply, or print
     the error and go on. ``retry_text`` goes to run_turn only when it is
-    given."""
+    given.
+
+    CHANGED (2026-10-15, reply style): ``status`` (chat_status.ChatStatus)
+    shows the live line while the turn runs, and the line goes before the
+    reply or the error."""
+    if status is not None:
+        status.begin()
     try:
         reply = (runner.run_turn(text) if retry_text is None
                  else runner.run_turn(text, retry_text=retry_text))
     except Exception as exc:
+        if status is not None:
+            status.end()
         print(f"\n[error] {type(exc).__name__}: {exc}\n"
               "If this is a 401, the bank token has expired - restart the "
               "chat to sign in again.\n")
         return
+    finally:
+        if status is not None:
+            status.end()
     ui.chat_reply(reply)
 
 

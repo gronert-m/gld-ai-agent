@@ -20,6 +20,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Reply style: the chats say what they are doing (hash: pending)
+
+What changed: while the readiness, prep, plan or doc-check chat, or wba,
+works on your message, one live line says what happens now. It shows
+"waiting for the gateway, request 1, 0:05" while a request is out, and a
+short step while a tool runs, for example "reading data_check.md",
+"running the data check", "running Stata", "calculating" or "moving
+LFS_2024.dta". The line has the look of the live line of the card agents.
+
+Why: the owner, 2026-10-15: "in the chat, can we also make sure that when i
+ask it to do something, it should update me whats happening".
+
+What you will see: the line during the wait. It goes away before the
+reply, before a confirmation box and before a question, so it never covers
+one. On a plain screen (a pipe or GLD_PLAIN) each step prints as one line.
+The model never sees the line. The live line of the card agents does not
+change.
+
 ## Reply style: no cut of card notes (hash: pending)
 
 What changed: a note in the NOTES block of a variable card (a limitation,
