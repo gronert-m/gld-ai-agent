@@ -1668,8 +1668,6 @@ def doc_check_cost_lines(count: DocCheckCount, who: str = "The chat"
         "  A file can cost more than one billed call when the "
         "answer needs repair.",
         f"  The run is capped at {count.ceiling} billed call(s).",
-        "Yes, y or yeah all mean yes. Anything else means no, "
-        "including Enter.",
     ]
 
 
@@ -3414,8 +3412,6 @@ class SurveyTools:
             "which is created if it is not there. Nothing is deleted and",
             "nothing is overwritten.",
             *renamed,
-            "Yes, y or yeah all mean yes. Anything else means no, "
-            "including Enter.",
         ])
         try:
             answer = confirm("  Type yes to convert it: ")
@@ -3523,7 +3519,6 @@ class SurveyTools:
             f"  {shown}",
             f"  {len(missing)} folder(s) will be made, parents included.",
             "Nothing is written into it and no file moves.",
-            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         answer = confirm("  Type yes to create this folder: ").strip().lower()
         if not ui.is_yes(answer):
@@ -3829,7 +3824,6 @@ class SurveyTools:
             *(f"  {name}" for name in shown),
             "Parents are made too. Nothing is written into them and no file "
             "moves.",
-            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         answer = confirm("  Type yes to create these folders: ").strip().lower()
         if not ui.is_yes(answer):
@@ -3903,7 +3897,6 @@ class SurveyTools:
             f"  {target.relative_to(self.root)}",
             f"  pages {_spell_pages(wanted)} of {total}",
             f"{source.name} is not changed and not deleted.",
-            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         if not ui.is_yes(confirm("  Type yes to write this file: ")):
             self._record_decline(
@@ -3975,8 +3968,7 @@ class SurveyTools:
                  f"NEW file: {target.relative_to(self.root)}"]
         lines += [f"  {i}. {src.name}  ({count} pages)"
                   for i, (src, count) in enumerate(zip(sources, counts), 1)]
-        lines += ["No source is changed or deleted.",
-                  "Yes, y or yeah all mean yes. Anything else means no, including Enter."]
+        lines += ["No source is changed or deleted."]
         if self.metadata_dir is None:
             return _NO_LOG_HOME
         ui.confirm_panel("merge these PDFs", lines)
@@ -4462,8 +4454,6 @@ class SurveyTools:
         ui.confirm_panel("apply a proposed action", [
             f"The chat proposes to DO proposed action {number}:",
             f"  {sentence}",
-            "Yes, y or yeah all mean yes. Anything else means no, "
-            "including Enter.",
         ])
         if not ui.is_yes(confirm("  Type yes to do it: ").strip().lower()):
             self._record_decline(f"proposed action {number}: {sentence}",

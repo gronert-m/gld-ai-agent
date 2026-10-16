@@ -20,6 +20,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-16: the confirmation boxes no longer list the yes words (hash: pending)
+
+What changed: the confirmation boxes of the readiness chat, the readiness
+run and the doc check no longer end with "Yes, y or yeah all mean yes.
+Anything else means no, including Enter." The question under the box still
+says "Type yes to ...". The answer rule does not change: every yes word
+is a yes, and an empty line or any other answer is a no.
+
+Why: the owner, 2026-10-15: "No need to mention that in the console".
+The sentence also named fewer words than the rule accepts.
+
+What you will see: one line less in each box. The prep screen still
+shows the sentence in its label box, because that file belongs to the
+prep work.
+
 ## Reply style: the chats say what they are doing (hash: pending)
 
 What changed: while the readiness, prep, plan or doc-check chat, or wba,
@@ -130,8 +145,8 @@ recognized". A person who types "y" at one question types it at the next.
 What you will see: the questions still say "Type yes to ...", and no new
 line lists the words. An empty line, "no", "nope", "yes no" and any other
 answer still mean no. At the plan page, "y" or "ok" now starts the run. It
-opened the planning agent before. The older confirmation boxes that say
-"Yes, y or yeah all mean yes" did not change.
+opened the planning agent before. The older confirmation boxes that said
+"Yes, y or yeah all mean yes" lose that sentence in the next entry.
 
 ## 2026-10-15: rebuild the card history of a survey (hash: pending)
 

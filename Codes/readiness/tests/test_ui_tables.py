@@ -222,9 +222,32 @@ class TestWhatCountsAsYes(unittest.TestCase):
                        "Sure.", "OK!", "yes, please"):
             self.assertTrue(ui.is_yes(answer), answer)
 
-    def test_the_confirm_panel_says_what_is_accepted(self) -> None:
-        """A rule nobody is told about is a rule that surprises people."""
+    def test_the_confirm_panel_lists_no_yes_words(self) -> None:
+        """CHANGED (2026-10-16): this test asserted that the box shows "Yes,
+        y or yeah all mean yes". The owner, 2026-10-15: "No need to mention
+        that in the console". It now asserts that the box of ask_to lists no
+        yes words, and that the yes rule still works in both directions."""
+        from unittest import mock  # noqa: PLC0415
+
         import run_readiness  # noqa: PLC0415
 
-        self.assertIn("y or yeah", run_readiness.CONSENT_CONTRACT)
-        self.assertIn("Anything else means no", run_readiness.CONSENT_CONTRACT)
+        for typed, expected in (("y", True), ("yeah", True), ("sure", True),
+                                ("", False), ("no", False), ("yes no", False)):
+            shown: list[str] = []
+            with mock.patch.object(run_readiness.ui, "confirm_panel",
+                                   lambda title, lines: shown.extend(lines)), \
+                    mock.patch.object(run_readiness.ui, "ask",
+                                      lambda prompt: typed):
+                self.assertEqual(expected, run_readiness.ask_to(
+                    "convert it", ["The file is converted."], "convert"),
+                    typed)
+            self.assertEqual(["The file is converted."], shown)
+
+    def test_no_box_of_the_chat_tools_or_the_doc_check_lists_yes_words(self) -> None:
+        # Added (2026-10-16). The owner, 2026-10-15: "No need to mention
+        # that in the console".
+        root = Path(__file__).resolve().parents[3]
+        for rel in ("Codes/readiness/survey_tools.py",
+                    "Codes/docreview/doc_check.py"):
+            text = (root / rel).read_text(encoding="utf-8")
+            self.assertNotIn("y or yeah all mean yes", text, rel)

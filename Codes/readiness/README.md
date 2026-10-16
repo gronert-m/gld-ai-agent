@@ -560,8 +560,8 @@ trap. Everything else means no, including an empty line, so a run with no
 keyboard consents to nothing.
 
 Every question that spends money or writes a file uses the same box: what
-will happen, what will not be touched, and the sentence "Yes, y or yeah all
-mean yes. Anything else means no, including Enter." The conversion looks for
+will happen and what will not be touched. The box does not list the yes
+words. The question says "Type yes to ...". The conversion looks for
 Stata before it asks, so a decision is never spent on a step that cannot run.
 
 The agent is the exception: it gets one line and the question, no box. Its own
