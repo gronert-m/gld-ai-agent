@@ -24,4 +24,4 @@
   merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
   [2mPrep assembled it on 2026-09-24.[0m
 
-[1mType yes to start GEO_2024_LFS, any other responses spawns an agent. [0myes
+[36mType yes to start GEO_2024_LFS, any other responses spawns an agent. [0myes

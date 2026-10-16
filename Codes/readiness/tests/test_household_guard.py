@@ -310,6 +310,7 @@ class _Screen:
         self.answer = answer
         self.lines: list[str] = []
         self.asked: list[str] = []
+        self.colors: list = []
 
     def blank(self) -> None:
         self.lines.append("")
@@ -317,8 +318,12 @@ class _Screen:
     def line(self, text, indent=0) -> None:  # noqa: ARG002
         self.lines.append(str(text))
 
-    def ask(self, prompt):
+    def ask(self, prompt, color=None):
+        # CHANGED (2026-10-15, reply style): ``color`` is new. The card
+        # conversation now passes the question color of theme.py, as
+        # plan_page.Screen.ask takes it. The fake keeps it in ``colors``.
         self.asked.append(prompt)
+        self.colors.append(color)
         return self.answer
 
     def end_prompt_line(self) -> None:

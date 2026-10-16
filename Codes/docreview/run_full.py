@@ -485,8 +485,7 @@ def run_full(
                 return
             if doc_check.blocks_mode():
                 # CHANGED (2026-10-02, screens build): the question in the
-                # DOCUMENTS block, with the one prompt form. The typed-yes
-                # rule of this gate stays: only "yes".
+                # DOCUMENTS block, with the one prompt form.
                 view = doc_check.block_view()
                 view.question(f"Classify the {len(missing)} new file(s)? "
                               "It is billable, and back cannot undo it.",
@@ -504,7 +503,11 @@ def run_full(
                     answer = str(confirm("  Type yes to classify them now: "))
                 except EOFError:
                     answer = ""
-            yes = answer.strip().lower() == "yes"
+            # CHANGED (2026-10-15, reply style): the one yes rule of
+            # ui.is_yes (doc_check._yes). It was "yes" only. Owner,
+            # 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+            # recognized".
+            yes = doc_check._yes(answer)
             if log is not None:
                 log.record("consent", actor="person",
                            outcome="done" if yes else "declined",

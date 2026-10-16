@@ -135,6 +135,33 @@ class TestGatedWrites(unittest.TestCase):
         actions = [entry["action"] for entry in record["actions"]]
         self.assertEqual(actions, ["make_dir", "write"])
 
+    def test_every_gate_asks_through_ui_ask(self):
+        # Added (2026-10-15, reply style, round 1 of the check). ui.ask
+        # paints the typed yes in the question color of theme.py (cyan),
+        # like the gates of the readiness chat. The gates gave the builtin
+        # input before, and its prompt had no color.
+        import inspect  # noqa: PLC0415
+
+        for verb in ("write_file", "move_file", "copy_file", "merge_pdfs",
+                     "run_command"):
+            with self.subTest(verb=verb):
+                default = inspect.signature(
+                    getattr(wba.WorkspaceTools, verb)).parameters["confirm"].default
+                self.assertIs(wba.ui.ask, default)
+        asked = []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return "no"
+
+        with mock.patch.object(wba.ui, "ask", ask), \
+                mock.patch.object(wba.ui, "confirm_panel", lambda *a: None):
+            self.assertFalse(wba._pack_gate("convert_nesstar_to_dta",
+                                            {"input_path": "x.Nesstar"}))
+            self.assertFalse(wba._calc_ask(["df.to_csv('out.csv')"]))
+        self.assertEqual(["  Type yes to run convert_nesstar_to_dta: ",
+                          "  Type yes to run this calculation: "], asked)
+
 
 class TestRunCommand(unittest.TestCase):
     def setUp(self):

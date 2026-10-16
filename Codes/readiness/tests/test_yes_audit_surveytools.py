@@ -49,13 +49,23 @@ class TestWaiveRereadsAtWriteTime(unittest.TestCase):
         self.meta.mkdir()
         self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
         self.path = self.meta / "waivers.json"
+        # CHANGED (2026-10-15, data waiver): the tests waived a.csv and
+        # c.csv in Data/Stata. A waiver on a data file now applies only to
+        # a file in Data/Original, and it moves the file to
+        # Data/Original/Archive. The owner, 2026-10-15: "the waived data
+        # file is only in Original". The re-read rule does not depend on
+        # the folder, so the tests waive the same files in Doc, and the
+        # entries written by hand name Doc too. Every assertion stays.
+        # test_data_waiver.py tests the same rule for a data waiver.
+        for name in ("a.csv", "c.csv"):
+            (self.survey / "Doc" / name).write_text("id,wage\n1,10\n")
 
     def targets(self):
         blob = json.loads(self.path.read_text())
         return [entry["target"] for entry in blob["waivers"]]
 
     def test_a_waiver_recorded_while_the_prompt_waits_survives(self):
-        out = self.tools.waive("Data/Stata/a.csv", "seeded first",
+        out = self.tools.waive("Doc/a.csv", "seeded first",
                                confirm=lambda _: "yes")
         self.assertIn("waiver recorded", out)
 
@@ -64,7 +74,7 @@ class TestWaiveRereadsAtWriteTime(unittest.TestCase):
             # appends its own entry while this chat's prompt waits.
             blob = json.loads(self.path.read_text())
             blob["waivers"].append({
-                "target": "Data/Stata/b.csv",
+                "target": "Doc/b.csv",
                 "sha256": "0" * 64,
                 "reason": "recorded by the screen meanwhile",
                 "recorded_via": "doc-check screen",
@@ -73,24 +83,24 @@ class TestWaiveRereadsAtWriteTime(unittest.TestCase):
             self.path.write_text(json.dumps(blob, indent=2))
             return "yes"
 
-        out = self.tools.waive("Data/Stata/c.csv", "reviewed in chat",
+        out = self.tools.waive("Doc/c.csv", "reviewed in chat",
                                confirm=concurrent_writer_then_yes)
         self.assertIn("waiver recorded", out)
         self.assertEqual(
-            ["Data/Stata/a.csv", "Data/Stata/b.csv", "Data/Stata/c.csv"],
+            ["Doc/a.csv", "Doc/b.csv", "Doc/c.csv"],
             self.targets(),
             "the concurrently recorded waiver must survive the write")
 
     def test_a_store_corrupted_while_the_prompt_waits_refuses(self):
-        self.tools.waive("Data/Stata/a.csv", "seeded first",
+        self.tools.waive("Doc/a.csv", "seeded first",
                          confirm=lambda _: "yes")
-        corrupt = '{"waivers": [{"target": "Data/Stata/a.csv"'
+        corrupt = '{"waivers": [{"target": "Doc/a.csv"'
 
         def corrupter_then_yes(prompt):
             self.path.write_text(corrupt)
             return "yes"
 
-        out = self.tools.waive("Data/Stata/c.csv", "reviewed in chat",
+        out = self.tools.waive("Doc/c.csv", "reviewed in chat",
                                confirm=corrupter_then_yes)
         self.assertIn("refusing to write", out)
         self.assertEqual(corrupt, self.path.read_text(),

@@ -400,14 +400,27 @@ class TheRebuildQuestionTests(PausedRunCase):
         self.assertEqual([], held)
         self.assertIn("Type yes to use all 3 files; any other answer stops the "
                       "run. yes", lines)
-        self.assertIn("flag  " + self.LEAD, lines)
-        stripped = [line.strip() for line in lines]
-        self.assertIn(f"SUR: {NEW_EXTRA}; 14 decided cards are not reused", stripped)
+        # CHANGED (2026-10-16, resume change): the resume question names the
+        # new file and the 20 decided cards (SUR 14, DEM 6) in one flag block.
+        # It named each stale agent with the general cause, "SUR: the files
+        # in Doc/Questionnaires changed (new: Extra.pdf); 14 decided cards
+        # are not reused", and asked "Type yes to rebuild and run them
+        # again". Owner, 2026-10-15: "mention what file changed exactly...
+        # should we still continue from where we left off?". Those general
+        # lines are the billable notice of the answer fresh now
+        # (rebuild_lines, checked below and in test_resume_change.py).
+        self.assertNotIn("flag  " + self.LEAD, lines)
+        self.assertIn("flag  " + run_start.RESUME_FLAG, lines)
+        self.assertIn("  Doc/Questionnaires/Extra.pdf was added.", lines)
+        self.assertIn("  Your 20 decided cards were made without this file.", lines)
+        self.assertIn("Type yes to continue, or fresh to run the finds and fills "
+                      "again (billable): no", lines)
+        scan = resume_scan.scan(self.survey)
         # CHANGED (2026-10-04, build D2a): DEM has 6 cards, with hsize after
         # age. It had 5. Owner, 2026-10-04: "1 2 6 7".
-        self.assertIn(f"DEM: {NEW_EXTRA}; 6 decided cards are not reused", stripped)
-        self.assertIn(f"GEO: {NEW_EXTRA}", stripped)
-        self.assertIn(run_start.REBUILD_PROMPT + "no", lines)
+        self.assertEqual([f"SUR: {NEW_EXTRA}; 14 decided cards are not reused",
+                          f"DEM: {NEW_EXTRA}; 6 decided cards are not reused",
+                          f"GEO: {NEW_EXTRA}"], run_start.rebuild_lines(scan))
         self.assertEqual("flag  " + run_start.STOPPED_KEPT, lines[-1])
         self.assertEqual(before, payload_folders(self.work))
 
@@ -419,13 +432,18 @@ class TheRebuildQuestionTests(PausedRunCase):
         self.assertEqual("flag  " + run_start.STOPPED_KEPT, lines[-1])
 
     def test_yes_rebuilds_and_runs_the_finds_again(self) -> None:
+        # CHANGED (2026-10-16, resume change): the answer is "fresh". A yes
+        # now keeps the saved work with no find and no fill
+        # (test_resume_change.py, TheYesTests). The rebuild of before, with its
+        # paid finds and fills, is the answer fresh. Owner, 2026-10-15: "should
+        # we still continue from where we left off?".
         self.first_run()
         sur_before = json.loads((self.work / "payloads" / "current-SUR.json")
                                 .read_text(encoding="utf-8"))["revision"]
         add_extra(self.survey)
         script = rf.RunScript()
         # The first SUR card gets the end of input, so the run pauses there.
-        code, lines, _held = self.front_door("yes", "yes", "yes", script=script)
+        code, lines, _held = self.front_door("yes", "yes", "fresh", script=script)
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         self.assertEqual(["SUR"], script.sections("section_find_task"))

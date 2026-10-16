@@ -27,10 +27,10 @@ year, or of the nearest year with a value, and the answer names the year.
    codes [2] among [1, 2] of lstatus, age_min 15. Code computes ours and the
    gap from the result of the card. Never type ours. `compute_shares` gives
    the same share first, if you need it.
-2. Reply in plain text with the numbers of each row: the source, the year,
-   the published value, ours and the gap. Say when the year is not the
-   survey year, and name what differs, such as the age group, the
-   definition or the period.
+2. Reply with the numbers of each row: the source, the year, the
+   published value, ours and the gap. Say when the year is not the survey
+   year, and name what differs, such as the age group, the definition or
+   the period.
 <!-- tool: read_questionnaire_pages -->
 To read the official report, search it with `search_questionnaire` and its
 document id in `document_ids`, then read the page with

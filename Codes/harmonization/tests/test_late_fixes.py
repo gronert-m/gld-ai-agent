@@ -117,21 +117,31 @@ class TheFixedLineTests(unittest.TestCase):
 
 class TheCutNoteTests(unittest.TestCase):
     """L3: each note shows its first two lines and stopped in the middle of a
-    sentence with no mark."""
+    sentence with no mark.
+
+    CHANGED (2026-10-15, reply style): a note shows every folded line and
+    has no "..." cut. test_a_long_note_ends_with_the_mark asserted 2 lines
+    and an end "..."; it is now test_a_long_note_shows_every_line, which
+    asserts every word of the note in its order, no "...", and each line
+    within the card width. The owner's rule of 2026-10-08 is no cut on the
+    screens ("we don't like trunctation")."""
 
     LONG = ("limit: " + "The invented survey prints a long note about the "
             "reference period of the question and its many skip rules. " * 4)
 
-    def test_a_long_note_ends_with_the_mark(self):
+    def test_a_long_note_shows_every_line(self):
         lines = review._note(self.LONG)
-        self.assertEqual(2, len(lines))
-        self.assertTrue(lines[1].endswith("..."))
+        self.assertGreater(len(lines), 2)
+        self.assertEqual(" ".join(self.LONG.split()), " ".join(lines))
+        self.assertFalse(any(line.endswith("...") for line in lines))
         width = review.LINE_LIMIT - review.CARD_LABEL - 4
         self.assertTrue(all(len(line) <= width for line in lines))
         proposal = base("urban")
         proposal["limitations"] = [{"affected_refs": [], "issue": self.LONG,
                                     "needed_evidence": "A code list."}]
-        self.assertTrue(review._note_lines(proposal)[-1].endswith("..."))
+        noted = review._note_lines(proposal)
+        self.assertFalse(any(line.endswith("...") for line in noted))
+        self.assertIn(" ".join(self.LONG.split()), " ".join(noted))
 
     def test_a_short_note_has_no_mark(self):
         self.assertEqual(["limit: Code 99 has no documented name."],

@@ -323,6 +323,16 @@ three new entries before the first action: "preparing the session",
 "signing in" and "preparing the request" (new lines 337 to 345). A diff of
 the old and the new file holds only these lines. No other golden changed.
 
+CHANGED (2026-10-15, reply style): the four styled card files changed in
+the prompts only. The key prompt "lstatus ▶ " and the note prompt "What
+should the agent change? " start with "\x1b[36m" (cyan) in place of
+"\x1b[1m" (bold), the question color of theme.py. Owner, 2026-10-15: "they
+should be all consistent". A diff of the old and the new files holds only
+that code: 2 lines in -card-fail, 5 in -card-failure, 2 in -card-pass and 1
+in -card-review. The plain files and lstatus-reader.txt did not change.
+(lstatus-reader.txt already differed from its golden on
+origin/harmonization-2 at c869e21, after the doc map merge.)
+
 The texts are the reader session and the cards with their keys. Each
 temporary path, time stamp and hash becomes a fixed word before the save and
 before the comparison. The fixtures give no model call and no network call.

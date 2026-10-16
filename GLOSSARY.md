@@ -27,6 +27,10 @@ used outside its map to its next slice). A flag does not stop a run.
 year. Example: `THA_2003_LFS-Q1`. It contains data files, document
 files, and program files.
 
+**NSO.** The national statistics office that made a survey and delivered
+its files. The text of the tools and of the agents says "NSO" for it. Added
+on 2026-10-15 (the reply rules).
+
 **Folder of many surveys.** A chat root that is not a master or
 harmonized folder, not a folder inside one, and holds no master or
 harmonized folder directly. Examples are a country folder and a folder of
@@ -660,13 +664,45 @@ with a `raw_variable_profile` sheet and a `categorical_values` sheet.
 Accepted labels fill only its blank cells, and each row's `label_source`
 says where its label came from.
 
+**Question color.** The one color of a line where the person types an
+answer: cyan, `theme.QUESTION_COLOR` in `Codes/readiness/theme.py`. The chat
+prompts, the typed yes of a tool, the plan page, the run start, the card
+keys, the stop question, the readiness and prep screens, the doc check and
+[s] use it. Billable boxes, flags and warnings keep yellow. Added on
+2026-10-15 (owner: "they should be all consistent").
+
+**Reply rules.** The one shared block of rules for the form of a reply to
+the person, in `Codes/readiness/reply-rules.md`. It is the last rule of the
+readiness, prep, plan and doc-check chats, of wba, of [s] (both modes and
+the lstatus card) and of the comparison reply. The answer comes first, each
+reason or fact goes on its own line, a list keeps every item, and the
+sentences follow Simplified Technical English. It has no word limit. The
+agents that answer in JSON do not get it. Added on 2026-10-15 (owner: "I
+dont want any prose limit.. They should share the same block I agree").
+
+**Chat status line.** The live line of a chat message: what the agent
+does now. It has the look and the words of the live line of the card agents:
+"waiting for the gateway, request N, m:ss" while a request is in flight,
+and one short step while a tool runs, for example "reading data_check.md",
+"running the data check", "running Stata" or "calculating". The request
+number counts the requests of the message. The line goes away before a
+reply, a confirmation box and a question. A plain screen prints one line
+for each step. The line never goes to the model and holds names only. The
+readiness, prep, plan and doc-check chats and wba show it
+(`Codes/readiness/chat_status.py`). Added on 2026-10-15 (owner: "it should
+update me whats happening").
+
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.
 The current `harmonization` front door instead uses one **harmonization run
 consent**: its yes may create the payload, create or resume the current attempt,
 and start its model session. Later `a` (approve), `k` (skip) and `s` (spawn agent) keys are
 review decisions, not a new yes for each file. Silence or an empty line at the
-initial question does not consent.
+initial question does not consent. Since 2026-10-15 every question takes the
+same **yes words** (ui.YES_WORDS): yes, y, yeah, yup, yep, sure, ok, okay,
+yes please and the other ways to type yes. Case, the end spaces and an end
+"." or "!" do not matter. Any other answer, for example "yes no", is a no.
+The questions say "Type yes to ...", and no new line lists the words.
 
 **Repair call.** A second model call, sent when the first reply does not
 fit the schema the step asked for. It carries the errors and asks for a
@@ -684,11 +720,27 @@ typed yes: the entry is removed from the store, the removal is
 recorded in the run log with the original reason, and the finding
 returns on the next run. A waiver counts for the **readiness rule** only
 where a check applies it: the doc check applies a waiver to a file
-directly in `Doc` that needs a person. data-check reads no waiver, so a
-waiver on a data file does not let harmonization-prep start. The chat
-says so when a person asks to waive a data file, and offers `move_file`
-to the Archive of its folder, `Data/Original/Archive` or
-`Data/Stata/Archive`.
+directly in `Doc` that needs a person. A waiver on a data file applies to
+a file in `Data/Original` only, and it moves the file to the archive: see
+**Waived data file**. The chat refuses a waiver on any other data file in
+one line and offers `move_file` to the Archive of its folder,
+`Data/Original/Archive` or `Data/Stata/Archive`. Until 2026-10-15 a
+waiver on a data file was recorded and settled nothing.
+
+**Waived data file.** A data file in `Data/Original` (directly in it, or
+in a subfolder that is not an archive) that a person waived in the
+readiness chat with a reason and one typed yes. The waiver moves the file
+to `Data/Original/Archive` with one rename, under a numbered name when the
+name is taken. No check reads an archive, so data-check, the converter of
+harmonization-readiness and harmonization-prep do not see the file. The
+record in `waivers.json` holds the file name, its sha256, the reason, the
+date and the old and the new path. The move is also in
+`chat_changes.json` and the data log. The readiness verdict and the
+data-check report name the file: "LFS_2019.sav: waived by you on
+2026-10-15 and moved to Data/Original/Archive: unreadable copy of the
+Stata file." When another program holds the file, nothing is waived and
+nothing moves. A revoked waiver leaves the file in the archive. Added
+2026-10-15.
 
 **Finding context.** The findings that the doc check showed before it
 opened the doc-check agent. Each one is a file, its finding in words, and
@@ -1656,7 +1708,43 @@ with its cause and the decided cards that a rebuild does not reuse, and
 only "yes" rebuilds them. A payload that stops loading later in the run,
 for an agent that the question did not name, stops the run with its cause.
 A **gateway error** stops the run with one line that names the agent, the
-step and the status.
+step and the status. Since 2026-10-16 the rebuild question is the **resume
+question**.
+
+**Resume question.** The question at the start of a run when the saved
+work of an agent no longer matches the survey. A flag block in yellow
+names each change exactly: a file of Doc/Questionnaires that was added,
+removed or changed, a new prep run with its date and the rows before and
+now, the variables whose reviewed labels changed, or the variables whose
+GLD rules a code update changed. It also counts the decided cards. Then it
+asks "Continue from <variable> with your saved work?", and the Type line
+offers `yes` and `fresh`. The question and the Type line have the one
+question color (cyan). `yes` builds the inputs again for free and makes
+each saved card a **kept card**, with no model request. `fresh` runs the
+finds and fills of the changed agents again (billable), and no other
+agent. Any other answer, an empty line and the end of input stop the run
+before any paid step. Each answer goes in the **start log** and in the
+**card log**. The code is `run_start.py` and `resume_change.py`. Owner,
+2026-10-15: "it should flag and say, something has changed... mention what
+file changed exactly".
+
+**Kept card.** A saved card that the **resume question**'s yes copies for
+the new inputs. The copy names the saved card in `task.json`
+(`carried_from`). An approved card runs again for free on the new inputs.
+When its numbers are the same, it keeps its approval. When they change,
+the card shows again, and its NOTES say that the numbers changed. A skipped
+card keeps its skip. A card with no decision waits where the person
+stopped. A decided card under GLD rules that a code update changed keeps
+its decision with the note "made under the old rules" (`old_rules` in
+`task.json`). The skip of a "waits for" card gets a copy that names the
+kept card of its parent (`carried_from` in `skip.json`). A card of the
+Tier 1 run is kept in a run of its agent, and the other way round.
+
+**Start log.** The run log of the harmonization start, in
+`Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
+It keeps each answer to the **resume question** (yes, fresh or stop), the
+typed text, the changes, the agents and the decided cards. It holds names,
+paths, dates and counts only, never a data value.
 
 **Saved run.** The saved work that a rerun of the **whole run** reuses for
 free. The **plan page** shows it in the block "the saved run" when a
@@ -1756,8 +1844,9 @@ WHAT, SOURCE when a column is named, one LOGIC line with the reason, NOTES
 with the missing evidence, a flag mark, and the keys `s` and `k` only. The
 reasons: no source, the find failed, the fill failed, a **parent** with no
 approval ("waits for lstatus"), the codes cannot be read, a construction
-that a later build runs (for example "needs a calculation outside the
-closed operations (build D)"), an **operation** that code builds only, a
+that the run cannot do yet (for example "needs a calculation outside the
+closed operations (a later version of the app)"), an **operation** that
+code builds only, a
 date **operation** on a column that is no Stata date, a confirmed key of
 prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
 problem), and an approved result that changed. The counts keep unresolved
@@ -3479,6 +3568,35 @@ failed write stops further model requests so the audit cannot silently become
 incomplete. A proposal already accepted before that failure remains saved.
 `ValueFreeRequestLog` in `Codes/harmonization/section_session.py` writes the
 log.
+
+**Card event.** One line that records one step in the life of a variable
+card: a proposal, a refusal, a message of the person, a revision, an
+approval, a skip, a retry or an export. Every card event has the same
+envelope: `event_id`, `schema_version`, `at` (UTC), `survey_id`, `run_id`,
+`agent`, `variable`, `attempt_id`, `parent_attempt_id`, `event`, `actor`
+(`model`, `code` or `person`) and `payload`. The payload holds names,
+codes, counts, check results, paths and hashes. It never holds a
+respondent value. The only free text is `payload.text` of a
+`person_message`, which is the text that the person typed. The schema is
+`Codes/harmonization/schemas/card_event.schema.json`. Since 2026-10-16 the
+event `resume_answer` records the answer to the **resume question** (yes,
+fresh or stop) with its changes. It names the variable where the run left
+off and has no attempt.
+
+**Card log.** The file `Work/harmonization/card-log.jsonl`, with one
+**card event** per line. A line is only added, never changed.
+`card_log.append_event` writes it. A write that fails never stops a run.
+From step 2 of the card log build, the run writes the events as they
+happen. Later, one loader can copy the card logs of all surveys into one
+PostgreSQL table.
+
+**Card history.** The **card events** that code rebuilds from the
+records that already exist in `Work/harmonization`: the attempt folders,
+the automatic records, the **request log** and the `export.json` of each
+export. `python Codes/harmonization/card_log.py "<survey folder>"` writes
+it to `Work/harmonization/card-log-history.jsonl`. It is free and sends no
+model request. A rebuilt event gets the same `event_id` at each export, so
+a load can skip the events that it already has.
 
 **Metadata folder.** `Work/harmonization-readiness/metadata`, the place
 the readiness records live: the data log and the doc log, the waivers,

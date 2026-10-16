@@ -1532,8 +1532,10 @@ class KBTools:
                     author=draft.plan.author, date=draft.plan.date,
                     survey_words=self.survey_words(), relocate=True)
             except kp.Refused as why:
+                # CHANGED (2026-10-15, no plan labels): str(why) is the plain
+                # message now, so the record adds the code as before.
                 self._record("kb_change_drafted", outcome="stopped", branch=draft.branch,
-                             base=base, why=str(why))
+                             base=base, why=f"{why.code}: {why}")
                 raise KBError("the page changed on harmonization-2; ask the agent to "
                               f"draft again. {why} Nothing was pushed.") from None
             new = self._draft(plan, base, draft.name, found=draft.found,

@@ -18,16 +18,16 @@
   [2mApproval is unavailable because there is no complete checked result.[0m
 
   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
-[1mlstatus ▶ [0ma
+[36mlstatus ▶ [0ma
   [31m✗ A failed local attempt cannot be approved.[0m
 
   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
-[1mlstatus ▶ [0ms
-[1mWhat should the agent change? [0m
+[36mlstatus ▶ [0ms
+[36mWhat should the agent change? [0m
 
   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
-[1mlstatus ▶ [0ms
-[1mWhat should the agent change? [0mrevise the routing
+[36mlstatus ▶ [0ms
+[36mWhat should the agent change? [0mrevise the routing
   [33m⚑ Agent revision requested[0m
 == decision ==
 {

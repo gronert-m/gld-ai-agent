@@ -668,13 +668,21 @@ class GateTests(_Plan):
         folder = self.survey / NEW_FOLDER
         self.addCleanup(lambda: folder.is_dir() and folder.rmdir())
         call = {"name": "create_folder", "arguments": {"path": NEW_FOLDER}}
+        # CHANGED (2026-10-15, reply style): the question of the survey verb
+        # goes through ui.ask now (the question color), so the fake keyboard
+        # of ui.ask records it, as it records the questions of the prep
+        # verbs above. Before, the verb asked through the builtin input, so
+        # the question was on the screen. The test still checks that the
+        # question came and that only a yes creates the folder.
         for answer, created in (("no", False), ("yes", True)):
             with self.subTest(answer=answer), ExitStack() as stack:
-                self.fakes(stack, answer)
+                keyboard = self.fakes(stack, answer)
                 screen = sys.stdout
                 reply = tiered("call_tool", call)
                 shown = screen.getvalue()
-                self.assertIn("Type yes to create this folder", shown)
+                self.assertIn("The chat proposes to CREATE a folder", shown)
+                self.assertEqual(["  Type yes to create this folder: "],
+                                 keyboard.questions)
                 self.assertEqual(created, folder.is_dir(), reply)
 
 

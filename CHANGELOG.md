@@ -36,6 +36,328 @@ merge records to keep, label review and duplicate handling still ask.
 Explicit partial-run flags still work and say that assembly will not be
 produced. A failed required model step is reported as a failure.
 
+## The resume question names the change and keeps your saved work (hash: pending)
+
+What changed: a change after you stopped a harmonization run gave the
+question "Type yes to rebuild and run them again". The question named the
+cause in general words, for example "the files in Doc/Questionnaires
+changed". A yes ran the finds and fills again (billable), and the decided
+cards were lost. Now the **resume question** names each change exactly:
+
+    ⚑ Something changed since you stopped.
+
+        Doc/Questionnaires/LFS_2024_annex.pdf was added.
+        Your 34 decided cards were made without this file.
+
+      Continue from int_year with your saved work?
+      The run checks the decided cards again for free.
+
+      Type yes to continue, or fresh to run the finds and fills again (billable):
+
+(The file name and the counts are an invented example.) The other changes
+have their own words: a new prep run gives its date and the rows before
+and now, a code update names the variables whose rules changed, a removed
+or changed file is named, and a label change names the variables. Several
+changes make one block with one line each.
+
+- `yes` builds the inputs again for free and keeps every decided card. Each
+  approved card runs again on the new inputs for free. When its numbers are
+  the same, it keeps its approval. When they change, the card shows again
+  for your decision, and its NOTES say so. A card under rules that a code
+  update changed keeps its approval with the note "made under the old
+  rules". The skip of a "waits for" card stays too. A card that you
+  decided in the Tier 1 run is kept in a run of its agent, and the other
+  way round. The run goes on from where you stopped. It sends no model
+  request for this.
+- `fresh` runs the finds and fills of the changed agents again (billable),
+  as yes did before, with the same billable notice. Other agents do not run
+  again.
+- Any other answer, an empty line and no answer stop the run before any
+  paid step, as before. A run with no keyboard (the mailbox) stops.
+
+Every answer goes in a new **start log**
+(`Work/harmonization/start_log.jsonl` and `start_log.md`) with its list of
+changes, and in one card event `resume_answer` in the **card log**.
+
+Why: the owner, 2026-10-15: "small things would stop it from resuming... It
+should not make that decision, instead, it should flag and say, something
+has changed... mention what file changed exactly... Then, ask the human
+user... should we still continue from where we left off?". He approved the
+screen and asked for white space and one non-white color for the action
+lines. The question and the Type line have the one question color (cyan)
+of every question; the flag block is yellow.
+
+What you will see: the new screen after a change. One dim line per agent
+after a yes, for example "DEM: 6 decided cards kept and checked again for
+free.", and a flag line when a card shows again. The plan page above the
+question still says "nothing" for a changed agent; its owner changes it
+next.
+
+## No plan label in the card of a construction that cannot run (hash: pending)
+
+What changed: the card of a proposal that needs a construction the run
+cannot do yet now says "a later version of the app" in every case. Before,
+a construction with no entry in the list of constructions gave "a later
+build". The NOTES line of that card now reads "needed: A later version of
+the app that runs this construction." It read "The build that runs this
+construction."
+
+Why: the owner, 2026-10-15: "Please make sure that nothing says (build D)
+or somethign int he runs". These were the last three such texts.
+
+What you will see: the new words on that card. The test that scans the
+texts of the code (test_no_plan_labels.py) now allows no hit.
+
+## 2026-10-16: the confirmation boxes no longer list the yes words (hash: pending)
+
+What changed: the confirmation boxes of the readiness chat, the readiness
+run and the doc check no longer end with "Yes, y or yeah all mean yes.
+Anything else means no, including Enter." The question under the box still
+says "Type yes to ...". The answer rule does not change: every yes word
+is a yes, and an empty line or any other answer is a no.
+
+Why: the owner, 2026-10-15: "No need to mention that in the console".
+The sentence also named fewer words than the rule accepts.
+
+What you will see: one line less in each box. The prep screen still
+shows the sentence in its label box, because that file belongs to the
+prep work.
+
+## Reply style: the chats say what they are doing (hash: pending)
+
+What changed: while the readiness, prep, plan or doc-check chat, or wba,
+works on your message, one live line says what happens now. It shows
+"waiting for the gateway, request 1, 0:05" while a request is out, and a
+short step while a tool runs, for example "reading data_check.md",
+"running the data check", "running Stata", "calculating" or "moving
+LFS_2024.dta". The line has the look of the live line of the card agents.
+
+Why: the owner, 2026-10-15: "in the chat, can we also make sure that when i
+ask it to do something, it should update me whats happening".
+
+What you will see: the line during the wait. It goes away before the
+reply, before a confirmation box and before a question, so it never covers
+one. On a plain screen (a pipe or GLD_PLAIN) each step prints as one line.
+The model never sees the line. The live line of the card agents does not
+change.
+
+## Reply style: no cut of card notes (hash: pending)
+
+What changed: a note in the NOTES block of a variable card (a limitation,
+the evidence it needs, its basis, the Stata note) shows every line. It
+showed two lines and ended with "...". On a card that [s] revised, your
+message ("set by you in the conversation: ...") folds on as many lines as
+it needs. It was cut to one line.
+
+Why: the owner's rule of 2026-10-08: "we don't like trunctation".
+
+What you will see: longer NOTES blocks with the whole text. A message of
+many words takes many lines. The question wording in a route chain keeps
+its 40 characters (decision B4b-D17).
+
+## Reply style: each line of a reply stays a line (hash: pending)
+
+What changed: every chat shows a reply in the same dim box with white
+space, as the readiness and prep chats did: the readiness, prep, plan and
+doc-check chats, wba and [s]. In that box each line of the reply now stays
+its own line, with a blank line between two lines of text. A list, a table
+and a block of code stay together. A table folds a long file name or
+variable name onto a second line, in place of cutting it with "...". On a
+plain screen (a pipe or GLD_PLAIN) the reply folds at words, near 93
+columns, and a long path stays whole on its line. The plain screen removes
+"# " and "> " at the start of a line, but a line such as ">15 years: 4,512
+people" stays as it is. The old Windows console of [s] shows the same
+folded text as the plain screen.
+
+Why: the owner, 2026-10-15: "pick the nicest one... the one wiht the color,
+(one of them already has this) and in a box, and uses white spaces". The
+box joined short lines into one long paragraph, the plain screen printed
+lines of hundreds of characters, and a table cut long names.
+
+What you will see: replies with one fact per line, no cut names in a table,
+and no very long lines on a plain screen.
+
+## Reply style: one block of reply rules for every chat (hash: pending)
+
+What changed: the readiness, prep, plan and doc-check chats, wba, [s] on a
+card and the comparison reply now end their instructions with one shared
+block of reply rules (`Codes/readiness/reply-rules.md`). The agent puts the
+answer first. It puts each reason or fact on its own line, with a blank line
+between the parts, and it gives every item of a list. It writes as a
+colleague who knows the survey, names the file, the variable or the count,
+and says what to do next. It writes short, plain sentences, with no stock
+opening or closing and no long dash, and it writes "NSO". The old rules
+"Answer plainly and briefly. Lead with the answer." and "Answer in plain
+text" are gone.
+
+Why: the owner, 2026-10-15: "I dont want any prose limit.. They should
+share the same block I agree", and "The propose also sounds a bit like AI".
+The chats had no shared rule for the form of a reply.
+
+What you will see: replies that start with the answer and give one fact per
+line. There is no word limit. The key, duplicate, fill and label agents,
+which answer in JSON, do not change.
+
+## Reply style: one color for every question (hash: pending)
+
+What changed: every line where you type an answer is cyan now. This holds
+for the chat prompts ("you> ", "wba> "), the typed yes of a tool, the plan
+page question, the questions at the start of a run, the card keys and their
+note, the stop question, the token and fetch questions, the questions of
+the readiness and prep screens and the doc check, and the [s] question. The
+chat prompts were bold magenta, the plan page and card questions were bold,
+and the questions of the readiness screens were yellow. The typed yes of
+the file verbs of the chats (move, rename, copy, waive and the others), of
+the prep tools and of wba had no color. One setting in theme.py holds the
+color.
+
+Why: the owner, 2026-10-15: "they should be all consistent, when asking
+spawn agent, there is a color right?... make sure we do that".
+
+What you will see: a question looks the same on every screen. Billable
+boxes, flags and warnings stay yellow. A plain screen (a pipe or
+GLD_PLAIN) shows the same words with no color.
+
+## Reply style: one yes rule at every question (hash: pending)
+
+What changed: every question that waits for a typed yes now takes the same
+words. They are yes, y, yeah, yup, yep, sure, ok, okay, yes please and the
+other ways to type yes. The plan page, the rebuild, retry and questionnaire
+questions of a run, the fresh-run question (--fresh), the stop question of
+one variable, the token and fetch questions of a comparison and the classify
+question of the doc check read only "yes" or "y" before.
+
+Why: the owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+recognized". A person who types "y" at one question types it at the next.
+
+What you will see: the questions still say "Type yes to ...", and no new
+line lists the words. An empty line, "no", "nope", "yes no" and any other
+answer still mean no. At the plan page, "y" or "ok" now starts the run. It
+opened the planning agent before. The older confirmation boxes that said
+"Yes, y or yeah all mean yes" lose that sentence in the next entry.
+
+## 2026-10-15: rebuild the card history of a survey (hash: pending)
+
+What changed: a new free command rebuilds the **card history** of one
+survey: `python Codes/harmonization/card_log.py "<survey folder>"`. It
+reads the records that the runs already keep in `Work/harmonization` and
+writes one **card event** per line, sorted by time, to
+`Work/harmonization/card-log-history.jsonl` (or to the file of `--out`).
+The events are the accepted proposals and revisions with their check
+results, the refusals, the messages of the person, the approvals, the
+skips, the retries, the exports, and the requests and tokens of each
+attempt. A revision names its parent attempt and the parts of the proposal
+that changed, for example "mapping row 4", never the values. The module
+also has the event writer for the live **card log**
+(`Work/harmonization/card-log.jsonl`), but no run calls it yet.
+
+Why: the owner wants a record of each card, from the proposal through the
+talk to the decision, to find the lessons later, for example in
+PostgreSQL. This is step 1. Step 2 adds the events that no record keeps
+today: the [s] questions and replies, the refused revisions, and the
+reasons of the approvals and skips.
+
+What you will see: nothing changes in a run. The command sends no model
+request. For each file that it cannot read, it prints one line that
+starts with "flag:", skips that file, and goes on. A second run gives
+the same event ids, so a database load can skip the events that it
+already has. `--merge` adds the events of the live card log. The events
+hold names, codes, counts, check results, paths and hashes. The only
+free text is the text that the person typed, in `payload.text` of a
+`person_message`.
+
+## 2026-10-15: the run names no label of the build plans (hash: pending)
+
+What changed: some texts named a label of the build plans, for example
+"build D" or "decision D4". They now say in plain words what the run does.
+The unresolved card of a construction that the run cannot do yet ends in
+"(a later version of the app)". It ended in "(build D)" or "(a later
+build)". The household check line of relationcs says "The run does not do
+the household checks of this variable yet." The fresh run no longer says
+"(decision D4)". A refusal of the knowledge-base tool no longer starts with
+a code such as "R2:". A new test fails when a text of the code names such a
+label again.
+
+Why: the owner asked: "Please make sure that nothing says (build D) or
+somethign int he runs". A person does not know these labels, and a model
+that reads a label can repeat it to the person.
+
+What you will see: the new words on the cards, in the fresh run and in the
+replies of the knowledge-base tool. A card saved before this change keeps
+the old words in its saved lines, such as the line of a saved check,
+because the run does not change a saved record. No contract and no output
+schema changed, so no survey gets a rebuild question.
+
+## 2026-10-15: a waiver on a data file moves it to the archive (hash: pending)
+
+What changed: a waiver on a data file in the readiness chat now applies
+to a file in `Data/Original` only, directly in it or in a subfolder that
+is not an archive. The person gives a reason and types yes once. The
+waiver then moves the file to `Data/Original/Archive` with the move of
+the entry below, and the file becomes a **waived data file**. The waiver
+record keeps the file name, its sha256, the reason, the date and the old
+and the new path, in `waivers.json`, `chat_changes.json` and the data log.
+No check reads an archive, so data-check, the converter of
+harmonization-readiness and harmonization-prep do not see the file after
+data-check runs again. The readiness verdict of the chat, the prep gate
+line, the long closing of harmonization-readiness and the data-check
+report name the file: "LFS_2019.sav: waived by you on 2026-10-15 and moved to
+Data/Original/Archive: unreadable copy of the Stata file." When another
+program holds the file, the chat says: "Nothing was waived: Windows says
+another program is using LFS_2019.sav (for example OneDrive or an open
+program). Close it or wait for OneDrive to finish, then ask again."
+Nothing moves and no waiver is recorded. A waiver on a data file in any
+other folder is not done: "Nothing was waived: a waiver applies to a data
+file in Data/Original only. To take <file> out of the checks, move it to
+the Archive of its own folder, Data/Original/Archive or
+Data/Stata/Archive, with move_file." A waiver on a document in `Doc` works
+as before. A revoked data waiver leaves the file in the archive.
+
+Why: the owner waived an unreadable data file that the survey does not
+need, and readiness still stopped on it. The owner: "I don't like that its
+not flexible to do that". Then the owner set the rule: "the waived data
+file is only in Original... and the waived data file goes to Archive,
+that should be ensured... so tahat it doesnt affect harmonization-prep".
+Before, a waiver on a data file was recorded and settled nothing (the
+decision of 2026-10-01).
+
+What you will see: the waiver question shows the move (from, to, reason)
+before the yes. After the yes, the file is in `Data/Original/Archive`.
+Run data-check again (`rerun_check` in the chat), and the stop is gone.
+The verdict and the data-check report list the waived file with its
+reason. The vertical screen of harmonization-readiness (the default
+screen) does not list it yet, because another build changes that screen
+now.
+
+## 2026-10-15: a move in the chat never leaves a copy behind (hash: pending)
+
+What changed: `move_file` and `rename_file` in the readiness chat now
+move a file with one rename. When Windows refuses the rename because
+another program uses the file, the chat tries again for a few seconds.
+If the file is still in use, nothing is copied and nothing changes. The
+chat says: "Nothing was moved: Windows says another program is using
+<file> (for example OneDrive or an open program). Close it or wait for
+OneDrive to finish, then ask again." The data log or the doc log keeps
+the failed attempt. A move is recorded only when the file is in its new
+place and gone from the old place. When the archive already holds a file
+with the same name and the same content, the question says before the
+yes: "An identical copy of <file> is already in <archive>, probably from
+a move that did not finish." The file then takes the numbered name, as
+before.
+
+Why: the owner asked the chat to move an unreadable data file to
+`Data/Original/Archive`. OneDrive held the file. The old move copied the
+file into the archive and could not remove the original, so the file
+stayed in `Data/Original`, data-check flagged it again, and the chat
+showed an error. The owner: "It only created a copy." The later message
+that the file "cannot move out of Archive" came from the rule that
+nothing is ever overwritten: the original was still in `Data/Original`,
+so the copy could not go back on top of it. That rule stays.
+
+What you will see: a move of a file in use says that nothing moved and
+what to do. A copy left by the old fault is named in the question of the
+next move.
+
 ## 0.1.0-rc8: read dense questionnaires by question (hash: pending)
 
 What changed: before offering a paid map, code estimates the reading cost.

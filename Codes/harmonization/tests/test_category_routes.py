@@ -465,7 +465,10 @@ class RunnableRouteTests(unittest.TestCase):
         strategy, _sources, logic = section_run._cannot_run(self.attempt(proposal))
         self.assertEqual("multi_question_construction", strategy)
         self.assertIsNone(logic)
-        self.assertEqual(("several questions", "build D"),
+        # CHANGED (2026-10-15, no plan labels): the second part was "build D".
+        # Owner, 2026-10-15: "Please make sure that nothing says (build D) or
+        # somethign int he runs".
+        self.assertEqual(("several questions", "a later version of the app"),
                          catalog.STRATEGY_BUILDS["multi_question_construction"])
         with self.assertRaises(executor.ProposalExecutionError):
             executor.execute_variable(proposal, mockup_rows(), column_types=rf.TYPES)

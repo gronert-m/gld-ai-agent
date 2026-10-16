@@ -63,13 +63,13 @@
   [32m✓ Ready for your decision[0m
 
   [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
-[1mlstatus ▶ [0mc
+[36mlstatus ▶ [0mc
   [2m*<_lstatus_>[0m
   [36mgen[0m byte lstatus = .
   [2m*</_lstatus_>[0m
 
   [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
-[1mlstatus ▶ [0ma
+[36mlstatus ▶ [0ma
   [32m✓ Labor-status routing approved; the labor-age rule remains pending[0m
 == decision ==
 {

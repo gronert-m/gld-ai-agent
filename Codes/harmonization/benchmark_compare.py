@@ -58,6 +58,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
 import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
 import proposal_review  # noqa: E402
+import reply_rules  # noqa: E402 - Codes/readiness
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
@@ -97,8 +98,11 @@ class CompareSession(section_session.VariableAgentSession):
         self._card = card
         self.message = text
         self.card_facts = dict(card_facts)
+        # CHANGED (2026-10-15, reply style): the prompt ends with the shared
+        # block of reply rules (reply_rules.py).
         super().__init__(**session, agent_name=COMPARE_AGENT,
-                         system_prompt=COMPARE_PROMPT.read_text(encoding="utf-8"))
+                         system_prompt=reply_rules.with_reply_rules(
+                             COMPARE_PROMPT.read_text(encoding="utf-8")))
 
     def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The comparison tools, and the document tools when the note names

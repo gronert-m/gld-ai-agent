@@ -165,6 +165,17 @@ COPY_DATA_FLAG = (
 _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
                 "recorded in the run log; nothing changed. Open the chat "
                 "through the pipeline, which passes the metadata folder.")
+# What move_file and rename_file say when the system refuses the rename
+# because another program holds the file. Added 2026-10-15 (held file). The
+# owner's case: OneDrive held a data file, the old move copied it into
+# Data/Original/Archive, and the original stayed in Data/Original.
+HELD_FILE = ("Nothing was {done}: {system} says another program is using "
+             "{name} (for example OneDrive or an open program). Close it or "
+             "wait for OneDrive to finish, then ask again.")
+# The note of move_file when the archive already holds the same bytes under
+# the same name. Added 2026-10-15 (held file).
+IDENTICAL_COPY = ("An identical copy of {name} is already in {archive}, "
+                  "probably from a move that did not finish.")
 
 # --- write_readme ----------------------------------------------------------
 # The owner, 2026-10-02: "Can you also let it create or edit a readme.txt
@@ -244,13 +255,29 @@ GFFS_FOLDERS = (
     "Programs", "Work",
 )
 ASSESSMENT_FILENAME = "readiness_assessment.json"
-# What waive says about a waiver on a file under Data, before the yes and in
-# the answer. The readiness rule counts no data waiver (decision D1).
+# What waive says before the yes about a waiver on a data file in
+# Data/Original. CHANGED (2026-10-15, data waiver): the note said that
+# data-check reads no waiver, so a waiver on a data file does not let
+# harmonization-prep start (decision D1 of 2026-10-01). The owner,
+# 2026-10-15: "the waived data file is only in Original... and the waived
+# data file goes to Archive, that should be ensured... so tahat it doesnt
+# affect harmonization-prep". The waiver now moves the file into the
+# archive, which no check reads.
 DATA_WAIVER_NOTE = (
-    "data-check does not read waivers, so a waiver on a data file does not "
-    "let harmonization-prep start. To settle the finding, convert the file, "
-    "or move a file the survey does not need to the Archive of its own "
-    "folder, Data/Original/Archive or Data/Stata/Archive, with move_file.")
+    "The waiver moves the file to Data/Original/Archive. data-check, "
+    "harmonization-readiness and harmonization-prep do not read a file in "
+    "an archive. The readiness verdict names the file with your reason.")
+# What waive says about any other data file. Nothing is asked and nothing
+# changes. Added 2026-10-15 (data waiver).
+WAIVER_DATA_ONLY = (
+    "Nothing was waived: a waiver applies to a data file in Data/Original "
+    "only. To take {name} out of the checks, move it to the Archive of its "
+    "own folder, Data/Original/Archive or Data/Stata/Archive, with "
+    "move_file.")
+WAIVER_ARCHIVED = (
+    "Nothing was waived: {name} is already in an archive, and no check "
+    "reads a file there. A waiver applies to a data file in Data/Original "
+    "only.")
 HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
@@ -1405,6 +1432,34 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _file_retry():
+    """Codes/harmonization/file_retry.py, the rule for a file that the
+    system holds: try the rename again after short waits (5 seconds in
+    total), then raise FileHeldError. The harmonization folder is on the
+    path only for the import, as prep imports label_gate. Added
+    2026-10-15 (held file)."""
+    folder = str(Path(__file__).resolve().parent.parent / "harmonization")
+    added = folder not in sys.path
+    if added:
+        sys.path.insert(0, folder)
+    try:
+        import file_retry  # noqa: PLC0415
+    finally:
+        if added and folder in sys.path:
+            sys.path.remove(folder)
+    return file_retry
+
+
+def _same_content(one: Path, two: Path) -> bool:
+    """True when two regular files hold the same bytes (sha256)."""
+    try:
+        return (one.is_file() and two.is_file()
+                and one.stat().st_size == two.stat().st_size
+                and _sha256(one) == _sha256(two))
+    except OSError:
+        return False
+
+
 def _plain(text: str) -> str:
     """The NFKC form of a name, case-folded.
 
@@ -1613,8 +1668,6 @@ def doc_check_cost_lines(count: DocCheckCount, who: str = "The chat"
         "  A file can cost more than one billed call when the "
         "answer needs repair.",
         f"  The run is capped at {count.ceiling} billed call(s).",
-        "Yes, y or yeah all mean yes. Anything else means no, "
-        "including Enter.",
     ]
 
 
@@ -2030,19 +2083,23 @@ class SurveyTools:
             return "a waiver needs a reason; give one."
         rel = str(resolved.relative_to(self.root))
         shown_rel = "".join(ch for ch in rel if ch.isprintable())
+        # CHANGED (2026-10-15, data waiver): a waiver on a data file was
+        # recorded and settled nothing, because data-check reads no
+        # waiver. The owner, 2026-10-15: "the waived data file is only in
+        # Original... and the waived data file goes to Archive, that should
+        # be ensured". A file under Data goes to _waive_data_file, which
+        # moves a file in Data/Original into Data/Original/Archive and
+        # waives no other data file. A file in Doc keeps this waiver.
+        under = self._under_survey(rel)
+        if under.split("/", 1)[0].casefold() == "data":
+            return self._waive_data_file(resolved, rel, under, reason,
+                                         confirm)
         _, store_error = self._load_waivers_or_error()
         if store_error:
             return f"refusing to write: {store_error}."
-        # A waiver on a data file is recorded, and it settles nothing:
-        # data-check reads no waiver, so the readiness rule does not count
-        # it. The person reads that before the yes, and the answer says it
-        # again with the way out.
-        data_note = (DATA_WAIVER_NOTE
-                     if self._under_survey(rel).startswith("Data/") else "")
         ui.confirm_panel("waive", [
             f"The chat proposes to WAIVE findings about {shown_rel}:",
             f"  reason: {reason}",
-            *([data_note] if data_note else []),
         ])
         answer = confirm("  Type yes to record this waiver: ").strip().lower()
         if not ui.is_yes(answer):
@@ -2073,7 +2130,170 @@ class SurveyTools:
             log.record("waived", actor="person via chat", file=rel,
                        why=reason, sha256=waivers[-1]["sha256"])
         return (f"waiver recorded for {rel}. It voids itself if the file "
-                "changes." + (f" {data_note}" if data_note else ""))
+                "changes.")
+
+    def _waive_data_file(self, source: Path, rel: str, under: str,
+                         reason: str, confirm) -> str:
+        """Waive one data file in Data/Original and move it to the archive.
+
+        Added 2026-10-15 (data waiver). The owner: "the waived data file
+        is only in Original... and the waived data file goes to Archive,
+        that should be ensured... so tahat it doesnt affect
+        harmonization-prep". ``under`` is the path below the master
+        folder, such as Data/Original/LFS_2019.sav.
+
+        The file must be in Data/Original of a master folder, directly or
+        in a subfolder that is not an archive. Any other data file gets
+        one plain line, and nothing is asked. The move goes to the Archive
+        of Data/Original, with the numbered name of move_file on a name
+        clash, after one typed yes. The move is the one rename of
+        _rename_only. A refused rename waives nothing and moves nothing.
+        The waiver is recorded only after the move: in waivers.json (the
+        target is the new path, with moved_from and moved_to), in
+        chat_changes.json and in the data log. No check reads an archive
+        (survey_paths.is_archived), so data-check, readiness and
+        harmonization-prep need no list of waived files.
+        """
+        parts = under.split("/")
+        name = source.name
+        shown = "".join(ch for ch in name if ch.isprintable())
+        if is_archived(self.root, source):
+            return WAIVER_ARCHIVED.format(name=shown)
+        original = (source.parents[len(parts) - 3] if len(parts) >= 3
+                    else None)
+        master = original.parent.parent if original is not None else None
+        if (original is None or parts[1].casefold() != "original"
+                or master is None
+                or master.name.casefold().endswith("_a_gld")):
+            return WAIVER_DATA_ONLY.format(name=shown)
+        if name == PROTECTED_FILENAME:
+            return README_REFUSAL
+        path = self._waivers_path()
+        _, store_error = self._load_waivers_or_error()
+        if store_error:
+            return f"refusing to write: {store_error}."
+        archive = _existing_archive_folder(original) or original / "Archive"
+        subject = source.relative_to(self.root).as_posix()
+        refusal = self._archive_refusal(subject, archive,
+                                        creates=not archive.is_dir())
+        if refusal:
+            return refusal
+        notes: list[str] = []
+        shown_archive = archive.relative_to(self.root).as_posix()
+        if not archive.is_dir():
+            notes.append(f"The folder {shown_archive} is made for this "
+                         "move.")
+        elif os.path.lexists(archive / name):
+            free = free_archive_name(archive, name)
+            if free is None:
+                return (f"Nothing was waived: every numbered name for "
+                        f"{shown} in {shown_archive} is taken.")
+            if _same_content(source, archive / name):
+                notes.append(IDENTICAL_COPY.format(name=name,
+                                                   archive=shown_archive))
+            notes.append(f"{name} already exists in {shown_archive}. "
+                         f"Nothing is overwritten: the file takes the name "
+                         f"{free}.")
+            name = free
+        target = archive / name
+        rel_to = str(target.relative_to(self.root))
+        shown_from = "".join(ch for ch in rel if ch.isprintable())
+        shown_to = "".join(ch for ch in rel_to if ch.isprintable())
+        ui.confirm_panel("waive", [
+            f"The chat proposes to WAIVE {shown_from} and MOVE it to the "
+            "archive:",
+            f"  from  : {shown_from}",
+            f"  to    : {shown_to}",
+            f"  reason: {reason}",
+            *("".join(ch for ch in note if ch.isprintable())
+              for note in notes),
+            DATA_WAIVER_NOTE,
+        ])
+        answer = confirm("  Type yes to waive and move this file: "
+                         ).strip().lower()
+        if not ui.is_yes(answer):
+            self._record_decline(f"waive and move {rel} to {rel_to}", rel)
+            return ("the person at the keyboard did not confirm; nothing "
+                    "was waived and nothing moved.")
+        # The store is read again after the yes, as in waive.
+        waivers, store_error = self._load_waivers_or_error()
+        if store_error:
+            return f"refusing to write: {store_error}."
+        if os.path.lexists(target):
+            return (f"Nothing was waived: {shown_to} appeared in the "
+                    "meantime. Ask again.")
+        log = self._run_log(rel)
+        try:
+            digest = _sha256(source)
+        except OSError as exc:
+            held = isinstance(exc, PermissionError)
+            why = ("another program is using the file" if held
+                   else f"{type(exc).__name__}: {exc.strerror or exc}")
+            if log is not None:
+                log.record("not_waived", outcome="failed",
+                           actor="person via chat", file=rel, why=why,
+                           reason=reason)
+            if held:
+                system = "Windows" if os.name == "nt" else "the system"
+                return HELD_FILE.format(done="waived", system=system,
+                                        name=shown)
+            return (f"Nothing was waived: the system could not read "
+                    f"{shown_from} ({why}).")
+        made = not archive.is_dir()
+        if made:
+            try:
+                archive.mkdir()
+            except OSError as exc:
+                return (f"Nothing was waived: the folder {shown_archive} "
+                        f"could not be made ({type(exc).__name__}: "
+                        f"{exc.strerror or exc}).")
+        failed = self._rename_only("move", source, target, rel, rel_to,
+                                   waiver_reason=reason)
+        if failed:
+            if made:
+                # The new folder goes again, so nothing changed.
+                try:
+                    archive.rmdir()
+                except OSError:
+                    pass
+            return failed
+        rel_archive = str(archive.relative_to(self.root))
+        moved_from = under
+        moved_to = self._under_survey(rel_to)
+        waivers.append({
+            "target": moved_to,
+            "file": source.name,
+            "sha256": digest,
+            "reason": reason,
+            "recorded_via": "readiness chat",
+            "recorded_on": datetime.now(timezone.utc).strftime(
+                "%Y-%m-%d %H:%M UTC"),
+            "moved_from": moved_from,
+            "moved_to": moved_to,
+        })
+        if made:
+            self._record_change("create folder", "", rel_archive)
+        try:
+            _write_json_atomic(path, {"waivers": waivers})
+        except OSError as exc:
+            why = f"{type(exc).__name__}: {exc.strerror or exc}"
+            self._record_change("move", rel, rel_to)
+            if log is not None:
+                log.record("not_waived", outcome="failed",
+                           actor="person via chat", file=rel, why=why,
+                           reason=reason)
+            return (f"moved: {rel} -> {rel_to}, but the waiver could not be "
+                    f"recorded ({why}). No check reads the file in the "
+                    "archive. Ask again to record the reason.")
+        self._record_receipt("waive and move", rel, rel_to)
+        if log is not None:
+            log.record("waived", actor="person via chat", file=rel,
+                       why=reason, sha256=digest,
+                       **{"from": rel, "to": rel_to})
+        return (f"waived and moved: {rel} -> {rel_to}. The reason, the "
+                f"sha256 and both paths are recorded in {WAIVERS_FILENAME}, "
+                f"{CHANGES_FILENAME} and the data log. No check reads a file "
+                "in the archive. Run rerun_check, then assess_readiness.")
 
     def _waiver_store_target(self, raw: str) -> str:
         """The waiver-store form of a model-supplied target path.
@@ -2154,7 +2374,15 @@ class SurveyTools:
         if len(active) > 1:
             lines.append(f"  {len(active)} recorded entries name this "
                          "file; all of them are removed together.")
-        lines.append("The finding it silenced returns on the next run.")
+        # Added 2026-10-15 (data waiver): a waiver that moved a data file to
+        # the archive leaves the file there. No check reads it, so no
+        # finding returns.
+        moved = any(readiness_rule.moved_data_waiver(entry) for entry in active)
+        folder = str(Path(wanted).parent).replace("\\", "/")
+        stays = (f"{shown} stays in {folder}, which no check reads. Ask to "
+                 "move it back with move_file if the survey needs it.")
+        lines.append(stays if moved
+                     else "The finding it silenced returns on the next run.")
         ui.confirm_panel("revoke waiver", lines)
         answer = confirm("  Type yes to revoke this waiver: ").strip().lower()
         if not ui.is_yes(answer):
@@ -2188,11 +2416,13 @@ class SurveyTools:
             log.record("waiver_revoked", actor="person via chat",
                        file=wanted, why="; ".join(reasons),
                        revoked_on=datetime.now(timezone.utc)
-                       .strftime("%Y-%m-%d %H:%M UTC"))
+                       .strftime("%Y-%m-%d %H:%M UTC"),
+                       **({"stays": folder} if moved else {}))
         word = "entry" if len(removed) == 1 else "entries"
         return (f"the waiver for {wanted} is revoked ({len(removed)} "
-                f"recorded {word} removed). The finding it silenced "
-                "returns on the next run.")
+                f"recorded {word} removed). "
+                + (stays if moved
+                   else "The finding it silenced returns on the next run."))
 
     def _survey_id(self) -> str:
         match = re.match(r"([A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+)_V\d+",
@@ -2463,14 +2693,72 @@ class SurveyTools:
             return "refusing: the target appeared in the meantime; nothing changed."
         if action == "copy":
             failed = _copy_verified(source, target)
-            if failed:
-                return failed
         else:
-            shutil.move(str(source), str(target))
+            failed = self._rename_only(action, source, target, rel_from,
+                                       rel_to)
+        if failed:
+            return failed
         self._record_change(action, rel_from, rel_to)
         done = "copied" if action == "copy" else f"{action}d"
         return (f"{done}: {rel_from} -> {rel_to}. Recorded in "
                 f"{CHANGES_FILENAME}.")
+
+    def _rename_only(self, action: str, source: Path, target: Path,
+                     rel_from: str, rel_to: str,
+                     waiver_reason: str | None = None) -> str:
+        """Move or rename one file with one rename. "" when it is done.
+
+        ``waiver_reason`` is given by _waive_data_file (added 2026-10-15,
+        data waiver). A refusal then says "Nothing was waived", and the run
+        log records not_waived with the reason in place of not_moved.
+
+        CHANGED (2026-10-15, held file): the move used shutil.move. When
+        Windows refused the rename because another program held the file
+        (OneDrive, an open program, an antivirus program), shutil.move
+        copied the file to the target and then failed to delete the
+        source. The copy stayed, the original stayed, the error reached
+        the chat, and no change was recorded. The owner, 2026-10-15: "it
+        says it cannot move the file out of Archive. It only created a
+        copy." The source and the target are in the same survey folder,
+        so a rename is enough. file_retry.rename tries again after short
+        waits. When the rename still fails, nothing is copied and nothing
+        changes, the answer says why in plain words, and the run log
+        records the failed attempt. The change is recorded only when the
+        source is gone and the target is there.
+        """
+        done = ("waived" if waiver_reason is not None
+                else "moved" if action == "move" else "renamed")
+        try:
+            _file_retry().rename(source, target)
+        except PermissionError:
+            system = "Windows" if os.name == "nt" else "the system"
+            answer = HELD_FILE.format(done=done, system=system,
+                                      name=source.name)
+            why = "another program is using the file"
+        except OSError as exc:
+            why = f"{type(exc).__name__}: {exc.strerror or exc}"
+            answer = (f"Nothing was {done}: the system refused it ({why}). "
+                      f"{rel_from} stays where it is.")
+        else:
+            if not os.path.lexists(source) and target.is_file():
+                return ""
+            why = "the file was not in its new place after the rename"
+            answer = (f"The {action} of {rel_from} did not finish: {why}. "
+                      "Nothing was recorded. List both folders before you "
+                      "ask again.")
+            if waiver_reason is not None:
+                answer = f"Nothing was waived. {answer}"
+        log = self._run_log(rel_from)
+        if log is not None and waiver_reason is not None:
+            log.record("not_waived", outcome="failed",
+                       actor="person via chat", file=rel_from, why=why,
+                       reason=waiver_reason,
+                       **{"from": rel_from, "to": rel_to})
+        elif log is not None:
+            log.record("not_moved", outcome="failed", actor="person via chat",
+                       action=action, why=why,
+                       **{"from": rel_from, "to": rel_to})
+        return answer
 
     def rename_file(self, path: str, new_name: str, confirm=input) -> str:
         """Rename one file in place, after a typed yes at the keyboard."""
@@ -2491,6 +2779,12 @@ class SurveyTools:
         oldcopy2.pdf, and the panel says so before the question. The owner
         chose "Number on a name clash". A taken name in any other folder is
         still refused, because nothing is ever overwritten.
+
+        CHANGED (2026-10-15, held file): when the archive file of that name
+        holds the same bytes (sha256), the panel also says that an
+        identical copy is there, probably from a move that did not finish.
+        The old move left such a copy when Windows held the file. The move
+        takes the numbered name as before.
         """
         source = self._inside(path)
         dest_dir = self._inside(destination)
@@ -2503,8 +2797,10 @@ class SurveyTools:
             free = free_archive_name(dest_dir, name)
             if free is not None:
                 shown = dest_dir.relative_to(self.root).as_posix()
-                notes = (f"{name} already exists in {shown}. Nothing is "
-                         f"overwritten: the file takes the name {free}.",)
+                if _same_content(source, dest_dir / name):
+                    notes += (IDENTICAL_COPY.format(name=name, archive=shown),)
+                notes += (f"{name} already exists in {shown}. Nothing is "
+                          f"overwritten: the file takes the name {free}.",)
                 name = free
         return self._gated_file_change(
             "move", path, str(dest_dir / name), confirm, notes=notes
@@ -3116,8 +3412,6 @@ class SurveyTools:
             "which is created if it is not there. Nothing is deleted and",
             "nothing is overwritten.",
             *renamed,
-            "Yes, y or yeah all mean yes. Anything else means no, "
-            "including Enter.",
         ])
         try:
             answer = confirm("  Type yes to convert it: ")
@@ -3225,7 +3519,6 @@ class SurveyTools:
             f"  {shown}",
             f"  {len(missing)} folder(s) will be made, parents included.",
             "Nothing is written into it and no file moves.",
-            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         answer = confirm("  Type yes to create this folder: ").strip().lower()
         if not ui.is_yes(answer):
@@ -3531,7 +3824,6 @@ class SurveyTools:
             *(f"  {name}" for name in shown),
             "Parents are made too. Nothing is written into them and no file "
             "moves.",
-            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         answer = confirm("  Type yes to create these folders: ").strip().lower()
         if not ui.is_yes(answer):
@@ -3605,7 +3897,6 @@ class SurveyTools:
             f"  {target.relative_to(self.root)}",
             f"  pages {_spell_pages(wanted)} of {total}",
             f"{source.name} is not changed and not deleted.",
-            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         if not ui.is_yes(confirm("  Type yes to write this file: ")):
             self._record_decline(
@@ -3677,8 +3968,7 @@ class SurveyTools:
                  f"NEW file: {target.relative_to(self.root)}"]
         lines += [f"  {i}. {src.name}  ({count} pages)"
                   for i, (src, count) in enumerate(zip(sources, counts), 1)]
-        lines += ["No source is changed or deleted.",
-                  "Yes, y or yeah all mean yes. Anything else means no, including Enter."]
+        lines += ["No source is changed or deleted."]
         if self.metadata_dir is None:
             return _NO_LOG_HOME
         ui.confirm_panel("merge these PDFs", lines)
@@ -4164,8 +4454,6 @@ class SurveyTools:
         ui.confirm_panel("apply a proposed action", [
             f"The chat proposes to DO proposed action {number}:",
             f"  {sentence}",
-            "Yes, y or yeah all mean yes. Anything else means no, "
-            "including Enter.",
         ])
         if not ui.is_yes(confirm("  Type yes to do it: ").strip().lower()):
             self._record_decline(f"proposed action {number}: {sentence}",
@@ -4594,7 +4882,9 @@ class SurveyTools:
         harmonization-prep gate and the closing of harmonization-readiness
         use, so the chat and prep can never disagree. The rule reads the
         two run logs and waivers.json. It counts a waiver only where a
-        check applies it, so a waiver on a data file settles nothing.
+        check applies it. A waiver on a data file moved the file to
+        Data/Original/Archive, and the answer names it in "caveats"
+        (changed 2026-10-15, data waiver).
 
         The answer is also written to readiness_assessment.json. It holds
         states, counts, names and the rule's reasons, never row text: a
@@ -4616,6 +4906,8 @@ class SurveyTools:
             "doc_state": result.doc_state,
             "waivers_used": result.waivers_used,
             "waivers_not_counted": result.waivers_not_counted,
+            # The moved data files, with the reason (added 2026-10-15).
+            "caveats": result.caveats,
             "rule": readiness_rule.RULE_TEXT,
         }
         (self.metadata_dir / ASSESSMENT_FILENAME).write_text(
@@ -5631,7 +5923,10 @@ def tool_schemas() -> list[dict]:
             "description": "Record that a person reviewed a file's finding and "
                            "it is not relevant to the GLD. Asks the person at "
                            "the keyboard to confirm before writing, and the "
-                           "waiver voids itself if the file later changes. Use "
+                           "waiver voids itself if the file later changes. A "
+                           "waiver on a data file applies only to a file in "
+                           "Data/Original, and it moves the file to "
+                           "Data/Original/Archive, which no check reads. Use "
                            "only when the user explicitly asks to waive.",
             "input_schema": {
                 "type": "object",
@@ -6170,8 +6465,9 @@ def tool_schemas() -> list[dict]:
                            "rule that harmonization-prep uses: the last "
                            "recorded data-check and doc-check runs. A waiver "
                            "counts only on a file directly in Doc that the "
-                           "doc check applied. A data waiver does not count. "
-                           "Writes readiness_assessment.json.",
+                           "doc check applied. A data waiver moved its file "
+                           "to Data/Original/Archive, and the answer names "
+                           "it in caveats. Writes readiness_assessment.json.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
         },
         {

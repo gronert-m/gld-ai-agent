@@ -47,7 +47,13 @@ class TierRebuildTests(rf.RunCase):
         add_extra(self.survey)
         result, lines, retry = self.check_start(schema_catalog.AGENT_CODES, 'no')
         self.assertIsNone(result)
-        self.assertIn('TIER1:', '\n'.join(lines))
+        # CHANGED (2026-10-16, resume change): the resume question names the
+        # change and the one stale agent in its fresh answer. It named each
+        # stale agent as "TIER1: <cause>". Owner, 2026-10-15: "mention what
+        # file changed exactly". The check that the question names TIER1
+        # stays.
+        self.assertIn('Doc/Questionnaires/Extra.pdf was added.', '\n'.join(lines))
+        self.assertIn('fresh to run the TIER1 agent again', '\n'.join(lines))
         self.assertEqual(before, pointer.read_bytes())
         retry.assert_not_called()
         result, _lines, retry = self.check_start(schema_catalog.AGENT_CODES, 'yes')
@@ -58,7 +64,9 @@ class TierRebuildTests(rf.RunCase):
         self.save_age('DEM')
         add_extra(self.survey)
         result, lines, retry = self.check_start(('TIER1',), 'yes')
-        self.assertIn('DEM:', '\n'.join(lines))
+        # CHANGED (2026-10-16, resume change): the question names the one
+        # stale agent in its fresh answer. It was "DEM: <cause>".
+        self.assertIn('fresh to run the DEM agent again', '\n'.join(lines))
         self.assertEqual(frozenset({'DEM'}), result.rebuild)
         self.assertEqual(('TIER1',), tuple(
             agent.code for agent in retry.call_args.args[1].agents))
@@ -107,7 +115,12 @@ class TierRebuildTests(rf.RunCase):
         self.assertEqual(1, scan.agent('DEM').stale_decided)
         result, lines, _retry = self.check_start(('DEM',), 'no', variables=('age',))
         self.assertIsNone(result)
-        self.assertIn('earlier payload revision', '\n'.join(lines))
+        # CHANGED (2026-10-16, resume change): the words of the cards under an
+        # earlier payload revision. They were the detail "current cards use an
+        # earlier payload revision". The check that the question names them
+        # stays.
+        self.assertIn('Some cards of the DEM agent were made before their saved '
+                      'work was built again.', '\n'.join(lines))
         # The stale age is irrelevant when only another prerequisite is selected.
         self.assertEqual((), resume_scan.scan(
             self.survey, codes=('DEM',), variables=('male',)).stale_agents())

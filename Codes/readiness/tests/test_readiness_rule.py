@@ -38,6 +38,7 @@ import readiness_rule  # noqa: E402
 import run_harmonization_prep as prep  # noqa: E402
 import run_readiness  # noqa: E402
 import runlog  # noqa: E402
+import survey_tools  # noqa: E402
 from survey_tools import SurveyTools  # noqa: E402
 
 SID = "ZZZ_2025_LFS"
@@ -285,26 +286,50 @@ class TestTheOwnerCase(Case):
                       "(1 file(s) still need converting)", unresolved)
         self.assertIn("doc-review's last recorded run was BLOCKED, not clean "
                       "(target filename exists)", unresolved)
+        # CHANGED (2026-10-15, data waiver): the data waiver was not counted
+        # (WHY_DATA, "data-check does not read waivers", decision D1), and
+        # prep then ran on this state. The owner, 2026-10-15: "the waived
+        # data file is only in Original... and the waived data file goes to
+        # Archive". The waiver now moves extra.csv to Data/Original/Archive,
+        # so the verdict names it (waivers_used and caveats). The last
+        # data-check run still holds the file, so the rule asks for
+        # data-check again. Prep's courtesy check runs data-check again, so
+        # the same-reasons check below runs after data-check, as the chat's
+        # rerun_check does after a data waiver. The doc block still stops
+        # the chat and prep with the same reasons.
         not_counted = {item["target"]: item["why"]
                        for item in out["waivers_not_counted"]}
-        self.assertEqual(readiness_rule.WHY_DATA,
-                         not_counted["Data/Original/extra.csv"])
-        self.assertEqual([], out["waivers_used"])
+        self.assertNotIn("Data/Original/extra.csv", not_counted)
+        self.assertEqual(["Data/Original/Archive/extra.csv"],
+                         out["waivers_used"])
+        self.assertEqual(1, len(out["caveats"]))
+        self.assertIn(readiness_rule.STEP_BY_STOP["conversions_needed"],
+                      out["next_steps"])
+        self.assertIn(readiness_rule.STEP_RERUN_DATA, out["next_steps"])
+        # No row text and no data value reaches the answer or the file.
+        report = json.loads((s.meta / "data_check.json").read_text())
+        saved = (s.meta / "readiness_assessment.json").read_text()
+        self.assertTrue(any((row.get("reasons") or "").strip()
+                            for row in report.get("rows", [])))
+        for row in report.get("rows", []):
+            reason = (row.get("reasons") or "").strip()
+            if reason:
+                self.assertNotIn(reason, saved)
+        self.assertNotIn(SENTINEL, saved)
+        # data-check again: the archive keeps extra.csv out, and the doc
+        # block stops the chat and prep with the same reasons.
+        self.assertEqual("OK", s.data_check())
+        out = s.assess()
+        self.assertEqual("needs_human", out["verdict"])
+        self.assertFalse(any("data-check" in reason
+                             for reason in out["unresolved"]))
         code, screen = s.prep()
         self.assertEqual(1, code)
         self.assertIn("not run: " + "; ".join(out["unresolved"]) + ".", screen)
         for step in out["next_steps"]:
             self.assertIn(f"  - {step}", screen)
-        self.assertIn(readiness_rule.STEP_BY_STOP["conversions_needed"],
-                      out["next_steps"])
         self.assertIn(readiness_rule.STEP_BLOCKED, out["next_steps"])
-        # No row text and no data value reaches the answer or the file.
-        report = json.loads((s.meta / "data_check.json").read_text())
         saved = (s.meta / "readiness_assessment.json").read_text()
-        for row in report.get("rows", []):
-            reason = (row.get("reasons") or "").strip()
-            if reason:
-                self.assertNotIn(reason, saved)
         self.assertNotIn(SENTINEL, saved)
         self.assertNotIn(SENTINEL, screen)
 
@@ -412,13 +437,20 @@ class TestEachOpenItemStops(Case):
                       data={"state": "REVIEW",
                             "stops": {"possible_variant_groups": 1}},
                       doc={"state": "PROCEED"})
-        s.waive(f"{SID}_V01_M/Data/Stata/hh.dta")
-        s.waive(f"{SID}_V01_M/Data/Stata/hh_text.dta")
+        # CHANGED (2026-10-15, data waiver): both waivers were recorded and
+        # listed as not counted. A waiver on a data file now applies only
+        # to a file in Data/Original (the owner, 2026-10-15: "the waived
+        # data file is only in Original"), so a waiver on a file in
+        # Data/Stata is not done: each answer is the plain line, and
+        # nothing is recorded. The stop is asserted as before.
+        for name in ("hh.dta", "hh_text.dta"):
+            self.assertEqual(
+                survey_tools.WAIVER_DATA_ONLY.format(name=name),
+                s.waive(f"{SID}_V01_M/Data/Stata/{name}"))
         self.assert_stops(s, "needs_human",
                           "1 group(s) of possible alternate representations")
         result = s.decide()
-        self.assertEqual(["Data/Stata/hh.dta", "Data/Stata/hh_text.dta"],
-                         [item["target"] for item in result.waivers_not_counted])
+        self.assertEqual([], result.waivers_not_counted)
         self.assertIn(readiness_rule.STEP_BY_STOP["possible_variant_groups"],
                       result.next_steps)
 
@@ -550,11 +582,20 @@ class TestTheChatIsToldTheRule(unittest.TestCase):
         # CHANGED (2026-10-06, archive rule): the offer was "move_file to
         # Data/Archive". The owner, 2026-10-04: "It should not create the
         # Archive in Data or Doc top folders".
-        self.assertIn("When the person asks you to waive a data file, say "
-                      "first that a waiver on a data file does not let "
-                      "harmonization-prep start, and offer move_file to the "
-                      "Archive of its folder for a file the survey does not "
-                      "need.", text)
+        # CHANGED (2026-10-15, data waiver): the prompt told the chat to say
+        # first that a waiver on a data file does not let harmonization-prep
+        # start, and to offer move_file (decision D1). The owner, 2026-10-15:
+        # "the waived data file is only in Original... and the waived data
+        # file goes to Archive". The prompt now says what a data waiver
+        # does, and move_file stays the offer for any other data file.
+        self.assertIn("A waiver on a data file applies to a file in "
+                      "Data/Original only: waive moves the file to "
+                      "Data/Original/Archive with the person's reason, and no "
+                      "check reads it there. For any other data file, offer "
+                      "move_file.", text)
+        self.assertIn("After a change in Data, and after a waiver on a data "
+                      "file, call rerun_check.", text)
+        self.assertNotIn("does not let harmonization-prep start", text)
         self.assertNotIn("offer move_file to Data/Archive", text)
         self.assertIn("No questionnaire is a flag on the doc screen, never a "
                       "stop.", text)
@@ -562,7 +603,14 @@ class TestTheChatIsToldTheRule(unittest.TestCase):
         self.assertIn("It is not the readiness verdict. Only assess_readiness "
                       "gives the verdict.", system)
 
-    def test_a_data_waiver_says_it_does_not_let_prep_start(self):
+    # CHANGED (2026-10-15, data waiver): the name was
+    # test_a_data_waiver_says_it_does_not_let_prep_start, and the test
+    # asserted that sentence and the move_file offer (decision D1). The
+    # owner, 2026-10-15: "the waived data file is only in Original... and
+    # the waived data file goes to Archive". The panel and the answer now
+    # say that the waiver moves the file to the archive. The document
+    # direction is asserted as before.
+    def test_a_data_waiver_says_it_moves_the_file_to_the_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = Survey(Path(tmp).resolve())
             (s.original / "extra.csv").write_text("a,b\n1,2\n")
@@ -572,10 +620,11 @@ class TestTheChatIsToldTheRule(unittest.TestCase):
                 out = s.tools().waive(f"{SID}_V01_M/Data/Original/extra.csv",
                                       "not part of the survey",
                                       confirm=lambda _: "yes")
-            self.assertIn("does not let harmonization-prep start", out)
-            self.assertIn("move_file", out)
-            self.assertTrue(any("does not let harmonization-prep start" in line
-                                for line in panels[0]))
+            self.assertTrue(out.startswith(
+                f"waived and moved: {SID}_V01_M/Data/Original/extra.csv -> "
+                f"{SID}_V01_M/Data/Original/Archive/extra.csv."), out)
+            self.assertIn(survey_tools.DATA_WAIVER_NOTE, panels[0])
+            self.assertNotIn("does not let harmonization-prep start", out)
             # The other direction: a waiver on a document says nothing of
             # the kind, because the doc check reads it.
             s.put("notes.pdf")

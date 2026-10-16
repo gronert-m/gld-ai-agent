@@ -373,7 +373,12 @@ class VariableCardTests(unittest.TestCase):
                  [("pass", specialized_checks.HEAD_CHECK)]),
                 (copy_proposal("relationcs", "Region", "identity"), None,
                  "household_groups",
-                 [("review", "The household checks wait for build D.")])):
+                 # CHANGED (2026-10-15, no plan labels): the line was "The
+                 # household checks wait for build D." Owner, 2026-10-15:
+                 # "Please make sure that nothing says (build D) or
+                 # somethign int he runs".
+                 [("review", "The run does not do the household checks of "
+                             "this variable yet.")])):
             variable = proposal["variable"]
             with self.subTest(variable=variable):
                 root = self.attempt(proposal, name="r-" + variable,

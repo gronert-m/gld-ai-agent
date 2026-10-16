@@ -1128,16 +1128,24 @@ class TestTheApprovalGate(unittest.TestCase):
         set is accepted at every gate in the pipeline. What IS a safety
         property is tested here: an empty line, whitespace, a refusal,
         and anything unrecognised are all no. A run with no keyboard
-        gives an empty line."""
-        for answer in ("no", "n", "", "  ", "nope", "later", "YES please",
-                       "yesterday", "maybe"):
+        gives an empty line.
+
+        CHANGED (2026-10-15, reply style): "YES please" moved to the yes
+        list below, and "yes no" and "please" are new here. The owner,
+        2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        recognized", and the plan he approved added "yes please"."""
+        for answer in ("no", "n", "", "  ", "nope", "later", "yes no",
+                       "please", "yesterday", "maybe"):
             with self.subTest(answer=answer):
                 ok, _, _ = self.ask(answer)
                 self.assertFalse(ok, answer)
 
     def test_the_ordinary_ways_of_saying_yes_are_accepted(self):
+        # CHANGED (2026-10-15, reply style): "sure", "ok", "okay" and
+        # "YES please" are a yes too.
         for answer in ("yes", "YES", "  Yes  ", "y", "Y", "ye", "yeah",
-                       "yea", "yep", "yup", "Yes.", "yse", "ys"):
+                       "yea", "yep", "yup", "Yes.", "yse", "ys", "sure",
+                       "OK", "okay", "YES please"):
             with self.subTest(answer=answer):
                 ok, _, _ = self.ask(answer)
                 self.assertTrue(ok, answer)

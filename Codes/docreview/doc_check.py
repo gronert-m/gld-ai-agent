@@ -145,9 +145,14 @@ def _yes(answer: Any) -> bool:
     # The ui layer is optional everywhere else in this file, so it has to
     # be optional here too. Same rule, spelled out, and a test compares
     # the two so they cannot drift.
-    return str(answer or "").strip().lower().rstrip(".!, ") in {
+    # CHANGED (2026-10-15, reply style): the copy of ui.YES_WORDS and
+    # of ui.yes_text.
+    text = " ".join(str(answer or "").lower().replace(",", " ")
+                    .split()).rstrip(".!, ")
+    return text in {
         "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
-        "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+        "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+        "sure", "ok", "okay", "yes please"}
 
 
 # --- the vertical screen of harmonization-readiness ------------------------
@@ -2809,16 +2814,14 @@ def archive_case_note(name: str, where: str = "Doc") -> str:
 
 
 def _ask(ui: Any, lines: list[str], title: str, prompt: str,
-         confirm: Any, yes_rule: bool = True) -> bool:
+         confirm: Any) -> bool:
     """One confirmation box and one typed yes. Used by both questions in
-    the conversion, so they look and behave the same. ``yes_rule=False``
-    drops the how-to-answer reminder: the archive question follows the
-    convert question within seconds, and saying the rule twice back to
-    back teaches people to skim."""
-    tail = (["", "Yes, y or yeah all mean yes. Anything else means no, "
-                 "including Enter."] if yes_rule else [])
+    the conversion, so they look and behave the same.
+
+    CHANGED (2026-10-16): the box no longer lists the yes words. The
+    owner, 2026-10-15: "No need to mention that in the console"."""
     if ui:
-        ui.confirm_panel(title, [*lines, *tail])
+        ui.confirm_panel(title, list(lines))
     else:
         for line in lines:
             print(line)
@@ -2875,7 +2878,7 @@ def archive_originals(doc_dir: Path, originals: list[Path],
               "unreadable."]
     if not _ask(ui, lines, f"create {shown}",
                 f"  Type yes to create {ARCHIVE_DIRNAME} and move them: ",
-                confirm, yes_rule=False):
+                confirm):
         if log is not None:
             log.record("consent", actor="person", outcome="declined",
                        answer="no",

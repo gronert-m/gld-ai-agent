@@ -170,7 +170,11 @@ class AgentTableTests(unittest.TestCase):
         # now waits for build D. Spec decision E1: "The new constructions
         # are a closed set of operations that code runs" (B2 plan, R3 and
         # B2-D31). The pair was ('a calculation', 'build B2').
-        self.assertEqual(('a calculation outside the closed operations', 'build D'),
+        # CHANGED (2026-10-15, no plan labels): the second part names no build
+        # of the plan. It was 'build D'. Owner, 2026-10-15: "Please make sure
+        # that nothing says (build D) or somethign int he runs".
+        self.assertEqual(('a calculation outside the closed operations',
+                          'a later version of the app'),
                          catalog.STRATEGY_BUILDS['calculation_or_derivation'])
 
     def test_the_check_refuses_an_overlap(self):

@@ -195,6 +195,10 @@ import plan_page  # noqa: E402
 import progress  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # noqa: E402 - Codes/readiness, through plan_page
 import proposal_runtime  # noqa: E402
 import proposal_transport  # noqa: E402
 import questionnaire_extract  # noqa: E402
@@ -231,7 +235,10 @@ _NEEDED = {
     "find_failed": ("A valid find result. A rerun loads a saved find or "
                     "asks to run it again."),
     "waits_for": "An approved result of the parent variable.",
-    "cannot_run": "The build that runs this construction.",
+    # CHANGED (2026-10-16, the leftover plan labels): plain words. It was
+    # "The build that runs this construction." Owner, 2026-10-15: no build
+    # label in any text a person or a model sees.
+    "cannot_run": "A later version of the app that runs this construction.",
     "result_changed": "A new approval of the new result.",
     # CHANGED (2026-10-01, B2 new constructions): spec S2, "When prep's
     # findings are not clear (no household role, no confirmed key, or several
@@ -367,7 +374,9 @@ def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
         return None
 
     def typed(prompt: str) -> str | None:
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the question color of
+        # theme.py (cyan).
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             return None
@@ -376,7 +385,7 @@ def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
     if len(names) == 1:
         answer = typed(STOP_ONE.format(variable=names[0]))
         return names[0] if answer is not None \
-            and answer.casefold() == "yes" else None
+            and ui.is_yes(answer) else None
     choices = "  ".join(f"{number} {name}"
                         for number, name in enumerate(names, 1))
     while True:
@@ -477,6 +486,12 @@ class RunState:
         # binding of the run (section_session.bind_calculations). A change
         # that a calculation makes turns the tool off for the whole run.
         self.calc: Any = None
+        # CHANGED (2026-10-16, resume change): the stale agents whose saved
+        # work the run keeps after a yes to the resume question
+        # (run_start.StartCheck.carry), and the variables whose GLD rules a
+        # code update changed (StartCheck.old_rules).
+        self.carry: frozenset[str] = frozenset()
+        self.old_rules: frozenset[str] = frozenset()
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -767,6 +782,207 @@ def _copied_attempt(
         "started_at_utc": started,
     }, root=root)
     return copy_root
+
+
+# CHANGED (2026-10-16, resume change): the carry of saved work. Owner,
+# 2026-10-15: "It should not make that decision, instead, it should flag and
+# say, something has changed... Then, ask the human user... should we still
+# continue from where we left off?". After a yes to the resume question
+# (run_start.StartCheck.carry), each saved attempt of a stale agent gets a
+# copy for the rebuilt payload (_carried_attempt). The fields of task.json
+# below come from the rebuilt payload; every other field stays as the saved
+# attempt holds it (the origin, the parent attempt, the logic and the
+# others), so the card behaves as it did before the stop.
+_CARRY_IDENTITY = frozenset({"schema_version", "attempt_id", "variable",
+                             "payload_revision", "shared_payload",
+                             "variable_task", "started_at_utc", "section"})
+# The task.json fields of a carried copy: the saved attempt, and the mark of
+# a decided card under GLD rules that a code update changed.
+CARRIED_FROM = "carried_from"
+OLD_RULES = "old_rules"
+# The live line and the summary lines of the carry. They hold the agent
+# code and counts only.
+CARRY_STEP = "checking again, free"
+CARRY_KEPT = "{code}: {cards} kept and checked again for free{noted}."
+CARRY_NOTED = ", {count} made under the old rules"
+CARRY_AGAIN = ("{code}: {cards} {verb} again: the check on the new inputs "
+               "gave another result.")
+CARRY_REFUSED = ("The saved {variable} proposal does not pass the rebuilt "
+                 "inputs.")
+
+
+def _earlier_attempt(survey: Path, variable: str, revision: str,
+                     section: str, carry: frozenset[str]) -> Path | None:
+    """The current attempt of ``variable`` when its pointer names another
+    payload revision than ``revision``, or None (Added 2026-10-16, resume
+    change).
+
+    The checks are those of resume_scan._current_attempt for the revision
+    of the pointer. The attempt is carried only when its agent (task.json
+    "section") is one of ``carry``, the stale agents of the yes. A model
+    attempt of a session with no section field counts as one of
+    ``section``. Any read error gives None.
+
+    CHANGED (2026-10-16, check round 1): an attempt of another run mode is
+    carried too, when its agent is in ``carry``. A card of the tier run is
+    an attempt of TIER1, and a card of an agent run is an attempt of the
+    agent, so a yes after a switch of run modes kept no saved card of the
+    other mode. Item rule: "yes keeps every decided card ... NO model call
+    on yes"."""
+    try:
+        root = run_common._harmonization_root(survey)
+        pointer = json.loads((root / "variables" / variable / "current.json")
+                             .read_text(encoding="utf-8"))
+        held = pointer.get("payload_revision") if isinstance(pointer, dict) else None
+        if not isinstance(held, str) or held == revision:
+            return None
+        attempt = resume_scan._current_attempt(survey, variable, held)
+        if attempt is None:
+            return None
+        task = run_common._read_json(attempt / "task.json", "attempt task")
+    except Exception:  # noqa: BLE001 - an unreadable attempt is not carried
+        return None
+    if task.get("section", section) not in carry:
+        return None
+    return attempt
+
+
+def _carried_attempt(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    variable: str,
+    renamed: Mapping[str, str] | None = None,
+    old_rules: bool = False,
+) -> Path | None:
+    """Copy one saved attempt into a new attempt for the rebuilt payload
+    (Added 2026-10-16, resume change). Free: no model call.
+
+    The proposal gets the input revision and the shared payload of the
+    rebuilt payload, and it must pass the same validation as a new
+    proposal; a refusal raises. A saved attempt with no proposal and a
+    failure receipt of its fill gets a copy of the receipt, so the pre-pass
+    gives its card as before. An attempt with neither gives None, and its
+    variable has no copy. task.json keeps the fields of the saved attempt
+    (_CARRY_IDENTITY aside) and names it (carried_from). ``renamed`` maps the
+    saved attempts of this carry to their copies, for the partner of a
+    version (paired_with). ``old_rules`` marks a decided card whose GLD
+    rules a code update changed. The copy has no acceptance and no result:
+    the run executes it."""
+    shared, tasks, _categorical, _assigned = _verified_records(payload, section)
+    if variable not in tasks:
+        raise SectionRunError(f"The {section} payload has no {variable} task.")
+    task = tasks[variable]
+    saved_task = run_common._read_json(attempt / "task.json", "attempt task")
+    proposal: dict[str, Any] | None = None
+    failure: dict[str, Any] | None = None
+    if (attempt / "proposal.json").is_file():
+        saved = run_common._read_json(attempt / "proposal.json", f"{variable} proposal")
+        if saved.get("variable") != variable:
+            raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
+        restamped = copy.deepcopy(dict(saved))
+        restamped["input_revision"] = copy.deepcopy(payload.input_revision)
+        restamped["shared_payload_sha256"] = task["shared_payload"]["sha256"]
+        inputs = run_common._validation_inputs(
+            payload, restamped, shared, task, variable=variable,
+            **run_common._batch_dependency_context(shared))
+        proposal, _validation = proposal_runtime.validate_submission(
+            {"variable": variable, "proposal": restamped}, **inputs)
+    else:
+        failure = _failure_record(attempt)
+        if failure is None:
+            return None
+    fields = {key: value for key, value in saved_task.items()
+              if key not in _CARRY_IDENTITY}
+    paired = fields.get("paired_with")
+    if isinstance(paired, str) and renamed and paired in renamed:
+        fields["paired_with"] = renamed[paired]
+    root = run_common._harmonization_root(survey)
+    attempts = root / "variables" / variable / "attempts"
+    attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
+                  + f"{variable}-carried-" + uuid.uuid4().hex[:8])
+    copy_root = attempts / attempt_id
+    section_session._assert_confined_output(copy_root, root)
+    copy_root.mkdir(exist_ok=False)
+    started = datetime.now(timezone.utc).isoformat()
+    section_session._atomic_json(copy_root / "task.json", {
+        "schema_version": "1.0",
+        "attempt_id": attempt_id,
+        "variable": variable,
+        "payload_revision": payload.revision,
+        "shared_payload": section_session._artifact_pointer(
+            Path(payload.shared_path), root),
+        "variable_task": section_session._artifact_pointer(
+            Path(payload.task_paths[variable]), root),
+        "started_at_utc": started,
+        "section": section,
+        **fields,
+        CARRIED_FROM: attempt.name,
+        **({OLD_RULES: True} if old_rules else {}),
+    }, root=root)
+    if proposal is not None:
+        section_session._atomic_json(copy_root / "proposal.json", proposal, root=root)
+    else:
+        section_session._atomic_json(copy_root / "failure.json",
+                                     {**dict(failure or {}), "attempt_id": attempt_id},
+                                     root=root)
+    section_session._atomic_json(attempts.parent / "current.json", {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": attempt_id,
+        "attempt_ref": copy_root.relative_to(root).as_posix(),
+        "payload_revision": payload.revision,
+        "task": {
+            "ref": (copy_root / "task.json").relative_to(root).as_posix(),
+            "sha256": section_session._sha256(copy_root / "task.json"),
+        },
+        "started_at_utc": started,
+    }, root=root)
+    return copy_root
+
+
+def _carried_record(survey: Path, payload: payload_builder.PayloadBuild,
+                    old_revision: str | None, section: str, *,
+                    extract: bool) -> None:
+    """Copy the saved find of the agent (or, with ``extract``, the saved
+    lstatus extract) of ``old_revision`` for the rebuilt payload, when the
+    rebuilt payload has none (Added 2026-10-16, resume change). The copy
+    names the revision that it came from (copied_from), as the extract of
+    questionnaire_extract._legacy_extract does. A copy that does not pass
+    the check of the rebuilt payload is removed, so the run never stops on
+    it. Free: no model call."""
+    if not old_revision or old_revision == payload.revision:
+        return
+    root = run_common._harmonization_root(survey)
+    if extract:
+        old = resume_scan.extract_path(root, old_revision)
+        new = resume_scan.extract_path(root, payload.revision)
+    else:
+        old = resume_scan.find_path(root, section, old_revision)
+        new = resume_scan.find_path(root, section, payload.revision)
+    if new.exists() or not old.is_file():
+        return
+    try:
+        record = json.loads(old.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("payload_revision") != old_revision:
+            return
+        section_session._atomic_json(new, {
+            **record, "payload_revision": payload.revision,
+            questionnaire_extract.COPIED_FROM: old_revision}, root=root)
+        if extract:
+            shared, tasks, _categorical, _assigned = _verified_records(payload, section)
+            questionnaire_extract.saved_extract(survey, payload, shared,
+                                                tasks[resume_scan.EXTRACT_VARIABLE])
+        else:
+            questionnaire_extract.load_saved_find(survey, payload, section=section)
+    except Exception:  # noqa: BLE001 - a copy that fails its check is removed
+        try:
+            if new.is_file():
+                new.unlink()
+        except OSError:
+            pass
 
 
 def _labor_age_pending(attempt: Path) -> bool:
@@ -2981,8 +3197,10 @@ def run_agent(
                 refused = _cannot_run(attempt, column_formats=formats_of(variable))
                 if refused is not None:
                     strategy, sources, logic = refused
+                    # CHANGED (2026-10-16, the leftover plan labels): the
+                    # fallback is LATER_VERSION. It was "a later build".
                     words, build = schema_catalog.STRATEGY_BUILDS.get(
-                        strategy, ("a construction", "a later build"))
+                        strategy, ("a construction", schema_catalog.LATER_VERSION))
                     reason = (f"{logic[:1].upper()}{logic[1:]}." if logic
                               else f"The proposal needs {words}, which {build} runs.")
                     unresolved(variable, "cannot_run", reason,
@@ -3619,6 +3837,156 @@ def run_agent(
 
         return converse
 
+    # CHANGED (2026-10-16, resume change): the carry of the saved work of a
+    # stale agent after a yes to the resume question.
+    def keep_approval(variable: str, old: Path, new: Path,
+                      old_state: Any) -> bool:
+        """Execute the copy of an approved card (free) and keep the approval
+        when the result revision is the one that the person approved. False
+        leaves the copy with no decision, so its card shows again."""
+        try:
+            identity = approved_columns.approval_identity(old)
+        except (approved_columns.ApprovedColumnsError, run_common.RunError,
+                proposal_review.ProposalReviewError, OSError, ValueError):
+            return False
+        if identity is None or store.missing(variable, proposal_of(new)):
+            return False
+        try:
+            check(survey, payload, new)
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError) as error:
+            persist_failed_attempt(new, stage="execution", error=error)
+            return False
+        try:
+            result = proposal_review._read_result(new)
+            if not isinstance(result, Mapping) \
+                    or result.get("result_revision") != identity.get("result_revision"):
+                return False
+            record = run_common._read_json(old_state.decision_path, "saved approval")
+            proposal_review.save_approval(
+                new, review_acknowledged=record.get("review_acknowledged") is True)
+        except (proposal_review.ProposalReviewError, run_common.RunError,
+                OSError, ValueError):
+            return False
+        adopt(variable, new)
+        return True
+
+    def keep_skip(new: Path) -> bool:
+        """Execute the copy of a skipped card (free) and save its skip."""
+        if not (new / "proposal.json").is_file():
+            return False
+        try:
+            check(survey, payload, new)
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError) as error:
+            persist_failed_attempt(new, stage="execution", error=error)
+        try:
+            proposal_review.save_skip(new)
+        except proposal_review.ProposalReviewError:
+            return False
+        return True
+
+    def carry_saved() -> None:
+        """Keep the saved work of this agent for the rebuilt payload (Added
+        2026-10-16, resume change). Free: no model call.
+
+        The saved find (for LS, the saved extract too) gets a copy for the
+        rebuilt payload. Then each variable, in card order, whose current
+        attempt belongs to an earlier payload gets a copy
+        (_carried_attempt). An approved card runs again on the new inputs
+        and keeps its approval when its result is the same; else its card
+        shows again for the person's decision. A skipped card runs again and
+        keeps its skip. A card with no decision is copied, so the run goes
+        on from where the person stopped. A copy that does not pass the
+        rebuilt inputs gives the unresolved card result_changed. A decided
+        card whose GLD rules changed gets the mark old_rules ("made under the
+        old rules"). One dim line per agent gives the counts.
+
+        CHANGED (2026-10-16, check round 1): a saved card of another run
+        mode is carried when its agent is stale (_earlier_attempt), so this
+        runs after a yes for any stale agent. The skip of a "waits for"
+        card gets a copy for the carried attempt of its parent
+        (code_cards.carry_waits), so the run goes on from where the person
+        stopped."""
+        if section in state.carry:
+            resumed = state.resume.agent(section) if state.resume is not None else None
+            old_revision = (resumed.payloads[0].revision
+                            if resumed is not None and resumed.payloads else None)
+            _carried_record(survey, payload, old_revision, section, extract=False)
+            if extract_agent:
+                _carried_record(survey, payload, old_revision, section, extract=True)
+        # A variable that the replay put in the store keeps its approval
+        # under its own payload (payload_of), so it gets no copy.
+        found = [(name, _earlier_attempt(survey, name, payload.revision, section,
+                                         state.carry))
+                 for name in variables if name not in store]
+        found = [(name, old) for name, old in found if old is not None]
+        renamed: dict[str, str] = {}
+        copies: dict[str, tuple[Path, Path]] = {}
+        kept = noted = again = 0
+        for number, (variable, old) in enumerate(found, 1):
+            live.step(CARRY_STEP, f"{variable}, saved card {number} of {len(found)}")
+            try:
+                old_state = inspect_attempt(old)
+                kind = decided(old_state)
+            except (proposal_review.ProposalReviewError, run_common.RunError,
+                    OSError, ValueError):
+                continue
+            marked = kind is not None and variable in state.old_rules
+            try:
+                new = _carried_attempt(survey, payload, old, section=section,
+                                       variable=variable, renamed=renamed,
+                                       old_rules=marked)
+            except (proposal_runtime.ProposalRuntimeError,
+                    proposal_transport.ProposalTransportError,
+                    run_common.RunError, section_session.SectionSessionError,
+                    payload_builder.PayloadBuildError, KeyError, TypeError,
+                    ValueError):
+                unresolved(variable, "result_changed",
+                           CARRY_REFUSED.format(variable=variable),
+                           model_attempt=old.name)
+                again += kind is not None
+                continue
+            if new is None:
+                continue
+            renamed[old.name] = new.name
+            copies[variable] = (old, new)
+            if kind == "approve":
+                if keep_approval(variable, old, new, old_state):
+                    kept += 1
+                    noted += marked
+                else:
+                    again += 1
+            elif kind == "skip":
+                # A card that the person stopped with Escape keeps its origin,
+                # so the copy is a skipped card with no execution.
+                if old_state.decision != "skip" or keep_skip(new):
+                    kept += 1
+                    noted += marked
+                else:
+                    again += 1
+        # The "waits for" skips name the parent attempt (code_cards.waits_id).
+        for variable, (old, new) in copies.items():
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                try:
+                    code_cards.carry_waits(
+                        survey, child,
+                        code_cards.ParentState(variable, proposal_review.outcome(old),
+                                               old.name),
+                        code_cards.ParentState(variable, proposal_review.outcome(new),
+                                               new.name))
+                except (code_cards.CodeCardsError, proposal_review.ProposalReviewError,
+                        run_common.RunError, OSError, ValueError):
+                    continue
+        if kept:
+            screen.dim(CARRY_KEPT.format(
+                code=section, cards=progress.count(kept, "decided card"),
+                noted=CARRY_NOTED.format(count=noted) if noted else ""))
+        if again:
+            screen.mark("flag", CARRY_AGAIN.format(
+                code=section, cards=progress.count(again, "decided card"),
+                verb="shows" if again == 1 else "show"), whole=True)
+
     # CHANGED (2026-10-05, option B): the_route_step is gone. It ran the
     # lstatus session of the pilot loop (lstatus_pilot.run) between the
     # cards of minlaborage and icls_v. lstatus has its card in the_card.
@@ -3649,6 +4017,15 @@ def run_agent(
         # CHANGED (2026-10-05, option B): no second payload. The LAB payload
         # of lstatus (section LAB, current.json) is no longer built or read;
         # lstatus is a task of the payload of the agent.
+
+        # CHANGED (2026-10-16, resume change): after a yes to the resume
+        # question, the saved work of a stale agent is kept for the rebuilt
+        # payload, before the replay and the pre-pass, so no find and no
+        # fill runs for it.
+        # CHANGED (2026-10-16, check round 1): after a yes for any stale
+        # agent, so a card of another run mode is carried too.
+        if state.carry:
+            carry_saved()
 
         # The approvals of an earlier pass, in card order (free).
         # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
@@ -3969,6 +4346,10 @@ def run(
     # CHANGED (2026-10-03, retry question): state.retry holds the agent of a
     # yes to the retry question.
     state.retry = frozenset(getattr(start, "retry", None) or ())
+    # CHANGED (2026-10-16, resume change): the agents whose saved work the
+    # run keeps, after a yes to the resume question.
+    state.carry = frozenset(getattr(start, "carry", None) or ())
+    state.old_rules = frozenset(getattr(start, "old_rules", None) or ())
     selected: Sequence[str] | None = None
     try:
         # CHANGED (2026-09-30, B1 run loop): the approved results of the

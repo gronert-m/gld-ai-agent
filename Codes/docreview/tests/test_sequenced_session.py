@@ -403,6 +403,31 @@ class TestTheDeclinedGate(SessionCase):
         self.assertIn(f"{NOTES} is not classified yet; the billable yes "
                       "was declined this session.", recap)
 
+    def gate_answer(self, word):
+        """The consent of the classify gate after ``word``, and whether
+        NOTES was billed. Added (2026-10-15, reply style, item 5)."""
+        doc = self.survey(with_source=True)
+        answers = json.loads(_support.CLEAN_RESPONSES.read_text())
+        answers[NOTES] = notes_answer()
+        provider, adapter, config = self.live_stack(answers)
+        billed = ui.is_yes(word)
+        # A billed file asks one more question in phase 6.
+        more = ("no", "no", "no") if billed else ("no", "no")
+        self.run_session(doc, provider, config, ("no", "yes", word) + more)
+        gate = self.consents(doc_check.CLASSIFY_GATE_QUESTION)
+        return gate[-1]["answer"], NOTES in adapter.seen
+
+    def test_a_yes_word_at_the_gate_bills_the_file(self):
+        # Added (2026-10-15, reply style, item 5): the classify gate takes
+        # the one yes rule of ui.is_yes. It read only "yes". Owner,
+        # 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        # recognized".
+        self.assertEqual(("yes", True), self.gate_answer("sure"))
+
+    def test_yes_no_at_the_gate_bills_nothing(self):
+        # Added (2026-10-15, reply style, item 5): the other direction.
+        self.assertEqual(("no", False), self.gate_answer("yes no"))
+
 
 class TestTheGateCountsOnlyRealClassifications(SessionCase):
     """C8: the classified count comes from a second ``misses`` call

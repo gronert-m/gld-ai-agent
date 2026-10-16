@@ -67,13 +67,45 @@ agent runs its find (for LS, the questionnaire read) and fills the cards.
 Enter, any other answer and the end of input print one dim line; nothing
 runs, the cards stay, and the run goes on.
 
-No model call happens here. The only network call and the only file write
-are the benchmark fetch after its yes.
+CHANGED (2026-10-16, resume change): the rebuild question is the resume
+question. Owner, 2026-10-15: "when i stop the harmoization run... small
+things would stop it from resuming... It should not make that decision,
+instead, it should flag and say, something has changed... mention what file
+changed exactly... Then, ask the human user... should we still continue from
+where we left off?". He approved the screen: "Yes that looks good, but its
+nice to have some white space though... Like the action ones should have a
+yellow? like type to conitnue shouldnt be white, but consistent non-white
+color across all". The action color is theme.QUESTION_COLOR (cyan), the one
+color of every question. The screen (confirm_rebuild) starts with one flag
+block in yellow. The block names each change exactly (resume_change.detect):
+the file, the prep run with its date and row counts, or the variables of the
+labels or of the rules. Then it counts the decided cards. The question and
+the Type line follow in the action color, with the blank lines of the
+approved screen. The answers:
+
+* yes (ui.is_yes): code builds the inputs again for free and keeps every
+  decided card. The run checks each decided card again for free
+  (section_run, the carry of saved work). No model call.
+* fresh: the rebuild of before, for the stale agents only, with the
+  billable notice of before (REBUILD_LEAD and rebuild_lines).
+* any other answer, an empty line and the end of input: the run stops
+  before any paid step and keeps the saved work. A run with no keyboard
+  (the mailbox) gets the end of input, so it stops.
+
+Each answer goes in the start log (runlog kind "start", start_log.jsonl in
+Work/harmonization) with its list of changes, and in one card event
+resume_answer (card_log.append_event). Before, no record kept the answer
+(the restriction audit, IN-14).
+
+No model call happens here. The only network call is the benchmark fetch
+after its yes. The file writes are that fetch, the start log and the card
+log.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import textwrap
 from typing import Any, Iterable
 
 import benchmark_tools
@@ -83,6 +115,15 @@ import progress
 import questionnaire_set
 import resume_scan
 import session_limits
+# CHANGED (2026-10-15, reply style): every yes question takes the one
+# yes rule of ui.is_yes (y, yes, yeah, sure, ok and the others). Owner,
+# 2026-10-15: "make sure that yes, y, yeah, yup, etc. is recognized".
+import ui  # Codes/readiness, through plan_page
+# CHANGED (2026-10-16, resume change): the exact changes of the resume
+# question, and the records of its answer.
+import card_log
+import resume_change
+import runlog  # Codes/readiness, through plan_page
 
 QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
                       "Confirm that they all belong to {survey}.")
@@ -95,12 +136,24 @@ STOPPED = "The run stopped before any paid step."
 LEAVE_OUT = ("To leave a file out, move it out of these folders and run the "
              "command again:")
 # CHANGED (2026-10-01, B4a item 3): the texts of the rebuild question.
+# CHANGED (2026-10-16, resume change): REBUILD_LEAD and rebuild_lines are
+# the billable notice after the answer fresh. The prompt "Type yes to
+# rebuild and run them again; any other answer stops the run." is gone: the
+# resume question asks with resume_change.prompt.
 REBUILD_LEAD = ("The saved work of {agents} no longer loads, so {its} find "
                 "and fill run again (billable):")
-REBUILD_PROMPT = ("Type yes to rebuild and run them again; any other answer "
-                  "stops the run. ")
 STOPPED_KEPT = ("The run stopped before any paid step. The saved work was "
                 "kept.")
+# CHANGED (2026-10-16, resume change): REBUILD_PROMPT is the fixed start of
+# the prompt of the resume question (resume_change.PROMPT), so a check that
+# the question came, or did not come, still finds it. It was "Type yes to
+# rebuild and run them again; any other answer stops the run. ".
+REBUILD_PROMPT = resume_change.PROMPT.split("{what}")[0]
+# CHANGED (2026-10-16, resume change): the first line of the flag block of
+# the resume question, and its three answers.
+RESUME_FLAG = "Something changed since you stopped."
+YES, FRESH, STOP = "yes", "fresh", "stop"
+RESUME_QUESTION = "resume"
 # CHANGED (2026-10-03, retry question): the billable line, the prompt (the
 # form "Type yes to <verb> (Enter skips):" of the prep screens) and the one
 # dim line of an answer other than yes. The lead line and the agent lines
@@ -126,13 +179,22 @@ class StartCheck:
     rebuild: frozenset[str] | None = None
     scan: Any = None
     retry: frozenset[str] = frozenset()
+    # CHANGED (2026-10-16, resume change): ``carry`` holds the stale agents
+    # whose saved work the run keeps after a yes to the resume question
+    # (section_run, the carry). Empty after fresh: the rebuild of before.
+    # ``old_rules`` names the variables whose GLD rules changed, so their
+    # kept cards get the note "made under the old rules".
+    carry: frozenset[str] = frozenset()
+    old_rules: frozenset[str] = frozenset()
 
 
 def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
     """One answer without its end spaces, or None at the end of input.
     An empty line shows the prompt again."""
     while True:
-        answer = screen.ask(prompt)
+        # CHANGED (2026-10-15, reply style): the question color of
+        # theme.py (cyan). It was bold, the default of Screen.ask.
+        answer = screen.ask(prompt, color=plan_page.theme.QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             screen.asking = False
@@ -166,7 +228,7 @@ def confirm_questionnaires(survey: Path, screen: plan_page.Screen) -> bool:
         screen.dim(copy_line.format(
             name=copy.name, kept=copy.kept_name, how=copy.how), 4)
     answer = _answer(screen, QUESTIONNAIRE_PROMPT.format(count=held.count))
-    if answer is not None and answer.casefold() == "yes":
+    if answer is not None and ui.is_yes(answer):
         return True
     _stop(screen, held.folders)
     return False
@@ -187,25 +249,146 @@ def rebuild_lines(scan: resume_scan.ResumeScan) -> list[str]:
     return lines
 
 
-def confirm_rebuild(scan: resume_scan.ResumeScan,
-                    screen: plan_page.Screen) -> bool:
-    """The rebuild question. True when the run goes on: no stale agent,
-    or a typed yes."""
+def _wrapped(screen: plan_page.Screen, text: str, indent: int,
+             color: str | None = None) -> None:
+    """One line of the resume question, folded at the line limit. A path
+    stays whole."""
+    pieces = textwrap.wrap(text, plan_page.LINE_LIMIT - indent,
+                           break_long_words=False, break_on_hyphens=False) or [text]
+    for piece in pieces:
+        screen.line(screen.c(color, piece) if color else piece, indent)
+
+
+def choice_of(answer: str | None) -> str:
+    """yes (ui.is_yes), fresh, or stop for any other answer, an empty line
+    and the end of input (None)."""
+    if answer is None or not answer.strip():
+        return STOP
+    if ui.is_yes(answer):
+        return YES
+    if ui.yes_text(answer) == FRESH:
+        return FRESH
+    return STOP
+
+
+def record_answer(survey: Path | None, choice: str, answer: str | None,
+                  changes: resume_change.ChangeSet,
+                  screen: plan_page.Screen | None = None) -> None:
+    """One entry in the start log and one card event resume_answer, with
+    the answer and the changes (Added 2026-10-16, resume change). The
+    records hold the answer word, the typed answer, the agents, the counts,
+    the files and the variable names, never a data value. A record that
+    cannot be written never stops the run: the card log gives one dim line."""
+    if survey is None:
+        return
+    survey = Path(survey)
+    records = changes.records()
+    typed = None if answer is None else answer.strip()[:200]
+    run_id = None
+    try:
+        log = runlog.RunLog(card_log.harmonization_root(survey), "start",
+                            survey.resolve().name)
+        run_id = log.run_id
+        log.record("start_answer", actor="person" if answer is not None else "pipeline",
+                   outcome="done" if choice != STOP else "declined",
+                   question=RESUME_QUESTION, answer=choice, typed=typed,
+                   agents=list(changes.agents), decided=changes.decided,
+                   left_off=changes.left_off, old_rules=list(changes.old_rules),
+                   changes=records)
+    except Exception:  # noqa: BLE001 - a log that can stop a run is worse than none
+        pass
+    variable = changes.left_off
+    agent = None
+    try:
+        if variable is None and changes.agents:
+            variable = resume_scan.payload_variables(changes.agents[0])[0]
+        agent = next((code for code in changes.agents
+                      if variable in resume_scan.payload_variables(code)), None)
+    except Exception:  # noqa: BLE001 - the event names the first agent
+        agent = None
+    if not variable:
+        return
+    event = card_log.make_event(
+        survey_id=card_log.survey_id(survey),
+        run_id=run_id or runlog.new_run_id(),
+        agent=agent or (changes.agents[0] if changes.agents else card_log.UNKNOWN_AGENT),
+        variable=variable, event="resume_answer", actor="person",
+        payload={"answer": choice, "how": "typed" if answer is not None else "no answer",
+                 "agents": list(changes.agents), "decided": changes.decided,
+                 "changes": records})
+    if not card_log.append_event(survey, event) and screen is not None:
+        screen.dim(card_log.FAILED_LINE)
+
+
+def ask_resume(scan: resume_scan.ResumeScan, screen: plan_page.Screen, *,
+               survey: Path | str | None = None, confirmation: Any = None
+               ) -> tuple[str, resume_change.ChangeSet | None]:
+    """The resume question (Added 2026-10-16, resume change). (yes, None)
+    with no stale agent. Else the answer (yes, fresh or stop) and the
+    changes.
+
+    The layout of the approved screen: a blank line, the flag line, a blank
+    line, the flag block (each change on its own line, then the decided
+    cards), a blank line, the question and its lines, a blank line, the
+    Type line. The flag block is yellow, the question and the Type line are
+    in the action color (theme.QUESTION_COLOR). A plain screen prints the
+    same lines with no color. With ``survey`` the changes are exact
+    (resume_change.detect); a scan alone gives the cause of each agent
+    (resume_change.from_scan)."""
     stale = scan.stale_agents()
     if not stale:
-        return True
-    count = len(stale)
+        return YES, None
+    try:
+        changes = (resume_change.detect(survey, scan, confirmation=confirmation)
+                   if survey is not None else resume_change.from_scan(scan))
+    except Exception:  # noqa: BLE001 - the words of each cause
+        changes = resume_change.from_scan(scan)
+    flags, question, prompt = resume_change.screen_lines(changes)
+    color = plan_page.theme.QUESTION_COLOR
     screen.blank()
-    screen.mark("flag", REBUILD_LEAD.format(
-        agents=progress.count(count, "agent"),
-        its="its" if count == 1 else "their"), whole=True)
-    for line in rebuild_lines(scan):
-        screen.line(line, 4)
-    answer = _answer(screen, REBUILD_PROMPT)
-    if answer is not None and answer.casefold() == "yes":
-        return True
-    screen.mark("flag", STOPPED_KEPT, whole=True)
-    return False
+    screen.mark("flag", RESUME_FLAG, whole=True)
+    screen.blank()
+    for line in flags:
+        _wrapped(screen, line, 4, "y")
+    screen.blank()
+    for number, line in enumerate(question):
+        _wrapped(screen, line, 2, color if number == 0 else None)
+    screen.blank()
+    answer = screen.ask(("  " if screen.styled else "") + prompt, color=color)
+    if answer is None:
+        screen.end_prompt_line()
+        screen.asking = False
+    choice = choice_of(answer)
+    record_answer(Path(survey) if survey is not None else None, choice, answer,
+                  changes, screen)
+    if choice == FRESH:
+        count = len(stale)
+        screen.blank()
+        screen.mark("flag", REBUILD_LEAD.format(
+            agents=progress.count(count, "agent"),
+            its="its" if count == 1 else "their"), whole=True)
+        for line in rebuild_lines(scan):
+            screen.line(line, 4)
+    elif choice == STOP:
+        screen.mark("flag", STOPPED_KEPT, whole=True)
+    return choice, changes
+
+
+def confirm_rebuild(scan: resume_scan.ResumeScan,
+                    screen: plan_page.Screen, *,
+                    survey: Path | str | None = None,
+                    confirmation: Any = None) -> str | None:
+    """The resume question. "yes" when the run goes on with the saved work
+    (no stale agent, or a yes), "fresh" when the stale agents run again
+    (billable), and None when the run stops.
+
+    CHANGED (2026-10-16, resume change): it returned True for a yes and
+    False for a stop, and a yes rebuilt the stale agents and ran their
+    finds and fills again (billable). The rebuild of before is the answer
+    fresh now; see ask_resume."""
+    choice, _changes = ask_resume(scan, screen, survey=survey,
+                                  confirmation=confirmation)
+    return None if choice == STOP else choice
 
 
 def retry_cost(failed: Iterable[resume_scan.FailedFind]) -> str:
@@ -245,11 +428,11 @@ def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
     for item in failed:
         screen.line(item.line, 4)
     screen.line(screen.c("y", retry_cost(failed)))
-    answer = screen.ask(RETRY_PROMPT)
+    answer = screen.ask(RETRY_PROMPT, color=plan_page.theme.QUESTION_COLOR)
     if answer is None:
         screen.end_prompt_line()
         screen.asking = False
-    elif answer.strip().casefold() == "yes":
+    elif ui.is_yes(answer):
         return frozenset(item.code for item in failed)
     screen.dim(RETRY_SKIPPED)
     return frozenset()
@@ -274,7 +457,12 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
 
     CHANGED (2026-10-03, retry question): the retry question comes after
     the benchmark questions (confirm_retry). It never stops the run. The
-    StartCheck holds the agents of its yes."""
+    StartCheck holds the agents of its yes.
+
+    CHANGED (2026-10-16, resume change): the rebuild question is the resume
+    question (ask_resume). After yes, StartCheck.carry holds the stale
+    agents, so the run keeps their saved work; after fresh it is empty, so
+    the run rebuilds them as before."""
     survey = Path(survey)
     try:
         session_limits.attach_max_pages()
@@ -291,7 +479,11 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     scan = resume_scan.scan(survey, confirmation=confirmation,
                             codes=tuple(dict.fromkeys((*codes, *source_codes))),
                             variables=names)
-    if not confirm_rebuild(scan, screen):
+    # CHANGED (2026-10-16, resume change): the resume question, with the
+    # exact changes of the survey.
+    choice, changes = ask_resume(scan, screen, survey=survey,
+                                 confirmation=confirmation)
+    if choice == STOP:
         return None
     # CHANGED (2026-10-02, benchmarks): the fetch question and the look-up
     # question. They print at most one line each, and the run goes on.
@@ -305,8 +497,11 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
         tuple(agent for agent in scan.agents if agent.code in codes),
         scan.left_off, scan.all_decided)
     retry = confirm_retry(survey, executing, screen)
-    return StartCheck(rebuild=frozenset(item.code for item in scan.stale_agents()),
-                      scan=scan, retry=retry)
+    stale = frozenset(item.code for item in scan.stale_agents())
+    keep = choice == YES and changes is not None
+    return StartCheck(rebuild=stale, scan=scan, retry=retry,
+                      carry=stale if keep else frozenset(),
+                      old_rules=frozenset(changes.old_rules) if keep else frozenset())
 
 
 __all__ = [
@@ -314,18 +509,25 @@ __all__ = [
     "QUESTIONNAIRE_LEAD",
     "QUESTIONNAIRE_LEAD_LISTED",
     "QUESTIONNAIRE_PROMPT",
+    "FRESH",
     "REBUILD_LEAD",
     "REBUILD_PROMPT",
+    "RESUME_FLAG",
+    "STOP",
+    "YES",
     "RETRY_COST",
     "RETRY_PROMPT",
     "RETRY_SKIPPED",
     "STOPPED",
     "STOPPED_KEPT",
     "StartCheck",
+    "ask_resume",
     "check",
+    "choice_of",
     "confirm_questionnaires",
     "confirm_rebuild",
     "confirm_retry",
     "rebuild_lines",
+    "record_answer",
     "retry_cost",
 ]

@@ -738,6 +738,27 @@ class TheDirectInstructionTests(GeoTalkCase):
         task = json.loads((revised / "task.json").read_text())
         self.assertEqual(SET, task["human_review_feedback"])
 
+    def test_a_long_message_on_the_revised_card_folds_with_no_cut(self):
+        # Added (2026-10-15, reply style, item 3): the message of the person
+        # in NOTES folds on as many lines as it needs. It was cut to one
+        # line with "...". The owner's rule of 2026-10-08 is no cut on the
+        # screens ("we don't like trunctation"). The message is invented.
+        long = (SET + " Keep the codes of the dataset as they are, and use "
+                "the labels of the value labels for every region of the "
+                "invented survey, also for the two regions with no data.")
+        script = CutScript()
+        code, lines, text = self.run_geo(script, "yes", "s", long, "a", "a")
+        self.assertEqual(0, code, text)
+        start = next(index for index, line in enumerate(lines)
+                     if review.SET_BY_YOU in line)
+        width = review.LINE_LIMIT - review.CARD_LABEL - 4
+        folded = review._note(review.SET_BY_YOU + long, width)
+        self.assertGreater(len(folded), 1)
+        for offset, piece in enumerate(folded):
+            self.assertIn(piece, lines[start + offset])
+        self.assertFalse(any(line.rstrip().endswith("...")
+                             for line in lines[start:start + len(folded)]))
+
     def test_a_question_gets_an_answer_with_no_document_call(self):
         # CHANGED (2026-10-08, no word triggers): this test was
         # test_a_question_gets_an_answer_with_no_document_tool, and it

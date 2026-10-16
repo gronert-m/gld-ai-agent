@@ -19,6 +19,14 @@ The owner stopped the questionnaire encoding, so the page is no longer
 the c104cea page. The new files hold the whole expected screen, the
 additions too. The check is stronger: it compares every line.
 
+CHANGED (2026-10-15, reply style): the six styled golden files changed in
+one place each. The prompt "Type yes to start ..." starts with "\x1b[36m"
+(cyan) in place of "\x1b[1m" (bold), because every question has the
+question color of theme.py. Owner, 2026-10-15: "they should be all
+consistent, when asking spawn agent, there is a color right?... make sure
+we do that". A diff of the old and the new files holds only that code.
+The plain files did not change.
+
 The whole module runs under a refusing socket, and it checks that no
 model module was imported. Every survey, file name and number in here
 is invented.
@@ -390,7 +398,10 @@ class AdditionTests(_Survey):
         self.assertEqual("Type yes to start GEO_2024_LFS, any other "
                          "responses spawns an agent. ", PROMPT)
         _, text = run_page(self.survey("prepped"), self.schema, "styled")
-        self.assertIn("\x1b[1m" + PROMPT + "\x1b[0m", text)
+        # CHANGED (2026-10-15, reply style): the prompt is cyan, the
+        # question color of theme.py. It was bold ("\x1b[1m").
+        self.assertIn("\x1b[36m" + PROMPT + "\x1b[0m", text)
+        self.assertNotIn("\x1b[1m" + PROMPT, text)
 
     def test_no_state_shows_the_two_removed_sections(self):
         """The owner removed "what leaves this machine" and "what needs

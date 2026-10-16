@@ -345,21 +345,31 @@ class TestReviewLoopTools(unittest.TestCase):
         write_records(self.meta)
         self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
 
+    # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
+    # a data file now applies only to a file in Data/Original, and it moves
+    # the file to Data/Original/Archive. The owner, 2026-10-15: "the waived
+    # data file is only in Original". The rule of this test does not depend
+    # on the folder, so it waives note.txt in Doc. Every assertion stays.
     def test_waive_needs_the_keyboard_yes(self):
-        out = self.tools.waive("Data/Stata/a.csv", "test data, not GLD",
+        out = self.tools.waive("Doc/note.txt", "test data, not GLD",
                                confirm=lambda _: "no")
         self.assertIn("did not confirm", out)
         self.assertEqual(self.tools.load_waivers(), [])
-        out = self.tools.waive("Data/Stata/a.csv", "test data, not GLD",
+        out = self.tools.waive("Doc/note.txt", "test data, not GLD",
                                confirm=lambda _: "yes")
         self.assertIn("waiver recorded", out)
         entries = self.tools.load_waivers()
-        self.assertEqual(entries[0]["target"], "Data/Stata/a.csv")
+        self.assertEqual(entries[0]["target"], "Doc/note.txt")
         self.assertEqual(self.tools.waiver_status(entries[0]), "active")
 
+    # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
+    # a data file now applies only to a file in Data/Original, and it moves
+    # the file to Data/Original/Archive. The owner, 2026-10-15: "the waived
+    # data file is only in Original". The rule of this test does not depend
+    # on the folder, so it waives note.txt in Doc. Every assertion stays.
     def test_a_waiver_voids_itself_when_the_file_changes(self):
-        self.tools.waive("Data/Stata/a.csv", "reviewed", confirm=lambda _: "yes")
-        (self.survey / "Data" / "Stata" / "a.csv").write_text("id,wage\n9,9\n")
+        self.tools.waive("Doc/note.txt", "reviewed", confirm=lambda _: "yes")
+        (self.survey / "Doc" / "note.txt").write_text("changed notes")
         entry = self.tools.load_waivers()[0]
         self.assertIn("void", self.tools.waiver_status(entry))
 
@@ -379,14 +389,23 @@ class TestReviewLoopTools(unittest.TestCase):
         self.assertTrue(any("1 dataset name(s) disagreed between the copies"
                             in u for u in first["unresolved"]))
         self.assertFalse(any("wage mean" in u for u in first["unresolved"]))
+        # CHANGED (2026-10-15, data waiver): the answer said that the
+        # waiver does not let harmonization-prep start, and the waiver was
+        # recorded and listed as not counted. A waiver on a data file now
+        # applies only to a file in Data/Original. The owner, 2026-10-15:
+        # "the waived data file is only in Original". A waiver on a file in
+        # Data/Stata is not done: one plain line, and nothing is recorded.
+        # The fault stays visible after it, as before.
         out = self.tools.waive("Data/Stata/a.csv", "known benign",
                                confirm=lambda _: "yes")
-        self.assertIn("does not let harmonization-prep start", out)
+        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="a.csv"),
+                         out)
+        self.assertEqual([], self.tools.load_waivers())
         second = json.loads(self.tools.assess_readiness())
         self.assertEqual(second["verdict"], "needs_human")
-        self.assertIn("Data/Stata/a.csv",
-                      [item["target"] for item in second["waivers_not_counted"]])
+        self.assertEqual([], second["waivers_not_counted"])
         self.assertEqual([], second["waivers_used"])
+        self.assertEqual([], second["caveats"])
         self.assertFalse(any("wage mean" in u for u in second["unresolved"]))
         saved = (self.meta / "readiness_assessment.json").read_text()
         self.assertNotIn("wage mean", saved)
@@ -394,7 +413,11 @@ class TestReviewLoopTools(unittest.TestCase):
     def test_read_proposals_reports_both_stores(self):
         self.assertIn("no proposals logged yet", self.tools.read_proposals())
         self.tools.log_proposal("Fix a", "do the thing")
-        self.tools.waive("Data/Stata/a.csv", "benign", confirm=lambda _: "yes")
+        # CHANGED (2026-10-15, data waiver): the waiver was on
+        # Data/Stata/a.csv. A waiver on a data file applies only to a file
+        # in Data/Original now (the owner: "the waived data file is only in
+        # Original"), so the test waives Doc/note.txt. Every assertion stays.
+        self.tools.waive("Doc/note.txt", "benign", confirm=lambda _: "yes")
         out = self.tools.read_proposals()
         self.assertIn("Fix a", out)
         self.assertIn("WAIVERS:", out)
@@ -584,20 +607,36 @@ class TestReviewFixes(unittest.TestCase):
     # on option A"), so both assess calls say needs_human and both waivers
     # are listed as not counted. The stem match that this test guarded is
     # gone, because the rule matches no data waiver at all.
+    # CHANGED (2026-10-15, data waiver): the last assertion listed both
+    # waivers as not counted. A waiver on a data file now applies only to a
+    # file in Data/Original (the owner: "the waived data file is only in
+    # Original"), so a waiver on b.csv or a.csv in Data/Stata is not done:
+    # each answer is the plain line, and nothing is recorded. Both assess
+    # calls still say needs_human.
     def test_a_waiver_on_one_file_cannot_silence_another(self):
-        self.tools.waive("Data/Stata/b.csv", "b is fine", confirm=lambda _: "yes")
+        out = self.tools.waive("Data/Stata/b.csv", "b is fine",
+                               confirm=lambda _: "yes")
+        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="b.csv"),
+                         out)
         out = json.loads(self.tools.assess_readiness())
         self.assertEqual(out["verdict"], "needs_human")
-        self.tools.waive("Data/Stata/a.csv", "a reviewed", confirm=lambda _: "yes")
+        out = self.tools.waive("Data/Stata/a.csv", "a reviewed",
+                               confirm=lambda _: "yes")
+        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="a.csv"),
+                         out)
         out = json.loads(self.tools.assess_readiness())
         self.assertEqual(out["verdict"], "needs_human")
-        self.assertEqual(
-            ["Data/Stata/b.csv", "Data/Stata/a.csv"],
-            [item["target"] for item in out["waivers_not_counted"]])
+        self.assertEqual([], out["waivers_not_counted"])
+        self.assertEqual([], self.tools.load_waivers())
 
+    # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
+    # a data file now applies only to a file in Data/Original, and it moves
+    # the file to Data/Original/Archive. The owner, 2026-10-15: "the waived
+    # data file is only in Original". The rule of this test does not depend
+    # on the folder, so it waives note.txt in Doc. Every assertion stays.
     def test_control_characters_never_reach_the_prompt_or_the_record(self):
         evil = "benign\x1b[1A\x1b[2K\x1b[Gforged target line"
-        self.tools.waive("Data/Stata/a.csv", evil, confirm=lambda _: "yes")
+        self.tools.waive("Doc/note.txt", evil, confirm=lambda _: "yes")
         stored = self.tools.load_waivers()[0]["reason"]
         self.assertNotIn("\x1b", stored)
         self.assertIn("benign", stored)
@@ -605,7 +644,11 @@ class TestReviewFixes(unittest.TestCase):
     def test_a_corrupt_waiver_store_is_never_overwritten(self):
         path = self.meta / "waivers.json"
         path.write_text('{"waivers": [{"target": "Data/Stata/a.csv"')  # truncated
-        out = self.tools.waive("Data/Stata/b.csv", "x", confirm=lambda _: "yes")
+        # CHANGED (2026-10-15, data waiver): the waiver was on
+        # Data/Stata/b.csv. A waiver on a data file applies only to a file
+        # in Data/Original now (the owner: "the waived data file is only in
+        # Original"), so the test waives Doc/note.md. Every assertion stays.
+        out = self.tools.waive("Doc/note.md", "x", confirm=lambda _: "yes")
         self.assertIn("refusing to write", out)
         self.assertIn("corrupt", out)
         # the broken bytes are still there, untouched, for a person to fix
@@ -661,12 +704,17 @@ class TestReviewFixes(unittest.TestCase):
         self.assertIn("doc-review's last recorded run was REVIEW, not clean "
                       "(1 file(s) need a person)", out["unresolved"])
 
+    # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
+    # a data file now applies only to a file in Data/Original, and it moves
+    # the file to Data/Original/Archive. The owner, 2026-10-15: "the waived
+    # data file is only in Original". The rule of this test does not depend
+    # on the folder, so it waives note.txt in Doc. Every assertion stays.
     def test_list_problems_reports_waivers(self):
-        self.tools.waive("Data/Stata/a.csv", "reviewed", confirm=lambda _: "yes")
+        self.tools.waive("Doc/note.txt", "reviewed", confirm=lambda _: "yes")
         import readiness_chat as rc_mod
         _, dispatch = rc_mod.build_tools(self.meta, None, survey_root=self.survey)
         out = json.loads(dispatch("list_problems", {}))
-        self.assertEqual(out["waivers"][0]["target"], "Data/Stata/a.csv")
+        self.assertEqual(out["waivers"][0]["target"], "Doc/note.txt")
         self.assertEqual(out["waivers"][0]["status"], "active")
 
     def test_diff_states_its_rename_limitation(self):

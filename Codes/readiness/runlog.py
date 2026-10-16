@@ -48,8 +48,14 @@ SCHEMA = 1
 # CHANGED (2026-10-07, calculation tool): the calculation log, calc_log.jsonl
 # and calc_log.md. A calculation is an observation, not a decision or a
 # change, so it gets its own log, and the other three stay as they are.
+# CHANGED (2026-10-16, resume change): the start log of harmonization,
+# start_log.jsonl and start_log.md in Work/harmonization. It holds each
+# answer to the resume question (run_start.confirm_rebuild) with its list of
+# changes. The restriction audit (IN-14) found that the start check of
+# harmonization recorded no answer, and the owner asked on 2026-10-15 to
+# record every start answer.
 KINDS = {"data": "Data log", "doc": "Document log", "prep": "Prep log",
-         "calc": "Calculation log"}
+         "calc": "Calculation log", "start": "Start log"}
 
 
 def _durable(text: str) -> str:
@@ -223,6 +229,15 @@ def sentence(entry: dict[str, Any]) -> str:
         count = get("count")
         tail = f" ({count} file(s))" if count is not None else ""
         return f"{word}: {question}{tail}."
+    if kind == "start_answer":
+        # Added (2026-10-16, resume change): one answer to the resume
+        # question of harmonization, with the kinds of its changes.
+        kinds = ", ".join(str(item.get("kind")) for item in get("changes") or []
+                          if isinstance(item, dict)) or "a change"
+        return (f"Resume question ({kinds}): the answer was "
+                f"{get('answer', 'stop')}"
+                + (f", typed as {get('typed')!r}" if get("typed") is not None
+                   else ", with no typed answer") + ".")
     if kind == "converted":
         return (f"Converted {_name(get('from'))} to {_name(get('to'))}"
                 + (f" with {get('converter')}" if get("converter") else "") + ".")
@@ -269,14 +284,23 @@ def sentence(entry: dict[str, Any]) -> str:
             text += f"; the old version is in {get('history')}"
         return text + "."
     if kind == "waived":
+        if get("to"):
+            # Added (2026-10-15, data waiver): the waiver moved the data
+            # file into Data/Original/Archive.
+            return (f"Waived {_name(get('file'))} and moved it to "
+                    f"{get('to')}: {get('why', 'no reason recorded')}.")
         return f"Waived {_name(get('file'))}: {get('why', 'no reason recorded')}."
     if kind == "waiver_void":
         return (f"The waiver for {_name(get('file'))} is void: "
                 f"{get('why', 'the file changed')}.")
     if kind == "waiver_revoked":
+        # CHANGED (2026-10-15, data waiver): a waiver that moved a data file
+        # leaves the file in the archive ("stays"), so no finding returns.
+        tail = (f"The file stays in {get('stays')}." if get("stays")
+                else "The finding returns on the next run.")
         return (f"Revoked the waiver for {_name(get('file'))}. "
                 f"The original reason was: {get('why', 'no reason recorded')}. "
-                "The finding returns on the next run.")
+                + tail)
     if kind == "not_filed":
         return f"{_name(get('from'))} was not filed: {get('why', 'no reason recorded')}."
     if kind == "doc_promoted":
@@ -297,6 +321,12 @@ def sentence(entry: dict[str, Any]) -> str:
         return " ".join(parts)
     if kind == "not_archived":
         return (f"{_name(get('file'))} stays where it is: "
+                f"{get('why', 'no reason recorded')}.")
+    if kind == "not_moved":
+        # Added (2026-10-15, held file): a move or a rename of the chat
+        # that the system refused. Nothing changed on the disk.
+        verb = "renamed" if get("action") == "rename" else "moved"
+        return (f"{get('from')} was not {verb} to {get('to')}: "
                 f"{get('why', 'no reason recorded')}.")
     if kind == "not_waived":
         return (f"The waiver for {_name(get('file'))} could not be "

@@ -343,14 +343,23 @@ class TheOfferTests(ShortcutFixture):
     def test_anything_that_is_not_a_yes_leaves_the_path_alone(self) -> None:
         """ASSERTION CHANGED. "y" used to be a refusal here and is a yes
         now, by the pipeline's one rule. Everything genuinely not a yes is
-        still asserted to be one, including an empty line."""
-        for answer in ("", "  ", "n", "no", "nope", "sure", "YES please",
+        still asserted to be one, including an empty line.
+
+        CHANGED (2026-10-15, reply style): "sure" and "YES please" moved to
+        the yes list below, and "yes no" and "please" are new here. The
+        owner, 2026-10-15: "make sure that yes, y, yeah, yup, etc. is
+        recognized", and the plan he approved added "sure" and "yes
+        please"."""
+        for answer in ("", "  ", "n", "no", "nope", "yes no", "please",
                        "yesterday", "later"):
             self.assertEqual(self.offer(answer), ["Left your PATH alone."],
                              answer)
 
     def test_a_typed_yes_installs(self) -> None:
-        for answer in ("yes", "  YES  ", "y", "Y", "yeah", "yep", "Yes."):
+        # CHANGED (2026-10-15, reply style): "sure", "ok" and "YES please"
+        # are a yes too.
+        for answer in ("yes", "  YES  ", "y", "Y", "yeah", "yep", "Yes.",
+                       "sure", "ok", "YES please"):
             self.assertEqual(self.offer(answer), ["INSTALLED"], answer)
 
     def test_it_does_not_ask_when_the_command_already_works(self) -> None:

@@ -47,9 +47,14 @@ def _yes(answer: Any) -> bool:
 
         return ui.is_yes(answer)
     except Exception:
-        return str(answer or "").strip().lower().rstrip(".!, ") in {
+        # CHANGED (2026-10-15, reply style): the copy of ui.YES_WORDS
+        # and of ui.yes_text. A test keeps them equal.
+        text = " ".join(str(answer or "").lower().replace(",", " ")
+                        .split()).rstrip(".!, ")
+        return text in {
             "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
-            "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+            "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+            "sure", "ok", "okay", "yes please"}
 
 
 def plain_gate(name: str, args: dict) -> bool:
