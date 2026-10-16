@@ -45,6 +45,7 @@ import code_change
 import gld_settings
 import household_guard
 import prep_paths
+import reply_rules
 import survey_tools as survey_tools_mod
 import ui
 import usage_ledger
@@ -259,9 +260,8 @@ detail around them:
 A rule you half-remember and state confidently is the worst answer you can
 give here, because it reads exactly like a correct one.
 
-Answer plainly and briefly. Lead with the answer. When you state a problem,
-name the dataset or document and quote the reason from the report, not a
-guess."""
+When you state a problem, name the dataset or document and quote the
+reason from the report, not a guess."""
 
 SURVEY_ADDENDUM = """
 
@@ -881,7 +881,20 @@ def plan_tiers(tools, dispatch):
 
 def system_text_for(stage: str, has_survey: bool,
                     code_changes: bool = False, menu: str = "") -> str:
-    """The system prompt for one chat, by stage.
+    """The system prompt for one chat, by stage: prompt_body_for, then the
+    shared block of reply rules (reply_rules.py) as the last rule.
+
+    CHANGED (2026-10-15, reply style): the block is new. It replaces the
+    rule "Answer plainly and briefly. Lead with the answer." of SYSTEM.
+    Owner, 2026-10-15: "I dont want any prose limit.. They should share
+    the same block I agree"."""
+    return reply_rules.with_reply_rules(
+        prompt_body_for(stage, has_survey, code_changes, menu))
+
+
+def prompt_body_for(stage: str, has_survey: bool,
+                    code_changes: bool = False, menu: str = "") -> str:
+    """The system prompt for one chat, by stage, before the reply rules.
 
     The prep stage adds its own note. It adds the code-change note only
     when the chat mounts the code-change tools. The plan stage is the

@@ -139,14 +139,26 @@ class ToolTests(_Chat):
 class PromptTests(unittest.TestCase):
 
     def test_the_plan_prompt_is_the_prep_prompt_then_the_note(self):
+        # CHANGED (2026-10-15, reply style): the test compares the bodies
+        # (prompt_body_for), and it checks that both prompts end with the
+        # shared block of reply rules. Before, it compared system_text_for
+        # directly, but the block is now the last rule of each prompt, so
+        # the note comes before the block. Owner, 2026-10-15: "They should
+        # share the same block I agree".
         for has_survey in (True, False):
             for code_changes in (True, False):
                 with self.subTest(survey=has_survey, code=code_changes):
                     self.assertEqual(
-                        rc.system_text_for("prep", has_survey, code_changes)
+                        rc.prompt_body_for("prep", has_survey, code_changes)
                         + rc.PLAN_STAGE_NOTE,
-                        rc.system_text_for("plan", has_survey,
+                        rc.prompt_body_for("plan", has_survey,
                                            code_changes))
+                    for stage in ("prep", "plan"):
+                        self.assertEqual(
+                            rc.reply_rules.with_reply_rules(rc.prompt_body_for(
+                                stage, has_survey, code_changes)),
+                            rc.system_text_for(stage, has_survey,
+                                               code_changes))
         self.assertNotIn(rc.PLAN_STAGE_NOTE,
                          rc.system_text_for("prep", True, True))
         self.assertNotIn(rc.PLAN_STAGE_NOTE,
@@ -313,8 +325,17 @@ class RequestTests(_Chat):
         menu = rc.plan_menu([tool for tool in prep["tools"]
                              if tool["name"] not in rc.PLAN_TIER_ONE])
         self.assertTrue(menu)
-        self.assertEqual(prep["instructions"] + rc.PLAN_STAGE_NOTE + menu,
-                         plan["instructions"])
+        # CHANGED (2026-10-15, reply style): the shared block of reply
+        # rules is the end of both instructions, so the note and the menu
+        # come before it. The test compared prep + note + menu with plan.
+        block = rc.reply_rules.with_reply_rules("")[2:]
+        self.assertTrue(prep["instructions"].endswith(block))
+        self.assertTrue(plan["instructions"].endswith(block))
+        self.assertEqual(
+            rc.reply_rules.with_reply_rules(
+                prep["instructions"][:-len(block)].rstrip("\n")
+                + rc.PLAN_STAGE_NOTE + menu),
+            plan["instructions"])
         self.assertEqual(1, len(prep["input"]))
         self.assertEqual(1, len(plan["input"]))
         self.assertEqual({"role": "user",

@@ -27,6 +27,10 @@ used outside its map to its next slice). A flag does not stop a run.
 year. Example: `THA_2003_LFS-Q1`. It contains data files, document
 files, and program files.
 
+**NSO.** The national statistics office that made a survey and delivered
+its files. The text of the tools and of the agents says "NSO" for it. Added
+on 2026-10-15 (the reply rules).
+
 **Folder of many surveys.** A chat root that is not a master or
 harmonized folder, not a folder inside one, and holds no master or
 harmonized folder directly. Examples are a country folder and a folder of
@@ -666,6 +670,15 @@ prompts, the typed yes of a tool, the plan page, the run start, the card
 keys, the stop question, the readiness and prep screens, the doc check and
 [s] use it. Billable boxes, flags and warnings keep yellow. Added on
 2026-10-15 (owner: "they should be all consistent").
+
+**Reply rules.** The one shared block of rules for the form of a reply to
+the person, in `Codes/readiness/reply-rules.md`. It is the last rule of the
+readiness, prep, plan and doc-check chats, of wba, of [s] (both modes and
+the lstatus card) and of the comparison reply. The answer comes first, each
+reason or fact goes on its own line, a list keeps every item, and the
+sentences follow Simplified Technical English. It has no word limit. The
+agents that answer in JSON do not get it. Added on 2026-10-15 (owner: "I
+dont want any prose limit.. They should share the same block I agree").
 
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.

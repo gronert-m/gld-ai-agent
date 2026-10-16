@@ -20,6 +20,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Reply style: one block of reply rules for every chat (hash: pending)
+
+What changed: the readiness, prep, plan and doc-check chats, wba, [s] on a
+card and the comparison reply now end their instructions with one shared
+block of reply rules (`Codes/readiness/reply-rules.md`). The agent puts the
+answer first. It puts each reason or fact on its own line, with a blank line
+between the parts, and it gives every item of a list. It writes as a
+colleague who knows the survey, names the file, the variable or the count,
+and says what to do next. It writes short, plain sentences, with no stock
+opening or closing and no long dash, and it writes "NSO". The old rules
+"Answer plainly and briefly. Lead with the answer." and "Answer in plain
+text" are gone.
+
+Why: the owner, 2026-10-15: "I dont want any prose limit.. They should
+share the same block I agree", and "The propose also sounds a bit like AI".
+The chats had no shared rule for the form of a reply.
+
+What you will see: replies that start with the answer and give one fact per
+line. There is no word limit. The key, duplicate, fill and label agents,
+which answer in JSON, do not change.
+
 ## Reply style: one color for every question (hash: pending)
 
 What changed: every line where you type an answer is cyan now. This holds

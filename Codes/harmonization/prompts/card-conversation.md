@@ -15,9 +15,9 @@ The search and read tools are there in every message. Use them when the
 answer needs a document. Do not read a document when the card facts, the
 evidence or the data tools give the answer.
 
-Answer a question in plain text. Name the questions, columns, codes,
-labels and counts that you used. Never write a respondent value; give
-counts, codes, labels and names only.
+When you answer a question, name the questions, columns, codes, labels
+and counts that you used. Never write a respondent value; give counts,
+codes, labels and names only.
 
 A question about the data asks for a number of the data, for example
 "what is the minimum value of age who responded to s4aq1". A question is

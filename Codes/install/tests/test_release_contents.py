@@ -57,6 +57,8 @@ RUNTIME_ASSETS = (
     "Codes/tools/resources/from_isco_88_to_isco_08_direct.txt",
     "Codes/harmonization/templates/GLD_Harmonization_Template.do",
     "Codes/harmonization/templates/template-source.json",
+    # Added (2026-10-15, reply style): the shared block of reply rules.
+    "Codes/readiness/reply-rules.md",
 )
 
 

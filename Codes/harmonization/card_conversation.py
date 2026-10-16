@@ -213,6 +213,7 @@ import earlier_years  # noqa: E402
 import escape_keys  # noqa: E402
 import proposal_review  # noqa: E402
 import readiness_chat  # noqa: E402
+import reply_rules  # noqa: E402 - Codes/readiness
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
@@ -497,15 +498,22 @@ class CardConversation(section_session.SectionFillSession):
         labor universe as the scope.
 
         CHANGED (2026-10-07, small [s] context): question mode gets the short
-        prompt QUESTION_PROMPT only, with no fill rule."""
+        prompt QUESTION_PROMPT only, with no fill rule.
+
+        CHANGED (2026-10-15, reply style): both modes and the lstatus card
+        end with the shared block of reply rules (reply_rules.py). It
+        replaces "Answer in plain text" of card-question.md and
+        card-conversation.md. Owner, 2026-10-15: "They should share the
+        same block I agree"."""
         if self.mode == QUESTION_MODE:
-            return QUESTION_PROMPT.read_text(encoding="utf-8")
+            return reply_rules.with_reply_rules(
+                QUESTION_PROMPT.read_text(encoding="utf-8"))
         text = (super()._prompt_text().rstrip("\n") + "\n\n"
                 + TALK_PROMPT.read_text(encoding="utf-8"))
         if list(self.variables) == [LSTATUS]:
             text = (text.rstrip("\n") + "\n\n"
                     + LSTATUS_TALK_PROMPT.read_text(encoding="utf-8"))
-        return text
+        return reply_rules.with_reply_rules(text)
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """write_readme, when the conversation has a note tool.
