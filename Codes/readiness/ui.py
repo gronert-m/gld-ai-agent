@@ -15,11 +15,13 @@ Plain mode triggers when any of these hold:
 from __future__ import annotations
 
 import builtins
+import contextlib
 import os
 import re
 import shutil
 import sys
 import textwrap
+import warnings
 from typing import Any
 
 _console = None  # None = undecided, False = plain mode decided
@@ -756,6 +758,216 @@ def _question_style() -> str:
         return str(theme.QUESTION_STYLE)
     except Exception:  # noqa: BLE001 - the color is only a display
         return "cyan"
+
+
+# A chat message of several lines. Added (2026-10-16, multi-line messages).
+# Owner, 2026-10-16: "What if i want to do another line? like i want to
+# write a code and show it but the code has multiple lines", and "yes, i
+# want that alt + enter for a new line that makes sense". Windows Terminal
+# and the old console use Alt+Enter for full screen by default, so Ctrl+J
+# gives a new line too. Ctrl+J works in every terminal.
+MULTILINE_HINT = "Enter sends. Alt+Enter or Ctrl+J starts a new line."
+MULTILINE_FAILED = ("The multi-line input stopped ({error}). Each message is "
+                    "one line from now on.")
+# True after an error inside prompt_toolkit. The later messages then read
+# one line with ask().
+_MULTILINE_OFF = False
+# Ctrl+Z ends the input on Windows, as with input(). Elsewhere it stops the
+# program, as in a shell.
+_WINDOWS = os.name == "nt"
+# The messages of this run, so the up arrow gives an earlier message as the
+# console of the old input() did. None until the first message.
+_MESSAGE_HISTORY: Any = None
+# The color names of rich that prompt_toolkit knows with "ansi" in front.
+_ANSI_COLORS = frozenset({
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    "gray", "brightblack", "brightred", "brightgreen", "brightyellow",
+    "brightblue", "brightmagenta", "brightcyan"})
+_TOOLKIT_WORDS = frozenset({"bold", "italic", "underline", "reverse"})
+
+
+def _tty(stream: Any) -> bool:
+    """True when the stream is a terminal."""
+    try:
+        return bool(stream.isatty())
+    except Exception:  # noqa: BLE001 - a closed or fake stream is no terminal
+        return False
+
+
+def _toolkit() -> Any:
+    """The prompt_toolkit module of ask_message, or None.
+
+    None when stdin or stdout is not a terminal (a pipe, the mailbox, the
+    tests), after an error inside prompt_toolkit, or when prompt_toolkit
+    cannot be imported. A pipe never imports prompt_toolkit."""
+    if _MULTILINE_OFF or not (_tty(sys.stdin) and _tty(sys.stdout)):
+        return None
+    try:
+        import prompt_toolkit  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - not installed or broken: one line
+        return None
+    return prompt_toolkit
+
+
+def multiline_ready() -> bool:
+    """True when ask_message reads a message of several lines."""
+    return _toolkit() is not None
+
+
+def multiline_hint() -> None:
+    """The one dim line of the keys of a message, for the opening banner of
+    a chat. Nothing when ask_message reads one line, because the keys then
+    do nothing."""
+    if multiline_ready():
+        styled(MULTILINE_HINT, "dim")
+
+
+def _toolkit_style(color: bool | None = None) -> str:
+    """The question color of theme.py in the words of prompt_toolkit:
+    "cyan" is "ansicyan". Empty on a plain screen, as ask() shows it.
+    ``color`` None follows this module (_rich); True or False is the
+    choice of the caller's screen."""
+    if not (_rich() if color is None else color):
+        return ""
+    words = []
+    for word in _question_style().split():
+        name = word.replace("_", "")
+        if name in _ANSI_COLORS:
+            words.append("ansi" + name)
+        elif word in _TOOLKIT_WORDS:
+            words.append(word)
+    return " ".join(words)
+
+
+def continuation_indent(width: int, columns: int) -> str:
+    """The start of a continuation line: spaces under the start of the
+    text. A prompt wider than half of the screen (the [s] question) gives
+    no spaces, so each line keeps the width of the screen."""
+    return " " * width if 0 < width and 2 * width <= columns else ""
+
+
+def _message_session(toolkit: Any) -> Any:
+    """A prompt_toolkit session for one message. Enter sends it. Alt+Enter
+    (Escape then Enter) and Ctrl+J give a new line. The Windows console
+    gives Ctrl+J and Ctrl+Enter as Escape then Ctrl+J. No key is bound to
+    that pair, so prompt_toolkit drops the Escape, and Ctrl+J gives the new
+    line (a test keeps it). A paste keeps its line breaks and does not
+    send: the default binding of a bracketed paste, and the paste of the
+    Windows console, inserts the text. Tab inserts a tab, as in input(),
+    because prompt_toolkit drops it with no completer, and a tab shows as
+    spaces, not as "^I". Ctrl+C raises
+    KeyboardInterrupt,
+    and Ctrl+D in an empty message raises EOFError. On Windows, Ctrl+Z in
+    an empty message raises EOFError, as Ctrl+Z and Enter did for
+    input()."""
+    global _MESSAGE_HISTORY
+    from prompt_toolkit.application import get_app  # noqa: PLC0415
+    from prompt_toolkit.history import InMemoryHistory  # noqa: PLC0415
+    from prompt_toolkit.key_binding import KeyBindings  # noqa: PLC0415
+    from prompt_toolkit.layout.processors import TabsProcessor  # noqa: PLC0415
+
+    keys = KeyBindings()
+
+    @keys.add("enter")
+    def _send(event: Any) -> None:
+        event.current_buffer.validate_and_handle()
+
+    @keys.add("escape", "enter")
+    @keys.add("c-j")
+    def _new_line(event: Any) -> None:
+        event.current_buffer.insert_text("\n")
+
+    @keys.add("tab")
+    def _tab(event: Any) -> None:
+        event.current_buffer.insert_text("\t")
+
+    if _WINDOWS:
+        @keys.add("c-z")
+        def _end(event: Any) -> None:
+            if not event.current_buffer.text:
+                event.app.exit(exception=EOFError)
+
+    def _continuation(width: int, _line: int, _wrap: int) -> str:
+        try:
+            columns = get_app().output.get_size().columns
+        except Exception:  # noqa: BLE001 - the screen width of the os
+            columns = shutil.get_terminal_size().columns
+        return continuation_indent(width, columns)
+
+    if _MESSAGE_HISTORY is None:
+        _MESSAGE_HISTORY = InMemoryHistory()
+    return toolkit.PromptSession(
+        multiline=True, key_bindings=keys, prompt_continuation=_continuation,
+        history=_MESSAGE_HISTORY, reserve_space_for_menu=0,
+        enable_suspend=not _WINDOWS,
+        input_processors=[TabsProcessor(char1=" ", char2=" ")])
+
+
+@contextlib.contextmanager
+def _toolkit_notes_hidden() -> Any:
+    """Hide the two notes of Python that a failed start of prompt_toolkit
+    leaves: "Exception ignored in BaseEventLoop.__del__" with its
+    traceback, and "coroutine ... was never awaited". asyncio leaves them
+    when it cannot make its event loop, for example when every socket is
+    refused. The person then sees only the one dim line of ask_message. A
+    note of another module still shows."""
+    previous = sys.unraisablehook
+
+    def hook(unraisable: Any) -> None:
+        module = str(getattr(unraisable.object, "__module__", "") or "")
+        if not module.startswith(("asyncio", "prompt_toolkit")):
+            previous(unraisable)
+
+    sys.unraisablehook = hook
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=RuntimeWarning,
+                                    message="coroutine .* was never awaited")
+            yield
+    finally:
+        sys.unraisablehook = previous
+
+
+def ask_message(prompt: str, *, color: bool | None = None) -> str:
+    """One chat message after the prompt. The message can hold several
+    lines, and it keeps its line breaks.
+
+    Added (2026-10-16, multi-line messages). Use it only for a free-text
+    chat message: the "you> " prompt of the readiness, prep, plan and
+    doc-check chats, the "wba> " prompt and the [s] talk. A yes question, a
+    card key, a number choice and every other short answer read one line
+    with ask().
+
+    On a terminal with prompt_toolkit, Enter sends the message, and
+    Alt+Enter, Ctrl+J or a paste give a new line (_message_session). The
+    prompt has the question color, as in ask(). Each continuation line
+    starts under the start of the text. The live line goes away before the
+    prompt and comes back after it, and the keys typed before the question
+    go away. Everywhere else the message is ask(prompt), as before: a pipe,
+    the mailbox, the tests, no prompt_toolkit, or an error inside
+    prompt_toolkit. That error gives one dim line and no traceback
+    (_toolkit_notes_hidden), and the later messages then read one line.
+    ``color`` False shows the prompt with no color, as
+    the plain screen of the [s] talk does (_toolkit_style)."""
+    global _MULTILINE_OFF
+    toolkit = _toolkit()
+    if toolkit is None:
+        return ask(prompt)
+    hold_live()
+    _drop_pending_input()
+    with _toolkit_notes_hidden():
+        try:
+            session = _message_session(toolkit)
+            return session.prompt([(_toolkit_style(color), prompt)])
+        except (EOFError, KeyboardInterrupt):
+            raise
+        except Exception as error:  # noqa: BLE001 - read with ask()
+            failure = type(error).__name__
+        finally:
+            _resume_live()
+    _MULTILINE_OFF = True
+    styled(MULTILINE_FAILED.format(error=failure), "dim")
+    return ask(prompt)
 
 
 # The width of a reply on the plain screen: the width of the [s] reply lines
