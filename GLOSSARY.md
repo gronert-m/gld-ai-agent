@@ -3586,6 +3586,24 @@ screen shows the error message in one line and the path of the file. It
 is a different file from the **run log**, which records the work on one
 survey.
 
+**Unreadable run log.** A **run log** file that the system does not let
+the run read. The run tries the read 3 times, half a second apart. When
+harmonization-readiness notes the place of the data log or the document
+log before an agent, a chat or a doc review, an unreadable log does not
+stop the run. Its place is unknown, one dim line names the file and the
+error, and the run goes on. The changes of that log are then unknown: the
+run says so and runs data-check again, as after a change. Every other
+reader of a run log stops with an error that names the file. Added on
+2026-10-17.
+
+**Online-only file.** A file in a OneDrive folder whose content is only in
+the cloud. Windows downloads it when a program reads it. When the download
+fails, the read fails, for example with error 22 (Invalid argument).
+Windows marks such a file with the attribute "recall on data access" or
+"offline". The fix is in File Explorer: right-click the folder and choose
+"Always keep on this device". A message about an **unreadable run log**
+says so when the file has one of the two attributes. Added on 2026-10-17.
+
 **Request log.** The value-free record of every model request that the current
 labor-status specialist sends. It is a different record from the **run log**.
 The log is in the survey's durable Work folder, in
