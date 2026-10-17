@@ -20,6 +20,43 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A run log that cannot be read no longer stops harmonization-readiness (hash: pending)
+
+What changed: before a doc review, an agent or a chat,
+harmonization-readiness reads the data log and the document log
+(`data_log.jsonl` and `doc_log.jsonl`). It notes their length, so that
+it can tell later what the session changed. If the system refuses the
+read, the run now tries again 2 more times, half a second apart. If the
+third try also fails, the log is an **unreadable run log**, and the run
+goes on. One dim line names the file and the error, for example:
+`data_log.jsonl could not be read (Windows error 22, Invalid argument), so
+the run cannot tell what an agent session changes in it. The run goes on.`
+After the session, the run does not say that nothing changed. It says
+`The changes in data_log.jsonl are unknown, because the run could not
+read it.`, and it runs data-check again, as after a change.
+
+When OneDrive keeps the file online only, the dim line also says:
+`OneDrive keeps this file online only, and Windows could not download it.
+In File Explorer, right-click the folder <the folder of the file> and
+choose Always keep on this device, then run again.`
+
+Every other read of a run log also tries 3 times. If the last try fails,
+the error now names the file, and it gives the OneDrive sentences when
+they apply.
+
+Why: the owner's report, 2026-10-17. On the work laptop,
+harmonization-readiness stopped after the line `doc-review sends nothing
+to the model, so it asks nothing.` The only message was
+`GLD: [Errno 22] Invalid argument`. The file `data_log.jsonl` of the
+survey was an **online-only file** that Windows could not download. Its
+attributes were "recall on data access" and "offline".
+
+What you will see differently: usually nothing. If OneDrive downloads the
+file between two tries, the run reads it. When all three tries fail, you
+see the dim line, and the run goes on to its verdict. A step that needs
+the whole log still stops, but its message names the file and says what
+to do in OneDrive.
+
 ## The harmonization run makes a missing document map before its first find (hash: pending)
 
 What changed: before the first find or fill of a harmonization run, the run
