@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import traceback
 import uuid
 
 REPOSITORY = "https://github.com/gronert-m/gld-ai-agent.git"
@@ -429,8 +430,64 @@ def launch(root, command, arguments):
         script = release / "code" / COMMANDS[command]
         sys.path.insert(0, str(script.parent))
         sys.argv = [str(script), *arguments]
-        runpy.run_path(str(script), run_name="__main__")
+        try:
+            runpy.run_path(str(script), run_name="__main__")
+        except Exception as exc:  # SystemExit and KeyboardInterrupt pass on.
+            report_pipeline_error(root, manifest["version"], command, exc)
+            return 1
     return 0
+
+
+def error_words(exc):
+    text = str(exc).strip()
+    if isinstance(exc, (OSError, ValueError)) and text:
+        return text
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def report_pipeline_error(root, version, command, exc):
+    """Write the traceback of a pipeline error to an error file and say where.
+
+    Added 2026-10-17 (owner's report): a run stopped with only
+    "GLD: [Errno 22] Invalid argument", and the cause needed a second run
+    by hand. The file is <root>/logs/error-YYYYMMDD-HHMMSS.txt, with no
+    colon, which Windows refuses in a file name. The traceback holds code
+    lines, file names and the error message that the screen also shows. It
+    holds no local variables. If the file cannot be written, the traceback
+    goes to stderr. A second error in the same second gets the name
+    error-YYYYMMDD-HHMMSS-2.txt, and so on. Returns the path of the file,
+    or None.
+    """
+    lines = traceback.format_exception(type(exc), exc, exc.__traceback__)
+    folder = Path(root) / "logs"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for number in range(1, 100):
+            name = f"error-{stamp}.txt" if number == 1 else f"error-{stamp}-{number}.txt"
+            try:
+                # backslashreplace: an odd character in the traceback must
+                # not become a second error.
+                with (folder / name).open("x", encoding="utf-8", errors="backslashreplace",
+                                          newline="\n") as out:
+                    out.write(f"GLD {version} | {command}\n")
+                    out.writelines(lines)
+            except FileExistsError:
+                continue
+            path = folder / name
+            break
+        else:
+            raise FileExistsError(f"error files of {stamp} already exist")
+    except OSError as problem:
+        sys.stderr.write("".join(lines))
+        print(f"GLD: {error_words(exc)}", file=sys.stderr)
+        print(f"The error file could not be written in {folder} ({problem}). "
+              "The full error is above.", file=sys.stderr)
+        return None
+    print(f"GLD: {error_words(exc)}", file=sys.stderr)
+    print(f"The full error is in {path}.", file=sys.stderr)
+    return path
 
 
 def install_main(source, argv=None):

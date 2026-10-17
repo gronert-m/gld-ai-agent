@@ -20,6 +20,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The gld launcher writes the full error of a stopped command to a file (hash: pending)
+
+What changed: when harmonization-readiness, harmonization-prep,
+harmonization, harmonize-compare, survey-board or wba stops with an error,
+the launcher now writes the full error (the traceback) to an **error
+file**: `<GLD root>\logs\error-YYYYMMDD-HHMMSS.txt`. The screen shows the
+error in one line, `GLD: <the error>`, and then `The full error is in
+<path>.` The exit code is 1, as before. A second error in the same second
+gets its own file, with `-2` at the end of the name. If the file cannot be
+written, the full error goes to the screen. The errors of the installer
+and of `gld update`, `gld rollback`, `gld doctor`, `gld configure` and
+`gld uninstall` keep their one-line message. A stop with Ctrl+C keeps its
+old behavior.
+
+Why: the owner's report, 2026-10-17. harmonization-readiness stopped with
+only `GLD: [Errno 22] Invalid argument`. The place of the error needed a
+second run by hand.
+
+What you will see differently: after an error, one more line with the
+path of the error file. Send that file with a report of the error.
+
 ## A run log that cannot be read no longer stops harmonization-readiness (hash: pending)
 
 What changed: before a doc review, an agent or a chat,
