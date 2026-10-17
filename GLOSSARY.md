@@ -9,6 +9,14 @@ such as one question and its answers. The model chooses the first and last
 line. Code adds three lines on each side. A block can span pages. It is a
 reading aid, not a new citation or a rule about what the agent may read.
 
+**Variable block.** A **question block** of a codebook: the lines of one
+variable entry, with the variable name, its label and its value codes. The
+block id is the variable name. Only a survey with no file in
+Doc/Questionnaires gets variable blocks. A PDF codebook gets them from the
+paid map, after one typed yes. An Excel, CSV or text codebook gets them from
+code for free. The find and the fill read them with `read_blocks`, and the
+whole pages stay available.
+
 **Dense page.** A page whose text is at least the configured token estimate.
 The starting threshold is 1,500 tokens, estimated at four characters per
 token. `GLD_HEAVY_PAGE_TOKENS` changes it in the user settings or environment.

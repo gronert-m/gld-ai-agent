@@ -98,9 +98,20 @@ def is_valid(held: Any, prompt_sha256: str | None) -> bool:
     if status in MODEL_STATUSES:
         receipt = held.get("receipt") or {}
         accepted = {prompt_sha256, PAGE_PROMPT_V1}
-        if (held.get("reading") or {}).get("mode") == "blocks":
-            from docmap_mapper import block_prompt_sha256
-            accepted = {block_prompt_sha256()}
+        reading = held.get("reading") or {}
+        if reading.get("mode") == "blocks":
+            from docmap_mapper import block_prompt_sha256, codebook_prompt_sha256
+            # CHANGED (2026-10-17, codebook map): a codebook map is valid
+            # for the codebook prompt, and a row codebook for the row rule
+            # of code (docmap_blocks.ROWS_KEY). A question map keeps its
+            # hash.
+            if reading.get("reason") == "codebook":
+                accepted = {codebook_prompt_sha256()}
+            elif reading.get("reason") == "codebook_rows":
+                from docmap_blocks import ROWS_KEY
+                accepted = {ROWS_KEY}
+            else:
+                accepted = {block_prompt_sha256()}
         return prompt_sha256 is not None and receipt.get("prompt_sha256") in accepted
     if status == OUTLINE_ONLY:
         return (held.get("outline") or {}).get("outline_version") \

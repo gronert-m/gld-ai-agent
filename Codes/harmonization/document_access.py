@@ -44,12 +44,20 @@ Work/harmonization/doc-hashes.json when that folder exists.
 CHANGED (round 1): plan_view, technical_count and document_set with
 save_hashes False (the resume scan) save no hashes, so the plan page and
 --plan-only write no file before the yes.
+
+CHANGED (2026-10-17, codebook map): when the payload lists no questionnaire
+file, the variable blocks of the Doc/Technical codebooks go into
+``block_maps`` (``codebook_maps``): the saved paid map of a PDF codebook,
+and the free blocks of an Excel, CSV or text codebook, which code builds in
+memory (codebook_file_info). A survey with a questionnaire ignores codebook
+maps. ``codebook_rows`` gives the rows of the plan page and writes no file.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -127,6 +135,18 @@ class DocumentSet:
     same_as: tuple[tuple[str, str], ...] = ()
     block_maps: dict[str, dict] = field(default_factory=dict)
     map_folder: Path | None = None
+
+    @property
+    def codebook_maps(self) -> dict[str, dict]:
+        """The block maps of the codebooks (Added 2026-10-17, codebook map).
+        Only a survey with no questionnaire file has them. The fill gets
+        these maps; it gets no question map."""
+        found = {}
+        for identity, held in self.block_maps.items():
+            reason = ((held or {}).get("reading") or {}).get("reason")
+            if reason in ("codebook", "codebook_rows"):
+                found[identity] = held
+        return found
 
     @property
     def pdf_ids(self) -> tuple[str, ...]:
@@ -415,14 +435,28 @@ def plan_view(survey: Path | str, held: Any) -> PlanView:
                     same_as=same_as, technical=technical_count(survey), readings=readings)
 
 
-def reading_info(survey: Path, path: Path, sha: str) -> dict:
-    """Reading facts only. A map is optional and never stops document access."""
+def _docmap(name: str) -> Any:
+    """One module of Codes/docmap (docmap_blocks or docmap_mapper)."""
+    module = str(HERE.parent / "docmap")
+    if module not in sys.path:
+        sys.path.insert(0, module)
+    import importlib  # noqa: PLC0415
+
+    return importlib.import_module(name)
+
+
+def reading_info(survey: Path, path: Path, sha: str, *,
+                 codebooks: bool = False) -> dict:
+    """Reading facts only. A map is optional and never stops document access.
+
+    CHANGED (2026-10-17, codebook map): a codebook map counts only with
+    ``codebooks`` True, the document set of a survey with no questionnaire
+    file. Otherwise it is no map, as before the codebook map."""
     try:
-        module = str(HERE.parent / "docmap")
-        if module not in sys.path:
-            sys.path.insert(0, module)
-        import docmap_blocks
+        docmap_blocks = _docmap("docmap_blocks")
         held = docmap_blocks.load_for(survey, sha)
+        if docmap_blocks.is_codebook(held) and not codebooks:
+            held = None
         reading = (held or {}).get("reading") or docmap_blocks.measure(path, sha)
         return {"reading": reading, "by_blocks": docmap_blocks.has_blocks(held),
                 "mapped": docmap_blocks.question_count(held or {}), "held": held,
@@ -431,6 +465,149 @@ def reading_info(survey: Path, path: Path, sha: str) -> dict:
                 "force_pages": bool((held or {}).get("reading")) and reading.get("mode") == "pages"}
     except Exception:
         return {}
+
+
+def codebook_file_info(survey: Path, path: Path, sha: str) -> dict:
+    """The reading of a codebook file that is not a PDF (Added 2026-10-17,
+    codebook map): its free variable blocks (docmap_blocks.row_map), built
+    in memory once per file. A file whose doc-check type is not a codebook
+    type gets {}. The stored map is not needed, so a survey that passed
+    readiness before this build gets the blocks too. Never raises."""
+    try:
+        docmap_blocks = _docmap("docmap_blocks")
+        mapper = _docmap("docmap_mapper")
+        review = _review_of(Path(survey), sha) or (None, None)
+        if not mapper.is_codebook_file(path, review[0]) or review[0] in mapper.MODEL_TYPES:
+            return {}
+        held = docmap_blocks.cached_row_map(Path(path), sha, doc_type=review[0])
+        return {"reading": held.get("reading", {}), "held": held,
+                "by_blocks": docmap_blocks.has_blocks(held),
+                "mapped": docmap_blocks.question_count(held),
+                "problem": (held.get("document") or {}).get("problem")}
+    except Exception:  # noqa: BLE001 - a codebook never stops a session
+        return {}
+
+
+# The attributes of a Windows file that OneDrive keeps online only:
+# FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS (0x400000) and FILE_ATTRIBUTE_OFFLINE
+# (0x1000). os.stat gives st_file_attributes on Windows only.
+ONLINE_ONLY_ATTRIBUTES = 0x400000 | 0x1000
+ONLINE_ONLY_LINE = ("OneDrive keeps this file online only. In File Explorer, "
+                    "right-click its folder and choose Always keep on this "
+                    "device.")
+UNREAD_DETAIL = "could not be read"
+
+
+def _opens(path: Path) -> bool:
+    """True when the first byte of the file reads."""
+    try:
+        with open(path, "rb") as handle:
+            handle.read(1)
+        return True
+    except OSError:
+        return False
+
+
+_file_stat = os.stat
+
+
+def online_only(path: Path) -> bool:
+    """True when the attributes of the file say that OneDrive keeps it
+    online only (Windows). False on any other system and on an error."""
+    try:
+        attributes = getattr(_file_stat(path), "st_file_attributes", 0) or 0
+    except OSError:
+        return False
+    return bool(int(attributes) & ONLINE_ONLY_ATTRIBUTES)
+
+
+@dataclass(frozen=True)
+class CodebookRow:
+    """One row of the plan page about a codebook of a survey with no
+    questionnaire file (Added 2026-10-17, codebook map). ``flag`` paints the
+    row yellow; ``notes`` are the dim lines under it."""
+
+    name: str
+    detail: str
+    flag: bool = False
+    notes: tuple[str, ...] = ()
+
+
+def codebook_rows(survey: Path | str) -> list[CodebookRow]:
+    """The codebooks that the agents read by variable, and why a file is
+    not read that way, for the plan page of a survey with no questionnaire
+    file. It reads the files and the saved maps and writes no file.
+
+    A Doc/Technical file is a codebook when its doc-check type is a
+    codebook type or it has no type, and it is not the ReadMe of the survey
+    (docmap_mapper.is_codebook_file). A file
+    that does not read is named whatever its type, with the OneDrive line
+    when its attributes say so."""
+    survey = Path(survey)
+    import progress  # noqa: PLC0415
+
+    try:
+        mapper = _docmap("docmap_mapper")
+        pairs = progress.doc_folder_digests(survey, TECHNICAL,
+                                            TECHNICAL_EXTENSIONS, save=False)
+    except Exception:  # noqa: BLE001 - the page shows no codebook row
+        return []
+    reviews = _reviews(survey)
+    books = _codebooks(survey, save=False).found
+    rows: list[CodebookRow] = []
+
+    def unread(name: str, path: Path) -> CodebookRow:
+        return CodebookRow("⚑ " + name, UNREAD_DETAIL, True,
+                           (ONLINE_ONLY_LINE,) if online_only(path) else ())
+
+    for path, sha in pairs:
+        if sha == _EMPTY_SHA:
+            continue
+        name = path.name
+        if sha is None:
+            rows.append(unread(name, path))
+            continue
+        doc_type = (reviews.get(sha) or (None, None))[0]
+        if not mapper.is_codebook_file(path, doc_type):
+            continue
+        if not _opens(path):
+            # The saved hash of an unchanged file hides a file that does not
+            # read now, for example a file that OneDrive keeps online only.
+            rows.append(unread(name, path))
+            continue
+        if path.suffix.lower() != ".pdf":
+            info = codebook_file_info(survey, path, sha)
+            if info.get("problem"):
+                rows.append(unread(name, path))
+            elif info.get("by_blocks"):
+                rows.append(CodebookRow(name, f"by variable   {info['mapped']:,} mapped"))
+            elif info:
+                rows.append(CodebookRow(name, "no variable list found: the agents "
+                                              "read the whole file"))
+            continue
+        book = ddi_source(name, path, sha, books)
+        if book is not None:
+            rows.append(CodebookRow(name, "same as " + SAME_AS.format(name=book["name"])))
+            continue
+        info = reading_info(survey, path, sha, codebooks=True)
+        pages = int(((info.get("reading") or {}).get("measures") or {}).get("pages") or 0)
+        held = info.get("held") or {}
+        if not info or not pages:
+            rows.append(unread(name, path))
+        elif info.get("by_blocks"):
+            detail = (f"{progress.count(pages, 'page')}   by variable   "
+                      f"{info['mapped']:,} mapped")
+            if held.get("status") == "partial":
+                detail += "; some pages whole"
+            rows.append(CodebookRow(name, detail))
+        elif any(item.get("code") == "fallback_pages" for item in held.get("flags") or []):
+            rows.append(CodebookRow("⚑ " + name, "map failed: the agents read "
+                                                 "whole pages", True))
+        else:
+            rows.append(CodebookRow(
+                "⚑ " + name, "no map: the agents read whole pages", True,
+                (f'map it: python Codes\\docmap\\docmap.py "{survey}" --map',)))
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -568,8 +745,18 @@ def document_set(survey: Path | str, shared: Mapping[str, Any], *,
         ddi.append(book)
     documents = [*base["documents"], *sorted(
         technical.documents, key=lambda item: str(item["ref"]).casefold())]
+    # CHANGED (2026-10-17, codebook map): with no questionnaire file, the
+    # codebook maps of Doc/Technical count, and a row codebook gets its
+    # free variable blocks (codebook_file_info). A survey with a
+    # questionnaire keeps the readings of before.
+    bare = not base["documents"] and not base.get("files")
     for item in technical.documents:
-        readings[str(item["id"])] = reading_info(root, root / item["ref"], item.get("sha256", ""))
+        readings[str(item["id"])] = reading_info(root, root / item["ref"], item.get("sha256", ""),
+                                                 codebooks=bare)
+    for item in technical.files if bare else ():
+        info = codebook_file_info(root, root / item["ref"], str(item.get("sha256", "")))
+        if info.get("by_blocks"):
+            readings[str(item["id"])] = info
     files = [*base.get("files", []), *sorted(
         [*technical.files,
          *({"id": book["id"], "ref": book["ref"], "sha256": book["sha256"],
@@ -869,7 +1056,8 @@ def gone_sentence(ids: Iterable[str]) -> str:
 
 
 __all__ = [
-    "DocumentSet", "EXPORTS_QUESTION", "PlanView", "TECHNICAL_EXTENSIONS",
-    "clear_cache", "confirm_exports", "ddi_source", "document_set",
-    "gone_sentence", "holder", "plan_view", "technical_count",
+    "CodebookRow", "DocumentSet", "EXPORTS_QUESTION", "PlanView",
+    "TECHNICAL_EXTENSIONS", "clear_cache", "codebook_file_info",
+    "codebook_rows", "confirm_exports", "ddi_source", "document_set",
+    "gone_sentence", "holder", "online_only", "plan_view", "technical_count",
 ]

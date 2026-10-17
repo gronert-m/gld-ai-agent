@@ -20,6 +20,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A survey with no questionnaire reads its codebook by variable (hash: pending)
+
+What changed: when Doc/Questionnaires holds no file, the codebook of
+Doc/Technical gets a document map of **variable blocks**: one block for each
+variable entry, with the variable name, its label and its value codes. A
+file with the doc-check type "codebook", and a file with no doc-check type,
+counts as a codebook. The ReadMe of the survey and a PDF made from a DDI
+codebook stay out.
+
+- A PDF codebook gets the paid map in the DOC MAP block of readiness. The
+  box gives the estimate, for example "The model reads 120 pages once, in 3
+  calls, and marks each variable." (an invented example), and asks the usual
+  typed yes. A long codebook goes in parts of at most 40 pages, and each
+  part is saved at once. A part that fails keeps the other parts, and the
+  next run maps only the pages that are left. Two failed parts in a row stop
+  the step.
+- An Excel, CSV or text codebook gets its variable blocks from code, for
+  free, with no question.
+- The find and the fill read the blocks of the variables that they need
+  with `read_blocks`, by the variable name. The whole pages and the file
+  tool stay available, and no new paid call happens.
+- The plan page names each codebook and how the agents read it, for example
+  "codebook.pdf   12 pages   by variable   312 mapped" (invented numbers). It
+  also names a codebook with no map, a failed map, and a file that cannot be
+  read. On Windows, a file that OneDrive keeps online only gets one more
+  line: "OneDrive keeps this file online only. In File Explorer, right-click
+  its folder and choose Always keep on this device."
+
+Why: the owner, 2026-10-17: "Can you also add a doc map? So if there's no
+questionnaire, you can use create a doc map out of the codebook." Before, a
+survey such as one with 4 files in Doc/Technical and no questionnaire got no
+map step, and the agents read the whole codebook pages. A Doc/Technical file
+with no doc-check type was left out with no word, and a file that could not
+be read was not named.
+
+What you will see differently: a DOC MAP block in readiness for a survey
+with no questionnaire file, the codebook rows on the plan page, and
+`read_blocks` in the find and the fill of such a survey. A survey with a
+questionnaire sees no change.
+
+---
+
 ## The plan page names the cards that a yes keeps, and every question is cyan (hash: pending)
 
 What changed: five small changes that waited for the files of the

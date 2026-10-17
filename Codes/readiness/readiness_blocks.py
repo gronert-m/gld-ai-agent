@@ -890,7 +890,10 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
         view.label("DOC MAP", view.state_text(blocks.NOT_RUN))
         view.flag(run.map_line[0].upper() + run.map_line[1:] + ". Read by pages.")
         return
-    mapped = [document for document in plan.documents if document.model]
+    # CHANGED (2026-10-17, codebook map): a codebook of a survey with no
+    # questionnaire file shows too; a row codebook gets its blocks for free.
+    mapped = [document for document in plan.documents
+              if document.model or getattr(document, "codebook", False)]
     if not mapped:
         return
     view.label("DOC MAP", f"{len(mapped):,} "

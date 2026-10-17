@@ -145,6 +145,9 @@ QUESTIONNAIRE_FLAG_LISTED_PLAN_ONLY = ("{count} files and {pages} are listed "
                                        "for every agent.")
 QUESTIONNAIRE_TECHNICAL_ONLY = ("No questionnaire file. The agents can read "
                                 "{files} in Doc/Technical.")
+# CHANGED (2026-10-17, codebook map): the line above the codebook rows of a
+# survey with no questionnaire file (PlanPage.codebooks).
+CODEBOOK_LEAD = "The agents read a codebook by variable when it has a map:"
 TECHNICAL_ROW = "Doc/Technical"
 TECHNICAL_DETAIL = "{files}, read when an agent asks"
 FIND_ATTACHED = "One session, at most {limit} requests, the PDFs attached once."
@@ -1239,6 +1242,7 @@ class PlanPage:
             s.rule(QUESTIONNAIRE_RULE_LISTED if technical else QUESTIONNAIRE_RULE)
             s.line(QUESTIONNAIRE_TECHNICAL_ONLY.format(files=technical)
                    if technical else QUESTIONNAIRE_NONE)
+            self.codebooks()
             return
         question_reading = any(info.get("reading", {}).get("mode") in {"blocks", "attach"}
                                for info in view.readings.values())
@@ -1294,6 +1298,32 @@ class PlanPage:
                                     else QUESTIONNAIRE_FLAG).format(**words),
                                    LINE_LIMIT - 2):
             s.line(s.c("y", piece))
+
+    def codebooks(self) -> None:
+        """The codebooks of a survey with no questionnaire file: one row for
+        each codebook that the agents read by variable, or the reason why a
+        file is not read that way, and a dim line under a row that needs
+        one (document_access.codebook_rows).
+
+        Added (2026-10-17, codebook map). Owner, 2026-10-17: "Can you also
+        add a doc map? So if there's no questionnaire, you can use create a
+        doc map out of the codebook." A file that does not read is named,
+        never left out. The block reads files and saved maps and writes no
+        file."""
+        import document_access  # noqa: PLC0415
+
+        rows = document_access.codebook_rows(self.tasks.survey)
+        if not rows:
+            return
+        s = self.screen
+        s.line(CODEBOOK_LEAD)
+        width = min(max(len(row.name) for row in rows) + 2, 60)
+        for row in rows:
+            # A row whose name starts with the flag is yellow (_document_row).
+            self._document_row(row.name, row.detail, width)
+            for note in row.notes:
+                for piece in textwrap.wrap(note, LINE_LIMIT - 6):
+                    s.dim(piece, 6)
 
     def _document_row(self, name: str, detail: str, width: int) -> None:
         """One row of the questionnaire block: the name, then the detail."""

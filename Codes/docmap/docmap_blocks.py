@@ -1,7 +1,14 @@
-"""Free reading choices and line pointers. Failure keeps whole-page access."""
+"""Free reading choices and line pointers. Failure keeps whole-page access.
+
+CHANGED (2026-10-17, codebook map): the variable blocks of a codebook, for
+a survey with no file in Doc/Questionnaires (see the part "the codebook
+maps" below).
+"""
 from __future__ import annotations
 
 import copy
+import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -222,11 +229,210 @@ def question_count(held: dict) -> int:
     return sum(block.get("kind") == "question" for block in held.get("blocks", []))
 
 
-def tool_schema() -> dict:
-    return {"name": "read_blocks", "description":
-            "Read mapped question ids or ranges with three context lines. "
-            "Use read_questionnaire_pages whenever a question looks cut or a map does not answer.",
+CODEBOOK_TOOL_TEXT = (
+    "Read the codebook entry of each named variable: its name, its label and "
+    "its value codes, with three context lines. The block id is the variable "
+    "name. Use read_questionnaire_pages or read_questionnaire_file whenever an "
+    "entry looks cut or the map does not answer.")
+
+
+def tool_schema(*, codebook: bool = False, document_ids: list[str] | None = None) -> dict:
+    """The read_blocks tool. ``codebook`` (every map is a codebook map)
+    gives the codebook words and the list of the codebook ids. Without it,
+    the schema is the one of before (Added 2026-10-17, codebook map)."""
+    description = (CODEBOOK_TOOL_TEXT if codebook else
+                   "Read mapped question ids or ranges with three context lines. "
+                   "Use read_questionnaire_pages whenever a question looks cut or a map does not answer.")
+    document = {"type": "string"}
+    if codebook and document_ids:
+        document = {"type": "string", "enum": sorted(document_ids)}
+    return {"name": "read_blocks", "description": description,
             "input_schema": {"type": "object", "properties": {
-                "document_id": {"type": "string"},
+                "document_id": document,
                 "block_ids": {"type": "array", "items": {"type": "string"}}},
                 "required": ["document_id", "block_ids"], "additionalProperties": False}}
+
+
+# ---------------------------------------------------------------------------
+# the codebook maps (Added 2026-10-17, codebook map)
+# ---------------------------------------------------------------------------
+#
+# Owner, 2026-10-17: "Can you also add a doc map? So if there's no
+# questionnaire, you can use create a doc map out of the codebook." Only a
+# survey with no file in Doc/Questionnaires gets a codebook map. A PDF
+# codebook gets its variable blocks from the paid map (reading reason
+# CODEBOOK). An Excel, CSV or text codebook gets them from code for free
+# (reading reason CODEBOOK_ROWS): its rows already hold the name, the label
+# and the value codes of each variable.
+
+CODEBOOK = "codebook"
+CODEBOOK_ROWS = "codebook_rows"
+# The version of the row rule. A change of row_blocks changes it, so a
+# saved row map of the old rule is not valid.
+ROWS_KEY = hashlib.sha256(b"codebook rows, rule 1").hexdigest()
+# A variable name: a letter or "_" first, then letters, digits and . _ $ # @.
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$#@]{0,63}")
+# The cells of a workbook row: "A: text | B: text".
+_WORKBOOK_CELL = re.compile(r"(?:^| \| )([A-Z]{1,3}): ")
+# A text line that starts a variable: the name at the line start, then a
+# tab, two spaces or more, ":", "=", " - ", or the line end.
+_TEXT_NAME = re.compile(r"(\S+?)(?:\t|  +|\s*[:=]\s|\s+-\s|\s*$)")
+# Fewer names than this, or names that repeat, give no block map.
+MIN_VARIABLES = 3
+DISTINCT_SHARE = 0.9
+
+
+def is_codebook(held: dict | None) -> bool:
+    """True for a codebook map (a PDF or a row codebook)."""
+    reason = ((held or {}).get("reading") or {}).get("reason")
+    return reason in (CODEBOOK, CODEBOOK_ROWS)
+
+
+def _row_cells(row: Any) -> list[tuple[str, str]]:
+    """(column, text) of the cells of one row, in order. A workbook row
+    keeps its column letters; a CSV row numbers its cells; a text line gives
+    its first word when the word stands alone as a name would."""
+    text = str(getattr(row, "text", "") or "")
+    place = str(getattr(row, "place", "") or "")
+    if getattr(row, "sheet", None) is not None:
+        marks = list(_WORKBOOK_CELL.finditer(text))
+        cells = []
+        for index, mark in enumerate(marks):
+            end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
+            cells.append((mark.group(1), text[mark.end():end].strip()))
+        return cells
+    if place.startswith("row "):
+        return [(str(index), cell.strip()) for index, cell in enumerate(text.split(" | "))]
+    if text[:1].isspace():
+        return []
+    found = _TEXT_NAME.match(text)
+    return [("0", found.group(1))] if found else []
+
+
+def row_blocks(rows: Any) -> list[dict] | None:
+    """The variable blocks of the rows of one codebook file, or None.
+
+    Code decides the columns by structure and reads no word. A cell is a
+    workbook column, a cell of a CSV row, or the first word of a text line
+    (_row_cells). The name column is the leftmost column with at least
+    MIN_VARIABLES distinct variable names (NAME) that do not repeat
+    (DISTINCT_SHARE): a variable name stands once in a codebook, while a
+    value label such as a yes or a no repeats. A block starts at each row
+    whose name cell holds a name, and it runs to the row before the next
+    one in the same sheet, so it holds the label and the value codes that
+    follow. The first row of a sheet with no digit is its heading. Line
+    numbers count the rows of the file from 1, as page 1 of the file. A
+    file with no such column gives None."""
+    rows = list(rows or ())
+    cells = [_row_cells(row) for row in rows]
+    columns: dict[str, list[str]] = {}
+    for found in cells:
+        for key, value in found:
+            if NAME.fullmatch(value):
+                columns.setdefault(key, []).append(value)
+
+    def place(key: str) -> tuple[int, str]:
+        return (int(key), "") if key.isdigit() else (len(key), key)
+
+    column = next((key for key in sorted(columns, key=place)
+                   if len(set(columns[key])) >= MIN_VARIABLES
+                   and len(set(columns[key])) >= DISTINCT_SHARE * len(columns[key])),
+                  None)
+    if column is None:
+        return None
+    starts: list[tuple[int, str]] = []
+    for index, found in enumerate(cells):
+        value = dict(found).get(column, "")
+        if NAME.fullmatch(value):
+            starts.append((index, value))
+    first_of_sheet = {}
+    for index, row in enumerate(rows):
+        first_of_sheet.setdefault(getattr(row, "sheet", None), index)
+    blocks: list[dict] = []
+    used: dict[str, int] = {}
+    for number, (index, name) in enumerate(starts):
+        end = starts[number + 1][0] - 1 if number + 1 < len(starts) else len(rows) - 1
+        sheet = getattr(rows[index], "sheet", None)
+        while end > index and getattr(rows[end], "sheet", None) != sheet:
+            end -= 1
+        used[name] = used.get(name, 0) + 1
+        block_id = name if used[name] == 1 else f"{name}#{used[name]}"
+        heading = (first_of_sheet.get(sheet) == index
+                   and not any(ch.isdigit() for ch in str(rows[index].text)))
+        blocks.append({"block_id": block_id,
+                       "kind": "heading" if heading else "question",
+                       "agent": None, "page": 1, "first_line": index + 1,
+                       "end_page": 1, "last_line": end + 1,
+                       "lines_on_page": len(rows), "sheet": sheet})
+    return blocks
+
+
+def block_lines(rows: Any) -> str:
+    """The text of the rows of a file as the block reader numbers them:
+    one row a line, each run of white space as one space."""
+    return "\n".join(" ".join(row.line().split()) for row in rows)
+
+
+def row_map(path: Path, sha: str, *, folder: str = "Technical",
+            doc_type: str | None = None) -> dict:
+    """The free block map of one row codebook (a map record of the store).
+    A file that does not read, or holds no variable list, gives a record
+    with no block and its ``problem`` (Added 2026-10-17, codebook map)."""
+    held_outline, problem = outline.rows_outline(path)
+    suffix = Path(path).suffix.lower()
+    record = {
+        "schema_version": store.SCHEMA_VERSION, "status": store.OUTLINE_ONLY,
+        "document": {"sha256": sha, "file": Path(path).name, "folder": folder,
+                     "kind": "workbook" if suffix in {".xls", ".xlsx", ".xlsm"} else "text",
+                     "pages": 0, "doc_type": doc_type},
+        "outline": held_outline, "features": {},
+        "reading": {"mode": "pages", "reason": CODEBOOK_ROWS, "decided_by": "code"},
+        "flags": [], "receipt": {"mapped_at": store.now(), "calls": 0},
+    }
+    if problem:
+        record["document"]["problem"] = problem
+        return record
+    try:
+        import survey_tools  # noqa: PLC0415
+
+        found = survey_tools.document_rows(Path(path))
+        blocks = row_blocks(found.rows) if found.problem is None else None
+    except Exception:  # noqa: BLE001 - no rows give no block
+        blocks = None
+    if not blocks:
+        return record
+    record.update(status=store.MAPPED, blocks=blocks, sections={},
+                  summary=f"A codebook with {sum(b['kind'] == 'question' for b in blocks)} variables.")
+    record["reading"]["mode"] = "blocks"
+    record["receipt"]["prompt_sha256"] = ROWS_KEY
+    return record
+
+
+_ROW_MAPS: dict[tuple, dict] = {}
+
+
+def cached_row_map(path: Path, sha: str, **kwargs: Any) -> dict:
+    """row_map, once per unchanged file in this process. No write."""
+    try:
+        stat = Path(path).stat()
+        key = (str(path), sha, stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return row_map(path, sha, **kwargs)
+    if key not in _ROW_MAPS:
+        _ROW_MAPS[key] = row_map(path, sha, **kwargs)
+    return copy.deepcopy(_ROW_MAPS[key])
+
+
+def select_variables(blocks: list[dict], ids: list[str]) -> list[dict]:
+    """The blocks of a codebook map for the asked names: the exact name, or
+    the same name in any case, with each repeat ("name#2") of it."""
+    chosen = []
+    for name in ids:
+        key = str(name).casefold()
+        found = [block for block in blocks
+                 if str(block["block_id"]).split("#")[0].casefold() == key
+                 or str(block["block_id"]).casefold() == key]
+        for block in found:
+            if block not in chosen:
+                chosen.append(block)
+    return chosen

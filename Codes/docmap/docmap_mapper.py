@@ -38,6 +38,23 @@ tokens (challenge point 3). All the numbers of the estimate are assumptions
 (A): a run records the real numbers in receipts.jsonl.
 
 No test makes a model call: the tests inject a scripted adapter.
+
+CHANGED (2026-10-17, codebook map). Owner, 2026-10-17: "Can you also add a
+doc map? So if there's no questionnaire, you can use create a doc map out of
+the codebook." Only when Doc/Questionnaires holds no file
+(``has_questionnaire``), a Doc/Technical file whose doc-check type is
+"codebook", or that has no doc-check type, is a codebook
+(``Document.codebook``):
+
+* a PDF codebook gets variable blocks from the paid map, with the codebook
+  prompt (prompts/codebook-blocks.md). The document is cut into chunks by
+  the page limits of a call group, each chunk is one call with one answer
+  attempt, and each accepted chunk is saved at once. The stuck stop counts a
+  chunk whose answer cannot be read;
+* an Excel, CSV or text codebook gets its variable blocks from code for free
+  (docmap_blocks.row_map), with no call and no question.
+
+A survey with a questionnaire keeps the rules above with no change.
 """
 from __future__ import annotations
 
@@ -64,6 +81,7 @@ import docmap_blocks as blocks  # noqa: E402
 
 PROMPT_PATH = HERE / "prompts" / "document-map.md"
 BLOCK_PROMPT_PATH = HERE / "prompts" / "document-blocks.md"
+CODEBOOK_PROMPT_PATH = HERE / "prompts" / "codebook-blocks.md"
 ANSWER_SCHEMA_PATH = HERE / "schemas" / "document_map_answer.schema.json"
 MAP_SCHEMA_PATH = HERE / "schemas" / "document_map.schema.json"
 SYSTEM_SENTENCE = (
@@ -81,6 +99,10 @@ MODEL_TYPES = frozenset({"questionnaire", "questionnaire_support",
 OUTLINE_TYPES = frozenset({"codebook", "data_layout", "questionnaire",
                            "questionnaire_support"})
 ROW_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm", ".csv", ".txt", ".docx"})
+# CHANGED (2026-10-17, codebook map): the doc-check types of a Doc/Technical
+# file that is a codebook when the survey has no questionnaire file. A file
+# with no doc-check type is a codebook too.
+CODEBOOK_TYPES = frozenset({"codebook"})
 
 # The size of one call (A, design section 2.4 and challenge point 8).
 MAX_CALL_PAGES = 40
@@ -100,6 +122,9 @@ IMAGE_PAGE_TOKENS = 3_000
 REPAIR_FACTOR = 1.5
 OUTPUT_TOKENS_PER_CALL = 3_000
 OUTPUT_TOKENS_PER_FILE = 1_000
+# The output of a codebook chunk (A): about 5 variable entries a page and
+# 30 output tokens a block. A chunk counts OUTPUT_TOKENS_PER_CALL at least.
+CODEBOOK_OUTPUT_TOKENS_PER_PAGE = 150
 
 CONSENT_TITLE = "map the documents"
 
@@ -115,8 +140,10 @@ def answer_schema() -> dict[str, Any]:
 
 def prompt_text(mode: str = "pages") -> str:
     """The prompt with the topic list. ``{{OUTPUT_SCHEMA}}`` and
-    ``{{FILE_CONTEXT}}`` stay: the adapter fills them."""
-    path = BLOCK_PROMPT_PATH if mode == "blocks" else PROMPT_PATH
+    ``{{FILE_CONTEXT}}`` stay: the adapter fills them. ``mode`` is "pages",
+    "blocks" or "codebook" (CHANGED 2026-10-17, codebook map)."""
+    path = (BLOCK_PROMPT_PATH if mode == "blocks"
+            else CODEBOOK_PROMPT_PATH if mode == "codebook" else PROMPT_PATH)
     return path.read_text(encoding="utf-8").replace(
         "{{TOPICS}}", topics.prompt_lines())
 
@@ -145,6 +172,17 @@ def schema_errors(obj: Any) -> list[str]:
 
 def block_prompt_sha256() -> str:
     return hashlib.sha256((prompt_sha256() + prompt_text("blocks")).encode("utf-8")).hexdigest()
+
+
+def codebook_prompt_sha256() -> str:
+    """The hash that makes a codebook map valid (Added 2026-10-17). The
+    page and question hashes do not change with it."""
+    return hashlib.sha256((prompt_sha256() + prompt_text("codebook")).encode("utf-8")).hexdigest()
+
+
+def _prompt_mode(document: "Document") -> str:
+    """The prompt of a document: "codebook", or its reading mode."""
+    return "codebook" if document.codebook else document.reading.get("mode", "pages")
 
 
 class ClaimError(ValueError):
@@ -192,6 +230,9 @@ class Document:
     kind: str = "pdf"
     pages: outline_module.Pages | None = None
     reading: dict[str, Any] = field(default_factory=dict)
+    # CHANGED (2026-10-17, codebook map): a codebook of a survey with no
+    # questionnaire file. It is read by variable blocks.
+    codebook: bool = False
 
     @property
     def file(self) -> str:
@@ -248,12 +289,62 @@ def _ddi_made(books: tuple[Any, ...], path: Path, sha: str) -> bool:
         return False
 
 
+def has_questionnaire(survey: Path | str) -> bool:
+    """True when Doc/Questionnaires holds a file: a PDF, or another file of
+    QUESTIONNAIRE_EXTENSIONS that is not empty. The rule is the one of the
+    plan page (questionnaire_set.read_set). A file that cannot be measured
+    counts, so a doubt keeps the rules of a survey with a questionnaire
+    (Added 2026-10-17, codebook map)."""
+    for path in _doc_files(Path(survey), QUESTIONNAIRES,
+                           frozenset({".pdf"}) | ROW_EXTENSIONS):
+        if path.suffix.lower() == ".pdf":
+            return True
+        try:
+            if path.stat().st_size > 0:
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def is_codebook_type(doc_type: Any) -> bool:
+    """True for the doc-check type of a codebook, or for no type."""
+    return doc_type is None or doc_type in CODEBOOK_TYPES
+
+
+def is_codebook_file(path: Path | str, doc_type: Any) -> bool:
+    """True for a Doc/Technical file that can be a codebook: a codebook
+    type or no type, and not the ReadMe of the survey
+    (survey_tools.PROTECTED_FILENAME), which says where the data is from."""
+    try:
+        import survey_tools  # noqa: PLC0415
+
+        readme = str(survey_tools.PROTECTED_FILENAME).casefold()
+    except Exception:  # noqa: BLE001 - the name of the convention
+        readme = "where is this data from - readme.txt"
+    return is_codebook_type(doc_type) and Path(path).name.casefold() != readme
+
+
 def documents_to_map(survey: Path | str) -> list[Document]:
     """The documents of the map, in the order Questionnaires then Technical,
-    each file once (by sha256). See the module note for the tiers."""
+    each file once (by sha256). See the module note for the tiers.
+
+    CHANGED (2026-10-17, codebook map): with no questionnaire file, a
+    Doc/Technical codebook, or a file with no doc-check type, is a codebook
+    (a PDF for the paid map, another file for the free blocks). The other
+    types keep their rule."""
     survey = Path(survey)
     reviews = _reviews(survey)
     books = _codebooks(survey)
+    held_bare: list[bool] = []
+
+    def bare() -> bool:
+        # Measured once, and only when a Doc/Technical file could be a
+        # codebook, so a survey with a questionnaire walks no folder more.
+        if not held_bare:
+            held_bare.append(not has_questionnaire(survey))
+        return held_bare[0]
+
     found: list[Document] = []
     seen: set[str] = set()
     for folder in (QUESTIONNAIRES, TECHNICAL):
@@ -268,7 +359,11 @@ def documents_to_map(survey: Path | str) -> list[Document]:
                 continue
             doc_type = (reviews.get(sha) or (None, None))[0]
             pdf = path.suffix.lower() == ".pdf"
+            codebook = False
             if folder == QUESTIONNAIRES:
+                model = pdf
+            elif doc_type not in MODEL_TYPES and is_codebook_file(path, doc_type) and bare():
+                codebook = True
                 model = pdf
             else:
                 if doc_type not in OUTLINE_TYPES:
@@ -281,7 +376,8 @@ def documents_to_map(survey: Path | str) -> list[Document]:
             kind = "pdf" if pdf else (
                 "workbook" if suffix in {".xls", ".xlsx", ".xlsm"} else "text")
             found.append(Document(path=path, sha256=sha, folder=folder,
-                                  doc_type=doc_type, model=model, kind=kind))
+                                  doc_type=doc_type, model=model, kind=kind,
+                                  codebook=codebook))
     return found
 
 
@@ -313,6 +409,13 @@ def outline_record(document: Document) -> dict[str, Any]:
         record["document"]["problem"] = problem
     if document.kind == "pdf":
         document.reading = blocks.decide(document.pages)
+        if document.codebook:
+            # CHANGED (2026-10-17, codebook map): a codebook that reads is
+            # always read by variable blocks, whatever its density. One
+            # that does not read keeps pages, with the codebook reason.
+            mode = "blocks" if not problem and total else document.reading["mode"]
+            document.reading = {**document.reading, "mode": mode,
+                                "reason": blocks.CODEBOOK}
         record["reading"] = document.reading
         record["flags"] = []
         for page in document.reading["measures"]["scan_pages"]:
@@ -347,6 +450,9 @@ class Plan:
     outlined: list[str] = field(default_factory=list)
     to_map: list[Document] = field(default_factory=list)
     groups: list[list[Chunk]] = field(default_factory=list)
+    # CHANGED (2026-10-17, codebook map): the row codebooks that got their
+    # variable blocks from code for free.
+    coded: list[str] = field(default_factory=list)
 
     @property
     def pages(self) -> int:
@@ -376,14 +482,19 @@ def _left_pages(held: dict[str, Any] | None, total: int) -> list[int]:
 def _chunks(document: Document, pages: list[int]) -> list[Chunk]:
     texts = document.pages.texts if document.pages else []
     images = set(document.pages.image_pages if document.pages else [])
-    if document.reading.get("mode") == "blocks":
+    if document.reading.get("mode") == "blocks" and not document.codebook:
         return [Chunk(document, pages, sum(len(texts[p - 1]) for p in pages),
                       len(images & set(pages)))]
     found: list[Chunk] = []
     current: list[int] = []
     chars = count = 0
     for page in pages:
-        size = len(_clean(texts[page - 1])) if page - 1 < len(texts) else 0
+        text = texts[page - 1] if page - 1 < len(texts) else ""
+        # CHANGED (2026-10-17, codebook map): a codebook is cut by the
+        # same limits, and its pages go with numbered lines ("12: "), so
+        # its size counts the raw text and the numbers.
+        size = (len(text) + 6 * len(text.splitlines()) if document.codebook
+                else len(_clean(text)))
         image = 1 if page in images else 0
         if current and (len(current) + 1 > MAX_CALL_PAGES
                         or chars + size > MAX_CALL_CHARS
@@ -438,6 +549,21 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
     chunks: list[Chunk] = []
     for document in plan.documents:
         held = store.load(folder, document.sha256)
+        if document.codebook and document.kind != "pdf":
+            # CHANGED (2026-10-17, codebook map): the free variable blocks
+            # of a row codebook. Code builds them with no call; an unchanged
+            # map is not written again.
+            record = blocks.row_map(document.path, document.sha256,
+                                    folder=document.folder, doc_type=document.doc_type)
+            document.reading = record["reading"]
+            same = held is not None and store.is_valid(held, current) and all(
+                held.get(key) == record.get(key) for key in ("status", "blocks", "reading"))
+            if not same:
+                store.save(folder, record)
+                plan.outlined.append(document.file)
+            if record["status"] == store.MAPPED:
+                plan.coded.append(document.file)
+            continue
         if held:
             document.reading = held.get("reading", {"mode": "pages", "measures": {
                 "pages": held.get("document", {}).get("pages", 0)}})
@@ -510,7 +636,7 @@ def estimate(plan: Plan) -> tuple[int, int]:
     """(input tokens, output tokens) of the plan, repairs included (A)."""
     tokens_in = tokens_out = 0
     for group in plan.groups:
-        prompt = _prompt_tokens(group[0].document.reading.get("mode", "pages"))
+        prompt = _prompt_tokens(_prompt_mode(group[0].document))
         sent = prompt + sum(chunk.chars // CHARS_PER_TOKEN
                             + PAGE_HEADER_TOKENS * len(chunk.pages)
                             + IMAGE_PAGE_TOKENS * chunk.images
@@ -518,6 +644,12 @@ def estimate(plan: Plan) -> tuple[int, int]:
         by_blocks = group[0].document.reading.get("mode") == "blocks"
         factor = 1 if by_blocks else REPAIR_FACTOR
         tokens_in += int(sent * factor)
+        if group[0].document.codebook:
+            # CHANGED (2026-10-17, codebook map): one block a variable entry.
+            pages = sum(len(chunk.pages) for chunk in group)
+            tokens_out += max(OUTPUT_TOKENS_PER_CALL,
+                              CODEBOOK_OUTPUT_TOKENS_PER_PAGE * pages)
+            continue
         tokens_out += int((OUTPUT_TOKENS_PER_CALL + (0 if by_blocks else OUTPUT_TOKENS_PER_FILE * len(group))) * factor)
     return tokens_in, tokens_out
 
@@ -533,6 +665,13 @@ def consent_lines(plan: Plan) -> list[str]:
     groups = len(plan.groups)
     # The box of the vertical screen shows three lines (blocks.Blocks.box).
     documents = len(plan.to_map)
+    if plan.groups and all(group[0].document.codebook for group in plan.groups):
+        # CHANGED (2026-10-17, codebook map): the box of a codebook map.
+        calls = " once and" if groups == 1 else f" once, in {groups:,} calls, and"
+        return [f"The model reads {_count(plan.pages, 'page')}{calls} marks "
+                "each variable.",
+                f"About {tokens_in:,} input and {tokens_out:,} output tokens (estimated).",
+                "If the map cannot be read, the agents read whole pages."]
     if plan.groups and all(group[0].document.reading.get("mode") == "blocks" for group in plan.groups):
         return [f"The model reads {_count(plan.pages, 'page')} once and marks each question.",
                 f"About {tokens_in:,} input and {tokens_out:,} output tokens (estimated).",
@@ -815,12 +954,17 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
                                   f"{MAX_STEP_CALLS} model calls")
             break
         hear("start", number, group)
-        mode = group[0].document.reading.get("mode", "pages")
+        # CHANGED (2026-10-17, codebook map): a codebook chunk has its own
+        # prompt, and a failed chunk keeps the chunks saved before it. Its
+        # mode stays "blocks": the failure of an earlier chunk sets the
+        # reading of the document to pages (_fallback).
+        codebook = group[0].document.codebook
+        mode = "blocks" if codebook else group[0].document.reading.get("mode", "pages")
         try:
             packet, parts = build_packet(survey_id, group)
         except Exception:
             for chunk in group:
-                _fallback(plan.folder, chunk.document)
+                (_codebook_failed if codebook else _fallback)(plan.folder, chunk.document)
             hear("failed", number, group, "map failed: read by pages")
             continue
         if contracts is not None and hasattr(contracts, "parts"):
@@ -832,7 +976,7 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
             import dataclasses
             adapter.config = dataclasses.replace(adapter.config, retry=dataclasses.replace(
                 adapter.config.retry, repair_attempts=0 if mode == "blocks" else REPAIRS))
-            adapter._prompt_text = prompt_text(mode)
+            adapter._prompt_text = prompt_text("codebook" if codebook else mode)
         files = [chunk.document.file for chunk in group]
         record: dict[str, Any] = {"when": store.now(), "group": number,
                                   "files": files,
@@ -845,7 +989,7 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
         except Exception as error:  # noqa: BLE001 - transport, refusal, budget
             if mode == "blocks":
                 for chunk in group:
-                    _fallback(folder, chunk.document)
+                    (_codebook_failed if codebook else _fallback)(folder, chunk.document)
             record["error"] = f"{type(error).__name__}: {error}"[:300]
             store.append_line(folder, store.RECEIPTS, record)
             reason = f"the model call failed: {type(error).__name__}"
@@ -873,6 +1017,49 @@ def run_map(plan: Plan, adapter: Any, *, survey_id: str = "",
                        "errors": [str(error)[:600] for error in
                                   getattr(outcome, "errors", ())][:6]})
         obj = getattr(outcome, "obj", None)
+        if codebook:
+            # CHANGED (2026-10-17, codebook map): one chunk of a codebook.
+            # An answer that cannot be read keeps the chunks saved before,
+            # and it counts for the stuck stop like a failed call.
+            entries = obj.get("documents", []) if isinstance(obj, dict) else []
+            failed = False
+            for chunk, part in zip(group, parts):
+                entry = next((item for item in entries if isinstance(item, dict)
+                              and item.get("file") == part.label), None) \
+                    if isinstance(entries, list) else None
+                kept = blocks.keep(entry, part.texts)
+                name = chunk.document.file
+                try:
+                    status = None if kept is None else _save_codebook_part(
+                        folder, chunk.document, chunk.pages, kept,
+                        {"model_id": model, "calls": calls,
+                         "input_tokens": tokens_in, "output_tokens": tokens_out})
+                except Exception:  # noqa: BLE001 - a failed save keeps pages
+                    status = None
+                if status is None:
+                    failed = True
+                    _codebook_failed(folder, chunk.document)
+                    result.stopped.append((name, "map failed: read by pages"))
+                    continue
+                target = result.mapped if status == store.MAPPED else result.partial
+                for other in (result.mapped, result.partial):
+                    if name in other and other is not target:
+                        other.remove(name)
+                if name not in target:
+                    target.append(name)
+            record["prompt_sha256"] = codebook_prompt_sha256()
+            store.append_line(folder, store.RECEIPTS, record)
+            if not failed:
+                failed_in_row = 0
+                hear("done", number, group)
+                continue
+            hear("failed", number, group, "map failed: read by pages")
+            failed_in_row += 1
+            if failed_in_row >= STOP_AFTER_GROUPS:
+                result.stop_reason = (f"{STOP_AFTER_GROUPS} call groups in a row "
+                                      "gave no usable map")
+                break
+            continue
         if mode == "blocks":
             entries = obj.get("documents", []) if isinstance(obj, dict) else []
             for chunk, part in zip(group, parts):
@@ -963,6 +1150,86 @@ def _save_blocks(folder: Path, document: Document, entry: dict,
     store.save(folder, held)
 
 
+def _codebook_held(folder: Path, document: Document) -> dict[str, Any] | None:
+    """The saved codebook map of the document with model parts, or None."""
+    held = store.load(folder, document.sha256)
+    if held is None or not blocks.is_codebook(held) \
+            or held.get("status") not in store.MODEL_STATUSES \
+            or not store.is_valid(held, prompt_sha256()):
+        return None
+    return held
+
+
+def _codebook_failed(folder: Path, document: Document) -> None:
+    """A codebook chunk failed. The chunks saved before stay, so the map is
+    partial and the readers read the other pages whole. With no saved
+    chunk, the free facts and one flag stay (_fallback)."""
+    if _codebook_held(folder, document) is None:
+        _fallback(folder, document)
+
+
+def _save_codebook_part(folder: Path, document: Document, pages: list[int],
+                        kept: dict[str, Any], receipt: dict[str, Any]) -> str:
+    """Add the blocks of one codebook chunk to its map and save at once
+    (Added 2026-10-17, codebook map). A block that the model placed outside
+    the chunk is left out. A variable that two chunks cut in two is one
+    block from its first line to its last line. Returns the new status."""
+    held = _codebook_held(folder, document)
+    if held is None:
+        held = outline_record(document)
+    held = json.loads(json.dumps(held))
+    inside = set(pages)
+    parts = [part for part in held.get("parts") or []
+             if not set(part.get("pages") or []) & inside]
+    parts.append({"pages": list(pages),
+                  "blocks": [block for block in kept.get("blocks") or []
+                             if block["page"] in inside],
+                  "sections": {agent: list(section.get("blocks") or [])
+                               for agent, section in (kept.get("sections") or {}).items()},
+                  "summary": str(kept.get("summary") or "")[:300]})
+    parts.sort(key=lambda part: min(part["pages"]))
+    merged: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    for part in parts:
+        for block in part["blocks"]:
+            known = by_id.get(block["block_id"])
+            if known is None:
+                by_id[block["block_id"]] = dict(block)
+                merged.append(by_id[block["block_id"]])
+            elif (block["end_page"], block["last_line"]) > (known["end_page"], known["last_line"]):
+                known["end_page"], known["last_line"] = block["end_page"], block["last_line"]
+    names = [block["block_id"] for block in merged]
+    sections: dict[str, Any] = {}
+    for agent in topics.AGENTS:
+        ids = list(dict.fromkeys(
+            name for part in parts for name in part["sections"].get(agent, [])
+            if name in names))
+        ids += [block["block_id"] for block in merged
+                if block.get("agent") == agent and block["block_id"] not in ids]
+        if ids:
+            sections[agent] = {"blocks": ids, "filter": [], "not_printed": [],
+                               "pages": [[block["page"], block["end_page"]]
+                                         for block in blocks.select(merged, ids)]}
+    total = int(held["document"]["pages"])
+    held["parts"] = parts
+    held["blocks"] = merged
+    held["sections"] = sections
+    held["summary"] = next((part["summary"] for part in parts if part["summary"]), "")
+    held["status"] = store.MAPPED if not _left_pages(held, total) else store.PARTIAL
+    held.setdefault("reading", {}).update(mode="blocks", reason=blocks.CODEBOOK)
+    old = held.get("receipt") or {}
+    held["receipt"] = {
+        "mapped_at": store.now(), "model_id": receipt.get("model_id"),
+        "prompt_sha256": codebook_prompt_sha256(),
+        "calls": int(old.get("calls") or 0) + int(receipt.get("calls") or 0),
+        "input_tokens": int(old.get("input_tokens") or 0)
+        + int(receipt.get("input_tokens") or 0),
+        "output_tokens": int(old.get("output_tokens") or 0)
+        + int(receipt.get("output_tokens") or 0)}
+    store.save(folder, held)
+    return held["status"]
+
+
 def _refuted(entry: dict[str, Any]) -> int:
     count = 0
     for section in (entry.get("sections") or {}).values():
@@ -977,6 +1244,12 @@ def summary_line(plan: Plan, result: MapResult | None) -> str:
     """The one line of the DOCUMENT MAP block after the step."""
     total = len([document for document in plan.documents if document.model
                  and document.reading.get("mode") != "attach"])
+    # CHANGED (2026-10-17, codebook map): the row codebooks, which code
+    # maps for free. Only a survey with no questionnaire file has them.
+    coded = (f"{_count(len(plan.coded), 'codebook')} read by variable for free"
+             if plan.coded else "")
+    if total == 0 and coded:
+        return coded + "; no paid map is needed"
     if total == 0:
         return "light documents are read whole; no paid map is needed"
     mapped = len(plan.ready) + len(plan.copied) + (
@@ -988,11 +1261,14 @@ def summary_line(plan: Plan, result: MapResult | None) -> str:
         names = sorted({name for name, _ in result.stopped})
         reason = result.stopped[0][1]
         said += f"; {', '.join(names)} stopped ({reason})"
+    if coded:
+        said += "; " + coded
     return said
 
 
 __all__ = ["CONSENT_TITLE", "ClaimError", "Document", "MapContracts",
            "MapResult", "Plan", "build_adapter", "build_packet",
-           "consent_lines", "documents_to_map", "estimate", "outline_record",
-           "prepare", "prompt_sha256", "prompt_text", "run_map",
-           "schema_errors", "summary_line"]
+           "codebook_prompt_sha256", "consent_lines", "documents_to_map",
+           "estimate", "has_questionnaire", "outline_record", "prepare",
+           "prompt_sha256", "prompt_text", "run_map", "schema_errors",
+           "summary_line"]

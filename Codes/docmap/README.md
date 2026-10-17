@@ -1,5 +1,45 @@
 # The document map
 
+## Reading a codebook by variable
+
+This part applies only when Doc/Questionnaires holds no file. A survey with a
+questionnaire keeps every rule below with no change.
+
+A Doc/Technical file whose doc-check type is `codebook`, or that has no
+doc-check type, is a codebook. The ReadMe of the survey is never a codebook,
+and a PDF made from a DDI codebook stays out, as before. Each codebook gets
+**variable blocks**: one block for each variable entry, with the variable
+name, its label and its value codes, and the line numbers. The block id is
+the variable name.
+
+- **A PDF codebook** gets the paid map. Readiness shows the DOC MAP box with
+  the estimate and asks the usual typed yes. The model reads the numbered
+  lines with the prompt `prompts/codebook-blocks.md`. A long codebook is cut
+  by the limits of a call group (40 pages, 60,000 characters, 10 image
+  pages), and each chunk is one call with one answer attempt. Each accepted
+  chunk is saved at once. A chunk that fails keeps the chunks saved before
+  it, and the map is "partial" until the next run maps the pages that are
+  left. Two failed chunks in a row stop the step, and the step limit of 60
+  calls stays. A codebook map is valid only for the codebook prompt
+  (`codebook_prompt_sha256`). The output estimate assumes 150 tokens a page,
+  3,000 at least for each call (A).
+- **An Excel, CSV or text codebook** gets its blocks from code for free
+  (`docmap_blocks.row_map`), with no call and no question. Code decides the
+  name column by structure: the leftmost column with at least 3 distinct
+  names that do not repeat. A block runs from a row with a name to the row
+  before the next name, in the same sheet. The harmonization run builds the
+  same blocks in memory, so a survey that passed readiness before this build
+  gets them too.
+
+The find and the fill both get `read_blocks` for the codebooks, with the
+codebook words and the codebook ids. A name is found in any case. A file
+block counts its rows toward the read budget of the file tool. The whole
+pages and the file tool stay available. The find's slice says
+"read_blocks with variable names as block ids" and lists the blocks of its
+agent when the model gave them. The plan page names each codebook, a
+codebook with no map, a failed map, and each file that does not read (with
+the OneDrive line on Windows when the attributes of the file say so).
+
 ## Reading by question
 
 Before a paid map, code measures each PDF page at four characters per text
@@ -142,11 +182,15 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider Codes/docmap/
 
 `Codes/readiness/tests/test_readiness_map.py` tests the DOC MAP block, and
 `Codes/harmonization/tests/test_document_map_slice.py` tests the slice in
-the find and in the LS read.
+the find and in the LS read. The codebook map has
+`tests/test_codebook_blocks.py`,
+`Codes/readiness/tests/test_readiness_codebook_map.py` and
+`Codes/harmonization/tests/test_codebook_access.py`.
 
 ## Not in this build
 
-The fill, `route_chain.chain_check`, the [s] conversation and the prep label
-fill do not read the map yet. The find's attach rule uses saved block maps. A
+The fill reads the codebook blocks of a survey with no questionnaire file
+only. The fill of a survey with a questionnaire, `route_chain.chain_check`,
+the [s] conversation and the prep label fill do not read the map yet. The find's attach rule uses saved block maps. A
 survey that passed readiness before this build gets its map from the next
 readiness run, or from `docmap.py --map`.

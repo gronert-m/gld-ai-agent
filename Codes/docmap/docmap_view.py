@@ -7,9 +7,27 @@ import docmap_topics as topics
 from docmap_use import _ranges, _pages_of
 
 
+def _codebook_decision(plan, document) -> str:
+    """The DOC MAP line of a codebook (Added 2026-10-17, codebook map)."""
+    held = store.load(plan.folder, document.sha256) or {}
+    if (held.get("document") or {}).get("problem"):
+        return f"⚑ {document.file}   could not be read"
+    if document.kind != "pdf":
+        if blocks.has_blocks(held):
+            return (f"{document.file}   {blocks.question_count(held)} variables   "
+                    "read by variable, free")
+        return f"{document.file}   no variable list found: read whole"
+    count = (held.get("document") or {}).get("pages", 0)
+    return (f"{document.file}   {count} {'page' if count == 1 else 'pages'}   "
+            "codebook   read by variable")
+
+
 def decision_lines(plan) -> list[str]:
     lines = []
     for document in plan.documents:
+        if getattr(document, "codebook", False):
+            lines.append(_codebook_decision(plan, document))
+            continue
         if not document.model:
             continue
         reading = document.reading
@@ -40,9 +58,43 @@ def map_lines(held: dict) -> list[str]:
         return [f"⚑ {name}   map failed: read by pages"]
 
 
+def _codebook_lines(held: dict, flags: list[str]) -> list[str]:
+    """The map view of a codebook map (Added 2026-10-17, codebook map):
+    the count of the variables, and for each agent its count and pages."""
+    name = held["document"]["file"]
+    if held["document"].get("problem"):
+        return [f"⚑ {name}   could not be read", *flags]
+    if not blocks.has_blocks(held):
+        if any(flag.get("code") == "fallback_pages" for flag in held.get("flags", [])):
+            return flags
+        return [f"{name}   no map: read whole", *flags]
+    free = held.get("reading", {}).get("reason") == blocks.CODEBOOK_ROWS
+    head = f"✓ {name}   {blocks.question_count(held)} variables mapped"
+    if free:
+        head += " for free"
+    if held.get("status") == store.PARTIAL:
+        head += "; some pages are not mapped"
+    lines = [head]
+    missing = []
+    for agent in topics.AGENTS:
+        section = held.get("sections", {}).get(agent)
+        if not section:
+            missing.append(agent)
+            continue
+        pages = _pages_of(section.get("pages", []))
+        page_text = ("page " if len(set(pages)) == 1 else "pages ") + _ranges(pages)
+        count = len(section.get("blocks", []))
+        lines.append(f"  {agent:<5} {count} {'variable' if count == 1 else 'variables'}   {page_text}")
+    if missing and not free:
+        lines.append("  " + ", ".join(missing) + "   not in this file")
+    return [*lines, *flags]
+
+
 def _map_lines(held: dict) -> list[str]:
     name = held["document"]["file"]
     flags = ["⚑ " + flag["said"] for flag in held.get("flags", [])]
+    if blocks.is_codebook(held):
+        return _codebook_lines(held, flags)
     if not blocks.has_blocks(held):
         if any(flag.get("code") == "fallback_pages" for flag in held.get("flags", [])):
             return flags
@@ -93,6 +145,11 @@ def show_lines(lines, emit, color=None) -> None:
 def live_lines(slice_: dict | None) -> list[str]:
     if not slice_:
         return []
+    # CHANGED (2026-10-17, codebook map): a codebook entry gives the count
+    # of its variables, not each name.
     return [f"▶ {item.get('section', slice_['section'])} find   reading "
-            f"{', '.join(item['blocks'])} (pages {item.get('pages', '?')})"
+            + (f"{len(item['blocks'])} {'variable' if len(item['blocks']) == 1 else 'variables'} "
+               f"of {item.get('file', 'the codebook')}" if item.get("codebook")
+               else ", ".join(item["blocks"]))
+            + f" (pages {item.get('pages', '?')})"
             for item in slice_.get("documents", []) if item.get("blocks")]
