@@ -1906,12 +1906,26 @@ label with its source, for example
 `1 "no education" (DataLayout-Records1, sheet Records1-5)`. Build B4b, item
 14. It is not the **Label gate** of prep.
 
-**Recode label rule.** The refusal of a recode that maps an observed stored
-code with no value label and no checked **code label source**. The fill
-session refuses the proposal with a repair message, so the agent binds the
-source or leaves the code out, and the code stays missing. A column whose
-profile is withheld is not gated. Build B4b, item 14 (owner, 2026-10-01:
-"How did it know that 1 is no education?").
+**Recode label rule.** The check of a recode that maps an observed stored
+code with no value label and no checked **code label source**. A column
+whose profile is withheld is not checked. Build B4b, item 14 (owner,
+2026-10-01: "How did it know that 1 is no education?"). Until 2026-10-17
+the fill refused such a proposal with a repair message. Since 2026-10-17
+the rule never refuses a proposal. Each fault becomes a **label flag**
+(owner, 2026-10-17: "Please stop having so strict checks. Remove the
+checks.").
+
+**Label flag.** The NOTES line of a card that the **recode label rule**
+writes, one line for each column. It lists every code and is never cut.
+It says which codes have no value label and no cited source, and the GLD
+code that the agent mapped each one to. It also says which codes take
+their labels from a page where code did not find the quote. For example
+(invented): `limit: Code 9 of q31 has no value label and no cited source.
+The agent mapped it to 1 Paid employee.` The proposal keeps the flag as a
+limitation, so the acceptance receipt, a restart and a copy for rebuilt
+inputs keep it too. The card shows the file name of the document. The
+flag never stops [a]. In a card revision that the person asked for, the
+line starts with "Applied at your request."
 
 **Code - name rule.** The rule of subnatid1 since 2026-10-05. When the
 source column has codes with names (value labels, or the code labels of a
