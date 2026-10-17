@@ -563,51 +563,59 @@ def codebook_rows(survey: Path | str) -> list[CodebookRow]:
     for path, sha in pairs:
         if sha == _EMPTY_SHA:
             continue
-        name = path.name
-        if sha is None:
-            rows.append(unread(name, path))
-            continue
-        doc_type = (reviews.get(sha) or (None, None))[0]
-        if not mapper.is_codebook_file(path, doc_type):
-            continue
-        if not _opens(path):
-            # The saved hash of an unchanged file hides a file that does not
-            # read now, for example a file that OneDrive keeps online only.
-            rows.append(unread(name, path))
-            continue
-        if path.suffix.lower() != ".pdf":
-            info = codebook_file_info(survey, path, sha)
-            if info.get("problem"):
-                rows.append(unread(name, path))
-            elif info.get("by_blocks"):
-                rows.append(CodebookRow(name, f"by variable   {info['mapped']:,} mapped"))
-            elif info:
-                rows.append(CodebookRow(name, "no variable list found: the agents "
-                                              "read the whole file"))
-            continue
-        book = ddi_source(name, path, sha, books)
-        if book is not None:
-            rows.append(CodebookRow(name, "same as " + SAME_AS.format(name=book["name"])))
-            continue
-        info = reading_info(survey, path, sha, codebooks=True)
-        pages = int(((info.get("reading") or {}).get("measures") or {}).get("pages") or 0)
-        held = info.get("held") or {}
-        if not info or not pages:
-            rows.append(unread(name, path))
-        elif info.get("by_blocks"):
-            detail = (f"{progress.count(pages, 'page')}   by variable   "
-                      f"{info['mapped']:,} mapped")
-            if held.get("status") == "partial":
-                detail += "; some pages whole"
-            rows.append(CodebookRow(name, detail))
-        elif any(item.get("code") == "fallback_pages" for item in held.get("flags") or []):
-            rows.append(CodebookRow("⚑ " + name, "map failed: the agents read "
-                                                 "whole pages", True))
-        else:
-            rows.append(CodebookRow(
-                "⚑ " + name, "no map: the agents read whole pages", True,
-                (f'map it: python Codes\\docmap\\docmap.py "{survey}" --map',)))
+        try:
+            row = _codebook_row(survey, path, sha, reviews, books, mapper, unread)
+        except Exception:  # noqa: BLE001 - the file is named, the page goes on
+            row = unread(path.name, path)
+        if row is not None:
+            rows.append(row)
     return rows
+
+
+def _codebook_row(survey: Path, path: Path, sha: str | None, reviews: Mapping,
+                  books: Any, mapper: Any, unread: Callable) -> "CodebookRow | None":
+    """The plan page row of one Doc/Technical file, or None for a file that
+    is no codebook (codebook_rows)."""
+    import progress  # noqa: PLC0415
+
+    name = path.name
+    if sha is None:
+        return unread(name, path)
+    doc_type = (reviews.get(sha) or (None, None))[0]
+    if not mapper.is_codebook_file(path, doc_type):
+        return None
+    if not _opens(path):
+        # The saved hash of an unchanged file hides a file that does not
+        # read now, for example a file that OneDrive keeps online only.
+        return unread(name, path)
+    if path.suffix.lower() != ".pdf":
+        info = codebook_file_info(survey, path, sha)
+        if info.get("problem"):
+            return unread(name, path)
+        if info.get("by_blocks"):
+            return CodebookRow(name, f"by variable   {info['mapped']:,} mapped")
+        if info:
+            return CodebookRow(name, "no variable list found: the agents read "
+                                     "the whole file")
+        return None
+    book = ddi_source(name, path, sha, books)
+    if book is not None:
+        return CodebookRow(name, "same as " + SAME_AS.format(name=book["name"]))
+    info = reading_info(survey, path, sha, codebooks=True)
+    pages = int(((info.get("reading") or {}).get("measures") or {}).get("pages") or 0)
+    held = info.get("held") or {}
+    if not info or not pages:
+        return unread(name, path)
+    if info.get("by_blocks"):
+        detail = (f"{progress.count(pages, 'page')}   by variable   "
+                  f"{info['mapped']:,} mapped")
+        if held.get("status") == "partial":
+            detail += "; some pages whole"
+        return CodebookRow(name, detail)
+    if any(item.get("code") == "fallback_pages" for item in held.get("flags") or []):
+        return CodebookRow("⚑ " + name, "map failed: the agents read whole pages", True)
+    return CodebookRow("⚑ " + name, "no map: the agents read whole pages", True,
+                       (f'map it: python Codes\\docmap\\docmap.py "{survey}" --map',))
 
 
 # ---------------------------------------------------------------------------

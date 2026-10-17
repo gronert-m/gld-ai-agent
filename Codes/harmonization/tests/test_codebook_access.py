@@ -286,6 +286,14 @@ class ThePlanPageTests(CodebookCase):
         self.assertIn(document_access.ONLINE_ONLY_LINE, " ".join(
             line.strip() for line in lines))
 
+    def test_an_error_in_a_check_names_the_file_and_the_page_goes_on(self):
+        self.no_questionnaire()
+        self.codebook_pdf()
+        with mock.patch.object(document_access, "reading_info",
+                               side_effect=RuntimeError("invented")):
+            lines = self.page()
+        self.assertIn("⚑ codebook.pdf  could not be read", lines)
+
     def test_the_online_only_attributes(self):
         for attributes, expected in ((0x400000, True), (0x1000, True),
                                      (0x400000 | 0x20, True), (0x20, False),

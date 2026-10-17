@@ -1322,7 +1322,9 @@ class PlanPage:
             # A row whose name starts with the flag is yellow (_document_row).
             self._document_row(row.name, row.detail, width)
             for note in row.notes:
-                for piece in textwrap.wrap(note, LINE_LIMIT - 6):
+                # A path in the note stays whole.
+                for piece in textwrap.wrap(note, LINE_LIMIT - 6, break_long_words=False,
+                                           break_on_hyphens=False) or [note]:
                     s.dim(piece, 6)
 
     def _document_row(self, name: str, detail: str, width: int) -> None:
