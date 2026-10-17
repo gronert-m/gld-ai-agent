@@ -248,10 +248,17 @@ class ThePlanPageTests(CodebookCase):
         self.assertIn("codebook.pdf   2 pages   by variable   4 mapped", lines)
         self.assertIn("codebook.xlsx  by variable   10 mapped", lines)
 
+    def snapshot(self) -> dict[str, int]:
+        return {str(path): path.stat().st_mtime_ns for path in self.root.rglob("*")}
+
     def test_a_codebook_with_no_map_says_so_with_the_command(self):
         self.no_questionnaire()
         self.codebook_pdf()
+        self.technical_workbook()
+        before = self.snapshot()
         lines = self.page()
+        # The plan page writes no file before the yes.
+        self.assertEqual(before, self.snapshot())
         self.assertIn("⚑ codebook.pdf  no map: the agents read whole pages", lines)
         self.assertTrue(any(line.strip().startswith(
             "map it: python Codes\\docmap\\docmap.py") for line in lines))

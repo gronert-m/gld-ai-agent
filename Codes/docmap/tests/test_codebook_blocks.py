@@ -145,7 +145,8 @@ def test_with_a_questionnaire_the_list_is_the_list_of_before(tmp_path):
                       ("Technical", "codes.xlsx", "codebook", False, "workbook", False)]
     plan = mapper.prepare(survey, copy_from_siblings=False)
     assert plan.coded == []
-    assert [item.file for item in plan.to_map] in ([], ["main.pdf"])
+    # The light questionnaire is read whole, as on the base: no paid map.
+    assert [item.file for item in plan.to_map] == [] and not plan.groups
     held = store.load(plan.folder, plan.documents[1].sha256)
     assert held["status"] == store.OUTLINE_ONLY and "blocks" not in held
 
