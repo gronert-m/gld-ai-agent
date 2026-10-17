@@ -82,15 +82,36 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertIn("Type yes to run the 9 agents in order", text)
 
     def test_a_stale_agent_reuses_nothing_and_names_the_cause(self) -> None:
+        # CHANGED (2026-10-17, later list): a yes at the resume question
+        # keeps the decided cards of a changed agent (resume_change, landed
+        # 771b0126), so the page counts them with the cause. It said
+        # "nothing: <cause>". The prompt names the variable of
+        # resume_change.left_off, the one that the resume question names:
+        # subnatid1. It named "harmonization", the first variable of SUR.
+        # The maximum counts the kept cards as decided. The test name stays.
+        import schema_catalog  # noqa: PLC0415
+        import session_limits  # noqa: PLC0415
+
         self.first_run()
         rebuild.add_extra(self.survey)
         code, lines, _held = self.page()
-        self.assertEqual(0, code, "\n".join(lines))
-        stripped = [line.strip() for line in lines]
-        for code_name in ("SUR", "DEM", "GEO"):
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        joined = " ".join(line.strip() for line in lines)
+        for code_name, cards in (("SUR", 14), ("DEM", 6), ("GEO", 0)):
             with self.subTest(agent=code_name):
-                self.assertIn(f"{code_name:<5} nothing: {rebuild.NEW_EXTRA}", stripped)
-        self.assertIn(RESUME.format(variable="harmonization"), "\n".join(lines))
+                self.assertIn(f"{code_name:<5} {cards} decided cards, kept after "
+                              f"yes; {rebuild.NEW_EXTRA}", joined)
+                self.assertNotIn(f"{code_name:<5} nothing:", joined)
+        self.assertIn(RESUME.format(variable="subnatid1"), text)
+        self.assertNotIn(RESUME.format(variable="harmonization"), text)
+        agents = {agent.code: agent.variables for agent in schema_catalog.AGENTS}
+        kept = session_limits.requests_left(
+            schema_catalog.AGENTS, {"SUR": agents["SUR"], "DEM": agents["DEM"]}, ())
+        before = session_limits.requests_left(schema_catalog.AGENTS, {}, ())
+        self.assertLess(kept, before)
+        self.assertIn(plan_page.REQUESTS_LEFT.format(count=kept), text)
+        self.assertNotIn(plan_page.REQUESTS_LEFT.format(count=before), text)
 
     def test_every_variable_decided_asks_for_a_free_replay(self) -> None:
         ask, lines, held = self.answers(*rf.card_answers())

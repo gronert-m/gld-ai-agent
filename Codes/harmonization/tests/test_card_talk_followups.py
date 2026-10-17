@@ -305,10 +305,18 @@ class TheQuestionAndReplyScreenTests(unittest.TestCase):
                       text_table_screen("styled"))
         self.assertNotIn("\x1b[35m", text_table_screen("styled"))
         # The other direction: another prompt of the screen stays bold.
-        screen, stream = screen_for("styled", "k")
+        # CHANGED (2026-10-17, later list): the default color of
+        # plan_page.Screen.ask is theme.QUESTION_COLOR now (approved on the
+        # later list of 2026-10-15), so a prompt with no color is cyan. A
+        # prompt that names another color keeps it, so the bold check names
+        # "b". Both directions are checked.
+        screen, stream = screen_for("styled", "k", "k")
         with mock.patch.dict(os.environ, theme_env(), clear=True):
-            screen.ask("subnatid1 > ")
+            screen.ask("subnatid1 > ", color="b")
+            screen.ask("urban > ")
         self.assertIn(theme.paint("b", "subnatid1 > "), stream.getvalue())
+        self.assertIn(theme.paint("c", "urban > "), stream.getvalue())
+        self.assertNotIn(theme.paint("b", "urban > "), stream.getvalue())
         # The plain screen has no color.
         self.assertNotIn("\x1b[", talk_screen("plain"))
 

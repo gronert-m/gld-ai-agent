@@ -574,10 +574,13 @@ def rerun_hooks(view: blocks.Blocks, why_not: str
                            Callable[[str], str]]:
     """The panel and the prompt of a paid doc check again
     (fresh_checks.rerun_doc_check), in the block: one question line, the
-    cost facts one a line, and the one prompt form."""
+    cost facts one a line, and the one prompt form.
+
+    CHANGED (2026-10-17, later list): the panel keeps every line that is
+    not blank. It also dropped a line that started with "Yes, y or yeah",
+    but no box prints that sentence since 2026-10-16 (0700e15c)."""
     def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
-        facts = [line.strip() for line in lines[1:]
-                 if line.strip() and not line.startswith("Yes, y or yeah")]
+        facts = [line.strip() for line in lines[1:] if line.strip()]
         view.question("Run the doc check again? It is billable, and back "
                       "cannot undo it.", facts)
 

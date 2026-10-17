@@ -144,6 +144,25 @@ class TestThePaidDocCheckAgain(unittest.TestCase):
         self.assertEqual("Type yes to run it (Enter skips): y",
                          script.prompts[0] + " y")
 
+    def test_the_panel_keeps_every_line_that_is_not_blank(self):
+        # Added (2026-10-17, later list): the filter of the lines that start
+        # with "Yes, y or yeah" is gone, because no box prints that sentence
+        # now. A blank line is still left out. The lines are invented.
+        import io  # noqa: PLC0415
+        import blocks  # noqa: PLC0415
+        import child_screen  # noqa: PLC0415
+
+        out = io.StringIO()
+        view = blocks.Blocks(child_screen.Screen(out), ask=sf.Script([], out))
+        seen = []
+        with mock.patch.object(view, "question",
+                               side_effect=lambda text, facts: seen.append(facts)):
+            panel, _confirm = rb.rerun_hooks(view, "the agent changed the survey")
+            panel("run doc check", ["title", "  3 files are new.  ", "",
+                                    "   ", "Yes, y or yeah: an invented line."])
+        self.assertEqual([["3 files are new.",
+                           "Yes, y or yeah: an invented line."]], seen)
+
 
 if __name__ == "__main__":
     unittest.main()

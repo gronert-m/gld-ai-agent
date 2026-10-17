@@ -128,11 +128,16 @@ class FakeScreen:
     def __init__(self, answers=()):
         self.lines: list[str] = []
         self.asked: list[str] = []
+        self.colors: list[str | None] = []
         self.answers = list(answers)
         self.asking = False
 
-    def ask(self, prompt):
+    # CHANGED (2026-10-17, later list): ask takes the color keyword of
+    # plan_page.Screen.ask, because confirm_exports now passes the question
+    # color. The fake keeps each color, so a test can check it.
+    def ask(self, prompt, color=None):
         self.asked.append(prompt)
+        self.colors.append(color)
         return self.answers.pop(0) if self.answers else None
 
     def end_prompt_line(self):

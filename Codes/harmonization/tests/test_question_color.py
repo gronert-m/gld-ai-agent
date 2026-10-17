@@ -39,8 +39,10 @@ import theme  # noqa: E402
 CYAN = "\x1b[36m"
 BOLD = "\x1b[1m"
 # The files of the doc map build, which this build does not change.
-DOC_MAP_FILES = {"plan_page.py", "document_access.py", "section_session.py",
-                 "questionnaire_extract.py"}
+# CHANGED (2026-10-17, later list): the doc map build gave the question
+# color to plan_page.Screen.ask (its default) and to the question of
+# document_access, so the scan covers these files now. The set is empty.
+DOC_MAP_FILES: set[str] = set()
 
 
 class _Terminal(io.StringIO):

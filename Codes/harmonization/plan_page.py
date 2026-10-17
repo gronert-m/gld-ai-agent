@@ -171,6 +171,11 @@ FILL_ESCAPE = "Esc stops one variable while the fill runs."
 SAVED_RUN_RULE = "the saved run"
 REUSE_LEAD = "The run reuses this saved work for free:"
 NO_SAVED_WORK = "No saved work for {names}."
+# CHANGED (2026-10-17, later list): the row of an agent whose saved work
+# changed. A yes at the resume question keeps its decided cards and checks
+# them again for free (resume_change), so the row counts them. It said
+# "nothing: <cause>".
+KEPT_ROW = "{code} {cards}, kept after yes; {cause}"
 ALL_DECIDED = "Every variable has a decision."
 RESUME_PROMPT = ("Continue where you left off at {variable}? Type yes to "
                  "continue the run for {survey}; any other response spawns an "
@@ -504,7 +509,20 @@ class Screen:
         self.emit(theme.box(title) if self.styled
                   else theme.plain_box(title))
 
-    def ask(self, prompt: str, *, color: str = "b") -> str | None:
+    @property
+    def reads_terminal(self) -> bool:
+        """True when this screen reads the built-in input and writes its
+        own lines (no ``ask`` and no ``say`` given), and stdin and its
+        stream are both a terminal.
+
+        Added (2026-10-17, later list): card_conversation.terminal_screen
+        reads this property. Before, it read the private fields
+        ``_reads_input`` and ``_say``."""
+        return (self._reads_input is True and self._say is None
+                and _terminal(sys.stdin) and _terminal(self.stream))
+
+    def ask(self, prompt: str, *, color: str = theme.QUESTION_COLOR
+            ) -> str | None:
         """One typed line. None at the end of input.
 
         When the input is not a terminal, nothing echoes the answer and
@@ -513,7 +531,12 @@ class Screen:
 
         CHANGED (2026-10-02, conversation colors): ``color`` paints the
         styled prompt. It is bold by default; the [s] conversation asks in
-        cyan ("c"), so its question does not look like the reply."""
+        cyan ("c"), so its question does not look like the reply.
+
+        CHANGED (2026-10-17, later list): the default is
+        theme.QUESTION_COLOR (cyan), the one color of every question
+        (owner, 2026-10-15: "they should be all consistent"). It was bold
+        ("b"). A caller that wants another color passes it."""
         shown = self.c(color, prompt) if self.styled else prompt
         self.asking = True
         try:
@@ -909,7 +932,12 @@ class PlanPage:
 
         CHANGED (2026-10-02, the fresh run): one dim line after the maximum
         names the answer "start fresh" (FRESH_HINT). The prompt keeps its
-        words."""
+        words.
+
+        CHANGED (2026-10-17, later list): an agent whose saved work changed
+        shows the decided cards that a yes keeps (KEPT_ROW), because a yes
+        at the resume question keeps them (resume_change). It said
+        "nothing: <cause>". The maximum counts those cards as decided."""
         import resume_scan  # noqa: PLC0415
         import schema_catalog  # noqa: PLC0415
         import session_limits  # noqa: PLC0415
@@ -932,7 +960,11 @@ class PlanPage:
         for agent in saved:
             stale = agent.first_stale()
             if stale is not None and agent.wholly_stale:
-                s.line(f"{agent.code:<5} nothing: {stale.text}", 4)
+                row = KEPT_ROW.format(code=f"{agent.code:<5}", cards=progress.count(
+                    agent.stale_decided, "decided card"), cause=stale.text)
+                for piece in textwrap.wrap(row, LINE_LIMIT - 4,
+                                           subsequent_indent="      "):
+                    s.line(piece, 4)
                 continue
             row = f"{agent.code:<5} {progress.count(len(agent.decided), 'decided card')}"
             if agent.saved_find:
@@ -956,12 +988,45 @@ class PlanPage:
             s.line(ALL_DECIDED)
         left = session_limits.requests_left(
             schema_catalog.AGENTS,
-            {agent.code: agent.decided for agent in scan.agents},
+            {agent.code: (*agent.decided, *self._kept_cards(scan, agent))
+             for agent in scan.agents},
             {agent.code for agent in scan.agents if agent.saved_find})
         s.dim(REQUESTS_LEFT.format(count=left) if left else NO_REQUEST_LEFT)
         # CHANGED (2026-10-02, the fresh run): one dim line names the third
         # answer of the prompt below (harmonize.run reads it).
         s.dim(FRESH_HINT)
+
+    def _left_off(self) -> str | None:
+        """The variable where the run left off: resume_change.left_off when
+        an agent is stale, else scan.left_off. An error gives
+        scan.left_off (Added 2026-10-17, later list)."""
+        scan = self.scan
+        try:
+            if not scan.stale_agents():
+                return scan.left_off
+            import resume_change  # noqa: PLC0415
+
+            return resume_change.left_off(Path(self.tasks.survey).resolve(), scan)
+        except Exception:  # noqa: BLE001 - the scan's own answer
+            return getattr(scan, "left_off", None)
+
+    def _kept_cards(self, scan: Any, agent: Any) -> tuple[str, ...]:
+        """The variables of a stale agent that are decided under its saved
+        payload of before: a yes at the resume question keeps these cards
+        (resume_change). () for an agent that is not stale, or when the
+        check cannot read them (Added 2026-10-17, later list)."""
+        if not agent.stale:
+            return ()
+        try:
+            import resume_change  # noqa: PLC0415
+            import resume_scan  # noqa: PLC0415
+
+            names = resume_scan._agent(agent.code).variables
+            survey = Path(self.tasks.survey).resolve()
+            return tuple(name for name in names if name not in agent.decided
+                         and resume_change._decided_under(survey, agent, name))
+        except Exception:  # noqa: BLE001 - no count changes the page
+            return ()
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).
@@ -1312,9 +1377,15 @@ class PlanPage:
             # CHANGED (2026-10-01, B4a item 1): with a saved run, the prompt
             # names the variable where the run left off. Owner, 2026-10-01:
             # "continue where you left off at [variable]".
+            # CHANGED (2026-10-17, later list): the variable comes from
+            # resume_change.left_off, which counts the decided cards that a
+            # yes keeps for a changed agent, so the prompt names the same
+            # variable as the resume question below it. scan.left_off
+            # named the first variable of a changed agent.
             if not self.confirmation_only and self.scan is not None:
-                if self.scan.left_off is not None:
-                    return RESUME_PROMPT.format(variable=self.scan.left_off,
+                variable = self._left_off()
+                if variable is not None:
+                    return RESUME_PROMPT.format(variable=variable,
                                                 survey=self.survey_name)
                 return REPLAY_PROMPT.format(survey=self.survey_name)
             if self.confirmation_only:

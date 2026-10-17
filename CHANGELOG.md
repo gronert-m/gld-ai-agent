@@ -20,6 +20,37 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The plan page names the cards that a yes keeps, and every question is cyan (hash: pending)
+
+What changed: five small changes that waited for the files of the
+document map. Each one was approved on the later list of 2026-10-15.
+
+- The plan page of a resumed run counts the decided cards of an agent
+  whose saved work changed: "DEM   6 decided cards, kept after yes; the
+  files in Doc/Questionnaires changed (new: Extra.pdf)" (the file name is
+  an invented example). It said "DEM   nothing: <cause>". The maximum of
+  the requests counts these cards as decided, so it is lower. The prompt
+  of the page names the same variable as the resume question below it.
+  Before, the page said "Continue where you left off at harmonization?"
+  and the question below named another variable.
+- A question of the plan page screen is cyan by default, the one color of
+  every question. It was bold. The question about the files that look like
+  data exports is cyan too, and it takes the same yes words as every other
+  question (for example "sure" or "ok"). It took only "y" and "yes".
+- The [s] talk knows a run on a terminal from one public property of the
+  screen. The words on the screen do not change.
+- The paid doc check question no longer drops a line that starts with
+  "Yes, y or yeah". No box prints that sentence since 2026-10-16.
+
+Why: a yes at the resume question keeps the saved work since 2026-10-16,
+but the plan page above it still said "nothing". The owner, 2026-10-15:
+"they should be all consistent".
+
+What you will see differently: the rows and the prompt of a resumed plan
+page after a change, and cyan questions where some were bold.
+
+---
+
 ## The label checks flag a proposal and never stop it (hash: pending)
 
 What changed: the **recode label rule** no longer refuses a proposal. Before,

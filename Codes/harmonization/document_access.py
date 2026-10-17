@@ -808,9 +808,17 @@ def _facts(survey: Path, item: Mapping[str, Any], *, attached: bool, pdf: bool,
 
 def _yes_no(screen: Any, question: str) -> bool:
     """One y/n answer. An empty line asks again; the end of input, or any
-    answer other than y or yes, is no."""
+    answer that is not a yes, is no.
+
+    CHANGED (2026-10-17, later list): the question has the question color
+    (theme.QUESTION_COLOR), and ui.is_yes reads the answer, as every yes
+    question does (owner, 2026-10-15). It took only "y" and "yes", and it
+    was bold."""
+    import theme  # noqa: PLC0415 - Codes/readiness
+    import ui  # noqa: PLC0415 - Codes/readiness
+
     while True:
-        answer = screen.ask(question + " ")
+        answer = screen.ask(question + " ", color=theme.QUESTION_COLOR)
         if answer is None:
             try:
                 screen.end_prompt_line()
@@ -819,7 +827,7 @@ def _yes_no(screen: Any, question: str) -> bool:
                 pass
             return False
         if answer.strip():
-            return answer.strip().casefold() in {"y", "yes"}
+            return ui.is_yes(answer)
 
 
 def confirm_exports(survey: Path | str, shared: Mapping[str, Any], screen: Any,
