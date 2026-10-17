@@ -149,6 +149,7 @@ runner is not a substitute for that test.
 | `%LOCALAPPDATA%\GLD\releases\<release>\env` | Its pinned Python dependencies. |
 | `%LOCALAPPDATA%\GLD\current.json` | Active and previous release selection. |
 | `%LOCALAPPDATA%\GLD\logs\install.jsonl` | Version and lifecycle events; no subprocess output, token or secret. |
+| `%LOCALAPPDATA%\GLD\logs\error-YYYYMMDD-HHMMSS.txt` | One error file for each command that stopped with an error: the release version, the command and the traceback (code lines, file names and the error message). The screen shows its path. |
 | `%LOCALAPPDATA%\GLD\development` | Created on first use of a code or knowledge change tool, based on `harmonization-2`. |
 | `~/.gld-readiness` | Personal settings, credentials file, and the existing per-user ledgers. |
 | The survey's `Work` folder | Existing pipeline outputs, exactly as before. |
