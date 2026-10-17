@@ -3575,6 +3575,17 @@ The agent reads each of them with `read_run_log` (`data`, `doc` or
 A decline is recorded like an action, because a survey where somebody
 said "no" must not look like a survey nobody opened.
 
+**Error file.** The file where the installed `gld` launcher writes the full
+error of a command that stopped with an error:
+`<GLD root>/logs/error-YYYYMMDD-HHMMSS.txt`, for example
+`error-20261017-101500.txt`. The GLD root is the installation folder
+(`%LOCALAPPDATA%\GLD`). The name has no colon, because Windows refuses a
+colon in a file name. The file holds the release version, the command and
+the traceback: the code lines, the file names and the error message. The
+screen shows the error message in one line and the path of the file. It
+is a different file from the **run log**, which records the work on one
+survey.
+
 **Request log.** The value-free record of every model request that the current
 labor-status specialist sends. It is a different record from the **run log**.
 The log is in the survey's durable Work folder, in
