@@ -39,7 +39,6 @@ import test_schema_catalog as catalog_tests  # noqa: E402
 import test_section_fill as fill_tests  # noqa: E402
 import test_variable_card as variable_cards  # noqa: E402
 
-REPAIR = proposal_transport.REPAIR_TOOL_NAME
 # The page texts of the invented documents, by (document id, page).
 PAGES = {
     ("labor-form", 4): "Q7 Highest grade. 1 No schooling 2 Primary 3 Secondary",
@@ -341,12 +340,28 @@ class PersonLabelOverrideTests(unittest.TestCase):
         return self.session(proposal, **kwargs).submit(
             {"variable": "marital", "proposal": proposal})
 
-    def test_person_can_apply_the_same_unlabeled_recode_a_fill_refuses(self):
+    # CHANGED (2026-10-17, the label checks flag): the fill no longer
+    # refuses the unlabeled recode. It was "a fill refuses" with
+    # assertRaises(ProposalRepairRequired) and "SourceLabelError". Now the
+    # fill accepts it with the flag (basis label_check), and the person's
+    # revision keeps its own start. Owner 2026-10-17: the label checks flag,
+    # they never block.
+    FLAG = ("Codes 1 and 2 of re_ed have no value label and no cited source. "
+            "The agent mapped code 1 to 1 married and code 2 to 2 never married.")
+
+    def test_the_fill_and_the_person_both_get_the_flag_of_an_unlabeled_recode(self):
         proposal = self.proposal()
         before = copy.deepcopy(proposal)
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
-            self.submit(proposal)
-        self.assertIn("SourceLabelError", str(error.exception))
+        filled, validation = self.submit(proposal)
+        self.assertEqual(before, proposal)
+        self.assertEqual(proposal["construction"], filled["construction"])
+        self.assertEqual("label_check",
+                         validation["source_label_override"]["basis"])
+        self.assertEqual({"re_ed": self.FLAG},
+                         validation["source_label_override"]["flags"])
+        self.assertEqual([{"affected_refs": ["re_ed"], "issue": self.FLAG,
+                           "needed_evidence": source_labels.FLAG_EVIDENCE}],
+                         filled["limitations"])
         accepted, validation = self.submit(proposal, person=True)
         self.assertEqual(before, proposal)
         self.assertEqual(proposal["construction"], accepted["construction"])
@@ -357,6 +372,9 @@ class PersonLabelOverrideTests(unittest.TestCase):
         self.assertEqual(["re_ed"], accepted["limitations"][0]["affected_refs"])
         self.assertIn("Source labels could not be verified automatically",
                       accepted["limitations"][0]["issue"])
+        self.assertEqual("Applied at your request. Source labels could not be "
+                         "verified automatically. " + self.FLAG,
+                         accepted["limitations"][0]["issue"])
         # The warning travels in the proposal as well as its receipt, so a
         # recovered receipt or a copy for rebuilt inputs cannot erase it.
         decoded, checked = proposal_transport.decode_submission(
@@ -370,9 +388,18 @@ class PersonLabelOverrideTests(unittest.TestCase):
         self.assertEqual(accepted["limitations"], decoded["limitations"])
 
     def test_unmatched_quote_is_recorded_without_rewriting_the_citation(self):
+        # CHANGED (2026-10-17, the label checks flag): the fill submission
+        # was refused (assertRaises(ProposalRepairRequired)). Now it is
+        # accepted with the flag. Owner 2026-10-17: the label checks flag,
+        # they never block.
         proposal = with_source(self.proposal(), quote="Invented absent quotation.")
-        with self.assertRaises(proposal_transport.ProposalRepairRequired):
-            self.submit(proposal)
+        filled, validation = self.submit(proposal)
+        self.assertEqual(proposal["evidence"], filled["evidence"])
+        self.assertEqual(
+            ["The labels of codes 1 and 2 of re_ed come from page 4 of "
+             "labor-form. Code did not find the quote on that page."],
+            [item["issue"] for item in filled["limitations"]])
+        self.assertEqual("label_check", validation["source_label_override"]["basis"])
         accepted, validation = self.submit(proposal, person=True)
         finding = validation["source_label_override"]["problems"][0]
         self.assertEqual("quote_not_found", finding["kind"])
@@ -484,48 +511,64 @@ class TheFillGateTests(fill_tests.SectionFillCase):
                 "page": page, "quote": PAGE_ONE_QUOTE}},
         ]
 
-    def test_an_unlabeled_code_gets_a_repair_and_the_binding_is_accepted(self):
-        result, runners = self.fill([
-            [geo.call("subnatid1", geo.subnatid1_recode())],
-            [(REPAIR, {"variable": "subnatid1", "base_revision": 1,
-                       "patch": self.label_source_patch()})],
-        ], variables=["subnatid1"], find=geo.good_find())
-        first = runners[0].replies[0][0]
-        self.assertEqual("repair_required", first["status"])
-        self.assertEqual(
-            "Stored code 3 of Region has no value label and no checked label "
-            "source. Bind the column to the question, codebook entry or sheet "
-            "row that prints them, with a quote that the runtime finds on its "
-            "page, or leave the codes out of the recode and declare them "
-            "missing codes. (SourceLabelError at "
-            "proposal:/construction/mapping/2/source_codes,/bindings)",
-            first["detail"])
-        self.assertEqual(["/construction/mapping/2/source_codes", "/bindings"],
-                         first["locations"])
-        self.assertEqual("accepted", runners[0].replies[1][0]["status"])
-        self.assertEqual(["subnatid1"], list(result.accepted))
+    def bound(self, page=1):
+        """The subnatid1 recode with the label source patch applied."""
+        proposal = geo.subnatid1_recode()
+        for operation in self.label_source_patch(page=page):
+            proposal[operation["path"].split("/")[1]].append(operation["value"])
+        return proposal
 
-    def test_a_quote_on_another_page_is_refused(self):
+    def saved(self):
+        return json.loads((self.attempt("subnatid1") / "proposal.json").read_text())
+
+    # CHANGED (2026-10-17, the label checks flag): the three tests below
+    # asserted a refusal of the first submission (repair_required with the
+    # SourceLabelError message, then a repair). Now the fill accepts the
+    # first submission with the flag, and the code keeps the agent's
+    # mapping. Owner 2026-10-17: the label checks flag, they never block.
+    def test_an_unlabeled_code_is_accepted_with_a_flag(self):
         result, runners = self.fill([
             [geo.call("subnatid1", geo.subnatid1_recode())],
-            [(REPAIR, {"variable": "subnatid1", "base_revision": 1,
-                       "patch": self.label_source_patch(page=2)})],
         ], variables=["subnatid1"], find=geo.good_find())
-        second = runners[0].replies[1][0]
-        self.assertIn(second["status"], {"repair_required", "repair_failed"})
-        self.assertIn("The quote of evidence e2 is not on page 2 of labor-form",
-                      second["detail"])
-        self.assertEqual([], list(result.accepted))
+        self.assertEqual("accepted", runners[0].replies[0][0]["status"])
+        self.assertEqual(["subnatid1"], list(result.accepted))
+        saved = self.saved()
+        self.assertEqual([[1], [2], [3]], [row["source_codes"] for row in
+                                           saved["construction"]["mapping"]])
+        self.assertEqual("3 - Gamma", saved["construction"]["mapping"][2]["target"])
+        self.assertEqual(
+            ["Code 3 of Region has no value label and no cited source. The "
+             "agent mapped it to 3 - Gamma."],
+            [item["issue"] for item in saved["limitations"]])
+
+    def test_a_bound_label_source_is_accepted_with_no_flag(self):
+        # The other direction: the source of code 3 checks, so no flag.
+        result, runners = self.fill([
+            [geo.call("subnatid1", self.bound())],
+        ], variables=["subnatid1"], find=geo.good_find())
+        self.assertEqual("accepted", runners[0].replies[0][0]["status"])
+        self.assertEqual([], self.saved()["limitations"])
+
+    def test_a_quote_on_another_page_is_accepted_with_a_flag(self):
+        result, runners = self.fill([
+            [geo.call("subnatid1", self.bound(page=2))],
+        ], variables=["subnatid1"], find=geo.good_find())
+        self.assertEqual("accepted", runners[0].replies[0][0]["status"])
+        self.assertEqual(["subnatid1"], list(result.accepted))
+        self.assertEqual(
+            ["The labels of code 3 of Region come from page 2 of labor-form. "
+             "Code did not find the quote on that page."],
+            [item["issue"] for item in self.saved()["limitations"]])
 
     def test_leaving_the_code_out_is_accepted_and_the_code_stays_missing(self):
+        proposal = geo.subnatid1_recode()
+        del proposal["construction"]["mapping"][2]
+        proposal["sources"][0]["missing_codes"] = [3]
         result, runners = self.fill([
-            [geo.call("subnatid1", geo.subnatid1_recode())],
-            [(REPAIR, {"variable": "subnatid1", "base_revision": 1, "patch": [
-                {"op": "remove", "path": "/construction/mapping/2"},
-                {"op": "replace", "path": "/sources/0/missing_codes",
-                 "value": [3]}]})],
+            [geo.call("subnatid1", proposal)],
         ], variables=["subnatid1"], find=geo.good_find())
-        self.assertEqual("accepted", runners[0].replies[1][0]["status"])
+        self.assertEqual("accepted", runners[0].replies[0][0]["status"])
+        self.assertEqual([], self.saved()["limitations"])
         saved = json.loads((self.attempt("subnatid1") / "proposal.json").read_text())
         mapped = [code for row in saved["construction"]["mapping"]
                   for code in row["source_codes"]]

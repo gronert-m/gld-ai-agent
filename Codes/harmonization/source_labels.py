@@ -16,13 +16,19 @@ matched binding ``code_map`` (decision B4b-D3). The rule (decision B4b-D4):
 for a meaning recode (strategy recode_or_standardize, no operation, unmapped
 missing_and_flag), each observed stored code in a mapping row needs a label
 from the dataset or from a code label source whose quote the runtime finds
-on the cited page. The fill session refuses another recode with a repair
-message, so the agent binds the source or leaves the code out, and the code
-stays missing.
+on the cited page.
 
-Pure functions. No model call, no data row and no label text in a message.
-This module never imports proposal_review, because proposal_review imports
-it.
+CHANGED (2026-10-17, the label checks flag): the rule never refuses a
+proposal. Owner, 2026-10-17: "Please stop having so strict checks. Remove
+the checks. Checking the page and the code, and letting that block the
+proposal." Each fault becomes one flag line of the column (flag_texts),
+which the proposal keeps as a limitation, and the card shows it in NOTES.
+The code keeps the agent's mapping. The person decides on the card.
+
+Pure functions. No model call and no data row. A repair message holds no
+label text. A flag names the agent's target of each code, with its GLD
+label from the contract. This module never imports proposal_review,
+because proposal_review imports it.
 """
 from __future__ import annotations
 
@@ -38,6 +44,11 @@ except ImportError:  # Direct script/test execution from Codes/harmonization.
 
 
 GATED_STRATEGY = "recode_or_standardize"
+# CHANGED (2026-10-17, the label checks flag): the needed_evidence of the
+# limitation that holds the flag of the rule (proposal_transport). It marks
+# the generated flag, so a later revision replaces it and the card names the
+# file of each cited document in it.
+FLAG_EVIDENCE = "A verified codebook or questionnaire label mapping."
 GATED_UNMAPPED = "missing_and_flag"
 SHOWN_CODES = 5
 CODE_CUT = 12
@@ -234,7 +245,12 @@ def label_source(proposal: Mapping[str, Any], column: str, key: str,
 class Problem:
     """One fault of the recode label rule. ``kind`` is "no_label" or
     "quote_not_found". The fields hold names, codes, ids and page numbers,
-    never a label text."""
+    never a label text.
+
+    CHANGED (2026-10-17, the label checks flag): ``targets`` holds the
+    target of the mapping row of each code, in the order of ``keys``, for
+    the flag line (flag_texts). A no_label fault whose code has a label
+    source with no quote names its question in ``question``."""
 
     kind: str
     column: str
@@ -244,6 +260,7 @@ class Problem:
     page: int | None = None
     document_id: str = ""
     question: str = ""
+    targets: tuple[Any, ...] = ()
 
 
 def gated(construction: Any) -> bool:
@@ -329,6 +346,8 @@ def problems(proposal: Mapping[str, Any],
     missing: dict[str, None] = {}
     rows: dict[int, None] = {}
     sources: dict[str, tuple[LabelSource, list[str]]] = {}
+    # The target of the first mapping row of each code (2026-10-17).
+    targets: dict[str, Any] = {}
     for index, item in enumerate(construction.get("mapping") or []):
         if not isinstance(item, Mapping):
             continue
@@ -338,6 +357,7 @@ def problems(proposal: Mapping[str, Any],
                 # An unobserved code changes no row, and a dataset label is
                 # enough.
                 continue
+            targets.setdefault(key, item.get("target"))
             source = label_source(proposal, column, key, kind)
             if source is None:
                 missing[key] = None
@@ -351,7 +371,8 @@ def problems(proposal: Mapping[str, Any],
         found.append(Problem(
             kind="no_label", column=column, keys=tuple(missing),
             pointers=tuple([f"/construction/mapping/{index}/source_codes"
-                            for index in rows] + ["/bindings"])))
+                            for index in rows] + ["/bindings"]),
+            targets=tuple(targets.get(key) for key in missing)))
     for source, keys in sources.values():
         checked, first = _quote_check(proposal, source, texts)
         if checked:
@@ -359,7 +380,10 @@ def problems(proposal: Mapping[str, Any],
         if first is None:
             found.append(Problem(
                 kind="no_label", column=column, keys=tuple(keys),
-                pointers=("/bindings", "/evidence")))
+                pointers=("/bindings", "/evidence"),
+                document_id=source.document_id, page=source.page,
+                question=source.printed_id or source.question_id,
+                targets=tuple(targets.get(key) for key in keys)))
             continue
         index, item = first
         page = item.get("page")
@@ -371,7 +395,8 @@ def problems(proposal: Mapping[str, Any],
             else source.page,
             document_id=_document_of(item.get("reference"),
                                      source.document_id)[0],
-            question=source.printed_id or source.question_id))
+            question=source.printed_id or source.question_id,
+            targets=tuple(targets.get(key) for key in keys)))
     return found
 
 
@@ -443,3 +468,133 @@ def problem_pointers(found: Sequence[Problem]) -> list[str]:
 
 class SourceLabelError(ValueError):
     """A recode maps an observed stored code with no checked label."""
+
+
+# ---------------------------------------------------------------------------
+# the flag line (2026-10-17, the label checks flag)
+# ---------------------------------------------------------------------------
+
+
+def _code_list(keys: Sequence[str]) -> str:
+    """Every code, never cut: "code 9", "codes 4 and 5", "codes 1, 2 and 3"."""
+    shown = [_terminal_text(key).strip() for key in keys]
+    if len(shown) == 1:
+        return "code " + shown[0]
+    return "codes " + ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def _gld_value(labels: Sequence[Any], value: Any) -> str:
+    """One target with its GLD label from the contract: "1 Paid employee",
+    or the target alone. A null target is "missing"."""
+    if value is None:
+        return "missing"
+    text = _scalar_text(value) if not isinstance(value, str) \
+        else _terminal_text(value).strip()
+    for item in labels:
+        if isinstance(item, Mapping) and not isinstance(value, bool) \
+                and item.get("value") == value:
+            label = _terminal_text(item.get("label")).strip()
+            return f"{text} {label}" if label else text
+    return text
+
+
+def _contract_labels(variable: Any) -> list[Any]:
+    """The GLD value labels of the contract of the variable, or []."""
+    try:
+        record = checker_layer.contract(str(variable)) or {}
+    except (OSError, ValueError, TypeError):
+        return []
+    knowledge = record.get("x-gld") if isinstance(record, Mapping) else None
+    labels = knowledge.get("value_labels") if isinstance(knowledge, Mapping) else None
+    return list(labels) if isinstance(labels, list) else []
+
+
+def _mapped(problem: Problem, labels: Sequence[Any]) -> str:
+    """The sentence of the agent's targets of a no_label fault."""
+    if not problem.keys or len(problem.targets) != len(problem.keys):
+        return ""
+    pairs = list(zip(problem.keys, problem.targets))
+    if len(pairs) == 1:
+        return f"The agent mapped it to {_gld_value(labels, pairs[0][1])}."
+    parts = [f"{_code_list([key])} to {_gld_value(labels, target)}"
+             for key, target in pairs]
+    return ("The agent mapped " + ", ".join(parts[:-1]) + " and " + parts[-1]
+            + ".")
+
+
+def _where(problem: Problem) -> str:
+    """ "page 12 of codebook" or "codebook" (a citation with no page)."""
+    document = _terminal_text(problem.document_id).strip() or "the cited document"
+    return f"page {problem.page} of {document}" if problem.page is not None \
+        else document
+
+
+def _flag_sentences(problem: Problem, labels: Sequence[Any]) -> list[str]:
+    """The plain sentences of one fault. Every code is listed."""
+    codes = _code_list(problem.keys)
+    column = _terminal_text(problem.column).strip()
+    many = len(problem.keys) > 1
+    if problem.kind == "quote_not_found":
+        sentences = [f"The labels of {codes} of {column} come from "
+                     f"{_where(problem)}."]
+        sentences.append("Code did not find the quote on that page."
+                         if problem.page is not None else
+                         "The citation gives no page, so code did not check the quote.")
+        return sentences
+    if problem.question:
+        first = (f"{codes[0].upper()}{codes[1:]} of {column} "
+                 f"{'have' if many else 'has'} no value label. Question "
+                 f"{_terminal_text(problem.question).strip()} on {_where(problem)} "
+                 f"gives {'their labels' if many else 'its label'}, but it cites "
+                 "no quote.")
+    else:
+        first = (f"{codes[0].upper()}{codes[1:]} of {column} "
+                 f"{'have' if many else 'has'} no value label and no cited source.")
+    mapped = _mapped(problem, labels)
+    return [first] + ([mapped] if mapped else [])
+
+
+def flag_texts(found: Sequence[Problem], variable: Any = None) -> dict[str, str]:
+    """One flag text for each column of the faults, in order, for the NOTES
+    of the card. Added (2026-10-17, the label checks flag).
+
+    Owner, 2026-10-17: "Please stop having so strict checks. Remove the
+    checks." A fault no longer refuses the proposal. It becomes this flag,
+    which lists every code and is never cut, for example (invented) "Code
+    9 of q31 has no value label and no cited source. The agent mapped it to
+    1 Paid employee." ``variable`` gives the contract, so a target shows
+    its GLD label. The flag holds codes, pages, document ids and the
+    agent's targets. It never holds a quote."""
+    labels = _contract_labels(variable) if variable is not None else []
+    texts: dict[str, list[str]] = {}
+    for problem in _merged_flags(found):
+        texts.setdefault(problem.column, []).extend(
+            _flag_sentences(problem, labels))
+    return {column: " ".join(sentences) for column, sentences in texts.items()}
+
+
+def _merged_flags(found: Sequence[Problem]) -> list[Problem]:
+    """The faults with one no_label fault with no question per column: the
+    codes and the targets of each such fault together, in order."""
+    merged: list[Problem] = []
+    for problem in found:
+        if problem.kind == "no_label" and not problem.question:
+            for index, earlier in enumerate(merged):
+                if earlier.kind == "no_label" and not earlier.question \
+                        and earlier.column == problem.column:
+                    keys = tuple(dict.fromkeys([*earlier.keys, *problem.keys]))
+                    whole = all(len(item.targets) == len(item.keys)
+                                for item in (earlier, problem))
+                    pairs = {**dict(zip(problem.keys, problem.targets)),
+                             **dict(zip(earlier.keys, earlier.targets))}
+                    merged[index] = Problem(
+                        "no_label", problem.column, keys,
+                        tuple(dict.fromkeys([*earlier.pointers, *problem.pointers])),
+                        targets=tuple(pairs.get(key) for key in keys)
+                        if whole else ())
+                    break
+            else:
+                merged.append(problem)
+        else:
+            merged.append(problem)
+    return merged

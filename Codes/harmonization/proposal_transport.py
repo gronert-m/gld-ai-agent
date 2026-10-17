@@ -27,10 +27,16 @@ DEFAULT_MAX_JSON_DEPTH = 100
 DEFAULT_MAX_PATCH_OPERATIONS = 128
 DEFAULT_MAX_PATCH_BYTES = 65_536
 DRAFT_DEPENDENCY_REVISION = "DRAFT"
-SOURCE_LABEL_OVERRIDE_NOTE = (
-    "Applied at your request. Source labels could not be verified automatically: "
+# CHANGED (2026-10-17, the label checks flag): the start of the flag of a
+# card revision that the person asked for. The plain flag text of the
+# column follows it (source_labels.flag_texts). It replaces
+# SOURCE_LABEL_OVERRIDE_NOTE, which ended with a colon and the codes.
+SOURCE_LABEL_PERSON_NOTE = (
+    "Applied at your request. Source labels could not be verified automatically. "
 )
-SOURCE_LABEL_OVERRIDE_EVIDENCE = "A verified codebook or questionnaire label mapping."
+# The needed_evidence of every limitation that the recode label rule writes.
+# It marks the generated flag, so a later revision replaces it.
+SOURCE_LABEL_OVERRIDE_EVIDENCE = source_labels.FLAG_EVIDENCE
 
 
 class ProposalTransportError(ValueError):
@@ -611,7 +617,17 @@ def _repair_draft(
 
 def _record_label_override(session: ProposalDraftSession,
                            validation: Mapping[str, Any]) -> None:
-    """Keep the warning with the proposal even if its receipt is recovered."""
+    """Keep the warning with the proposal even if its receipt is recovered.
+
+    CHANGED (2026-10-17, the label checks flag): the fill and the [s]
+    revision both get the flag. Owner, 2026-10-17: "Please stop having so
+    strict checks. Remove the checks. Checking the page and the code, and
+    letting that block the proposal." Each column gets one limitation with
+    its plain flag text (source_labels.flag_texts), which lists every code.
+    A revision that the person asked for starts with
+    SOURCE_LABEL_PERSON_NOTE. The generated limitation is found by its
+    needed_evidence (SOURCE_LABEL_OVERRIDE_EVIDENCE), so the text of a
+    proposal saved before this change is replaced too."""
     if session._semantic_check is None \
             or session._draft.get("status") not in {"proposed", "partial"}:
         return
@@ -621,21 +637,17 @@ def _record_label_override(session: ProposalDraftSession,
     # generated warning after the label check runs, preserving other notes.
     candidate["limitations"] = [
         item for item in candidate["limitations"]
-        if not (item["issue"].startswith(SOURCE_LABEL_OVERRIDE_NOTE)
-                and item["needed_evidence"] == SOURCE_LABEL_OVERRIDE_EVIDENCE)
+        if item["needed_evidence"] != SOURCE_LABEL_OVERRIDE_EVIDENCE
     ]
     if override:
-        problems = override["problems"]
-        affected = list(dict.fromkeys(problem["column"] for problem in problems))
-        detail = "; ".join(
-            problem["column"] + " (codes " + ", ".join(problem["codes"]) + ")"
-            for problem in problems
-        )
-        candidate["limitations"].append({
-            "affected_refs": affected,
-            "issue": SOURCE_LABEL_OVERRIDE_NOTE + detail + ".",
-            "needed_evidence": SOURCE_LABEL_OVERRIDE_EVIDENCE,
-        })
+        start = (SOURCE_LABEL_PERSON_NOTE
+                 if override.get("basis") == "person_instruction" else "")
+        for column, text in override["flags"].items():
+            candidate["limitations"].append({
+                "affected_refs": [column],
+                "issue": start + text,
+                "needed_evidence": SOURCE_LABEL_OVERRIDE_EVIDENCE,
+            })
     if candidate == session._draft:
         return
     if candidate.get("status") == "partial" and not candidate["limitations"]:
@@ -1469,25 +1481,31 @@ def _validate_candidate(
     # there showing how those missing labels map to the labels in the
     # questionnaire or codebook". The message holds codes, ids and pages,
     # never a label text.
+    # CHANGED (2026-10-17, the label checks flag): a fault of the rule never
+    # refuses the proposal, in the fill and in [s]. It becomes a flag that
+    # the proposal, the acceptance receipt and the card keep. Owner,
+    # 2026-10-17: "Please stop having so strict checks. Remove the checks.
+    # Checking the page and the code, and letting that block the proposal."
+    # Only an item of the check that is not a fault of the label rule still
+    # refuses.
     if semantic_check is not None \
             and proposal.get("status") in {"proposed", "partial"}:
         found = semantic_check(proposal)
         if found:
-            if not person_basis or any(
-                    not isinstance(problem, source_labels.Problem)
-                    or problem.kind not in {"no_label", "quote_not_found"}
-                    for problem in found):
+            if any(not isinstance(problem, source_labels.Problem)
+                   or problem.kind not in {"no_label", "quote_not_found"}
+                   for problem in found):
                 raise _CandidateValidationError(
                     source_labels.problem_message(found),
                     locations=source_labels.problem_pointers(found),
                     error_count=len(found),
                 )
-            # A requested card revision can use the person's interpretation.
             # Keep the failed evidence check in the acceptance receipt so the
             # card flags it, including after a restart. This does not change
             # source labels or claim that the document was verified.
             result["source_label_override"] = {
-                "basis": "person_instruction",
+                "basis": "person_instruction" if person_basis else "label_check",
+                "flags": source_labels.flag_texts(found, proposal.get("variable")),
                 "problems": [{
                     "kind": problem.kind,
                     "column": problem.column,

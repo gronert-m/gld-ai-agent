@@ -184,6 +184,18 @@ proposal therefore has a label for every observed mapped code. Owner,
 2026-10-01: "How did it know that 1 is no education?". A column whose profile
 is withheld (for example free text) is not gated.
 
+CHANGED (2026-10-17, the label checks flag): the recode label rule never
+refuses a proposal, in the fill and in the [s] revision. Each fault becomes
+a label flag (`source_labels.flag_texts`): one limitation for each column,
+with every code, in plain words, and with the needed_evidence
+`source_labels.FLAG_EVIDENCE`. The proposal, the acceptance receipt
+(`source_label_override`, basis `label_check` or `person_instruction`) and
+the card keep it. The code keeps the agent's mapping, and the person
+decides on the card. An accepted proposal can therefore map an observed
+code with no checked label. Owner, 2026-10-17: "Please stop having so
+strict checks. Remove the checks. Checking the page and the code, and
+letting that block the proposal."
+
 CHANGED (2026-10-05, the subnatid1 rule "code - name"): the code - name rule
 runs at acceptance in the fill session, after every other check
 (`code_name.py`, `proposal_transport._apply_code_rule`). In a subnatid1

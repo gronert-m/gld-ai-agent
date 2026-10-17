@@ -20,6 +20,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The label checks flag a proposal and never stop it (hash: pending)
+
+What changed: the **recode label rule** no longer refuses a proposal. Before,
+the fill refused a recode when a stored code had no value label and no
+cited source, or when code did not find the quote of the cited label on its
+page. The agent then had to repair the proposal. Now the fill and the [s]
+revision accept such a proposal, and the code keeps the agent's mapping.
+Each fault becomes a **label flag**: one NOTES line for each column, with
+every code and no cut. Two examples (invented):
+
+`limit: Code 9 of q31 has no value label and no cited source. The agent
+mapped it to 1 Paid employee.`
+
+`limit: The labels of codes 4 and 5 of q31 come from page 12 of
+codebook.pdf. Code did not find the quote on that page.`
+
+The proposal keeps the flag, so the acceptance receipt, a restart and a copy
+for rebuilt inputs keep it too. A later proposal whose labels check loses
+the flag. As any limitation does, the flag gives the card the check status
+"review", and [a] approves the card as usual. Schema, contract and data
+checks still refuse a proposal. The fill prompts did not change, so saved
+work does not need a new paid run. The agent can still give a quote, and a
+quote that code does not find gives the flag.
+
+Why: the owner, 2026-10-17: "Wait, didn't we have a conversation about not
+being too strict with the field agent? Because the field agent requires
+that during the checks, for the checks to accept the field agent's
+proposal, it has to show a valid quote. And I said, I don't want that
+rule. I only want the page." and then "Please stop having so strict
+checks. Remove the checks. Checking the page and the code, and letting
+that block the proposal." Since 2026-10-16 only a card revision that the
+person asked for got a warning in place of the refusal.
+
+What you will see differently: a card whose labels did not check now shows
+for your decision with the label flag in NOTES, where before the fill
+stopped or spent requests on repairs. A card revision that you asked for
+starts its flag with "Applied at your request. Source labels could not be
+verified automatically." and then gives the same plain words.
+
 ## A chat message can hold several lines (hash: pending)
 
 What changed: in the readiness, prep, plan and doc-check chats, in wba and
