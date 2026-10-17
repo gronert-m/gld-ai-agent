@@ -1427,11 +1427,16 @@ def main() -> None:
 
     ui.banner(f"wba (World Bank gateway, {runner.model}) - workspace: "
               f"{workspace}")
+    # CHANGED (2026-10-16, multi-line messages): one dim line of the keys
+    # of a message, on a terminal that reads several lines.
+    ui.multiline_hint()
     print("Every write, move, copy, and command needs your typed yes. "
           "Type 'usage' for tokens, 'exit' to leave.\n")
     while True:
         try:
-            user = ui.ask("wba> ").strip()
+            # CHANGED (2026-10-16, multi-line messages): a message can hold
+            # several lines (ui.ask_message), as in the readiness chat.
+            user = ui.ask_message("wba> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break

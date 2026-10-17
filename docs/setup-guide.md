@@ -587,6 +587,15 @@ The screen goes through these steps:
    with the command to run.
 7. **The chat.** The chat opens with the prompt `you>`. You can ask about the
    survey and its reports. Each answer is billable. Type `exit` to leave.
+   In every chat and in the [s] talk of a card, Enter sends the message, and
+   Alt+Enter or Ctrl+J starts a new line. A paste keeps its lines. Windows
+   Terminal uses Alt+Enter for full screen by default. To free the key, open
+   **Settings**, then **Actions**, find **Toggle fullscreen**, and delete its
+   Alt+Enter key. Ctrl+J always works. The keys need the `prompt_toolkit`
+   package. The installer of [windows-install.md](windows-install.md)
+   installs it. In a checkout of step 4, type
+   `python -m pip install prompt_toolkit==3.0.51`. Without the package, each
+   message is one line.
 
 The results are in `Work\harmonization-readiness` in the harmonized folder.
 The `metadata` folder holds the data check reports. The `docreview` folder
