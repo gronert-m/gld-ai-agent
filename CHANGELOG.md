@@ -20,6 +20,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A failed start of gld no longer leaves its session lock open (hash: pending)
+
+What changed: when gld cannot read its own state file at the start of a
+command (for example `current.json` is missing), it now closes the session
+lock and removes its lock file before it prints the error. Before, the lock
+file stayed open until Python cleaned it up, and on Windows the lock file
+stayed in the sessions folder.
+
+Why: the Windows installer checks of 2026-10-18 failed on this. The new test
+of the launcher error file saw a Python warning about the open lock file
+next to the one-line error.
+
+What you will see: nothing new. The error message is the same one line.
+
 ## The record of the assembled dataset follows the file (hash: pending)
 
 What changed: the harmonization run always uses the assembled dataset that

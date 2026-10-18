@@ -196,7 +196,15 @@ def session(root):
     path = root / "sessions" / f"{os.getpid()}-{uuid.uuid4().hex}.lock"
     with FileLock(root / "gate.lock"):
         lock = FileLock(path)
-        state = current(root)
+        try:
+            state = current(root)
+        except BaseException:
+            # The read of current.json can fail, for example on a missing
+            # file. Close the session lock and remove its file here, because
+            # the finally below does not run yet.
+            lock.close()
+            path.unlink(missing_ok=True)
+            raise
     try:
         yield state
     finally:
