@@ -247,11 +247,16 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _doc_files(survey: Path, folder: str, extensions: frozenset[str]) -> list[Path]:
+def _doc_files(survey: Path, folder: str, extensions: frozenset[str],
+               save: bool = True) -> list[Path]:
+    """The files of one Doc folder. ``save`` False writes no saved
+    document hashes (CHANGED 2026-10-17, doc map before the find: the
+    preview of the plan page writes no file)."""
     import progress  # noqa: PLC0415
 
     try:
-        return list(progress.doc_folder_files(survey, folder, extensions))
+        return list(progress.doc_folder_files(survey, folder, extensions,
+                                              save=save))
     except OSError:
         return []
 
@@ -266,12 +271,12 @@ def _reviews(survey: Path) -> dict[str, tuple[Any, Any]]:
         return {}
 
 
-def _codebooks(survey: Path) -> tuple[Any, ...]:
+def _codebooks(survey: Path, save: bool = True) -> tuple[Any, ...]:
     """The DDI codebooks of the survey (document_access), or ()."""
     try:
         import document_access  # noqa: PLC0415
 
-        return tuple(document_access._codebooks(survey).found)
+        return tuple(document_access._codebooks(survey, save).found)
     except Exception:  # noqa: BLE001 - no codebook
         return ()
 
@@ -289,14 +294,14 @@ def _ddi_made(books: tuple[Any, ...], path: Path, sha: str) -> bool:
         return False
 
 
-def has_questionnaire(survey: Path | str) -> bool:
+def has_questionnaire(survey: Path | str, *, save: bool = True) -> bool:
     """True when Doc/Questionnaires holds a file: a PDF, or another file of
     QUESTIONNAIRE_EXTENSIONS that is not empty. The rule is the one of the
     plan page (questionnaire_set.read_set). A file that cannot be measured
     counts, so a doubt keeps the rules of a survey with a questionnaire
     (Added 2026-10-17, codebook map)."""
     for path in _doc_files(Path(survey), QUESTIONNAIRES,
-                           frozenset({".pdf"}) | ROW_EXTENSIONS):
+                           frozenset({".pdf"}) | ROW_EXTENSIONS, save):
         if path.suffix.lower() == ".pdf":
             return True
         try:
@@ -325,9 +330,11 @@ def is_codebook_file(path: Path | str, doc_type: Any) -> bool:
     return is_codebook_type(doc_type) and Path(path).name.casefold() != readme
 
 
-def documents_to_map(survey: Path | str) -> list[Document]:
+def documents_to_map(survey: Path | str, *, save: bool = True) -> list[Document]:
     """The documents of the map, in the order Questionnaires then Technical,
-    each file once (by sha256). See the module note for the tiers.
+    each file once (by sha256). See the module note for the tiers. ``save``
+    False writes no saved document hashes (CHANGED 2026-10-17, doc map
+    before the find).
 
     CHANGED (2026-10-17, codebook map): with no questionnaire file, a
     Doc/Technical codebook, or a file with no doc-check type, is a codebook
@@ -335,20 +342,21 @@ def documents_to_map(survey: Path | str) -> list[Document]:
     types keep their rule."""
     survey = Path(survey)
     reviews = _reviews(survey)
-    books = _codebooks(survey)
+    books = _codebooks(survey, save)
     held_bare: list[bool] = []
 
     def bare() -> bool:
         # Measured once, and only when a Doc/Technical file could be a
         # codebook, so a survey with a questionnaire walks no folder more.
         if not held_bare:
-            held_bare.append(not has_questionnaire(survey))
+            held_bare.append(not has_questionnaire(survey, save=save))
         return held_bare[0]
 
     found: list[Document] = []
     seen: set[str] = set()
     for folder in (QUESTIONNAIRES, TECHNICAL):
-        for path in _doc_files(survey, folder, frozenset({".pdf"}) | ROW_EXTENSIONS):
+        for path in _doc_files(survey, folder, frozenset({".pdf"}) | ROW_EXTENSIONS,
+                               save):
             try:
                 if path.stat().st_size < 1:
                     continue
@@ -537,14 +545,19 @@ def _groups(chunks: list[Chunk]) -> list[list[Chunk]]:
 
 def prepare(survey: Path | str, *, folder: Path | str | None = None,
             documents: list[Document] | None = None,
-            copy_from_siblings: bool = True) -> Plan:
+            copy_from_siblings: bool = True, save: bool = True) -> Plan:
     """Build and save the free outlines, copy the maps of the same files
-    from the other surveys, and plan the call groups. No model call."""
+    from the other surveys, and plan the call groups. No model call.
+
+    CHANGED (2026-10-17, doc map before the find): ``save`` False gives the
+    same plan and writes no file: no outline, no copy, no free block map
+    and no saved document hash. The plan page of the harmonization run
+    reads the plan this way before its yes (harmonization/doc_map_step)."""
     survey = Path(survey)
     folder = Path(folder) if folder is not None else store.folder_for(survey)
     plan = Plan(survey=survey, folder=folder,
                 documents=list(documents if documents is not None
-                               else documents_to_map(survey)))
+                               else documents_to_map(survey, save=save)))
     current = prompt_sha256()
     chunks: list[Chunk] = []
     for document in plan.documents:
@@ -559,7 +572,8 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
             same = held is not None and store.is_valid(held, current) and all(
                 held.get(key) == record.get(key) for key in ("status", "blocks", "reading"))
             if not same:
-                store.save(folder, record)
+                if save:
+                    store.save(folder, record)
                 plan.outlined.append(document.file)
             if record["status"] == store.MAPPED:
                 plan.coded.append(document.file)
@@ -582,7 +596,8 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
                 copy["document"]["file"] = document.file
                 copy["document"]["folder"] = document.folder
                 copy.setdefault("receipt", {})["copied_from"] = str(source)
-                store.save(folder, copy)
+                if save:
+                    store.save(folder, copy)
                 document.reading = copy.get("reading", {"mode": "pages", "measures": {
                     "pages": copy.get("document", {}).get("pages", 0)}})
                 if copy.get("status") == store.MAPPED:
@@ -597,14 +612,16 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
             # No map, or a stale outline: the free outline is saved at once.
             # A stale model map stays until a new part is accepted
             # (_save_part), so a "no" loses nothing that was paid for.
-            store.save(folder, record)
+            if save:
+                store.save(folder, record)
             plan.outlined.append(document.file)
             held = None
         elif stale_model or held.get("status") == store.OUTLINE_ONLY:
             if not stale_model and held.get("reading", {}).get("reason") != "fallback":
                 # A free setting change can change how an outline is read.
                 # Keep a failed paid map in pages mode until a new map works.
-                store.save(folder, record)
+                if save:
+                    store.save(folder, record)
             held = None
         if document.reading.get("mode") == "attach":
             continue
