@@ -1068,7 +1068,15 @@ class QuestionnaireToolProvider:
         if self._files:
             schemas.append(_file_tool_schema(self.file_ids))
         if self.block_maps:
-            schemas.append(self._blocks_module().tool_schema())
+            # CHANGED (2026-10-17, codebook map): the maps of codebooks give
+            # the codebook words and their document ids. A question map
+            # keeps the schema of before.
+            module = self._blocks_module()
+            if all(module.is_codebook(held) for held in self.block_maps.values()):
+                schemas.append(module.tool_schema(
+                    codebook=True, document_ids=list(self.block_maps)))
+            else:
+                schemas.append(module.tool_schema())
         return schemas
 
     def full_attachments(self) -> list[dict[str, str]]:
@@ -1501,6 +1509,46 @@ class QuestionnaireToolProvider:
         import docmap_blocks
         return docmap_blocks
 
+    def _read_file_blocks(self, blocks: Any, document_id: str, held: Mapping[str, Any],
+                          asked: list[Any]) -> PageRead:
+        """The variable blocks of a codebook file that is not a PDF (Added
+        2026-10-17, codebook map). A block holds rows of the file, which is
+        its page 1; the rows read count toward the read budget of the file
+        tool, and the text counts as shown for the check of a cited row. A
+        file that does not read gives the file tool."""
+        found = self.rows(document_id)
+        if found.problem is not None:
+            return PageRead("Map unavailable: read the file with "
+                            f"{FILE_TOOL}.", False)
+        text = blocks.block_lines(found.rows)
+        entries: list[dict[str, Any]] = []
+        fresh = False
+        for name in asked:
+            chosen = blocks.select_variables(held.get("blocks", []), [name])
+            if not chosen:
+                entries.append({"block_id": name, "note": "not in the map"})
+            for block in chosen:
+                key = (document_id, block["block_id"], 1)
+                if key in self._block_reads:
+                    entries.append({"block_id": block["block_id"],
+                                    "note": "already read; use the file tool if needed"})
+                    continue
+                if self.whole_read_chars >= FILE_READ_BUDGET_CHARS:
+                    entries.append({"block_id": block["block_id"],
+                                    "note": PAGE_BUDGET_REFUSAL.format(budget=FILE_READ_BUDGET_CHARS)})
+                    continue
+                entry = blocks.excerpt(block, 1, text)
+                entry["note"] = (f"rows {entry['lines']} of {entry['lines_on_page']}: read "
+                                 f"the file with {FILE_TOOL} if the entry looks cut")
+                entry["citation"] = _file_citation(document_id)
+                entry.pop("page", None)
+                self._block_reads.add(key)
+                self._show(document_id, entry["text"])
+                self.whole_read_chars += len(entry["text"])
+                entries.append(entry)
+                fresh = True
+        return PageRead(_canonical_json(entries), fresh)
+
     def read_blocks(self, arguments: Mapping[str, Any], *, request: int | None = None) -> PageRead:
         """Read line pointers through the existing page budget and citation path."""
         blocks = self._blocks_module()
@@ -1513,11 +1561,17 @@ class QuestionnaireToolProvider:
             return PageRead("not in the map", False)
         if not blocks.has_blocks(held):
             return PageRead("Map unavailable: read whole pages with read_questionnaire_pages.", False)
+        if document_id in self._files:
+            return self._read_file_blocks(blocks, document_id, held, asked)
+        codebook = blocks.is_codebook(held)
         entries, images = [], []
         fresh = False
         try:
             for name in asked:
-                chosen = blocks.select(held.get("blocks", []), [name])
+                # CHANGED (2026-10-17, codebook map): a codebook finds a
+                # variable name in any case, with its repeats.
+                chosen = (blocks.select_variables(held.get("blocks", []), [name]) if codebook
+                          else blocks.select(held.get("blocks", []), [name]))
                 if not chosen:
                     entries.append({"block_id": name, "note": "not in the map"})
                 for block in chosen:
@@ -3451,9 +3505,18 @@ class VariableAgentSession:
         # with a document list its holder and the attached PDFs.
         self._holder = (documents.holder() if documents is not None
                         else self.shared_payload)
+        # CHANGED (2026-10-17, codebook map): with no questionnaire file,
+        # the fill reads the variable blocks of the codebooks, as the find
+        # does (DocumentSet.codebook_maps). A survey with a questionnaire
+        # has none, so its fill keeps its tools.
+        codebook_maps = getattr(documents, "codebook_maps", None)
+        if not isinstance(codebook_maps, Mapping):
+            codebook_maps = None
         questionnaire_tools = QuestionnaireToolProvider(
             self._holder, questionnaire_paths, page_form="once",
             attached=documents.attached if documents is not None else None,
+            block_maps=codebook_maps or None,
+            map_folder=getattr(documents, "map_folder", None) if codebook_maps else None,
         )
         questionnaire_tools.progress = lambda text: self._tell(action=text)
         manifest = questionnaire_tools.manifest

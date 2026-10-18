@@ -38,11 +38,26 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
 SCHEMA = 1
+
+# The waits between the tries of a log read, in seconds: 3 tries.
+# Added (2026-10-17, owner's report): on the work laptop the read of
+# data_log.jsonl failed with errno 22, and the run stopped. The file was a
+# OneDrive online-only file (attributes 4199968: recall on data access,
+# offline, reparse point, sparse, archive) that Windows could not download.
+# OneDrive can download the file between two tries. The tests patch
+# ``sleep``, as they patch file_retry.sleep.
+READ_WAITS = (0.5, 0.5)
+sleep = time.sleep
+# The Windows file attributes of a OneDrive online-only file
+# (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS and FILE_ATTRIBUTE_OFFLINE).
+RECALL_ON_DATA_ACCESS = 0x400000
+OFFLINE = 0x1000
 
 # The logs. The value is what the Markdown calls itself.
 # CHANGED (2026-10-07, calculation tool): the calculation log, calc_log.jsonl
@@ -167,16 +182,88 @@ class RunLog:
         os.replace(tmp, self.markdown_path)
 
 
+def online_only_note(path: Path | str) -> str:
+    """The OneDrive sentences for a file that OneDrive keeps online only.
+
+    "" when the file has neither attribute (RECALL_ON_DATA_ACCESS,
+    OFFLINE). The check never raises: macOS and Linux have no
+    st_file_attributes, and a stat that fails says nothing more. Added
+    2026-10-17 (owner's report).
+    """
+    try:
+        attributes = int(getattr(os.stat(path), "st_file_attributes", 0)
+                         or 0)
+        online_only = bool(attributes & (RECALL_ON_DATA_ACCESS | OFFLINE))
+        folder = Path(path).parent
+    except Exception:  # noqa: BLE001 - the note never adds an error
+        return ""
+    if not online_only:
+        return ""
+    return ("OneDrive keeps this file online only, and Windows could not "
+            "download it. In File Explorer, right-click the folder "
+            f"{folder} and choose Always keep on this device, then run "
+            "again.")
+
+
+class LogReadError(OSError):
+    """A log that the system did not let the run read after the last try.
+
+    The message names the file and the error of the last try, and the
+    OneDrive sentences of online_only_note when they apply. ``errno`` is
+    the errno of the last error, ``original`` is that error, and ``note``
+    is the OneDrive text ("" when it does not apply).
+    """
+
+    def __init__(self, path: Path, error: OSError, tries: int) -> None:
+        words = error.strerror or str(error) or type(error).__name__
+        note = online_only_note(path)
+        message = (f"The run could not read {path} after {tries} tries: "
+                   f"{words}." + (f" {note}" if note else ""))
+        if error.errno is None:
+            super().__init__(message)
+        else:
+            super().__init__(error.errno, message)
+        self.path = path
+        self.original = error
+        self.note = note
+
+
+def _read_log_text(path: Path) -> str | None:
+    """The text of a log, or None when there is no file.
+
+    A read that fails with OSError is tried again after the READ_WAITS.
+    Then LogReadError is raised. The error is not swallowed: the callers
+    of read_entries rely on the full history.
+    """
+    for wait in (*READ_WAITS, None):
+        try:
+            if not path.is_file():
+                return None
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            if wait is None:
+                raise LogReadError(path, error, len(READ_WAITS) + 1) \
+                    from error
+            sleep(wait)
+    return None
+
+
 def read_entries(path: Path | str) -> Iterator[dict[str, Any]]:
     """Every entry in a log file, oldest first, header excluded.
 
     A line that will not parse is skipped. One corrupt line must not hide
     the rest of the history, which is the whole reason for a line format.
+
+    CHANGED (2026-10-17, owner's report): a read that the system refuses
+    is tried again (_read_log_text). After the last try, LogReadError names
+    the file, and OneDrive when the file is online only. Before, the bare
+    "[Errno 22] Invalid argument" stopped the run.
     """
     path = Path(path)
-    if not path.is_file():
+    text = _read_log_text(path)
+    if text is None:
         return
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line:
             continue

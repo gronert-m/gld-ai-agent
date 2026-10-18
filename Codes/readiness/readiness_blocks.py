@@ -574,10 +574,13 @@ def rerun_hooks(view: blocks.Blocks, why_not: str
                            Callable[[str], str]]:
     """The panel and the prompt of a paid doc check again
     (fresh_checks.rerun_doc_check), in the block: one question line, the
-    cost facts one a line, and the one prompt form."""
+    cost facts one a line, and the one prompt form.
+
+    CHANGED (2026-10-17, later list): the panel keeps every line that is
+    not blank. It also dropped a line that started with "Yes, y or yeah",
+    but no box prints that sentence since 2026-10-16 (0700e15c)."""
     def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
-        facts = [line.strip() for line in lines[1:]
-                 if line.strip() and not line.startswith("Yes, y or yeah")]
+        facts = [line.strip() for line in lines[1:] if line.strip()]
         view.question("Run the doc check again? It is billable, and back "
                       "cannot undo it.", facts)
 
@@ -887,7 +890,10 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
         view.label("DOC MAP", view.state_text(blocks.NOT_RUN))
         view.flag(run.map_line[0].upper() + run.map_line[1:] + ". Read by pages.")
         return
-    mapped = [document for document in plan.documents if document.model]
+    # CHANGED (2026-10-17, codebook map): a codebook of a survey with no
+    # questionnaire file shows too; a row codebook gets its blocks for free.
+    mapped = [document for document in plan.documents
+              if document.model or getattr(document, "codebook", False)]
     if not mapped:
         return
     view.label("DOC MAP", f"{len(mapped):,} "

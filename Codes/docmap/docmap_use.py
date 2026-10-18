@@ -153,9 +153,37 @@ def _model_routing(held: Mapping[str, Any]) -> bool:
     return False
 
 
+CODEBOOK_HINT = ("one block for each variable: its name, its label and its "
+                 "value codes. Call read_blocks with variable names as block ids.")
+
+
+def _codebook_entry(item: Mapping[str, Any], held: Mapping[str, Any],
+                    agent: str) -> dict[str, Any]:
+    """The slice entry of a codebook map (Added 2026-10-17, codebook map).
+    It names the variable blocks of the agent when the model listed them,
+    and never gives a "none" hint: a row codebook has no agent list."""
+    entry: dict[str, Any] = {
+        "document_id": str(item.get("id")),
+        "file": PurePosixPath(str(item.get("ref"))).name,
+        "reading": "blocks", "codebook": CODEBOOK_HINT,
+        "variables": blocks.question_count(held),
+    }
+    if held.get("status") == store.PARTIAL:
+        entry["map"] = "partial: some pages are not mapped"
+    section = (held.get("sections") or {}).get(agent) or {}
+    if section.get("blocks"):
+        entry["blocks"] = list(section["blocks"])
+        pages = _pages_of(section.get("pages"))
+        if pages:
+            entry["pages"] = _ranges(pages)
+    return entry
+
+
 def _entry(item: Mapping[str, Any], held: Mapping[str, Any], agent: str,
            recall: Mapping[str, Any] | None, extra_agent: str | None = None) -> dict[str, Any]:
     """The slice entry of one mapped document."""
+    if blocks.is_codebook(held):
+        return _codebook_entry(item, held, agent)
     refuted = set((recall or {}).get("refuted") or [])
     entry: dict[str, Any] = {
         "document_id": str(item.get("id")),
@@ -243,10 +271,20 @@ def slice_for(survey: Path | str, documents: Any, agent: str, *,
         recall = _latest_recall(where)
         mapped: list[dict[str, Any]] = []
         missing: list[str] = []
+        # CHANGED (2026-10-17, codebook map): a codebook map counts only
+        # when the document set holds it (document_access gives it to a
+        # survey with no questionnaire file). The set also holds the free
+        # map of a row codebook, which code builds in memory.
+        given = getattr(documents, "block_maps", None) or {}
         for item in _manifest_items(documents):
             sha = str(item.get("sha256"))
             held = store.load(where, sha)
             ref = PurePosixPath(str(item.get("ref")))
+            codebook = given.get(str(item.get("id")))
+            if codebook is not None and blocks.is_codebook(codebook):
+                held = held if blocks.is_codebook(held) else codebook
+            elif blocks.is_codebook(held):
+                held = None
             if held is not None and held.get("status") in store.MODEL_STATUSES \
                     and store.is_valid(held, current):
                 mapped.append(_entry(item, held, str(agent),
@@ -320,6 +358,11 @@ def recall_check(survey: Path | str, documents: Any, agent: str,
             if held is None or held.get("status") not in store.MODEL_STATUSES \
                     or not store.is_valid(held, current):
                 continue
+            if blocks.is_codebook(held) and str(item.get("id")) not in (
+                    getattr(documents, "block_maps", None) or {}):
+                # CHANGED (2026-10-17, codebook map): a codebook map that the
+                # document set does not hold is not checked.
+                continue
             pages = held_cited["pages"]
             section = (held.get("sections") or {}).get(str(agent))
             if sections is not None:
@@ -376,7 +419,8 @@ def recall_lines(folder: Path | str) -> list[str]:
             continue
         name = held["document"]["file"]
         mode = held.get("reading", {}).get("mode", "pages")
-        detail = (f"by question   {blocks.question_count(held)} mapped" if blocks.has_blocks(held)
+        detail = (f"by {'variable' if blocks.is_codebook(held) else 'question'}   "
+                  f"{blocks.question_count(held)} mapped" if blocks.has_blocks(held)
                   else "whole" if mode == "attach" else "by page")
         flags = held.get("flags", [])
         found.append(f"{name}   {detail}" + ("   no flag" if not flags else ""))

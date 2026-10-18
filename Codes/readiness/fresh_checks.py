@@ -32,6 +32,7 @@ the data log, as run_doc_check writes it.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -66,6 +67,9 @@ KIND_WORDS = {
     "filed": "filed", "doc_promoted": "copied to _A_GLD",
     "readme_moved": "ReadMe moved", "readme_written": "note written",
 }
+# The item of changes_since for a log whose changes the run cannot tell:
+# "unknown:data_log.jsonl". changes_line says so in words.
+UNKNOWN = "unknown:"
 CHANGES_FILENAME = "chat_changes.json"
 CONVERSIONS_FILENAME = "conversion_history.json"
 DATA_TIMEOUT_SECONDS = 900
@@ -76,8 +80,63 @@ DATA_TIMEOUT_SECONDS = 900
 # ---------------------------------------------------------------------------
 
 
-def _count_entries(path: Path) -> int:
-    return sum(1 for _ in runlog.read_entries(path))
+def _say_dim(text: str) -> None:
+    """One dim line on the screen of the run: a dim line of the block on
+    the vertical screen, and an indented dim line on the long screen
+    (GLD_SCREEN=long). A screen that fails prints the plain text."""
+    try:
+        if os.environ.get("GLD_SCREEN", "").strip().casefold() == "long":
+            import ui  # noqa: PLC0415
+
+            ui.styled("   " + text, "dim")
+            return
+        import blocks  # noqa: PLC0415
+        import child_screen  # noqa: PLC0415
+
+        blocks.Blocks(child_screen.Screen(sys.stdout)).dim(text)
+    except Exception:  # noqa: BLE001 - a flag line never stops the run
+        print(text)
+
+
+def _error_words(error: OSError) -> str:
+    """The error of a log read, as "Windows error 22, Invalid argument"."""
+    cause = getattr(error, "original", error)
+    number = getattr(cause, "winerror", None) or cause.errno
+    words = cause.strerror or str(cause) or type(cause).__name__
+    if number is None:
+        return words
+    system = "Windows error" if os.name == "nt" else "error"
+    return f"{system} {number}, {words}"
+
+
+def _unreadable(path: Path, error: OSError,
+                say: Callable[[str], None] | None) -> None:
+    """The one flag line of a log that the run could not read. When
+    OneDrive keeps the file online only, the line also says how to keep
+    it on the computer (runlog.online_only_note)."""
+    note = getattr(error, "note", None)
+    if note is None:
+        note = runlog.online_only_note(path)
+    (say or _say_dim)(
+        f"{path.name} could not be read ({_error_words(error)}), so the run "
+        "cannot tell what an agent session changes in it. The run goes on."
+        + (f" {note}" if note else ""))
+
+
+def _count_entries(path: Path,
+                   say: Callable[[str], None] | None = None) -> int | None:
+    """The entry count of a log, or None when the run cannot read it.
+
+    CHANGED (2026-10-17, owner's report): an unreadable log no longer
+    stops the run. runlog.read_entries tries the read 3 times. Then the
+    mark is unknown (None), and one flag line names the file and the
+    error.
+    """
+    try:
+        return sum(1 for _ in runlog.read_entries(path))
+    except OSError as error:
+        _unreadable(path, error, say)
+        return None
 
 
 def _receipt_count(metadata_dir: Path) -> int:
@@ -102,23 +161,26 @@ def _last_conversion(metadata_dir: Path) -> str:
     return str(runs[-1].get("at_utc") or "")
 
 
-def log_marks(metadata_dir: Path | str) -> dict[str, Any]:
+def log_marks(metadata_dir: Path | str,
+              say: Callable[[str], None] | None = None) -> dict[str, Any]:
     """The place of each change record now, before an agent session opens.
 
     The entry count of each log, the length of the chat's receipt, and
     the time of the last conversion. changes_since reads what came after.
+    The count of a log that the run cannot read is None (unknown), and
+    ``say`` (default: a dim line on the screen) gets one flag line.
     """
     metadata_dir = Path(metadata_dir)
     return {
-        "data": _count_entries(metadata_dir / "data_log.jsonl"),
-        "doc": _count_entries(metadata_dir / "doc_log.jsonl"),
+        "data": _count_entries(metadata_dir / "data_log.jsonl", say),
+        "doc": _count_entries(metadata_dir / "doc_log.jsonl", say),
         "receipt": _receipt_count(metadata_dir),
         "conversion": _last_conversion(metadata_dir),
     }
 
 
-def changes_since(metadata_dir: Path | str,
-                  marks: dict[str, Any]) -> list[str]:
+def changes_since(metadata_dir: Path | str, marks: dict[str, Any],
+                  say: Callable[[str], None] | None = None) -> list[str]:
     """The changes the agent session made, as short words. [] for none.
 
     A change is a new log entry of a CHANGE_KINDS kind by the agent, with
@@ -126,12 +188,27 @@ def changes_since(metadata_dir: Path | str,
     chat's receipt, or a new conversion run. Each log change gives one
     item. The receipt and the conversion history give an item only when
     the logs gave none, so one change is not counted twice.
+
+    CHANGED (2026-10-17, owner's report): a log with an unknown mark
+    (None), or a log that the run cannot read now, gives the item
+    "unknown:<file>", never []. [] would say that nothing changed. A read
+    that fails now also gives one flag line to ``say``.
     """
     metadata_dir = Path(metadata_dir)
     items: list[str] = []
     for which in ("data", "doc"):
-        entries = list(runlog.read_entries(metadata_dir / f"{which}_log.jsonl"))
-        for entry in entries[int(marks.get(which) or 0):]:
+        path = metadata_dir / f"{which}_log.jsonl"
+        mark = marks.get(which, 0)
+        if mark is None:
+            items.append(UNKNOWN + path.name)
+            continue
+        try:
+            entries = list(runlog.read_entries(path))
+        except OSError as error:
+            _unreadable(path, error, say)
+            items.append(UNKNOWN + path.name)
+            continue
+        for entry in entries[int(mark or 0):]:
             if (entry.get("kind") in CHANGE_KINDS
                     and entry.get("actor") == AGENT_ACTOR
                     and entry.get("outcome", "done") == "done"):
@@ -145,12 +222,27 @@ def changes_since(metadata_dir: Path | str,
 
 
 def changes_line(items: list[str], who: str = "The agent") -> str:
-    """One line that names the changes: "The agent made 2 change(s) ..."."""
-    counts: dict[str, int] = {}
-    for item in items:
-        counts[item] = counts.get(item, 0) + 1
-    words = ", ".join(f"{n} {word}" for word, n in counts.items())
-    return f"{who} made {len(items)} change(s) ({words})."
+    """One line that names the changes: "The agent made 2 change(s) ...".
+
+    An unknown item (a log that the run could not read) gives the
+    sentence "The changes in data_log.jsonl are unknown, because the run
+    could not read it." (Added 2026-10-17).
+    """
+    unknown = [item[len(UNKNOWN):] for item in items
+               if item.startswith(UNKNOWN)]
+    known = [item for item in items if not item.startswith(UNKNOWN)]
+    parts: list[str] = []
+    if known or not unknown:
+        counts: dict[str, int] = {}
+        for item in known:
+            counts[item] = counts.get(item, 0) + 1
+        words = ", ".join(f"{n} {word}" for word, n in counts.items())
+        parts.append(f"{who} made {len(known)} change(s) ({words}).")
+    if unknown:
+        parts.append(f"The changes in {' and '.join(unknown)} are unknown, "
+                     "because the run could not read "
+                     f"{'it' if len(unknown) == 1 else 'them'}.")
+    return " ".join(parts)
 
 
 # ---------------------------------------------------------------------------

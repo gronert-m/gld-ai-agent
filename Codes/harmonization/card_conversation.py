@@ -1485,13 +1485,6 @@ def _stop_reason(error: BaseException) -> str:
     return section_session._safe_error_type(error)
 
 
-def _terminal(stream: Any) -> bool:
-    try:
-        return bool(stream.isatty())
-    except Exception:  # noqa: BLE001 - a closed or fake stream is no terminal
-        return False
-
-
 def terminal_screen(screen: Any) -> bool:
     """True when ``screen`` is the screen of a run on a terminal: a
     plan_page.Screen that reads the built-in input and writes its own lines
@@ -1499,13 +1492,13 @@ def terminal_screen(screen: Any) -> bool:
 
     Added (2026-10-16, multi-line messages). Only this screen reads the
     message of the talk with ui.ask_message. A test or a scripted screen
-    gives its own ``ask``, so it keeps screen.ask. plan_page.py is a file of
-    the document map, so this reads the two fields that Screen sets in its
-    __init__ (``_reads_input`` and ``_say``) and does not change Screen."""
-    return (getattr(screen, "_reads_input", False) is True
-            and getattr(screen, "_say", False) is None
-            and _terminal(sys.stdin)
-            and _terminal(getattr(screen, "stream", None)))
+    gives its own ``ask``, so it keeps screen.ask.
+
+    CHANGED (2026-10-17, later list): this reads the public property
+    plan_page.Screen.reads_terminal. Before, it read the private fields
+    ``_reads_input`` and ``_say`` of Screen. A screen with no such property
+    is no terminal screen."""
+    return getattr(screen, "reads_terminal", False) is True
 
 
 def _talk_message(screen: Any, terminal: bool) -> str | None:

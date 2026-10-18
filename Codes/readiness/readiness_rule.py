@@ -153,6 +153,10 @@ STEP_RERUN_DOC = ("Run the doc check again: run_doc_check in the readiness "
                   "chat, or run harmonization-readiness on the survey.")
 STEP_REPAIR_STORE = ("Repair waivers.json by hand. The chat does not write "
                      "to a corrupt store.")
+# Added 2026-10-17 (owner's report): the step of a run log that the run
+# cannot read (runlog.LogReadError). The reason names the file.
+STEP_READ_LOG = ("Make sure that the run can read the run log that the "
+                 "reason names. Then run harmonization-readiness again.")
 
 
 @dataclass
@@ -178,6 +182,9 @@ class Readiness:
     # One line per data file that a waiver moved to Data/Original/Archive
     # (added 2026-10-15, data waiver), from waiver_caveat.
     caveats: list[str] = field(default_factory=list)
+    # The reasons of the run logs that the run could not read (added
+    # 2026-10-17, owner's report). Each one is also in state_reasons.
+    unreadable: list[str] = field(default_factory=list)
 
     @property
     def reasons(self) -> list[str]:
@@ -224,6 +231,37 @@ def last_run(metadata_dir: Path | str, which: str) -> dict[str, Any] | None:
     history = runlog.History(metadata_dir, which)
     matches = [e for e in history.runs() if e.get("check") == CHECK_NAME[which]]
     return matches[-1] if matches else None
+
+
+def _read_last_run(metadata_dir: Path, which: str
+                   ) -> tuple[dict[str, Any] | None,
+                              runlog.LogReadError | None]:
+    """(the newest run entry, None), or (None, the error) when the run
+    cannot read the log. Added 2026-10-17 (owner's report)."""
+    try:
+        return last_run(metadata_dir, which), None
+    except runlog.LogReadError as error:
+        return None, error
+
+
+def _decide_unreadable(result: Readiness, which: str,
+                       error: runlog.LogReadError) -> None:
+    """The rows of a run log that the run cannot read: not ready.
+
+    The rule cannot see the last run of that check, so it never says
+    ready. The reason and the detail name the file and the error, and the
+    OneDrive sentences when they apply (runlog.online_only_note). Before
+    this, the error stopped the run before its verdict.
+    """
+    name = "data-check" if which == "data" else "doc-review"
+    text = error.strerror or str(error)
+    reason = f"{name}'s last recorded run is unknown. {text}"
+    result.unclean.append(which)
+    result.details[which] = text
+    result.state_reasons.append(reason)
+    result.unreadable.append(reason)
+    result._raise(NOT_READY)
+    result._step(STEP_READ_LOG)
 
 
 def last_check_state(metadata_dir: Path | str, which: str) -> str | None:
@@ -591,10 +629,20 @@ def decide_readiness(metadata_dir: Path | str, survey: Path | str,
     """
     metadata_dir = Path(metadata_dir)
     result = Readiness()
-    data_entry = last_run(metadata_dir, "data")
-    doc_entry = last_run(metadata_dir, "doc")
-    _decide_data(result, data_entry)
-    rerun_doc = _decide_doc(result, doc_entry)
+    # CHANGED (2026-10-17, owner's report): a run log that the run cannot
+    # read gives a not ready verdict that names the file. Before, the
+    # LogReadError stopped the run before its verdict.
+    data_entry, data_error = _read_last_run(metadata_dir, "data")
+    doc_entry, doc_error = _read_last_run(metadata_dir, "doc")
+    if data_error is None:
+        _decide_data(result, data_entry)
+    else:
+        _decide_unreadable(result, "data", data_error)
+    if doc_error is None:
+        rerun_doc = _decide_doc(result, doc_entry)
+    else:
+        _decide_unreadable(result, "doc", doc_error)
+        rerun_doc = False
     found = Path(doc_dir) if doc_dir else find_doc_dir(survey)
     if found is not None and not found.is_dir():
         found = None

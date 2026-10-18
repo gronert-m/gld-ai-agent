@@ -19,10 +19,30 @@ plan.json and replaces plan.json with it in one step. It writes no
 other file, and it creates <Work>/harmonization when it does not exist.
 
 ``confirmed_dataset_confirmation`` is the verifying reader. Every later
-harmonization step must get its dataset from it. It gives the saved path,
+harmonization step must get its dataset from it. It gives the path,
 fingerprint and current file identity, so downstream code does not hash the
 same large file again. ``confirmed_dataset_record`` and
 ``confirmed_dataset`` keep the earlier APIs.
+
+CHANGED (2026-10-18, dataset record): the file decides. On the work laptop
+a run stopped with "A trusted payload input is outside the survey folder:
+assembled.dta", while the file was in its place. The owner, 2026-10-17: "I
+think we're too strict, because obviously the assembled that data is
+there... The record should just be automatically created from there." He
+approved the plan with "Yes":
+
+* Every step uses the canonical file, <prep folder>/assembly/assembled.dta
+  (``canonical_dataset``). The reader no longer reads the saved path and no
+  longer compares the file with the saved record.
+* The dataset entry of plan.json is a record. ``save_current_dataset``
+  (the yes of the plan page) writes it again from the canonical file and
+  gives the change of the record, so the run shows one flag line.
+* Two things stop: a missing canonical file (MISSING_DATASET) and a symlink
+  or junction in its path. A file that changes during one read still stops.
+* The checks of a path inside the survey compare file identity and the
+  plain text of the paths (``same_place``, ``part_below``). Windows can give
+  one folder in another form: another case, the \\\\?\\ prefix, or another
+  root that leads to the same folder.
 
 The plan agent of milestone 1 is gone, and with it the plan choices (a
 skipped section, the benchmark fetch and a chosen dataset). A plan.json
@@ -50,6 +70,13 @@ for _folder in (HERE, CODES / "readiness", CODES / "questionnaire_index"):
 import file_retry  # noqa: E402
 
 FILE_NAME = "plan.json"
+# The canonical assembled dataset below the prep folder (Added 2026-10-18,
+# dataset record).
+ASSEMBLED_PARTS = ("assembly", "assembled.dta")
+# The one stop for a missing canonical file. It names the file and the step
+# that makes it.
+MISSING_DATASET = ("The assembled dataset {path} is missing. Run "
+                   "harmonization-prep on this survey first.")
 
 
 class DatasetError(Exception):
@@ -98,39 +125,90 @@ def _link_like(path: Path) -> bool:
     return path.is_symlink() or bool(junction and junction())
 
 
-def _inside(path: Path, root: Path) -> bool:
+# The prefixes of the Windows extended form of a path, and their plain form.
+_EXTENDED = (("\\\\?\\UNC\\", "\\\\"), ("\\\\?\\", ""),
+             ("//?/UNC/", "//"), ("//?/", ""))
+
+
+def plain_path(path: Path | str) -> Path:
+    """The path without the Windows extended prefix (\\\\?\\ or
+    \\\\?\\UNC\\). Added 2026-10-18 (dataset record): Windows can give the
+    final path of one folder in this form."""
+    text = os.fspath(path)
+    for prefix, plain in _EXTENDED:
+        if text.startswith(prefix):
+            return Path(plain + text[len(prefix):])
+    return Path(text)
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """(st_dev, st_ino) of an existing path, or None. An inode number of 0
+    proves nothing (some network file systems give 0), so it gives None."""
     try:
-        path.relative_to(root)
+        found = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    if not found.st_ino:
+        return None
+    return int(found.st_dev), int(found.st_ino)
+
+
+def same_place(first: Path | str, second: Path | str) -> bool:
+    """Whether two paths name one file or folder: the same plain text in the
+    case rule of this system (os.path.normcase), or the same file identity
+    (os.path.samefile compares the same st_dev and st_ino). Added 2026-10-18
+    (dataset record)."""
+    one, two = plain_path(first), plain_path(second)
+    if os.path.normcase(os.path.abspath(one)) \
+            == os.path.normcase(os.path.abspath(two)):
         return True
+    found = _identity(one)
+    return found is not None and found == _identity(two)
+
+
+def part_below(path: Path | str, root: Path | str) -> Path | None:
+    """The part of ``path`` below ``root``, or None when ``path`` is not
+    inside ``root``. The ancestor of ``path`` that is ``root`` is found by
+    ``same_place``, so another form of the same folder counts (/var and
+    /private/var on macOS; another case, the \\\\?\\ prefix or a drive
+    alias on Windows). Nothing is resolved, so a symlink inside ``root``
+    stays visible to the caller. Added 2026-10-18 (dataset record)."""
+    lexical = plain_path(os.path.abspath(plain_path(path)))
+    top = plain_path(root)
+    try:
+        return lexical.relative_to(top)
     except ValueError:
-        return False
+        pass
+    for ancestor in (lexical, *lexical.parents):
+        if same_place(ancestor, top):
+            return lexical.relative_to(ancestor)
+    return None
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """CHANGED (2026-10-18, dataset record): by ``part_below``. It compared
+    the text of the two paths only."""
+    return part_below(path, root) is not None
 
 
 def _lexical_path_inside(path: Path, survey: Path, *, what: str) -> Path:
-    """Check containment and links without following them first."""
-    lexical = Path(os.path.abspath(path))
-    try:
-        relative = lexical.relative_to(survey)
-    except ValueError:
-        # macOS exposes the same temporary folder through /var and
-        # /private/var; Windows can likewise expose one survey through a
-        # mapped drive. Find the lexical ancestor that is the survey itself,
-        # then retain the untouched path below that ancestor. Resolving the
-        # whole candidate here would hide a malicious symlink inside Work.
-        relative = None
-        for ancestor in (lexical, *lexical.parents):
-            try:
-                if os.path.samefile(ancestor, survey):
-                    relative = lexical.relative_to(ancestor)
-                    break
-            except OSError:
-                continue
-        if relative is None:
-            raise DatasetError(
-                f"The {what} is outside the survey folder."
-            ) from None
-        lexical = survey / relative
-    current = survey
+    """Check containment and links without following them first.
+
+    CHANGED (2026-10-18, dataset record): the survey is found by
+    ``part_below`` (text or file identity), and the path keeps its own form.
+    It was rebuilt below the resolved survey. The link check of each part
+    below the survey stays."""
+    lexical = plain_path(os.path.abspath(plain_path(path)))
+    # macOS exposes the same temporary folder through /var and /private/var;
+    # Windows can expose one survey in another form. Find the lexical
+    # ancestor that is the survey itself, then check the untouched path below
+    # that ancestor. Resolving the whole candidate here would hide a
+    # malicious symlink inside Work.
+    relative = part_below(lexical, survey)
+    if relative is None:
+        raise DatasetError(f"The {what} is outside the survey folder.")
+    current = lexical.parents[len(relative.parts) - 1] if relative.parts \
+        else lexical
     for part in relative.parts:
         current = current / part
         if _link_like(current):
@@ -163,14 +241,16 @@ def _safe_plan_path(survey: Path | str, *, create_parent: bool) -> tuple[Path, P
 
 
 def _safe_dataset_path(survey: Path, dataset: Path | str) -> Path:
+    """CHANGED (2026-10-18, dataset record): a missing file gives
+    MISSING_DATASET, which says to run harmonization-prep."""
     lexical = _lexical_path_inside(Path(dataset), survey,
                                    what="confirmed dataset")
     try:
         resolved = lexical.resolve(strict=True)
     except OSError:
-        raise DatasetError(f"The confirmed dataset {lexical} is missing.") from None
+        raise DatasetError(MISSING_DATASET.format(path=lexical)) from None
     if not resolved.is_file() or not _inside(resolved, survey):
-        raise DatasetError(f"The confirmed dataset {lexical} is missing.")
+        raise DatasetError(MISSING_DATASET.format(path=lexical))
     return resolved
 
 
@@ -180,6 +260,16 @@ def plan_file(survey: Path | str) -> Path:
     import question_index  # noqa: PLC0415
 
     return question_index.harmonization_folder(survey) / FILE_NAME
+
+
+def canonical_dataset(survey: Path | str) -> Path:
+    """<prep folder>/assembly/assembled.dta of the survey: the one file
+    that every harmonization step uses. Nothing is read or created here.
+    Added 2026-10-18 (dataset record): the file decides, not the text of
+    the saved path."""
+    import prep_paths  # noqa: PLC0415
+
+    return prep_paths.prep_folder(survey).joinpath(*ASSEMBLED_PARTS)
 
 
 def utc_now() -> str:
@@ -369,32 +459,45 @@ def _entry(held: object) -> dict | None:
     return entry
 
 
+def _saved_entry(survey: Path | str) -> tuple[bool, dict | None]:
+    """(plan.json exists, its dataset entry or None). A plan.json that
+    cannot be read, or that holds no valid entry, gives None. It never
+    raises and never writes. Added 2026-10-18 (dataset record)."""
+    try:
+        plan, _survey = _safe_plan_path(survey, create_parent=False)
+        held = json.loads(plan.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False, None
+    except (DatasetError, OSError, UnicodeDecodeError, ValueError):
+        return True, None
+    return True, _entry(held)
+
+
 def confirmed_dataset_confirmation(
     survey_dir: Path | str,
 ) -> DatasetConfirmation:
-    """Return the verified dataset path and its saved fingerprint record.
+    """Return the verified canonical dataset and its fingerprint.
 
     Every later harmonization step must get its dataset from this
-    function, and from no other place. It returns the saved path only
-    when the file still has the saved bytes and sha256. Otherwise it
-    raises DatasetError with one plain sentence that names the file:
-    plan.json is missing, cannot be read or holds no dataset, or the
-    dataset is missing or changed.
-    """
-    plan, survey = _safe_plan_path(survey_dir, create_parent=False)
+    function, and from no other place. It hashes the canonical file
+    (``canonical_dataset``) once, with the double read of
+    ``_confirmed_fingerprint``. It raises DatasetError with one plain
+    sentence that names the file: the file is missing, its path holds a
+    symlink or junction, it cannot be read, or it kept changing during the
+    read.
+
+    CHANGED (2026-10-18, dataset record): it read the saved path of
+    plan.json and stopped when plan.json was missing, held no dataset, or
+    held another size or sha256. Now the file decides. The record of
+    plan.json gives only its confirmation time, when it holds this file.
+    The reader writes nothing; the yes of the plan page writes the record
+    (``save_current_dataset``)."""
     try:
-        held = json.loads(plan.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise DatasetError(f"The plan file {plan} does not exist, so no "
-                           "dataset is confirmed.") from None
-    except (OSError, UnicodeDecodeError, ValueError):
-        raise DatasetError(f"The plan file {plan} cannot be read, so no "
-                           "dataset is confirmed.") from None
-    entry = _entry(held)
-    if entry is None:
-        raise DatasetError(f"The plan file {plan} holds no confirmed "
-                           "dataset.")
-    dataset = Path(entry["path"])
+        survey = Path(survey_dir).resolve(strict=True)
+    except OSError:
+        raise DatasetError(
+            f"The survey folder {survey_dir} does not exist.") from None
+    dataset = canonical_dataset(survey)
     try:
         dataset = _safe_dataset_path(survey, dataset)
         size, sha256, signature = _confirmed_fingerprint(dataset)
@@ -403,19 +506,59 @@ def confirmed_dataset_confirmation(
             f"The confirmed dataset {dataset} was still changing while it "
             "was verified."
         ) from None
+    except DatasetError:
+        raise
     except OSError as error:
         raise DatasetError(f"The confirmed dataset {dataset} is "
                            f"not readable ({type(error).__name__}).") from None
-    if (size, sha256) != (entry["bytes"], entry["sha256"]):
-        raise DatasetError(f"The confirmed dataset {dataset} changed after "
-                           "the yes on the plan page.")
+    _exists, entry = _saved_entry(survey)
+    same = entry is not None and (entry["bytes"], entry["sha256"]) \
+        == (size, sha256) and same_place(entry["path"], dataset)
     return DatasetConfirmation(
         path=dataset,
         bytes=size,
         sha256=sha256,
-        confirmed_at_utc=str(entry.get("confirmed_at_utc") or ""),
+        confirmed_at_utc=str(entry.get("confirmed_at_utc") or "")
+        if same else "",
         stat_signature=signature,
     )
+
+
+def save_current_dataset(
+    survey: Path | str,
+) -> tuple[DatasetConfirmation, dict | None]:
+    """Write the record of the canonical dataset and give its change.
+
+    Added 2026-10-18 (dataset record). The yes of the plan page calls it.
+    It reads the old entry of plan.json, then ``save_dataset`` hashes the
+    canonical file once and writes the entry again. The change is None when
+    no plan.json existed (the first yes) or when the old entry holds the
+    same file, size and sha256. Otherwise it is a value-free dict:
+
+    * ``why``: "missing" (plan.json holds no valid entry), "changed" (other
+      bytes or sha256) or "moved" (the same bytes in another place);
+    * ``old``: the sha256 and bytes of the old entry (not for "missing");
+    * ``new``: the sha256 and bytes of the file now.
+
+    A path in another form of the same file is no change. A missing file
+    and a link raise DatasetError, and plan.json stays as it is."""
+    existed, old = _saved_entry(survey)
+    token = save_dataset(survey, canonical_dataset(survey),
+                         retain_confirmation=True)
+    if not isinstance(token, DatasetConfirmation):  # pragma: no cover
+        raise DatasetError("The assembled dataset confirmation could not "
+                           "be retained.")
+    new = {"sha256": token.sha256, "bytes": token.bytes}
+    if not existed:
+        return token, None
+    if old is None:
+        return token, {"why": "missing", "new": new}
+    before = {"sha256": old["sha256"], "bytes": old["bytes"]}
+    if before != new:
+        return token, {"why": "changed", "old": before, "new": new}
+    if not same_place(old["path"], token.path):
+        return token, {"why": "moved", "old": before, "new": new}
+    return token, None
 
 
 def confirmed_dataset_record(survey_dir: Path | str) -> tuple[Path, dict]:

@@ -1,9 +1,16 @@
 """Build trusted, revisioned inputs for a harmonization section session.
 
-The builder sits before every model call.  It accepts only the dataset saved
-by :func:`plan_choices.confirmed_dataset`, proves that the successful assembly
-run belongs to the current assembly plan, profiles that dataset once, and
-writes model-facing JSON with relative references only.
+The builder sits before every model call.  It accepts only the canonical
+dataset verified by :func:`plan_choices.confirmed_dataset_confirmation`, proves
+that the successful assembly run belongs to the current assembly plan,
+profiles that dataset once, and writes model-facing JSON with relative
+references only.
+
+CHANGED (2026-10-18, dataset record): the file decides. The builder no longer
+reads the saved path of plan.json, and the saved path of the assembly run is
+no longer a stop. The checks of a path inside the survey compare file identity
+(plan_choices.same_place and part_below). Owner, 2026-10-17: "The record
+should just be automatically created from there."
 
 No model or network call happens here.  Rejected inputs leave the current
 pointer untouched.  A successful build is immutable and content addressed
@@ -230,13 +237,20 @@ def _validate_saved(name: str, value: Mapping[str, Any]) -> None:
 
 
 def _relative_ref(path: Path, root: Path) -> str:
-    """A POSIX reference confined to ``root``; never an absolute path."""
+    """A POSIX reference confined to ``root``; never an absolute path.
+
+    CHANGED (2026-10-18, dataset record): the resolved file is inside the
+    resolved root by file identity or the plain text of the paths
+    (plan_choices.part_below), so another form of the same folder passes."""
     try:
-        relative = path.resolve(strict=True).relative_to(root.resolve(strict=True))
-    except (OSError, ValueError):
+        relative = plan_choices.part_below(path.resolve(strict=True),
+                                           root.resolve(strict=True))
+    except OSError:
+        relative = None
+    if relative is None:
         raise PayloadBuildError(
             f"A payload source is outside the survey folder: {path.name}"
-        ) from None
+        )
     ref = relative.as_posix()
     if not ref or ref.startswith("/") or _WINDOWS_ABSOLUTE.match(ref):
         raise PayloadBuildError(f"A relative payload reference could not be made: {path.name}")
@@ -308,30 +322,19 @@ def _assembly_inputs(
     # confirmed_dataset() fingerprint a file reached through a symlinked prep
     # tree before this trust boundary has been checked.
     harmonization_root = _harmonization_output_root(survey)
-    confirmation_path = harmonization_root / plan_choices.FILE_NAME
-    _assert_trusted_input_file(confirmation_path, survey,
-                               direct_parent=harmonization_root)
-    confirmation_document, _ = _load_json_bytes(confirmation_path)
-    confirmation_entry = confirmation_document.get("dataset")
-    if not isinstance(confirmation_entry, dict) \
-            or not isinstance(confirmation_entry.get("path"), str) \
-            or not confirmation_entry["path"]:
-        raise PayloadBuildError("plan.json holds no confirmed dataset.")
-
+    # CHANGED (2026-10-18, dataset record): the file decides. The builder
+    # read plan.json here, checked its saved path as a trusted input and
+    # stopped when the in-process token differed from that record. On the
+    # work laptop that check stopped a run with "A trusted payload input is
+    # outside the survey folder: assembled.dta" while the file was in its
+    # place. Now the canonical file below is the one input. The record of
+    # plan.json follows the file (plan_choices.save_current_dataset).
     prep_lexical = harmonization_root.parent / prep_paths.PREP_DIRNAME
     assembly_lexical = prep_lexical / prep_paths.ASSEMBLY_FOLDER
     expected_lexical = assembly_lexical / "assembled.dta"
     expected_dataset = _assert_trusted_input_file(
-        expected_lexical, survey, direct_parent=assembly_lexical
-    )
-
-    confirmed_lexical = Path(confirmation_entry["path"])
-    if not confirmed_lexical.is_absolute():
-        raise PayloadBuildError(
-            "The confirmed dataset path in plan.json is not absolute."
-        )
-    _assert_trusted_input_file(
-        confirmed_lexical, survey, direct_parent=assembly_lexical
+        expected_lexical, survey, direct_parent=assembly_lexical,
+        missing=plan_choices.MISSING_DATASET.format(path=expected_lexical),
     )
     try:
         if confirmation is None:
@@ -348,10 +351,6 @@ def _assembly_inputs(
         raise PayloadBuildError(
             "The confirmed dataset changed or disappeared after confirmation."
         ) from None
-    if confirmed_entry != confirmation_entry:
-        raise PayloadBuildError(
-            "The in-process dataset confirmation does not match plan.json."
-        )
     dataset_stat = _verified_dataset_stat(
         dataset,
         expected_stat=confirmation.stat_signature,
@@ -359,11 +358,7 @@ def _assembly_inputs(
         expected_sha256=confirmation.sha256,
         changed_message="The confirmed dataset changed after it was verified.",
     )
-    try:
-        same_dataset = os.path.samefile(dataset, expected_dataset)
-    except OSError:
-        same_dataset = False
-    if not same_dataset:
+    if not plan_choices.same_place(dataset, expected_dataset):
         raise PayloadBuildError(
             "The confirmed dataset is not the assembled.dta produced by harmonization-prep."
         )
@@ -389,24 +384,12 @@ def _assembly_inputs(
             "The saved assembly was produced from a different assembly plan."
         )
 
-    saved = plan.get("saved") or final_run.get("saved")
-    if saved:
-        saved_path = Path(str(saved))
-        if not saved_path.is_absolute():
-            raise PayloadBuildError(
-                "The successful assembly run saved a non-absolute dataset path."
-            )
-        saved_path = _assert_trusted_input_file(
-            saved_path, survey, direct_parent=assembly_lexical
-        )
-        try:
-            same_saved = os.path.samefile(dataset, saved_path)
-        except OSError:
-            same_saved = False
-        if not same_saved:
-            raise PayloadBuildError(
-                "The successful assembly run names a different saved dataset."
-            )
+    # CHANGED (2026-10-18, dataset record): the saved path of the final
+    # assembly run ("saved") is a record of prep, and the builder never reads
+    # it. A prep run on another laptop, or in another form of the survey
+    # folder, writes other text, so a check of that text stopped good runs.
+    # The plan fingerprint above still binds the final run to this plan, and
+    # the canonical file is the one input.
 
     dataset_size = int(confirmed_entry["bytes"])
     dataset_sha = str(confirmed_entry["sha256"])
@@ -1433,48 +1416,46 @@ def _link_like(path: Path) -> bool:
 
 
 def _within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False
+    """CHANGED (2026-10-18, dataset record): by file identity or the plain
+    text of the paths (plan_choices.part_below). It compared the text
+    only, so another form of the same folder failed on Windows."""
+    return plan_choices.part_below(path, root) is not None
 
 
 def _assert_trusted_input_file(path: Path, survey: Path, *,
-                               direct_parent: Path) -> Path:
+                               direct_parent: Path,
+                               missing: str | None = None) -> Path:
     """Return a resolved regular file after checking its lexical path.
 
     Model-facing inputs must be the canonical files inside this survey, not
     files reached through a symlink or Windows junction. Checking each lexical
     component before ``resolve`` prevents a linked Work, prep, assembly, or
     final-file component from silently changing the trust root.
+
+    CHANGED (2026-10-18, dataset record): the file and its parent are inside
+    the survey when an ancestor is the survey by file identity or by the plain
+    text of the paths (plan_choices.part_below), for the survey as given and
+    for its strict resolve. Windows can give one folder in another form
+    (another case, the \\\\?\\ prefix, a final path through another root).
+    The parent check had no such fallback, and the path was rebuilt below the
+    resolved survey. ``missing`` is the message for a missing file.
     """
-    survey = survey.resolve(strict=True)
-    lexical = Path(os.path.abspath(path))
-    parent = Path(os.path.abspath(direct_parent))
-    try:
-        relative = lexical.relative_to(survey)
-    except ValueError:
-        relative = None
-        for ancestor in (lexical, *lexical.parents):
-            try:
-                if os.path.samefile(ancestor, survey):
-                    relative = lexical.relative_to(ancestor)
-                    break
-            except OSError:
-                continue
-        if relative is None:
-            raise PayloadBuildError(
-                f"A trusted payload input is outside the survey folder: {lexical.name}"
-            ) from None
-        lexical = survey / relative
-    try:
-        parent.relative_to(survey)
-    except ValueError:
+    real_survey = survey.resolve(strict=True)
+    lexical = plan_choices.plain_path(os.path.abspath(path))
+    parent = plan_choices.plain_path(os.path.abspath(direct_parent))
+
+    def below(candidate: Path) -> Path | None:
+        found = plan_choices.part_below(candidate, survey)
+        return found if found is not None \
+            else plan_choices.part_below(candidate, real_survey)
+
+    relative = below(lexical)
+    if relative is None or below(parent) is None:
         raise PayloadBuildError(
             f"A trusted payload input is outside the survey folder: {lexical.name}"
-        ) from None
-    current = survey
+        )
+    current = lexical.parents[len(relative.parts) - 1] if relative.parts \
+        else lexical
     for part in relative.parts:
         current = current / part
         if _link_like(current):
@@ -1486,10 +1467,11 @@ def _assert_trusted_input_file(path: Path, survey: Path, *,
         resolved = lexical.resolve(strict=True)
     except OSError:
         raise PayloadBuildError(
-            f"Required trusted input is missing: {lexical.name}"
+            missing or f"Required trusted input is missing: {lexical.name}"
         ) from None
-    if not resolved.is_file() or resolved.parent != resolved_parent \
-            or not _within(resolved, survey):
+    if not resolved.is_file() \
+            or not plan_choices.same_place(resolved.parent, resolved_parent) \
+            or below(resolved) is None:
         raise PayloadBuildError(
             f"A trusted payload input is outside its canonical folder: {lexical.name}"
         )
@@ -1497,15 +1479,17 @@ def _assert_trusted_input_file(path: Path, survey: Path, *,
 
 
 def _harmonization_output_root(survey: Path) -> Path:
-    """Resolve the canonical output root without following writable links."""
+    """Resolve the canonical output root without following writable links.
+
+    CHANGED (2026-10-18, dataset record): the root is inside the survey by
+    file identity or the plain text of the paths (plan_choices.part_below)."""
     root = Path(plan_choices.plan_file(survey)).parent.absolute()
-    try:
-        relative = root.relative_to(survey)
-    except ValueError:
+    relative = plan_choices.part_below(root, survey)
+    if relative is None:
         raise PayloadBuildError(
             "The survey's Work/harmonization folder is outside the survey."
-        ) from None
-    current = survey
+        )
+    current = root.parents[len(relative.parts) - 1] if relative.parts else root
     for part in relative.parts:
         current = current / part
         if current.exists() and _link_like(current):
