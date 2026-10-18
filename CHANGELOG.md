@@ -48,6 +48,12 @@ record of that file. The run no longer stops because the record differs.
   the file and says to run harmonization-prep), and a symlink or junction in
   the path of the file. A file that changes while the run reads it also stops
   the run, as before.
+- When prep made `assembled.dta` but the file is gone, the plan page says
+  "The assembled dataset file is missing. Run harmonization-prep on this
+  survey first." It said that part 1 prepares the data, but nothing did. A yes
+  then shows the stop message with the full path of the file. It said "There
+  is no assembled dataset to confirm, so nothing was saved." That message
+  stays for a survey that prep did not assemble.
 
 Why: on the work laptop a tier 1 run in a OneDrive folder stopped with "A
 trusted payload input is outside the survey folder: assembled.dta", while the

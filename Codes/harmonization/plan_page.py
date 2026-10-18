@@ -116,8 +116,11 @@ NO_ASSEMBLY = ("No assembled dataset exists yet, so part 1 prepares the "
                "data first.")
 NOT_ASSEMBLED = ("Prep has not finished the assembled dataset, so part 1 "
                  "prepares the data first.")
-DATASET_MISSING = ("The assembled dataset file is missing, so part 1 "
-                   "prepares the data first.")
+# CHANGED (2026-10-18, dataset record): the line said "so part 1 prepares
+# the data first", but nothing prepares the data in this state. The yes
+# line (plan_choices.MISSING_DATASET) names the file.
+DATASET_MISSING = ("The assembled dataset file is missing. Run "
+                   "harmonization-prep on this survey first.")
 
 # CHANGED (2026-10-01, B4a item 6): the words of the questionnaire block.
 # Owner, 2026-10-01: "if there is multiple questionnaires, we should flag

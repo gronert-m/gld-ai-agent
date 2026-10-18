@@ -32,7 +32,9 @@ survey. The lstatus-only default goes." The plan page shows the run page
   ``--plan-only`` previews this scope, confirms the dataset on yes, and
   stops before building a payload or starting a model. Without an assembled
   dataset on the page, the command prints NO_DATASET, saves nothing and
-  exits 1.
+  exits 1. When prep assembled the dataset but the file is missing, it
+  prints MISSING_DATASET (the file and the step to run) in place of
+  NO_DATASET.
 * An empty line: the prompt shows again. Nothing else happens.
 * Any other text: the planning agent opens as a child process, and the
   command waits for it. The planning agent is the prep agent's program
@@ -352,12 +354,21 @@ def _confirm_yes(
     (plan_choices.save_current_dataset). When the earlier record of
     plan.json is missing, or names other bytes or another place, the yes
     shows one flag line and writes one value-free entry in the start log
-    (run_start.record_dataset). The first yes of a survey shows nothing."""
+    (run_start.record_dataset). The first yes of a survey shows nothing.
+    When prep assembled the dataset but the file is missing now, the yes
+    prints MISSING_DATASET, which names the file and says to run
+    harmonization-prep. NO_DATASET stays for a survey that prep did not
+    assemble."""
     facts = page.facts or {}
-    dataset = Path(facts["path"]) if facts.get("state") == "assembled" \
-        else None
+    state = facts.get("state")
+    dataset = Path(facts["path"]) if state == "assembled" else None
     if dataset is None or not dataset.is_file():
-        screen.line(NO_DATASET)
+        if state in ("assembled", "missing"):
+            canonical = plan_choices.canonical_dataset(page.tasks.survey)
+            screen.line(plan_choices.MISSING_DATASET.format(
+                path=plan_page.durable(str(canonical))))
+        else:
+            screen.line(NO_DATASET)
         return 1, None
     try:
         confirmation, change = plan_choices.save_current_dataset(

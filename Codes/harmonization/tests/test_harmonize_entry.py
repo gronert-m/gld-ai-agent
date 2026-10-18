@@ -723,8 +723,16 @@ class ConfirmTests(_Survey):
                 before = folder_hash(survey)
                 code, held = self.lines(survey, "yes")
                 self.assertEqual(1, code)
-                self.assertEqual([PROMPT + "yes", harmonize.NO_DATASET],
-                                 held[-2:])
+                # CHANGED (2026-10-18, dataset record): the "missing" case
+                # printed NO_DATASET. The yes now prints MISSING_DATASET,
+                # which names the file and says to run harmonization-prep.
+                # The two other cases still print NO_DATASET.
+                last = harmonize.NO_DATASET
+                if build is missing:
+                    last = plan_choices.MISSING_DATASET.format(
+                        path=plan_page.durable(str(
+                            plan_choices.canonical_dataset(survey.resolve()))))
+                self.assertEqual([PROMPT + "yes", last], held[-2:])
                 self.assertEqual(before, folder_hash(survey))
                 self.assertFalse((survey / PLAN_JSON).exists())
 

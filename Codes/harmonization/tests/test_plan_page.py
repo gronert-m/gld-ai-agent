@@ -49,6 +49,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import harmonize  # noqa: E402
+import plan_choices  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
 
@@ -151,13 +152,17 @@ class _Survey(unittest.TestCase):
     def survey(self, state: str) -> Path:
         return fx.build_survey(self.root, state)
 
-    def plain_lines(self, survey: Path, code: int = 0) -> list[str]:
+    def plain_lines(self, survey: Path, code: int = 0,
+                    last: str | None = None) -> list[str]:
         """The plain lines of one run, with the prompt line and the
         typed answer "yes". The yes must end the command with ``code``.
 
         CHANGED (2026-09-26, planning agent): the code was always 0. A
         yes with no assembled dataset now exits 1 with NO_DATASET as the
-        last line, and the helper checks that line too."""
+        last line, and the helper checks that line too.
+        CHANGED (2026-10-18, dataset record): ``last`` gives another last
+        line of an exit 1 (MISSING_DATASET for a missing file). The
+        default stays NO_DATASET."""
         held: list[str] = []
 
         def ask(shown: str) -> str:
@@ -170,7 +175,7 @@ class _Survey(unittest.TestCase):
                                       say=held.append)
         self.assertEqual(code, exit_code)
         if code:
-            self.assertEqual(harmonize.NO_DATASET, held[-1])
+            self.assertEqual(last or harmonize.NO_DATASET, held[-1])
         return held
 
 
@@ -518,11 +523,12 @@ class FactTests(_Survey):
 
 class AssembledDatasetTests(_Survey):
 
-    def section(self, survey: Path, code: int = 0) -> list[str]:
+    def section(self, survey: Path, code: int = 0,
+                last: str | None = None) -> list[str]:
         """The plain lines of the section, from its rule up to the
-        blank line before the prompt. ``code`` is the exit code of the
-        yes (see plain_lines)."""
-        lines = self.plain_lines(survey, code)
+        blank line before the prompt. ``code`` and ``last`` are the exit
+        code and the last line of the yes (see plain_lines)."""
+        lines = self.plain_lines(survey, code, last)
         start = next(index for index, text in enumerate(lines)
                      if plan_page.ASSEMBLED_RULE in text)
         end = start + 1
@@ -581,9 +587,14 @@ class AssembledDatasetTests(_Survey):
         survey = self.survey("prepped")
         (fx.work_folder(survey) / "harmonization-prep" / "assembly"
          / "assembled.dta").unlink()
+        # CHANGED (2026-10-18, dataset record): the yes ended with
+        # NO_DATASET. It now ends with MISSING_DATASET, which names the
+        # file and says to run harmonization-prep.
+        last = plan_choices.MISSING_DATASET.format(path=plan_page.durable(
+            str(plan_choices.canonical_dataset(survey.resolve()))))
         self.assertEqual(["-- the assembled dataset " + "-" * 43,
                           plan_page.DATASET_MISSING],
-                         self.section(survey, 1))
+                         self.section(survey, 1, last))
 
     def test_a_left_out_dataset(self):
         survey = self.survey("prepped")

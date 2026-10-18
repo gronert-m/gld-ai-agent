@@ -24,6 +24,7 @@ is invented. No model call and no network call happen.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,7 @@ import plan_page  # noqa: E402
 import proposal_review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import runlog  # noqa: E402
+import section_session  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 import test_resume_change as resume_fixtures  # noqa: E402
 
@@ -408,6 +410,55 @@ class ResumeTests(resume_fixtures.ResumeCase):
             self.assertNotIn(words.split("{")[0], text)
         self.assertEqual([], [entry for entry in self.start_log()
                               if entry["kind"] == "dataset_record"])
+
+    def tier_door(self, *answers):
+        """The --tier 1 door, as main() calls run() for it."""
+        ask, lines, _held = self.answers(*answers)
+        with mock.patch.object(section_session.readiness_chat, "build_runner",
+                               side_effect=rf.refuse):
+            code = harmonize.run(
+                self.survey, gld_schema=plan_page.DEFAULT_SCHEMA, ask=ask,
+                say=lines.append, proposal_only=True, section="TIER1",
+                whole_run=False, after_confirmation=functools.partial(
+                    harmonize.continue_with_section, section="TIER1"))
+        return code, lines
+
+    def test_a_missing_file_at_the_front_door_names_the_file_and_the_step(self):
+        # On the base, the yes after a saved run with no assembled.dta said
+        # "There is no assembled dataset to confirm, so nothing was saved.",
+        # and the page said "so part 1 prepares the data first".
+        self.first_run()
+        self.case.dataset.unlink()
+        plan_json = plan_choices.plan_file(self.survey)
+        before = plan_json.read_bytes()
+        message = plan_choices.MISSING_DATASET.format(path=plan_page.durable(
+            str(plan_choices.canonical_dataset(self.survey.resolve()))))
+        doors = {"whole run": lambda: self.front_door("yes")[:2],
+                 "tier 1": lambda: self.tier_door("yes")}
+        for door, run in doors.items():
+            with self.subTest(door=door):
+                code, lines = run()
+                text = "\n".join(lines)
+                self.assertEqual(1, code, text)
+                self.assertEqual(message, lines[-1], text)
+                self.assertIn("assembled.dta", lines[-1])
+                self.assertIn("harmonization-prep", lines[-1])
+                self.assertIn(plan_page.DATASET_MISSING, lines)
+                self.assertNotIn(harmonize.NO_DATASET, text)
+                self.assertNotIn("prepares the data first", text)
+                self.assertEqual(before, plan_json.read_bytes())
+                self.assertEqual([], [entry for entry in self.start_log()
+                                      if entry["kind"] == "dataset_record"])
+
+    def test_a_survey_that_prep_never_assembled_keeps_no_dataset(self):
+        # The other direction: with no assembly plan, the yes still prints
+        # NO_DATASET.
+        (self.case.prep / "assembly-plan.json").unlink()
+        code, lines, _held = self.front_door("yes")
+        text = "\n".join(lines)
+        self.assertEqual(1, code, text)
+        self.assertEqual(harmonize.NO_DATASET, lines[-1], text)
+        self.assertNotIn(plan_choices.MISSING_DATASET.split("{")[0], text)
 
     def test_the_size_in_bytes_when_the_page_has_no_count(self):
         self.assertEqual("1,234 bytes", harmonize.dataset_size_text(
