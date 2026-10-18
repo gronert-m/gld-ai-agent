@@ -17,7 +17,8 @@ no model call and no network call happens. Both directions are tested:
   connection the paid map is skipped with one line and the free maps are
   still made;
 * a failing map gives one flag line and the find reads whole pages; a file
-  that cannot be read is named, with the OneDrive line;
+  that cannot be read is named, with the OneDrive line; a Ctrl-C in the map
+  stops the run before the find;
 * the plan-only page shows the line and runs nothing; a declined page runs
   nothing and writes no file;
 * a stop at the start check makes no map, and main() gives the live step.
@@ -325,6 +326,17 @@ class TheRunTests(RunCase):
         self.assertIn("flag  Doc map: codebook.pdf has no map: the map step failed "
                       "(RuntimeError). The agents read whole pages.", lines)
         self.assertEqual(["find"], self.events)
+
+    def test_a_ctrl_c_in_the_map_stops_the_run_with_no_find(self):
+        def stopped(limit):
+            raise KeyboardInterrupt
+
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=stopped)
+        code, lines = self.run_geo(step, *self.yes())
+        self.assertEqual(harmonize.INTERRUPTED, code)
+        self.assertIn("flag  " + harmonize.INTERRUPTED_AFTER_CONFIRMATION, lines)
+        self.assertEqual([], self.events)
+        self.assertIsNone(harmonize._DOC_MAP)
 
     def test_with_no_backend_the_paid_map_is_skipped_with_one_line(self):
         write_xlsx(self.technical / "codes.xlsx", ROWS)

@@ -1343,12 +1343,13 @@ class PlanPage:
         Added (2026-10-17, doc map before the find). Owner, 2026-10-17: "ok
         so before the fill agent starts, it should check if there is a doc
         map and if not it runs". A page with no step shows nothing more."""
-        if self.doc_map is None:
+        step = getattr(self, "doc_map", None)
+        if step is None:
             return
         import doc_map_step  # noqa: PLC0415
 
         s = self.screen
-        for text, paid in doc_map_step.page_lines(self.tasks.survey, self.doc_map):
+        for text, paid in doc_map_step.page_lines(self.tasks.survey, step):
             for piece in textwrap.wrap(text, LINE_LIMIT - 2) or [text]:
                 s.line(s.c("y", piece) if paid else piece)
 

@@ -337,13 +337,15 @@ def _paid(survey: Path, screen: Any, step: Step, plan: Any) -> None:
         result = mapper.run_map(plan, adapter, survey_id=survey.name,
                                 on_group=hear)
     except Exception as error:  # noqa: BLE001 - the map never stops the run
-        live.close()
         reason = f"the map step failed ({type(error).__name__})"
+        live.close()
         for document in plan.to_map:
             screen.mark("flag", FAILED_LINE.format(name=document.file,
                                                    reason=reason), whole=True)
         return
-    live.close()
+    finally:
+        # A Ctrl-C also ends the live line and its timer.
+        live.close()
     failed = {name: REASONS.get(reason, reason) for name, reason in result.stopped}
     for document in plan.to_map:
         if document.file in failed and document.file not in result.partial:
