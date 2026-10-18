@@ -1567,21 +1567,29 @@ call_tool checks the arguments first. Then it runs the tool the same
 way as a direct call, so a gated tool still asks for a typed yes. The
 prep agent has no menu and loads every tool in full.
 
-**Confirmed dataset.** The confirmed dataset is the assembled dataset
-that the **plan page** showed when you typed yes. The yes saves its
-path, its size in bytes, its sha256 and the UTC time in
-`Work/harmonization/plan.json`. With no assembled dataset, the yes
-saves nothing and exits 1. Every later harmonization step must get its
-dataset through `plan_choices.confirmed_dataset_confirmation` (or the
-path-only compatibility reader `confirmed_dataset`). The current front door
-keeps the `DatasetConfirmation` returned by the yes in process and passes it
-into the payload stage. A direct resume obtains the same object from
-`confirmed_dataset_confirmation`. The object carries the verified identity and
-file-stat observations, so the assembled file is fully hashed once per run.
-The readers accept it only while the file keeps the saved size and sha256;
-otherwise they stop with one sentence that names the file. A `plan.json` of the
-planning agent holds no confirmed dataset. The reader ignores its old fields,
-and a yes replaces the file.
+**Confirmed dataset.** The confirmed dataset is the assembled dataset of
+harmonization-prep, `Work/harmonization-prep/assembly/assembled.dta`, that
+the **plan page** showed when you typed yes. The file decides: every step
+uses this file, whatever text a record holds. The yes saves its path, its
+size in bytes, its sha256 and the UTC time in `Work/harmonization/plan.json`.
+This entry is the **dataset record**. When the earlier record is missing, or
+names another file or another place, the yes writes it again, shows one flag
+line and adds one `dataset_record` entry to the start log (the old and new
+sha256 and bytes). With no assembled dataset, the yes saves nothing and exits
+1. Every later harmonization step must get its dataset through
+`plan_choices.confirmed_dataset_confirmation` (or the path-only compatibility
+reader `confirmed_dataset`). The current front door keeps the
+`DatasetConfirmation` returned by the yes in process and passes it into the
+payload stage. A direct resume obtains the same object from
+`confirmed_dataset_confirmation`, which verifies the file and writes nothing.
+The object carries the verified identity and file-stat observations, so the
+assembled file is fully hashed once per run. Only two things stop a step: a
+missing file (the message names it and says to run harmonization-prep) and a
+symlink or junction in its path. A file that changes while the run reads it
+also stops the run. The checks that a file lies inside the survey compare the
+files themselves, so the same folder passes in another form (another case,
+the `\\?\` prefix of Windows, or another root). A `plan.json` of the
+planning agent holds no confirmed dataset; the yes makes the record again.
 
 **Autopilot.** The driver behind the entry command (`pilot.py`). It runs
 the chain steps as child commands, in order, behind one run consent. The

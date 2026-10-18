@@ -728,40 +728,66 @@ class ConfirmTests(_Survey):
                 self.assertEqual(before, folder_hash(survey))
                 self.assertFalse((survey / PLAN_JSON).exists())
 
-    def test_the_reader_refuses_a_missing_plan_file(self):
+    def test_the_reader_uses_the_file_without_a_plan_file(self):
+        """CHANGED (2026-10-18, dataset record): this test was
+        test_the_reader_refuses_a_missing_plan_file, and it asserted the
+        stop "The plan file ... does not exist, so no dataset is
+        confirmed.". The file decides now. Owner, 2026-10-17: "The record
+        should just be automatically created from there." The reader
+        verifies the canonical assembled.dta and writes nothing; the yes
+        writes the record. The other direction (a missing assembled.dta
+        stops) is the next test."""
         survey = self.prepped()
-        with self.assertRaises(plan_choices.DatasetError) as held:
-            plan_choices.confirmed_dataset(survey)
-        self.assertEqual(f"The plan file {plan_choices.plan_file(survey)} "
-                         "does not exist, so no dataset is confirmed.",
-                         str(held.exception))
+        self.assertEqual((survey / DATASET).resolve(),
+                         plan_choices.confirmed_dataset(survey))
+        self.assertFalse((survey / PLAN_JSON).exists())
 
     def test_the_reader_refuses_a_missing_dataset(self):
+        """CHANGED (2026-10-18, dataset record): the words of the stop.
+        They were "The confirmed dataset <path> is missing."; now they also
+        say to run harmonization-prep (plan_choices.MISSING_DATASET). The
+        stop stays."""
         survey = self.prepped()
         self.assertEqual(0, self.lines(survey, "yes")[0])
         (survey / DATASET).unlink()
         with self.assertRaises(plan_choices.DatasetError) as held:
             plan_choices.confirmed_dataset(survey)
-        self.assertEqual(f"The confirmed dataset "
-                         f"{(survey / DATASET).resolve()} is missing.",
-                         str(held.exception))
+        self.assertEqual(plan_choices.MISSING_DATASET.format(
+            path=(survey / DATASET).resolve()), str(held.exception))
+        self.assertIn("Run harmonization-prep", str(held.exception))
 
-    def test_the_reader_refuses_a_changed_dataset(self):
+    def test_the_reader_follows_a_changed_dataset(self):
         """A change of the bytes with the same size, and a change of the
-        size, both fail. The same bytes again pass."""
+        size.
+
+        CHANGED (2026-10-18, dataset record): this test was
+        test_the_reader_refuses_a_changed_dataset, and it asserted the stop
+        "The confirmed dataset <path> changed after the yes on the plan
+        page.". The record follows the file now (owner, 2026-10-17). The
+        reader gives the fingerprint of the file now and leaves plan.json as
+        it is. The next yes writes the record again with one flag line. The
+        stop for a file that changes during one read stays
+        (test_dataset_record.py)."""
         survey = self.prepped(b"abcdef")
         self.assertEqual(0, self.lines(survey, "yes")[0])
         path = (survey / DATASET).resolve()
+        record = (survey / PLAN_JSON).read_bytes()
         for data in (b"abcdeX", b"abcdefg"):
             with self.subTest(data=data):
                 path.write_bytes(data)
-                with self.assertRaises(plan_choices.DatasetError) as held:
-                    plan_choices.confirmed_dataset(survey)
-                self.assertEqual(f"The confirmed dataset {path} changed "
-                                 "after the yes on the plan page.",
-                                 str(held.exception))
-        path.write_bytes(b"abcdef")
-        self.assertEqual(path, plan_choices.confirmed_dataset(survey))
+                token = plan_choices.confirmed_dataset_confirmation(survey)
+                self.assertEqual(path, token.path)
+                self.assertEqual(plan_choices.fingerprint(path),
+                                 (token.bytes, token.sha256))
+                self.assertEqual(record, (survey / PLAN_JSON).read_bytes())
+        code, lines = self.lines(survey, "yes")
+        self.assertEqual(0, code)
+        flags = [line for line in lines if line.startswith(
+            "flag  The assembled dataset changed since your last run (now ")]
+        self.assertEqual(1, len(flags), lines)
+        saved = json.loads((survey / PLAN_JSON).read_text(encoding="utf-8"))
+        self.assertEqual(plan_choices.fingerprint(path),
+                         (saved["dataset"]["bytes"], saved["dataset"]["sha256"]))
 
     def test_an_old_plan_file_still_loads_and_its_choices_do_nothing(self):
         """A plan.json of the plan agent (a skipped section, the fetch
@@ -780,12 +806,19 @@ class ConfirmTests(_Survey):
                          "what": "section", "item": "MIG",
                          "old": "included", "new": "skipped"}]}),
             encoding="utf-8")
-        with self.assertRaises(plan_choices.DatasetError) as held:
-            plan_choices.confirmed_dataset(survey)
-        self.assertEqual(f"The plan file {plan_choices.plan_file(survey)} "
-                         "holds no confirmed dataset.", str(held.exception))
+        # CHANGED (2026-10-18, dataset record): the reader refused this
+        # file with "The plan file ... holds no confirmed dataset.". The
+        # file decides now (owner, 2026-10-17: "The record should just be
+        # automatically created from there."): the reader gives the canonical
+        # assembled.dta, and the yes makes the record again with one flag
+        # line.
+        self.assertEqual((survey / DATASET).resolve(),
+                         plan_choices.confirmed_dataset(survey))
         code, lines = self.lines(survey, "yes")
         self.assertEqual(0, code)
+        self.assertEqual(1, sum(line.startswith(
+            "flag  The record of the assembled dataset was missing.")
+            for line in lines), lines)
         self.assertTrue(any(line.startswith("3  code 7 sections")
                             for line in lines))
         self.assertIn("The run has 192 tasks. The percentage counts the "

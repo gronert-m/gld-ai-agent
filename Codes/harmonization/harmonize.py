@@ -220,6 +220,17 @@ WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
 NO_DATASET = ("There is no assembled dataset to confirm, so nothing was "
               "saved.")
 
+# Added (2026-10-18, dataset record): the one flag line of a yes that wrote
+# the record of the assembled dataset again (plan_choices.save_current_dataset).
+# Owner, 2026-10-17: "The record should just be automatically created from
+# there." The resume question names the new prep run, so no question comes.
+DATASET_CHANGED = ("The assembled dataset changed since your last run (now "
+                   "{size}). The run uses the new one.")
+DATASET_RECORD_MADE = ("The record of the assembled dataset was missing. The "
+                       "run made it again ({size}).")
+DATASET_MOVED = ("The record of the assembled dataset named another place. "
+                 "The run uses {path} ({size}).")
+
 # The sign-in values of --sign-in (Codes/readiness/gateway_sign_in.CHOICES).
 # Written here, so the parser needs no import of the gateway modules.
 SIGN_IN_CHOICES = ("app", "desktop")
@@ -318,13 +329,30 @@ def missing_folder_text(survey: Path | str) -> tuple[str, str]:
             "Check the path and the quotes. Nothing ran.")
 
 
+def dataset_size_text(facts: dict, size: int) -> str:
+    """"474,514 rows and 103 columns" from the counts of the plan page
+    (plan_page.assembly_facts: the Stata result of prep or the .dta
+    header), or "48,213,377 bytes" when a count is missing. No data value
+    is read. Added 2026-10-18 (dataset record)."""
+    rows, columns = facts.get("rows"), facts.get("columns")
+    if isinstance(rows, int) and isinstance(columns, int):
+        return f"{rows:,} rows and {columns:,} columns"
+    return f"{size:,} bytes"
+
+
 def _confirm_yes(
     screen: plan_page.Screen,
     page: plan_page.PlanPage,
 ) -> tuple[int, plan_choices.DatasetConfirmation | None]:
     """The answer was yes. Save the assembled dataset that the page
     showed as the confirmed dataset, and print nothing more. Without an
-    assembled dataset, print NO_DATASET and save nothing."""
+    assembled dataset, print NO_DATASET and save nothing.
+
+    CHANGED (2026-10-18, dataset record): the yes saves the canonical file
+    (plan_choices.save_current_dataset). When the earlier record of
+    plan.json is missing, or names other bytes or another place, the yes
+    shows one flag line and writes one value-free entry in the start log
+    (run_start.record_dataset). The first yes of a survey shows nothing."""
     facts = page.facts or {}
     dataset = Path(facts["path"]) if facts.get("state") == "assembled" \
         else None
@@ -332,15 +360,24 @@ def _confirm_yes(
         screen.line(NO_DATASET)
         return 1, None
     try:
-        confirmation = plan_choices.save_dataset(
-            page.tasks.survey, dataset, retain_confirmation=True
-        )
+        confirmation, change = plan_choices.save_current_dataset(
+            page.tasks.survey)
     except plan_choices.DatasetError as error:
         screen.line(str(error))
         return 1, None
     if not isinstance(confirmation, plan_choices.DatasetConfirmation):
         screen.line("The assembled dataset confirmation could not be retained.")
         return 1, None
+    if change is not None:
+        import run_start  # noqa: PLC0415
+
+        size = dataset_size_text(facts, confirmation.bytes)
+        words = {"changed": DATASET_CHANGED, "missing": DATASET_RECORD_MADE,
+                 "moved": DATASET_MOVED}[change["why"]]
+        screen.mark("flag", words.format(
+            size=size, path=plan_page.durable(str(confirmation.path))),
+            whole=True)
+        run_start.record_dataset(page.tasks.survey, change)
     return 0, confirmation
 
 

@@ -320,6 +320,22 @@ def record_answer(survey: Path | None, choice: str, answer: str | None,
         screen.dim(card_log.FAILED_LINE)
 
 
+def record_dataset(survey: Path | str, change: dict[str, Any]) -> None:
+    """One start-log entry for a yes that wrote the record of the assembled
+    dataset again (Added 2026-10-18, dataset record). The entry holds the
+    reason ("changed", "missing" or "moved") and the old and new sha256 and
+    bytes, never a data value. A record that cannot be written never stops
+    the run."""
+    try:
+        survey = Path(survey)
+        log = runlog.RunLog(card_log.harmonization_root(survey), "start",
+                            survey.resolve().name)
+        log.record("dataset_record", why=change.get("why"),
+                   old=change.get("old"), new=change.get("new"))
+    except Exception:  # noqa: BLE001 - a log that can stop a run is worse than none
+        pass
+
+
 def ask_resume(scan: resume_scan.ResumeScan, screen: plan_page.Screen, *,
                survey: Path | str | None = None, confirmation: Any = None
                ) -> tuple[str, resume_change.ChangeSet | None]:
@@ -529,5 +545,6 @@ __all__ = [
     "confirm_retry",
     "rebuild_lines",
     "record_answer",
+    "record_dataset",
     "retry_cost",
 ]

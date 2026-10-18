@@ -20,6 +20,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The record of the assembled dataset follows the file (hash: pending)
+
+What changed: the harmonization run always uses the assembled dataset that
+harmonization-prep made, `Work/harmonization-prep/assembly/assembled.dta`.
+The path, size and sha256 that `Work/harmonization/plan.json` keeps are now a
+record of that file. The run no longer stops because the record differs.
+
+- The yes of the plan page writes the record again. When the earlier record
+  is missing, or names another file or another place, the run shows one flag
+  line and goes on. For example (invented numbers): "The assembled dataset
+  changed since your last run (now 474,514 rows and 103 columns). The run
+  uses the new one." The counts come from the plan page; the size in bytes
+  shows when a count is missing. No data value is read.
+- The start log (`Work/harmonization/start_log.jsonl`) gets one entry
+  `dataset_record` for that update. It holds the reason and the old and new
+  sha256 and bytes, never a data value.
+- The checks that a file lies inside the survey folder now compare the files
+  themselves, not only the text of the paths. The same folder passes in any
+  form that Windows gives it: another case, the `\\?\` prefix, or a path
+  through another root that leads to the same folder. A file outside the
+  survey still fails.
+- The saved path that the assembly run of harmonization-prep writes in
+  `assembly-plan.json` no longer stops the run. A prep run on another laptop,
+  or in another form of the survey folder, writes other text there.
+- Two things still stop the run: a missing `assembled.dta` (the message names
+  the file and says to run harmonization-prep), and a symlink or junction in
+  the path of the file. A file that changes while the run reads it also stops
+  the run, as before.
+
+Why: on the work laptop a tier 1 run in a OneDrive folder stopped with "A
+trusted payload input is outside the survey folder: assembled.dta", while the
+file was in its place. The owner, 2026-10-17: "I think we're too strict,
+because obviously the assembled that data is there... The record should just
+be automatically created from there." The tests make the same two messages of
+that run when the saved path of the assembly run is in another form.
+
+What you will see: a run after a new prep run shows one flag line about the
+new dataset, then the resume question names the prep run. A yes there checks
+the decided cards again on the new data, and the run goes on to the cards.
+
 ## The gld launcher writes the full error of a stopped command to a file (hash: pending)
 
 What changed: when harmonization-readiness, harmonization-prep,
