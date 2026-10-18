@@ -159,6 +159,16 @@ approved cards of other agents that use its results (decision D4).
 prompt and at the replay prompt of the whole run, the answer "start fresh"
 shows the same list and asks the same typed yes; after the move, the page
 shows again as the page of a first run.
+
+CHANGED (2026-10-17, doc map before the find): after the start check and
+before the first find or fill, the run makes a missing document map
+(doc_map_step.before_finds), once per command, also for --section and
+--tier. Owner, 2026-10-17: "ok so before the fill agent starts, it should
+check if there is a doc map and if not it runs". The free maps are made at
+once. The plan page names a paid map with its most calls, and the yes of the
+page covers it, so no other question comes. ``--plan-only`` shows the same
+line and runs nothing. main() gives the step (run's ``doc_map``); a direct
+call of run() with no step has no map step.
 """
 from __future__ import annotations
 
@@ -216,6 +226,10 @@ SIGN_IN_CHOICES = ("app", "desktop")
 # The --sign-in answer of this launch, for the question before a planning
 # agent of --plan-only. main() sets it.
 _SIGN_IN_FLAG: str | None = None
+# CHANGED (2026-10-17, doc map before the find): the doc map step of the
+# command (doc_map_step.Step) while the stage after the yes runs, or None.
+# run() sets it for that call only, so it never outlives one command.
+_DOC_MAP: Any = None
 
 # The two lines before the planning agent opens: the lines of prep
 # (prep_screen.part_done), with "planning agent".
@@ -387,7 +401,8 @@ def opening(page: plan_page.PlanPage, answer: str) -> str:
                        proposal_only=page.proposal_only,
                        confirmation_only=page.confirmation_only,
                        section=getattr(page, "section", None),
-                       whole_run=getattr(page, "whole_run", False)).show()
+                       whole_run=getattr(page, "whole_run", False),
+                       doc_map=getattr(page, "doc_map", None)).show()
     shown = "\n".join(lines).strip("\n")
     return (f"The person sees this plan page:\n{shown}\n\n"
             f"The person typed:\n{answer}")
@@ -568,6 +583,9 @@ def continue_with_run(
                             codes=schema_catalog.AGENT_CODES)
     if start is None:
         return 0
+    # CHANGED (2026-10-17, doc map before the find): a missing map is made
+    # before the first find. A stop at the start check makes no map.
+    _make_doc_map(survey, screen)
     # CHANGED (2026-10-01, B4a items 1 and 3): the run gets the start check,
     # so it rebuilds only the agents that the person named and replays the
     # saved work for free.
@@ -624,9 +642,35 @@ def continue_with_section(
                             variables=selection.variables)
     if start is None:
         return 0
+    # CHANGED (2026-10-17, doc map before the find): as for the whole run.
+    _make_doc_map(survey, screen)
     return section_run.run(
         survey, section=section, screen=screen, confirmation=confirmation,
         start=start, with_prerequisites=True)
+
+
+def _make_doc_map(survey: Path, screen: plan_page.Screen) -> None:
+    """The doc map step of the command, when it has one (doc_map_step).
+    Added (2026-10-17, doc map before the find)."""
+    if _DOC_MAP is None:
+        return
+    import doc_map_step  # noqa: PLC0415
+
+    doc_map_step.before_finds(survey, screen, _DOC_MAP)
+
+
+def _after_yes(after_confirmation: Callable, survey: Path,
+               screen: plan_page.Screen,
+               confirmation: plan_choices.DatasetConfirmation,
+               doc_map: Any) -> int:
+    """The stage after the yes, with ``doc_map`` as the step of this
+    command for the call only (Added 2026-10-17, doc map before the find)."""
+    global _DOC_MAP
+    held, _DOC_MAP = _DOC_MAP, doc_map
+    try:
+        return after_confirmation(survey, screen, confirmation)
+    finally:
+        _DOC_MAP = held
 
 
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
@@ -640,7 +684,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         proposal_only: bool | None = None,
         confirmation_only: bool = False,
         section: str | None = None,
-        whole_run: bool = False) -> int:
+        whole_run: bool = False,
+        doc_map: Any = None) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
@@ -654,6 +699,11 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     CHANGED (2026-10-02, the fresh run): when the page shows the saved run,
     the answer "start fresh" sets it aside after a typed yes (fresh_answer),
     and the page shows again as the page of a first run.
+
+    CHANGED (2026-10-17, doc map before the find): ``doc_map`` is the doc
+    map step of the command (doc_map_step.Step), or None. The page names
+    the maps that the run makes, and the stage after the yes makes them
+    before the first find.
     """
     screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
                               clock=clock)
@@ -690,6 +740,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                 confirmation_only=confirmation_only,
                 section=section,
                 whole_run=whole_run,
+                doc_map=doc_map,
             )
             page.show()
             screen.blank()
@@ -713,7 +764,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                         "The assembled dataset confirmation could not be retained."
                     )
                     return 1
-                return int(after_confirmation(survey, screen, confirmation))
+                return int(_after_yes(after_confirmation, survey, screen,
+                                      confirmation, doc_map))
             # CHANGED (2026-10-02, the fresh run): the third answer of the
             # resume prompt. The page holds a scan only when it showed the
             # saved run of the whole run.
@@ -852,13 +904,17 @@ def main(argv: list[str] | None = None) -> None:
     else:
         after_confirmation = continue_with_run
 
+    # CHANGED (2026-10-17, doc map before the find): the live doc map step.
+    import doc_map_step  # noqa: PLC0415
+
     sys.exit(run(args.survey_dir, plain=args.plain,
                  gld_schema=args.gld_schema,
                  after_confirmation=after_confirmation,
                  proposal_only=True,
                  confirmation_only=args.plan_only,
                  section=args.section,
-                 whole_run=not args.section))
+                 whole_run=not args.section,
+                 doc_map=doc_map_step.Step()))
 
 
 if __name__ == "__main__":

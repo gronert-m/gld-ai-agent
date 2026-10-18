@@ -922,8 +922,10 @@ every quote before it saves the map. A claim that fails its check is
 marked "refuted", and no reader uses it. The anchor is the only proof of
 the page ranges, so a section whose anchor is refuted keeps no range. A
 map with model facts is valid only for the prompt that made it. `harmonization-readiness` makes the maps
-after the doc check (the DOC MAP block), with one typed yes. The code is in
-`Codes/docmap`.
+after the doc check (the DOC MAP block), with one typed yes. The harmonization
+run also makes a missing map before its first find; the plan page names a
+paid map, and the yes of the page covers it. The code is in
+`Codes/docmap` and `Codes/harmonization/doc_map_step.py`.
 
 **Free outline.** The part of a **document map** that code builds from
 the PDF text for free: the pages with text and the pages that need their

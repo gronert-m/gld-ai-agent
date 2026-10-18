@@ -718,9 +718,14 @@ class PlanPage:
                  survey_name: str, *, proposal_only: bool = False,
                  confirmation_only: bool = False,
                  section: str | None = None,
-                 whole_run: bool = False) -> None:
+                 whole_run: bool = False,
+                 doc_map: Any = None) -> None:
         self.screen = screen
         self.tasks = tasks
+        # CHANGED (2026-10-17, doc map before the find): the doc map step of
+        # the command (doc_map_step.Step), or None. With a step, the page
+        # names the maps that the run makes before its first find.
+        self.doc_map = doc_map
         self.survey_name = survey_name
         self.proposal_only = proposal_only
         self.confirmation_only = confirmation_only
@@ -765,6 +770,7 @@ class PlanPage:
         # gone; the_run covers the page with no section that starts a run.)
         if self.the_run() or self.section:
             self.questionnaires()
+            self.doc_map_lines()
         self.assembled()
 
     def the_run(self) -> bool:
@@ -1326,6 +1332,25 @@ class PlanPage:
                 for piece in textwrap.wrap(note, LINE_LIMIT - 6, break_long_words=False,
                                            break_on_hyphens=False) or [note]:
                     s.dim(piece, 6)
+
+    def doc_map_lines(self) -> None:
+        """The lines of the doc map under the documents block: the paid map
+        that the run makes before its first find, with its most calls, and
+        the free map of a codebook (doc_map_step.page_lines). The yes of
+        the page covers the paid map. The page reads the plan with no file
+        written, and the plan-only page shows the same lines.
+
+        Added (2026-10-17, doc map before the find). Owner, 2026-10-17: "ok
+        so before the fill agent starts, it should check if there is a doc
+        map and if not it runs". A page with no step shows nothing more."""
+        if self.doc_map is None:
+            return
+        import doc_map_step  # noqa: PLC0415
+
+        s = self.screen
+        for text, paid in doc_map_step.page_lines(self.tasks.survey, self.doc_map):
+            for piece in textwrap.wrap(text, LINE_LIMIT - 2) or [text]:
+                s.line(s.c("y", piece) if paid else piece)
 
     def _document_row(self, name: str, detail: str, width: int) -> None:
         """One row of the questionnaire block: the name, then the detail."""

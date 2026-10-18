@@ -1,5 +1,18 @@
 # The document map
 
+## The map before the first find
+
+The harmonization run makes a missing map before its first find or fill,
+once for each command (`Codes/harmonization/doc_map_step.py`). It calls
+`docmap_mapper.prepare(survey)`, which saves the free outlines and the free
+blocks of a row codebook at once. A paid map runs for the call groups of the
+plan with the adapter, the limits, the stuck stop and the receipts of the
+readiness step. The plan page names the paid map with its most calls, and
+the yes of the page covers it; the start log records the consent. The page
+reads the plan with `prepare(save=False)`, which writes no file. A valid map
+is not made again. With no model connection the paid map is skipped with one
+line. A failed map gives one flag line, and the agents read whole pages.
+
 ## Reading a codebook by variable
 
 This part applies only when Doc/Questionnaires holds no file. A survey with a

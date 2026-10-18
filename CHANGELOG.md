@@ -20,6 +20,49 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The harmonization run makes a missing document map before its first find (hash: pending)
+
+What changed: before the first find or fill of a harmonization run, the run
+checks the **document map** of each document, and it makes a map that is
+missing or no longer valid. It does this once for each command, also with
+`--section` and `--tier 1`.
+
+- The free maps are made at once: the **free outline** of each PDF, and the
+  variable blocks of an Excel, CSV or text codebook.
+- When a paid map is needed, the plan page says so under the documents
+  block, for example "Doc map: codebook.pdf has no map yet. The run makes
+  it first, 3 calls at most (billable)." (an invented example). The yes of
+  the plan page covers this map, so the run asks no other question. The
+  start log records the consent with the words "billable model calls:
+  document map". A free map gets the line "Doc map: the run makes the map
+  of codebook.xlsx first. It is free."
+- The paid map uses the limits, the stop after failed calls and the
+  receipts of the map step of readiness. The run shows each call, for
+  example "call 1 of 3: codebook.pdf", and then the variables or the
+  questions that the map found.
+- A map that exists and is valid is not made again, and the run then says
+  nothing about the map.
+- With no model connection, one line says that the run makes no paid map.
+  The free maps are still made.
+- A map that fails never stops the run. One flag line names the file and
+  the reason, and the agents read whole pages. A document that cannot be
+  read is named, with the OneDrive line when Windows says that OneDrive
+  keeps the file online only.
+- `--plan-only` shows the same line and makes no map. The plan page writes
+  no file before the yes.
+- harmonization-readiness keeps its own DOC MAP block with no change.
+
+Why: the owner, 2026-10-17: "ok so before the fill agent starts, it should
+check if there is a doc map and if not it runs". Before, only a readiness
+run made the map, and only when its doc review ran in the same run. A
+survey that skipped that step went to the find and the fill with no map,
+and the agents read whole pages.
+
+What you will see differently: a "Doc map:" line on the plan page when a
+map is missing, and a "document map" step after the start questions and
+before the first find. The finds and the fills of the same run read the new
+map.
+
 ## A survey with no questionnaire reads its codebook by variable (hash: pending)
 
 What changed: when Doc/Questionnaires holds no file, the codebook of
