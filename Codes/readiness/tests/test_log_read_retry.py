@@ -11,7 +11,9 @@ that Windows could not download. The owner approved the plan: "Ok i
 agree... I think that approach makes sense".
 
 Each rule is tested in both directions. A read that fails on every try
-gives an unknown mark, one flag line, and a run that goes on. A read that
+gives an unknown mark, one flag line, and a run that goes on. A log that
+stays unreadable up to the verdict gives NOT READY with a reason that
+names the file, and a clean log still gives READY. A read that
 works on a later try, and a log that reads at once, give the real count.
 runlog.read_entries still raises after the last try, so the other callers
 see a message that names the file. The OneDrive sentences show only for
@@ -377,6 +379,83 @@ class TestTheChangesOfAnUnknownMark(Case):
 
 
 # ---------------------------------------------------------------------------
+# readiness_rule.decide_readiness with a log that the run cannot read
+# ---------------------------------------------------------------------------
+
+
+class TestTheVerdictOfAnUnreadableLog(Case):
+    """Added 2026-10-17: the verdict reads both run logs. A log that stays
+    unreadable gives NOT READY with a reason that names the file. Before,
+    the LogReadError stopped the run before its verdict."""
+
+    def decide(self) -> readiness_rule.Readiness:
+        return readiness_rule.decide_readiness(self.meta, self.meta.parent)
+
+    def test_clean_logs_give_ready_as_before(self):
+        self.logs()
+        result = self.decide()
+        self.assertEqual(readiness_rule.READY, result.verdict, result.reasons)
+        self.assertEqual(("OK", "PROCEED"),
+                         (result.data_state, result.doc_state))
+        self.assertNotIn(readiness_rule.STEP_READ_LOG, result.next_steps)
+        self.assertEqual([], result.unreadable)
+        self.sleep.assert_not_called()
+
+    def test_a_read_that_works_on_the_third_try_gives_the_real_verdict(self):
+        self.logs()
+        with faulty_read("data_log.jsonl", times=2):
+            result = self.decide()
+        self.assertEqual(readiness_rule.READY, result.verdict, result.reasons)
+        self.assertEqual("OK", result.data_state)
+
+    def test_an_unreadable_data_log_gives_not_ready_and_names_the_file(self):
+        self.logs()
+        path = self.meta / "data_log.jsonl"
+        with faulty_read(path.name):
+            result = self.decide()
+        self.assertEqual(readiness_rule.NOT_READY, result.verdict)
+        self.assertIsNone(result.data_state)
+        self.assertEqual("PROCEED", result.doc_state)
+        self.assertEqual(
+            [f"data-check's last recorded run is unknown. The run could "
+             f"not read {path} after 3 tries: Invalid argument."],
+            result.reasons)
+        self.assertEqual(result.reasons, result.unreadable)
+        self.assertEqual(["data"], result.unclean)
+        self.assertIn(str(path), result.details["data"])
+        self.assertEqual([readiness_rule.STEP_READ_LOG], result.next_steps)
+        self.assertNotIn("OneDrive", " ".join(result.reasons))
+
+    def test_an_unreadable_doc_log_gives_not_ready_and_names_the_file(self):
+        self.logs()
+        path = self.meta / "doc_log.jsonl"
+        with faulty_read(path.name):
+            result = self.decide()
+        self.assertEqual(readiness_rule.NOT_READY, result.verdict)
+        self.assertEqual("OK", result.data_state)
+        self.assertIsNone(result.doc_state)
+        self.assertEqual(1, len(result.reasons), result.reasons)
+        self.assertTrue(result.reasons[0].startswith(
+            "doc-review's last recorded run is unknown. The run could not "
+            f"read {path} after 3 tries"), result.reasons[0])
+        self.assertIn(readiness_rule.STEP_READ_LOG, result.next_steps)
+
+    def test_an_online_only_log_names_onedrive_in_the_reason(self):
+        self.logs()
+        path = self.meta / "data_log.jsonl"
+        note = runlog.online_only_note  # the words, from one place
+        with faulty_read(path.name), \
+                file_attributes(path.name, TestTheOneDriveNote.LAPTOP):
+            words = note(path)
+            result = self.decide()
+        self.assertIn("OneDrive keeps this file online only", words)
+        self.assertIn(f"right-click the folder {self.meta} ", words)
+        self.assertEqual(readiness_rule.NOT_READY, result.verdict)
+        self.assertTrue(result.reasons[0].endswith(words), result.reasons[0])
+        self.assertTrue(result.details["data"].endswith(words))
+
+
+# ---------------------------------------------------------------------------
 # the run goes on: the free doc review of harmonization-readiness
 # ---------------------------------------------------------------------------
 
@@ -428,6 +507,79 @@ class TestTheRunGoesOn(unittest.TestCase):
         self.assertNotIn("NOT READY", screen)
         self.assertNotIn("Traceback", screen)
 
+    def lasting_fault_run(self, answers: list[str]
+                          ) -> tuple[Any, str, dict[str, int]]:
+        """The owner's case (added 2026-10-17): the online-only data log
+        stays unreadable from the doc review step to the end of the run,
+        with the attributes of the work laptop's file. (exit code, the
+        screen, the fault)."""
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        root = Path(holder.name)
+        survey = sf.clean_survey(root)
+        real = readiness_blocks._doc_review
+        stays = contextlib.ExitStack()
+        self.addCleanup(stays.close)
+        faults: list[dict[str, int]] = []
+
+        def doc_review(run: Any, doc_dir: Path, **kwargs: Any) -> int:
+            if not faults:
+                faults.append(stays.enter_context(
+                    faulty_read("data_log.jsonl")))
+                stays.enter_context(file_attributes(
+                    "data_log.jsonl", TestTheOneDriveNote.LAPTOP))
+            return real(run, doc_dir, **kwargs)
+
+        with sf.readiness_run(answers, responses={}, root=root,
+                              backend="wb_gateway") as (out, _script), \
+                mock.patch.object(readiness_blocks, "_doc_review",
+                                  side_effect=doc_review), \
+                mock.patch.object(runlog, "sleep"):
+            sys.argv = ["run_readiness.py", str(survey), "--no-chat",
+                        "--sign-in", "desktop"]
+            try:
+                run_readiness.main()
+                code = 0
+            except SystemExit as exc:
+                code = exc.code
+            stays.close()
+        screen = sf.visible(out.getvalue())
+        self.assertIn(code, (0, None), screen)
+        self.assertNotIn("Traceback", screen)
+        self.assertNotIn("LogReadError", screen)
+        self.assertEqual(1, len(faults))
+        # Every read of the data log failed, at the doc review step and at
+        # the verdict: 3 tries each.
+        self.assertEqual(faults[0]["tries"], faults[0]["failed"])
+        self.assertGreaterEqual(faults[0]["failed"], 6)
+        joined = " ".join(screen.split())
+        self.assertEqual(1, joined.count("data_log.jsonl could not be read"))
+        self.assertIn("The run goes on. OneDrive keeps this file online "
+                      "only", joined)
+        self.assertIn("The changes in data_log.jsonl are unknown, because "
+                      "the run could not read it. data-check runs again.",
+                      joined)
+        self.assertIn("NOT READY for harmonization-prep", screen)
+        return code, joined, faults[0]
+
+    def test_a_lasting_fault_gives_not_ready_with_the_file_and_onedrive(self):
+        # The Doc copy is accepted, so the rule's reasons are the items.
+        _code, joined, _fault = self.lasting_fault_run(["yes"])
+        verdict = joined[joined.index("NOT READY for harmonization-prep"):]
+        self.assertIn("Data-check's last recorded run is unknown. The run "
+                      "could not read ", verdict)
+        self.assertIn("data_log.jsonl after 3 tries: Invalid argument. "
+                      "OneDrive keeps this file online only, and Windows "
+                      "could not download it.", verdict)
+        self.assertIn("choose Always keep on this device, then run again.",
+                      verdict)
+
+    def test_a_lasting_fault_with_another_open_item_still_ends_not_ready(self):
+        # The Doc copy is declined, so the verdict lists that open item.
+        # The flag line of the doc review step named the file (above).
+        _code, joined, _fault = self.lasting_fault_run([""])
+        verdict = joined[joined.index("NOT READY for harmonization-prep"):]
+        self.assertIn("Copy the settled Doc into the _A_GLD folder.", verdict)
 
 if __name__ == "__main__":
     unittest.main()

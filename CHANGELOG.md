@@ -65,6 +65,16 @@ Every other read of a run log also tries 3 times. If the last try fails,
 the error now names the file, and it gives the OneDrive sentences when
 they apply.
 
+The verdict also reads the two logs. If a log still cannot be read at the
+verdict, the verdict is NOT READY, because the readiness rule cannot see
+the last run of that check. Its reason names the file and the error, and
+it gives the OneDrive sentences when they apply, for example:
+`Data-check's last recorded run is unknown. The run could not read
+<the folder>\data_log.jsonl after 3 tries: Invalid argument.` The next
+step says to make the log readable and to run harmonization-readiness
+again. The readiness chat gives the same verdict, because it uses the
+same rule.
+
 Why: the owner's report, 2026-10-17. On the work laptop,
 harmonization-readiness stopped after the line `doc-review sends nothing
 to the model, so it asks nothing.` The only message was
@@ -74,9 +84,12 @@ attributes were "recall on data access" and "offline".
 
 What you will see differently: usually nothing. If OneDrive downloads the
 file between two tries, the run reads it. When all three tries fail, you
-see the dim line, and the run goes on to its verdict. A step that needs
-the whole log still stops, but its message names the file and says what
-to do in OneDrive.
+see the dim line, and the run goes on. If the log is still unreadable at
+the verdict, the verdict is NOT READY. The verdict shows the reason of the
+log when it has no other open item. Some steps still stop on a log that
+cannot be read: harmonization-prep (its courtesy check reads the last
+state of each check) and the chat tools that need the whole log. Their
+message names the file and says what to do in OneDrive.
 
 ## The harmonization run makes a missing document map before its first find (hash: pending)
 
