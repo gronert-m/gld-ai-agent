@@ -50,6 +50,10 @@ missing or no longer valid. It does this once for each command, also with
   keeps the file online only.
 - `--plan-only` shows the same line and makes no map. The plan page writes
   no file before the yes.
+- A questionnaire PDF whose text code cannot measure, such as a scan, gets
+  a free outline that says "read by pages". From then on the find lists
+  that PDF and reads it page by page; it no longer attaches it whole. This
+  is the same state as after the DOC MAP block of readiness.
 - harmonization-readiness keeps its own DOC MAP block with no change.
 
 Why: the owner, 2026-10-17: "ok so before the fill agent starts, it should
