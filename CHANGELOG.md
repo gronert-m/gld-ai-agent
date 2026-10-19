@@ -20,6 +20,296 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A failed start of gld no longer leaves its session lock open (hash: pending)
+
+What changed: when gld cannot read its own state file at the start of a
+command (for example `current.json` is missing), it now closes the session
+lock and removes its lock file before it prints the error. Before, the lock
+file stayed open until Python cleaned it up, and on Windows the lock file
+stayed in the sessions folder.
+
+Why: the Windows installer checks of 2026-10-18 failed on this. The new test
+of the launcher error file saw a Python warning about the open lock file
+next to the one-line error.
+
+What you will see: nothing new. The error message is the same one line.
+
+## The record of the assembled dataset follows the file (hash: pending)
+
+What changed: the harmonization run always uses the assembled dataset that
+harmonization-prep made, `Work/harmonization-prep/assembly/assembled.dta`.
+The path, size and sha256 that `Work/harmonization/plan.json` keeps are now a
+record of that file. The run no longer stops because the record differs.
+
+- The yes of the plan page writes the record again. When the earlier record
+  is missing, or names another file or another place, the run shows one flag
+  line and goes on. For example (invented numbers): "The assembled dataset
+  changed since your last run (now 474,514 rows and 103 columns). The run
+  uses the new one." The counts come from the plan page; the size in bytes
+  shows when a count is missing. No data value is read.
+- The start log (`Work/harmonization/start_log.jsonl`) gets one entry
+  `dataset_record` for that update. It holds the reason and the old and new
+  sha256 and bytes, never a data value.
+- The checks that a file lies inside the survey folder now compare the files
+  themselves, not only the text of the paths. The same folder passes in any
+  form that Windows gives it: another case, the `\\?\` prefix, or a path
+  through another root that leads to the same folder. A file outside the
+  survey still fails.
+- The saved path that the assembly run of harmonization-prep writes in
+  `assembly-plan.json` no longer stops the run. A prep run on another laptop,
+  or in another form of the survey folder, writes other text there.
+- Two things still stop the run: a missing `assembled.dta` (the message names
+  the file and says to run harmonization-prep), and a symlink or junction in
+  the path of the file. A file that changes while the run reads it also stops
+  the run, as before.
+- When prep made `assembled.dta` but the file is gone, the plan page says
+  "The assembled dataset file is missing. Run harmonization-prep on this
+  survey first." It said that part 1 prepares the data, but nothing did. A yes
+  then shows the stop message with the full path of the file. It said "There
+  is no assembled dataset to confirm, so nothing was saved." That message
+  stays for a survey that prep did not assemble.
+
+Why: on the work laptop a tier 1 run in a OneDrive folder stopped with "A
+trusted payload input is outside the survey folder: assembled.dta", while the
+file was in its place. The owner, 2026-10-17: "I think we're too strict,
+because obviously the assembled that data is there... The record should just
+be automatically created from there." The tests make the same two messages of
+that run when the saved path of the assembly run is in another form.
+
+What you will see: a run after a new prep run shows one flag line about the
+new dataset, then the resume question names the prep run. A yes there checks
+the decided cards again on the new data, and the run goes on to the cards.
+
+## The gld launcher writes the full error of a stopped command to a file (hash: pending)
+
+What changed: when harmonization-readiness, harmonization-prep,
+harmonization, harmonize-compare, survey-board or wba stops with an error,
+the launcher now writes the full error (the traceback) to an **error
+file**: `<GLD root>\logs\error-YYYYMMDD-HHMMSS.txt`. The screen shows the
+error in one line, `GLD: <the error>`, and then `The full error is in
+<path>.` The exit code is 1, as before. A second error in the same second
+gets its own file, with `-2` at the end of the name. If the file cannot be
+written, the full error goes to the screen. The errors of the installer
+and of `gld update`, `gld rollback`, `gld doctor`, `gld configure` and
+`gld uninstall` keep their one-line message. A stop with Ctrl+C keeps its
+old behavior.
+
+Why: the owner's report, 2026-10-17. harmonization-readiness stopped with
+only `GLD: [Errno 22] Invalid argument`. The place of the error needed a
+second run by hand.
+
+What you will see differently: after an error, one more line with the
+path of the error file. Send that file with a report of the error.
+
+## A run log that cannot be read no longer stops harmonization-readiness (hash: pending)
+
+What changed: before a doc review, an agent or a chat,
+harmonization-readiness reads the data log and the document log
+(`data_log.jsonl` and `doc_log.jsonl`). It notes their length, so that
+it can tell later what the session changed. If the system refuses the
+read, the run now tries again 2 more times, half a second apart. If the
+third try also fails, the log is an **unreadable run log**, and the run
+goes on. One dim line names the file and the error, for example:
+`data_log.jsonl could not be read (Windows error 22, Invalid argument), so
+the run cannot tell what an agent session changes in it. The run goes on.`
+After the session, the run does not say that nothing changed. It says
+`The changes in data_log.jsonl are unknown, because the run could not
+read it.`, and it runs data-check again, as after a change.
+
+When OneDrive keeps the file online only, the dim line also says:
+`OneDrive keeps this file online only, and Windows could not download it.
+In File Explorer, right-click the folder <the folder of the file> and
+choose Always keep on this device, then run again.`
+
+Every other read of a run log also tries 3 times. If the last try fails,
+the error now names the file, and it gives the OneDrive sentences when
+they apply.
+
+The verdict also reads the two logs. If a log still cannot be read at the
+verdict, the verdict is NOT READY, because the readiness rule cannot see
+the last run of that check. Its reason names the file and the error, and
+it gives the OneDrive sentences when they apply, for example:
+`Data-check's last recorded run is unknown. The run could not read
+<the folder>\data_log.jsonl after 3 tries: Invalid argument.` The next
+step says to make the log readable and to run harmonization-readiness
+again. The readiness chat gives the same verdict, because it uses the
+same rule.
+
+Why: the owner's report, 2026-10-17. On the work laptop,
+harmonization-readiness stopped after the line `doc-review sends nothing
+to the model, so it asks nothing.` The only message was
+`GLD: [Errno 22] Invalid argument`. The file `data_log.jsonl` of the
+survey was an **online-only file** that Windows could not download. Its
+attributes were "recall on data access" and "offline".
+
+What you will see differently: usually nothing. If OneDrive downloads the
+file between two tries, the run reads it. When all three tries fail, you
+see the dim line, and the run goes on. If the log is still unreadable at
+the verdict, the verdict is NOT READY. The verdict shows the reason of the
+log when it has no other open item. Some steps still stop on a log that
+cannot be read: harmonization-prep (its courtesy check reads the last
+state of each check) and the chat tools that need the whole log. Their
+message names the file and says what to do in OneDrive.
+
+## The harmonization run makes a missing document map before its first find (hash: pending)
+
+What changed: before the first find or fill of a harmonization run, the run
+checks the **document map** of each document, and it makes a map that is
+missing or no longer valid. It does this once for each command, also with
+`--section` and `--tier 1`.
+
+- The free maps are made at once: the **free outline** of each PDF, and the
+  variable blocks of an Excel, CSV or text codebook.
+- When a paid map is needed, the plan page says so under the documents
+  block, for example "Doc map: codebook.pdf has no map yet. The run makes
+  it first, 3 calls at most (billable)." (an invented example). The yes of
+  the plan page covers this map, so the run asks no other question. The
+  start log records the consent with the words "billable model calls:
+  document map". A free map gets the line "Doc map: the run makes the map
+  of codebook.xlsx first. It is free."
+- The paid map uses the limits, the stop after failed calls and the
+  receipts of the map step of readiness. The run shows each call, for
+  example "call 1 of 3: codebook.pdf", and then the variables or the
+  questions that the map found.
+- A map that exists and is valid is not made again, and the run then says
+  nothing about the map.
+- With no model connection, one line says that the run makes no paid map.
+  The free maps are still made.
+- A map that fails never stops the run. One flag line names the file and
+  the reason, and the agents read whole pages. A document that cannot be
+  read is named, with the OneDrive line when Windows says that OneDrive
+  keeps the file online only.
+- `--plan-only` shows the same line and makes no map. The plan page writes
+  no file before the yes.
+- A questionnaire PDF whose text code cannot measure, such as a scan, gets
+  a free outline that says "read by pages". From then on the find lists
+  that PDF and reads it page by page; it no longer attaches it whole. This
+  is the same state as after the DOC MAP block of readiness.
+- harmonization-readiness keeps its own DOC MAP block with no change.
+
+Why: the owner, 2026-10-17: "ok so before the fill agent starts, it should
+check if there is a doc map and if not it runs". Before, only a readiness
+run made the map, and only when its doc review ran in the same run. A
+survey that skipped that step went to the find and the fill with no map,
+and the agents read whole pages.
+
+What you will see differently: a "Doc map:" line on the plan page when a
+map is missing, and a "document map" step after the start questions and
+before the first find. The finds and the fills of the same run read the new
+map.
+
+## A survey with no questionnaire reads its codebook by variable (hash: pending)
+
+What changed: when Doc/Questionnaires holds no file, the codebook of
+Doc/Technical gets a document map of **variable blocks**: one block for each
+variable entry, with the variable name, its label and its value codes. A
+file with the doc-check type "codebook", and a file with no doc-check type,
+counts as a codebook. The ReadMe of the survey and a PDF made from a DDI
+codebook stay out.
+
+- A PDF codebook gets the paid map in the DOC MAP block of readiness. The
+  box gives the estimate, for example "The model reads 120 pages once, in 3
+  calls, and marks each variable." (an invented example), and asks the usual
+  typed yes. A long codebook goes in parts of at most 40 pages, and each
+  part is saved at once. A part that fails keeps the other parts, and the
+  next run maps only the pages that are left. Two failed parts in a row stop
+  the step.
+- An Excel, CSV or text codebook gets its variable blocks from code, for
+  free, with no question.
+- The find and the fill read the blocks of the variables that they need
+  with `read_blocks`, by the variable name. The whole pages and the file
+  tool stay available, and no new paid call happens.
+- The plan page names each codebook and how the agents read it, for example
+  "codebook.pdf   12 pages   by variable   312 mapped" (invented numbers). It
+  also names a codebook with no map, a failed map, and a file that cannot be
+  read. On Windows, a file that OneDrive keeps online only gets one more
+  line: "OneDrive keeps this file online only. In File Explorer, right-click
+  its folder and choose Always keep on this device."
+
+Why: the owner, 2026-10-17: "Can you also add a doc map? So if there's no
+questionnaire, you can use create a doc map out of the codebook." Before, a
+survey such as one with 4 files in Doc/Technical and no questionnaire got no
+map step, and the agents read the whole codebook pages. A Doc/Technical file
+with no doc-check type was left out with no word, and a file that could not
+be read was not named.
+
+What you will see differently: a DOC MAP block in readiness for a survey
+with no questionnaire file, the codebook rows on the plan page, and
+`read_blocks` in the find and the fill of such a survey. A survey with a
+questionnaire sees no change.
+
+---
+
+## The plan page names the cards that a yes keeps, and every question is cyan (hash: pending)
+
+What changed: five small changes that waited for the files of the
+document map. Each one was approved on the later list of 2026-10-15.
+
+- The plan page of a resumed run counts the decided cards of an agent
+  whose saved work changed: "DEM   6 decided cards, kept after yes; the
+  files in Doc/Questionnaires changed (new: Extra.pdf)" (the file name is
+  an invented example). It said "DEM   nothing: <cause>". The maximum of
+  the requests counts these cards as decided, so it is lower. The prompt
+  of the page names the same variable as the resume question below it.
+  Before, the page said "Continue where you left off at harmonization?"
+  and the question below named another variable.
+- A question of the plan page screen is cyan by default, the one color of
+  every question. It was bold. The question about the files that look like
+  data exports is cyan too, and it takes the same yes words as every other
+  question (for example "sure" or "ok"). It took only "y" and "yes".
+- The [s] talk knows a run on a terminal from one public property of the
+  screen. The words on the screen do not change.
+- The paid doc check question no longer drops a line that starts with
+  "Yes, y or yeah". No box prints that sentence since 2026-10-16.
+
+Why: a yes at the resume question keeps the saved work since 2026-10-16,
+but the plan page above it still said "nothing". The owner, 2026-10-15:
+"they should be all consistent".
+
+What you will see differently: the rows and the prompt of a resumed plan
+page after a change, and cyan questions where some were bold.
+
+---
+
+## The label checks flag a proposal and never stop it (hash: pending)
+
+What changed: the **recode label rule** no longer refuses a proposal. Before,
+the fill refused a recode when a stored code had no value label and no
+cited source, or when code did not find the quote of the cited label on its
+page. The agent then had to repair the proposal. Now the fill and the [s]
+revision accept such a proposal, and the code keeps the agent's mapping.
+Each fault becomes a **label flag**: one NOTES line for each column, with
+every code and no cut. Two examples (invented):
+
+`limit: Code 9 of q31 has no value label and no cited source. The agent
+mapped it to 1 Paid employee.`
+
+`limit: The labels of codes 4 and 5 of q31 come from page 12 of
+codebook.pdf. Code did not find the quote on that page.`
+
+The proposal keeps the flag, so the acceptance receipt, a restart and a copy
+for rebuilt inputs keep it too. A later proposal whose labels check loses
+the flag. As any limitation does, the flag gives the card the check status
+"review", and [a] approves the card as usual. Schema, contract and data
+checks still refuse a proposal. The fill prompts did not change, so saved
+work does not need a new paid run. The agent can still give a quote, and a
+quote that code does not find gives the flag.
+
+Why: the owner, 2026-10-17: "Wait, didn't we have a conversation about not
+being too strict with the field agent? Because the field agent requires
+that during the checks, for the checks to accept the field agent's
+proposal, it has to show a valid quote. And I said, I don't want that
+rule. I only want the page." and then "Please stop having so strict
+checks. Remove the checks. Checking the page and the code, and letting
+that block the proposal." Since 2026-10-16 only a card revision that the
+person asked for got a warning in place of the refusal.
+
+What you will see differently: a card whose labels did not check now shows
+for your decision with the label flag in NOTES, where before the fill
+stopped or spent requests on repairs. A card revision that you asked for
+starts its flag with "Applied at your request. Source labels could not be
+verified automatically." and then gives the same plain words.
+
 ## A chat message can hold several lines (hash: pending)
 
 What changed: in the readiness, prep, plan and doc-check chats, in wba and

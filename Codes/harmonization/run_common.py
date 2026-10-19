@@ -127,17 +127,26 @@ def _sha256(path: Path) -> str:
 
 
 def _harmonization_root(survey: Path) -> Path:
+    """CHANGED (2026-10-18, dataset record): the root is inside the survey
+    by file identity or the plain text of the paths (plan_choices.part_below).
+    The check compared the text of a strict and a non-strict resolve, which
+    Windows can give in two forms of one folder."""
     root = Path(plan_choices.plan_file(survey)).parent.absolute()
     try:
-        relative = root.relative_to(survey.absolute())
-        component = survey.absolute()
+        relative = plan_choices.part_below(root, survey.absolute())
+        if relative is None:
+            raise ValueError("outside")
+        component = root.parents[len(relative.parts) - 1] if relative.parts \
+            else root
         for part in relative.parts:
             component = component / part
             if component.exists() and _link_like(component):
                 raise RunError(
                     "The survey's Work/harmonization path cannot contain a link."
                 )
-        root.resolve(strict=False).relative_to(survey.resolve(strict=True))
+        if plan_choices.part_below(root.resolve(strict=False),
+                                   survey.resolve(strict=True)) is None:
+            raise ValueError("outside")
     except (OSError, ValueError):
         raise RunError(
             "The survey's Work/harmonization folder is outside the survey."

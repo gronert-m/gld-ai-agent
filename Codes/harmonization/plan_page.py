@@ -116,8 +116,11 @@ NO_ASSEMBLY = ("No assembled dataset exists yet, so part 1 prepares the "
                "data first.")
 NOT_ASSEMBLED = ("Prep has not finished the assembled dataset, so part 1 "
                  "prepares the data first.")
-DATASET_MISSING = ("The assembled dataset file is missing, so part 1 "
-                   "prepares the data first.")
+# CHANGED (2026-10-18, dataset record): the line said "so part 1 prepares
+# the data first", but nothing prepares the data in this state. The yes
+# line (plan_choices.MISSING_DATASET) names the file.
+DATASET_MISSING = ("The assembled dataset file is missing. Run "
+                   "harmonization-prep on this survey first.")
 
 # CHANGED (2026-10-01, B4a item 6): the words of the questionnaire block.
 # Owner, 2026-10-01: "if there is multiple questionnaires, we should flag
@@ -145,6 +148,9 @@ QUESTIONNAIRE_FLAG_LISTED_PLAN_ONLY = ("{count} files and {pages} are listed "
                                        "for every agent.")
 QUESTIONNAIRE_TECHNICAL_ONLY = ("No questionnaire file. The agents can read "
                                 "{files} in Doc/Technical.")
+# CHANGED (2026-10-17, codebook map): the line above the codebook rows of a
+# survey with no questionnaire file (PlanPage.codebooks).
+CODEBOOK_LEAD = "The agents read a codebook by variable when it has a map:"
 TECHNICAL_ROW = "Doc/Technical"
 TECHNICAL_DETAIL = "{files}, read when an agent asks"
 FIND_ATTACHED = "One session, at most {limit} requests, the PDFs attached once."
@@ -171,6 +177,11 @@ FILL_ESCAPE = "Esc stops one variable while the fill runs."
 SAVED_RUN_RULE = "the saved run"
 REUSE_LEAD = "The run reuses this saved work for free:"
 NO_SAVED_WORK = "No saved work for {names}."
+# CHANGED (2026-10-17, later list): the row of an agent whose saved work
+# changed. A yes at the resume question keeps its decided cards and checks
+# them again for free (resume_change), so the row counts them. It said
+# "nothing: <cause>".
+KEPT_ROW = "{code} {cards}, kept after yes; {cause}"
 ALL_DECIDED = "Every variable has a decision."
 RESUME_PROMPT = ("Continue where you left off at {variable}? Type yes to "
                  "continue the run for {survey}; any other response spawns an "
@@ -504,7 +515,20 @@ class Screen:
         self.emit(theme.box(title) if self.styled
                   else theme.plain_box(title))
 
-    def ask(self, prompt: str, *, color: str = "b") -> str | None:
+    @property
+    def reads_terminal(self) -> bool:
+        """True when this screen reads the built-in input and writes its
+        own lines (no ``ask`` and no ``say`` given), and stdin and its
+        stream are both a terminal.
+
+        Added (2026-10-17, later list): card_conversation.terminal_screen
+        reads this property. Before, it read the private fields
+        ``_reads_input`` and ``_say``."""
+        return (self._reads_input is True and self._say is None
+                and _terminal(sys.stdin) and _terminal(self.stream))
+
+    def ask(self, prompt: str, *, color: str = theme.QUESTION_COLOR
+            ) -> str | None:
         """One typed line. None at the end of input.
 
         When the input is not a terminal, nothing echoes the answer and
@@ -513,7 +537,12 @@ class Screen:
 
         CHANGED (2026-10-02, conversation colors): ``color`` paints the
         styled prompt. It is bold by default; the [s] conversation asks in
-        cyan ("c"), so its question does not look like the reply."""
+        cyan ("c"), so its question does not look like the reply.
+
+        CHANGED (2026-10-17, later list): the default is
+        theme.QUESTION_COLOR (cyan), the one color of every question
+        (owner, 2026-10-15: "they should be all consistent"). It was bold
+        ("b"). A caller that wants another color passes it."""
         shown = self.c(color, prompt) if self.styled else prompt
         self.asking = True
         try:
@@ -692,9 +721,14 @@ class PlanPage:
                  survey_name: str, *, proposal_only: bool = False,
                  confirmation_only: bool = False,
                  section: str | None = None,
-                 whole_run: bool = False) -> None:
+                 whole_run: bool = False,
+                 doc_map: Any = None) -> None:
         self.screen = screen
         self.tasks = tasks
+        # CHANGED (2026-10-17, doc map before the find): the doc map step of
+        # the command (doc_map_step.Step), or None. With a step, the page
+        # names the maps that the run makes before its first find.
+        self.doc_map = doc_map
         self.survey_name = survey_name
         self.proposal_only = proposal_only
         self.confirmation_only = confirmation_only
@@ -739,6 +773,7 @@ class PlanPage:
         # gone; the_run covers the page with no section that starts a run.)
         if self.the_run() or self.section:
             self.questionnaires()
+            self.doc_map_lines()
         self.assembled()
 
     def the_run(self) -> bool:
@@ -909,7 +944,12 @@ class PlanPage:
 
         CHANGED (2026-10-02, the fresh run): one dim line after the maximum
         names the answer "start fresh" (FRESH_HINT). The prompt keeps its
-        words."""
+        words.
+
+        CHANGED (2026-10-17, later list): an agent whose saved work changed
+        shows the decided cards that a yes keeps (KEPT_ROW), because a yes
+        at the resume question keeps them (resume_change). It said
+        "nothing: <cause>". The maximum counts those cards as decided."""
         import resume_scan  # noqa: PLC0415
         import schema_catalog  # noqa: PLC0415
         import session_limits  # noqa: PLC0415
@@ -932,7 +972,11 @@ class PlanPage:
         for agent in saved:
             stale = agent.first_stale()
             if stale is not None and agent.wholly_stale:
-                s.line(f"{agent.code:<5} nothing: {stale.text}", 4)
+                row = KEPT_ROW.format(code=f"{agent.code:<5}", cards=progress.count(
+                    agent.stale_decided, "decided card"), cause=stale.text)
+                for piece in textwrap.wrap(row, LINE_LIMIT - 4,
+                                           subsequent_indent="      "):
+                    s.line(piece, 4)
                 continue
             row = f"{agent.code:<5} {progress.count(len(agent.decided), 'decided card')}"
             if agent.saved_find:
@@ -956,12 +1000,45 @@ class PlanPage:
             s.line(ALL_DECIDED)
         left = session_limits.requests_left(
             schema_catalog.AGENTS,
-            {agent.code: agent.decided for agent in scan.agents},
+            {agent.code: (*agent.decided, *self._kept_cards(scan, agent))
+             for agent in scan.agents},
             {agent.code for agent in scan.agents if agent.saved_find})
         s.dim(REQUESTS_LEFT.format(count=left) if left else NO_REQUEST_LEFT)
         # CHANGED (2026-10-02, the fresh run): one dim line names the third
         # answer of the prompt below (harmonize.run reads it).
         s.dim(FRESH_HINT)
+
+    def _left_off(self) -> str | None:
+        """The variable where the run left off: resume_change.left_off when
+        an agent is stale, else scan.left_off. An error gives
+        scan.left_off (Added 2026-10-17, later list)."""
+        scan = self.scan
+        try:
+            if not scan.stale_agents():
+                return scan.left_off
+            import resume_change  # noqa: PLC0415
+
+            return resume_change.left_off(Path(self.tasks.survey).resolve(), scan)
+        except Exception:  # noqa: BLE001 - the scan's own answer
+            return getattr(scan, "left_off", None)
+
+    def _kept_cards(self, scan: Any, agent: Any) -> tuple[str, ...]:
+        """The variables of a stale agent that are decided under its saved
+        payload of before: a yes at the resume question keeps these cards
+        (resume_change). () for an agent that is not stale, or when the
+        check cannot read them (Added 2026-10-17, later list)."""
+        if not agent.stale:
+            return ()
+        try:
+            import resume_change  # noqa: PLC0415
+            import resume_scan  # noqa: PLC0415
+
+            names = resume_scan._agent(agent.code).variables
+            survey = Path(self.tasks.survey).resolve()
+            return tuple(name for name in names if name not in agent.decided
+                         and resume_change._decided_under(survey, agent, name))
+        except Exception:  # noqa: BLE001 - no count changes the page
+            return ()
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).
@@ -1174,6 +1251,7 @@ class PlanPage:
             s.rule(QUESTIONNAIRE_RULE_LISTED if technical else QUESTIONNAIRE_RULE)
             s.line(QUESTIONNAIRE_TECHNICAL_ONLY.format(files=technical)
                    if technical else QUESTIONNAIRE_NONE)
+            self.codebooks()
             return
         question_reading = any(info.get("reading", {}).get("mode") in {"blocks", "attach"}
                                for info in view.readings.values())
@@ -1229,6 +1307,54 @@ class PlanPage:
                                     else QUESTIONNAIRE_FLAG).format(**words),
                                    LINE_LIMIT - 2):
             s.line(s.c("y", piece))
+
+    def codebooks(self) -> None:
+        """The codebooks of a survey with no questionnaire file: one row for
+        each codebook that the agents read by variable, or the reason why a
+        file is not read that way, and a dim line under a row that needs
+        one (document_access.codebook_rows).
+
+        Added (2026-10-17, codebook map). Owner, 2026-10-17: "Can you also
+        add a doc map? So if there's no questionnaire, you can use create a
+        doc map out of the codebook." A file that does not read is named,
+        never left out. The block reads files and saved maps and writes no
+        file."""
+        import document_access  # noqa: PLC0415
+
+        rows = document_access.codebook_rows(self.tasks.survey)
+        if not rows:
+            return
+        s = self.screen
+        s.line(CODEBOOK_LEAD)
+        width = min(max(len(row.name) for row in rows) + 2, 60)
+        for row in rows:
+            # A row whose name starts with the flag is yellow (_document_row).
+            self._document_row(row.name, row.detail, width)
+            for note in row.notes:
+                # A path in the note stays whole.
+                for piece in textwrap.wrap(note, LINE_LIMIT - 6, break_long_words=False,
+                                           break_on_hyphens=False) or [note]:
+                    s.dim(piece, 6)
+
+    def doc_map_lines(self) -> None:
+        """The lines of the doc map under the documents block: the paid map
+        that the run makes before its first find, with its most calls, and
+        the free map of a codebook (doc_map_step.page_lines). The yes of
+        the page covers the paid map. The page reads the plan with no file
+        written, and the plan-only page shows the same lines.
+
+        Added (2026-10-17, doc map before the find). Owner, 2026-10-17: "ok
+        so before the fill agent starts, it should check if there is a doc
+        map and if not it runs". A page with no step shows nothing more."""
+        step = getattr(self, "doc_map", None)
+        if step is None:
+            return
+        import doc_map_step  # noqa: PLC0415
+
+        s = self.screen
+        for text, paid in doc_map_step.page_lines(self.tasks.survey, step):
+            for piece in textwrap.wrap(text, LINE_LIMIT - 2) or [text]:
+                s.line(s.c("y", piece) if paid else piece)
 
     def _document_row(self, name: str, detail: str, width: int) -> None:
         """One row of the questionnaire block: the name, then the detail."""
@@ -1312,9 +1438,15 @@ class PlanPage:
             # CHANGED (2026-10-01, B4a item 1): with a saved run, the prompt
             # names the variable where the run left off. Owner, 2026-10-01:
             # "continue where you left off at [variable]".
+            # CHANGED (2026-10-17, later list): the variable comes from
+            # resume_change.left_off, which counts the decided cards that a
+            # yes keeps for a changed agent, so the prompt names the same
+            # variable as the resume question below it. scan.left_off
+            # named the first variable of a changed agent.
             if not self.confirmation_only and self.scan is not None:
-                if self.scan.left_off is not None:
-                    return RESUME_PROMPT.format(variable=self.scan.left_off,
+                variable = self._left_off()
+                if variable is not None:
+                    return RESUME_PROMPT.format(variable=variable,
                                                 survey=self.survey_name)
                 return REPLAY_PROMPT.format(survey=self.survey_name)
             if self.confirmation_only:

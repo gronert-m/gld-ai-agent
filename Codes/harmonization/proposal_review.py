@@ -4620,7 +4620,14 @@ def fail_lines(screen: plan_page.Screen, text: str) -> list[str]:
     return flag_fold(screen, "fail", text, LINE_LIMIT - 4)
 
 
-def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
+def _note_lines(proposal: Mapping[str, Any],
+                files: Mapping[str, str] | None = None) -> list[str]:
+    """The NOTES lines of the proposal.
+
+    CHANGED (2026-10-17, the label checks flag): in the flag of the recode
+    label rule (needed_evidence source_labels.FLAG_EVIDENCE), the file name
+    of each cited document (``files``, by id) takes the place of its id, so
+    the line reads "page 12 of codebook.pdf". The line is never cut."""
     lines: list[str] = []
     # CHANGED (2026-10-02, build D head rule): the head rule in one line.
     if proposal.get("variable") == "relationharm" \
@@ -4629,6 +4636,12 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
     for item in proposal.get("limitations") or []:
         if isinstance(item, Mapping):
             issue = _terminal_text(item.get("issue")).strip()
+            if issue and files \
+                    and item.get("needed_evidence") == source_labels.FLAG_EVIDENCE:
+                for document, name in files.items():
+                    if document and name:
+                        issue = re.sub(rf"(?<![\w-]){re.escape(document)}(?![\w-])",
+                                       lambda _found, name=name: name, issue)
             if issue:
                 lines += _note("limit: " + issue)
     # CHANGED (2026-09-29, check cleanup): no compare line. NUMBERS shows
@@ -7614,7 +7627,8 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-02, benchmarks): the comparison with the published
     # figures (benchmark_tools.card_lines), when the attempt has one.
     _compare_block(screen, root, variable)
-    notes = ([route_note_line(proposal)] if routed else []) + _note_lines(proposal)
+    notes = ([route_note_line(proposal)] if routed else []) \
+        + _note_lines(proposal, _document_files(root))
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
         notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
@@ -8044,7 +8058,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # too, when its attempt has comparison rows. Owner, 2026-10-03: "can you
     # compare our estimates with the official report or ILOSTAT?"
     _compare_block(screen, root, variable)
-    notes = _note_lines(proposal)
+    notes = _note_lines(proposal, _document_files(root))
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
         # CHANGED (2026-09-29, check cleanup): the Stata template could not

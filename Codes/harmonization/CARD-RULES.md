@@ -755,9 +755,12 @@ unless the rule names a card.
    `1 "no education" (DataLayout-Records1, sheet Records1-5)`. MAP starts
    with one line for each code label source, for example
    `labels of re_ed: Records1-5 on DataLayout-Records1.xlsx, sheet
-   Records1-5 (7 codes)`. The recode label rule (CHECKERS.md) makes sure
-   that an accepted recode has a checked label for every observed mapped
-   code.
+   Records1-5 (7 codes)`. The recode label rule (CHECKERS.md) checks the
+   label of every observed mapped code. Since 2026-10-17 a code with no
+   checked label gives a label flag in NOTES, one line for each column with
+   every code, for example (invented) `limit: Code 9 of q31 has no value
+   label and no cited source. The agent mapped it to 1 Paid employee.` The
+   flag shows the file name of the document and never stops [a].
 7. A card whose proposal came from the last allowed request of its session
    shows "submitted on the last allowed request of the fill" as the first
    NOTES line. Owner: "i also want a note in the card saying submitted on

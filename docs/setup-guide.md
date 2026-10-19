@@ -947,6 +947,7 @@ status mark. The mark depends on the window, so the tables leave it out.
 | `Run: pip install pywin32, then run this again. Or save them by hand.` | Old Office files (`.doc`, `.xls` or `.ppt`) wait for doc-review, and `pywin32` is missing. | Type `python -m pip install pywin32`, or save the files in a newer format by hand. |
 | `NOT READY for harmonization-prep` and `Nothing ran.` | Readiness did not pass. | Run `harmonization-readiness` and close its open items. |
 | `There is no assembled dataset to confirm, so nothing was saved.` | `harmonization` found no assembled dataset. | Run `harmonization-prep` until its verdict says `READY for harmonization`. |
+| `The assembled dataset <path> is missing. Run harmonization-prep on this survey first.` | Prep made the assembled dataset, but the file `assembled.dta` is not in its folder now. | Run `harmonization-prep` again until its verdict says `READY for harmonization`. |
 | `Long paths are off in Windows on this machine. The run works through a short drive letter, and the files stay in <path>.` | A Windows setting causes it. The run goes on. | No fix is necessary. |
 
 #### Gateway faults during a run

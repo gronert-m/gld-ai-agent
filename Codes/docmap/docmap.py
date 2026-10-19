@@ -49,7 +49,12 @@ def _state_lines(plan: mapper.Plan) -> list[str]:
             said.append("no routing line found (hint)")
         if outline.get("image_pages"):
             said.append(f"{len(outline['image_pages'])} image pages")
-        if not document.model:
+        if document.codebook:
+            # CHANGED (2026-10-17, codebook map): a codebook of a survey
+            # with no questionnaire file.
+            said.append("codebook, read by variable"
+                        + ("" if document.model else " (free)"))
+        elif not document.model:
             said.append("outline only")
         lines.append(", ".join(said))
     return lines

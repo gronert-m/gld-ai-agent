@@ -153,6 +153,10 @@ beside them. A survey is ready when three things are true:
 2. The last doc check left no classified document unfiled.
 3. The waivers that the last doc check applied are still active.
 
+When the run cannot read one of the two logs after 3 tries, the rule says
+not ready. Its reason names the file and the error, and it says what to do
+in OneDrive when OneDrive keeps the file online only.
+
 A waiver counts only where a check applies it. The doc check applies a
 waiver to a file directly in `Doc` that needs a person. To settle a data
 finding, convert the file, or move a file the survey does not need to the
