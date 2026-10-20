@@ -20,6 +20,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The label checks ask for no quote (hash: pending)
+
+What changed: two quote rules are gone.
+
+- A code label source that cites a page but no quote is a label source. The
+  card gets no **label flag** for it. Before, the card said "... gives its
+  label, but it cites no quote." A quote that code does not find on the
+  cited page still gives its flag.
+- An industry_orig proposal that makes code 0 a documented missing code, with
+  no cited document that quotes it, is accepted. The card shows one flag in
+  NOTES, for example (invented): "limit: Code 0 of ind_code is a documented
+  missing code, but no cited document quotes it." Before, the fill refused
+  the proposal with "Documented missing zero needs a quoted authoritative
+  source". The refusal when the treatment of code 0 and the missing codes of
+  the source disagree stays.
+
+Why: the owner wants the page and no quote rule. Owner, 2026-10-17: "I don't
+want that rule. I only want the page." Owner decision of 2026-10-20: "Yes,
+don't refuse."
+
+What you will see: fewer flags about quotes, and an industry_orig card in
+place of a refused fill. No contract and no output schema changed.
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a

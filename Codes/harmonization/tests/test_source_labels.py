@@ -203,9 +203,25 @@ class TheQuoteTests(unittest.TestCase):
                                                  2: "Grundschule"})
         self.assertEqual([], problems(proposal))
 
-    def test_a_label_source_with_no_quote_is_no_checked_source(self):
+    def test_a_label_source_with_no_quote_gives_no_fault(self):
+        # CHANGED (2026-10-20, no quote rule): this test was
+        # test_a_label_source_with_no_quote_is_no_checked_source and expected
+        # ["no_label"]. The owner wants the page and no quote rule ("I only
+        # want the page"; decision of 2026-10-20: "Yes, don't refuse"), so a
+        # label source with no quote gives no fault and no flag. The schema
+        # keeps the page of the question.
         found = problems(with_source(recode(), quote=""))
-        self.assertEqual(["no_label"], [item.kind for item in found])
+        self.assertEqual([], found)
+        self.assertEqual({}, source_labels.flag_texts(found, "educat7"))
+        # The other direction: a quote that is not on the cited page still
+        # gives its fault, and a code with no label source still gives one.
+        self.assertEqual(["quote_not_found"], [item.kind for item in problems(
+            with_source(recode(), quote="An invented quote nowhere."))])
+        unbound = recode(codes=(1, 2, 3))
+        found = problems(with_source(unbound, quote=""),
+                         labels={1: "", 2: "", 3: ""})
+        self.assertEqual([("no_label", ("3",))],
+                         [(item.kind, item.keys) for item in found])
 
     def test_a_sheet_label_source_passes_with_the_text_of_the_file(self):
         proposal = with_source(recode(), document="layout", page=1,
