@@ -20,6 +20,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The plan page names a file that the run maps in one line (hash: pending)
+
+What changed: when the plan page says "Doc map: book.pdf has no map yet. The
+run makes it first, ...", the documents block above it now shows the plain
+row of the file, for example "book.pdf  12 pages". Before, the block also
+showed the old rows "⚑ book.pdf  no map: the agents read whole pages" (or
+"dense, no map: every find reads the whole file") and "map it: python
+Codes\docmap\docmap.py ... --map". A file whose earlier map failed gets the
+same plain row when the run maps it again. With no model connection, the run
+makes no paid map, so the old rows stay.
+
+Why: the two rows said opposite things about the same file. The issue list
+of 2026-10-19 holds the fault. The owner said yes on 2026-10-20.
+
+What you will see: one line about the map of each file on the plan page.
+
 ## The label checks ask for no quote (hash: pending)
 
 What changed: two quote rules are gone.

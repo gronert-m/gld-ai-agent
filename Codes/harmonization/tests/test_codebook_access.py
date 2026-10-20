@@ -270,6 +270,28 @@ class ThePlanPageTests(CodebookCase):
         self.assertIn("⚑ codebook.pdf  map failed: the agents read whole pages",
                       self.page())
 
+    def test_a_file_that_the_doc_map_line_names_has_one_plain_row(self):
+        # Added (2026-10-20, one doc map row), ISSUES.md issue 12: the doc
+        # map line of the page names the paid map of the file, so its row
+        # has no 'no map' or 'map failed' text and no 'map it' line.
+        self.no_questionnaire()
+        self.codebook_pdf()
+        sha = mapper.documents_to_map(self.root, save=False)[0].sha256
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                if failed:
+                    self.map_codebook("not JSON")
+                rows = document_access.codebook_rows(self.root,
+                                                     named=frozenset({sha}))
+                self.assertEqual([("codebook.pdf", "2 pages", False, ())],
+                                 [(row.name, row.detail, row.flag, row.notes)
+                                  for row in rows])
+                # The other direction: a file that the line does not name
+                # keeps its flag row.
+                rows = document_access.codebook_rows(self.root)
+                self.assertEqual(["⚑ codebook.pdf"], [row.name for row in rows])
+                self.assertTrue(rows[0].flag)
+
     def test_a_file_that_does_not_read_is_named(self):
         self.no_questionnaire()
         self.codebook_pdf()
