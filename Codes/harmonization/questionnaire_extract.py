@@ -18,8 +18,8 @@ CHANGED (2026-09-30, GEO section run): the same session class also runs the
 find session of a section. One short model session reads the full
 questionnaires once, with a brief of the section variables and a column
 index of the assembled dataset. It submits the section questions and a
-shortlist of up to five columns for each variable, or no_source with a
-reason. It does not classify or code anything. Code checks each column
+shortlist of up to five columns (25 since 2026-10-20, MAX_FIND_COLUMNS) for
+each variable, or no_source with a reason. It does not classify or code anything. Code checks each column
 name, question id, document id and page, and saves the result once per
 section and payload revision. The lstatus reader keeps every text and every
 file name.
@@ -155,7 +155,14 @@ EXTRACT_FIND_REASON = ("Code built this find from the lstatus extract; the "
 # labor module.
 EXTRACT_ROUTE_REASON = ("Code built this find from the lstatus extract; the "
                         "value needs the questions of the labor module.")
-MAX_FIND_COLUMNS = 5
+# CHANGED (2026-10-20, find cap): a find entry lists up to 25 columns. It was
+# 5. The cap is a maximum: the find lists only the columns that can give the
+# variable, the best first, and an entry still needs one column. The list of
+# question ids has no cap. A saved find with 5 columns or fewer stays valid.
+# Owner, 2026-10-20: "we should raise it to 25 columns for candidates for
+# all, not just Tier 1 or lstatus but make sure this is the maximum not
+# populate 25 columns by default".
+MAX_FIND_COLUMNS = 25
 MAX_REASON_CHARS = 300
 # CHANGED (2026-10-05, find check): the one dim line of the find entries
 # that the check drops, because their variables left the brief
@@ -1302,8 +1309,9 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
     """The object-root schema of one find submission.
 
     ``questions`` uses the question shape of the lstatus extract.
-    ``shortlist`` has one entry for each name of ``variables``: up to five
-    column names with the related question ids, or no_source with a reason.
+    ``shortlist`` has one entry for each name of ``variables``: up to
+    MAX_FIND_COLUMNS column names (25; it was five before 2026-10-20) with
+    the related question ids, or no_source with a reason.
     CHANGED (2026-10-04, find variables): ``variables`` holds the find
     variables of the agent, and no longer every assigned variable.
     The section is refused when its output schemas differ in their question
@@ -1715,11 +1723,13 @@ class SectionFindSession(QuestionnaireReadSession):
             "name": FIND_TOOL,
             # CHANGED (2026-10-04, find variables): "each variable of the
             # brief", because the brief lists only the find variables.
+            # CHANGED (2026-10-20, find cap): the text reads the cap from
+            # MAX_FIND_COLUMNS (25). It said "up to five columns".
             "description": (
                 "Submit the section find: the section questions and, for each "
-                "variable of the brief, up to five columns with the related "
-                "question ids, or no_source with a reason, and, when a "
-                "document lists variables, the layout_variables. The runtime "
+                f"variable of the brief, up to {MAX_FIND_COLUMNS} columns with "
+                "the related question ids, or no_source with a reason, and, "
+                "when a document lists variables, the layout_variables. The runtime "
                 "checks the column names, question ids, document ids, pages "
                 "and sheets."
             ),

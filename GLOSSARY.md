@@ -2905,8 +2905,10 @@ session (and of the general variable session) holds it too, in place of the
 full column list. That agent reads a full profile with its profile tool.
 
 **Shortlist.** The answer of the **find session** for one variable: up to
-5 candidate columns, best first, and the related question ids, or
-`no_source` with a short reason. Before the **fill session**, code keeps
+25 candidate columns, best first, and the related question ids, or
+`no_source` with a short reason. The limit is a maximum: the find lists
+only the columns that can give the variable. The list of question ids has
+no limit. The limit was 5 before 2026-10-20. Before the **fill session**, code keeps
 the full profiles of the shortlisted columns and the listed questions
 only. The first message then says "columns shown: k of N". The fill tools
 still accept every column name, so the agent can read a column that the

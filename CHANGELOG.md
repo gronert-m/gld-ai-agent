@@ -20,6 +20,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The find lists up to 25 columns, and the labor questions of the find include own-use production (hash: pending)
+
+What changed: two changes to the **find session**.
+
+- A **shortlist** entry now holds up to 25 columns. It held up to 5. This
+  holds for every variable. The limit is a maximum, not a target: the find
+  prompt says to list only the columns that can give the variable, the best
+  first, and not to add a column only to fill the list. An entry still needs
+  one column, and the list of question ids has no limit.
+- The labor-status rule of the find prompt now has the same list as the
+  questionnaire read of the labor-status agent: work for pay or profit and
+  in a family business or farm, a job absence and its reason, own-use
+  production, job search and its methods, availability, the reasons for not
+  searching or not being available, a provided labor-status question, and
+  the filter questions of these questions. The find lists a needed question
+  even when it finds no column for it. A new line for `icls_v` asks for the
+  questions that decide the labor definition, the own-use production
+  questions included.
+
+Why: in a tier 1 run the find chose the labor questions with a list of four
+kinds (work, job absence, job search and availability). It did not ask for
+own-use production. The questionnaire read of an LS run asks for it. The
+`lstatus` card talk then could not cite the own-use questions. The cap of 5
+columns was also too small for the labor module. The owner, 2026-10-20: "the
+Labor status for tier 1 should have the same logic as the lstatus find agent
+in the main. I think in general, we should raise it to 25 columns for
+candidates for all, not just Tier 1 or lstatus but make sure this is the
+maximum not populate 25 columns by default".
+
+What you will see: a new find can shortlist more columns for a variable, and
+the fill and the card then show their profiles. The `lstatus` and `icls_v`
+entries of a new find can list the own-use production questions. A saved
+find with 5 columns or fewer stays valid and is reused, so a survey with a
+saved find gets the new rule only after a new find, which is a paid step.
+The prompts are not part of the payload revision, so no saved work changes.
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a
