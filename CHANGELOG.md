@@ -20,6 +20,41 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A card talk can cite a question that it read in the talk (hash: pending)
+
+What changed: the rules of the **change mode** of a **card conversation**
+now say how to cite a question that the evidence of the first message does
+not hold.
+
+- Each question id in a binding, a data condition, `questionnaire_when`, a
+  substitute or a data step needs an entry in the question list of the
+  proposal (`proposal.questions`).
+- The agent may add such an entry for a question that it read on a page in
+  this talk with the document tools. The entry has every field of a
+  question, the text and the options as the page prints them, and cites
+  that page.
+- Without an entry, the agent tests the column of the question in the data
+  logic (`when`) and leaves the question id out of the questionnaire logic
+  (`questionnaire_when`) and the bindings.
+- The agent never cites a question that is not in the evidence and that it
+  did not read in this talk.
+
+The rule of the `lstatus` card says the same for `questionnaire_when`. The
+check of the proposal does not change.
+
+Why: on an `lstatus` card the agent drafted routes on two questions that
+the evidence did not hold. The check refused each of them in
+`questionnaire_when`, and no revised proposal was saved. The old rule "Cite
+a question only when it is in the evidence of the first message" kept the
+agent from adding the entries. The owner, 2026-10-20: "Yes it should add a
+record for a question that it reads during the talk."
+
+What you will see: after the agent reads a page in a card talk, the revised
+proposal can cite a question of that page in its questionnaire logic. When
+the agent did not read the page, the route uses the column, and the card
+chain does not show that question. The prompts are not part of the payload
+revision, so no saved work changes.
+
 ## The find lists up to 25 columns, and the labor questions of the find include own-use production (hash: pending)
 
 What changed: two changes to the **find session**.
