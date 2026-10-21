@@ -1568,7 +1568,9 @@ def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
                 )
         else:
             _assert_output_path(final, output_root)
-            file_retry.rename(stage, final)
+            # CHANGED (2026-10-20, held folder): file_retry.rename says
+            # "move" now; the publish of a revision keeps "create".
+            file_retry.rename(stage, final, action="create")
         current = {
             "schema_version": SCHEMA_VERSION,
             "revision": revision,

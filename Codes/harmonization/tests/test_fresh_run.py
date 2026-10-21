@@ -658,6 +658,377 @@ class TheEntryTests(FreshCase):
         self.assertFalse((self.work / "variables").exists())
 
 
+def holding(*paths, times=None):
+    """Make os.rename refuse to move ``paths``, as Windows refuses to move a
+    folder or a file that a program holds open: a PermissionError. With
+    ``times``, only the first tries fail. The waits of file_retry do not
+    sleep. Added (2026-10-20, held folder); the holds are invented."""
+    real = os.rename
+    held = {Path(item) for item in paths}
+    tries: dict[Path, int] = {}
+
+    def fake(source, target):
+        key = Path(source)
+        if key in held:
+            tries[key] = tries.get(key, 0) + 1
+            if times is None or tries[key] <= times:
+                raise PermissionError(13, "The file is in use", str(source))
+        return real(source, target)
+
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(file_retry.os, "rename", side_effect=fake))
+    stack.enter_context(mock.patch.object(file_retry, "sleep"))
+    return stack
+
+
+def nothing_lost(before: dict[str, str], work: Path, archive: Path) -> dict[str, str]:
+    """Every file of ``before`` is in its place or below the archive folder,
+    unchanged. The return value maps each moved file to its new path."""
+    after = tree(work)
+    prefix = archive.relative_to(work).as_posix() + "/"
+    moved = {}
+    for name, digest in before.items():
+        if after.get(name) == digest:
+            continue
+        new = prefix + name
+        if after.get(new) != digest:
+            raise AssertionError(f"{name} is gone or changed")
+        moved[name] = new
+    return moved
+
+
+class TheHeldFolderTests(FreshCase):
+    """A program holds one variable folder (issue 35). The person can close
+    it and try again; any other answer goes on without the folder, and only
+    its reuse files move. Added (2026-10-20, held folder). Owner,
+    2026-10-19: "Yes" to the flow; 2026-10-20: "Yes do this"."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.first_run()
+        self.age = self.work / "variables" / "age"
+        self.assertTrue((self.age / "current.json").is_file())
+        self.attempts = sorted(path.name for path in (self.age / "attempts").iterdir())
+        self.assertTrue(self.attempts)
+
+    def test_a_no_keeps_the_folder_and_moves_only_its_pointer(self) -> None:
+        before = tree(self.work)
+        with holding(self.age):
+            outcome, lines, held = self.confirm("yes", "no", section="DEM")
+        self.assertEqual(("moved", []), (outcome.status, held))
+        self.assertEqual(("variables/age",), outcome.held)
+        moved = nothing_lost(before, self.work, outcome.archive)
+        ages = sorted(name for name in moved if name.startswith("variables/age/"))
+        self.assertEqual(["variables/age/current.json"], ages)
+        # The attempts stay in the folder, and the other DEM work moved.
+        self.assertEqual(self.attempts,
+                         sorted(path.name for path in (self.age / "attempts").iterdir()))
+        self.assertFalse((self.age / "current.json").exists())
+        self.assertIn("sections/DEM/", " ".join(moved))
+        self.assertFalse((self.work / "sections" / "DEM").exists())
+        text = "\n".join(lines)
+        self.assertIn(fresh_run.HELD_UNKNOWN.format(
+            entry=str(Path("variables/age")), system="The system"), text)
+        self.assertIn(fresh_run.HELD_PROMPT + "no", lines)
+        self.assertIn(fresh_run.HELD_FLAG.format(
+            path=str(Path("Work/harmonization/variables/age")), name="age"), text)
+        self.assertIn(fresh_run.MOVED_AGENT.format(code="DEM"), text)
+        # The resume scan no longer sees DEM work.
+        self.assertFalse(resume_scan.scan(self.survey).agent("DEM").saved)
+
+    def test_the_question_names_the_programs_that_windows_gives(self) -> None:
+        with holding(self.age), mock.patch.object(
+                fresh_run.file_retry, "holders",
+                return_value=["Microsoft Excel", "Visual Studio Code"]):
+            outcome, lines, _held = self.confirm("yes", "no", section="DEM")
+        self.assertEqual("moved", outcome.status)
+        self.assertIn(fresh_run.HELD_BY.format(
+            entry=str(Path("variables/age")),
+            names="Microsoft Excel and Visual Studio Code", has="have"),
+            "\n".join(lines))
+        self.assertIn(fresh_run.HELD_PROMPT_BY.format(them="them") + "no", lines)
+
+    def test_a_yes_tries_again_and_a_freed_folder_moves_whole(self) -> None:
+        """The other direction: the person closed the program."""
+        before = tree(self.work)
+        freed = {"now": False}
+        real = os.rename
+
+        def fake(source, target):
+            if Path(source) == self.age and not freed["now"]:
+                raise PermissionError(13, "The file is in use", str(source))
+            return real(source, target)
+
+        def answer(prompt):
+            if prompt.startswith(fresh_run.HELD_PROMPT):
+                freed["now"] = True
+            return "yes"
+
+        screen = plan_page.Screen(say=(lines := []).append, ask=answer)
+        with mock.patch.object(file_retry.os, "rename", side_effect=fake), \
+                mock.patch.object(file_retry, "sleep"):
+            outcome = fresh_run.confirm(self.survey, screen, section="DEM", now=now)
+        self.assertEqual(("moved", ()), (outcome.status, outcome.held))
+        moved = nothing_lost(before, self.work, outcome.archive)
+        self.assertFalse(self.age.exists())
+        self.assertTrue(all(f"variables/age/attempts/{name}/" in " ".join(moved)
+                            for name in self.attempts))
+        self.assertNotIn("stayed in place", "\n".join(lines))
+
+    def test_a_yes_and_a_second_failure_go_on_without_the_folder(self) -> None:
+        with holding(self.age):
+            outcome, lines, held = self.confirm("yes", "yes", section="DEM")
+        self.assertEqual(("moved", [], ("variables/age",)),
+                         (outcome.status, held, outcome.held))
+        # One question only.
+        self.assertEqual(1, sum(line.startswith(fresh_run.HELD_PROMPT) for line in lines))
+        self.assertTrue((self.age / "attempts").is_dir())
+        self.assertFalse((self.age / "current.json").exists())
+
+    def test_a_retry_that_works_in_the_waits_asks_nothing(self) -> None:
+        """A short hold (two refusals) ends within the waits of
+        file_retry: everything moves and no message shows."""
+        before = tree(self.work)
+        with holding(self.age, times=2):
+            outcome, lines, held = self.confirm("yes", section="DEM")
+        self.assertEqual(("moved", [], ()), (outcome.status, held, outcome.held))
+        nothing_lost(before, self.work, outcome.archive)
+        self.assertFalse(self.age.exists())
+        text = "\n".join(lines)
+        self.assertNotIn("could not move to the archive", text)
+        self.assertNotIn(fresh_run.HELD_PROMPT, text)
+
+    def test_a_held_pointer_still_stops_the_move(self) -> None:
+        before = tree(self.work)
+        with holding(self.age, self.age / "current.json"):
+            outcome, lines, _held = self.confirm("yes", "no", section="DEM")
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual(before, tree(self.work))
+        self.assertEqual([], list((self.work / fresh_run.ARCHIVE_FOLDER).iterdir()))
+        message = fresh_run.HELD_REUSE.format(
+            path=str(Path("Work/harmonization/variables/age/current.json")), name="age")
+        self.assertIn(fresh_run.NOT_MOVED.format(error=message), "\n".join(lines))
+
+    def test_a_held_section_folder_or_payload_pointer_still_stops_the_move(self) -> None:
+        before = tree(self.work)
+        for held_path in (self.work / "sections" / "DEM",
+                          self.work / "payloads" / "current-DEM.json"):
+            with self.subTest(path=held_path.name), holding(held_path):
+                screen = plan_page.Screen(say=(lines := []).append,
+                                          ask=self.answers("yes")[0])
+                outcome = fresh_run.confirm(self.survey, screen, section="DEM", now=now)
+                self.assertEqual("failed", outcome.status)
+                self.assertEqual(before, tree(self.work))
+                text = "\n".join(lines)
+                # The action word is "move", and the whole path shows.
+                self.assertIn(f"would not let the run move {held_path.name}.", text)
+                self.assertNotIn("let the run create", text)
+                self.assertIn(plan_page.durable(str(held_path)), text)
+                self.assertNotIn(fresh_run.HELD_PROMPT, text)
+
+    def test_a_held_entry_names_the_programs_that_windows_gives(self) -> None:
+        held_path = self.work / "sections" / "DEM"
+        with holding(held_path), mock.patch.object(
+                fresh_run.file_retry, "holders", return_value=["Microsoft Excel"]):
+            outcome, lines, _held = self.confirm("yes", section="DEM")
+        self.assertEqual("failed", outcome.status)
+        self.assertIn(fresh_run.HELD_ENTRY_BY.format(
+            names="Microsoft Excel", has="has", them="it"),
+            " ".join(line.strip() for line in lines))
+
+    def test_the_whole_run_moves_a_held_variables_folder_child_by_child(self) -> None:
+        self.plant_kept_files()
+        before = tree(self.work)
+        with holding(self.work / "variables", self.age):
+            outcome, lines, held = self.confirm("yes", "no")
+        self.assertEqual(("moved", [], ("variables/age",)),
+                         (outcome.status, held, outcome.held))
+        moved = nothing_lost(before, self.work, outcome.archive)
+        # Only age stays below variables, without its pointer.
+        self.assertEqual(["age"], sorted(path.name for path in
+                                         (self.work / "variables").iterdir()))
+        self.assertIn("variables/age/current.json", moved)
+        self.assertEqual(self.attempts,
+                         sorted(path.name for path in (self.age / "attempts").iterdir()))
+        for name in ("payloads", "sections", "benchmarks.json"):
+            self.assertFalse((self.work / name).exists(), name)
+        self.assertTrue(any(name.startswith("variables/")
+                            and not name.startswith("variables/age/") for name in moved))
+
+    def test_a_held_payloads_folder_still_stops_the_whole_run(self) -> None:
+        before = tree(self.work)
+        with holding(self.work / "payloads"):
+            outcome, lines, _held = self.confirm("yes")
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual(before, tree(self.work))
+        self.assertNotIn(fresh_run.HELD_PROMPT, "\n".join(lines))
+
+    def test_a_ctrl_c_at_the_question_puts_everything_back(self) -> None:
+        before = tree(self.work)
+
+        def answer(prompt):
+            if prompt.startswith(fresh_run.HELD_PROMPT):
+                raise KeyboardInterrupt
+            return "yes"
+
+        screen = plan_page.Screen(say=[].append, ask=answer)
+        with holding(self.age), self.assertRaises(KeyboardInterrupt):
+            fresh_run.confirm(self.survey, screen, section="DEM", now=now)
+        self.assertEqual(before, tree(self.work))
+
+    def test_the_next_run_asks_no_resume_question_and_fills_age_again(self) -> None:
+        with holding(self.work / "variables", self.age):
+            outcome, _lines, _held = self.confirm("yes", "no")
+        self.assertEqual(("moved", ("variables/age",)), (outcome.status, outcome.held))
+        script = rf.RunScript()
+        code, text = self.plain_run("yes", "yes", "no", *first_answers(),
+                                    script=script)
+        self.assertEqual(2, code, text)
+        self.assertNotIn("-- the saved run", text)
+        self.assertNotIn("Continue where you left off", text)
+        self.assertNotIn("replaying, free", text)
+        self.assertEqual(["SUR", "DEM", "GEO"], script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO"], script.sections("section_fill_task"))
+        self.assertIn(rf.plain_title(["age"]), text)
+        # A new attempt of age is in the folder, next to the old ones.
+        attempts = sorted(path.name for path in (self.age / "attempts").iterdir())
+        self.assertLess(len(self.attempts), len(attempts))
+        self.assertTrue(set(self.attempts) <= set(attempts))
+        self.assertTrue((self.age / "current.json").is_file())
+
+    def test_the_command_goes_on_after_a_held_folder(self) -> None:
+        """harmonize.fresh_start: "moved" goes on to the plan page."""
+        ask, lines, _held = self.answers("yes", "no")
+        with holding(self.age):
+            code = harmonize.fresh_start(self.survey, section="DEM", ask=ask,
+                                         say=lines.append)
+        self.assertIsNone(code)
+
+
+class TheReuseFileTests(unittest.TestCase):
+    """The reuse files of a held folder: the decisions of the automatic
+    cards and the lstatus extracts move, the other records stay. Added
+    (2026-10-20, held folder). Every name and value is invented."""
+
+    def setUp(self) -> None:
+        import tempfile
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.work = Path(holder.name) / "Work" / "harmonization"
+        self.work.mkdir(parents=True)
+
+    def write(self, name: str) -> None:
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"invented": name}), encoding="utf-8")
+
+    def move_held(self, entry: str) -> tuple[Path, list[str], list]:
+        plan = fresh_run.SetAside(self.work, "EDU", (), (entry,), 0)
+        held: list[str] = []
+        asked = []
+        with holding(self.work / entry):
+            folder = fresh_run.move(plan, now=now, held=held,
+                                    ask=lambda *args: asked.append(args) or False)
+        return folder, held, asked
+
+    def test_an_automatic_child_moves_its_approval_and_skip_records(self) -> None:
+        record = "variables/educat5/automatic/" + "a" * 64
+        waits = "variables/educat5/automatic/waits-0123456789ab"
+        for name in (f"{record}/approval.json", f"{record}/derivation.json",
+                     f"{record}/result.json", f"{waits}/skip.json",
+                     "variables/educat5/attempts/one/task.json"):
+            self.write(name)
+        before = tree(self.work)
+        folder, held, asked = self.move_held("variables/educat5")
+        self.assertEqual(["variables/educat5"], held)
+        self.assertEqual([("variables/educat5", [])], asked)
+        moved = nothing_lost(before, self.work, folder)
+        self.assertEqual({f"{record}/approval.json", f"{waits}/skip.json"}, set(moved))
+
+    def test_lstatus_moves_its_questionnaire_extracts(self) -> None:
+        extract = "variables/lstatus/questionnaire-extracts/" + "b" * 64 + ".json"
+        for name in ("variables/lstatus/current.json", extract,
+                     "variables/lstatus/attempts/one/task.json"):
+            self.write(name)
+        before = tree(self.work)
+        folder, held, _asked = self.move_held("variables/lstatus")
+        self.assertEqual(["variables/lstatus"], held)
+        moved = nothing_lost(before, self.work, folder)
+        self.assertEqual({"variables/lstatus/current.json", extract}, set(moved))
+
+    def test_a_folder_with_no_reuse_file_moves_nothing_and_goes_on(self) -> None:
+        self.write("variables/age/attempts/one/task.json")
+        before = tree(self.work)
+        folder, held, _asked = self.move_held("variables/age")
+        self.assertEqual(["variables/age"], held)
+        self.assertEqual(before, tree(self.work))
+        # No empty folder stays in the archive folder.
+        self.assertEqual([], list(folder.iterdir()))
+
+    def test_without_a_hold_the_folder_moves_whole(self) -> None:
+        """The other direction: no hold, no question, nothing stays."""
+        self.write("variables/age/current.json")
+        plan = fresh_run.SetAside(self.work, "DEM", (), ("variables/age",), 0)
+        held: list[str] = []
+        folder = fresh_run.move(plan, now=now, held=held, ask=trap)
+        self.assertEqual([], held)
+        self.assertTrue((folder / "variables" / "age" / "current.json").is_file())
+        self.assertFalse((self.work / "variables" / "age").exists())
+
+
+class TheHolderTests(unittest.TestCase):
+    """file_retry.holders and the action word of file_retry.rename. Added
+    (2026-10-20, held folder)."""
+
+    def test_holders_names_no_program_off_windows(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / "a.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(file_retry, "_on_windows", return_value=False), \
+                    mock.patch.object(file_retry, "_restart_manager", side_effect=trap):
+                self.assertEqual([], file_retry.holders(name))
+
+    def test_holders_gives_the_names_on_windows_and_none_on_a_failure(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / "a.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(file_retry, "_on_windows", return_value=True):
+                with mock.patch.object(file_retry, "_restart_manager",
+                                       return_value=["Microsoft Excel"]) as manager:
+                    self.assertEqual(["Microsoft Excel"], file_retry.holders(name))
+                self.assertEqual([str(Path(name) / "a.json")], manager.call_args.args[0])
+                with mock.patch.object(file_retry, "_restart_manager",
+                                       side_effect=OSError("no rstrtmgr")):
+                    self.assertEqual([], file_retry.holders(name))
+            # An empty folder gives no file to the Restart Manager.
+            (Path(name) / "a.json").unlink()
+            with mock.patch.object(file_retry, "_on_windows", return_value=True), \
+                    mock.patch.object(file_retry, "_restart_manager", side_effect=trap):
+                self.assertEqual([], file_retry.holders(name))
+
+    @unittest.skipUnless(os.name == "nt", "the Restart Manager is on Windows only")
+    def test_holders_runs_on_windows(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / "a.json").write_text("{}", encoding="utf-8")
+            self.assertEqual([], file_retry.holders(name))
+
+    def test_rename_says_move_and_the_payload_publish_says_create(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            source = Path(name) / "age"
+            source.mkdir()
+            with holding(source):
+                with self.assertRaises(file_retry.FileHeldError) as moved:
+                    file_retry.rename(source, Path(name) / "other")
+                with self.assertRaises(file_retry.FileHeldError) as created:
+                    file_retry.rename(source, Path(name) / "other", action="create")
+        self.assertIn("would not let the run move other.", str(moved.exception))
+        self.assertIn("would not let the run create other.", str(created.exception))
+        text = (HERE.parent / "payload_builder.py").read_text(encoding="utf-8")
+        self.assertIn('file_retry.rename(stage, final, action="create")', text)
+
+
 class TheRulesTests(unittest.TestCase):
     """The names that this module copies, and the answer."""
 
@@ -671,6 +1042,14 @@ class TheRulesTests(unittest.TestCase):
         self.assertFalse(hasattr(section_session, "AGENT_NAME"))
         self.assertEqual("lstatus-specialist", fresh_run.LSTATUS_AGENT)
         self.assertEqual(card_conversation.TALK_AGENT_NAME, fresh_run.TALK_AGENT)
+
+    def test_the_reuse_names_match_their_modules(self) -> None:
+        # Added (2026-10-20, held folder): the names that _reuse_files copies.
+        import code_cards
+        import questionnaire_extract
+        self.assertEqual(code_cards.FOLDER, fresh_run.AUTOMATIC_FOLDER)
+        self.assertEqual(questionnaire_extract.FOLDER, resume_scan.EXTRACT_FOLDER)
+        self.assertEqual("current.json", fresh_run.POINTER_NAME)
 
     def test_the_hint_names_the_answer(self) -> None:
         self.assertIn(f'"{fresh_run.ANSWER}"', plan_page.FRESH_HINT)

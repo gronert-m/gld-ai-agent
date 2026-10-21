@@ -20,6 +20,43 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A fresh run goes on when a program holds one variable folder (hash: pending)
+
+What changed: `harmonization "<survey folder>" --fresh` no longer stops when
+a program holds a file in one variable folder, for example
+`Work\harmonization\variables\age`. The run now does this:
+
+1. It asks Windows which programs hold a file in the folder and names them.
+   For example (the program is invented): "variables\age could not move to
+   the archive. Visual Studio Code has a file in it open. Close it, then type
+   yes to try again. Any other answer goes on without this folder." When
+   Windows names no program, the message says so and names OneDrive and an
+   antivirus as possible holders.
+2. A typed yes tries the move again.
+3. After any other answer, or a second failure, the folder stays in place.
+   Only its **reuse files** move to the archive folder, so the variable
+   starts from scratch. One flag line names the folder. Nothing is deleted.
+
+A held payload, a held section folder, a held `benchmarks.json` or a held
+reuse file still stops the move, and everything goes back. The message of
+such a stop now says "move" and not "create", and the next line shows the
+whole path of what is held. In the whole run, a held `variables` folder
+moves child by child, so only the held variable stays.
+
+Why: on 2026-10-19 the owner ran `--tier 1 --fresh` on a survey twice, and
+both times the run stopped with "Windows would not let the run create age".
+The word "create" was wrong, the message named only the last part of the
+path, and the run could not go on. The owner asked: "If that error occurs
+can we just ignore it and just restart". He approved the flow on 2026-10-19
+("Yes") and the build on 2026-10-20 ("Yes do this").
+
+What you will see: the question above when a program holds a variable
+folder, and then one yellow line, for example (invented):
+"Work\harmonization\variables\age stayed in place, because a program holds
+it. Its saved card moved to the archive folder, so age starts from scratch."
+The old attempts stay in that folder. The card log export lists them as
+leftovers.
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a
