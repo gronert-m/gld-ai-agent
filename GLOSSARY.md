@@ -1687,10 +1687,11 @@ skipped prerequisite leaves its dependent card waiting; it is never treated
 as an approval.
 
 **Tier 1.** The shortened run selected by `harmonization "<survey>" --tier 1`.
-It covers weight, age, hhid, pid, ed_mod_age, educat7, minlaborage, lstatus,
-empstat, industrycat_isic, industrycat10, occup_isco and occup, plus their
-six supporting variables: weight_q, industry_orig, occup_orig, icls_v,
-isic_version and isco_version. One shared find session and one shared fill
+It covers 16 priority variables: weight, age, hhid, pid, ed_mod_age,
+educat7, minlaborage, lstatus, empstat, ocusec, whours, industrycat_isic,
+industrycat10, occup_isco, occup and wage_no_compen. It also covers their
+seven supporting variables: weight_q, industry_orig, occup_orig, icls_v,
+isic_version, isco_version and unitwage. One shared find session and one shared fill
 session serve the whole selection. The existing cards still appear one by
 one, with required parents first, and the automatic education, industry
 and occupation outputs follow their parents. A saved proposal may refer to
@@ -1702,6 +1703,10 @@ and does not automatically finalize the complete do-file.
 > Added on 2026-09-30 (build B1, the run loop). The owner approved the
 > spec: "R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from
 > B1" (the runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
+>
+> Changed on 2026-10-21: ocusec, whours, wage_no_compen and unitwage joined
+> Tier 1. Owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec and
+> wage_no_compen?", then "Yes also unit wage". empstat was already in it.
 
 **Start steps.** The steps of a session before its request 1. The live line
 names each one with its running seconds, for example "signing in (3 s)".

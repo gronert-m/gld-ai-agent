@@ -103,7 +103,7 @@ approvals are reused. Every new result still gets a review card, and skipping
 a prerequisite leaves dependent cards waiting.
 
 `--tier 1` uses one agent, one shared find session and one shared fill session
-for 13 priorities plus six supporting fields. Its limits are 10 requests for
+for 16 priorities plus seven supporting fields. Its limits are 10 requests for
 find and 20 for fill, at most 30 across those sessions; a session can make
 several requests. The batch is drafted together and reviewed in dependency
 order, with dependent results calculated only after their parents are approved.

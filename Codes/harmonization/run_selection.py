@@ -79,7 +79,8 @@ def plan(section: str | None = None, tier: int | str | None = None,
 
     Regular sections retain their complete card lists for approval reuse and
     resume. Prerequisite groups contain only missing inputs. Tier 1 always
-    uses one 19-variable group, and an unselected run keeps the full catalog.
+    uses one group of TIER1_VARIABLES (23 variables since 2026-10-21), and an
+    unselected run keeps the full catalog.
     """
     if section is not None and tier is not None:
         raise ValueError('Choose either a section or a tier, not both')

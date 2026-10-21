@@ -20,6 +20,32 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Tier 1 also harmonizes ocusec, whours, wage_no_compen and unitwage (hash: pending)
+
+What changed: **Tier 1** has four more variables. `ocusec` (the sector of
+the main job), `whours` (the hours of work) and `wage_no_compen` (the wage
+amount) are priority variables now. `unitwage` (the period of the wage
+amount) is a supporting field. Tier 1 now has 16 priority variables and 7
+supporting fields, 23 variables in all. `empstat` was already in Tier 1.
+
+- The shared find of Tier 1 looks for the sources of the four variables
+  too, and the fill proposes them.
+- Each of the four needs `lstatus`, and `unitwage` also needs
+  `wage_no_compen`. Their cards come after the `lstatus` card, in the order
+  of the agents: `ocusec` and `whours` after `empstat`, and `wage_no_compen`
+  and `unitwage` after the occupation cards.
+- A section run of JOB or WAGE does not change.
+
+Why: the owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec
+and wage_no_compen?", then "Yes also unit wage".
+
+What you will see: the Tier 1 plan page says "One agent for 16 priority
+variables and 7 supporting fields" and lists the four names. A Tier 1 run
+shows a card for each of the four. No saved work changes. A saved Tier 1
+run has a payload of 19 variables, so the start check of the next Tier 1
+run says "the variable list of the agent changed" and asks before it
+builds the payload again, as for any agent whose variables change.
+
 ## A find can make 20 requests, and the tier 1 find 200 (hash: pending)
 
 What changed: the **find session** has a new request limit.

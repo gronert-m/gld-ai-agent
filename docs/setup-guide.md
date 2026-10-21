@@ -689,12 +689,13 @@ harmonization "C:\path\to\ABC_2024_LFS" --tier 1
 Tier 1 uses one agent with one shared find session and one shared fill
 session across these variables:
 
-- The 13 priorities: `weight`, `age`, `hhid`, `pid`, `ed_mod_age`, `educat7`,
-  `minlaborage`, `lstatus`, `empstat`, `industrycat_isic`, `industrycat10`,
-  `occup_isco` and `occup`.
-- Six supporting fields: `weight_q`, `industry_orig`, `occup_orig`, `icls_v`,
-  `isic_version` and `isco_version`. `weight_q` applies only when the survey
-  needs it; the preparation records supply the period context.
+- The 16 priorities: `weight`, `age`, `hhid`, `pid`, `ed_mod_age`, `educat7`,
+  `minlaborage`, `lstatus`, `empstat`, `ocusec`, `whours`, `industrycat_isic`,
+  `industrycat10`, `occup_isco`, `occup` and `wage_no_compen`.
+- Seven supporting fields: `weight_q`, `industry_orig`, `occup_orig`, `icls_v`,
+  `isic_version`, `isco_version` and `unitwage`. `weight_q` applies only when
+  the survey needs it; the preparation records supply the period context.
+  `unitwage` gives the period of the `wage_no_compen` amount.
 
 One session can make several model requests. Tier 1 has limits of 10 requests
 for find and 20 for fill, at most 30 across those two sessions. It drafts the

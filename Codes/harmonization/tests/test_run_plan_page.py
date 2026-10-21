@@ -389,7 +389,10 @@ class RunPlanPageTests(unittest.TestCase):
     def test_tier_one_names_its_batch_sessions_limits_and_review_rules(self):
         text = self.text(section="TIER1", whole_run=False)
         words = " ".join(word for word in text.split() if word != fx.CLOCK)
-        self.assertIn("One agent for 13 priority variables and 6 supporting fields.", words)
+        # CHANGED (2026-10-21, tier 1 in one run): ocusec, whours and
+        # wage_no_compen join the priorities and unitwage the supports. The
+        # assertion said 13 and 6.
+        self.assertIn("One agent for 16 priority variables and 7 supporting fields.", words)
         self.assertIn("One shared find and one shared fill; each session may use "
                       "several requests.", words)
         # CHANGED (2026-10-20, find limit): the tier 1 find has 200 requests

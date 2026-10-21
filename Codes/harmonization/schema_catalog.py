@@ -379,20 +379,28 @@ AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
 # Tier 1 shares one find/fill across these variables. It is a virtual agent,
 # so the regular full run and each variable's canonical owner stay unchanged.
+# CHANGED (2026-10-21, tier 1 in one run): ocusec, whours and wage_no_compen
+# join the priority variables, and unitwage joins the supporting fields. Each
+# of the four needs lstatus, and unitwage also needs wage_no_compen (NEEDS).
+# TIER1_VARIABLES keeps the order of the agents: ocusec and whours follow
+# empstat (JOB), and wage_no_compen and unitwage come last (WAGE). Owner,
+# 2026-10-20: "for tier 1 can we add whours empstat ocusec and
+# wage_no_compen?", then "Yes also unit wage". empstat was already here.
 TIER1_PRIORITY = (
     'weight', 'age', 'hhid', 'pid', 'ed_mod_age', 'educat7', 'minlaborage',
-    'lstatus', 'empstat', 'industrycat_isic', 'industrycat10', 'occup_isco',
-    'occup',
+    'lstatus', 'empstat', 'ocusec', 'whours', 'industrycat_isic',
+    'industrycat10', 'occup_isco', 'occup', 'wage_no_compen',
 )
 TIER1_SUPPORT = (
     'weight_q', 'industry_orig', 'occup_orig', 'icls_v', 'isic_version',
-    'isco_version',
+    'isco_version', 'unitwage',
 )
 TIER1_VARIABLES = (
     'hhid', 'pid', 'weight', 'weight_q', 'age', 'ed_mod_age', 'educat7',
-    'minlaborage', 'lstatus', 'icls_v', 'empstat',
+    'minlaborage', 'lstatus', 'icls_v', 'empstat', 'ocusec', 'whours',
     'industry_orig', 'industrycat_isic', 'isic_version', 'industrycat10',
     'occup_orig', 'occup_isco', 'isco_version', 'occup',
+    'wage_no_compen', 'unitwage',
 )
 TIER1_AGENT = Agent('TIER1', 'Tier 1', 'Tier 1', TIER1_VARIABLES)
 
