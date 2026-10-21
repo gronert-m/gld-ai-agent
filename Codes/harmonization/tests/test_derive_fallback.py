@@ -29,6 +29,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import approved_columns  # noqa: E402
 import card_conversation  # noqa: E402
 import code_built  # noqa: E402
 import constructions  # noqa: E402
@@ -155,9 +156,39 @@ class TheFallbackRunTests(ClassificationRunCase):
         card = flat(self.card(text, "occup"))
         self.assertIn("occup from the first digit of occup_isco (isco_2008)", card)
         self.assertNotIn("Code could not derive", card)
+        self.assertNotIn("was not mapped", card)
         self.assertEqual("code_built", self.task("occup")["origin"])
         # 1111 gives 1 and 5120 gives 5.
         self.assertEqual([1, None, 5, None], self.state.approved.column("occup"))
+
+    def test_a_code_that_is_not_four_characters_shows_on_the_card(self):
+        # The approved occup_isco holds codes of three characters: a mock
+        # cuts each approved code ("1100" becomes "110") before the store
+        # keeps it. Code still derives occup with ISCO-08. The two employed
+        # rows get no group, and the card says so. Owner, 2026-10-20, issue
+        # 2: the card shows the reason.
+        self.script.proposals["occup_isco"] = occupation_codes
+        real = approved_columns.ApprovedColumns.add
+
+        def add(store, variable, column, identity):
+            if variable == "occup_isco":
+                column = [value[:3] if isinstance(value, str) and value else value
+                          for value in column]
+            return real(store, variable, column, identity)
+
+        with mock.patch.object(approved_columns.ApprovedColumns, "add", add):
+            code, text, _asked = self.run_agent("OCC", {
+                "occup_isco": ["a"], "occup": ["k"]})
+        self.assertEqual("done", code, text)
+        self.assertEqual(["110", None, "510", None],
+                         self.state.approved.column("occup_isco"))
+        card = flat(self.card(text, "occup"))
+        self.assertIn("occup from the first digit of occup_isco (isco_2008)", card)
+        self.assertIn("flag Observed source code was not mapped: 2 rows", card)
+        self.assertIn("Blank 2 100.0%", card)
+        self.assertNotIn("Code could not derive", card)
+        self.assertNotIn(LATER, card)
+        self.assertEqual("code_built", self.task("occup")["origin"])
 
 
 class TheFirstDigitRuleTests(unittest.TestCase):
