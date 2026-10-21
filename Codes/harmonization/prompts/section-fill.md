@@ -156,13 +156,15 @@ or from its printed response option through a matched binding
 `code_map`. When the column has no value label for a stored code, the
 label must come from a document: put the question, the codebook entry
 or the sheet row that prints the code in `questions` (its document,
-page, options and evidence), cite it with a quote that the runtime finds
-on that page, and map the stored code in the binding `code_map`. For a
+page, options and evidence), cite it with an exact quote from that page,
+and map the stored code in the binding `code_map`. For a
 sheet, cite page 1 and write the reference as <document id>:<sheet
 name>. For a layout entry in a PDF, cite its actual document and page;
 for an entry in a workbook, cite its sheet on page 1. Quote the printed code
-labels. The runtime checks the quote, and the card shows the label with
-its document and page or sheet.
+labels. The card shows the label with its document and page or sheet.
+Code looks for the quote on the cited page. When code does not find the
+quote there, the runtime keeps the proposal, and the card shows a label
+flag for the person to review.
 
 Codebook names, printed question numbers and raw column names may differ.
 Reason about their connection using the wording, labels, response options
@@ -179,9 +181,11 @@ evidence supports that translation. If the evidence cannot distinguish
 candidates or code meanings, keep the binding uncertain and explain the gap;
 continue with the independently supported parts of the variable.
 
-A stored code that no document explains stays missing. The runtime refuses
-a recode that maps such a code. Declare it a missing
-code of the source. Never guess its meaning. When a column clearly matches
+A stored code that no document explains stays missing. Declare it a missing
+code of the source. Never guess its meaning. A recode that maps a code with
+no value label and no cited label source gets a label flag on the card. The
+flag names the code and its target, and the runtime keeps the proposal.
+When a column clearly matches
 the variable but no document explains its codes, send an unresolved
 proposal. List that column in `sources`, and start the limitation `issue`
 with the words "The codes cannot be read". A person then uses [s] or an
