@@ -957,17 +957,24 @@ class LastRequestTests(DocCase):
         self.set_questionnaires(("Long.pdf", text_pages(30)))
         build = self.build()
         long_id = self.documents(build).pdf_ids[0]
+        # CHANGED (2026-10-20, find limit): the GEO find has 20 requests
+        # (session_limits.find_requests), so the script reads pages 1 to 19
+        # and the notice comes after request 19 for request 20. The test
+        # read pages 1 to 9 and asserted 9 and 10, for the limit of 10.
+        # Owner, 2026-10-20: "20* and tier 1 200".
+        limit = session_limits.find_requests("GEO")
+        self.assertEqual(20, limit)
         reads = [[(PAGES_TOOL, {"document_id": long_id, "pages": [page]})]
-                 for page in range(1, 10)]
+                 for page in range(1, limit)]
         find = geo.good_find(long_id)
         _result, runners = self.run_find(build, [*reads, [(qx.FIND_TOOL, find)]],
                                          runner=NoteRunner)
-        self.assertEqual([(9, "This is the last request of this find. Submit "
-                              "the find now.")], runners[0].notes)
+        self.assertEqual([(limit - 1, "This is the last request of this find. "
+                                      "Submit the find now.")], runners[0].notes)
         lines = [json.loads(line) for line in next(
             (self.work / "request-log").glob("*.jsonl")).read_text().splitlines()]
-        self.assertEqual([10], [line["request_no"] for line in lines
-                                if line.get("last_request_notice")])
+        self.assertEqual([limit], [line["request_no"] for line in lines
+                                   if line.get("last_request_notice")])
         # (C) A find that submitted gets no notice.
         for path in self.work.glob("sections/GEO/find/*.json"):
             path.unlink()

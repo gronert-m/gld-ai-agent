@@ -85,6 +85,15 @@ place. The prompt "Type yes to run the 9 agents ..." starts with
 theme.py. Owner, 2026-10-15: "they should be all consistent". A diff of
 the old and the new file holds only that code. run-plan-plain.txt did not
 change.
+
+CHANGED (2026-10-20, find limit): the two goldens changed once more. Owner,
+2026-10-20: "Set find limit to 200, then tier 1 find should be way more like
+200", then "20* and tier 1 200". Each find of an agent and the LS read count
+20 requests (session_limits.find_requests), so the maximum of the run is
+9 x (20 + 10) + 20 + 10 = 300. The new goldens were made with
+write_golden_files() and checked by diff: only "at most 200" becomes "at
+most 300" (line 12 of the plain file and line 14 of the styled file), and
+the fold does not change.
 """
 from __future__ import annotations
 
@@ -383,9 +392,14 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("One agent for 13 priority variables and 6 supporting fields.", words)
         self.assertIn("One shared find and one shared fill; each session may use "
                       "several requests.", words)
-        self.assertIn("At most 30 requests for these two harmonization sessions.", words)
-        self.assertIn("One session, at most 10 requests", words)
-        self.assertIn("One session, at most 20 requests", words)
+        # CHANGED (2026-10-20, find limit): the tier 1 find has 200 requests
+        # (session_limits.TIER1_FIND_REQUESTS), so the two sessions have
+        # 200 + 20 = 220. The assertions were "At most 30 requests ..." and
+        # "One session, at most 10 requests" (the find line). Owner,
+        # 2026-10-20: "20* and tier 1 200".
+        self.assertIn("At most 220 requests for these two harmonization sessions.", words)
+        self.assertIn("One session, at most 200 requests, the PDFs attached once.", words)
+        self.assertIn("One session, at most 20 requests. [s] on a card", words)
         self.assertIn("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY), words)
         self.assertIn("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT), words)
         self.assertIn("Current approvals and a saved shared find are reused.", words)
@@ -395,9 +409,15 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertNotIn("questionnaire read of at most", words)
         self.assertNotIn("automatically creates the draft", words)
         self.assertNotIn("run 9 agents", words)
+        # CHANGED (2026-10-20, find limit): 200 + 21 = 221. The assertion
+        # was "At most 31 requests". The find part reads its constant too.
         with mock.patch.object(session_limits, "TIER1_FILL_REQUESTS", 21):
             changed = self.text(section="TIER1", whole_run=False)
-        self.assertIn("At most 31 requests", changed)
+        self.assertIn("At most 221 requests", changed)
+        with mock.patch.object(session_limits, "TIER1_FIND_REQUESTS", 150):
+            changed = " ".join(self.text(section="TIER1", whole_run=False).split())
+        self.assertIn("At most 170 requests", changed)
+        self.assertIn("One session, at most 150 requests, the PDFs", changed)
 
     def test_job_plan_discloses_missing_prerequisites_and_normal_approvals(self):
         text = self.text(section="JOB", whole_run=False)

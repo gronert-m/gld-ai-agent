@@ -20,6 +20,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A find can make 20 requests, and the tier 1 find 200 (hash: pending)
+
+What changed: the **find session** has a new request limit.
+
+- The find of a section can make up to 20 requests. The limit was 10.
+- The questionnaire read of the labor-status agent is the find of an LS
+  run, so it can also make up to 20 requests.
+- The shared find of **Tier 1** can make up to 200 requests.
+- The fills keep their limits: 20 for JOB and for tier 1, and 10 for every
+  other agent. A message of a **card conversation** keeps 10 requests. The
+  code repair of the do-file keeps 10 requests.
+- The stop after 3 requests with no progress and the **read budget** do
+  not change.
+
+Why: the owner, 2026-10-20: "Set find limit to 200, then tier 1 find should
+be way more like 200", then "20* and tier 1 200". The limit is a maximum.
+A find still stops when it submits its answer. But each request sends the
+whole conversation again, so a long find costs more than a short one.
+
+What you will see: the plan page names the new limits. A section page says
+"One session, at most 20 requests" on the find row. The tier 1 page says
+"At most 220 requests for these two harmonization sessions" (200 for the
+find and 20 for the fill). The most requests of a whole first run is 300.
+It was 200. The reason of a find that stopped at its limit names the limit
+of that find, for example "it used its 200-request limit". The retry
+question of a failed find names the new limit too. No saved work changes.
+
 ## A card talk can cite a question that it read in the talk (hash: pending)
 
 What changed: the rules of the **change mode** of a **card conversation**

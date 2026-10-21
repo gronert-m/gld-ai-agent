@@ -2803,8 +2803,10 @@ PDFs are attached once in full; otherwise the session reads the pages that
 it needs. It submits the questions of the section
 and a **shortlist** for each find variable. It does not classify and does
 not code. Code checks each column name, question id, document and page. The
-session has at most 10 requests (build B4b; it was 3) and stops after 3
-requests with no progress. Its result is saved once per section and payload revision in
+session has at most 20 requests (since 2026-10-20; it was 10 from build B4b,
+and 3 before). The questionnaire read of the labor-status agent has the same
+limit, and the find of **Tier 1** has at most 200 (owner, 2026-10-20: "20*
+and tier 1 200"). The session stops after 3 requests with no progress. Its result is saved once per section and payload revision in
 `sections/<SECTION>/find/<revision>.json`, and a rerun reuses it. A
 **gateway error** in a find stops the run (build B4a), in place of the
 unresolved cards of a failed find, so the rerun runs the find again. The

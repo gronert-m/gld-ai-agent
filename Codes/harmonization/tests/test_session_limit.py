@@ -18,6 +18,14 @@ requests (session_limits.JOB_FILL_REQUESTS). Every other session keeps the
 limit of 10. Owner, 2026-10-08: "how many variables do we have for JOB? I
 think we should also incrase the request there", and the answer "20 for
 JOB only". test_job_fill_limit.py tests the JOB limit.
+
+CHANGED (2026-10-20, find limit): the find of a section and the
+questionnaire read of LS get 20 requests (session_limits.MAX_READ_REQUESTS),
+and the tier 1 find gets 200 (session_limits.find_requests). Owner,
+2026-10-20: "Set find limit to 200, then tier 1 find should be way more
+like 200", then "20* and tier 1 200". The export, the talk and the fills
+other than JOB and TIER1 keep the limit of 10. test_find_limit.py tests the
+new limits. Each assertion below that changed has its own CHANGED note.
 """
 from __future__ import annotations
 
@@ -43,7 +51,10 @@ import test_run_plan_page as plan_tests  # noqa: E402
 import test_section_fill as fill_tests  # noqa: E402
 
 LIMIT = session_limits.MAX_SESSION_REQUESTS
-NAMES = ("MAX_READ_REQUESTS", "MAX_FILL_REQUESTS", "MAX_MODEL_REQUESTS_PER_ATTEMPT")
+# CHANGED (2026-10-20, find limit): MAX_READ_REQUESTS left NAMES, because
+# the find and the questionnaire read get FIND (20). The tuple held it.
+NAMES = ("MAX_FILL_REQUESTS", "MAX_MODEL_REQUESTS_PER_ATTEMPT")
+FIND = 20
 # The texts that the item removes. No code file and no prompt holds them.
 OLD_TEXTS = ("4-request", "three-request", "four-request", "eight-request",
              "at most 3 requests", "at most 4 requests", "at most 8 requests")
@@ -58,7 +69,11 @@ class TheConstantTests(unittest.TestCase):
                 self.assertEqual(LIMIT, getattr(session_limits, name))
         self.assertEqual(LIMIT, section_session.MAX_FILL_REQUESTS)
         self.assertEqual(LIMIT, section_session.MAX_MODEL_REQUESTS_PER_ATTEMPT)
-        self.assertEqual(LIMIT, qx.MAX_READ_REQUESTS)
+        # CHANGED (2026-10-20, find limit): the find and the read get FIND
+        # (20). The assertion was LIMIT for qx.MAX_READ_REQUESTS. Owner,
+        # 2026-10-20: "20* and tier 1 200".
+        self.assertEqual(FIND, session_limits.MAX_READ_REQUESTS)
+        self.assertEqual(FIND, qx.MAX_READ_REQUESTS)
         self.assertEqual(LIMIT, section_session.SectionFillSession.REQUEST_LIMIT)
         self.assertEqual(LIMIT, section_session.VariableAgentSession.REQUEST_LIMIT)
         # The stop after 3 requests with no progress stays.
@@ -79,8 +94,12 @@ class TheConstantTests(unittest.TestCase):
         # assertions were 190 and 9 x 2 x LIMIT + LIMIT. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
-        self.assertEqual(200, session_limits.max_requests())
-        self.assertEqual(len(schema_catalog.AGENTS) * 2 * LIMIT + LIMIT
+        # CHANGED (2026-10-20, find limit): each find and the LS read count
+        # FIND (20), so the maximum is 9 x (20 + 10) + 20 + 10 = 300. The
+        # assertions were 200 and 9 x 2 x LIMIT + LIMIT + 20 - LIMIT. Owner,
+        # 2026-10-20: "20* and tier 1 200".
+        self.assertEqual(300, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * (FIND + LIMIT) + FIND
                          + session_limits.JOB_FILL_REQUESTS - LIMIT,
                          session_limits.max_requests())
 
@@ -113,7 +132,10 @@ class TheTextTests(unittest.TestCase):
 
     def test_the_section_page(self):
         text = self.page("GEO")
-        self.assertIn(f"One session, at most {LIMIT} requests, the PDFs attached once.",
+        # CHANGED (2026-10-20, find limit): the find line names FIND (20).
+        # The assertion named LIMIT (10). Owner, 2026-10-20: "20* and tier 1
+        # 200".
+        self.assertIn(f"One session, at most {FIND} requests, the PDFs attached once.",
                       text)
         # CHANGED (2026-10-01, B4b item 13): the line said "[s] on a card
         # starts one small fill." [s] on a card now opens a conversation.
@@ -138,7 +160,9 @@ class TheTextTests(unittest.TestCase):
         # MAX_MODEL_REQUESTS_PER_ATTEMPT. The owner asked to "move lstatus
         # onto the normal LS fill with the coming routes".
         text = self.page("LS")
-        self.assertIn(f"one questionnaire read of at most {LIMIT} requests", text)
+        # CHANGED (2026-10-20, find limit): the read line names FIND (20).
+        # The assertion named LIMIT (10).
+        self.assertIn(f"one questionnaire read of at most {FIND} requests", text)
         self.assertIn(f"One session, at most {LIMIT} requests.", text)
         self.assertNotIn("one model session", text)
         with mock.patch.object(session_limits, "MAX_READ_REQUESTS", 5):
@@ -146,9 +170,14 @@ class TheTextTests(unittest.TestCase):
         self.assertIn("one questionnaire read of at most 5 requests", text)
 
     def test_the_stop_texts(self):
-        self.assertEqual(f"The questionnaire read exceeded its {LIMIT}-request limit.",
+        # CHANGED (2026-10-20, find limit): the two find texts hold {limit},
+        # and the stop fills in the limit of its session (20, or 200 for
+        # the tier 1 find). The assertions compared each text with the
+        # number LIMIT. test_find_limit.py checks the stop text of a run at
+        # 20 and at 200.
+        self.assertEqual("The questionnaire read exceeded its {limit}-request limit.",
                          qx.QuestionnaireReadSession.TEXTS["limit"])
-        self.assertEqual(f"The find exceeded its {LIMIT}-request limit.",
+        self.assertEqual("The find exceeded its {limit}-request limit.",
                          qx.SectionFindSession.TEXTS["limit"])
         self.assertEqual(f"the fill reached its {LIMIT}-request limit",
                          section_session.FILL_STOPS["request_limit"])
@@ -186,12 +215,19 @@ class TheRunnerTests(tac.JobRunCase):
                     for runner in runners}
         self.assertIn(("section_fill_task", "JOB"), sessions)
         self.assertIn(("section_find_task", "JOB"), sessions)
+        # CHANGED (2026-10-20, find limit): every find and the
+        # questionnaire read get FIND (20). The expected value was LIMIT for
+        # them. The fills other than JOB keep LIMIT. Owner, 2026-10-20: "20*
+        # and tier 1 200".
         for runner in runners:
             kind, section = runner.record.get("kind"), runner.record.get("section")
             with self.subTest(kind=kind, section=section):
-                expected = (session_limits.JOB_FILL_REQUESTS
-                            if (kind, section) == ("section_fill_task", "JOB")
-                            else LIMIT)
+                if kind in ("section_find_task", "questionnaire_read_task"):
+                    expected = FIND
+                elif (kind, section) == ("section_fill_task", "JOB"):
+                    expected = session_limits.JOB_FILL_REQUESTS
+                else:
+                    expected = LIMIT
                 self.assertEqual(expected, runner.max_requests)
 
 

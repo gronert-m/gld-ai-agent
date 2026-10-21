@@ -736,8 +736,9 @@ runs, without resurrecting an older decision over a newer current pointer.
 TIER1 catalog entry; it does not enter the nine-agent full run. It uses the
 existing find, fill, tools, schema validation and colored cards. The normal
 find also records the cited labor universe, so this bundle needs no separate
-labor questionnaire read. The find permits 10 requests and the fill 20,
-with the existing stop after three requests without progress.
+labor questionnaire read. The find permits 200 requests (10 before
+2026-10-20; owner: "20* and tier 1 200") and the fill 20, with the existing
+stop after three requests without progress.
 
 Same-batch dependencies stay draft references until their parents are
 approved. Runtime binds them to the real approved result for calculation and

@@ -205,7 +205,10 @@ class FrontDoorLaborAgentTests(unittest.TestCase):
         self.assertNotIn("Labor-status routing approved", shown)
         self.assertNotIn("labor-age rule pending", shown)
         # The LS page names the read in its find row.
-        self.assertIn(plan_page.LS_FIND.format(limit=10), " ".join(shown.split()))
+        # CHANGED (2026-10-20, find limit): the read of LS has 20 requests
+        # (session_limits.find_requests). The assertion formatted the line
+        # with limit=10. Owner, 2026-10-20: "20* and tier 1 200".
+        self.assertIn(plan_page.LS_FIND.format(limit=20), " ".join(shown.split()))
 
         harmonization = case.work
         current = json.loads(

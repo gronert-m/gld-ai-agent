@@ -11,7 +11,7 @@
        [2mGEO 2, EDU 5, labor status 3, main job 11,[0m
        [2mindustry 3 by model and 1 by code,[0m
        [2moccupation 3 by model and 1 by code, wage 2 variables[0m
-       [2meach agent: one questionnaire read and one fill; at most 200[0m
+       [2meach agent: one questionnaire read and one fill; at most 300[0m
        [2mrequests in all for harmonization sessions[0m
   [36m4[0m  calculate and check              [2mfree, local Python[0m
   [36m5[0m  show one card per variable       [2mfree[0m

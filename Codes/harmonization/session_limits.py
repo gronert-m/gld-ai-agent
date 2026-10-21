@@ -27,7 +27,15 @@ MAX_EXPORT_REQUESTS = MAX_SESSION_REQUESTS
 MAX_EXPORT_REPAIRS = 3
 MAX_EXPORT_NO_PROGRESS = 3
 # One questionnaire read (the lstatus reader) or one section find.
-MAX_READ_REQUESTS = MAX_SESSION_REQUESTS
+# CHANGED (2026-10-20, find limit): a find of a section and the LS
+# questionnaire read get 20 requests, and the tier 1 find gets 200
+# (TIER1_FIND_REQUESTS). The value was MAX_SESSION_REQUESTS (10). Owner,
+# 2026-10-20: "Set find limit to 200, then tier 1 find should be way more
+# like 200", then "20* and tier 1 200". find_requests() gives the find
+# limit of an agent. The stop after 3 requests with no progress and the
+# soft read budget stay.
+MAX_READ_REQUESTS = 20
+TIER1_FIND_REQUESTS = 200
 # One fill batch of a section.
 MAX_FILL_REQUESTS = MAX_SESSION_REQUESTS
 # One variable session (the lstatus session), per attempt.
@@ -44,7 +52,9 @@ MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
 # incrase the request there", and the answer "20 for JOB only". Every other
 # session keeps MAX_SESSION_REQUESTS: the fills of the other agents, every
 # find and questionnaire read, and [s] also on a JOB card. fill_requests()
-# gives the fill limit of an agent.
+# gives the fill limit of an agent. CHANGED (2026-10-20, find limit): the
+# finds and the questionnaire read have their own limits now
+# (find_requests).
 JOB_FILL_REQUESTS = 20
 # Tier 1 shares one fill across the priority variables and their supports.
 TIER1_FILL_REQUESTS = 20
@@ -104,6 +114,14 @@ def fill_requests(code: object) -> int:
         str(code), MAX_FILL_REQUESTS)
 
 
+def find_requests(code: object) -> int:
+    """The find ceiling of an agent: TIER1_FIND_REQUESTS (200) for the tier
+    1 find, else MAX_READ_REQUESTS (20). The questionnaire read of LS is the
+    find of LS, so it gets MAX_READ_REQUESTS. Added (2026-10-20, find
+    limit). Owner, 2026-10-20: "20* and tier 1 200"."""
+    return TIER1_FIND_REQUESTS if str(code) == "TIER1" else MAX_READ_REQUESTS
+
+
 def max_requests(agents: Iterable | None = None) -> int:
     """The most requests that one first run of the agents can make.
 
@@ -132,16 +150,21 @@ def max_requests(agents: Iterable | None = None) -> int:
 
     CHANGED (2026-10-08, JOB fill of 20): the fill of each agent counts
     fill_requests(code), so the JOB fill counts 20 and the maximum of the
-    first run grows by 10."""
+    first run grows by 10.
+
+    CHANGED (2026-10-20, find limit): each find counts find_requests(code),
+    20 for the find of a section and the LS read, and 200 for the tier 1
+    find. Each find counted MAX_SESSION_REQUESTS (10)."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 
         agents = schema_catalog.AGENTS
     total = 0
     for agent in agents:
-        total += MAX_READ_REQUESTS + fill_requests(getattr(agent, "code", None))
+        code = getattr(agent, "code", None)
+        total += find_requests(code) + fill_requests(code)
         if getattr(agent, "extract_find", False):
-            total += MAX_READ_REQUESTS
+            total += find_requests(code)
     return total
 
 
@@ -165,7 +188,10 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
     one model find, as in max_requests.
 
     CHANGED (2026-10-08, JOB fill of 20): the fill counts
-    fill_requests(code), 20 for JOB, as in max_requests."""
+    fill_requests(code), 20 for JOB, as in max_requests.
+
+    CHANGED (2026-10-20, find limit): each find counts
+    find_requests(code), as in max_requests."""
     finds = set(saved_finds)
     total = 0
     for agent in agents:
@@ -173,8 +199,8 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
         if all(name in done for name in agent.variables):
             continue
         if agent.code not in finds:
-            total += MAX_READ_REQUESTS
+            total += find_requests(agent.code)
             if getattr(agent, "extract_find", False):
-                total += MAX_READ_REQUESTS
+                total += find_requests(agent.code)
         total += fill_requests(agent.code)
     return total

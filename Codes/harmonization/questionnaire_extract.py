@@ -621,6 +621,9 @@ class QuestionnaireReadSession:
     AGENT = AGENT_NAME
     PROMPT_PATH = PROMPT
     TOOL = TOOL_NAME
+    # CHANGED (2026-10-20, find limit): __init__ sets the limit of each
+    # session from _request_limit(): 20 for the read and the find of a
+    # section, 200 for the tier 1 find. The class value is the limit of 20.
     MAX_REQUESTS = MAX_READ_REQUESTS
     # The name in the prompt cache key and in the request log. The find
     # session sets them per section before this __init__ runs.
@@ -635,7 +638,9 @@ class QuestionnaireReadSession:
         "accepted": ("A valid questionnaire extract is already accepted. Do not "
                      "call any tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
-        "limit": f"The questionnaire read exceeded its {MAX_READ_REQUESTS}-request limit.",
+        # CHANGED (2026-10-20, find limit): the stop fills in the limit of
+        # the session (run).
+        "limit": "The questionnaire read exceeded its {limit}-request limit.",
         "audit": ("The value-free request audit of the questionnaire read is "
                   "incomplete."),
         "no_result": "The questionnaire read gave no valid extract.",
@@ -666,6 +671,9 @@ class QuestionnaireReadSession:
         document_map: Mapping[str, Any] | None = None,
         calc: Any = None,
     ) -> None:
+        # CHANGED (2026-10-20, find limit): the limit of this session, set
+        # before the runner reads it (_request_limit).
+        self.MAX_REQUESTS = self._request_limit()
         self.status = status
         # CHANGED (2026-10-08, s-start-speed): the start of the session and
         # its first start step (section_session.PREPARING_SESSION).
@@ -789,6 +797,13 @@ class QuestionnaireReadSession:
         self._initial_text = self._opening(contract, documents, survey_id)
 
     # -- the hooks of a subclass ---------------------------------------
+
+    def _request_limit(self) -> int:
+        """The request limit of the read: the find limit of LS
+        (session_limits.find_requests), because the read is the find of LS.
+        Added (2026-10-20, find limit). Owner, 2026-10-20: "20* and tier 1
+        200"."""
+        return session_limits.find_requests(EXTRACT_FIND_SECTION)
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
         """The object-root schema of the one submission."""
@@ -1284,7 +1299,8 @@ class QuestionnaireReadSession:
         except (TypeError, ValueError):
             requests = -1
         if requests > self.MAX_REQUESTS:
-            raise SectionSessionError(self.TEXTS["limit"])
+            raise SectionSessionError(
+                self.TEXTS["limit"].format(limit=self.MAX_REQUESTS))
         if (self.request_audit_failed or requests < 1
                 or self.request_logger.records != requests):
             raise SectionSessionError(self.TEXTS["audit"])
@@ -1629,6 +1645,8 @@ class SectionFindSession(QuestionnaireReadSession):
     brief and the column index. Its one submission holds the section
     questions and the shortlist. The limits are those of the reader: the
     request limit, and the stop after three requests with no progress.
+    CHANGED (2026-10-20, find limit): the request limit is the find limit of
+    the section (_request_limit), 200 for TIER1 and 20 for the others.
     """
 
     AGENT = FIND_AGENT
@@ -1644,7 +1662,9 @@ class SectionFindSession(QuestionnaireReadSession):
         "accepted": ("A valid find result is already accepted. Do not call any "
                      "tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
-        "limit": f"The find exceeded its {MAX_READ_REQUESTS}-request limit.",
+        # CHANGED (2026-10-20, find limit): the stop fills in the limit of
+        # the session (run).
+        "limit": "The find exceeded its {limit}-request limit.",
         "audit": "The value-free request audit of the find is incomplete.",
         "no_result": "The find gave no valid result.",
         "unknown_tool": "Unknown find tool",
@@ -1706,6 +1726,14 @@ class SectionFindSession(QuestionnaireReadSession):
             document_map=document_map,
             calc=calc,
         )
+
+    def _request_limit(self) -> int:
+        """The request limit of the find: the find limit of its section
+        (session_limits.find_requests), 200 for TIER1 and 20 for every
+        other section. Added (2026-10-20, find limit). Owner, 2026-10-20:
+        "Set find limit to 200, then tier 1 find should be way more like
+        200", then "20* and tier 1 200"."""
+        return session_limits.find_requests(self.section)
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
         schemas = {}
