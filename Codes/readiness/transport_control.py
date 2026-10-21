@@ -44,6 +44,12 @@ class RequestControl:
         # request 1 on readiness_chat.start_clock, or None before it. The
         # log row of request 1 reads it (prep_seconds).
         self.first_sent = None
+        # CHANGED (2026-10-20, find limit): the request limit that the
+        # session gave to configure, or None. The turn functions of
+        # readiness_chat read it (_turn_rounds), so a session with a limit
+        # above readiness_chat.MAX_TOOL_ROUNDS can use its whole limit in
+        # one turn.
+        self.turn_rounds = None
 
     def configure(self, *, max_requests: int | None = None, deadline=None,
                   clock=time.monotonic, should_stop=None):
@@ -52,10 +58,12 @@ class RequestControl:
         through ``should_stop``."""
         if max_requests is None:
             self.limit = None
+            self.turn_rounds = None
         else:
             if max_requests < 0:
                 raise ValueError("max_requests must be nonnegative")
             self.limit = self.usage["requests"] + int(max_requests)
+            self.turn_rounds = int(max_requests)
         self.deadline = deadline
         self.clock = clock
         self.should_stop = should_stop or (lambda: False)

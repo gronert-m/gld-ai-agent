@@ -15,10 +15,19 @@ test_section_session and of the tier 1 payload builder fixture. Every
 question, column and value is invented. The runners are scripted, so no
 model call and no network call happen. Each rule is tested in both
 directions.
+
+CHANGED (2026-10-20, find limit, fix): TheRealRunnerTests drive the real
+readiness_chat runner on the fake model clients of protocol_fakes, with no
+network. The scripted geo.BatchRunner has no cap of tool rounds in one
+turn, but the real transports stopped a turn after
+readiness_chat.MAX_TOOL_ROUNDS (24) requests. So a tier 1 find stopped at
+24 requests and never got its last-request notice. Now the round cap of a
+turn follows the request limit of the session when that limit is higher.
 """
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -35,7 +44,9 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 import card_conversation  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
+import protocol_fakes as pf  # noqa: E402
 import questionnaire_extract as qx  # noqa: E402
+import readiness_chat as rc  # noqa: E402
 import resume_scan  # noqa: E402
 import run_selection  # noqa: E402
 import run_start  # noqa: E402
@@ -51,6 +62,8 @@ import test_tier_one_sessions as tier_tests  # noqa: E402
 TEN = 10
 FIND = 20
 TIER1_FIND = 200
+# readiness_chat.MAX_TOOL_ROUNDS: the round cap of one turn of the chat.
+TURN_ROUNDS = 24
 
 
 def searches(count):
@@ -218,6 +231,123 @@ class TheFindRunTests(unittest.TestCase):
                                            factory=over_factory)
                 self.assertEqual(f"The find exceeded its {limit}-request limit.",
                                  str(error))
+
+
+def real_factory(holder, transport, steps):
+    """A runner factory that builds the real readiness_chat runner on the
+    fake model client of protocol_fakes. ``holder`` gets one triple
+    (runner, client, session) for each runner."""
+    client = pf.make_client(transport, steps)
+
+    def build(_provider, system, tools, dispatch, *, observer=None):
+        runner = pf.build_runner(transport, client, system, tools, dispatch)
+        if observer is not None:
+            runner.set_observer(observer)
+        holder.append((runner, client, dispatch.__self__))
+        return runner
+    return build
+
+
+def user_texts(transport, request):
+    """The user text of the new items of one fake request, as one string."""
+    return " ".join(text for kind, text in pf.tail(transport, request)
+                    if kind == "user")
+
+
+class TheRealRunnerTests(unittest.TestCase):
+    """The find on the real readiness_chat runner (protocol_fakes, no
+    network): the round cap of one turn no longer stops a tier 1 find at
+    24 requests, and a section find still stops at 20."""
+
+    def setUp(self):
+        session_tests.SectionSessionCase.setUp(self)
+        patcher = mock.patch.dict(os.environ, {
+            "GLD_USAGE_LEDGER": str(self.root / "fake-usage-ledger.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def find(self, section, steps, transport="chat"):
+        # A new survey folder for each find, so no find loads the saved
+        # find of an earlier one.
+        session_tests.SectionSessionCase.setUp(self)
+        build = jobs.write_payload(self, section, geo.GEO)
+        holder: list = []
+        try:
+            found = qx.find_or_load(
+                self.root, build, section=section,
+                runner_factory=real_factory(holder, transport, steps),
+                say=lambda *_: None, dim=lambda *_: None)
+        except section_session.SectionSessionError as error:
+            return error, holder[0]
+        return found, holder[0]
+
+    def test_the_chat_keeps_its_cap_of_24(self):
+        self.assertEqual(TURN_ROUNDS, rc.MAX_TOOL_ROUNDS)
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                client = pf.make_client(
+                    transport, [[("list_problems", {})]] * (TURN_ROUNDS + 5))
+                runner = pf.build_runner(transport, client, "system", [],
+                                         lambda name, _args: f"{name} answered")
+                reply = runner.run_turn("go")
+                self.assertEqual(TURN_ROUNDS, runner.request_count())
+                self.assertIn(f"paused after {TURN_ROUNDS} tool rounds", reply)
+
+    def test_the_round_cap_follows_a_higher_limit_only(self):
+        control = rc.RequestControl()
+        self.assertEqual(TURN_ROUNDS, rc._turn_rounds(None))
+        self.assertEqual(TURN_ROUNDS, rc._turn_rounds(control))
+        for limit, rounds in ((TEN, TURN_ROUNDS), (FIND, TURN_ROUNDS),
+                              (TURN_ROUNDS, TURN_ROUNDS),
+                              (TURN_ROUNDS + 1, TURN_ROUNDS + 1),
+                              (TIER1_FIND, TIER1_FIND)):
+            with self.subTest(limit=limit):
+                control.configure(max_requests=limit)
+                self.assertEqual(rounds, rc._turn_rounds(control))
+        control.configure(max_requests=None)
+        self.assertEqual(TURN_ROUNDS, rc._turn_rounds(control))
+
+    def test_a_tier1_find_makes_its_25th_request(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                found, (runner, client, _session) = self.find(
+                    "TIER1", [*searches(TURN_ROUNDS + 6),
+                              [(qx.FIND_TOOL, geo.good_find())]], transport)
+                self.assertEqual(geo.good_find(), found)
+                self.assertEqual(TURN_ROUNDS + 7, runner.request_count())
+                self.assertEqual(TURN_ROUNDS + 7, client.accepted)
+                self.assertEqual([], client.rejections)
+
+    def test_a_tier1_find_stops_at_200_with_the_notice(self):
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                error, (runner, client, session) = self.find(
+                    "TIER1", searches(TIER1_FIND + 5), transport)
+                self.assertIsInstance(error, section_session.SectionSessionError)
+                self.assertIn("The find gave no valid result.", str(error))
+                self.assertEqual(TIER1_FIND, runner.request_count())
+                self.assertEqual(TIER1_FIND, client.accepted)
+                self.assertEqual("the agent sent no submission in 200 requests; "
+                                 "it used its 200-request limit",
+                                 session.failure_reason())
+                notice = session.TEXTS["last_request"]
+                self.assertIn(notice, user_texts(transport, client.requests[-1]))
+                self.assertNotIn(notice,
+                                 user_texts(transport, client.requests[-2]))
+
+    def test_a_section_find_goes_past_10_and_stops_at_20(self):
+        found, (runner, _client, _session) = self.find(
+            "GEO", [*searches(TEN + 1), [(qx.FIND_TOOL, geo.good_find())]])
+        self.assertEqual(geo.good_find(), found)
+        self.assertEqual(TEN + 2, runner.request_count())
+        error, (runner, client, session) = self.find(
+            "GEO", searches(TIER1_FIND))
+        self.assertIsInstance(error, section_session.SectionSessionError)
+        self.assertEqual((FIND, FIND), (runner.request_count(), client.accepted))
+        self.assertEqual("the agent sent no submission in 20 requests; it "
+                         "used its 20-request limit", session.failure_reason())
+        self.assertIn(session.TEXTS["last_request"],
+                      user_texts("chat", client.requests[-1]))
 
 
 class TheReadRunTests(unittest.TestCase):

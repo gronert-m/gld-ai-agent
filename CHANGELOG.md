@@ -28,6 +28,13 @@ What changed: the **find session** has a new request limit.
 - The questionnaire read of the labor-status agent is the find of an LS
   run, so it can also make up to 20 requests.
 - The shared find of **Tier 1** can make up to 200 requests.
+- One turn of a model session stops after 24 requests, so that a chat
+  cannot run on with no end. A session with a request limit above 24 now
+  can use its whole limit in one turn, because its limit stops it. Only
+  the tier 1 find has such a limit. Without this rule the tier 1 find
+  stopped after 24 requests and never got its **last-request notice**. The
+  chat has no request limit, and every other session has a limit of 24 or
+  less, so they keep the stop after 24.
 - The fills keep their limits: 20 for JOB and for tier 1, and 10 for every
   other agent. A message of a **card conversation** keeps 10 requests. The
   code repair of the do-file keeps 10 requests.
