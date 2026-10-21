@@ -20,6 +20,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A run lists the cards that an earlier run decided, and you can reopen one (hash: pending)
+
+What changed: a card that an earlier run approved or skipped (also with
+Esc) still shows no card. Now, at the end of each run (a section run, the
+Tier 1 run and the whole run), one list names these cards:
+
+```text
+3 cards were kept from earlier runs:
+  1 industrycat_isic   approved, IND run, 2026-10-18
+  2 occup_isco         approved, IND run, 2026-10-18
+  3 icls_v             skipped while it waited for lstatus, tier 1 run, 2026-10-19; lstatus is approved now
+Type a number to reopen a card, or press Enter to go on:
+```
+
+The names and dates above are invented. A number shows that card again
+with its keys `a`, `s`, `k` and `c`. Your new decision replaces the old
+one: the card gets a new attempt with its own `approval.json` or
+`skip.json`, which the card log reads, and the old attempt keeps its
+record. A skipped "waits for" card whose parent is approved now shows the
+agent's proposal behind it. Then the list shows again with the other cards.
+Enter goes on. The list is free.
+
+Why: on 2026-10-19 the Tier 1 run of one survey showed no
+`industrycat_isic` card and no line about it, because an earlier run had
+decided it. The owner, 2026-10-20: "Yes, but i want the option to revisit
+it rather than it being no card", and he chose this list (design B).
+
+What you will see: a rerun ends with the list when an earlier run decided
+some cards. A first run shows no list.
+
 ## The occup card shows the agent's proposal when code cannot derive it (hash: pending)
 
 What changed: code derives `occup` from the first digit of the approved

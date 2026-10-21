@@ -922,6 +922,13 @@ unless the rule names a card.
      <variable> after it has an approved result, so no agent runs.", and
      saves no note. Before, [s] kept the note on every "waits for" card,
      and only the lstatus card got a line (2026-10-04, lstatus fix A1).
+   - CHANGED (2026-10-20, the earlier decisions; owner, issue 3, design
+     B). A card that an earlier run decided shows no card, as before. At
+     the end of the run (a section run, the Tier 1 run or the whole run),
+     one list names each such card with the decision, the run mode and the
+     date, and asks "Type a number to reopen a card, or press Enter to go
+     on." A reopened card shows with its normal keys, and its new decision
+     replaces the old one. No line of the list is cut.
    - CHANGED (2026-10-20, the waiting cards). The key [s] says
      "(billable)" only when [s] can make a model call: a conversation, or
      a note that leads to a fill. The note of a card that code rules

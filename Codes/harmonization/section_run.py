@@ -179,6 +179,7 @@ note on every "waits for" card but the lstatus card.
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import functools
 import hashlib
@@ -400,6 +401,95 @@ STOPPED_LAST = "{variable} stopped. No variable is left, so the fill stops."
 STOP_TOO_LATE = "{variable} is not open now. Nothing was stopped."
 PERSON_STOP_ISSUE = "You stopped this variable during the fill."
 NO_REVISED_STOPPED = "No revised {variable} proposal: you stopped it."
+# CHANGED (2026-10-20, the earlier decisions). Owner, 2026-10-20, issue 3:
+# "Yes, but i want the option to revisit it rather than it being no card",
+# and the choice of design B: one list at the end of the run of the cards
+# that an earlier run decided, with a number to reopen each one. The list
+# is free: no model call.
+EARLIER_ONE = "1 card was kept from an earlier run:"
+EARLIER_MANY = "{count} cards were kept from earlier runs:"
+EARLIER_QUESTION = "Type a number to reopen a card, or press Enter to go on: "
+EARLIER_NUMBER = "Type a number from 1 to {count}, or press Enter to go on."
+EARLIER_GONE = ("{variable} has another card now, so this decision cannot be "
+                "reopened here.")
+EARLIER_FAILED = ("{variable} cannot be reopened: its saved card does not pass "
+                  "the check of this run.")
+EARLIER_WAITED = "skipped while it waited for {names}"
+EARLIER_APPROVED_NOW = "{names} {verb} approved now"
+# The task.json field of the copy of a reopened card: the attempt that held
+# the earlier decision.
+REOPENED_FROM = "reopened_from"
+
+
+@dataclass
+class EarlierCard:
+    """One card that an earlier run decided, so it showed no card in this
+    run (Added 2026-10-20, the earlier decisions).
+
+    ``decision`` is the words of the decision, ``mode`` the run mode of the
+    attempt ("IND run", "tier 1 run"), ``date`` the day of the decision,
+    ``waited`` the parents of a skipped "waits for" card, ``approved`` tells
+    whether a parent is approved now (read each time the list shows), and
+    ``reopen`` shows the card again in its own agent."""
+
+    variable: str
+    decision: str
+    mode: str
+    date: str
+    waited: tuple[str, ...]
+    approved: Callable[[str], bool]
+    reopen: Callable[[], str]
+
+    def text(self) -> str:
+        parts = [self.decision, self.mode] + ([self.date] if self.date else [])
+        line = ", ".join(parts)
+        if self.waited and all(self.approved(name) for name in self.waited):
+            line += "; " + EARLIER_APPROVED_NOW.format(
+                names=approved_columns.names_text(self.waited),
+                verb="is" if len(self.waited) == 1 else "are")
+        return line
+
+
+def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
+    """The list of the cards that an earlier run decided, at the end of a
+    run, and the reopen of one card by its number (Added 2026-10-20, the
+    earlier decisions). It returns "paused" when a reopened card waits for
+    a decision at the end of input, else "done".
+
+    Owner, 2026-10-20, issue 3, design B. Each line gives the variable, the
+    decision, the run mode and the date, and a skipped "waits for" card
+    whose parent is approved now says so. A number reopens that card with
+    its normal keys, and its new decision replaces the old one (a new
+    attempt with its approval.json or skip.json, which the card log reads).
+    Then the list shows again with the other cards. Enter, an empty line
+    and the end of input go on. Another answer gives one line and asks
+    again. No text is cut. No model call runs, except an [s] that the person
+    types on a reopened card."""
+    while state.earlier:
+        entries = list(state.earlier)
+        screen.blank()
+        screen.line(EARLIER_ONE if len(entries) == 1
+                    else EARLIER_MANY.format(count=len(entries)))
+        number_width = len(str(len(entries)))
+        name_width = max(len(entry.variable) for entry in entries)
+        for number, entry in enumerate(entries, 1):
+            screen.line(f"  {number:>{number_width}} {entry.variable:<{name_width}}"
+                        f"   {entry.text()}")
+        answer = screen.ask(EARLIER_QUESTION, color=plan_page.theme.QUESTION_COLOR)
+        if answer is None:
+            screen.end_prompt_line()
+            return "done"
+        typed = proposal_review._terminal_text(answer).strip()
+        if not typed:
+            return "done"
+        if not typed.isdigit() or not 1 <= int(typed) <= len(entries):
+            screen.dim(EARLIER_NUMBER.format(count=len(entries)))
+            continue
+        entry = entries[int(typed) - 1]
+        state.earlier.remove(entry)
+        if entry.reopen() == "paused":
+            return "paused"
+    return "done"
 
 
 def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
@@ -544,6 +634,10 @@ class RunState:
         # code update changed (StartCheck.old_rules).
         self.carry: frozenset[str] = frozenset()
         self.old_rules: frozenset[str] = frozenset()
+        # CHANGED (2026-10-20, the earlier decisions): the cards that an
+        # earlier run decided and that showed no card in this run, in card
+        # order (EarlierCard). earlier_review shows them at the end.
+        self.earlier: list[EarlierCard] = []
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -927,9 +1021,15 @@ def _carried_attempt(
     variable: str,
     renamed: Mapping[str, str] | None = None,
     old_rules: bool = False,
+    marker: str = CARRIED_FROM,
 ) -> Path | None:
     """Copy one saved attempt into a new attempt for the rebuilt payload
     (Added 2026-10-16, resume change). Free: no model call.
+
+    CHANGED (2026-10-20, the earlier decisions): ``marker`` is the task.json
+    field that names the saved attempt: CARRIED_FROM for the carry, and
+    REOPENED_FROM for the copy of a card that the person reopens from the
+    list of earlier decisions (same payload).
 
     The proposal gets the input revision and the shared payload of the
     rebuilt payload, and it must pass the same validation as a new
@@ -972,8 +1072,9 @@ def _carried_attempt(
         fields["paired_with"] = renamed[paired]
     root = run_common._harmonization_root(survey)
     attempts = root / "variables" / variable / "attempts"
+    word = "reopened" if marker == REOPENED_FROM else "carried"
     attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
-                  + f"{variable}-carried-" + uuid.uuid4().hex[:8])
+                  + f"{variable}-{word}-" + uuid.uuid4().hex[:8])
     copy_root = attempts / attempt_id
     section_session._assert_confined_output(copy_root, root)
     copy_root.mkdir(exist_ok=False)
@@ -990,7 +1091,7 @@ def _carried_attempt(
         "started_at_utc": started,
         "section": section,
         **fields,
-        CARRIED_FROM: attempt.name,
+        marker: attempt.name,
         **({OLD_RULES: True} if old_rules else {}),
     }, root=root)
     if proposal is not None:
@@ -2252,7 +2353,13 @@ def run_agent(
             if default_checks:
                 # CHANGED (2026-10-04, build D2b): the pins of a version of
                 # the pair card (pair_step).
-                return execute_and_persist(survey, payload, root, section=section,
+                # CHANGED (2026-10-20, the earlier decisions): the section of
+                # the payload of the variable (section_of), so a card of a
+                # variable that an earlier run of another agent approved
+                # checks with its own payload. It is the section of the run
+                # for every variable of the agent.
+                return execute_and_persist(survey, payload, root,
+                                           section=section_of(variable),
                                            status=tell,
                                            column_loader=held["columns"],
                                            approved=store,
@@ -4222,6 +4329,103 @@ def run_agent(
                 code=section, cards=progress.count(again, "decided card"),
                 verb="shows" if again == 1 else "show"), whole=True)
 
+    def earlier_card(variable: str, attempt: Path, state_record: Any,
+                     kind: str) -> EarlierCard:
+        """The line of a card that an earlier run decided (Added
+        2026-10-20, the earlier decisions): the decision, the run mode of
+        the attempt (task.json "section"), the day of the decision (the
+        decision record, else the start of the attempt), and the parents of
+        a skipped "waits for" card when they are approved now."""
+        task = proposal_review._task_record(attempt)
+        code = task.get("section") if isinstance(task.get("section"), str) \
+            else section_of(variable)
+        mode = "tier 1 run" if code == "TIER1" else f"{code} run"
+        when = task.get("started_at_utc")
+        try:
+            path = state_record.decision_path
+            if path is not None:
+                when = run_common._read_json(Path(path), "decision").get(
+                    "decided_at_utc") or when
+        except (run_common.RunError, OSError, ValueError):
+            pass
+        # The day of the decision on the clock of this computer.
+        try:
+            date = datetime.fromisoformat(str(when).replace("Z", "+00:00")) \
+                .astimezone().strftime("%Y-%m-%d")
+        except ValueError:
+            date = ""
+        names: list[str] = []
+        if kind == "approve":
+            words = "approved"
+        elif state_record.decision != "skip":
+            words = "stopped with Esc (counts as skipped)"
+        elif _origin(attempt) == WAITS_FOR:
+            text = task.get(WAITS_FOR)
+            names = [name for name in re.split(r", | and ", text.strip()) if name] \
+                if isinstance(text, str) else []
+            words = EARLIER_WAITED.format(
+                names=approved_columns.names_text(names) or "its parent")
+        else:
+            words = "skipped"
+        return EarlierCard(variable, words, mode, date, tuple(names),
+                           lambda name: name in store,
+                           functools.partial(reopen, variable, attempt.name))
+
+    def reopen(variable: str, kept: str) -> str:
+        """Show again one card that an earlier run decided (Added
+        2026-10-20, the earlier decisions). Free: no model call.
+
+        The card gets a copy of the decided attempt (_carried_attempt with
+        REOPENED_FROM), with no decision, so the card loop shows it with its
+        normal keys. A skipped "waits for" card whose parents are approved
+        now gets a copy of the agent's proposal behind it, so the card shows
+        that proposal. An approved variable leaves the store until its new
+        decision. The new decision goes in the copy, and current.json names
+        the copy; the old attempt keeps its record. It returns "paused" at
+        the end of input, else "done"."""
+        attempt, state_record = state_of(variable)
+        kind = decided(state_record)
+        if attempt is None or attempt.name != kept or kind is None:
+            screen.dim(EARLIER_GONE.format(variable=variable))
+            return "done"
+        source = attempt
+        if kind == "skip" and state_record.decision == "skip" \
+                and _origin(attempt) == WAITS_FOR \
+                and not waited_names(variable, attempt):
+            model = model_attempt_of(attempt)
+            if model is not None and (model / "proposal.json").is_file():
+                source = model
+        try:
+            copy_root = _carried_attempt(survey, payload_of(variable), source,
+                                         section=section_of(variable),
+                                         variable=variable, marker=REOPENED_FROM)
+        except (proposal_runtime.ProposalRuntimeError,
+                proposal_transport.ProposalTransportError,
+                run_common.RunError, section_session.SectionSessionError,
+                payload_builder.PayloadBuildError, KeyError, TypeError,
+                ValueError):
+            copy_root = None
+        if copy_root is None or not (copy_root / "proposal.json").is_file():
+            screen.mark("flag", EARLIER_FAILED.format(variable=variable), whole=True)
+            return "done"
+        if proposal_review.stopped_by_person(copy_root):
+            # The copy of an Escape stop shows once, as a stop of this run.
+            fresh.add(copy_root.name)
+        store.discard(variable)
+        try:
+            outcome = the_card(variable)
+            while outcome == "reordered":
+                outcome = the_card(variable)
+            if outcome == "paused":
+                return "paused"
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                if automatic(child, variable) == "paused":
+                    return "paused"
+            return "done"
+        finally:
+            state.attempt = None
+            live.close()
+
     # CHANGED (2026-10-05, option B): the_route_step is gone. It ran the
     # lstatus session of the pilot loop (lstatus_pilot.run) between the
     # cards of minlaborage and icls_v. lstatus has its card in the_card.
@@ -4388,6 +4592,15 @@ def run_agent(
         remaining = set(variables)
         card_order = variables
         reorder = section == "TIER1"
+        # CHANGED (2026-10-20, the earlier decisions): the decided attempt
+        # of each variable before its card, so a card that an earlier run
+        # decided, and that shows no card now, goes on the list of
+        # earlier_review (state.earlier).
+        before: dict[str, str] = {}
+        for name in variables:
+            found, record = state_of(name)
+            if found is not None and decided(record) is not None:
+                before[name] = found.name
         while remaining:
             if reorder:
                 card_order = proposal_transport.validate_batch_dependency_graph(
@@ -4407,6 +4620,13 @@ def run_agent(
             if outcome == "reordered":
                 reorder = True
                 continue
+            if variable in before \
+                    and all(item.variable != variable for item in state.earlier):
+                found, record = state_of(variable)
+                kind = decided(record)
+                if found is not None and found.name == before[variable] \
+                        and kind is not None:
+                    state.earlier.append(earlier_card(variable, found, record, kind))
             # Step 8 (B2): the automatic cards after their parent.
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
                 if automatic(child, variable) == "paused":
@@ -4613,6 +4833,11 @@ def run(
             result = run_agent(survey, section, screen=screen, state=state,
                                confirmation=confirmation,
                                runner_factory=runner_factory, **injectables)
+        # CHANGED (2026-10-20, the earlier decisions): the list of the
+        # cards that an earlier run decided, at the end of a run with no
+        # pause (earlier_review).
+        if result != "paused":
+            result = earlier_review(screen, state)
         if result == "paused":
             screen.dim(f"The {section} review is waiting for your "
                        "decision. Run the command again to resume.")

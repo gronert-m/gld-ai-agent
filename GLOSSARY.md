@@ -1770,6 +1770,22 @@ its decision with the note "made under the old rules" (`old_rules` in
 kept card of its parent (`carried_from` in `skip.json`). A card of the
 Tier 1 run is kept in a run of its agent, and the other way round.
 
+**Earlier-decision list.** The list at the end of a section run, a Tier 1
+run and the **whole run** of the cards that showed no card because an
+earlier run decided them: approved, skipped, or stopped with Esc, also a
+**kept card** (2026-10-20; owner, issue 3: "i want the option to revisit
+it rather than it being no card", design B). Each line gives the number,
+the variable, the decision, the run mode and the date, for example "3
+icls_v   skipped, tier 1 run, 2026-10-19". A skipped **waiting card** whose
+parent is approved now ends with "; lstatus is approved now". The question
+"Type a number to reopen a card, or press Enter to go on." follows. A
+number reopens the card: a free copy of the decided attempt (task.json
+`reopened_from`), or of the agent's proposal behind a skipped waiting card
+whose parent is approved now, shows with its normal keys. The new decision
+goes in the copy (`approval.json` or `skip.json`), `current.json` names the
+copy, and the old attempt keeps its record. The list shows no data value
+and makes no model call.
+
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
 It keeps each answer to the **resume question** (yes, fresh or stop), the

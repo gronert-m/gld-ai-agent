@@ -812,7 +812,13 @@ or `--tier 1` flag when used. The whole-run plan page asks
 the first variable that has no decision.
 
 A skip with `k` counts as a decision, so a resumed run does not show that card
-again. To see the skipped cards again, start fresh. Type `start fresh` at the
+again. At the end of the run, one list names each card that an earlier run
+decided (approved, skipped, or stopped with Esc), with the run mode and the
+date, for example `3 icls_v   skipped, tier 1 run, 2026-10-19`. A skipped
+"waits for" card whose parent is approved now says so. Type its number to
+reopen that card with its keys `a`, `s`, `k` and `c`; the new decision
+replaces the old one. Press Enter to go on. The list is free. To see every
+card again from the start, start fresh. Type `start fresh` at the
 resume prompt, or add `--fresh` to the command. After you type `yes`, the run
 moves the saved work to `Work\harmonization\archive\<stamp>\`. The run
 deletes nothing. To start only one agent fresh, add `--section <agent> --fresh`, for

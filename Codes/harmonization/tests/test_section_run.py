@@ -405,7 +405,16 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(0, code, "\n".join(lines))
         # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
         # apart. Spec R6: "The counts keep unresolved apart from skipped."
-        self.assertEqual(["ok    GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
+        # CHANGED (2026-10-20, the earlier decisions): the list of the cards
+        # that an earlier run decided comes before the end line, with its
+        # question; the end of input goes on. The test asserted the end line
+        # alone. Owner, 2026-10-20, issue 3, design B.
+        today = section_run.datetime.now().astimezone().strftime("%Y-%m-%d")
+        self.assertEqual(["", "2 cards were kept from earlier runs:",
+                          f"  1 subnatid1   approved, GEO run, {today}",
+                          f"  2 urban       approved, GEO run, {today}",
+                          section_run.EARLIER_QUESTION,
+                          "ok    GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
                           "0 requests, "
                           "0 tokens"], lines)
 
@@ -701,7 +710,15 @@ class SectionRunTests(unittest.TestCase):
                          (state.next_action, state.decision))
         code, lines = self.run_section(None)
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(1, len(lines))
+        # CHANGED (2026-10-20, the earlier decisions): the rerun shows no card
+        # and ends with the list of the earlier decisions, the skip of urban
+        # included, then the end line. The test asserted one line. Owner,
+        # 2026-10-20, issue 3, design B.
+        self.assertEqual(6, len(lines), "\n".join(lines))
+        self.assertTrue(lines[3].startswith("  2 urban       skipped, GEO run, "),
+                        lines[3])
+        self.assertTrue(lines[-1].startswith("ok    GEO: 1 approved, 0 skipped, "
+                                             "1 unresolved"), lines[-1])
 
     # -- resume rules ------------------------------------------------------
 
