@@ -31,9 +31,9 @@ the folder. A changed dataset has a new sha256, so it gets a new profile.
 The payload is the same, byte for byte.
 
 The step line of the payload build now names the file and its size, for
-example (invented): "SUR · building the payload · assembled.dta, 1.2 GB
-(35 s)". The seconds count up while the build runs. The line says "reading"
-only when a full read starts. The last line gives the time of the build and
+example (invented): "SUR · building the payload · assembled.dta, 1.2 GB ·
+0:35". The clock counts up from the start of the payload build. The line
+says "reading" only when a full read starts. The last line gives the time of the build and
 says when the saved profile was used, for example "payload ready in 0:02,
 from the saved profile of assembled.dta". Before, the line said "reading
 the assembled dataset" in every case and gave no time.

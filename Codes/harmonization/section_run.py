@@ -430,8 +430,9 @@ _LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
 # CHANGED (2026-10-01, B4a item 3): the stop of decision D8.
 REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
 # CHANGED (2026-10-20, saved profile): the words of the payload step. The
-# line names the dataset and its size, its seconds tick, and the last line
-# gives the time of the build. Owner, 2026-10-19: "Whats going on here
+# line names the dataset and its size, its clock ticks (the payload step is
+# the first step of the line), and the last line gives the time of the
+# build. Owner, 2026-10-19: "Whats going on here
 # exactly why taking too long"; 2026-10-20: "Yes! no need to redo it...".
 PAYLOAD_STEP = "building the payload"
 PAYLOAD_DATASET = "{name}, {size}"
@@ -4063,11 +4064,11 @@ def run_agent(
             live.step("replaying, free", "loading the saved payload")
         else:
             # CHANGED (2026-10-20, saved profile): the line names the
-            # dataset and its size, and its seconds tick. It said "reading
-            # the assembled dataset", also when nothing was read.
+            # dataset and its size. It said "reading the assembled dataset",
+            # also when nothing was read. The clock of the line counts from
+            # this step.
             dataset_words, dataset_name = _dataset_words(confirmation)
             live.step(PAYLOAD_STEP, dataset_words)
-            live.tell(phase=dataset_words)
             began = live._now()
         options: dict[str, Any] = {"approved_dependencies": store.complete()}
         if confirmation is not None:
@@ -4079,7 +4080,7 @@ def run_agent(
         if build_payload is _load_or_build_payload and dataset_words is not None:
             words = dataset_words
             options["on_read"] = lambda: live.tell(
-                phase=READING_DATASET.format(dataset=words))
+                action=READING_DATASET.format(dataset=words))
         payload = build_payload(survey, section=section, **options)
         if dataset_words is not None:
             clock = progress.task_clock(live._now() - began)
