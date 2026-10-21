@@ -623,6 +623,17 @@ pattern sends that variable to the SUR fill batch instead.
   derived `industrycat10` and `occup` cards with the comparison line of a
   broad column; and one LOGIC line for each fixed line of the template
   block.
+- Built on fix/cards-waiting-occup-kept (hash pending, 2026-10-20; owner,
+  issue 2: "Yes"): the derivation fallback. When code cannot derive
+  `industrycat10` or `occup` from the approved detailed variable, the card
+  is a free copy of the fill agent's own proposal (origin
+  `derive_refused`) with the NOTES flag "Code could not derive occup from
+  occup_isco: <reason>. This card shows the agent's proposal." The reason
+  is the message of the refusal, not only its error class. LOGIC has no
+  "broad fallback" line on this card. With no agent proposal, the card is
+  unresolved: LOGIC gives the reason, NOTES say "needed: A valid proposal
+  from the agent ([s] on the card).", and [s] opens the conversation. The
+  NOTES text "needed: A later version of the app" is gone from this path.
 - Built on harmonization-2 (build B4a, hash bf9f718): the unresolved card
   of a variable that the fill did not reach ("not looked at" or "not
   finished").

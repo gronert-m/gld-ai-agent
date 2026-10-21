@@ -536,26 +536,35 @@ class GuardTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         return case
 
-    def test_s_on_the_isco_1968_occup_card_keeps_the_note(self):
+    def test_s_on_the_isco_1968_occup_card_opens_the_talk(self):
+        # CHANGED (2026-10-20, the derivation fallback): the test was
+        # test_s_on_the_isco_1968_occup_card_keeps_the_note. It asserted the
+        # note question ("What"), no talk, and a second cannot_run card from
+        # a new derivation. Code cannot derive occup for ISCO-68, and the
+        # agent gave no occup proposal here, so the card is the unresolved
+        # card of the derivation fallback (origin derive_refused), and [s]
+        # opens the talk. The card does not change, and no second card from
+        # code is written. Owner, 2026-10-20, issue 2: "Yes".
         case = self.case("TheOccupationRunTests.test_isco_1968_gives_the_unresolved_card")
         case.script.proposals["occup_isco"] = lambda opening: tc.occupation_codes(
             opening, revision="isco_1968")
+        case.script.talk_with = lambda opening, first: []
         with mock.patch.object(code_built, "version_rule",
                                lambda *_args, **_kwargs: code_built.VersionChoice(
                                    "isco_1968", "isco_1968", "invented basis", None)):
             code, text, asked = case.run_agent("OCC", {
                 "occup_isco": ["a"], "isco_version": ["a"], "occup": ["s", "k"],
-                "What": [NOTE]})
+                "Ask": [NOTE, ""]})
         self.assertEqual("done", code, text)
-        self.assertIn("What", asked)
-        self.assertNotIn("Ask", asked)
-        self.assertNotIn(TALK, case.script.kinds())
-        # The derivation ran again: two cards from code, each cannot_run.
+        self.assertIn("Ask", asked)
+        self.assertNotIn("What", asked)
+        self.assertEqual(1, case.script.kinds().count(TALK))
         attempts = sorted((case.work / "variables" / "occup" / "attempts").iterdir())
         origins = [json.loads((path / "task.json").read_text()).get("origin")
                    for path in attempts]
-        self.assertEqual(2, origins.count("cannot_run"))
-        self.assertEqual("cannot_run", case.task("occup")["origin"])
+        self.assertEqual(0, origins.count("cannot_run"))
+        self.assertEqual(1, origins.count(section_run.DERIVE_REFUSED))
+        self.assertEqual(section_run.DERIVE_REFUSED, case.task("occup")["origin"])
 
     def test_s_on_a_find_failed_card_whose_parent_waits_keeps_the_note(self):
         # Decision D3 with CHECKER K2: the icls_v card of a failed LS read

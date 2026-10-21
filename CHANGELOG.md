@@ -20,6 +20,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The occup card shows the agent's proposal when code cannot derive it (hash: pending)
+
+What changed: code derives `occup` from the first digit of the approved
+`occup_isco`, and `industrycat10` from the approved `industrycat_isic`. When
+code cannot do this, the card now names the reason and shows the fill
+agent's own proposal of the same run, with the flag "Code could not derive
+occup from occup_isco: <reason>. This card shows the agent's proposal." You
+can approve it with `a`, talk with `s`, skip it with `k` and see the code
+with `c`. The reason is the message of the refusal, for example "the
+first-digit rule holds for ISCO-88 and ISCO-08 only" or the words of the
+check that refused the code proposal. When the agent gave no proposal, the
+card is unresolved, its LOGIC line gives the reason, and `s` opens the talk.
+The NOTES line "needed: A later version of the app" no longer shows on this
+card. The first-digit rule does not change: the digits 1 to 9 give the
+groups 1 to 9, 0 gives 10 (armed forces), and a code that is not four digits
+gives no group and is counted.
+
+Why: on 2026-10-19 the `occup` card of a tier 1 run showed only the error
+class `ProposalTransportError` and "needed: A later version of the app",
+and `s` ran the same code again, so the only way out was `k`. The owner
+approved the fix on 2026-10-20: "Yes".
+
+What you will see: on the laptop, the `occup` card now tells why code could
+not derive it, so the cause of the 2026-10-19 refusal shows on the screen.
+
 ## [s] on a waiting card talks with the agent (hash: pending)
 
 What changed: `s` on a **waiting card** ("waits for lstatus") of a variable

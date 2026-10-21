@@ -273,6 +273,11 @@ _NEEDED = {
     # person stopped with Escape during the fill. Owner, 2026-10-06: "Yes,
     # create a key to stop one variable".
     "person_stopped": "A new fill with your note ([s] on the card).",
+    # CHANGED (2026-10-20, the derivation fallback): the card of a derived
+    # variable that code cannot build and the agent gave no proposal for.
+    # It said "A later version of the app that runs this construction." (the
+    # text of cannot_run), which was wrong here.
+    "derive_refused": "A valid proposal from the agent ([s] on the card).",
 }
 # CHANGED (2026-10-01, B2 new constructions): the variables whose checker
 # context takes the keys of the B2 key plan (decision B2-D32).
@@ -311,13 +316,24 @@ EDUCATION_AGE_COPY = "education_age_rule"
 # proposal is a model proposal, as the copy of the education-age rule.
 # Owner, 2026-10-09: "It should just be everyone in lstatus = 1".
 GROUP_RULE_COPY = "lstatus_group_rule"
+# CHANGED (2026-10-20, the derivation fallback): the origin of the card of
+# industrycat10 or occup when code cannot derive it from the approved
+# detailed variable (derive_step, cannot_derive). The card is a free copy of
+# the fill agent's own proposal with the flag DERIVE_FLAG, or, with no agent
+# proposal, an unresolved card. [s] opens the conversation on both. Owner,
+# 2026-10-20, issue 2: "Yes".
+DERIVE_REFUSED = proposal_review.DERIVE_REFUSED
+DERIVE_FLAG = ("Code could not derive {variable} from {detail}: {reason}. This "
+               "card shows the agent's proposal.")
+DERIVE_LOGIC = "code could not derive {variable} from {detail}: {reason}"
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
-              reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY)
+              reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY,
+              DERIVE_REFUSED)
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
-                   GROUP_RULE_COPY)
+                   GROUP_RULE_COPY, DERIVE_REFUSED)
 # CHANGED (2026-10-08, the data-minimum candidates): the origins of a
 # minimum-age attempt that the data-minimum step reads (minimum_step): a model
 # proposal (None) and the no-source card of code, whose proposal names no
@@ -753,9 +769,15 @@ def _copied_attempt(
     section: str,
     variable: str = "lstatus",
     origin: str = "labor_age_rule",
+    fields: Mapping[str, Any] | None = None,
 ) -> Path:
     """Copy a saved lstatus proposal into a new attempt from code, so that it
     runs again with the labor-age rule (free).
+
+    CHANGED (2026-10-20, the derivation fallback): ``fields`` are more
+    task.json fields of the copy, for example the flag and the model
+    attempt of the origin DERIVE_REFUSED. They cannot take the place of a
+    field that this function writes.
 
     Added (2026-09-30, B1 run loop). Decision D1: "after age (DEM) and
     minlaborage are approved, the run applies the GLD labor-age rule to
@@ -808,6 +830,11 @@ def _copied_attempt(
             Path(payload.task_paths[variable]), root),
         "started_at_utc": started,
         "section": section,
+        **{key: value for key, value in (fields or {}).items()
+           if key not in {"schema_version", "attempt_id", "agent", "variable",
+                          "payload_revision", "shared_payload", "variable_task",
+                          "started_at_utc", "section", "origin", "copied_from",
+                          "revision_of"}},
         "origin": origin,
         "copied_from": attempt.name,
         "revision_of": attempt.name,
@@ -2670,7 +2697,8 @@ def run_agent(
         model: str | None = None
         origin = _origin(attempt)
         if attempt is not None and origin in {None, "labor_age_rule",
-                                              EDUCATION_AGE_COPY, GROUP_RULE_COPY}:
+                                              EDUCATION_AGE_COPY, GROUP_RULE_COPY,
+                                              DERIVE_REFUSED}:
             model = attempt.name
         elif attempt is not None and origin == "waits_for":
             task = run_common._read_json(attempt / "task.json", "attempt task")
@@ -3093,7 +3121,10 @@ def run_agent(
         origin = _origin(attempt)
         waiting = waited_names(variable, attempt) if origin == WAITS_FOR else []
         # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
-        if code_rule(variable):
+        # CHANGED (2026-10-20, the derivation fallback): the card of the
+        # derivation fallback talks, also when the detailed variable is
+        # approved.
+        if code_rule(variable) and not fallback_card(attempt):
             return waits_converse(variable, waiting) if waiting else None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
@@ -3780,14 +3811,69 @@ def run_agent(
 
     def derive_source(attempt: Path) -> bool:
         """True when the current attempt of a broad variable is one after
-        which code derives it (_DERIVE_FROM)."""
+        which code derives it (_DERIVE_FROM).
+
+        CHANGED (2026-10-20, the derivation fallback): a cannot_run card of
+        the agent's proposal that the derivation fallback showed (its model
+        attempt has the origin DERIVE_REFUSED) does not start the
+        derivation again, so the card loop never runs in a circle."""
         origin = _origin(attempt)
         if origin in _DERIVE_FROM:
             return True
-        if origin == "cannot_run":
+        if origin == "cannot_run" and not fallback_card(attempt):
             task = run_common._read_json(attempt / "task.json", "attempt task")
             return isinstance(task.get("strategy"), str) and bool(task["strategy"])
         return False
+
+    def fallback_card(attempt: Path | None) -> bool:
+        """True for a card of the derivation fallback: the origin
+        DERIVE_REFUSED, or the cannot_run card of its copy of the agent's
+        proposal (Added 2026-10-20, the derivation fallback)."""
+        origin = _origin(attempt)
+        if origin == DERIVE_REFUSED:
+            return True
+        if attempt is None or origin != "cannot_run":
+            return False
+        model = proposal_review._task_record(attempt).get("model_attempt")
+        return isinstance(model, str) and bool(model) and "/" not in model \
+            and model != ".." and _origin(attempt.parent / model) == DERIVE_REFUSED
+
+    def cannot_derive(variable: str, attempt: Path | None, reason: str) -> None:
+        """The card of industrycat10 or occup when code cannot derive it
+        from the approved detailed variable (Added 2026-10-20, the
+        derivation fallback). Free: no model call.
+
+        Owner, 2026-10-20, issue 2: "Yes". The card shows the fill agent's
+        own proposal of the same payload: a free copy of its model attempt
+        with the origin DERIVE_REFUSED and the NOTES flag DERIVE_FLAG, which
+        names the reason. [a], [s], [k] and [c] work as on a model card.
+        With no agent proposal (or one that the check of the copy refuses),
+        the card is an unresolved card of the same origin: its LOGIC line
+        gives the reason, and [s] opens the conversation. Before, the card
+        was cannot_run with only the error class and "needed: A later
+        version of the app that runs this construction"."""
+        detail = schema_catalog.CODE_INPUTS[variable]
+        reason = " ".join(str(reason).split()).rstrip(".") or "no reason given"
+        model_root = model_attempt_of(attempt)
+        model = proposal_of(model_root)
+        if model_root is not None and isinstance(model, Mapping) \
+                and model.get("status") != "unresolved":
+            try:
+                _copied_attempt(survey, payload_of(variable), model_root,
+                                section=section_of(variable), variable=variable,
+                                origin=DERIVE_REFUSED, fields={
+                                    "flag": DERIVE_FLAG.format(
+                                        variable=variable, detail=detail,
+                                        reason=reason),
+                                    "model_attempt": model_root.name})
+                return
+            except (ValueError, run_common.RunError,
+                    section_session.SectionSessionError):
+                pass
+        logic = DERIVE_LOGIC.format(variable=variable, detail=detail, reason=reason)
+        unresolved(variable, DERIVE_REFUSED, f"{logic[:1].upper()}{logic[1:]}.",
+                   logic=logic,
+                   model_attempt=model_root.name if model_root is not None else None)
 
     def derive_step(variable: str, attempt: Path | None) -> bool:
         """S7: industrycat10 or occup by code from the approved detailed
@@ -3805,16 +3891,18 @@ def run_agent(
                     if isinstance(value, str) and value}
         allowed = (schema_catalog.ISIC_VERSIONS if variable == "industrycat10"
                    else schema_catalog.ISCO_DERIVED_VERSIONS)
+        # CHANGED (2026-10-20, the derivation fallback): each case where
+        # code cannot derive the variable gives cannot_derive, with the
+        # reason. It gave the unresolved card of code_unresolved.
         if len(versions) != 1:
-            code_unresolved(variable, f"the approved {version_name} does not hold "
-                            "one version", attempt)
+            cannot_derive(variable, attempt, f"the approved {version_name} does "
+                          "not hold one version")
             return True
         version = versions.pop()
         if version not in allowed:
-            code_unresolved(variable, code_built.ISCO_RULE_LIMIT
-                            if variable == "occup" else
-                            f"the approved {version_name} is not an ISIC version",
-                            attempt)
+            cannot_derive(variable, attempt, code_built.ISCO_RULE_LIMIT
+                          if variable == "occup" else
+                          f"the approved {version_name} is not an ISIC version")
             return True
         detail = proposal_of(state_of(detail_name)[0])
         if detail is None:
@@ -3826,8 +3914,8 @@ def run_agent(
             payload, variable, detail, version, section=section,
             columns=set(payload.available_columns), broad=broad)
         if proposal is None:
-            code_unresolved(variable, f"the assembled data holds {variable} and "
-                            f"{variable}_src", attempt)
+            cannot_derive(variable, attempt, f"the assembled data holds {variable} "
+                          f"and {variable}_src")
             return True
         try:
             code_built.write_code_attempt(
@@ -3836,8 +3924,12 @@ def run_agent(
                 fields={"model_attempt": model_root.name} if model_root is not None
                 else None)
         except (ValueError, run_common.RunError) as error:
-            code_unresolved(variable, f"code could not build a valid {variable} "
-                            f"proposal ({type(error).__name__})", attempt)
+            # CHANGED (2026-10-20, the derivation fallback): the reason is
+            # the message of the refusal, not only the error class. Owner,
+            # 2026-10-19: the occup card showed only "ProposalTransportError".
+            message = " ".join(str(error).split())
+            cannot_derive(variable, attempt, "the check refused the code "
+                          f"proposal: {message or type(error).__name__}")
         return True
 
     def code_attempts() -> None:

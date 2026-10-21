@@ -5311,9 +5311,13 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                                 checker=checker)
     variable = str(proposal.get("variable"))
     construction = proposal.get("construction")
+    # CHANGED (2026-10-20, the derivation fallback): the copy of the agent's
+    # proposal after code could not derive the variable has no such line,
+    # because the detailed code is approved. Its NOTES flag gives the reason.
     if variable in schema_catalog.CODE_INPUTS and isinstance(construction, Mapping) \
             and construction.get("operation") not in ("isic_broad_group",
-                                                      "isco_major_group"):
+                                                      "isco_major_group") \
+            and _task_record(root).get("origin") != DERIVE_REFUSED:
         lines = [BROAD_FALLBACK, *lines]
     if isinstance(construction, Mapping):
         lines += labor_rule_lines(variable) + fixed_rule_lines(variable)
@@ -7665,7 +7669,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # wrote, for example a version rule that differs from the declared
     # version ("When the rule differs from the declared version, NOTES flags
     # both", B2 plan, section 4.2).
-    flag = _terminal_text(task.get("flag")).strip() if by_code else ""
+    # CHANGED (2026-10-20, the derivation fallback): and the flag of the
+    # copy of the agent's proposal when code could not derive the variable.
+    flag = (_terminal_text(task.get("flag")).strip()
+            if by_code or task.get("origin") == DERIVE_REFUSED else "")
     if flag:
         pieces = _fold(flag, LINE_LIMIT - CARD_LABEL - 8)
         notes = [_flagged(screen, "flag", pieces[0]),
@@ -7739,6 +7746,12 @@ CODE_BUILT_NO_SPAWN = "Code computed this result, so no agent can be spawned."
 # that code built from the reuse plan (reuse_cards.py). Its card keeps the
 # keys [a] [s] [k] [c]: [s] opens the conversation with the agent.
 REUSED = "reused"
+# CHANGED (2026-10-20, the derivation fallback): the origin of the card of
+# industrycat10 or occup when code cannot derive it from the approved
+# detailed variable (section_run.cannot_derive). A copy of the agent's
+# proposal shows the flag of task.json in NOTES; the unresolved card of the
+# same origin gives the reason as its LOGIC line.
+DERIVE_REFUSED = "derive_refused"
 
 
 def reused_line(task: Mapping[str, Any]) -> str | None:
@@ -7896,7 +7909,9 @@ def unresolved_logic(proposal: Mapping[str, Any],
     origin = task.get("origin")
     if origin == "waits_for":
         return f"waits for {_terminal_text(task.get('waits_for') or 'its parent')}", False
-    if origin in {"cannot_run", "keys_unclear", "fill_stopped"}:
+    # CHANGED (2026-10-20, the derivation fallback): and DERIVE_REFUSED,
+    # whose logic names the reason why code could not derive the variable.
+    if origin in {"cannot_run", "keys_unclear", "fill_stopped", DERIVE_REFUSED}:
         # CHANGED (2026-10-01, B2 new constructions): the reason of an
         # operation that cannot run, or the problem of prep's key, which code
         # wrote in task.json.

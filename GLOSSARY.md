@@ -2707,6 +2707,18 @@ only when no detailed code is approved. When `industrycat_isic` and
 code, and the model's map of the broad column only serves the comparison.
 The same holds for `occup`.
 
+**Derivation fallback.** The card of `industrycat10` or `occup` when code
+cannot derive it from the approved detailed variable, for example when the
+approved `isco_version` is not ISCO-88 or ISCO-08, or when the check refuses
+the code proposal (2026-10-20; owner, issue 2: "Yes"). The card shows the
+fill agent's own proposal of the same run, as a free copy with the origin
+`derive_refused`, and a NOTES flag that names the reason: "Code could not
+derive occup from occup_isco: <reason>. This card shows the agent's
+proposal." `[a]`, `[s]`, `[k]` and `[c]` work as on a model card. With no
+agent proposal, the card is an **unresolved card** of the same origin. Its
+LOGIC line gives the reason, NOTES say "needed: A valid proposal from the
+agent ([s] on the card).", and `s` opens the **card conversation**.
+
 **Short classification card.** The card of `industrycat_isic` and
 `occup_isco`: LOGIC gives the rule in one line, then the declared version
 with its match share, then only the codes that are not in the list of that
