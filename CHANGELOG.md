@@ -20,6 +20,32 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## [s] on a waiting card talks with the agent (hash: pending)
+
+What changed: `s` on a **waiting card** ("waits for lstatus") of a variable
+that an agent fills now opens the **card conversation**, for every variable,
+not only for `lstatus`. While the parent has no approved result, the agent
+answers your question, explains the wait and gives the way to the parent
+card: stop the run with Ctrl+Break, run the section of the parent, approve
+it, and run again. A change request gets one plain line, "empstat waits for
+lstatus. The card does not change until it has an approved result.", and
+the card stays as it is. When the parent is approved now, the talk is the
+normal talk, and a change gives the card its proposal. On a waiting card of
+a variable that code makes, for example `isic_version`, `s` shows one line
+and sends no request. The key `[s]` says "(billable)" only when `s` can make
+a model call.
+
+Why: on 2026-10-19 the owner pressed `s` on the `empstat` card that waited
+for `lstatus`. The console asked "What should the agent change?", said
+"Agent revision requested", ran no agent and showed the same card again.
+The owner: "It should be able to answer my question and do whatever it is
+that I want it to do." On 2026-10-20 he chose options A and B of issue 4:
+"Yes do this".
+
+What you will see: on a waiting card, `s` asks "Ask the agent a question or
+ask for a change". Each message is billable. A card where `s` runs only code
+shows `[s] spawn agent` with no "(billable)".
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a

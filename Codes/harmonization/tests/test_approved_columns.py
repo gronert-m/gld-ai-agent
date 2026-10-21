@@ -29,6 +29,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import approved_columns  # noqa: E402
+import card_conversation  # noqa: E402
 import checker_layer  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_transport  # noqa: E402
@@ -269,8 +270,13 @@ class TheSkippedParentTests(JobRunCase):
 
     def test_a_skipped_lstatus_makes_every_later_card_wait(self):
         script = self.script()
+        # CHANGED (2026-10-20, the waiting cards): [s] on the whours card
+        # that waits opens the talk, so an empty line ends the talk before
+        # [k]. The answers were "s", NOTE, "k": [s] asked for a note and
+        # showed the same card again. Owner, 2026-10-20, issue 4 option A:
+        # "Yes do this".
         answers = run_answers(lstatus=["k"], icls_v=["k"], firmsize_l=["k"],
-                              firmsize_u=["k"], whours=["s", NOTE, "k"])
+                              firmsize_u=["k"], whours=["s", NOTE, "", "k"])
         code, lines, held = self.run_all(script, *answers)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
@@ -292,8 +298,23 @@ class TheSkippedParentTests(JobRunCase):
             task = self.record(variable, "task.json")
             self.assertEqual(("waits_for", parents.get(variable, "lstatus")),
                              (task["origin"], task["waits_for"]), variable)
-        # [s] on a waits_for card: the same card again, with no request.
-        self.assertEqual(2, boxes(lines).count("whours"))
+        # CHANGED (2026-10-20, the waiting cards): [s] on the waits_for card
+        # opens one talk in question mode. The agent's change request gets
+        # the plain line, and no change session and no fill start. The card
+        # does not change, so it shows once and keeps its origin. The test
+        # asserted 2 whours cards, because the note wrote the same card
+        # again with no request.
+        self.assertEqual(1, boxes(lines).count("whours"))
+        talks = [item for item in script.sessions
+                 if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(["question"], [item["opening"].get("mode") for item in talks])
+        self.assertEqual({"parents": ["lstatus"]},
+                         {"parents": talks[0]["opening"]["waits_for"]["parents"]})
+        self.assertIn("--section LS", talks[0]["opening"]["waits_for"]["route"])
+        self.assertEqual([], rf.change_talks(script))
+        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
+            variable="whours", names="lstatus", them="it has"), text)
+        self.assertNotIn(proposal_review._NOTE_PROMPT, text)
         # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
         # and the summary counts the 4 automatic variables (B2 plan, R7). The
         # constants card approves its 5 constants, and countrycode, hhid, pid
@@ -324,10 +345,13 @@ class TheSkippedParentTests(JobRunCase):
         # The other direction: whours, whose parent is approved, is approved.
         self.assertEqual("approved", proposal_review.outcome(self.attempt("whours")))
 
-    def test_s_on_the_lstatus_waits_for_card_makes_no_request(self):
+    def test_s_on_the_lstatus_waits_for_card_answers_and_changes_nothing(self):
         # C6: "[s] on a waits_for card while the parent is still not
         # approved gives the same card again with no model call." Here age
         # has no approval, so lstatus waits for age.
+        # CHANGED (2026-10-20, the waiting cards): the test was
+        # test_s_on_the_lstatus_waits_for_card_makes_no_request. [s] now
+        # makes one question request, and the card does not change.
         script = rf.RunScript()
         # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
         # [a] approves a review result at once. Owner, 2026-10-01: "Can we
@@ -341,17 +365,28 @@ class TheSkippedParentTests(JobRunCase):
         # agent still ask what should the agent change, you need to do a deep
         # review of lstatus somethings wrong there". The rule of C6 stays: no
         # model call, and the same card.
-        ask, lines, held = self.answers("a", "s", "k", "k")
+        # CHANGED (2026-10-20, the waiting cards): [s] on the lstatus card
+        # that waits opens the talk in question mode, so the answers hold a
+        # question and the empty line that ends the talk. The talk is one
+        # paid request in question mode; the agent's change request gets the
+        # plain line WAITS_NO_CHANGE, and no change session and no fill
+        # start. The test asserted the line WAITS_NO_AGENT and no talk.
+        # The rest of C6 stays: no new fill, and the same card. Owner,
+        # 2026-10-20, issue 4 option A: "Yes do this".
+        ask, lines, held = self.answers("a", "s", "why does it wait?", "", "k", "k")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertEqual(["questionnaire_read_task", "section_fill_task"],
-                         script.kinds())
+        self.assertEqual(["questionnaire_read_task", "section_fill_task",
+                          "card_conversation_task"], script.kinds())
+        self.assertEqual([], rf.change_talks(script))
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
         self.assertEqual(1, boxes(lines).count("lstatus"))
-        self.assertIn(section_run.WAITS_NO_AGENT.format(
+        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
+            variable="lstatus", names="age", them="it has"), text)
+        self.assertNotIn(section_run.WAITS_NO_AGENT.format(
             variable="lstatus", names="age", them="it has"), text)
         self.assertNotIn(proposal_review._NOTE_PROMPT, text)
         self.assertIn("waits for age", text)

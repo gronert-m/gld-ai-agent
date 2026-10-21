@@ -165,6 +165,16 @@ attempt (check in run_agent) end with card_log.release_revision: an [s]
 revision that the runtime accepted gets its card event revision_accepted
 with the counts that moved, after its result exists. The screen does not
 change. A failed write gives one dim line (card_log.FAILED_LINE).
+
+CHANGED (2026-10-20, the waiting cards). Owner, 2026-10-20, issue 4
+options A and B: "Yes do this". [s] on every "waits for" card of a variable
+that an agent fills opens the card conversation. While a parent has no
+approved result, the conversation answers questions only: it explains the
+wait and the way to the parent card, and a change request gets one plain
+line, so the card does not change. A "waits for" card of a variable that
+code makes gives one line with no request. The key [s] says "(billable)"
+only when [s] can make a model call (spawn_billable). Before, [s] kept the
+note on every "waits for" card but the lstatus card.
 """
 from __future__ import annotations
 
@@ -175,6 +185,7 @@ import hashlib
 import inspect
 import json
 from pathlib import Path
+import re
 import sys
 from typing import Any, Callable, Mapping, Sequence
 import uuid
@@ -317,8 +328,17 @@ _MINIMUM_FROM = (None, "no_source")
 # card that waits for a parent. No agent runs and no note is saved. Before,
 # [s] asked for a note, said "Agent revision requested", and wrote the same
 # card again.
-WAITS_NO_AGENT = ("{variable} waits for {names}. No agent runs until "
-                  "{them} an approved result.")
+# CHANGED (2026-10-20, the waiting cards): [s] on every "waits for" card of
+# a variable that an agent fills opens the talk (conversation_for), the
+# lstatus card included. This line is for a "waits for" card of a variable
+# that code makes (a version, hsize, and industrycat10 or occup after their
+# approved detailed variable), for every such variable. Owner, 2026-10-20,
+# issue 4 options A and B: "Yes do this". It said "No agent runs until
+# {them} an approved result." for lstatus only.
+WAITS_NO_AGENT = ("{variable} waits for {names}. Code makes {variable} after "
+                  "{them} an approved result, so no agent runs.")
+# The words of the origin of a "waits for" card (Added 2026-10-20).
+WAITS_FOR = "waits_for"
 # CHANGED (2026-10-05, option B): SESSION_FAILED, the flag line of a failed
 # lstatus session (lstatus fix A2, F13), is gone with that session. A failed
 # lstatus proposal is a failed fill, as for every variable.
@@ -409,6 +429,15 @@ def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
         if 1 <= number <= len(names):
             return names[number - 1]
         screen.mark("fail", STOP_NUMBER.format(count=len(names)), whole=True)
+
+
+def _takes(function: Callable, name: str) -> bool:
+    """True when ``function`` takes the keyword ``name`` (Added 2026-10-20,
+    the waiting cards)."""
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def _takes_stop(fill: Callable) -> bool:
@@ -522,6 +551,14 @@ def _agent(section: str) -> schema_catalog.Agent:
         return run_selection.agent_for(section)
     except ValueError as error:
         raise SectionRunError(str(error)) from None
+
+
+def _agent_code_of(variable: str) -> str | None:
+    """The code of the agent of the agent table that fills ``variable``, or
+    None for a variable of no agent, for example an automatic variable
+    (Added 2026-10-20, the waiting cards)."""
+    return next((agent.code for agent in schema_catalog.AGENTS
+                 if variable in agent.variables), None)
 
 
 def payload_variables(section: str) -> tuple[str, ...]:
@@ -2171,6 +2208,11 @@ def run_agent(
         pair_review = "pair" in inspect.signature(review_attempt).parameters
     except (TypeError, ValueError):
         pair_review = False
+    # CHANGED (2026-10-20, the waiting cards): the reviews that take
+    # ``billable`` (proposal_review does). A review of a test that does not
+    # take it keeps the key row of before.
+    review_billable = _takes(review_attempt, "billable")
+    failure_billable = _takes(review_failed_attempt, "billable")
 
     def check(survey: Path, payload: Any, root: Path,
               pins: Mapping[str, str] | None = None) -> Any:
@@ -2971,6 +3013,46 @@ def run_agent(
         result["shortlist"][variable] = {**dict(entry), "columns": list(columns)}
         return result
 
+    def code_rule(variable: str) -> bool:
+        """True when code rules decide the card of ``variable``, so [s] asks
+        no agent: isic_version, isco_version, hsize, and industrycat10 and
+        occup when the detailed variable is approved (Added 2026-10-20, the
+        waiting cards)."""
+        if variable in schema_catalog.CODE_DERIVED \
+                or variable in schema_catalog.CODE_COUNTED:
+            return True
+        detail = schema_catalog.CODE_INPUTS.get(variable)
+        return detail is not None and detail in store
+
+    def waited_names(variable: str, attempt: Path | None) -> list[str]:
+        """The parents of a "waits for" card that have no approved result
+        now: the names in its task.json (waits_for) and the parents of its
+        model proposal (Added 2026-10-20, the waiting cards)."""
+        names: list[str] = []
+        text = proposal_review._task_record(attempt).get(WAITS_FOR) \
+            if attempt is not None else None
+        if isinstance(text, str):
+            names = [name for name in re.split(r", | and ", text.strip()) if name]
+        names += store.missing(variable, proposal_of(model_attempt_of(attempt)))
+        return [name for name in dict.fromkeys(names) if name not in store]
+
+    def spawn_billable(variable: str, attempt: Path,
+                       converse: Callable[[Path], bool] | None) -> bool:
+        """True when [s] on the card can make a model call, so its key says
+        "(billable)". One rule for every card (Added 2026-10-20, the
+        waiting cards; owner, issue 4 option B: "Yes do this").
+
+        A talk can make a call; the line of waits_converse cannot. With no
+        talk, [s] asks for a note, and the card loop then makes a call only
+        for a fill: a card that code rules decide runs code again, and a
+        card whose parent has no approval gets the "waits for" card again,
+        both with no call."""
+        if converse is not None:
+            return not getattr(converse, "no_call", False)
+        if code_rule(variable):
+            return False
+        return not store.missing(variable, proposal_of(model_attempt_of(attempt)))
+
     def conversation_for(variable: str, attempt: Path
                          ) -> Callable[[Path], bool] | None:
         """The [s] callback of a card: the card conversation, or None when
@@ -2995,21 +3077,39 @@ def run_agent(
         CHANGED (2026-10-05, option B): the conversation of an lstatus card
         gets the LS payload, the find of the agent (with the source columns
         of the card, with_card_columns), the printed labor universe and the
-        column index, as every LS card does. It never reads."""
+        column index, as every LS card does. It never reads.
+
+        CHANGED (2026-10-20, the waiting cards): every "waits for" card of a
+        variable that an agent fills opens the talk. While a parent has no
+        approved result, the talk gets the wait (card_conversation.
+        waits_facts): it answers questions, explains the wait and the route
+        to the parent card, and a change request gets one plain line and
+        no change. When every parent is approved now, it is the normal
+        talk, so a change gives the card its proposal. A "waits for" card
+        of a variable that code makes gets waits_converse while it waits.
+        Before, [s] kept the note on every "waits for" card, and only the
+        lstatus card got one line (waits_converse). Owner, 2026-10-20,
+        issue 4 option A: "Yes do this"."""
+        origin = _origin(attempt)
+        waiting = waited_names(variable, attempt) if origin == WAITS_FOR else []
         # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
-        if variable in schema_catalog.CODE_DERIVED \
-                or variable in schema_catalog.CODE_COUNTED:
-            return None
+        if code_rule(variable):
+            return waits_converse(variable, waiting) if waiting else None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
         # so the person can give a documented age. A documented age wins.
-        if _origin(attempt) not in _TALK_FROM and not from_data(attempt):
+        if origin not in _TALK_FROM and origin != WAITS_FOR \
+                and not from_data(attempt):
             return None
-        if store.missing(variable, proposal_of(model_attempt_of(attempt))):
+        if origin != WAITS_FOR \
+                and store.missing(variable, proposal_of(model_attempt_of(attempt))):
             return None
-        detail = schema_catalog.CODE_INPUTS.get(variable)
-        if detail is not None and detail in store:
-            return None
+        wait: dict[str, Any] = {}
+        if waiting:
+            wait["waits_for"] = card_conversation.waits_facts(
+                waiting, {name: plan_page.front_door("<survey folder>", "--section",
+                                                     code)
+                          for name in waiting if (code := _agent_code_of(name))})
 
         def converse(card: Path) -> bool:
             # CHANGED (2026-10-03, hotfix): [s] never starts a find or a
@@ -3059,6 +3159,9 @@ def run_agent(
                 screen, pause=live.close, resume=before_turn)
             if section_of(variable) == "TIER1" and talk is card_conversation.talk:
                 options["batch_proposals"] = saved_batch_proposals()
+            # CHANGED (2026-10-20, the waiting cards): the wait of a card
+            # whose parent has no approved result.
+            options.update(wait)
             earlier = state.paid_step
             try:
                 return talk(survey, payload_of(variable), variable=variable,
@@ -3083,9 +3186,21 @@ def run_agent(
 
         CHANGED (2026-10-04, build D2b): the card of industrycat_isic or
         occup_isco gets its version (pair_step) after its free local
-        stages, so one decision decides both."""
-        review = (functools.partial(review_card, converse=converse)
-                  if converse is not None else review_card)
+        stages, so one decision decides both.
+
+        CHANGED (2026-10-20, the waiting cards): the card gets ``billable``
+        from spawn_billable, when the review takes it. The local-failure
+        card takes the note of [s], so its value comes with no talk."""
+        options: dict[str, Any] = {}
+        if converse is not None:
+            options["converse"] = converse
+        if review_billable:
+            options["billable"] = spawn_billable(variable, attempt, converse)
+        review = (functools.partial(review_card, **options)
+                  if options else review_card)
+        failure = (functools.partial(review_failure,
+                                     billable=spawn_billable(variable, attempt, None))
+                   if failure_billable else review_failure)
         if variable in code_built.VERSION_OF and pair_review:
             review = with_pair(variable, review)
         action = state_record.next_action
@@ -3095,13 +3210,13 @@ def run_agent(
                 execute_and_persist=check,
                 review_attempt=review,
                 persist_failed_attempt=persist_failed_attempt,
-                review_failed_attempt=review_failure,
+                review_failed_attempt=failure,
             )
         if action == "review" or (action == "complete"
                                   and state_record.failure_stage is None):
             return review(attempt, screen=screen)
         if action in {"failure_review", "complete"}:
-            return review_failure(attempt, screen=screen)
+            return failure(attempt, screen=screen)
         raise SectionRunError(f"The {variable} attempt has an unknown state.")
 
     def the_card(variable: str) -> str:
@@ -3276,13 +3391,10 @@ def run_agent(
             # card conversation. A revised proposal ("revised") is the new
             # current attempt, so the loop shows its card.
             converse = conversation_for(variable, attempt)
-            # CHANGED (2026-10-05, option B): [s] on the lstatus card that
-            # waits for a parent says why no agent runs (F8), as in the route
-            # step of before.
-            if variable == LSTATUS and _origin(attempt) == "waits_for":
-                missing = store.missing(variable)
-                if missing:
-                    converse = waits_converse(missing)
+            # CHANGED (2026-10-20, the waiting cards): the lstatus card that
+            # waits for a parent opens the talk, as every "waits for" card
+            # of a variable that an agent fills (conversation_for). The
+            # branch that gave it the line of waits_converse is gone.
             decision = show_card(variable, attempt, state_record, converse)
             if decision.decision in {"approve", "skip", "revised"}:
                 if decision.decision == "revised" and section == "TIER1":
@@ -3846,19 +3958,26 @@ def run_agent(
     # card shows through show_card, with the stored comparison
     # (review_card) and the card conversation (conversation_for).
 
-    def waits_converse(names: Sequence[str]) -> Callable[[Path], bool]:
-        """[s] on the lstatus card that waits for a parent: one flag line,
+    def waits_converse(variable: str,
+                       names: Sequence[str]) -> Callable[[Path], bool]:
+        """[s] on a "waits for" card that code rules decide: one flag line,
         no request and no note (Added 2026-10-04, lstatus fix A1, F8). The
-        key row of the same card comes back."""
+        key row of the same card comes back.
+
+        CHANGED (2026-10-20, the waiting cards): for every variable that
+        code makes (code_rule); it was for lstatus only, which now opens the
+        talk. The callback has ``no_call``, so its key says no
+        "(billable)"."""
         text = approved_columns.names_text(names)
 
         def converse(_card: Path) -> bool:
             live.close()
             screen.mark("flag", WAITS_NO_AGENT.format(
-                variable=LSTATUS, names=text,
+                variable=variable, names=text,
                 them="it has" if len(names) == 1 else "they have"), whole=True)
             return False
 
+        converse.no_call = True  # type: ignore[attr-defined]
         return converse
 
     # CHANGED (2026-10-16, resume change): the carry of the saved work of a

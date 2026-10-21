@@ -2087,6 +2087,26 @@ the agent now works with the full card.", and the same message goes into a
 **change mode** session at once (CHANGED 2026-10-08: no typed yes and no
 token estimate; owner: "just send it!!!").
 
+**Waiting card.** The **unresolved card** of a variable whose **parent**
+has no approved result, for example "waits for lstatus". Since 2026-10-20,
+`s` on a waiting card of a variable that an agent fills opens the **card
+conversation** in **question mode** with the wait: the first message holds
+`waits_for`, the parents and the route to the card of each parent (stop
+with Ctrl+Break, run the section of the parent, approve it, run again). The
+agent answers questions and explains the wait. A **change request** gets
+one plain line, "<variable> waits for <names>. The card does not change
+until it has an approved result.", and the card does not change. When every
+parent is approved now, the talk is the normal talk. On a waiting card of a
+variable that code makes (a version, `hsize`, or `industrycat10` and
+`occup` after their approved detailed variable), `s` shows one line and
+makes no request. Owner, 2026-10-20, issue 4: "Yes do this".
+
+**Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
+Since 2026-10-20 it shows only when `s` can make a model call: a **card
+conversation**, or a note that leads to a fill. A note that only runs code
+again, or that gives the **waiting card** again, makes no call, so its key
+has no mark.
+
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**
 (2026-10-07). Before, every tool with a column argument listed the names as

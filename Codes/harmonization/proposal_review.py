@@ -2552,15 +2552,22 @@ _DIAGNOSTIC_FLAGS = (
 
 
 def _key_row(screen: plan_page.Screen, *, approvable: bool,
-             code: bool = True, spawn: bool = True) -> str:
+             code: bool = True, spawn: bool = True,
+             billable: bool = True) -> str:
     """The keys that apply: [a] only when the result can be approved.
 
     CHANGED (2026-10-01, B2 new constructions): a card computed by code has
     no [s] (``spawn`` False), because no model made its result (decision
-    B2-D14)."""
+    B2-D14).
+
+    CHANGED (2026-10-20, the waiting cards): "(billable)" follows [s] only
+    when [s] can make a model call (``billable``). The run decides it for
+    every card (section_run, spawn_billable). Owner, 2026-10-20, issue 4
+    option B: "Yes do this"."""
     keys = [("a", "approve")] if approvable else []
     if spawn:
-        keys.append(("s", "spawn agent " + screen.c("y", "(billable)")))
+        keys.append(("s", "spawn agent" + (" " + screen.c("y", "(billable)")
+                                           if billable else "")))
     keys.append(("k", "skip"))
     if code:
         keys.append(("c", "show the harmonization code"))
@@ -8481,8 +8488,13 @@ def review_failed_attempt(
     attempt_root: Path | str,
     *,
     screen: plan_page.Screen,
+    billable: bool = True,
 ) -> ReviewDecision:
-    """Review a local failure and durably request a retry or skip it for now."""
+    """Review a local failure and durably request a retry or skip it for now.
+
+    CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
+    with no "(billable)", because the retry of this card makes no model
+    call (section_run, spawn_billable)."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -8506,7 +8518,7 @@ def review_failed_attempt(
         )
     render_failed_review(screen, root)
 
-    keys = _key_row(screen, approvable=False, code=False)
+    keys = _key_row(screen, approvable=False, code=False, billable=billable)
     prompt = _key_prompt(screen, _attempt_variable(root))
     while True:
         screen.blank()
@@ -8579,8 +8591,14 @@ def review_attempt(
     screen: plan_page.Screen,
     converse: Callable[[Path], bool] | None = None,
     pair: VersionPair | None = None,
+    billable: bool = True,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
+    with no "(billable)", because [s] on this card makes no model call. The
+    run decides it for every card (section_run, spawn_billable). Owner,
+    2026-10-20, issue 4 option B: "Yes do this".
 
     CHANGED (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
     version pairs on one card"): ``pair`` is the version that code sets for
@@ -8667,7 +8685,7 @@ def review_attempt(
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
-                    spawn=not by_code or talks)
+                    spawn=not by_code or talks, billable=billable)
     while True:
         screen.blank()
         screen.line(keys)
