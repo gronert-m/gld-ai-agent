@@ -43,6 +43,14 @@ the variable name.
   before the next name, in the same sheet. The harmonization run builds the
   same blocks in memory, so a survey that passed readiness before this build
   gets them too.
+- **A row codebook with no name column** (for example a long layout, where
+  the name repeats on each value row) gets the flag `no_variable_column` in
+  its record. A workbook with two or more tabs then gets one tab block for
+  each tab (`docmap_blocks.tab_blocks`), with the tab name as the block id,
+  and one block for each part of a tab longer than 20,000 characters. The
+  find's slice lists the ids under `tabs`. A file with one tab gets no block,
+  and the agents read the whole file. The plan page shows the flag. Added on
+  2026-10-20.
 
 The find and the fill both get `read_blocks` for the codebooks, with the
 codebook words and the codebook ids. A name is found in any case. A file

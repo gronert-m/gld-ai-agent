@@ -355,6 +355,145 @@ def test_a_file_with_no_variable_list_gets_no_blocks(tmp_path):
     assert view.decision_lines(plan) == ["notes.txt   no variable list found: read whole"]
 
 
+# Added (2026-10-20, codebook tabs): a codebook in the long layout. The name
+# repeats on each value row and the value labels repeat, so no column holds
+# names that do not repeat. Every name and label is invented.
+LONG_LAYOUT = [["variable", "label", "value", "value_label"],
+               ["sex", "Sex", 1, "Male"], ["sex", "Sex", 2, "Female"],
+               ["emp", "Worked", 1, "Yes"], ["emp", "Worked", 2, "No"],
+               ["look", "Looked for work", 1, "Yes"],
+               ["look", "Looked for work", 2, "No"]]
+
+
+def write_workbook(path, sheets):
+    """An invented workbook with one sheet for each (title, rows) pair."""
+    import openpyxl  # noqa: PLC0415
+
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for title, found in sheets:
+        sheet = book.create_sheet(title)
+        for row in found:
+            sheet.append(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book.save(path)
+    return path
+
+
+def csv_text(found):
+    return "".join(",".join("" if cell is None else str(cell) for cell in row) + "\n"
+                   for row in found)
+
+
+def test_a_long_layout_csv_gives_no_blocks_and_one_flag(tmp_path):
+    # Added (2026-10-20, codebook tabs), ISSUES.md issue 5.
+    survey = survey_with(tmp_path, technical={})
+    technical(survey).mkdir(parents=True, exist_ok=True)
+    (technical(survey) / "long.csv").write_text(csv_text(LONG_LAYOUT), encoding="utf-8")
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    assert plan.coded == [] and plan.by_tab == [] and not plan.groups
+    held = store.load(plan.folder, plan.documents[0].sha256)
+    assert held["status"] == store.OUTLINE_ONLY and "blocks" not in held
+    assert [(item["code"], item["said"]) for item in held["flags"]] == [
+        (blocks.NO_VARIABLE_COLUMN, blocks.NO_COLUMN_WHOLE)]
+    assert blocks.no_column_flag(held) == (
+        "This codebook has no variable column that code can read. The agents "
+        "read the whole file.")
+    assert view.map_lines(held) == ["long.csv   no map: read whole",
+                                    "⚑ " + blocks.NO_COLUMN_WHOLE]
+    # The other direction: one row for each variable gives blocks and no flag.
+    (technical(survey) / "long.csv").write_text(
+        "name,label,codes\nsex,Sex,1=Male; 2=Female\nage,Age,\nemp,Worked,1 Yes; 2 No\n",
+        encoding="utf-8")
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    held = store.load(plan.folder, plan.documents[0].sha256)
+    assert plan.coded == ["long.csv"] and plan.by_tab == []
+    assert held["flags"] == [] and blocks.no_column_flag(held) is None
+    assert [item["block_id"] for item in held["blocks"]] == ["name", "sex", "age", "emp"]
+
+
+def test_a_workbook_with_tabs_and_no_variable_column_is_read_by_tab(tmp_path):
+    # Added (2026-10-20, codebook tabs), ISSUES.md issue 5 with the owner's
+    # change: index the workbook by tab, flag it, and keep it for the agents.
+    survey = survey_with(tmp_path, technical={})
+    write_workbook(technical(survey) / "codes.xlsx",
+                   [("Household", LONG_LAYOUT[:3]), ("Person", LONG_LAYOUT[3:])])
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    assert plan.coded == ["codes.xlsx"] and plan.by_tab == ["codes.xlsx"]
+    assert mapper.summary_line(plan, None) == (
+        "1 codebook read by tab for free; no paid map is needed")
+    held = store.load(plan.folder, plan.documents[0].sha256)
+    assert held["status"] == store.MAPPED and store.is_valid(held, mapper.prompt_sha256())
+    assert [(item["block_id"], item["kind"], item["first_line"], item["last_line"])
+            for item in held["blocks"]] == [("Household", "table", 1, 3),
+                                            ("Person", "table", 4, 7)]
+    assert blocks.tab_count(held) == 2 and blocks.question_count(held) == 0
+    assert blocks.no_column_flag(held) == blocks.NO_COLUMN_BY_TAB
+    assert view.map_lines(held) == ["✓ codes.xlsx   2 tabs mapped for free",
+                                    "⚑ " + blocks.NO_COLUMN_BY_TAB]
+    assert view.decision_lines(plan) == ["codes.xlsx   2 tabs   read by tab, free"]
+    # One tab is one block: read_blocks finds it by its name.
+    assert [item["block_id"] for item in blocks.select_variables(held["blocks"], ["person"])] \
+        == ["Person"]
+    # The slice lists the tabs, not the blocks, so the agent reads one tab.
+    item = {"id": "technical-codes", "ref": "Doc/Technical/codes.xlsx",
+            "sha256": plan.documents[0].sha256}
+    given = SimpleNamespace(manifest={"documents": [], "files": [item]},
+                            block_maps={"technical-codes": held})
+    entry = use.slice_for(survey, given, "LS")["documents"][0]
+    assert (entry["codebook"], entry["tabs"]) == (use.TAB_HINT, ["Household", "Person"])
+    assert "blocks" not in entry and "variables" not in entry
+    assert view.live_lines(use.slice_for(survey, given, "LS")) == []
+    # A second run writes nothing new.
+    before = {path.name: path.stat().st_mtime_ns for path in plan.folder.glob("*.json")}
+    mapper.prepare(survey, copy_from_siblings=False)
+    assert before == {path.name: path.stat().st_mtime_ns for path in plan.folder.glob("*.json")}
+
+
+def test_a_workbook_with_a_variable_column_keeps_its_variable_blocks(tmp_path):
+    # Added (2026-10-20, codebook tabs): the other direction of the tab map.
+    survey = survey_with(tmp_path, technical={})
+    write_workbook(technical(survey) / "codes.xlsx",
+                   [("Codes", LONG_FORM), ("Notes", [["Invented note"]])])
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    assert plan.coded == ["codes.xlsx"] and plan.by_tab == []
+    held = store.load(plan.folder, plan.documents[0].sha256)
+    assert held["flags"] == [] and blocks.tab_count(held) == 0
+    assert [item["block_id"] for item in held["blocks"] if item["kind"] == "question"] \
+        == ["sex", "age", "emp"]
+    assert view.map_lines(held) == ["✓ codes.xlsx   3 variables mapped for free"]
+    # A workbook with one tab and no variable column gets the flag and no block.
+    write_workbook(technical(survey) / "codes.xlsx", [("Codes", LONG_LAYOUT)])
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    held = store.load(plan.folder, plan.documents[0].sha256)
+    assert plan.coded == [] and "blocks" not in held
+    assert blocks.no_column_flag(held) == blocks.NO_COLUMN_WHOLE
+
+
+def test_a_long_tab_gets_one_block_for_each_part():
+    # Added (2026-10-20, codebook tabs): one read gives at most one part of
+    # the file tool.
+    long_rows = [f"A: q{number} | B: {'Invented text ' * 20}" for number in range(300)]
+    found = blocks.tab_blocks(rows(*long_rows, sheet="Big") + rows("A: one", sheet="Small"))
+    names = [item["block_id"] for item in found]
+    assert names[0] == "Big part 1" and names[-1] == "Small" and len(names) > 3
+    for item in found:
+        lines = long_rows[item["first_line"] - 1:item["last_line"]] \
+            if item["sheet"] == "Big" else ["A: one"]
+        assert sum(len(" ".join(line.split())) + 1 for line in lines) \
+            <= blocks.TAB_PART_CHARS
+    big = [item for item in found if item["sheet"] == "Big"]
+    assert [item["first_line"] for item in big[1:]] == [item["last_line"] + 1
+                                                        for item in big[:-1]]
+    assert big[-1]["last_line"] == 300
+    assert blocks.tab_count({"status": store.MAPPED, "blocks": found,
+                             "reading": {"mode": "blocks",
+                                         "reason": blocks.CODEBOOK_ROWS}}) == 2
+    # The other direction: one tab, or rows with no tab, give no tab block.
+    assert blocks.tab_blocks(rows("A: one", "A: two", sheet="Only")) is None
+    assert blocks.tab_blocks(rows("one | two", csv=True)) is None
+
+
 def test_the_readme_of_the_survey_is_no_codebook(tmp_path):
     survey = survey_with(tmp_path, technical={})
     technical(survey).mkdir(parents=True, exist_ok=True)

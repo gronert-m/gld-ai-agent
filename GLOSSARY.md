@@ -17,6 +17,16 @@ paid map, after one typed yes. An Excel, CSV or text codebook gets them from
 code for free. The find and the fill read them with `read_blocks`, and the
 whole pages stay available.
 
+**Tab block.** A **question block** that holds the rows of one tab of an
+Excel codebook. Code makes tab blocks for free when the workbook has two or
+more tabs and no column that code can read as the variable names. The block
+id is the tab name, and the find and the fill read one tab with
+`read_blocks`. A tab longer than one part of the file tool (20,000
+characters) gets one block for each part, for example `Codes part 2`. The
+map record of such a codebook holds the **document map flag**
+`no_variable_column`. Added on 2026-10-20 (owner: "maybe try, at least by
+tabs, if there are multiple tabs").
+
 **Dense page.** A page whose text is at least the configured token estimate.
 The starting threshold is 1,500 tokens, estimated at four characters per
 token. `GLD_HEAVY_PAGE_TOKENS` changes it in the user settings or environment.
@@ -27,7 +37,11 @@ file, listed pages, or question blocks. Page tools stay available.
 **Document map flag.** One yellow sentence about a reading problem. The
 stored codes are `fallback_pages` (use pages after a failed question map),
 `scan_page` (read the page image), and `read_past` (add a page that a find
-used outside its map to its next slice). A flag does not stop a run.
+used outside its map to its next slice). Since 2026-10-20 the code
+`no_variable_column` marks an Excel, CSV or text codebook with no column
+that code can read as the variable names. The agents read such a file by
+**tab block**, or read the whole file when it has one tab. A flag does not
+stop a run.
 
 ## The survey and what is inside it
 

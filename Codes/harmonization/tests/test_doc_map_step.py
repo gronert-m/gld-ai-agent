@@ -425,6 +425,34 @@ class StepCase(Settings):
 
 
 class TheDocumentTests(StepCase):
+    def test_a_workbook_with_no_variable_column_gets_a_tab_map_and_a_flag(self):
+        # Added (2026-10-20, codebook tabs), ISSUES.md issue 5: the run makes
+        # the free tab map and shows its flag. Every row is invented.
+        survey = fakes.make_survey(Path(self.enterContext(_temporary())))
+        technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
+        import openpyxl  # noqa: PLC0415
+
+        book = openpyxl.Workbook()
+        book.remove(book.active)
+        for title, rows in (("Household", [["variable", "value_label"],
+                                           ["urb", "Yes"], ["urb", "No"]]),
+                            ("Person", [["variable", "value_label"],
+                                        ["emp", "Yes"], ["emp", "No"]])):
+            sheet = book.create_sheet(title)
+            for row in rows:
+                sheet.append(row)
+        technical.mkdir(parents=True, exist_ok=True)
+        book.save(technical / "codes.xlsx")
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
+        page, lines = self.run_step(survey, step)
+        self.assertEqual(["Doc map: the run makes the map of codes.xlsx first. "
+                          "It is free."], page)
+        self.assertIn("ok    codes.xlsx   2 tabs mapped for free", lines)
+        self.assertIn("flag  " + blocks.NO_COLUMN_BY_TAB, lines)
+        # The other direction: the map is valid now, so the next run makes
+        # nothing and says nothing.
+        self.assertEqual(([], []), self.run_step(survey, step))
+
     def test_an_xlsx_codebook_gets_the_free_map_and_the_free_line(self):
         survey = fakes.make_survey(Path(self.enterContext(_temporary())))
         technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"

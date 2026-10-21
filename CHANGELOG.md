@@ -20,6 +20,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A codebook with no variable column is read by tab and flagged (hash: pending)
+
+What changed: for a survey with no questionnaire file, code makes a free map
+of an Excel, CSV or text codebook from its variable column. When code finds
+no such column, for example in a long layout where the variable name repeats
+on each value row:
+
+- A workbook with two or more tabs gets one **tab block** for each tab. The
+  find and the fill read one tab with `read_blocks` and the tab name. The
+  opening of the find lists the tabs. A tab longer than one part of the file
+  tool gets one block for each part.
+- The map record gets one **document map flag**, `no_variable_column`. The
+  plan page shows the file as a flag row with the flag under it, for example
+  (invented): "⚑ codes.xlsx  by tab   2 tabs" and "This codebook has no
+  variable column that code can read. The agents read it by tab." A file
+  with one tab says "The agents read the whole file."
+- The file stays with the agents in both cases, as before. A codebook with a
+  variable column keeps its blocks by variable.
+
+Why: the plan page showed no sign that the free map failed, and the agents
+read the whole file. Owner, 2026-10-20: "just flag it, but still send it out
+to the agent, or maybe try, at least by tabs, if there are multiple tabs, we
+should be able to index that in the doc or variable map".
+
+What you will see: a yellow row and one dim flag line on the plan page for
+such a codebook, and the line "✓ codes.xlsx   2 tabs mapped for free" when
+the run makes the map.
+
 ## The plan page names a file that the run maps in one line (hash: pending)
 
 What changed: when the plan page says "Doc map: book.pdf has no map yet. The

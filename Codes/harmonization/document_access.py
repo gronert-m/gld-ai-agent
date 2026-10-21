@@ -600,8 +600,20 @@ def _codebook_row(survey: Path, path: Path, sha: str | None, reviews: Mapping,
         info = codebook_file_info(survey, path, sha)
         if info.get("problem"):
             return unread(name, path)
+        # CHANGED (2026-10-20, codebook tabs): a codebook with no variable
+        # column is a flag row with the flag of its map record as a dim
+        # line. A workbook with two or more tabs is read by tab.
+        docmap_blocks = _docmap("docmap_blocks")
+        held = info.get("held") or {}
+        flag = docmap_blocks.no_column_flag(held)
+        tabs = docmap_blocks.tab_count(held)
+        if tabs:
+            return CodebookRow("⚑ " + name, f"by tab   {tabs:,} tabs", True,
+                               (flag,) if flag else ())
         if info.get("by_blocks"):
             return CodebookRow(name, f"by variable   {info['mapped']:,} mapped")
+        if info and flag:
+            return CodebookRow("⚑ " + name, "no variable list found", True, (flag,))
         if info:
             return CodebookRow(name, "no variable list found: the agents read "
                                      "the whole file")
