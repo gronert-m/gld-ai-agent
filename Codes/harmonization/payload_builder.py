@@ -12,6 +12,12 @@ no longer a stop. The checks of a path inside the survey compare file identity
 (plan_choices.same_place and part_below). Owner, 2026-10-17: "The record
 should just be automatically created from there."
 
+CHANGED (2026-10-20, saved profile): the profile of the assembled dataset is
+kept by its SHA-256 in ``<Work>/harmonization/profile-cache/<sha256>.json``.
+A later build of the same file, after ``--fresh`` too, uses it and does not
+read the dataset again. A new hash makes a new profile. Owner, 2026-10-20:
+"Yes! no need to redo it...".
+
 No model or network call happens here.  Rejected inputs leave the current
 pointer untouched.  A successful build is immutable and content addressed
 under::
@@ -42,7 +48,7 @@ import re
 import shutil
 import sys
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence, TypedDict
 
@@ -165,6 +171,11 @@ class PayloadBuild:
     # assembled file again.
     dataset_path: Path | None = None
     dataset_stat: plan_choices.FileStatSignature | None = None
+    # CHANGED (2026-10-20, saved profile): how a build got the profile of
+    # the dataset: "read" (a full read) or "saved" (the saved profile).
+    # None for a payload that was loaded and not built. It is not a part
+    # of the identity of the payload, so it does not count in a compare.
+    profile: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -604,36 +615,72 @@ def period_key_columns(masters: Sequence[Mapping[str, Any]] | None,
     return [str(name) for name in row_key if roles.get(str(name)) == PREP_PERIOD_ROLE]
 
 
-def _scope(frame: Any, plan: Mapping[str, Any]) -> dict[str, Any]:
+def _plan_row_key(plan: Mapping[str, Any]) -> list[str]:
+    """The final row key of the assembly plan. Added (2026-10-20, saved
+    profile): the first checks of ``_scope``."""
     row_key = list(plan.get("append_key") or plan.get("master_key") or [])
     if not row_key or any(not isinstance(name, str) or not name for name in row_key):
         raise PayloadBuildError("The assembly plan does not establish a final row key.")
     if len(set(row_key)) != len(row_key):
         raise PayloadBuildError("The final row key repeats a column name.")
-    missing_columns = [name for name in row_key if name not in frame.columns]
+    return row_key
+
+
+def _frame_facts(frame: Any, row_key: Sequence[str]) -> dict[str, Any]:
+    """The facts of the dataset that ``_scope`` checks: the column names,
+    the row count, and whether the row key has missing or repeated values.
+    Names, counts and yes or no only. Added (2026-10-20, saved profile)."""
+    columns = [str(name) for name in frame.columns]
+    rows = int(len(frame))
+    keyed = rows >= 1 and all(name in frame.columns for name in row_key)
+    names = list(row_key)
+    return {
+        "columns": columns,
+        "row_count": rows,
+        "key_missing": bool(frame[names].isna().any(axis=None)) if keyed else False,
+        "key_duplicated": (bool(frame.duplicated(subset=names, keep=False).any())
+                           if keyed else False),
+    }
+
+
+def _scope_from_facts(facts: Mapping[str, Any], plan: Mapping[str, Any],
+                      row_key: Sequence[str]) -> dict[str, Any]:
+    """The checks of ``_scope`` on the facts of the dataset. Added
+    (2026-10-20, saved profile): a saved profile has no frame."""
+    row_key = list(row_key)
+    columns = list(facts["columns"])
+    missing_columns = [name for name in row_key if name not in columns]
     if missing_columns:
         raise PayloadBuildError(
             "The final row key names columns absent from assembled.dta: "
             + ", ".join(missing_columns)
         )
-    if len(frame) < 1:
+    rows = int(facts["row_count"])
+    if rows < 1:
         raise PayloadBuildError("assembled.dta contains no rows.")
-    if bool(frame[row_key].isna().any(axis=None)):
+    if facts["key_missing"]:
         raise PayloadBuildError("The final row key contains missing values.")
-    if bool(frame.duplicated(subset=row_key, keep=False).any()):
+    if facts["key_duplicated"]:
         raise PayloadBuildError("The final row key is not unique in assembled.dta.")
 
     stata = plan.get("stata") or {}
     final = ((stata.get("final_run") or {}).get("final") or {})
-    if final.get("rows") is not None and int(final["rows"]) != len(frame):
+    if final.get("rows") is not None and int(final["rows"]) != rows:
         raise PayloadBuildError("The saved assembly row count does not match assembled.dta.")
-    if final.get("columns") is not None and int(final["columns"]) != len(frame.columns):
+    if final.get("columns") is not None and int(final["columns"]) != len(columns):
         raise PayloadBuildError("The saved assembly column count does not match assembled.dta.")
     return {
         "row_unit": _row_unit(plan, row_key),
         "row_key": row_key,
-        "row_count": int(len(frame)),
+        "row_count": rows,
     }
+
+
+def _scope(frame: Any, plan: Mapping[str, Any]) -> dict[str, Any]:
+    """CHANGED (2026-10-20, saved profile): the checks are
+    ``_plan_row_key`` and ``_scope_from_facts``, in the same order."""
+    row_key = _plan_row_key(plan)
+    return _scope_from_facts(_frame_facts(frame, row_key), plan, row_key)
 
 
 def _finite_number(value: Any) -> float:
@@ -701,6 +748,163 @@ def _profile_dataset(
     return frame, metadata, records, after
 
 
+# CHANGED (2026-10-20, saved profile): the folder of the saved profiles,
+# below Work/harmonization. --fresh does not move it (fresh_run.RUN_FOLDERS
+# and FRESH_FILES do not name it).
+PROFILE_CACHE_FOLDER = "profile-cache"
+PROFILE_CACHE_VERSION = "1.0"
+# The code that makes a profile. A change of one of these files makes a
+# new profile, so a saved profile never comes from other code.
+_PROFILE_CODE = (
+    Path(__file__).resolve(),
+    CODES / "varprofile" / "python_profiles.py",
+    CODES / "varprofile" / "category_labels.py",
+)
+_profile_code: list[str | None] = []
+
+
+def _profile_code_sha256() -> str | None:
+    """The SHA-256 of the profile code and the version of pyreadstat, or
+    None when a file cannot be read (then no profile is saved or used)."""
+    if not _profile_code:
+        try:
+            import pyreadstat  # noqa: PLC0415
+
+            digest = hashlib.sha256()
+            for source in _PROFILE_CODE:
+                digest.update(source.read_bytes())
+            digest.update(str(getattr(pyreadstat, "__version__", "")).encode("utf-8"))
+            _profile_code.append(digest.hexdigest())
+        except Exception:  # noqa: BLE001 - no saved profile is the safe answer
+            _profile_code.append(None)
+    return _profile_code[0]
+
+
+def _profile_cache_path(survey: Path, sha256: str) -> Path | None:
+    """The saved profile of one dataset hash, or None when the folder is
+    not safe (a link) or the hash is not a SHA-256."""
+    if not _SHA256.fullmatch(str(sha256)):
+        return None
+    try:
+        root = _harmonization_output_root(survey)
+        path = root / PROFILE_CACHE_FOLDER / f"{sha256}.json"
+        _assert_output_path(path, root)
+    except PayloadBuildError:
+        return None
+    return path
+
+
+def _profile_key(sha256: str, size: int, row_key: Sequence[str],
+                 period_keys: Sequence[str]) -> dict[str, Any] | None:
+    code = _profile_code_sha256()
+    if code is None:
+        return None
+    return {
+        "schema_version": PROFILE_CACHE_VERSION,
+        "dataset_sha256": str(sha256),
+        "dataset_size": int(size),
+        "row_key": list(row_key),
+        "period_keys": list(period_keys),
+        "code_sha256": code,
+    }
+
+
+def _profile_content(record: Mapping[str, Any]) -> str:
+    return _sha256(_canonical_bytes({name: record[name] for name in
+                                     ("key", "facts", "inventory", "categories")}))
+
+
+def _saved_profile(path: Path | None, key: Mapping[str, Any] | None
+                   ) -> dict[str, Any] | None:
+    """The saved profile when its key and its own hash match, else None.
+    A missing, broken or other profile is no profile."""
+    if path is None or key is None:
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("key") != key \
+                or record.get("content_sha256") != _profile_content(record):
+            return None
+        facts = record["facts"]
+        if not isinstance(facts, dict) or not isinstance(record["inventory"], list) \
+                or not isinstance(record["categories"], list):
+            return None
+        return record
+    except Exception:  # noqa: BLE001 - a profile that does not load is none
+        return None
+
+
+def _save_profile(path: Path | None, key: Mapping[str, Any] | None,
+                  facts: Mapping[str, Any], inventory: Sequence[Any],
+                  categories: Sequence[Any]) -> None:
+    """Save the profile of one dataset. A save that fails does not stop the
+    build: the next build reads the dataset again."""
+    if path is None or key is None:
+        return
+    record = {"key": dict(key), "facts": dict(facts), "inventory": list(inventory),
+              "categories": list(categories)}
+    record["content_sha256"] = _profile_content(record)
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _assert_output_path(path.parent, path.parents[1])
+        handle, temporary = tempfile.mkstemp(prefix=".profile.tmp-", dir=path.parent)
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(_json_bytes(record))
+        file_retry.replace(temporary, path)
+        temporary = None
+    except Exception:  # noqa: BLE001 - the saved profile is only a shortcut
+        pass
+    finally:
+        if temporary is not None:
+            file_retry.remove(temporary)
+
+
+def _dataset_profile(inputs: _AssemblyInputs, *, row_key: Sequence[str],
+                     period_keys: Sequence[str],
+                     on_read: Any = None) -> tuple[
+                         dict[str, Any], list[dict[str, Any]],
+                         list[dict[str, Any]], plan_choices.FileStatSignature, str]:
+    """The facts, the inventory and the categories of the assembled
+    dataset, the verified file identity, and "saved" or "read".
+
+    Added (2026-10-20, saved profile). A saved profile of the same SHA-256,
+    size, row key, period keys and profile code is used, and the dataset is
+    not read. Otherwise ``on_read`` is called, the dataset is read and
+    profiled once (``_profile_dataset``), and the profile is saved."""
+    record = inputs.input_revision["assembled_dataset"]
+    sha256, size = str(record["sha256"]), int(record["size"])
+    key = _profile_key(sha256, size, row_key, period_keys)
+    path = _profile_cache_path(inputs.survey, sha256)
+    saved = _saved_profile(path, key)
+    if saved is not None:
+        stat = _verified_dataset_stat(
+            inputs.dataset,
+            expected_stat=inputs.dataset_stat,
+            expected_bytes=size,
+            expected_sha256=sha256,
+            changed_message="assembled.dta changed immediately before it was profiled.",
+        )
+        return (saved["facts"], saved["inventory"], saved["categories"], stat,
+                "saved")
+    if on_read is not None:
+        on_read()
+    frame, metadata, records, stat = _profile_dataset(
+        inputs.dataset,
+        expected_stat=inputs.dataset_stat,
+        expected_bytes=size,
+        expected_sha256=sha256,
+    )
+    facts = _frame_facts(frame, row_key)
+    # The checks of the scope come before the profile, as before.
+    _scope_from_facts(facts, inputs.plan, row_key)
+    inventory, categories = _frame_profiles(
+        frame, metadata, records, row_key=row_key, period_keys=period_keys)
+    del frame, metadata, records
+    _save_profile(path, key, facts, inventory, categories)
+    return facts, inventory, categories, stat, "read"
+
+
 def _number_or_none(value: Any) -> float | None:
     if value is None:
         return None
@@ -732,6 +936,29 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
     reach the payload. Owner: "Yes". The household and person-line keys stay
     withheld.
     """
+    inventory, categories = _frame_profiles(
+        frame, metadata, records, row_key=row_key, period_keys=period_keys)
+    return inventory, _with_label_issues(categories, reviewed_label_issues)
+
+
+def _with_label_issues(categories: list[dict[str, Any]],
+                       reviewed_label_issues: Mapping[str, Sequence[str]] | None,
+                       ) -> list[dict[str, Any]]:
+    """Put the reviewed label issues of each column in its category entry.
+    Added (2026-10-20, saved profile): the issues come from the reviewed
+    labels, not from the dataset, so the saved profile does not hold them."""
+    reviewed_label_issues = reviewed_label_issues or {}
+    for entry in categories:
+        entry["label_issues"] = list(reviewed_label_issues.get(str(entry["variable"]), ()))
+    return categories
+
+
+def _frame_profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
+                    *, row_key: Sequence[str], period_keys: Sequence[str] = ()) \
+        -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The part of ``_profiles`` that reads the frame. The label issues stay
+    empty. CHANGED (2026-10-20, saved profile): this part is what the saved
+    profile keeps."""
     import category_labels  # noqa: PLC0415
     import python_profiles  # noqa: PLC0415
 
@@ -739,7 +966,6 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
     inventory: list[dict[str, Any]] = []
     categories: list[dict[str, Any]] = []
     identifier_columns = set(row_key) - set(period_keys)
-    reviewed_label_issues = reviewed_label_issues or {}
 
     for name in frame.columns:
         series = frame[name]
@@ -776,7 +1002,7 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
                 "distinct_nonmissing": distinct,
                 "status": "withheld",
                 "withheld_reason": "row_identifier_values_not_enumerated",
-                "label_issues": list(reviewed_label_issues.get(str(name), ())),
+                "label_issues": [],
                 "values": [],
             })
             continue
@@ -819,7 +1045,7 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
                 "distinct_nonmissing": distinct,
                 "status": "withheld",
                 "withheld_reason": withheld_reason,
-                "label_issues": list(reviewed_label_issues.get(str(name), ())),
+                "label_issues": [],
                 "values": [],
             })
             continue
@@ -839,7 +1065,7 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
                 "distinct_nonmissing": distinct,
                 "status": "enumerated",
                 "withheld_reason": None,
-                "label_issues": list(reviewed_label_issues.get(str(name), ())),
+                "label_issues": [],
                 "values": values,
             })
     return inventory, categories
@@ -1598,6 +1824,7 @@ def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
 def _build_result(root: Path, revision: str, shared: Mapping[str, Any],
                   *, dataset_path: Path | None = None,
                   dataset_stat: plan_choices.FileStatSignature | None = None,
+                  profile: str | None = None,
                   ) -> PayloadBuild:
     task_paths = {
         variable: root / "tasks" / f"{variable}.json"
@@ -1614,6 +1841,7 @@ def _build_result(root: Path, revision: str, shared: Mapping[str, Any],
         available_columns=tuple(column["variable"] for column in shared["columns"]),
         dataset_path=dataset_path,
         dataset_stat=dataset_stat,
+        profile=profile,
     )
 
 
@@ -1624,8 +1852,13 @@ def build_and_persist_payload(
     assigned_variables: Sequence[str],
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    on_read: Any = None,
 ) -> PayloadBuild:
-    """Build, validate and atomically publish one section payload revision."""
+    """Build, validate and atomically publish one section payload revision.
+
+    CHANGED (2026-10-20, saved profile): the profile of the dataset comes
+    from ``_dataset_profile``, so an unchanged dataset is not read again.
+    ``on_read`` is called just before a full read of the dataset."""
     section = str(section).upper()
     if not _SECTION.fullmatch(section):
         raise PayloadBuildError("The section code is invalid.")
@@ -1634,26 +1867,23 @@ def build_and_persist_payload(
         raise PayloadBuildError("At least one non-empty assigned variable is required.")
     inputs = _assembly_inputs(survey_dir, confirmation)
 
-    dataset_record = inputs.input_revision["assembled_dataset"]
-    frame, metadata, records, dataset_stat = _profile_dataset(
-        inputs.dataset,
-        expected_stat=inputs.dataset_stat,
-        expected_bytes=int(dataset_record["size"]),
-        expected_sha256=str(dataset_record["sha256"]),
-    )
+    # CHANGED (2026-10-20, saved profile): the row key and the period keys
+    # come before the profile, because the saved profile is kept for them.
+    row_key = _plan_row_key(inputs.plan)
+    period_keys = period_key_columns(prep_master_records(inputs.survey), row_key)
+    facts, profile_columns, profile_categories, dataset_stat, profile = \
+        _dataset_profile(inputs, row_key=row_key, period_keys=period_keys,
+                         on_read=on_read)
     inputs = replace(inputs, dataset_stat=dataset_stat)
-    scope = _scope(frame, inputs.plan)
+    scope = _scope_from_facts(facts, inputs.plan, row_key)
     # CHANGED (2026-10-01, B3, R4): the period keys of prep go into the scope
     # only when there is one, so an old payload stays valid.
-    period_keys = period_key_columns(prep_master_records(inputs.survey),
-                                     scope["row_key"])
     if period_keys:
         scope["period_keys"] = period_keys
     if "lstatus" in variables and scope["row_unit"] not in {"person", "person_period"}:
         raise PayloadBuildError("lstatus requires a person or person-period assembly.")
-    reviewed_document, lineage = _reviewed_label_inputs(
-        inputs, [str(name) for name in frame.columns]
-    )
+    final_columns = [str(name) for name in facts["columns"]]
+    reviewed_document, lineage = _reviewed_label_inputs(inputs, final_columns)
     survey_id = str(inputs.plan.get("survey") or inputs.survey.name)
     if reviewed_document.get("survey_id") != survey_id:
         raise PayloadBuildError(
@@ -1664,13 +1894,13 @@ def build_and_persist_payload(
             str(name): label_overlay.reviewed_code_assessment(
                 reviewed_document, lineage, str(name), "string"
             )
-            for name in frame.columns
+            for name in final_columns
         }
         numeric_assessments = {
             str(name): label_overlay.reviewed_code_assessment(
                 reviewed_document, lineage, str(name), "numeric"
             )
-            for name in frame.columns
+            for name in final_columns
         }
         reviewed_label_issues = {
             name: sorted(set(assessment["issues"])
@@ -1681,11 +1911,8 @@ def build_and_persist_payload(
         raise PayloadBuildError(
             f"The reviewed-label overlay is invalid ({type(error).__name__})."
         ) from None
-    columns, category_columns = _profiles(
-        frame, metadata, records, row_key=scope["row_key"],
-        reviewed_label_issues=reviewed_label_issues,
-        period_keys=period_keys,
-    )
+    columns = profile_columns
+    category_columns = _with_label_issues(profile_categories, reviewed_label_issues)
     try:
         columns, category_columns = label_overlay.apply_reviewed_labels(
             columns, category_columns, reviewed_document, lineage
@@ -1694,8 +1921,6 @@ def build_and_persist_payload(
         raise PayloadBuildError(
             f"The reviewed-label overlay is invalid ({type(error).__name__})."
         ) from None
-    del frame, metadata, records
-
     _validate("reviewed", reviewed_document)
     reviewed_bytes = _json_bytes(reviewed_document)
 
@@ -1780,6 +2005,7 @@ def build_and_persist_payload(
         root, revision, shared,
         dataset_path=inputs.dataset,
         dataset_stat=inputs.dataset_stat,
+        profile=profile,
     )
 
 

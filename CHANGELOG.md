@@ -20,6 +20,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The payload build reads an unchanged dataset only once (hash: pending)
+
+What changed: the payload build keeps the profile of the assembled dataset
+by its sha256, in `Work\harmonization\profile-cache`. This is the **saved
+dataset profile**. A later payload build of the same file uses it and does
+not read and profile the dataset again. This holds for the next agent of the
+same run, for a rerun, and for a fresh run, because `--fresh` does not move
+the folder. A changed dataset has a new sha256, so it gets a new profile.
+The payload is the same, byte for byte.
+
+The step line of the payload build now names the file and its size, for
+example (invented): "SUR · building the payload · assembled.dta, 1.2 GB
+(35 s)". The seconds count up while the build runs. The line says "reading"
+only when a full read starts. The last line gives the time of the build and
+says when the saved profile was used, for example "payload ready in 0:02,
+from the saved profile of assembled.dta". Before, the line said "reading
+the assembled dataset" in every case and gave no time.
+
+Why: on 2026-10-19, after `--tier 1 --fresh` on a survey with 493,886 rows
+and 370 columns, the screen showed nothing new for a long time. The owner
+asked: "Whats going on here exactly why taking too long". `--fresh` had
+moved the saved payload, so the build read and profiled the whole dataset
+again. Each agent of a whole run also read it again. The owner approved the
+fix on 2026-10-20: "Yes! no need to redo it...".
+
+What you will see: when the dataset did not change, a fresh run and each
+later agent of the same run build their payload without a read of the
+dataset. The time on the laptop is not measured yet. The file size and the
+time show on the payload line. The plan page is not changed.
+
 ## A fresh run goes on when a program holds one variable folder (hash: pending)
 
 What changed: `harmonization "<survey folder>" --fresh` no longer stops when

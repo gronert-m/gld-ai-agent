@@ -429,6 +429,39 @@ _LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
                                     "APIConnectionError", "APITimeoutError"})
 # CHANGED (2026-10-01, B4a item 3): the stop of decision D8.
 REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
+# CHANGED (2026-10-20, saved profile): the words of the payload step. The
+# line names the dataset and its size, its seconds tick, and the last line
+# gives the time of the build. Owner, 2026-10-19: "Whats going on here
+# exactly why taking too long"; 2026-10-20: "Yes! no need to redo it...".
+PAYLOAD_STEP = "building the payload"
+PAYLOAD_DATASET = "{name}, {size}"
+PAYLOAD_ANY_DATASET = "the assembled dataset"
+READING_DATASET = "reading {dataset}"
+PAYLOAD_READY = "payload ready in {clock}"
+PAYLOAD_SAVED = "payload ready in {clock}, from the saved profile of {name}"
+
+
+def size_text(size: int) -> str:
+    """A file size for a person: "1.2 GB", "350 MB", "12 KB" or "512 bytes"."""
+    size = max(int(size), 0)
+    if size >= 1024 ** 3:
+        return f"{size / 1024 ** 3:,.1f} GB"
+    if size >= 1024 ** 2:
+        return f"{size / 1024 ** 2:,.0f} MB"
+    if size >= 1024:
+        return f"{size / 1024:,.0f} KB"
+    return progress.count(size, "byte")
+
+
+def _dataset_words(confirmation: Any) -> tuple[str, str]:
+    """("assembled.dta, 1.2 GB", "assembled.dta") from the dataset
+    confirmation, or the plain words when the run has none."""
+    try:
+        name = Path(confirmation.path).name
+        return PAYLOAD_DATASET.format(name=name,
+                                      size=size_text(confirmation.bytes)), name
+    except (AttributeError, TypeError, ValueError):
+        return PAYLOAD_ANY_DATASET, PAYLOAD_ANY_DATASET
 
 
 class SectionRunError(run_common.RunError):
@@ -540,9 +573,13 @@ def _load_or_build_payload(
     confirmation: plan_choices.DatasetConfirmation | None = None,
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     rebuild: Any = None,
+    on_read: Callable[[], None] | None = None,
 ) -> payload_builder.PayloadBuild:
     """The current payload of the agent, or a new build when it is stale
     or its tasks differ from the payload variables of the agent.
+
+    CHANGED (2026-10-20, saved profile): ``on_read`` goes to the build. It
+    is called just before a full read of the dataset.
 
     CHANGED (2026-10-01, B4a item 3): ``rebuild`` is the set of agents
     that the person agreed to rebuild at the start check. When a saved
@@ -586,7 +623,7 @@ def _load_or_build_payload(
     return payload_builder.build_and_persist_payload(
         survey, section=section, assigned_variables=variables,
         approved_dependencies=dict(approved_dependencies or {}),
-        confirmation=confirmation)
+        confirmation=confirmation, on_read=on_read)
 
 
 def _verified_records(payload: payload_builder.PayloadBuild, section: str):
@@ -4020,11 +4057,18 @@ def run_agent(
         # current says "replaying, free". Owner, 2026-10-01: "The replay
         # lines say "replaying, free"."
         resumed = state.resume.agent(section) if state.resume is not None else None
+        dataset_words: str | None = None
         if resumed is not None and resumed.payloads \
                 and resumed.payloads[0].state == "current":
             live.step("replaying, free", "loading the saved payload")
         else:
-            live.step("building the payload", "reading the assembled dataset")
+            # CHANGED (2026-10-20, saved profile): the line names the
+            # dataset and its size, and its seconds tick. It said "reading
+            # the assembled dataset", also when nothing was read.
+            dataset_words, dataset_name = _dataset_words(confirmation)
+            live.step(PAYLOAD_STEP, dataset_words)
+            live.tell(phase=dataset_words)
+            began = live._now()
         options: dict[str, Any] = {"approved_dependencies": store.complete()}
         if confirmation is not None:
             options["confirmation"] = confirmation
@@ -4032,7 +4076,17 @@ def run_agent(
         # to rebuild (decision D8). A custom builder gets no new keyword.
         if build_payload is _load_or_build_payload and state.rebuild is not None:
             options["rebuild"] = state.rebuild
+        if build_payload is _load_or_build_payload and dataset_words is not None:
+            words = dataset_words
+            options["on_read"] = lambda: live.tell(
+                phase=READING_DATASET.format(dataset=words))
         payload = build_payload(survey, section=section, **options)
+        if dataset_words is not None:
+            clock = progress.task_clock(live._now() - began)
+            saved = getattr(payload, "profile", None) == "saved"
+            live.step(PAYLOAD_STEP, PAYLOAD_SAVED.format(
+                clock=clock, name=dataset_name) if saved
+                else PAYLOAD_READY.format(clock=clock))
         for name in own:
             if name not in store:
                 state.payloads[name] = payload

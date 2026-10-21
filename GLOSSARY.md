@@ -1831,6 +1831,18 @@ variable: `current.json`, the `approval.json` and `skip.json` records below
 one of them is held too, the fresh run stops and nothing moves. Added on
 2026-10-20.
 
+**Saved dataset profile.** The column profile of the assembled dataset that
+the payload build keeps, in
+`Work/harmonization/profile-cache/<sha256 of the dataset>.json`. It holds
+the column names, the row count, the checks of the row key, and the column
+facts and categories of the payload, never more values than the payload
+holds. A later payload build of the same file uses it and does not read the
+dataset again: the next agent of the same run, a rerun, and a **fresh run**,
+because `--fresh` does not move the folder. A new sha256, another row key or
+other profile code makes a new profile. A profile that does not load or
+does not match its own hash is not used. Added on 2026-10-20 (owner: "Yes!
+no need to redo it...").
+
 **Agent.** One part of the **whole run** with its own payload, its own
 find and one fill. There are 9: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND
