@@ -137,7 +137,9 @@ any of them, and the pipeline deletes nothing in them.
   `Doc`, goes to `Doc/Technical/Archive` (the owner chose
   "Doc/Technical/Archive"). The pipeline moves files there after a typed
   yes. The doc check counts the files of each one on a line of its own, and
-  the promotion into `_A_GLD` leaves them behind.
+  the promotion into `_A_GLD` leaves them behind. In the adaptation folder,
+  the promotion puts its old files into a dated folder inside it (see
+  Promotion).
 
 A folder with the same name in other capitals, such as `archive`, is the
 same folder. The check adds a note that asks for a rename, and the note
@@ -178,6 +180,44 @@ the archive question of harmonization-readiness, and the archive steps of
 the doc check. Nothing is overwritten, and the older file does not change.
 The answer and the log name the new name. `back` moves the file back under
 its own name. A taken name outside an archive folder is still refused.
+
+**Promotion.** The step after the doc check ends PROCEED. After one typed
+yes, it copies the settled `Doc` of the master folder (`_M`) into the
+`Doc` of the adaptation folder, the harmonized `_A_GLD` folder beside it.
+The doc-check close offers it, and the chat has the same step,
+`promote_doc`. Since 2026-10-20 the promotion is a **mirror** for
+`Doc/Questionnaires` and `Doc/Technical`: after the yes, these two folders
+of the adaptation hold exactly the files of the master, with the same names
+and the same bytes (the owner, 2026-10-20: "Yes exact mirror").
+
+- A file of the master that the adaptation does not have is copied.
+- A file with the same name and other bytes moves to the archive, and then
+  the master file is copied.
+- A file of the two folders that only the adaptation has moves to the
+  archive.
+- An identical file stays and is not copied again.
+
+The archive is `<subfolder>/Archive/<YYYYMMDD-HHMMSS>/` of the adaptation,
+for example `Doc/Technical/Archive/20261020-101500/` (the date is
+invented). It sits inside the folder of the files, by the rule of the
+archive folders. Nothing is deleted, nothing in the master changes, and no
+check or agent reads the archive. The question names each file that moves
+before the yes. A file that another program holds is reported, the other
+files go on, and the summary says that the mirror is not complete. The
+offer then returns on the next settled run. Each copy is verified by
+sha256. The archives of the master, a nested folder and a symlink stay
+behind, and a dot file or an Office owner file (`~$...`) of the adaptation
+stays. The top of `Doc` is no mirror: the waived files there are copied, a
+different file there is held, and a file there that only the adaptation has
+stays.
+
+**In the adaptation only.** A file at the top of the adaptation `Doc` that
+the promotion does not copy from the master. It stays, and the promotion
+names it with the words "in the adaptation only, left untouched". In
+`Doc/Questionnaires` and `Doc/Technical`, such a file moves to the archive
+(see Promotion), and the question names it with the words "in the
+adaptation only, moves to the Archive". The master folder is the one place
+to add a document.
 
 **Misplaced archive.** A folder named `archive`, in any capitals,
 deeper inside `Data/Original` or `Data/Stata`, such as

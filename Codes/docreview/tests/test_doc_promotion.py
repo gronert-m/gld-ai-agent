@@ -14,9 +14,14 @@ The contracts under test, both directions:
   * A non-PROCEED close never offers. A run with ask=False (--live and
     --no-ask both set it) never becomes interactive for the promotion,
     so it never reaches the offer.
-  * A different file at the target is held and reported while the rest
-    still copy. A nested folder and a symlink never copy. Doc/Archive
-    never copies. A target-only file survives byte-identical.
+  * A nested folder and a symlink never copy. Doc/Archive never copies.
+  * CHANGED (2026-10-20, exact mirror): after the yes, Doc/Questionnaires
+    and Doc/Technical of the adaptation hold exactly the files of the
+    master. A different file at the target moves to the Archive of its
+    folder and the master file replaces it. A file there only moves to
+    that Archive, with the same bytes. Before, the first was held and
+    the second stayed. A file at the top of the adaptation Doc still
+    stays. Nothing is deleted.
   * Missing and ambiguous _A_GLD siblings are refused with one plain
     sentence; --gld-dir chooses among several candidates.
   * An answer that never arrives (EOF, a run with no keyboard) is
@@ -244,23 +249,48 @@ class TestTheOfferNeverFires(PromotionCase):
         self.assertEqual([], list(self.gld.rglob("*")))
 
 
+def archived(folder: Path, name: str) -> list[Path]:
+    """The copies of ``name`` in the stamped folders of folder/Archive."""
+    return sorted((folder / "Archive").glob(f"*/{name}"))
+
+
 class TestWhatCopiesAndWhatHolds(PromotionCase):
-    def test_a_different_file_at_the_target_is_held_and_the_rest_copy(self):
+    def test_a_different_file_at_the_target_is_replaced_and_archived(self):
+        # CHANGED (2026-10-20, exact mirror): the test was
+        # test_a_different_file_at_the_target_is_held_and_the_rest_copy.
+        # It said that the different file is held, stays unchanged, and
+        # that the summary counts 1 copied and 1 held. The owner,
+        # 2026-10-20: "Yes exact mirror". Now the old file moves to the
+        # Archive of its folder with its own bytes, the master file
+        # replaces it, and the other file still copies.
         target = self.gld / "Doc" / "Questionnaires" / Q_FILED
         target.parent.mkdir(parents=True)
         target.write_bytes(b"different bytes entirely")
         bundle, text, _ = self.run_session(["y"])
-        self.assertIn("held, not copied: Questionnaires/" + Q_FILED
-                      + ": a different file is already at the target",
-                      text)
-        # The held file is untouched and the other file still copied.
-        self.assertEqual(b"different bytes entirely", target.read_bytes())
+        self.assertIn("differs from the master, the old file moves to the "
+                      "Archive: Questionnaires/" + Q_FILED, text)
+        self.assertNotIn("held, not copied", text)
+        self.assertEqual(b"%PDF q pages", target.read_bytes())
+        old = archived(target.parent, Q_FILED)
+        self.assertEqual(1, len(old))
+        self.assertRegex(old[0].parent.name, r"^\d{8}-\d{6}$")
+        self.assertEqual(b"different bytes entirely", old[0].read_bytes())
         self.assertTrue((self.gld / "Doc" / "Technical"
                          / self.readme).is_file())
         summary = [e for e in self.log_entries()
                    if e.get("kind") == "doc_promotion"][0]
-        self.assertEqual(1, summary["copied"])
-        self.assertEqual(1, summary["held"])
+        self.assertEqual(2, summary["copied"])
+        self.assertEqual(1, summary["replaced"])
+        self.assertEqual(1, summary["archived"])
+        self.assertNotIn("held", summary)
+        aside = [e for e in self.log_entries()
+                 if e.get("kind") == "doc_set_aside"]
+        self.assertEqual(1, len(aside))
+        self.assertEqual(doc_check.REPLACED_BY_MASTER, aside[0]["why"])
+        self.assertEqual(f"{GLD}/Doc/Questionnaires/{Q_FILED}",
+                         aside[0]["from"])
+        self.assertTrue(aside[0]["to"].startswith(
+            f"{GLD}/Doc/Questionnaires/Archive/"))
 
     def test_archive_nested_folders_and_symlinks_never_copy(self):
         archive = self.doc / "Archive"
@@ -306,18 +336,284 @@ class TestWhatCopiesAndWhatHolds(PromotionCase):
         # The waived source stays in the master: a copy, not a move.
         self.assertTrue(stray.is_file())
 
-    def test_a_target_only_file_survives_byte_identical(self):
+    def test_a_target_only_file_moves_to_the_archive_byte_identical(self):
+        # CHANGED (2026-10-20, exact mirror): the test was
+        # test_a_target_only_file_survives_byte_identical. It said that a
+        # file in the adaptation Technical only stays, is named "left
+        # untouched", and counts as target_only. The owner, 2026-10-19:
+        # "if there are files that are in harmonization doc, then they
+        # should be removed"; 2026-10-20: "Yes exact mirror". Now the file
+        # moves to Technical/Archive/<stamp>/ with the same bytes, and the
+        # summary names it. The top of Doc keeps the old rule
+        # (test_a_file_at_the_top_of_the_adaptation_doc_stays).
         extra = self.gld / "Doc" / "Technical" / "GLD_notes.txt"
         extra.parent.mkdir(parents=True)
         extra.write_text("written in the adaptation")
         _, text, _ = self.run_session(["y"])
-        self.assertIn("in the adaptation only, left untouched: "
+        self.assertIn("in the adaptation only, moves to the Archive: "
                       "Technical/GLD_notes.txt", text)
-        self.assertEqual("written in the adaptation", extra.read_text())
-        # Never treated as pending: the block counts it apart.
+        self.assertIn("moved Technical/GLD_notes.txt to "
+                      f"{GLD}/Doc/Technical/Archive/", text)
+        self.assertFalse(extra.exists())
+        old = archived(extra.parent, "GLD_notes.txt")
+        self.assertEqual(1, len(old))
+        self.assertEqual("written in the adaptation", old[0].read_text())
         block = self.screen_block()
-        self.assertEqual(1, block["target_only"])
+        self.assertEqual(0, block["target_only"])
         self.assertEqual(0, block["to_copy"])
+        self.assertEqual(0, block["to_archive"])
+        self.assertEqual(1, block["archived"])
+        aside = [e for e in self.log_entries()
+                 if e.get("kind") == "doc_set_aside"]
+        self.assertEqual([doc_check.ONLY_IN_ADAPTATION],
+                         [e["why"] for e in aside])
+
+
+class TestTheMirror(PromotionCase):
+    """Added 2026-10-20 (exact mirror). The owner, 2026-10-20: "Yes exact
+    mirror". All file names and bytes are invented."""
+
+    def adaptation(self) -> Path:
+        doc = self.gld / "Doc"
+        for sub in ("Questionnaires", "Technical"):
+            (doc / sub).mkdir(parents=True, exist_ok=True)
+        return doc
+
+    def mirror(self) -> dict[str, str]:
+        """The adaptation Doc subfolders without their archives."""
+        return {rel: sha for rel, sha in hash_tree(self.gld / "Doc").items()
+                if "/Archive/" not in rel}
+
+    def test_after_the_yes_the_subfolders_equal_the_master(self):
+        doc = self.adaptation()
+        (doc / "Technical" / "old_annex.pdf").write_bytes(b"%PDF old annex")
+        (doc / "Questionnaires" / Q_FILED).write_bytes(b"%PDF other q")
+        before = hash_tree(self.master)
+        self.run_session(["y"])
+        self.assertEqual(hash_tree(self.doc), self.mirror())
+        self.assertEqual(before, hash_tree(self.master))
+        # Nothing is deleted: both old files are in an archive.
+        kept = sorted(p.read_bytes() for p in
+                      (self.gld / "Doc").rglob("Archive/*/*"))
+        self.assertEqual([b"%PDF old annex", b"%PDF other q"], kept)
+        # The next settled run has nothing to do and asks nothing.
+        bundle, _, prompts = self.run_session([])
+        self.assertFalse(bundle["asked"])
+        self.assertEqual([], prompts)
+
+    def test_identical_files_stay_and_are_not_copied_again(self):
+        doc = self.adaptation()
+        q = doc / "Questionnaires" / Q_FILED
+        q.write_bytes(b"%PDF q pages")
+        readme = doc / "Technical" / self.readme
+        readme.write_text("From the NSO.", encoding="utf-8")
+        (doc / "Technical" / "extra.pdf").write_bytes(b"%PDF extra")
+        inodes = (q.stat().st_ino, readme.stat().st_ino)
+        _, text, _ = self.run_session(["y"])
+        self.assertIn("0 file(s) to copy, 2 already there and identical",
+                      text)
+        self.assertEqual(inodes, (q.stat().st_ino, readme.stat().st_ino))
+        self.assertEqual([], [e for e in self.log_entries()
+                              if e.get("kind") == "doc_promoted"])
+        self.assertFalse((doc / "Technical" / "extra.pdf").exists())
+        self.assertEqual(hash_tree(self.doc), self.mirror())
+
+    def test_a_no_moves_and_copies_nothing_and_the_offer_returns(self):
+        doc = self.adaptation()
+        (doc / "Technical" / "extra.pdf").write_bytes(b"%PDF extra")
+        (doc / "Questionnaires" / Q_FILED).write_bytes(b"%PDF other q")
+        before = hash_tree(self.gld)
+        bundle, text, _ = self.run_session(["n"])
+        self.assertIn("not copied. The offer returns on the next "
+                      "settled run.", text)
+        self.assertEqual(before, hash_tree(self.gld))
+        self.assertEqual([], list(self.gld.rglob("Archive")))
+        self.assertEqual([], [e for e in self.log_entries()
+                              if e.get("kind") == "doc_set_aside"])
+        block = self.screen_block()
+        self.assertEqual("declined", block["outcome"])
+        self.assertEqual(1, block["to_archive"])
+        self.assertEqual(1, block["to_replace"])
+        self.assertIn(doc_check.PROMOTION_PENDING_REASON, bundle["recap"])
+        # An already-settled survey becomes interactive again.
+        bundle, _, prompts = self.run_session(["y"])
+        self.assertTrue(bundle["asked"])
+        self.assertEqual(["  Copy them now? (y/n): "], prompts)
+        self.assertEqual(hash_tree(self.doc), self.mirror())
+
+    def test_the_question_names_the_moves_before_the_yes(self):
+        doc = self.adaptation()
+        (doc / "Technical" / "extra.pdf").write_bytes(b"%PDF extra")
+        (doc / "Questionnaires" / Q_FILED).write_bytes(b"%PDF other q")
+        buf = io.StringIO()
+        seen: list[str] = []
+
+        def confirm(prompt=""):
+            seen.append(buf.getvalue())
+            return "no"
+
+        with redirect_stdout(buf):
+            run_full.offer_promotion(self.doc, None, self.out,
+                                     confirm=confirm, log=None,
+                                     session={})
+        self.assertEqual(1, len(seen))
+        before_yes = seen[0]
+        self.assertIn("in the adaptation only, moves to the Archive: "
+                      "Technical/extra.pdf", before_yes)
+        self.assertIn("differs from the master, the old file moves to the "
+                      "Archive: Questionnaires/" + Q_FILED, before_yes)
+        self.assertIn("1 file(s) to copy, 0 already there and identical. "
+                      "1 file(s) are in the adaptation only and move to "
+                      "the Archive of their folder. 1 file(s) differ from "
+                      "the master. The master file replaces each one, and "
+                      "the old file moves to the Archive of its folder. "
+                      "Nothing in the master moves or changes. Nothing is "
+                      "deleted.", before_yes)
+
+    def test_a_held_file_is_reported_and_the_rest_still_copy_and_move(self):
+        doc = self.adaptation()
+        locked = doc / "Technical" / "locked.pdf"
+        locked.write_bytes(b"%PDF open in a reader")
+        (doc / "Technical" / "free.pdf").write_bytes(b"%PDF free")
+        real = doc_check._replace_with_retry
+
+        def held(source, target):
+            if Path(source).name == "locked.pdf":
+                raise PermissionError(13, "locked", str(source))
+            return real(source, target)
+
+        session: dict = {}
+        buf = io.StringIO()
+        with mock.patch.object(doc_check, "_replace_with_retry", held), \
+                redirect_stdout(buf):
+            run_full.offer_promotion(self.doc, None, self.out,
+                                     confirm=lambda _: "y", log=None,
+                                     session=session)
+        text = buf.getvalue()
+        self.assertIn("Technical/locked.pdf: locked.pdf is open in", text)
+        self.assertIn("The mirror is not complete: 1 file(s) did not move "
+                      "or copy: Technical/locked.pdf.", text)
+        self.assertEqual(b"%PDF open in a reader", locked.read_bytes())
+        self.assertFalse((doc / "Technical" / "free.pdf").exists())
+        self.assertEqual(1, len(archived(doc / "Technical", "free.pdf")))
+        self.assertTrue((doc / "Questionnaires" / Q_FILED).is_file())
+        self.assertTrue((doc / "Technical" / self.readme).is_file())
+        self.assertEqual(doc_check.PROMOTION_PENDING_REASON,
+                         session["promotion_pending"])
+        # The next run offers the held file again.
+        self.assertTrue(doc_check.promotion_outstanding(self.doc, None))
+
+    def test_a_held_old_file_is_not_overwritten_by_the_master_file(self):
+        doc = self.adaptation()
+        old = doc / "Questionnaires" / Q_FILED
+        old.write_bytes(b"%PDF other q")
+
+        def held(source, target):
+            raise PermissionError(13, "locked", str(source))
+
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        with mock.patch.object(doc_check, "_replace_with_retry", held):
+            summary = doc_check.run_promotion(manifest)
+        self.assertEqual(b"%PDF other q", old.read_bytes())
+        self.assertEqual(["Questionnaires/" + Q_FILED],
+                         [shown for shown, _ in summary["held_now"]])
+        self.assertEqual(0, summary["replaced"])
+        self.assertEqual(1, len(summary["records"]))
+
+    def test_outstanding_counts_moves_and_replacements(self):
+        self.run_session(["y"])
+        self.assertFalse(doc_check.promotion_outstanding(self.doc, None))
+        extra = self.gld / "Doc" / "Technical" / "extra.pdf"
+        extra.write_bytes(b"%PDF extra")
+        self.assertTrue(doc_check.promotion_outstanding(self.doc, None))
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        self.assertEqual([(extra, "Technical/extra.pdf")],
+                         manifest.to_archive)
+        self.assertEqual([], manifest.to_copy)
+        extra.unlink()
+        (self.gld / "Doc" / "Questionnaires" / Q_FILED).write_bytes(
+            b"%PDF other q")
+        self.assertTrue(doc_check.promotion_outstanding(self.doc, None))
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        self.assertEqual(["Questionnaires/" + Q_FILED],
+                         [shown for _, _, shown in manifest.to_replace])
+        self.assertEqual([], manifest.to_archive)
+
+    def test_a_file_at_the_top_of_the_adaptation_doc_stays(self):
+        doc = self.adaptation()
+        top = doc / "GLD_notes.txt"
+        top.write_text("written in the adaptation")
+        _, text, _ = self.run_session(["y"])
+        self.assertIn("in the adaptation only, left untouched: "
+                      "GLD_notes.txt", text)
+        self.assertEqual("written in the adaptation", top.read_text())
+        self.assertEqual([], list(self.gld.rglob("Archive")))
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        self.assertEqual(["GLD_notes.txt"], manifest.target_only)
+        self.assertFalse(manifest.outstanding)
+
+    def test_a_waived_file_that_differs_at_the_top_stays_held(self):
+        # The top of Doc keeps the copy rules: a different file there is
+        # held, and it never makes the offer come back.
+        from vendored import sha256_file
+        stray = self.doc / "annex_notes.txt"
+        stray.write_text("the 2024 annex, accepted as it is")
+        waivers = {"annex_notes.txt": sha256_file(stray)}
+        doc = self.adaptation()
+        (doc / "annex_notes.txt").write_text("another annex")
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, waivers)
+        self.assertIn(("annex_notes.txt",
+                       "a different file is already at the target"),
+                      manifest.held)
+        self.assertEqual([], manifest.to_replace)
+
+    def test_dot_files_and_office_owner_files_stay(self):
+        self.run_session(["y"])
+        technical = self.gld / "Doc" / "Technical"
+        (technical / ".DS_Store").write_bytes(b"finder")
+        (technical / "~$report.docx").write_bytes(b"owner")
+        self.assertFalse(doc_check.promotion_outstanding(self.doc, None))
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        self.assertEqual([], manifest.to_archive)
+        self.assertTrue((technical / ".DS_Store").is_file())
+        self.assertTrue((technical / "~$report.docx").is_file())
+
+    def test_a_name_in_other_capitals_is_the_same_file(self):
+        # Windows and macOS see q.pdf and Q.pdf as one file. On such a
+        # disk the identical copy must stay, never move to the archive.
+        doc = self.adaptation()
+        lower = doc / "Questionnaires" / Q_FILED.lower()
+        lower.write_bytes(b"%PDF q pages")
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        self.assertEqual([], manifest.to_archive)
+
+    def test_the_harmonization_walk_does_not_list_the_archive(self):
+        import progress
+
+        doc = self.adaptation()
+        (doc / "Technical" / "old_annex.pdf").write_bytes(b"%PDF old annex")
+        self.run_session(["y"])
+        self.assertEqual(1, len(archived(doc / "Technical",
+                                         "old_annex.pdf")))
+        listed = progress.doc_folder_files(self.tmp, "Technical",
+                                           {".pdf", ".txt"}, save=False)
+        self.assertEqual([], [p for p in listed if "Archive" in p.parts])
+        self.assertNotIn("old_annex.pdf", [p.name for p in listed])
+        self.assertIn(self.readme, [p.name for p in listed])
+
+    def test_a_name_taken_in_the_stamp_folder_gets_a_number(self):
+        doc = self.adaptation()
+        (doc / "Technical" / "extra.pdf").write_bytes(b"%PDF new extra")
+        stamp_folder = doc / "Technical" / "Archive" / "20261020-101500"
+        stamp_folder.mkdir(parents=True)
+        (stamp_folder / "extra.pdf").write_bytes(b"%PDF older extra")
+        manifest = doc_check.promotion_manifest(self.doc, self.gld, {})
+        summary = doc_check.run_promotion(manifest, stamp="20261020-101500")
+        self.assertEqual(b"%PDF older extra",
+                         (stamp_folder / "extra.pdf").read_bytes())
+        self.assertEqual(b"%PDF new extra",
+                         (stamp_folder / "extra1.pdf").read_bytes())
+        self.assertEqual([], summary["held_now"])
 
 
 class TestDiscovery(PromotionCase):
