@@ -187,6 +187,8 @@ HELD_PROMPT = ("Type yes to try again. Any other answer goes on without this "
 HELD_FLAG = ("{path} stayed in place, because a program holds it. Its saved card "
              "moved to the archive folder, so {name} starts from scratch. The run "
              "does not use the old attempts that stay in the folder.")
+HELD_FLAG_NONE = ("{path} stayed in place, because a program holds it. It held no "
+                  "saved card, so {name} starts from scratch.")
 HELD_REUSE = ("A program holds {path}, so {name} cannot start from scratch. Close "
               "the program that uses this file, or pause OneDrive, and run the "
               "command again.")
@@ -836,7 +838,8 @@ def confirm(survey: Path | str, screen: plan_page.Screen, *,
                 else MOVED, whole=True)
     screen.dim(plan_page.durable(str(folder)), 4)
     for entry in stayed:
-        screen.mark("flag", HELD_FLAG.format(
+        flag = HELD_FLAG if (folder / entry).exists() else HELD_FLAG_NONE
+        screen.mark("flag", flag.format(
             path=_shown(f"Work/harmonization/{entry}"), name=entry.split("/")[1]),
             whole=True)
     _wrap(screen, UNDO_AGENT.format(code=plan.section) if plan.section else UNDO)

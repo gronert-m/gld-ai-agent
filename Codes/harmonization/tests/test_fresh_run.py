@@ -965,6 +965,25 @@ class TheReuseFileTests(unittest.TestCase):
         # No empty folder stays in the archive folder.
         self.assertEqual([], list(folder.iterdir()))
 
+    def test_the_flag_says_when_the_folder_held_no_saved_card(self) -> None:
+        self.write("variables/age/attempts/one/task.json")
+        self.write("variables/hsize/current.json")
+        plan = fresh_run.SetAside(self.work, "DEM", (),
+                                  ("variables/age", "variables/hsize"), 0)
+        with mock.patch.object(fresh_run, "scan", return_value=plan), \
+                holding(self.work / "variables" / "age",
+                        self.work / "variables" / "hsize"):
+            answers = iter(["yes", "no", "no"])
+            screen = plan_page.Screen(say=(lines := []).append,
+                                      ask=lambda _prompt: next(answers))
+            outcome = fresh_run.confirm(self.work, screen, section="DEM", now=now)
+        self.assertEqual(("variables/age", "variables/hsize"), outcome.held)
+        text = "\n".join(lines)
+        self.assertIn(fresh_run.HELD_FLAG_NONE.format(
+            path=str(Path("Work/harmonization/variables/age")), name="age"), text)
+        self.assertIn(fresh_run.HELD_FLAG.format(
+            path=str(Path("Work/harmonization/variables/hsize")), name="hsize"), text)
+
     def test_without_a_hold_the_folder_moves_whole(self) -> None:
         """The other direction: no hold, no question, nothing stays."""
         self.write("variables/age/current.json")
