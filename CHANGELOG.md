@@ -125,6 +125,87 @@ find with 5 columns or fewer stays valid and is reused, so a survey with a
 saved find gets the new rule only after a new find, which is a paid step.
 The prompts are not part of the payload revision, so no saved work changes.
 
+## A run lists the cards that an earlier run decided, and you can reopen one (hash: pending)
+
+What changed: a card that an earlier run approved or skipped (also with
+Esc) still shows no card. Now, at the end of each run (a section run, the
+Tier 1 run and the whole run), one list names these cards:
+
+```text
+3 cards were kept from earlier runs:
+  1 industrycat_isic   approved, IND run, 2026-10-18
+  2 occup_isco         approved, IND run, 2026-10-18
+  3 icls_v             skipped while it waited for lstatus, tier 1 run, 2026-10-19; lstatus is approved now
+Type a number to reopen a card, or press Enter to go on:
+```
+
+The names and dates above are invented. A number shows that card again
+with its keys `a`, `s`, `k` and `c`. Your new decision replaces the old
+one: the card gets a new attempt with its own `approval.json` or
+`skip.json`, which the card log reads, and the old attempt keeps its
+record. A skipped "waits for" card whose parent is approved now shows the
+agent's proposal behind it. Then the list shows again with the other cards.
+Enter goes on. The list is free.
+
+Why: on 2026-10-19 the Tier 1 run of one survey showed no
+`industrycat_isic` card and no line about it, because an earlier run had
+decided it. The owner, 2026-10-20: "Yes, but i want the option to revisit
+it rather than it being no card", and he chose this list (design B).
+
+What you will see: a rerun ends with the list when an earlier run decided
+some cards. A first run shows no list.
+
+## The occup card shows the agent's proposal when code cannot derive it (hash: pending)
+
+What changed: code derives `occup` from the first digit of the approved
+`occup_isco`, and `industrycat10` from the approved `industrycat_isic`. When
+code cannot do this, the card now names the reason and shows the fill
+agent's own proposal of the same run, with the flag "Code could not derive
+occup from occup_isco: <reason>. This card shows the agent's proposal." You
+can approve it with `a`, talk with `s`, skip it with `k` and see the code
+with `c`. The reason is the message of the refusal, for example "the
+first-digit rule holds for ISCO-88 and ISCO-08 only" or the words of the
+check that refused the code proposal. When the agent gave no proposal, the
+card is unresolved, its LOGIC line gives the reason, and `s` opens the talk.
+The NOTES line "needed: A later version of the app" no longer shows on this
+card. The first-digit rule does not change: the digits 1 to 9 give the
+groups 1 to 9, 0 gives 10 (armed forces), and a code that is not four digits
+gives no group and is counted.
+
+Why: on 2026-10-19 the `occup` card of a tier 1 run showed only the error
+class `ProposalTransportError` and "needed: A later version of the app",
+and `s` ran the same code again, so the only way out was `k`. The owner
+approved the fix on 2026-10-20: "Yes".
+
+What you will see: on the laptop, the `occup` card now tells why code could
+not derive it, so the cause of the 2026-10-19 refusal shows on the screen.
+
+## [s] on a waiting card talks with the agent (hash: pending)
+
+What changed: `s` on a **waiting card** ("waits for lstatus") of a variable
+that an agent fills now opens the **card conversation**, for every variable,
+not only for `lstatus`. While the parent has no approved result, the agent
+answers your question, explains the wait and gives the way to the parent
+card: stop the run with Ctrl+Break, run the section of the parent, approve
+it, and run again. A change request gets one plain line, "empstat waits for
+lstatus. The card does not change until it has an approved result.", and
+the card stays as it is. When the parent is approved now, the talk is the
+normal talk, and a change gives the card its proposal. On a waiting card of
+a variable that code makes, for example `isic_version`, `s` shows one line
+and sends no request. The key `[s]` says "(billable)" only when `s` can make
+a model call.
+
+Why: on 2026-10-19 the owner pressed `s` on the `empstat` card that waited
+for `lstatus`. The console asked "What should the agent change?", said
+"Agent revision requested", ran no agent and showed the same card again.
+The owner: "It should be able to answer my question and do whatever it is
+that I want it to do." On 2026-10-20 he chose options A and B of issue 4:
+"Yes do this".
+
+What you will see: on a waiting card, `s` asks "Ask the agent a question or
+ask for a change". Each message is billable. A card where `s` runs only code
+shows `[s] spawn agent` with no "(billable)".
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a

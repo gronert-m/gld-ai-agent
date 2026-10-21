@@ -1770,6 +1770,22 @@ its decision with the note "made under the old rules" (`old_rules` in
 kept card of its parent (`carried_from` in `skip.json`). A card of the
 Tier 1 run is kept in a run of its agent, and the other way round.
 
+**Earlier-decision list.** The list at the end of a section run, a Tier 1
+run and the **whole run** of the cards that showed no card because an
+earlier run decided them: approved, skipped, or stopped with Esc, also a
+**kept card** (2026-10-20; owner, issue 3: "i want the option to revisit
+it rather than it being no card", design B). Each line gives the number,
+the variable, the decision, the run mode and the date, for example "3
+icls_v   skipped, tier 1 run, 2026-10-19". A skipped **waiting card** whose
+parent is approved now ends with "; lstatus is approved now". The question
+"Type a number to reopen a card, or press Enter to go on." follows. A
+number reopens the card: a free copy of the decided attempt (task.json
+`reopened_from`), or of the agent's proposal behind a skipped waiting card
+whose parent is approved now, shows with its normal keys. The new decision
+goes in the copy (`approval.json` or `skip.json`), `current.json` names the
+copy, and the old attempt keeps its record. The list shows no data value
+and makes no model call.
+
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
 It keeps each answer to the **resume question** (yes, fresh or stop), the
@@ -2086,6 +2102,26 @@ mode**: the message asks to change the proposal, and the session cannot
 the agent now works with the full card.", and the same message goes into a
 **change mode** session at once (CHANGED 2026-10-08: no typed yes and no
 token estimate; owner: "just send it!!!").
+
+**Waiting card.** The **unresolved card** of a variable whose **parent**
+has no approved result, for example "waits for lstatus". Since 2026-10-20,
+`s` on a waiting card of a variable that an agent fills opens the **card
+conversation** in **question mode** with the wait: the first message holds
+`waits_for`, the parents and the route to the card of each parent (stop
+with Ctrl+Break, run the section of the parent, approve it, run again). The
+agent answers questions and explains the wait. A **change request** gets
+one plain line, "<variable> waits for <names>. The card does not change
+until it has an approved result.", and the card does not change. When every
+parent is approved now, the talk is the normal talk. On a waiting card of a
+variable that code makes (a version, `hsize`, or `industrycat10` and
+`occup` after their approved detailed variable), `s` shows one line and
+makes no request. Owner, 2026-10-20, issue 4: "Yes do this".
+
+**Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
+Since 2026-10-20 it shows only when `s` can make a model call: a **card
+conversation**, or a note that leads to a fill. A note that only runs code
+again, or that gives the **waiting card** again, makes no call, so its key
+has no mark.
 
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**
@@ -2686,6 +2722,18 @@ only when no detailed code is approved. When `industrycat_isic` and
 `isic_version` are approved, code derives `industrycat10` from the detailed
 code, and the model's map of the broad column only serves the comparison.
 The same holds for `occup`.
+
+**Derivation fallback.** The card of `industrycat10` or `occup` when code
+cannot derive it from the approved detailed variable, for example when the
+approved `isco_version` is not ISCO-88 or ISCO-08, or when the check refuses
+the code proposal (2026-10-20; owner, issue 2: "Yes"). The card shows the
+fill agent's own proposal of the same run, as a free copy with the origin
+`derive_refused`, and a NOTES flag that names the reason: "Code could not
+derive occup from occup_isco: <reason>. This card shows the agent's
+proposal." `[a]`, `[s]`, `[k]` and `[c]` work as on a model card. With no
+agent proposal, the card is an **unresolved card** of the same origin. Its
+LOGIC line gives the reason, NOTES say "needed: A valid proposal from the
+agent ([s] on the card).", and `s` opens the **card conversation**.
 
 **Short classification card.** The card of `industrycat_isic` and
 `occup_isco`: LOGIC gives the rule in one line, then the declared version

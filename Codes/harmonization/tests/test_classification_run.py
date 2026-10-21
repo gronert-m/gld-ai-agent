@@ -697,7 +697,14 @@ class TheOccupationRunTests(ClassificationRunCase):
         card = self.card(text, "occup")
         self.assertIn("the first-digit rule holds for ISCO-88 and ISCO-08 only", card)
         self.assertIn("proposal: unresolved", card)
-        self.assertEqual("cannot_run", self.task("occup")["origin"])
+        # CHANGED (2026-10-20, the derivation fallback): the origin is
+        # derive_refused, and it was cannot_run. The agent gave no occup
+        # proposal here (no_source), so the card is still unresolved, but its
+        # NOTES no longer say "needed: A later version of the app", and its
+        # [s] opens the conversation (test_derive_fallback.py). Owner,
+        # 2026-10-20, issue 2: "Yes".
+        self.assertEqual(section_run.DERIVE_REFUSED, self.task("occup")["origin"])
+        self.assertNotIn("A later version of the app", card)
 
 
 if __name__ == "__main__":
