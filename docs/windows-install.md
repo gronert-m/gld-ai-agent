@@ -102,11 +102,15 @@ likewise add only their required variables. Existing current
 approvals are reused. Every new result still gets a review card, and skipping
 a prerequisite leaves dependent cards waiting.
 
-`--tier 1` uses one agent, one shared find session and one shared fill session
-for 16 priorities plus seven supporting fields. Its limits are 10 requests for
-find and 20 for fill, at most 30 across those sessions; a session can make
-several requests. The batch is drafted together and reviewed in dependency
-order, with dependent results calculated only after their parents are approved.
+`--tier 1` uses one agent for 16 priorities plus seven supporting fields. It
+has one shared find session and then two fill sessions, one after the other
+in the same run, with no stop between them. The first fill ends with
+`lstatus` and `icls_v`. The second fill is a new session for the variables
+that need `lstatus`, and it uses the drafts of the first fill. The find can
+make up to 200 requests and each fill up to 20, at most 240 across the three
+sessions; a session can make several requests. All cards come at the end and
+are reviewed in dependency order, with dependent results calculated only
+after their parents are approved.
 It reuses current approvals and a saved shared find. Use either selection
 flag, and keep that flag when resuming. The [setup guide](setup-guide.md#run-harmonization)
 lists the variables and supporting fields.

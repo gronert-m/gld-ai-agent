@@ -686,8 +686,8 @@ To prepare the priority variables together, use Tier 1:
 harmonization "C:\path\to\ABC_2024_LFS" --tier 1
 ```
 
-Tier 1 uses one agent with one shared find session and one shared fill
-session across these variables:
+Tier 1 uses one agent with one shared find session and two fill sessions
+across these variables:
 
 - The 16 priorities: `weight`, `age`, `hhid`, `pid`, `ed_mod_age`, `educat7`,
   `minlaborage`, `lstatus`, `empstat`, `ocusec`, `whours`, `industrycat_isic`,
@@ -697,9 +697,13 @@ session across these variables:
   the survey needs it; the preparation records supply the period context.
   `unitwage` gives the period of the `wage_no_compen` amount.
 
-One session can make several model requests. Tier 1 has limits of 10 requests
-for find and 20 for fill, at most 30 across those two sessions. It drafts the
-batch together, then calculates and presents cards in dependency order.
+One session can make several model requests. The two fills run one after
+the other in the same run, with no stop and no question between them. The
+first fill ends with `lstatus` and `icls_v`. The second fill is a new session
+for the variables that need `lstatus`, and it uses the drafts of the first
+fill. Tier 1 has limits of 200 requests for the find and 20 for each fill, at
+most 240 across those three sessions. After the fills, it calculates and
+presents all cards in dependency order, with `lstatus` before its dependents.
 A draft can refer to another variable in the batch, but its result uses that
 parent only after approval. Current approvals and the saved shared find are
 reused. The existing automatic derivatives follow their approved parents.

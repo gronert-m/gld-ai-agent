@@ -205,7 +205,10 @@ its revision unset. Do not invent a revision or treat its proposed values as
 approved evidence. Code binds the reference to the reviewed parent result
 before executing the child. Draft the whole batch in this conversation;
 the cards execute and are reviewed in dependency order afterward. A skipped
-parent keeps its dependent cards waiting.
+parent keeps its dependent cards waiting. A Tier 1 run has two fills, one
+after the other. In the second fill, a listed variable with no task in this
+conversation has its draft from the first fill, for example `lstatus`.
+Refer to it in the same way.
 
 Use a strategy from `runtime.executable_strategies`, or an operation from
 `runtime.executable_operations`. The strategy list holds

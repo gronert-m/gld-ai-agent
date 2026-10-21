@@ -170,6 +170,9 @@ FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
 # CHANGED (2026-10-06, Escape stops one variable): the line under the fill
 # row of the section page (section_run.STOP_HELP is the line of the fill).
 FILL_ESCAPE = "Esc stops one variable while the fill runs."
+# CHANGED (2026-10-21, tier 1 in one run): the word of the count of the fill
+# sessions on the fill row, "Two sessions, one after the other" for tier 1.
+FILL_COUNT = {2: "Two", 3: "Three"}
 # CHANGED (2026-10-01, B4a item 1): the saved run on the page of the whole
 # run, and the resume prompt. Owner, 2026-10-01: "it should ask: continue
 # where you left off at [variable]. If no previous run, no need to mention
@@ -1054,12 +1057,29 @@ class PlanPage:
             s.rule("tier 1")
             s.line(f"One agent for {len(schema_catalog.TIER1_PRIORITY)} priority variables "
                    f"and {len(schema_catalog.TIER1_SUPPORT)} supporting fields.")
-            s.line("One shared find and one shared fill; each session may use several requests.")
+            # CHANGED (2026-10-21, tier 1 in one run): one find and two fills,
+            # one after the other with no stop (schema_catalog.TIER1_FILLS).
+            # The line said "One shared find and one shared fill". Owner,
+            # 2026-10-20: "i dont want to approv elstatus, i want it in one
+            # run.. all of them".
+            s.line("One shared find, then two fills in one run with no stop; "
+                   "each session may use several requests.")
             # CHANGED (2026-10-20, find limit): the find counts
             # find_requests(name), 200 for tier 1. It counted
             # MAX_READ_REQUESTS (10). Owner, 2026-10-20: "20* and tier 1 200".
-            limit = session_limits.find_requests(name) + session_limits.fill_requests(name)
-            s.dim(f"At most {limit} requests for these two harmonization sessions.")
+            # CHANGED (2026-10-21, tier 1 in one run): the two fills count
+            # 20 each, so the three sessions have 200 + 20 + 20 = 240. The
+            # line said "At most 220 requests for these two harmonization
+            # sessions".
+            fills = len(schema_catalog.TIER1_FILLS)
+            limit = (session_limits.find_requests(name)
+                     + fills * session_limits.fill_requests(name))
+            sessions = str(FILL_COUNT.get(fills + 1, fills + 1)).lower()
+            s.dim(f"At most {limit} requests for these {sessions} "
+                  "harmonization sessions.")
+            s.dim("Fill 1 ends with lstatus and icls_v.")
+            s.dim("Fill 2 is a new session for the variables that need lstatus, "
+                  "with the drafts of fill 1.")
             s.dim("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY) + ".")
             s.dim("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT) + ".")
             s.dim("weight_q applies only when the survey needs it. Current approvals "
@@ -1102,8 +1122,15 @@ class PlanPage:
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
         # CHANGED (2026-10-08, JOB fill of 20): the fill limit of the agent,
         # 20 for JOB. Owner, 2026-10-08: "20 for JOB only".
-        s.dim(f"One session, at most {session_limits.fill_requests(name)} "
-              "requests. [s] on a card opens a conversation with the agent.", 4)
+        # CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fill
+        # sessions (schema_catalog.TIER1_FILLS). The tier 1 line said "One
+        # session, at most 20 requests". Every other agent has one fill.
+        fills = len(schema_catalog.TIER1_FILLS) if name == "TIER1" else 1
+        limit = session_limits.fill_requests(name)
+        sessions = (f"One session, at most {limit} requests" if fills == 1 else
+                    f"{FILL_COUNT.get(fills, fills)} sessions, one after the "
+                    f"other, at most {limit} requests each")
+        s.dim(f"{sessions}. [s] on a card opens a conversation with the agent.", 4)
         # CHANGED (2026-10-06, Escape stops one variable): one more line
         # names the key that stops one variable of the fill. Owner,
         # 2026-10-06: "Yes, create a key to stop one variable".
@@ -1473,8 +1500,10 @@ class PlanPage:
                     "other response spawns an agent. ")
         if self.section and not self.confirmation_only:
             if self.section == "TIER1":
-                return ("Type yes to run tier 1 with one shared find and fill "
-                        "when needed, then review each variable for "
+                # CHANGED (2026-10-21, tier 1 in one run): "one shared find
+                # and two fills". It said "one shared find and fill".
+                return ("Type yes to run tier 1 with one shared find and two "
+                        "fills when needed, then review each variable for "
                         f"{self.survey_name}; any other response spawns an agent. ")
             return (f"Type yes to build the {self.section} payload, start the "
                     "billable find and fill sessions for it and its missing "

@@ -57,6 +57,8 @@ MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
 # (find_requests).
 JOB_FILL_REQUESTS = 20
 # Tier 1 shares one fill across the priority variables and their supports.
+# CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fills, one after
+# the other (schema_catalog.TIER1_FILLS), and each fill has this limit.
 TIER1_FILL_REQUESTS = 20
 # CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
 # The approved default: "retry a server error once at once, inside the
@@ -122,6 +124,17 @@ def find_requests(code: object) -> int:
     return TIER1_FIND_REQUESTS if str(code) == "TIER1" else MAX_READ_REQUESTS
 
 
+def _fill_groups(agent: object) -> tuple:
+    """The fill groups of an agent: schema_catalog.TIER1_FILLS for tier 1,
+    else one group with the variables of the agent (Added 2026-10-21, tier
+    1 in one run). Each group is one fill session of a first run."""
+    if str(getattr(agent, "code", None)) == "TIER1":
+        import schema_catalog  # noqa: PLC0415
+
+        return schema_catalog.TIER1_FILLS
+    return (tuple(getattr(agent, "variables", ()) or ()),)
+
+
 def max_requests(agents: Iterable | None = None) -> int:
     """The most requests that one first run of the agents can make.
 
@@ -154,7 +167,12 @@ def max_requests(agents: Iterable | None = None) -> int:
 
     CHANGED (2026-10-20, find limit): each find counts find_requests(code),
     20 for the find of a section and the LS read, and 200 for the tier 1
-    find. Each find counted MAX_SESSION_REQUESTS (10)."""
+    find. Each find counted MAX_SESSION_REQUESTS (10).
+
+    CHANGED (2026-10-21, tier 1 in one run): an agent counts one fill for
+    each of its fill groups (_fill_groups). Tier 1 has two fills, so it
+    counts 200 + 20 + 20 = 240. It counted one fill (220). Every other
+    agent has one fill group, so its count does not change."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 
@@ -162,7 +180,8 @@ def max_requests(agents: Iterable | None = None) -> int:
     total = 0
     for agent in agents:
         code = getattr(agent, "code", None)
-        total += find_requests(code) + fill_requests(code)
+        total += find_requests(code) \
+            + fill_requests(code) * len(_fill_groups(agent))
         if getattr(agent, "extract_find", False):
             total += find_requests(code)
     return total
@@ -191,7 +210,12 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
     fill_requests(code), 20 for JOB, as in max_requests.
 
     CHANGED (2026-10-20, find limit): each find counts
-    find_requests(code), as in max_requests."""
+    find_requests(code), as in max_requests.
+
+    CHANGED (2026-10-21, tier 1 in one run): an agent counts one fill for
+    each fill group with a variable that is not decided (_fill_groups). A
+    tier 1 rerun with only variables of fill 2 open counts one fill. Every
+    other agent has one fill group, so its count does not change."""
     finds = set(saved_finds)
     total = 0
     for agent in agents:
@@ -202,5 +226,8 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
             total += find_requests(agent.code)
             if getattr(agent, "extract_find", False):
                 total += find_requests(agent.code)
-        total += fill_requests(agent.code)
+        total += fill_requests(agent.code) * sum(
+            1 for group in _fill_groups(agent)
+            if any(name not in done and name in agent.variables
+                   for name in group))
     return total

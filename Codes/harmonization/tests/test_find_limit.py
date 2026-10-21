@@ -137,18 +137,22 @@ class TheLimitTests(unittest.TestCase):
 
     def test_the_counts_take_the_find_limit_of_each_agent(self):
         # A find of 20 and a fill of 10; LS adds a model find after a read
-        # with no question; JOB has a fill of 20; tier 1 has 200 + 20.
+        # with no question; JOB has a fill of 20; tier 1 has 200 + 20 + 20.
+        # CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fills of 20
+        # (schema_catalog.TIER1_FILLS), so it counts 240, and 40 with a saved
+        # find. The assertions were 220 (TIER1_FIND + 20) and 20. The whole
+        # run (300) does not change.
         self.assertEqual(FIND + TEN, session_limits.max_requests([agent("GEO")]))
         self.assertEqual(2 * FIND + TEN, session_limits.max_requests([agent("LS")]))
         self.assertEqual(FIND + 20, session_limits.max_requests([agent("JOB")]))
-        self.assertEqual(TIER1_FIND + 20,
+        self.assertEqual(TIER1_FIND + 20 + 20,
                          session_limits.max_requests([agent("TIER1")]))
         self.assertEqual(300, session_limits.max_requests())
-        # A saved find counts no find; the fill stays.
+        # A saved find counts no find; the two fills stay.
         tier = agent("TIER1")
-        self.assertEqual(TIER1_FIND + 20,
+        self.assertEqual(TIER1_FIND + 20 + 20,
                          session_limits.requests_left([tier], {}, ()))
-        self.assertEqual(20, session_limits.requests_left([tier], {}, {"TIER1"}))
+        self.assertEqual(40, session_limits.requests_left([tier], {}, {"TIER1"}))
         self.assertEqual(0, session_limits.requests_left(
             [tier], {"TIER1": tier.variables}, ()))
 
@@ -475,13 +479,20 @@ class ThePageTests(unittest.TestCase):
                       text)
         self.assertNotIn("at most 200 requests in all", text)
 
-    def test_the_tier1_page_names_200_and_220(self):
+    def test_the_tier1_page_names_200_and_240(self):
+        # CHANGED (2026-10-21, tier 1 in one run): tier 1 has one find of 200
+        # and two fills of 20, so its page says 240 for three sessions, and
+        # the fill row names two sessions. The test was named
+        # ..._200_and_220, and it expected "At most 220 requests for these
+        # two harmonization sessions." and "One session, at most 20
+        # requests. [s] on a card".
         text = self.page("TIER1")
-        self.assertIn("At most 220 requests for these two harmonization sessions.",
-                      text)
+        self.assertIn("At most 240 requests for these three harmonization "
+                      "sessions.", text)
         self.assertIn("One session, at most 200 requests, the PDFs attached once.",
                       text)
-        self.assertIn("One session, at most 20 requests. [s] on a card", text)
+        self.assertIn("Two sessions, one after the other, at most 20 requests "
+                      "each. [s] on a card", text)
 
     def test_the_section_pages_name_20_for_the_find(self):
         text = self.page("GEO")

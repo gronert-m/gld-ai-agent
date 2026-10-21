@@ -403,6 +403,33 @@ TIER1_VARIABLES = (
     'wage_no_compen', 'unitwage',
 )
 TIER1_AGENT = Agent('TIER1', 'Tier 1', 'Tier 1', TIER1_VARIABLES)
+# CHANGED (2026-10-21, tier 1 in one run): the tier 1 fill is two sessions,
+# one after the other in the same run, with no stop and no approval between
+# them. Fill 1 ends with lstatus and icls_v. Fill 2 holds every other tier 1
+# variable, and each of them needs lstatus. Fill 2 starts with no
+# conversation of fill 1, and it gets the accepted drafts of fill 1 in its
+# dependency graph (section_run.saved_batch_proposals). The one find of tier
+# 1 stays. Owner, 2026-10-20: "i dont want to approv elstatus, i want it in
+# one run.. all of them, create different agents, just separate it idk but
+# split the processes but not necessarily it stops then i approve then run
+# again".
+TIER1_FIRST_FILL = (
+    'hhid', 'pid', 'weight', 'weight_q', 'age', 'ed_mod_age', 'educat7',
+    'minlaborage', 'lstatus', 'icls_v',
+)
+TIER1_FILLS = (
+    TIER1_FIRST_FILL,
+    tuple(name for name in TIER1_VARIABLES if name not in TIER1_FIRST_FILL),
+)
+
+
+def fill_groups(code):
+    """The variables of each fill session of one first run of an agent, in
+    the order of the sessions: TIER1_FILLS for tier 1, else one group with
+    the variables of the agent. Added (2026-10-21, tier 1 in one run)."""
+    if code == TIER1_AGENT.code:
+        return TIER1_FILLS
+    return (agent_variables(code),)
 
 # CHANGED (2026-10-02, card titles): the section title of the do-file
 # template (templates/GLD_Harmonization_Template.do) that holds the variables

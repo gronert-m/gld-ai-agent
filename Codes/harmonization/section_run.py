@@ -2980,9 +2980,13 @@ def run_agent(
                    logic=logic)
 
     def the_fill(names: list[str], note: str | None = None,
-                 given: Mapping[str, Any] | None = None
+                 given: Mapping[str, Any] | None = None, step: str = "fill"
                  ) -> tuple[dict[str, str], str | None, dict[str, str]]:
         """Run one fill; return the variables with no proposal and why.
+
+        CHANGED (2026-10-21, tier 1 in one run): ``step`` is the name of
+        the fill on the live line, for example "fill 1 of 2" for the first
+        of the two tier 1 fills.
 
         CHANGED (2026-10-01, B4a item 5): it also returns the stop of the
         fill (a key of section_session.FILL_STOPS, or None) and the
@@ -3007,7 +3011,7 @@ def run_agent(
             options.update(keys=keys, stop_question=stop_question)
             screen.dim(STOP_HELP)
         live.label = section
-        live.step("fill", child_screen.WAITING)
+        live.step(step, child_screen.WAITING)
         before = {name: state_of(name)[0] for name in names}
         if extract_agent:
             universe = labor_universe()
@@ -3043,7 +3047,8 @@ def run_agent(
                      if open_without_proposal(name)}, None, {})
 
     def fill_and_mark(names: list[str], note: str | None = None,
-                      given: Mapping[str, Any] | None = None) -> None:
+                      given: Mapping[str, Any] | None = None,
+                      step: str = "fill") -> None:
         if given is None:
             found = found_or_failed(names)
             if found is None:
@@ -3052,7 +3057,7 @@ def run_agent(
             # for each of its variables (covering), also a fill that the
             # card loop starts. Before, every variable was in the find.
             given = covering(found, names)
-        failed, stop, stopped = the_fill(names, note, given)
+        failed, stop, stopped = the_fill(names, note, given, step)
         # CHANGED (2026-10-06, Escape stops one variable): the variables that
         # the person stopped, from their receipts.
         by_person = [name for name in failed
@@ -4584,8 +4589,25 @@ def run_agent(
                     if entry.get("no_source"):
                         batch.remove(variable)
                         unresolved(variable, "no_source", entry.get("reason"))
-                if batch:
-                    fill_and_mark(batch, None, found)
+                # CHANGED (2026-10-21, tier 1 in one run): one fill for
+                # each fill group of the agent (schema_catalog.fill_groups),
+                # one after the other, with no question between them. Tier 1
+                # has two groups: fill 1 ends with lstatus and icls_v, and
+                # fill 2 holds the variables that need lstatus. Each fill is
+                # a new session with no conversation of the other. the_fill
+                # reads saved_batch_proposals at its start, so fill 2 gets
+                # the accepted drafts of fill 1, lstatus included. Every
+                # other agent has one group, so its fill does not change.
+                # Before, tier 1 had one fill for the whole batch. Owner,
+                # 2026-10-20: "i dont want to approv elstatus, i want it in
+                # one run.. all of them".
+                groups = [names for group in schema_catalog.fill_groups(section)
+                          for names in [[name for name in batch if name in group]]
+                          if names]
+                for number, names in enumerate(groups, 1):
+                    fill_and_mark(names, None, found,
+                                  f"fill {number} of {len(groups)}"
+                                  if len(groups) > 1 else "fill")
                 for variable, note in small:
                     fill_and_mark([variable], note, found)
         shown: set[tuple[str, ...]] = set()

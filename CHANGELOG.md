@@ -20,6 +20,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Tier 1 fills its variables in two sessions in one run (hash: pending)
+
+What changed: the **Tier 1** run has one find and then two **fill
+sessions**, one after the other in the same run. The run does not stop
+between them, and it asks you nothing between them.
+
+- Fill 1 drafts hhid, pid, weight, weight_q, age, ed_mod_age, educat7,
+  minlaborage, lstatus and icls_v.
+- Fill 2 drafts every other Tier 1 variable: empstat, ocusec, whours,
+  wage_no_compen, unitwage and the industry and occupation variables. Each
+  of them needs lstatus.
+- Fill 2 is a new session. Its requests hold none of the conversation of
+  fill 1, so the early variables leave its requests. It gets the accepted
+  drafts of fill 1, lstatus included, so a draft of fill 2 can refer to the
+  lstatus draft before you approve lstatus.
+- The find stays one find for all Tier 1 variables. Each fill gets the find
+  entries of its own variables.
+- The cards still come at the end of the run, in the same order, with the
+  lstatus card before the cards that need it. No new flag was added for a
+  child whose parent changes on its card. The run already counts a child
+  whose approval used an earlier result of its parent as stale.
+- Each fill can make up to 20 requests. A first Tier 1 run can make at most
+  200 + 20 + 20 = 240 requests. It was 220.
+- The instructions of the fill say that, in the second fill, a listed
+  variable with no task in the conversation has its draft from the first
+  fill.
+
+Why: the owner, 2026-10-20: "Lets make sure that after we harmonize
+lstatus, we remove the cache from all previous ones before lstatus", then
+"i dont want to approv elstatus, i want it in one run.. all of them, create
+different agents, just separate it idk but split the processes but not
+necessarily it stops then i approve then run again".
+
+What you will see: the Tier 1 plan page says "One shared find, then two
+fills in one run with no stop" and "At most 240 requests
+for these three harmonization sessions". The fill row says "Two sessions,
+one after the other, at most 20 requests each". The live line names "fill
+1 of 2" and "fill 2 of 2", and each fill prints its own "TIER1 proposals
+received" line. A rerun after a stop in fill 2 runs fill 2 again only.
+A section run, for example JOB or WAGE, still has one fill. No saved work
+changes.
+
 ## Tier 1 also harmonizes ocusec, whours, wage_no_compen and unitwage (hash: pending)
 
 What changed: **Tier 1** has four more variables. `ocusec` (the sector of

@@ -1691,8 +1691,12 @@ It covers 16 priority variables: weight, age, hhid, pid, ed_mod_age,
 educat7, minlaborage, lstatus, empstat, ocusec, whours, industrycat_isic,
 industrycat10, occup_isco, occup and wage_no_compen. It also covers their
 seven supporting variables: weight_q, industry_orig, occup_orig, icls_v,
-isic_version, isco_version and unitwage. One shared find session and one shared fill
-session serve the whole selection. The existing cards still appear one by
+isic_version, isco_version and unitwage. One shared find session serves the
+whole selection. Two fill sessions follow, one after the other in the same
+run, with no stop and no approval between them. The first fill ends with
+lstatus and icls_v. The second fill is a new session with no conversation of
+the first, for the variables that need lstatus. It gets the accepted drafts
+of the first fill, lstatus included. The existing cards still appear one by
 one, with required parents first, and the automatic education, industry
 and occupation outputs follow their parents. A saved proposal may refer to
 another tier variable that is not approved yet. Code waits for that actual
@@ -1707,6 +1711,11 @@ and does not automatically finalize the complete do-file.
 > Changed on 2026-10-21: ocusec, whours, wage_no_compen and unitwage joined
 > Tier 1. Owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec and
 > wage_no_compen?", then "Yes also unit wage". empstat was already in it.
+>
+> Changed on 2026-10-21: the one fill became two fills in the same run.
+> Owner, 2026-10-20: "i dont want to approv elstatus, i want it in one run..
+> all of them, create different agents, just separate it idk but split the
+> processes but not necessarily it stops then i approve then run again".
 
 **Start steps.** The steps of a session before its request 1. The live line
 names each one with its running seconds, for example "signing in (3 s)".
