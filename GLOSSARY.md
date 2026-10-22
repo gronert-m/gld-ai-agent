@@ -700,17 +700,42 @@ readiness, prep, plan and doc-check chats and wba show it
 (`Codes/readiness/chat_status.py`). Added on 2026-10-15 (owner: "it should
 update me whats happening").
 
+**Chat box.** The frame across the window where a person types a chat
+message on a terminal, as in Claude Code. It starts one line high and grows
+as the person types or pastes, and a long line wraps inside it. The first
+line starts with "> ". The empty box shows a grey placeholder, for example
+"Ask the agent about this card, or press Enter to end the talk" in [s]. One
+grey hint line under the box names the main keys. After Enter, the box goes
+away, and the message shows as "you  <text>".
+
+The box has the keys of Claude Code. Enter sends the message. Shift+Enter
+(Windows Terminal), Ctrl+J, Esc+Enter, or a backslash then Enter starts a
+new line. Esc Esc and Ctrl+C clear the draft and keep it in the history, so
+Up gives it back. Ctrl+D in an empty box ends the input. The editing keys
+are Ctrl+A, Home, Ctrl+E, End, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Backspace,
+Ctrl+Y, Alt+B, Alt+F, Alt+D, Ctrl+Left, Ctrl+Right, Ctrl+_ and Ctrl+Z
+(undo, Windows only), Up, Down, Ctrl+R (search), Ctrl+L (draw again), and
+Shift with an arrow, Home or End (select).
+
+While the agent works, the box is hidden, and the **live line** shows. The
+readiness, prep, plan and doc-check chats, wba and the [s] talk use the box
+(`ui.ask_message` in `Codes/readiness/ui.py`, with the `prompt_toolkit`
+package). The table of keys is in `docs/setup-guide.md`. Added on
+2026-10-22 (owner: "like use the same shortcuts as claduecode").
+
 **Multi-line message.** A chat message that holds more than one line, for
-example a block of code. Enter sends the message. Alt+Enter or Ctrl+J
+example a block of code. The person types it in the **chat box**.
+Shift+Enter (Windows Terminal), Ctrl+J, Esc+Enter, or a backslash then Enter
 starts a new line, and a paste keeps its line breaks. The readiness, prep,
 plan and doc-check chats, wba and the [s] talk read their messages this way
 on a terminal (`ui.ask_message` in `Codes/readiness/ui.py`, with the
-`prompt_toolkit` package). A pipe, the mailbox, the tests and a terminal
-with no `prompt_toolkit` read one line per message, as before. A yes
-question, a card key and a number choice always read one line. An empty
-message (only spaces and line breaks) means what an empty line meant: in
-[s], it ends the talk. Added on 2026-10-16 (owner: "yes, i want that alt +
-enter for a new line that makes sense").
+`prompt_toolkit` package). Until 2026-10-22, Alt+Enter or Ctrl+J started the
+new line, and Ctrl+C at the question stopped the chat. A pipe, the mailbox,
+the tests and a terminal with no `prompt_toolkit` read one line per message,
+as before. A yes question, a card key and a number choice always read one
+line. An empty message (only spaces and line breaks) means what an empty
+line meant: in [s], it ends the talk. Added on 2026-10-16 (owner: "yes, i
+want that alt + enter for a new line that makes sense").
 
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.
@@ -2028,12 +2053,14 @@ asks again. Each cut request gets a request-log row with the status
 `interrupted`. A reply that comes after the cut is discarded and changes
 nothing. When the next message comes before the cut request ends, the
 screen says "The stopped request still runs. This message waits until it
-ends." Ctrl-C stops the run, at the question and while the agent works,
-and the completed work is kept (on Windows, Ctrl-C copies text, and
-Ctrl-Break stops the run). Since 2026-10-02 (owner: "can we not use
-control C to stop one message can we use escape?"); before, a Ctrl-C cut
-the message, and a second Ctrl-C within 2 seconds stopped the run. During a
-**fill session**, Escape is a **variable stop** instead.
+ends." Ctrl-C stops the run while the agent works, and the completed
+work is kept (on Windows, Ctrl-C copies text, and Ctrl-Break stops the
+run). Since 2026-10-02 (owner: "can we not use control C to stop one
+message can we use escape?"); before, a Ctrl-C cut the message, and a
+second Ctrl-C within 2 seconds stopped the run. At the question, the
+message is typed in the **chat box**, where Ctrl+C clears the draft (since
+2026-10-22). During a **fill session**, Escape is a **variable stop**
+instead.
 
 **Variable stop.** The stop of one variable with the Escape key while the
 paid fill of an agent runs. The fill has one slot for each variable of its

@@ -8,6 +8,10 @@ gateway of the readiness tests. The keys go in through the pipe input of
 prompt_toolkit, with its dummy output. Every file and message here is
 invented. No model call and no network call happen. Each rule is tested in
 both directions.
+
+CHANGED (2026-10-22, chat box): the hint line of the keys sits under the
+chat box (ui.message_hint), so the banner has no hint line, and the box
+shows wba.PLACEHOLDER.
 """
 from __future__ import annotations
 
@@ -89,15 +93,17 @@ class WbaMultilineTests(unittest.TestCase):
         return buffer.getvalue(), client
 
     @unittest.skipUnless(HAS_TOOLKIT, "prompt_toolkit is not installed")
-    def test_ctrl_j_sends_a_two_line_message_and_the_hint_shows_once(self):
+    def test_ctrl_j_sends_a_two_line_message_with_no_banner_hint(self):
         from prompt_toolkit.application import create_app_session  # noqa: PLC0415
         from prompt_toolkit.input import create_pipe_input  # noqa: PLC0415
         from prompt_toolkit.output import DummyOutput  # noqa: PLC0415
 
         keys = iter(["line one\nline two\r"])
         real = ui.ask_message
+        seen: list = []
 
         def one_message(prompt, **kwargs):
+            seen.append((prompt, kwargs))
             # Each message has its own pipe, which ends after its keys, so
             # a key that fails gives EOFError and never a wait.
             with create_pipe_input() as pipe, \
@@ -117,8 +123,15 @@ class WbaMultilineTests(unittest.TestCase):
         ask.assert_not_called()
         self.assertEqual(1, len(client.requests))
         self.assertIn(TWO_LINES, texts(client.requests[0]["input"]))
-        self.assertEqual(["BANNER", ui.MULTILINE_HINT], text.splitlines()[:2])
-        self.assertEqual(1, text.count(ui.MULTILINE_HINT))
+        # CHANGED (2026-10-22, chat box): the banner has no hint line. The
+        # hint is in the box, which writes to the output of prompt_toolkit,
+        # never to stdout. The test checked one hint line under the banner.
+        self.assertEqual("BANNER", text.splitlines()[0])
+        self.assertNotIn("new line", text)
+        self.assertNotIn("Alt+Enter", text)
+        self.assertEqual([("wba> ", {"placeholder": wba.PLACEHOLDER})] * 2,
+                         seen)
+        self.assertEqual("Ask wba about this workspace", wba.PLACEHOLDER)
 
     def test_a_pipe_reads_one_line_and_shows_no_hint(self):
         # The other direction: no terminal, so the message is ui.ask and
@@ -136,7 +149,10 @@ class WbaMultilineTests(unittest.TestCase):
             text, client = self.run_main(["The invented reply."], stack)
         self.assertEqual(1, len(client.requests))
         self.assertIn("one line", texts(client.requests[0]["input"]))
-        self.assertNotIn(ui.MULTILINE_HINT, text)
+        # CHANGED (2026-10-22, chat box): the old hint constant is gone, so
+        # the test checks the words of the new hint line.
+        self.assertNotIn(ui.message_hint(), text)
+        self.assertNotIn("new line", text)
 
     def test_the_gates_still_ask_with_ui_ask(self):
         # A yes question reads one line: the default confirm of each gated

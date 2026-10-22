@@ -585,17 +585,40 @@ The screen goes through these steps:
 6. **The verdict.** The screen shows `READY for harmonization-prep` or
    `NOT READY`, with the open items. A ready survey also gets a `next` line
    with the command to run.
-7. **The chat.** The chat opens with the prompt `you>`. You can ask about the
-   survey and its reports. Each answer is billable. Type `exit` to leave.
-   In every chat and in the [s] talk of a card, Enter sends the message, and
-   Alt+Enter or Ctrl+J starts a new line. A paste keeps its lines. Windows
-   Terminal uses Alt+Enter for full screen by default. To free the key, open
-   **Settings**, then **Actions**, find **Toggle fullscreen**, and delete its
-   Alt+Enter key. Ctrl+J always works. The keys need the `prompt_toolkit`
-   package. The installer of [windows-install.md](windows-install.md)
-   installs it. In a checkout of step 4, type
-   `python -m pip install prompt_toolkit==3.0.51`. Without the package, each
-   message is one line.
+7. **The chat.** The chat opens with a box for your message. Without the box,
+   the prompt is `you>`. You can ask about the survey and its reports. Each
+   answer is billable. Type `exit` to leave.
+   In every chat and in the [s] talk of a card, you type the message in a
+   box, as in Claude Code. The box grows as you type, and a long line wraps
+   inside it. A grey line under the box names the main keys. Enter sends the
+   message. A paste keeps its lines. The table gives the other keys. The
+   keys need the `prompt_toolkit` package. The installer of
+   [windows-install.md](windows-install.md) installs it. In a checkout of
+   step 4, type `python -m pip install prompt_toolkit==3.0.51`. Without the
+   package, each message is one line.
+
+   | Key | What it does |
+   |---|---|
+   | Enter | It sends the message. |
+   | Shift+Enter, Ctrl+J | It starts a new line. Shift+Enter works in Windows Terminal. Ctrl+J works in every terminal. |
+   | `\` then Enter | It starts a new line, and the `\` goes away. This works in every terminal. |
+   | Ctrl+A, Home | It goes to the start of the line. |
+   | Ctrl+E, End | It goes to the end of the line. |
+   | Alt+B, Ctrl+Left | It goes one word back. |
+   | Alt+F, Ctrl+Right | It goes one word forward. |
+   | Ctrl+K | It deletes the text from the cursor to the end of the line. |
+   | Ctrl+U | It deletes the text from the cursor to the start of the line. Press it again to delete the earlier lines. |
+   | Ctrl+W | It deletes the text back to the previous space. |
+   | Ctrl+Backspace | It deletes the previous word. |
+   | Alt+D | It deletes the text to the end of the word. |
+   | Ctrl+Y | It pastes the text that Ctrl+K, Ctrl+U or Ctrl+W deleted last. |
+   | Ctrl+_ (Ctrl+Shift+-), Ctrl+Z | It undoes the last change. Ctrl+Z undoes on Windows only. |
+   | Shift+Left, Shift+Right, Shift+Home, Shift+End, Ctrl+Shift+Left, Ctrl+Shift+Right | It selects text. Typing replaces the selection, and Backspace or Delete removes it. On many laptops, Fn+Shift+Left is Shift+Home. |
+   | Up, Down | It moves between the lines of the message. Then it goes through your earlier messages of this chat. |
+   | Ctrl+R | It searches your earlier messages. |
+   | Esc Esc, Ctrl+C | It clears the message, and Up gives it back. In the box, Ctrl+C does not stop the chat. Type `exit` to leave a chat. |
+   | Ctrl+D | It deletes the character after the cursor. In an empty box, it ends the chat or the talk. |
+   | Ctrl+L | It draws the box again. |
 
 The results are in `Work\harmonization-readiness` in the harmonized folder.
 The `metadata` folder holds the data check reports. The `docreview` folder

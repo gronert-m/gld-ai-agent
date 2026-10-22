@@ -57,6 +57,11 @@ from short_paths import (display_path_text, durable_screen, durable_text,
 from survey_paths import survey_folder_of
 
 MAX_REPORT_CHARS = 40_000
+# The grey text of the empty chat box of each stage (ui.ask_message).
+# Added (2026-10-22, chat box).
+CHAT_PLACEHOLDERS = {"readiness": "Ask about the readiness reports",
+                     "plan": "Ask the planning agent",
+                     "prep": "Ask the prep agent"}
 # Where the mountable tool packs live. A module constant so a test can point
 # it at an empty folder.
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
@@ -2918,9 +2923,9 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
                       stage, "Harmonization-prep agent")
     ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
               "Ask a question, or 'exit'.")
-    # CHANGED (2026-10-16, multi-line messages): one dim line of the keys
-    # of a message, on a terminal that reads several lines.
-    ui.multiline_hint()
+    # CHANGED (2026-10-22, chat box): the banner has no hint line of the
+    # keys. The hint line sits under the chat box (ui.message_hint).
+    placeholder = CHAT_PLACEHOLDERS.get(stage, CHAT_PLACEHOLDERS["prep"])
     findings = getattr(args, "findings", None) or []
     print_context(findings)
     print("Answering sends report text from the given folders (up to "
@@ -2956,7 +2961,9 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
             # CHANGED (2026-10-16, multi-line messages): a message can hold
             # several lines (ui.ask_message). It read one line with ui.ask,
             # so a paste of several lines sent only its first line.
-            user = ui.ask_message("you> ").strip()
+            # CHANGED (2026-10-22, chat box): the box shows the placeholder
+            # of the stage.
+            user = ui.ask_message("you> ", placeholder=placeholder).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break

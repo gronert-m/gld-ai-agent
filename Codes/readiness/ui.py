@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 import textwrap
+import types
 import warnings
 from typing import Any
 
@@ -760,20 +761,49 @@ def _question_style() -> str:
         return "cyan"
 
 
-# A chat message of several lines. Added (2026-10-16, multi-line messages).
-# Owner, 2026-10-16: "What if i want to do another line? like i want to
-# write a code and show it but the code has multiple lines", and "yes, i
-# want that alt + enter for a new line that makes sense". Windows Terminal
-# and the old console use Alt+Enter for full screen by default, so Ctrl+J
-# gives a new line too. Ctrl+J works in every terminal.
-MULTILINE_HINT = "Enter sends. Alt+Enter or Ctrl+J starts a new line."
-MULTILINE_FAILED = ("The multi-line input stopped ({error}). Each message is "
-                    "one line from now on.")
+# The chat box of a message. Added (2026-10-16, multi-line messages) as a
+# prompt of several lines. Owner, 2026-10-16: "What if i want to do another
+# line? like i want to write a code and show it but the code has multiple
+# lines".
+#
+# CHANGED (2026-10-22, chat box). Owner, 2026-10-22: "i want it to be like
+# the way you can type in Claude Code CLi in powershell ... Like its typing
+# in this chat box rather than typing in powershell", and "same as claude
+# code keys noh? Like here shift + enter gives me a new line... fn+ shift
+# highligtsh all the text before cursor, right? like use the same shortcuts
+# as claduecode". The message box is a frame across the window with "> "
+# inside, a grey placeholder and one hint line under it (_message_box).
+# The keys are the keys of Claude Code (_box_keys). The hint line under the
+# box replaces the hint line of the banner (multiline_hint and
+# MULTILINE_HINT are gone).
+MULTILINE_FAILED = ("The chat box stopped ({error}). Each message is one "
+                    "line from now on.")
+# The hint under the box. Windows Terminal (WT_SESSION) gives Shift+Enter
+# to the program, so the hint names it there. Ctrl+J works in every
+# terminal.
+BOX_HINT = ("Enter sends   {new_line} new line   Esc Esc clears   "
+            "Up earlier messages")
+# The placeholder of a box when the caller gives none.
+BOX_PLACEHOLDER = "Type a message"
+# The start of the first line inside the box. The later lines start with
+# as many spaces.
+BOX_PROMPT = "> "
+# After Enter the box goes away, and the message shows as "you  <text>".
+# The later lines of the message start under its first character.
+ECHO_LABEL = "you"
+ECHO_GAP = "  "
+# The frame when the glyphs of theme.py give none (a plain screen): the
+# four corners (top left, top right, bottom left, bottom right), the
+# horizontal line and the vertical line.
+ASCII_FRAME = ("+", "+", "+", "+", "-", "|")
+# The grey of the frame, the placeholder and the hint.
+_GREY = "ansibrightblack"
+# The seconds that a lone Escape waits for the rest of a key (_message_box).
+ESCAPE_WAIT = 0.1
 # True after an error inside prompt_toolkit. The later messages then read
 # one line with ask().
 _MULTILINE_OFF = False
-# Ctrl+Z ends the input on Windows, as with input(). Elsewhere it stops the
-# program, as in a shell.
+# Ctrl+Z undoes on Windows. Elsewhere it stops the program, as in a shell.
 _WINDOWS = os.name == "nt"
 # The messages of this run, so the up arrow gives an earlier message as the
 # console of the old input() did. None until the first message.
@@ -784,6 +814,20 @@ _ANSI_COLORS = frozenset({
     "gray", "brightblack", "brightred", "brightgreen", "brightyellow",
     "brightblue", "brightmagenta", "brightcyan"})
 _TOOLKIT_WORDS = frozenset({"bold", "italic", "underline", "reverse"})
+
+# The Windows key events that the key reader of prompt_toolkit
+# (prompt_toolkit/input/win32.py) reads as another key. It reads
+# Shift+Enter as Enter, and Ctrl+Backspace as Backspace.
+VK_BACK = 0x08
+VK_RETURN = 0x0D
+_SHIFT_PRESSED = 0x0010
+_CTRL_PRESSED = 0x0008 | 0x0004  # the left and the right Ctrl key
+_KEY_EVENT = 1  # the EventType of a key event in an INPUT_RECORD
+NEW_LINE_KEY = "new line"
+WORD_BACK_KEY = "previous word"
+# The text that the VT key reader gets for each key: Ctrl+J, and Escape
+# then Backspace (Alt+Backspace deletes the previous word).
+_VT_TEXT = {NEW_LINE_KEY: "\n", WORD_BACK_KEY: "\x1b\x7f"}
 
 
 def _tty(stream: Any) -> bool:
@@ -810,16 +854,142 @@ def _toolkit() -> Any:
 
 
 def multiline_ready() -> bool:
-    """True when ask_message reads a message of several lines."""
+    """True when ask_message shows the chat box."""
     return _toolkit() is not None
 
 
-def multiline_hint() -> None:
-    """The one dim line of the keys of a message, for the opening banner of
-    a chat. Nothing when ask_message reads one line, because the keys then
-    do nothing."""
-    if multiline_ready():
-        styled(MULTILINE_HINT, "dim")
+def message_hint(environ: Any = None) -> str:
+    """The hint line under the box. Windows Terminal (the WT_SESSION
+    variable is set) names Shift+Enter for the new line, and every other
+    terminal names Ctrl+J. Added (2026-10-22, chat box)."""
+    env = os.environ if environ is None else environ
+    new_line = "Shift+Enter" if env.get("WT_SESSION") else "Ctrl+J"
+    return BOX_HINT.format(new_line=new_line)
+
+
+def box_lines(plain: bool = False, glyph_set: str | None = None
+              ) -> tuple[str, ...]:
+    """The six lines of the frame: the four corners (top left, top right,
+    bottom left, bottom right), the horizontal line and the vertical line.
+
+    The glyph set of theme.py decides: Windows Terminal and every other
+    platform get the rounded corners, the older Windows console gets the
+    square corners of code page 437 (its fonts lack the rounded ones), and
+    a plain screen (``plain``, a pipe, GLD_PLAIN) gets ASCII. Added
+    (2026-10-22, chat box)."""
+    try:
+        import theme  # noqa: PLC0415
+
+        name = "plain" if plain else (
+            glyph_set if glyph_set is not None else theme.glyph_set(sys.stdout))
+        marks = theme.GLYPH_SETS.get(name, {})
+        corners = str(marks.get("corners", ""))
+        hline, vline = str(marks.get("hline", "")), str(marks.get("vline", ""))
+    except Exception:  # noqa: BLE001 - the frame is only a display
+        return ASCII_FRAME
+    if len(corners) == 4 and len(hline) == 1 and len(vline) == 1:
+        return (*corners, hline, vline)
+    return ASCII_FRAME
+
+
+def windows_key(virtual_key: Any, control_state: Any) -> str | None:
+    """The key of one Windows key event that the box reads in its own way,
+    or None when the reading of prompt_toolkit stays.
+
+    NEW_LINE_KEY: Enter (VK_RETURN) with Shift and no Ctrl. prompt_toolkit
+    reads it as Enter, so it would send the message. WORD_BACK_KEY:
+    Backspace (VK_BACK) with Ctrl. prompt_toolkit reads it as Backspace.
+    Ctrl+Enter keeps the reading of prompt_toolkit (Escape, then Ctrl+J: a
+    new line). This function is pure, so a test checks it on every system.
+    Added (2026-10-22, chat box)."""
+    try:
+        key, state = int(virtual_key), int(control_state)
+    except (TypeError, ValueError):
+        return None
+    if key == VK_RETURN and state & _SHIFT_PRESSED \
+            and not state & _CTRL_PRESSED:
+        return NEW_LINE_KEY
+    if key == VK_BACK and state & _CTRL_PRESSED:
+        return WORD_BACK_KEY
+    return None
+
+
+def _record_key(record: Any) -> str | None:
+    """windows_key for one INPUT_RECORD: None unless it is a key press."""
+    if getattr(record, "EventType", None) != _KEY_EVENT:
+        return None
+    event = getattr(getattr(record, "Event", None), "KeyEvent", None)
+    if event is None or not getattr(event, "KeyDown", False):
+        return None
+    return windows_key(getattr(event, "VirtualKeyCode", None),
+                       getattr(event, "ControlKeyState", None))
+
+
+def _parameters(function: Any) -> int | None:
+    """The number of parameters of a callable, or None."""
+    import inspect  # noqa: PLC0415
+
+    try:
+        return len(inspect.signature(function).parameters)
+    except (TypeError, ValueError):
+        return None
+
+
+def hook_windows_keys(source: Any) -> bool:
+    """Make the Windows key reader of ``source`` (the input of
+    prompt_toolkit) read Shift+Enter as Ctrl+J (a new line) and
+    Ctrl+Backspace as Alt+Backspace (delete the previous word). True when
+    the hook is in place.
+
+    Added (2026-10-22, chat box). The hook changes the reader of this one
+    input, never the library. It knows the two readers of prompt_toolkit:
+    the classic reader (ConsoleInputReader, method _event_to_key_presses)
+    and the VT reader of version 3.0.48 and later (Vt100ConsoleInputReader,
+    method _get_keys, which gives the text of each key to a VT parser).
+    With any other shape it changes nothing and gives False. The backslash
+    then Enter and Ctrl+J still give a new line."""
+    reader = getattr(source, "console_input_reader", None)
+    if reader is None or getattr(reader, "_gld_box_keys", False):
+        return False
+    try:
+        from prompt_toolkit.key_binding.key_processor import (  # noqa: PLC0415
+            KeyPress)
+        from prompt_toolkit.keys import Keys  # noqa: PLC0415
+
+        classic = getattr(reader, "_event_to_key_presses", None)
+        records = getattr(reader, "_get_keys", None)
+        if callable(classic) and _parameters(classic) == 1:
+            def event_to_key_presses(event: Any) -> Any:
+                name = windows_key(getattr(event, "VirtualKeyCode", None),
+                                   getattr(event, "ControlKeyState", None))
+                if name == NEW_LINE_KEY:
+                    return [KeyPress(Keys.ControlJ, "\n")]
+                if name == WORD_BACK_KEY:
+                    return [KeyPress(Keys.Escape, "\x1b"),
+                            KeyPress(Keys.ControlH, "\x7f")]
+                return classic(event)
+
+            reader._event_to_key_presses = event_to_key_presses
+        elif (callable(records) and hasattr(reader, "_vt100_parser")
+              and _parameters(records) == 2):
+            one = types.SimpleNamespace(value=1)
+
+            def get_keys(read: Any, input_records: Any) -> Any:
+                for index in range(read.value):
+                    record = input_records[index]
+                    name = _record_key(record)
+                    if name is None:
+                        yield from records(one, [record])
+                    else:
+                        yield _VT_TEXT[name]
+
+            reader._get_keys = get_keys
+        else:
+            return False
+        reader._gld_box_keys = True
+    except Exception:  # noqa: BLE001 - the keys of prompt_toolkit stay
+        return False
+    return True
 
 
 def _toolkit_style(color: bool | None = None) -> str:
@@ -839,38 +1009,58 @@ def _toolkit_style(color: bool | None = None) -> str:
     return " ".join(words)
 
 
-def continuation_indent(width: int, columns: int) -> str:
-    """The start of a continuation line: spaces under the start of the
-    text. A prompt wider than half of the screen (the [s] question) gives
-    no spaces, so each line keeps the width of the screen."""
-    return " " * width if 0 < width and 2 * width <= columns else ""
+def _clear_draft(buffer: Any) -> None:
+    """Esc Esc and Ctrl+C: the box becomes empty. A draft with text goes to
+    the history first, so the up arrow gives it back."""
+    if buffer.text.strip():
+        buffer.reset(append_to_history=True)
+    elif buffer.text:
+        buffer.reset()
 
 
-def _message_session(toolkit: Any) -> Any:
-    """A prompt_toolkit session for one message. Enter sends it. Alt+Enter
-    (Escape then Enter) and Ctrl+J give a new line. The Windows console
-    gives Ctrl+J and Ctrl+Enter as Escape then Ctrl+J. No key is bound to
-    that pair, so prompt_toolkit drops the Escape, and Ctrl+J gives the new
-    line (a test keeps it). A paste keeps its line breaks and does not
-    send: the default binding of a bracketed paste, and the paste of the
-    Windows console, inserts the text. Tab inserts a tab, as in input(),
-    because prompt_toolkit drops it with no completer, and a tab shows as
-    spaces, not as "^I". Ctrl+C raises
-    KeyboardInterrupt,
-    and Ctrl+D in an empty message raises EOFError. On Windows, Ctrl+Z in
-    an empty message raises EOFError, as Ctrl+Z and Enter did for
-    input()."""
-    global _MESSAGE_HISTORY
-    from prompt_toolkit.application import get_app  # noqa: PLC0415
-    from prompt_toolkit.history import InMemoryHistory  # noqa: PLC0415
+def _box_keys() -> Any:
+    """The keys of the box that differ from the emacs keys of
+    prompt_toolkit. They sit on the text of the box, so they come before
+    the defaults, and they do nothing while Ctrl+R searches.
+
+    Enter sends the message. A backslash before the cursor and then Enter
+    gives a new line, and the backslash goes away. Shift+Enter (Windows,
+    hook_windows_keys), Ctrl+J and Esc+Enter give a new line. The Windows
+    console gives Ctrl+J and Ctrl+Enter as Escape then Ctrl+J. No key is
+    bound to that pair, so prompt_toolkit drops the Escape, and Ctrl+J gives
+    the new line. Tab inserts a tab, because prompt_toolkit drops it with
+    no completer. Esc Esc and Ctrl+C clear the draft (_clear_draft); in an
+    empty box they do nothing. Ctrl+D deletes the character after the
+    cursor, and in an empty box it ends the input (EOFError). Ctrl+L draws
+    the box again. Delete removes a selection. Ctrl+Backspace deletes the
+    previous word: on Windows through hook_windows_keys, and elsewhere as
+    the "\\x08" that most terminals send for it (Backspace sends "\\x7f").
+    Ctrl+Z undoes on Windows. Elsewhere it stops the program, as in a
+    shell.
+
+    The defaults of prompt_toolkit give the other keys: Ctrl+A and Home,
+    Ctrl+E and End, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+B, Alt+F, Alt+D,
+    Ctrl+Left, Ctrl+Right, Ctrl+_ (undo), Up, Down, Ctrl+R and the selection
+    with Shift. A paste keeps its line breaks and does not send."""
+    from prompt_toolkit.filters import has_selection  # noqa: PLC0415
     from prompt_toolkit.key_binding import KeyBindings  # noqa: PLC0415
-    from prompt_toolkit.layout.processors import TabsProcessor  # noqa: PLC0415
+    from prompt_toolkit.key_binding.bindings.named_commands import (  # noqa: PLC0415
+        get_by_name)
+    from prompt_toolkit.utils import (  # noqa: PLC0415
+        suspend_to_background_supported)
 
     keys = KeyBindings()
 
     @keys.add("enter")
     def _send(event: Any) -> None:
-        event.current_buffer.validate_and_handle()
+        buffer = event.current_buffer
+        if buffer.document.char_before_cursor == "\\":
+            buffer.delete_before_cursor(1)
+            buffer.insert_text("\n")
+            return
+        if buffer.text.strip():
+            buffer.append_to_history()
+        event.app.exit(result=buffer.text)
 
     @keys.add("escape", "enter")
     @keys.add("c-j")
@@ -881,26 +1071,177 @@ def _message_session(toolkit: Any) -> Any:
     def _tab(event: Any) -> None:
         event.current_buffer.insert_text("\t")
 
-    if _WINDOWS:
-        @keys.add("c-z")
-        def _end(event: Any) -> None:
-            if not event.current_buffer.text:
-                event.app.exit(exception=EOFError)
+    @keys.add("escape", "escape")
+    @keys.add("c-c")
+    def _clear(event: Any) -> None:
+        _clear_draft(event.current_buffer)
 
-    def _continuation(width: int, _line: int, _wrap: int) -> str:
-        try:
-            columns = get_app().output.get_size().columns
-        except Exception:  # noqa: BLE001 - the screen width of the os
-            columns = shutil.get_terminal_size().columns
-        return continuation_indent(width, columns)
+    @keys.add("c-d")
+    def _delete_or_end(event: Any) -> None:
+        buffer = event.current_buffer
+        if buffer.text:
+            buffer.delete(1)
+        else:
+            event.app.exit(exception=EOFError)
+
+    @keys.add("c-l")
+    def _redraw(event: Any) -> None:
+        event.app.renderer.erase()
+        event.app.invalidate()
+
+    @keys.add("delete", filter=has_selection)
+    def _cut(event: Any) -> None:
+        event.current_buffer.cut_selection()
+
+    @keys.add("c-h", filter=~has_selection,
+              save_before=lambda event: not event.is_repeat)
+    def _backspace(event: Any) -> None:
+        word = not _WINDOWS and event.data == "\x08"
+        get_by_name("backward-kill-word" if word
+                    else "backward-delete-char").call(event)
+
+    if _WINDOWS:
+        @keys.add("c-z", save_before=lambda event: False)
+        def _undo(event: Any) -> None:
+            event.current_buffer.undo()
+    else:
+        @keys.add("c-z")
+        def _suspend(event: Any) -> None:
+            if suspend_to_background_supported():
+                event.app.suspend_to_background()
+
+    return keys
+
+
+def _frame(body: Any, lines: tuple[str, ...]) -> Any:
+    """``body`` inside a frame of ``lines`` (box_lines), with one space on
+    each side, across the width of the window."""
+    from prompt_toolkit.layout.containers import (  # noqa: PLC0415
+        HSplit, VSplit, Window)
+
+    top_left, top_right, bottom_left, bottom_right, hline, vline = lines
+
+    def fill(char: str, width: int | None = None,
+             height: int | None = None) -> Any:
+        return Window(char=char, width=width, height=height,
+                      style="class:frame")
+
+    return HSplit([
+        VSplit([fill(top_left, 1, 1), fill(hline, height=1),
+                fill(top_right, 1, 1)], height=1),
+        VSplit([fill(vline, 1), Window(width=1), body, Window(width=1),
+                fill(vline, 1)]),
+        VSplit([fill(bottom_left, 1, 1), fill(hline, height=1),
+                fill(bottom_right, 1, 1)], height=1),
+    ])
+
+
+def _message_box(color: bool | None, placeholder: str) -> Any:
+    """The prompt_toolkit Application of one message: the chat box.
+
+    Added (2026-10-22, chat box). It replaces the PromptSession of
+    _message_session. The box is a frame across the window (_frame). It is
+    one line high at the start and grows as the person types or pastes.
+    A long line wraps inside it. The first line starts with "> " in the
+    question color (_toolkit_style), and the later lines start under the
+    text. The empty box shows ``placeholder`` in grey. Ctrl+R shows its
+    search line under the box. One grey hint line (message_hint) closes
+    the box. The application does not take the full screen, and the box
+    goes away when the input ends (erase_when_done). ``color`` False (the
+    plain screen) gives no color: the frame is ASCII and the placeholder
+    and the hint have no grey. The keys are _box_keys, and an outside
+    SIGINT raises KeyboardInterrupt, as in the old session."""
+    global _MESSAGE_HISTORY
+    from prompt_toolkit.application import Application  # noqa: PLC0415
+    from prompt_toolkit.buffer import Buffer  # noqa: PLC0415
+    from prompt_toolkit.filters import Condition  # noqa: PLC0415
+    from prompt_toolkit.history import InMemoryHistory  # noqa: PLC0415
+    from prompt_toolkit.key_binding import KeyBindings  # noqa: PLC0415
+    from prompt_toolkit.layout import Layout  # noqa: PLC0415
+    from prompt_toolkit.layout.containers import HSplit, Window  # noqa: PLC0415
+    from prompt_toolkit.layout.controls import (  # noqa: PLC0415
+        BufferControl, FormattedTextControl)
+    from prompt_toolkit.layout.processors import (  # noqa: PLC0415
+        AfterInput, ConditionalProcessor, TabsProcessor)
+    from prompt_toolkit.output.color_depth import ColorDepth  # noqa: PLC0415
+    from prompt_toolkit.styles import Style  # noqa: PLC0415
+    from prompt_toolkit.widgets import SearchToolbar  # noqa: PLC0415
 
     if _MESSAGE_HISTORY is None:
         _MESSAGE_HISTORY = InMemoryHistory()
-    return toolkit.PromptSession(
-        multiline=True, key_bindings=keys, prompt_continuation=_continuation,
-        history=_MESSAGE_HISTORY, reserve_space_for_menu=0,
-        enable_suspend=not _WINDOWS,
-        input_processors=[TabsProcessor(char1=" ", char2=" ")])
+    plain = not (_rich() if color is None else color)
+    question = _toolkit_style(color)
+    grey = "" if plain else _GREY
+    buffer = Buffer(multiline=True, history=_MESSAGE_HISTORY)
+    search = SearchToolbar(ignore_case=True)
+    processors: list[Any] = [TabsProcessor(char1=" ", char2=" ")]
+    if placeholder:
+        processors.append(ConditionalProcessor(
+            AfterInput(placeholder, style="class:placeholder"),
+            filter=Condition(lambda: not buffer.text)))
+    control = BufferControl(buffer=buffer, input_processors=processors,
+                            search_buffer_control=search.control,
+                            key_bindings=_box_keys())
+    indent = " " * len(BOX_PROMPT)
+
+    def prefix(line: int, wrap: int) -> Any:
+        if line == 0 and wrap == 0:
+            return [("class:prompt", BOX_PROMPT)]
+        return [("", indent)]
+
+    text = Window(control, wrap_lines=True, get_line_prefix=prefix,
+                  dont_extend_height=True)
+    hint = Window(FormattedTextControl([("class:hint",
+                                         "  " + message_hint())]),
+                  wrap_lines=True, dont_extend_height=True)
+    app_keys = KeyBindings()
+
+    @app_keys.add("<sigint>")
+    def _stop(event: Any) -> None:
+        event.app.exit(exception=KeyboardInterrupt, style="class:aborting")
+
+    app = Application(
+        layout=Layout(HSplit([_frame(text, box_lines(plain)), search, hint]),
+                      focused_element=text),
+        key_bindings=app_keys,
+        style=Style.from_dict({"prompt": question, "you": question,
+                               "frame": grey, "placeholder": grey,
+                               "hint": grey}),
+        color_depth=ColorDepth.DEPTH_1_BIT if plain else None,
+        full_screen=False, erase_when_done=True, mouse_support=False)
+    # A lone Escape waits this long for the rest of a key (0.5 seconds in
+    # prompt_toolkit). The second Escape of Esc Esc then came with the next
+    # key, for example the up arrow, and that key ran before the history
+    # was back (_clear_draft). 0.1 seconds is the ttimeoutlen of Vim.
+    app.ttimeoutlen = ESCAPE_WAIT
+    if _WINDOWS:
+        hook_windows_keys(app.input)
+    return app
+
+
+def _echo(app: Any, text: str) -> None:
+    """The sent message above the place of the box: "you  <text>", with
+    each later line under the first character. Nothing for an empty
+    message. A failure of the print changes nothing: the message is
+    already read."""
+    lines = text.split("\n")
+    if not text.strip():
+        return
+    indent = " " * (len(ECHO_LABEL) + len(ECHO_GAP))
+    fragments = [("class:you", ECHO_LABEL), ("", ECHO_GAP + lines[0])]
+    for line in lines[1:]:
+        fragments.append(("", "\n" + indent + line))
+    try:
+        from prompt_toolkit import print_formatted_text  # noqa: PLC0415
+        from prompt_toolkit.formatted_text import FormattedText  # noqa: PLC0415
+
+        print_formatted_text(FormattedText(fragments), style=app.style,
+                             output=app.output, color_depth=app.color_depth)
+    except Exception:  # noqa: BLE001 - the echo is only a display
+        try:
+            print(ECHO_LABEL + ECHO_GAP + ("\n" + indent).join(lines))
+        except Exception:  # noqa: BLE001 - a closed stdout
+            pass
 
 
 @contextlib.contextmanager
@@ -928,8 +1269,9 @@ def _toolkit_notes_hidden() -> Any:
         sys.unraisablehook = previous
 
 
-def ask_message(prompt: str, *, color: bool | None = None) -> str:
-    """One chat message after the prompt. The message can hold several
+def ask_message(prompt: str, *, color: bool | None = None,
+                placeholder: str | None = None) -> str:
+    """One chat message in the chat box. The message can hold several
     lines, and it keeps its line breaks.
 
     Added (2026-10-16, multi-line messages). Use it only for a free-text
@@ -938,22 +1280,24 @@ def ask_message(prompt: str, *, color: bool | None = None) -> str:
     card key, a number choice and every other short answer read one line
     with ask().
 
-    On a terminal with prompt_toolkit, Enter sends the message, and
-    Alt+Enter, Ctrl+J or a paste give a new line (_message_session). The
-    prompt has the question color, as in ask(). Each continuation line
-    starts under the start of the text. The live line goes away before the
-    prompt and comes back after it, and the keys typed before the question
-    go away. These include the keys that prompt_toolkit read with the Enter
-    of the last message, for example the later lines of a paste with no
-    paste marks. Everywhere else the message is ask(prompt), as before: a pipe,
-    the mailbox, the tests, no prompt_toolkit, or an error inside
+    CHANGED (2026-10-22, chat box): on a terminal with prompt_toolkit, the
+    message is typed in a box (_message_box) with the keys of Claude Code
+    (_box_keys). ``placeholder`` is the grey text of the empty box
+    (BOX_PLACEHOLDER when None). Enter sends the message. The box then goes
+    away, and the message shows as "you  <text>" (_echo). The live line
+    goes away before the box and comes back after it, and the keys typed
+    before the question go away. These include the keys that prompt_toolkit
+    read with the Enter of the last message, for example the later lines of
+    a paste with no paste marks. ``color`` False shows the box with no
+    color, as the plain screen of the [s] talk does (_toolkit_style).
+
+    Everywhere else the message is ask(prompt), as before: a pipe, the
+    mailbox, the tests, no prompt_toolkit, or an error inside
     prompt_toolkit. That error gives one dim line and no traceback
     (_toolkit_notes_hidden), and the later messages then read one line.
-    ``color`` False shows the prompt with no color, as
-    the plain screen of the [s] talk does (_toolkit_style)."""
+    ``prompt`` shows only in that one-line read."""
     global _MULTILINE_OFF
-    toolkit = _toolkit()
-    if toolkit is None:
+    if _toolkit() is None:
         return ask(prompt)
     hold_live()
     _drop_pending_input()
@@ -962,12 +1306,17 @@ def ask_message(prompt: str, *, color: bool | None = None) -> str:
             from prompt_toolkit.input.typeahead import (  # noqa: PLC0415
                 clear_typeahead)
 
-            session = _message_session(toolkit)
+            app = _message_box(color, BOX_PLACEHOLDER if placeholder is None
+                               else placeholder)
             # prompt_toolkit keeps the keys that came in with the Enter of
             # the last message and gives them to the next read. Those keys
             # came before this question, so they go away too.
-            clear_typeahead(session.input)
-            return session.prompt([(_toolkit_style(color), prompt)])
+            clear_typeahead(app.input)
+            with contextlib.suppress(Exception):
+                sys.stdout.flush()
+            text = app.run()
+            _echo(app, text)
+            return text
         except (EOFError, KeyboardInterrupt):
             raise
         except Exception as error:  # noqa: BLE001 - read with ask()
