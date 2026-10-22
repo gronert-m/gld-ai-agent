@@ -302,3 +302,20 @@ def test_an_older_master_with_local_and_no_plan_writes_no_plan_either():
                        say=lines.append, runner_factory=mock.Mock(side_effect=AssertionError)) == 0, lines
         assert not (current / "plan.json").exists()
         assert (current / "local" / "comparison.json").is_file()
+
+
+def test_a_damaged_record_of_the_inputs_still_loads_the_saved_assessment():
+    """Added (2026-10-22, reuse review fix): a damaged "inputs" field gives
+    the no-record line, and Enter keeps the saved assessment."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pair, runner, arguments = _assessed_pair(tmp)
+        saved = json.loads((pair.reuse / "assessment.json").read_text())
+        saved["inputs"] = [{"kind": "data"}]
+        (pair.reuse / "assessment.json").write_text(json.dumps(saved))
+        lines = []
+        assert cli.run(arguments, ask=lambda _: "", say=lines.append,
+                       runner_factory=runner) == 0, lines
+        assert runner.call_count == 1
+        assert "The saved reuse assessment has no record of its inputs." in " ".join(lines)
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        assert any(row.get("assessment") for row in plan["variables"])

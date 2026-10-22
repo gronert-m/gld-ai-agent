@@ -366,9 +366,12 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
              "reference": result.reference.container.parent.resolve()}
     files, where = [], {}
     result.assessment_documents = copy.deepcopy(packet.get("documents") or [])
-    saved = assessment.get("inputs")
-    keep = ({compare_assessment.input_key(item) for item in saved}
-            if isinstance(saved, list) else set())
+    keep = set()
+    for item in assessment.get("inputs") or []:
+        try:
+            keep.add(compare_assessment.input_key(item))
+        except (KeyError, TypeError):
+            continue  # A damaged record already gave the "no record" flag.
     for name in ("variables", "new_source_review", "shared_setup"):
         for row in assessment.get(name) or []:
             keep |= compare_assessment.cited_keys(row, packet)
