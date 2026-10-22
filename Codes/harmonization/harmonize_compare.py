@@ -853,7 +853,8 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
                         "Find or Fill. You approve the resulting variable cards later.")
             screen.line(f"Billable: at most {compare_session.REQUEST_LIMIT} model requests. "
                         "Three consecutive responses without progress stop the session.")
-            response = screen.ask("Type yes to assess reuse (Enter stops): ")
+            response = screen.ask("Type yes to assess reuse (Enter stops): ",
+                                  color=theme.QUESTION_COLOR)
             if (response or "").strip().casefold() != "yes":
                 screen.line("Reuse assessment not started. Existing saved work was kept.")
                 return 0
