@@ -250,6 +250,61 @@ class AssessmentFlowTests(ReuseCase):
         path.write_text(json.dumps(data))
         self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
 
+    # Added (2026-10-22, reuse review fix): a held reuse record gives one dim
+    # line, the run goes on, and the next run writes the record.
+    def held_record(self):
+        import section_session
+        original = section_session._atomic_json
+
+        def write(path, value, *, root):
+            if Path(path).name == reuse_cards.ASSESSMENT_NAME:
+                raise PermissionError("the file is held (invented)")
+            return original(path, value, root=root)
+        return mock.patch.object(section_session, "_atomic_json", side_effect=write)
+
+    def test_a_held_record_after_fill_does_not_stop_the_run_and_the_rerun_writes_it(self):
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        script = Script()
+        with self.held_record():
+            code, lines, _ = self.run_geo(script, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("urban: the run could not save the reuse record", text)
+        self.assertFalse((self.current("urban") / reuse_cards.ASSESSMENT_NAME).exists())
+        self.assertEqual([], [path.name for path in self.current("urban").iterdir()
+                              if path.suffix == ".tmp"])
+        code, second, _ = self.run_geo(None)
+        self.assertEqual(0, code, "\n".join(second))
+        for variable in ("subnatid1", "urban"):
+            self.assertTrue((self.current(variable) / reuse_cards.ASSESSMENT_NAME).is_file())
+
+    def test_a_held_record_of_a_reused_code_card_does_not_stop_the_run(self):
+        self.write_assessed(self.assessed(SUBNATID1, "reuse", execution="code"),
+                            self.assessed(URBAN, "unavailable"))
+        with self.held_record():
+            code, lines, _ = self.run_geo(None, "a", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("subnatid1: the run could not save the reuse record", text)
+        self.assertFalse((self.current("subnatid1") / reuse_cards.ASSESSMENT_NAME).exists())
+        code, second, _ = self.run_geo(None)
+        self.assertEqual(0, code, "\n".join(second))
+        self.assertTrue((self.current("subnatid1") / reuse_cards.ASSESSMENT_NAME).is_file())
+
+    def test_an_attempt_from_before_the_plan_gets_no_record(self):
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        plan, _ = reuse_cards.load_plan(self.survey)
+        attempt = self.root / "attempt"
+        attempt.mkdir()
+        for started, expected in (("2026-10-06T23:59:59+00:00", False),
+                                  ("2026-10-07T00:00:01.5+00:00", True)):
+            (attempt / "task.json").write_text(json.dumps({"started_at_utc": started}))
+            self.assertEqual(expected, reuse_cards.record_missing(attempt, plan, "urban"))
+        (attempt / "task.json").write_text(json.dumps({
+            "started_at_utc": "2026-10-08T00:00:00+00:00", "plan_entry_sha256": "other"}))
+        self.assertFalse(reuse_cards.record_missing(attempt, plan, "urban"))
+        self.assertFalse(reuse_cards.record_missing(attempt, plan, "not_assessed"))
+
     # Added (2026-10-22, reuse review fix): the reference folder of an
     # assessed plan is relative to the target's folder, and a plan with
     # another computer's absolute folder finds the reference again.

@@ -264,27 +264,76 @@ def _reference_root(path: Path, document: Mapping[str, Any],
 ASSESSMENT_NAME = "reuse-assessment.json"
 
 
-def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str) -> None:
-    """Keep the rationale beside the resulting card, independently of approval."""
+# CHANGED (2026-10-22, reuse review fix): the reuse record is for the card
+# only. Its write uses section_session._atomic_json (the file retry of a
+# synced folder and the check that the path stays in the attempt). A write
+# that still fails returns False: the caller shows one dim line and the run
+# goes on. A rerun writes a missing record again (record_missing). Before,
+# a short file hold stopped the run after the paid Fill and lost the record.
+def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str) -> bool:
+    """Keep the rationale beside the resulting card, independently of approval.
+    False when the file cannot be written."""
     if not isinstance(entry.get("assessment"), Mapping):
-        return
+        return True
     record = {"reference": reference, "assessment": entry["assessment"],
               "execution_route": entry.get("execution_route"),
               "execution_reason": (entry.get("card") or {}).get("why"),
               "plan_entry_sha256": entry.get("entry_sha256")}
     target = attempt / ASSESSMENT_NAME
     if target.exists():
-        return
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n",
-                         encoding="utf-8")
-    temporary.replace(target)
+        return True
+    import section_session
+
+    try:
+        section_session._atomic_json(target, record, root=attempt)
+    except OSError:
+        return False
+    return True
 
 
-def copy_assessment(source: Path, target: Path) -> None:
+def copy_assessment(source: Path, target: Path) -> bool:
+    """Copy the reuse record of one attempt to the next. False when the copy
+    cannot be written."""
     path = source / ASSESSMENT_NAME
-    if path.is_file():
-        (target / ASSESSMENT_NAME).write_bytes(path.read_bytes())
+    if not path.is_file():
+        return True
+    import section_session
+
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        section_session._atomic_json(target / ASSESSMENT_NAME, record, root=target)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _moment(text: Any) -> Any:
+    from datetime import datetime, timezone
+
+    try:
+        moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def record_missing(attempt: Path, plan: Plan, variable: str) -> bool:
+    """True when the current attempt of an assessed variable has no reuse
+    record and was made from this plan: its task names the plan entry, or it
+    started after the plan was made."""
+    entry = plan.assessed.get(variable)
+    if entry is None or (attempt / ASSESSMENT_NAME).exists():
+        return False
+    try:
+        task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(task, Mapping):
+        return False
+    if task.get("plan_entry_sha256"):
+        return task["plan_entry_sha256"] == entry.get("entry_sha256")
+    started, made = _moment(task.get("started_at_utc")), _moment(plan.made)
+    return started is not None and made is not None and started >= made
 
 
 def _assembled_sources(survey: Path, payload: Any, plan: Plan,
@@ -495,7 +544,8 @@ def build_attempts(survey: Path, payload: Any, *, section: str,
                         "plan_class": entry.get("class"),
                         "plan_entry_sha256": entry.get("entry_sha256"),
                         "renames": list(entry.get("renames") or [])})
-            save_assessment(attempt, entry, plan.reference)
+            # The run writes the reuse record of this attempt next
+            # (section_run.reuse_attempts, record_missing).
         except ReuseRefused as error:
             refused.append((variable, str(error)))
             continue

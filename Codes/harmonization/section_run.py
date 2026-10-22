@@ -333,6 +333,10 @@ GATEWAY_STOP = ("The {agent} {step} stopped: the gateway gave {fault}. Run the "
 # saved. [s] then runs no find and no read.
 NO_SAVED_FIND = ("No saved find for {agent}: the agent works from the card "
                  "and your message.")
+# Added (2026-10-22, reuse review fix): the dim line of a reuse record that
+# the run could not write. The record is for the card only.
+RECORD_NOT_SAVED = ("{variable}: the run could not save the reuse record of the "
+                    "card. The run goes on, and the next run saves it.")
 # CHANGED (2026-10-04, find variables): the dim line of a variable that goes
 # to the model when the find of its agent does not cover it. That happens
 # when prep or the folder names change after the find was saved, with the
@@ -2385,10 +2389,15 @@ def run_agent(
         return held["reuse_inputs"]
 
     def remember_reuse(variable: str, attempt: Path | None) -> None:
+        # CHANGED (2026-10-22, reuse review fix): a write that fails gives one
+        # dim line, and the run goes on; a rerun writes the record again.
         reuse_inputs()
         plan = held.get("reuse_plan")
-        if attempt is not None and plan is not None and variable in plan.assessed:
-            reuse_cards.save_assessment(attempt, plan.assessed[variable], plan.reference)
+        if attempt is not None and plan is not None and variable in plan.assessed \
+                and not reuse_cards.save_assessment(attempt, plan.assessed[variable],
+                                                    plan.reference):
+            live.close()
+            screen.dim(RECORD_NOT_SAVED.format(variable=variable))
 
     def the_find() -> Mapping[str, Any]:
         if "find" not in held:
@@ -3121,8 +3130,10 @@ def run_agent(
                                status=tell, before_turn=before_turn,
                                after_turn=live.close, **options)
                 current = state_of(variable)[0]
-                if changed and current is not None and current != card:
-                    reuse_cards.copy_assessment(card, current)
+                if changed and current is not None and current != card \
+                        and not reuse_cards.copy_assessment(card, current):
+                    live.close()
+                    screen.dim(RECORD_NOT_SAVED.format(variable=variable))
                 return changed
             finally:
                 # B4a's gateway stop reads the paid step. A failed turn does
@@ -3856,6 +3867,13 @@ def run_agent(
             live.close()
             screen.mark("flag", f"{name} goes to its agent: code cannot build "
                         f"its reused card, because {reason}.", whole=True)
+        # The reuse record of each new reused card, and of a current attempt
+        # of this plan whose record a short file hold stopped before.
+        if plan is not None:
+            for name in variables:
+                attempt = state_of(name)[0]
+                if attempt is not None and reuse_cards.record_missing(attempt, plan, name):
+                    remember_reuse(name, attempt)
         assessed = reuse_inputs().get("shortlist") or {}
         fill_only = [name for name in variables if name in assessed
                      and not assessed[name].get("no_source")
