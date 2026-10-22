@@ -4035,11 +4035,54 @@ never shown to the chat agent, not even in part.
 
 ## Comparing two years (harmonize-compare)
 
-**harmonize-compare.** The free command
+**harmonize-compare.** The command
 `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
 variables of two years of one survey and says how much of the GLD
 harmonization of survey 1 the new year can reuse. It writes the **reuse
-plan** and its report. It makes no model call.
+plan** and its report. Since 2026-10-21 it asks once, then one paid agent
+makes the **reuse assessment**. With `--local` it makes no model call, as
+before.
+
+**Reuse assessment.** The recommendation of one paid agent for each GLD
+variable of the **new year**: an **assessment route**, the reason, the
+**source mapping** and the changes. The agent reads the previous do-file,
+the column profiles of both years and the survey documents. It approves
+nothing: each result still gets its card and the person's approval. The
+command saves it as `assessment.json` in `Work/harmonization/reuse`. Its
+inputs are the reference do-file, the raw files of both years and the
+documents that it read or cites. When one of them changes, the saved
+assessment still loads with an **assessment flag**, and a new paid
+assessment is a question.
+
+**Assessment route.** The route of one GLD variable in the **reuse
+assessment**: `reuse` (equivalent inputs, the same construction),
+`reuse_renamed` (equivalent inputs under new names), `reuse_recoded` (the
+same approach with a map of changed response codes), `fill` (the sources
+are known, the construction needs Fill), `find_fill` (Find, then Fill),
+`unresolved` (the evidence cannot decide) and `unavailable` (no usable
+source). The cards show each route in plain words, for example "Known
+sources; revise the construction" for `fill`.
+
+**Source mapping.** One line of the **reuse assessment**: a raw input of
+the previous construction and the current columns that hold the same
+information, for example "Sex -> Gender".
+
+**Assessed sources.** The current columns that the **reuse assessment**
+names for a variable with the route `fill` or a reuse route. The
+harmonization run does not run Find for that variable: a **reused card** or
+Fill uses these columns. A source with no unique assembled column goes back
+to Find, with one flag line.
+
+**Assessment flag.** A flag in one decision of the **reuse assessment**. A
+check of evidence writes it and saves the decision: a cited page that the
+agent did not read, a cited page or program line past the end, or an input
+of the previous construction with no **source mapping**. An input that
+changed after the assessment writes one too. The flag shows in `report.md`
+and in the **REUSE block**, and it never blocks an approval.
+
+**REUSE block.** The block of a card that shows the **reuse assessment** of
+its variable: the recommendation, the reason, each **source mapping**, each
+change and each **assessment flag**.
 
 **Reference year.** Survey 1 of harmonize-compare: the year whose GLD
 do-file gives the **reference logic**. The newest GLD folder gives it: the
@@ -4147,10 +4190,13 @@ variable goes to its agent.
 card says "reused from GEO 2023 V03, lines ..." and has the keys [a], [s],
 [k] and [c].
 
-**Out-of-date plan.** A **reuse plan** whose raw files of the new year or
-whose reference do-file changed after harmonize-compare wrote it. The run
-then builds no **reused card** and says "The reuse plan is out of date. Run
-harmonize-compare again."
+**Out-of-date plan.** A **reuse plan** with no **reuse assessment** (the
+free plan of `--local`) whose raw files of the new year or whose reference
+do-file changed after harmonize-compare wrote it. The run then builds no
+**reused card** and says "The reuse plan is out of date. Run
+harmonize-compare again." A plan with a reuse assessment does not go out of
+date: a changed input gives an **assessment flag** on each variable that
+cites it, and that variable gets no reused card.
 
 **Source group.** One of the five groups of the harmonize-compare page. Each
 agent variable is in one group, the group of its most serious **raw

@@ -569,6 +569,21 @@ pattern sends that variable to the SUR fill batch instead.
   keys: [a] approves, [s] opens the conversation with the agent (paid),
   [k] skips and [c] shows the code. A parent with no approval gives "waits
   for", as on a model card.
+- The reuse assessment (2026-10-21, with fixes on 2026-10-22): the card of
+  a variable that the reuse assessment covers gets a REUSE block after WHAT.
+  The block shows the recommendation (the route in plain words), the
+  reference survey, the reason, one line for each source mapping
+  ("source: <previous name> -> <current names>") and one line for each
+  change. Each flag of the decision shows as a flag line in the block,
+  folded and never cut: a check of evidence (a cited page that the agent
+  did not read, a cited page or program line past the end, an input of the
+  previous construction with no mapping) and an input that changed after the
+  assessment (for example "The target file persons.dta changed after the
+  reuse assessment."). A flag never blocks [a]. After an [s] revision the
+  block adds "This was the starting recommendation." The record of the block
+  is `reuse-assessment.json` in the attempt folder. A failed write of that
+  record gives one dim line, and the next run writes it again. The block
+  shows on the variable card, the unresolved card and the failure card.
 - harmonize-compare, check round 1 (2026-10-07): NOTES of a reused card
   flags each rename of its plan entry, for example "rename: Sex in GEO 2023
   V03 is Gender in this survey." Owner, 2026-10-06: "If different name we

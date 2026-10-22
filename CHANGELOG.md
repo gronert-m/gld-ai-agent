@@ -20,6 +20,72 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## harmonize-compare asks one paid agent to assess reuse (hash: pending)
+
+What changed: `harmonize-compare "<survey 1>" "<survey 2>"` now makes a
+**reuse assessment** by default. The command builds the local evidence,
+shows what the agent reads and the request limit, and asks "Type yes to
+assess reuse". After the yes, one paid agent gives an **assessment route**
+for each GLD variable, with the reason, the **source mapping** and the
+changes. The command saves the accepted findings in
+`Work/harmonization/reuse` while the agent works. `--local` gives the free
+comparison of before, with no model call.
+
+The next harmonization run uses the assessment. A supported reuse becomes a
+reused card. For the **assessed sources** of a variable, the run sends the
+variable straight to Fill and does not repeat Find. A variable with unknown
+sources goes to Find, then Fill. Each card adds a **REUSE block** with the
+recommendation. One approval of the card still accepts the mapping and the
+result together.
+
+The fixes of the review of 2026-10-22 are part of this change:
+
+- The saved assessment follows the inputs that the model saw: the
+  reference do-file, the raw files of both years and the documents that the
+  assessment read or cites. A new note in a document folder, a new prompt, a
+  new schema or a new translator in a gld release no longer discards it.
+  When a cited input changes, the command still loads the saved assessment,
+  prints one flag line that names the changed files and asks "Type yes to
+  assess reuse again (Enter keeps the saved assessment)". With Enter, each
+  variable whose inputs changed shows an **assessment flag** and goes to
+  Fill. The harmonization run does the same with one flag line. The draft
+  of an interrupted session keeps every row; a resumed session uses the
+  rows whose cited inputs did not change.
+- A check of evidence writes an **assessment flag** and saves the decision:
+  a cited page that the agent did not read, a cited page or program line
+  past the end, or a previous input with no mapping. Only an id outside the
+  evidence packet, the schema and the contract of a route refuse. A batch
+  of decisions saves each valid row and names each refused row. Refusals
+  count per request, so three refused calls in one response do not stop
+  the session. The pages that the agent read are saved at once.
+- The plan records the reference folder relative to the target's folder.
+  A moved folder or another computer no longer makes the paid plan out of
+  date. When the stored folder is not found, the run looks in the target's
+  folder, uses a matching do-file there, records that folder and shows one
+  dim line.
+- `--local` no longer replaces a plan that holds a paid assessment, and an
+  older target never writes `plan.json` into the Work folder of the current
+  version. In these cases `--local` writes `comparison.json` and `report.md`
+  in `Work/harmonization/reuse/local`.
+- A short file hold on the reuse record of a card gives one dim line, and
+  the run goes on. The next run writes the record again with no model call.
+  Before, the hold stopped the run right after the paid Fill.
+- The consent question has the question color.
+
+Why: the owner asked for the paid assessment as the default on 2026-10-22:
+"Yes it should be paid by default... we have tokens, we dont want to waste
+time.. also please avoid too much strictness in the guardrails". The review
+of the branch found that unrelated changes discarded the paid work, that
+evidence checks refused sound decisions, and that `--local` could replace
+the paid plan.
+
+What you will see: a consent box and the question before the first paid
+assessment. A rerun loads the saved assessment with no question, or with
+one flag line and the question "assess reuse again" when a cited input
+changed. Cards of assessed variables show the REUSE block, with a flag line
+for each assessment flag. With `--local` next to an assessed plan, the page
+says that `plan.json` keeps the assessed plan.
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a
