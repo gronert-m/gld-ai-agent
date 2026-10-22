@@ -1,18 +1,74 @@
-"""Compare two survey years and recommend which constructions to reuse.
+"""The command harmonize-compare: how much of an earlier harmonization a new
+year can reuse.
 
-The default command builds local evidence, then asks once before one billable
-assessment agent runs. It saves accepted findings and a reuse plan in the target
-survey's Work/harmonization/reuse folder. A saved assessment resumes for free.
-When an input that the model saw changed, the saved assessment still loads with
-a flag, and a new paid assessment is a question (Enter keeps the saved one).
+    harmonize-compare "<survey 1 folder>" "<survey 2 folder>"
+
+Added (2026-10-07, harmonize-compare, part A). Owner, 2026-10-06: "i also
+want to create a command called harmonize-compare [survey 1] [survey 2]...
+lets say we already have harmonization for 2023, and we need to compare the
+variable profile, how much we can re-use the harmonization for 2023... the
+goal here is to make ahrmonization more efficinet ... it only needs the one
+that are not recyclable".
+
+Survey 1 is the reference year: it has a GLD do-file. Survey 2 is the new
+year. Each folder can be the survey container, the raw master or a GLD
+folder. The command compares the raw variables of the two years
+(compare_typology.py), reads the do-file of survey 1 (compare_logic.py) and
+gives each GLD variable one class: reuse, reuse_renamed, review, redo or
+built_by_code (compare_plan.py). It writes plan.json, comparison.json and
+report.md into <Work>/harmonization/reuse of survey 2, and nothing anywhere
+else.
+
+The command makes no model call and no network call. It asks nothing. It
+reads data rows only to count, and it writes aggregates only. It never
+reads the do-file or the harmonized file of survey 2, any Data/Harmonized
+file of survey 2, or any Archive subfolder.
+
+A refusal is one line, exit 1, and nothing is written.
+
+CHANGED (2026-10-07, harmonize-compare, part B): the plan names the code
+cards (compare_plan._reuse_cards), and the harmonization run builds them
+(reuse_cards.py). The fidelity gate reads one more file: the harmonized
+file of survey 1, which is the reference result of its own do-file
+(compare_gate.py). The page says how many cards code builds, and it names
+each variable that the gate refused.
+
+CHANGED (2026-10-09, compare groups): the page puts each agent variable in
+one of five groups, by what happened to its source variables (group_of).
+Owner, 2026-10-09: "1. Variables that are the same name ... 2. Variables
+that changed names ... 3. New and relevant source variables ... 4. Lost
+variables and not changed name ... Are we missing anything?", and "i like
+that minimalist and colored". The owner approved the layout ("Yes, as
+shown"). The groups, the counts and the words come from the plan and the
+comparison, never from the words of a name. Code lists each new source
+variable with its label, and it never pairs one with a GLD variable. The
+plain page and the styled page hold the same words; the styled page adds
+the colors, the box and the rules of the plan page and the cards.
+
+CHANGED (2026-10-22, reuse assessment): the default command makes a paid
+reuse assessment. The rule "The command makes no model call and no network
+call. It asks nothing." is now the rule of --local only. Owner, 2026-10-22,
+after the review of the branch: "Yes it should be paid by default... we
+have tokens, we dont want to waste time.. also please avoid too much
+strictness in the guardrails, if you decide to add them". The default
+command builds the local evidence, then asks once ("Type yes to assess
+reuse") before one billable assessment agent runs. The screen says what
+goes to the model, the request limit and the stops. The command saves
+accepted findings and a reuse plan in the target survey's
+Work/harmonization/reuse folder. A saved assessment resumes for free. When
+an input that the model saw changed, the saved assessment still loads with
+a flag, and a new paid assessment is a question (Enter keeps the saved
+one).
 
 The normal harmonization command consumes that plan, calculates current-year
-results and uses the existing variable cards. One approval accepts the displayed
-mapping and result together. No comparison decision approves a variable.
+results and uses the existing variable cards. One approval accepts the
+displayed mapping and result together. No comparison decision approves a
+variable.
 
-The --local option retains the earlier deterministic comparison for diagnostics.
-It makes no model request. Neither mode reads the target-year harmonized data or
-target do-file. The reference-year fidelity check can read its completed output.
+The --local option keeps the earlier comparison for diagnostics, with no
+model request. Neither mode reads the target-year harmonized data or the
+target do-file. The reference-year fidelity check can read its completed
+output.
 """
 from __future__ import annotations
 
@@ -754,11 +810,17 @@ def _assessed_plan(folder: Path) -> bool:
 
 def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
                     assessment: dict[str, Any], folder: Path) -> None:
-    """Account for every variable, with one later approval on its result card."""
+    """Account for every variable, with one later approval on its result card.
+
+    CHANGED (2026-10-22, reuse review fix): each text of the model passes
+    the cleaner of the cards (proposal_review._terminal_text), so a control
+    character from a document never reaches the terminal."""
+    from proposal_review import _terminal_text as clean
+
     page = _Page(screen)
     page.title(f"HARMONIZE-COMPARE · {result.reference.label} to {result.new.label}")
     page.rule("the recommendation")
-    page.prose(assessment["recommendation"])
+    page.prose(clean(assessment["recommendation"]))
     page.prose("This is a reuse recommendation. Current-year results are calculated "
                "and checked during harmonization, before you approve each card.")
     entries = {entry["variable"]: entry for entry in result.variables}
@@ -773,8 +835,8 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
             mappings = []
             for alignment in row["source_alignments"]:
                 old = alignment.get("reference")
-                old_name = old["variable"] if old else "new"
-                new_names = ", ".join(item["variable"] for item in alignment["target"])
+                old_name = clean(old["variable"]) if old else "new"
+                new_names = ", ".join(clean(item["variable"]) for item in alignment["target"])
                 mappings.append(f"{old_name} -> {new_names or 'not found'}")
             shown = "; ".join(mappings[:2])
             if len(mappings) > 2:
@@ -784,14 +846,14 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
                            "investigate / skip" if route in ("unresolved", "unavailable") else
                            "Find + Fill" if route == "find_fill" else "Fill only")
             color = "g" if route.startswith("reuse") else "y"
-            page.table([(row["variable"], "c"), (shown or "see assessment", None),
+            page.table([(clean(row["variable"]), "c"), (shown or "see assessment", None),
                         (next_action, color)], starts)
     page.prose("Full source names, reasons and proposed edits are in report.md "
                "and appear on each variable card.")
     if assessment["shared_setup"]:
         page.rule("shared setup and assembly")
         for finding in assessment["shared_setup"]:
-            page.prose(f"{finding['kind']}: {finding['description']}")
+            page.prose(f"{clean(finding['kind'])}: {clean(finding['description'])}")
     if assessment["new_source_review"]:
         page.rule("new source columns")
         dispositions = {
@@ -803,7 +865,7 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
             findings = [item for item in assessment["new_source_review"]
                         if item["disposition"] == disposition]
             if findings:
-                affected = sorted({name for item in findings
+                affected = sorted({clean(name) for item in findings
                                    for name in item["affected_variables"]})
                 suffix = f" · affects {', '.join(affected)}" if affected else ""
                 page.prose(f"{len(findings)} {label}{suffix}")
@@ -888,14 +950,33 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         if assessment is not None and changed:
             screen.mark("flag", compare_assessment.changes_line(changed))
         if assessment is None or changed:
+            # CHANGED (2026-10-22, reuse review fix): the screen says what
+            # goes to the model, names both stops and counts the decisions
+            # of an earlier session, in full sentences. Before, it named one
+            # stop only, and "Billable: at most 50 model requests." had no
+            # verb.
+            limit = compare_session.MAX_NO_PROGRESS
             screen.box(f"REUSE ASSESSMENT · {reference.label} to {new.label}")
-            screen.line(f"Reference do-file: {result.do_file}")
+            screen.line(f"The reference do-file is {result.do_file}.")
             screen.line("One agent compares the previous construction, both years' "
                         "column profiles and the survey documents it needs.")
+            screen.line("The model gets the aggregate column profiles, the value labels "
+                        f"of columns with at most {inventory.MAX_SHOWN_CODES} codes, the "
+                        "lines of the previous do-file and the document pages that the "
+                        "agent reads.")
             screen.line("It recommends what to reuse, what to change, and what needs "
                         "Find or Fill. You approve the resulting variable cards later.")
-            screen.line(f"Billable: at most {compare_session.REQUEST_LIMIT} model requests. "
-                        "Three consecutive responses without progress stop the session.")
+            screen.line("The session is billable. It uses at most "
+                        f"{compare_session.REQUEST_LIMIT} model requests.")
+            screen.line(f"It stops after {limit} requests in a row with no progress, or "
+                        f"after {limit} refused requests in a row.")
+            drafted = len(compare_session.read_draft(packet, folder)[0]) \
+                if assessment is None else 0
+            if drafted:
+                many = drafted != 1
+                screen.line(f"{drafted} decision{'s' if many else ''} of an earlier "
+                            f"session {'are' if many else 'is'} saved. The agent "
+                            f"goes on from {'them' if many else 'it'}.")
             question = ("Type yes to assess reuse again (Enter keeps the saved assessment): "
                         if assessment is not None else
                         "Type yes to assess reuse (Enter stops): ")

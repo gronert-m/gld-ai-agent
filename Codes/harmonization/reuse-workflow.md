@@ -13,10 +13,12 @@ harmonization "C:\surveys\GEO_2024_LFS"
 ```
 
 The first command builds local evidence and asks once before the billable
-assessment. It permits at most 50 requests and stops after three consecutive
-requests without progress. A request whose tool calls are all refused is a
-request without progress. The command saves accepted findings while the
-agent works. A batch saves each decision that passes the check. A check of evidence writes a flag in the decision and
+assessment. The session uses at most 50 model requests. It stops after 3
+requests in a row with no progress, or after 3 refused requests in a row. A
+refused request has a refused tool call and no progress. On a resume, the
+consent screen says how many decisions of the earlier session are saved. The
+command saves accepted findings while the agent works. A batch saves each
+decision that passes the check. A check of evidence writes a flag in the decision and
 does not refuse it. These checks are a cited page that the agent did not
 read and a cited page or program line past the end. The flag shows in `report.md` and in the
 REUSE block of the card. Only an id outside the packet, the schema and the
@@ -59,20 +61,29 @@ target. In these two cases it writes `comparison.json` and `report.md` in
 `Work/harmonization/reuse/local` and leaves `plan.json` as it is. With no
 assessed plan, `--local` writes the free plan, as before.
 
-## What the agent receives
+## What goes to the model
 
-- An index of both years' columns, labels, files and aggregate differences.
-- The previous do-file's variable blocks, helper inputs and dependencies, with a
-  tool to read the exact program lines.
-- Tools to retrieve detailed aggregate column profiles and value labels.
-- Both years' available questionnaires and technical documents, read through the
-  same document tools used by harmonization.
-- A structured assessment schema requiring a decision for every requested GLD
-  variable and a review of new source columns.
+- The opening holds an index of both years' columns, labels, files and
+  aggregate differences.
+- The opening holds the variable blocks, helper inputs and dependencies of
+  the previous do-file. A tool reads up to 200 lines of that do-file at a time.
+- A tool gives the aggregate column profiles. A profile holds the value labels
+  of a column with at most 40 codes, as the privacy gate of Fill does. For a
+  column with more codes or labels, the profile says why the labels are
+  withheld.
+- The agent reads the questionnaires and technical documents of both years
+  with the document tools of harmonization. The pages that it reads go to the
+  model.
+- A schema asks for a decision for each requested GLD variable and a review
+  of the new source columns.
 
-Identifier values and free-text answers are withheld. The target year's completed
-do-file and harmonized output are not inputs. The reference year's completed
-output can be read locally to test a translated reference construction.
+The value labels of identifier and text columns stay on the computer. The
+lines of the previous do-file go to the model as they are. A line can hold a
+literal value, for example a household code in a correction. The
+harmonization run also gives Fill the previous construction of each assessed
+variable. The target year's completed do-file and harmonized output are not
+inputs. The reference year's completed output can be read locally to test a
+translated reference construction.
 
 ## How the recommendation changes the work
 
@@ -119,8 +130,21 @@ RESULT   [Calculated current-year statistics and checks]
 ```
 
 The example is illustrative. The actual card uses the assessment and measured
-result. The user can ask the card agent to investigate or revise a recommendation;
-the revised construction is calculated again before approval.
+result. The REUSE block also says what the run did, for example "Fill got the
+assessed sources, and Find did not run." It shows the new-source and
+shared-setup findings that name the variable. These cases give a flag line:
+
+- A reuse decision adds a source or needs adjusted sources. The variable then
+  goes to Fill.
+- A finding names a better source for a reused variable.
+- The proposal reads other columns than the assessed sources.
+
+The run writes the REUSE block only when it used the assessment. A card whose
+assessed source the run refused has no REUSE block, because Find chose its
+source. An unresolved or unavailable assessment gives a LOGIC line that names
+the assessment, because no Find ran. The user can ask the card agent to
+investigate or revise a recommendation; the revised construction is
+calculated again before approval.
 
 ## Saved files
 

@@ -30,6 +30,55 @@ def _object(properties: dict, required: list | None = None) -> dict:
             'additionalProperties': False}
 
 
+def _reusable(row: Any, current: Mapping) -> bool:
+    inputs = row.get('inputs') if isinstance(row, Mapping) else None
+    if not isinstance(inputs, list):
+        return False
+    for item in inputs:
+        now = current.get(assessment.input_key(item))
+        if now is None or (now['sha256'], now['name']) != (item.get('sha256'), item.get('name')):
+            return False
+    return True
+
+
+def read_draft(packet: Mapping[str, Any], folder: Path | str
+               ) -> tuple[dict[str, dict], set[tuple[str, int]], list]:
+    """The draft of an interrupted session in ``folder``: the decisions that
+    a resumed session uses, the document pages that it read, and the rows
+    that stay in the draft as they are. It writes nothing.
+
+    Moved (2026-10-22, reuse review fix) from
+    AssessmentSession._load_checkpoint, with no change of the rule."""
+    saved: dict[str, dict] = {}
+    pages: set[tuple[str, int]] = set()
+    kept: list = []
+    try:
+        checkpoint = json.loads((Path(folder) / 'assessment-draft.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return saved, pages, kept
+    if not isinstance(checkpoint, Mapping):
+        return saved, pages, kept
+    current = assessment.current_inputs(packet)
+    documents = {key[1]: item['sha256'] for key, item in current.items() if key[0] == 'document'}
+    for item in checkpoint.get('read_document_pages') or []:
+        if isinstance(item, list) and len(item) == 3 and documents.get(item[0]) == item[2]:
+            pages.add((item[0], item[1]))
+    rows = checkpoint.get('rows')
+    if rows is None and isinstance(checkpoint.get('variables'), list):
+        # The draft of before has no record of its inputs.
+        rows = [{'decision': row, 'inputs': None} for row in checkpoint['variables']]
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            if not _reusable(row, current):
+                raise AssessmentError('A cited input changed.')
+            decision = assessment.validate_variable(row['decision'], packet, read_pages=pages)
+        except (AssessmentError, KeyError, TypeError):
+            kept.append(row)
+            continue
+        saved[decision['variable']] = decision
+    return saved, pages, kept
+
+
 class AssessmentSession:
     def __init__(self, packet: Mapping[str, Any], folder: Path | str, *,
                  runner_factory: Callable | None = None,
@@ -66,44 +115,11 @@ class AssessmentSession:
     # inputs that it cites. A resumed session uses a row whose cited inputs
     # did not change; the other rows stay in the draft and are never
     # overwritten. Before, one changed input anywhere dropped the whole draft
-    # and the next save overwrote it.
+    # and the next save overwrote it. read_draft does the work, so the
+    # consent screen can count the saved decisions with no session.
     def _load_checkpoint(self):
-        try:
-            checkpoint = json.loads((self.folder / 'assessment-draft.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return
-        if not isinstance(checkpoint, Mapping):
-            return
-        current = assessment.current_inputs(self.packet)
-        documents = {key[1]: item['sha256'] for key, item in current.items() if key[0] == 'document'}
-        for item in checkpoint.get('read_document_pages') or []:
-            if isinstance(item, list) and len(item) == 3 and documents.get(item[0]) == item[2]:
-                self.read_document_pages.add((item[0], item[1]))
-        rows = checkpoint.get('rows')
-        if rows is None and isinstance(checkpoint.get('variables'), list):
-            # The draft of before has no record of its inputs.
-            rows = [{'decision': row, 'inputs': None} for row in checkpoint['variables']]
-        for row in rows if isinstance(rows, list) else []:
-            try:
-                if not self._reusable(row, current):
-                    raise AssessmentError('A cited input changed.')
-                decision = assessment.validate_variable(
-                    row['decision'], self.packet, read_pages=self.read_document_pages)
-            except (AssessmentError, KeyError, TypeError):
-                self._kept_rows.append(row)
-                continue
-            self.saved_variables[decision['variable']] = decision
-
-    @staticmethod
-    def _reusable(row: Any, current: Mapping) -> bool:
-        inputs = row.get('inputs') if isinstance(row, Mapping) else None
-        if not isinstance(inputs, list):
-            return False
-        for item in inputs:
-            now = current.get(assessment.input_key(item))
-            if now is None or (now['sha256'], now['name']) != (item.get('sha256'), item.get('name')):
-                return False
-        return True
+        self.saved_variables, self.read_document_pages, self._kept_rows = \
+            read_draft(self.packet, self.folder)
 
     def _save(self, name: str, value: dict):
         self.runtime._atomic_json(self.folder / name, value, root=self.folder)

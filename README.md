@@ -43,8 +43,13 @@ The system is organized around two layers: a standing context that encodes the G
 - `Codes/harmonization/harmonize_compare.py`: the command
   `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
   inputs with a completed year's do-file, then asks once before an agent
-  assesses what can be reused. The next harmonization run reuses supported
-  constructions, sends known sources straight to Fill, and uses Find/Fill
+  assesses what can be reused. The session is billable. It uses at most 50
+  model requests. It stops after 3 requests in a row with no progress, or
+  after 3 refused requests in a row. The model gets the aggregate column
+  profiles, the value labels of columns with at most 40 codes, the lines of
+  the previous do-file and the document pages that the agent reads. The
+  next harmonization run reuses supported constructions, sends known
+  sources straight to Fill, and uses Find/Fill
   where sources are uncertain. Every result uses the ordinary review card;
   one approval accepts its mapping and calculated result. The command saves
   accepted findings in `Work/harmonization/reuse`, and a saved assessment

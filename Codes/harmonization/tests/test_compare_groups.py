@@ -106,6 +106,11 @@ class PageCase(unittest.TestCase):
         try:
             cls.pair = make_every_group(cls.root)
             cls.lines: list[str] = []
+            # CHANGED (2026-10-22, reuse review fix): the original commit of the
+            # reuse assessment added "--local" here. The default command now asks
+            # for a paid assessment, and these tests check the page of the free
+            # comparison, which --local keeps. The assertions did not change.
+            # Every test of the classes on PageCase reads this page.
             cls.code = hc.run(["--local", str(cls.pair.reference), str(cls.pair.new)],
                               say=cls.lines.append)
             cls.result = fx.run_compare(cls.pair)
@@ -187,6 +192,10 @@ class WidthTests(PageCase):
         with mock.patch.dict(os.environ, {"GLD_PLAIN": "", "GLD_THEME": "",
                                           "GLD_GLYPHS": "unicode"}), \
                 mock.patch.object(socket, "socket", _refuse):
+            # CHANGED (2026-10-22, reuse review fix): the original commit of the
+            # reuse assessment added "--local" here. The default command now asks
+            # for a paid assessment, and these tests check the page of the free
+            # comparison, which --local keeps. The assertions did not change.
             code = hc.run(["--local", str(self.pair.reference), str(self.pair.new)],
                           stream=stream)
         self.assertEqual(0, code)
@@ -211,6 +220,10 @@ class WidthTests(PageCase):
         with mock.patch.dict(os.environ, {"GLD_PLAIN": "", "GLD_THEME": "",
                                           "GLD_GLYPHS": "cp437"}), \
                 mock.patch.object(socket, "socket", _refuse):
+            # CHANGED (2026-10-22, reuse review fix): the original commit of the
+            # reuse assessment added "--local" here. The default command now asks
+            # for a paid assessment, and these tests check the page of the free
+            # comparison, which --local keeps. The assertions did not change.
             self.assertEqual(0, hc.run(["--local", str(self.pair.reference),
                                         str(self.pair.new)], stream=stream))
         bare = ANSI.sub("", stream.getvalue())
@@ -221,6 +234,10 @@ class WidthTests(PageCase):
     def test_the_plain_stream_has_no_color_code_and_two_clock_times(self):
         stream = io.StringIO()
         with mock.patch.object(socket, "socket", _refuse):
+            # CHANGED (2026-10-22, reuse review fix): the original commit of the
+            # reuse assessment added "--local" here. The default command now asks
+            # for a paid assessment, and these tests check the page of the free
+            # comparison, which --local keeps. The assertions did not change.
             code = hc.run(["--local", str(self.pair.reference), str(self.pair.new)],
                           stream=stream, plain=True)
         self.assertEqual(0, code)
@@ -277,6 +294,11 @@ class QuietTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.pair = fx.make_pair(root)
         self.lines: list[str] = []
+        # CHANGED (2026-10-22, reuse review fix): the original commit of the
+        # reuse assessment added "--local" here. The default command now asks
+        # for a paid assessment, and these tests check the page of the free
+        # comparison, which --local keeps. The assertions did not change.
+        # Both tests of QuietTests read this page.
         self.assertEqual(0, hc.run(["--local", str(self.pair.reference), str(self.pair.new)],
                                    say=self.lines.append))
 
