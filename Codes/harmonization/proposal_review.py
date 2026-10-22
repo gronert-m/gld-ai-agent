@@ -7747,6 +7747,31 @@ def reused_line(task: Mapping[str, Any]) -> str | None:
     return f"reused from {label}" + (f", {where}" if where else "")
 
 
+def _mappings(value: Any) -> list[Mapping[str, Any]]:
+    return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
+
+
+def _other_sources(root: Path, assessed: Any) -> tuple[str, str] | None:
+    """(the source columns of the proposal, the assessed columns) as text
+    when the two sets differ, else None. None also with no assessed column
+    or no readable proposal with sources. Added (2026-10-22, reuse review
+    fix)."""
+    if not isinstance(assessed, list) or not assessed:
+        return None
+    try:
+        proposal = _read_json(_artifact_path(root, "proposal.json"))
+    except (ProposalReviewError, OSError, ValueError):
+        return None
+    if not isinstance(proposal, Mapping) or proposal.get("status") == "unresolved":
+        return None
+    used = [str(item.get("id")) for item in _mappings(proposal.get("sources")) if item.get("id")]
+    named = [str(name) for name in assessed]
+    if set(used) == set(named):
+        return None
+    return (", ".join(_terminal_text(name) for name in used) or "no source column",
+            ", ".join(_terminal_text(name) for name in named))
+
+
 def _reuse_assessment_block(screen: plan_page.Screen, root: Path) -> None:
     """Show the prior-year recommendation beside this result's normal approval."""
     path = root / "reuse-assessment.json"
@@ -7775,12 +7800,34 @@ def _reuse_assessment_block(screen: plan_page.Screen, root: Path) -> None:
         lines += _fold(f"source: {old} -> {targets}")
     for adjustment in assessment.get("adjustments", []):
         lines += _fold("change: " + _terminal_text(adjustment.get("description")))
+    # CHANGED (2026-10-22, reuse review fix): the new-source and
+    # shared-setup findings that name this variable (compare_plan
+    # _findings_of), and the line of what the run did (reuse_cards
+    # RUN_LINES).
+    for finding in _mappings(assessment.get("new_sources")):
+        source = finding.get("source") if isinstance(finding.get("source"), Mapping) else {}
+        lines += _fold(f"new source: {_terminal_text(source.get('variable'))} "
+                       f"({_words(finding.get('disposition'))}): "
+                       + _terminal_text(finding.get("reason")))
+    for finding in _mappings(assessment.get("shared_setup")):
+        lines += _fold(f"shared setup ({_words(finding.get('kind'))}): "
+                       + _terminal_text(finding.get("description")))
+    if isinstance(record.get("run"), str) and record["run"].strip():
+        lines += _fold("run: " + _terminal_text(record["run"]))
     # CHANGED (2026-10-22, reuse review fix): a check of evidence flags the
     # decision and does not refuse it; an input that changed after the
     # assessment flags it too. Each flag shows here, folded, never cut.
     flags = assessment.get("flags")
     for flag in flags if isinstance(flags, list) else []:
         lines += _flag_fold(screen, _terminal_text(flag))
+    # CHANGED (2026-10-22, reuse review fix): a flag when the proposal reads
+    # other source columns than the assessed sources that Fill got. The
+    # approval is not blocked.
+    other = _other_sources(root, record.get("assessed_columns"))
+    if other is not None:
+        used, named = other
+        lines += _flag_fold(screen, f"The proposal reads {used}, but the assessment "
+                                    f"named {named}. Check the source before you approve.")
     if _task_record(root).get("conversation_of"):
         lines += _fold("This was the starting recommendation. The code and result below include your later revision.")
     _block(screen, "REUSE", lines)
@@ -7948,6 +7995,13 @@ def unresolved_logic(proposal: Mapping[str, Any],
             strategy, (_words(strategy) or "a construction",
                        schema_catalog.LATER_VERSION))
         return f"needs {words} ({build})", False
+    # CHANGED (2026-10-22, reuse review fix): the no_source card of an
+    # assessed variable names the reuse assessment (reuse_cards
+    # NO_SOURCE_LOGIC), because no Find ran. A no_source card of a Find has
+    # no logic field, so it keeps the text of before.
+    logic = task.get("logic")
+    if origin == "no_source" and isinstance(logic, str) and logic.strip():
+        return _terminal_text(logic).strip(), False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False
     # CHANGED (2026-10-04, the minimum ages): a minimum age that the

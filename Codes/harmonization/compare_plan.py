@@ -151,6 +151,11 @@ class Result:
     assessment: dict[str, Any] | None = None
     assessment_inputs: dict[str, Any] | None = None
     assessment_documents: list[dict[str, Any]] = field(default_factory=list)
+    # Added (2026-10-22, reuse review fix): the codes_of of run, which maps a
+    # do-file name through the bridge to its compared record.
+    # apply_assessment uses it, so an assessed reuse finds the same codes as
+    # the comparison.
+    codes_of: Any = field(default=None, repr=False, compare=False)
 
     def counts(self) -> dict[str, int]:
         held = {name: 0 for name in CLASSES}
@@ -333,12 +338,73 @@ def run(reference: inventory.Survey, new: inventory.Survey, *,
                   assembly=assembly,
                   questionnaires=_questionnaires(reference, new, ref_master,
                                                  new_master),
-                  unloaded=unloaded, gate=checked)
+                  unloaded=unloaded, gate=checked, codes_of=codes_of)
 
 
 # ---------------------------------------------------------------------------
 # the classes
 # ---------------------------------------------------------------------------
+
+
+def _findings_of(variable: str, assessment: Mapping[str, Any]) -> dict[str, Any]:
+    """The new-source and shared-setup findings that name ``variable``, for
+    its decision ("new_sources", "shared_setup"). An empty dict when none.
+
+    Added (2026-10-22, reuse review fix). The REUSE block of the card and
+    the reuse_context of Fill read them from the decision. Before, only the
+    compare page and report.md showed them."""
+    held: dict[str, Any] = {}
+    sources = [{"source": copy.deepcopy(row.get("source")),
+                "disposition": row.get("disposition"), "reason": row.get("reason")}
+               for row in assessment.get("new_source_review") or []
+               if isinstance(row, Mapping) and variable in (row.get("affected_variables") or [])]
+    setup = [{"kind": row.get("kind"), "description": row.get("description")}
+             for row in assessment.get("shared_setup") or []
+             if isinstance(row, Mapping) and variable in (row.get("affected_variables") or [])]
+    if sources:
+        held["new_sources"] = sources
+    if setup:
+        held["shared_setup"] = setup
+    return held
+
+
+def _better_source_flags(route: str, found: Mapping[str, Any]) -> list[str]:
+    """A flag for each better_source finding on a reuse route (Added
+    2026-10-22, reuse review fix). The route stays: the flag asks the person
+    to check the source before the approval."""
+    if route not in {"reuse", "reuse_renamed", "reuse_recoded"}:
+        return []
+    flags = []
+    for row in found.get("new_sources") or []:
+        source = row.get("source") if isinstance(row.get("source"), Mapping) else {}
+        if row.get("disposition") == "better_source":
+            flags.append(f"A new-source finding names a better source for this variable: "
+                         f"{source.get('variable')} in {source.get('dataset')}. "
+                         "Check it before you approve the reuse.")
+    return flags
+
+
+def _added_source_flags(decision: Mapping[str, Any]) -> list[str]:
+    """The flags of a reuse or reuse_renamed decision that the old code
+    cannot express (Added 2026-10-22, reuse review fix): an alignment with
+    no reference (an added source), or a source that needs adjustments. Such
+    a decision goes to Fill, which writes the construction. Before, the code
+    card used the old block and ignored the added source."""
+    if decision.get("route") not in {"reuse", "reuse_renamed"}:
+        return []
+    alignments = [row for row in decision.get("source_alignments") or []
+                  if isinstance(row, Mapping)]
+    added = [str(target.get("variable")) for row in alignments if row.get("reference") is None
+             for target in row.get("target") or [] if isinstance(target, Mapping)]
+    flags = []
+    if added:
+        flags.append(f"The decision adds the source{'s' if len(added) != 1 else ''} "
+                     f"{', '.join(added)}, which the previous construction does not read. "
+                     "Fill writes the construction.")
+    if any(row.get("relationship") == "equivalent_with_adjustments" for row in alignments):
+        flags.append("The decision says that a source needs adjustments. "
+                     "Fill writes the construction.")
+    return flags
 
 
 def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
@@ -401,10 +467,14 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
         cited = compare_assessment.cited_keys(decision, packet)
         entry["cited_inputs"] = [where[key] for key in sorted(cited, key=str) if key in where]
         moved = compare_assessment.change_flags(decision, changed, packet)
-        if moved:
-            entry["assessment"]["flags"] = list(dict.fromkeys(
-                [*(decision.get("flags") or []), *moved]))
         route = decision["route"]
+        found = _findings_of(entry["variable"], assessment)
+        entry["assessment"].update(found)
+        extra = _added_source_flags(decision)
+        flags = [*moved, *extra, *_better_source_flags(route, found)]
+        if flags:
+            entry["assessment"]["flags"] = list(dict.fromkeys(
+                [*(decision.get("flags") or []), *flags]))
         entry["execution_route"] = "fill" if route.startswith("reuse") else route
         entry["reasons"] = [{"code": "assessment", "input": "",
                               "text": decision["reason"]}]
@@ -441,7 +511,7 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
                                          "to": target["variable"], "by": "assessment"})
         # Only rename-only equivalence can go through the old translator.
         # Explicit code mappings are retained for Fill to express and check.
-        if moved or route not in {"reuse", "reuse_renamed"} or not complete or any(
+        if moved or extra or route not in {"reuse", "reuse_renamed"} or not complete or any(
                 item.get("kind") not in {"rename"}
                 for item in decision.get("adjustments", [])):
             entry["card"]["why"] = (
@@ -460,8 +530,13 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
 
     candidates = [entry for entry in result.variables
                   if entry.pop("_translate_assessment", False)]
+    # CHANGED (2026-10-22, reuse review fix): the codes_of of run, through
+    # the bridge of the compared records. The local codes_of looked up the
+    # do-file name in every reference record and needed one match, so a
+    # renamed .dta column or a name in two reference files lost the code
+    # card. It stays for a Result that run did not make.
     result.gate = _reuse_cards(candidates, result.logic, result.reference,
-                               result.gld, result.do_file, codes_of)
+                               result.gld, result.do_file, result.codes_of or codes_of)
     for entry in result.variables:
         if entry.get("assessment"):
             if entry["card"]["source"] == "code":

@@ -2388,25 +2388,60 @@ def run_agent(
                             whole=True)
         return held["reuse_inputs"]
 
+    def reuse_run(variable: str, attempt: Path,
+                  plan: reuse_cards.Plan) -> tuple[str | None, list[str] | None]:
+        """What the run did with the assessment of the variable (a line of
+        reuse_cards.RUN_LINES), and the assessed columns that Fill got.
+        (None, None) when the run did not use the assessment, for example
+        when Find chose the source of a refused assessed source, or the card
+        waits for its parent. Added (2026-10-22, reuse review fix)."""
+        origin = _origin(attempt)
+        entry = (reuse_inputs().get("shortlist") or {}).get(variable)
+        filled = origin in (None, "fill_failed", "fill_stopped", PERSON_STOPPED)
+        if origin == reuse_cards.REUSED:
+            return reuse_cards.RUN_LINES["code"], None
+        if isinstance(entry, Mapping) and entry.get("no_source"):
+            return (reuse_cards.RUN_LINES["no_source"], None) \
+                if origin == "no_source" else (None, None)
+        if isinstance(entry, Mapping):
+            return (reuse_cards.RUN_LINES["fill"], list(entry.get("columns") or [])) \
+                if filled else (None, None)
+        if plan.assessed[variable].get("execution_route") == "find_fill":
+            if filled:
+                return reuse_cards.RUN_LINES["find"], None
+            if origin == "no_source":
+                return reuse_cards.RUN_LINES["find_none"], None
+        return None, None
+
     def remember_reuse(variable: str, attempt: Path | None) -> None:
         # CHANGED (2026-10-22, reuse review fix): a write that fails gives one
         # dim line, and the run goes on; a rerun writes the record again.
+        # The record holds what the run did, and the run writes it only when
+        # the run used the assessment (reuse_run).
         reuse_inputs()
         plan = held.get("reuse_plan")
-        if attempt is not None and plan is not None and variable in plan.assessed \
-                and not reuse_cards.save_assessment(attempt, plan.assessed[variable],
-                                                    plan.reference):
+        if attempt is None or plan is None or variable not in plan.assessed:
+            return
+        run, columns = reuse_run(variable, attempt, plan)
+        if run is not None and not reuse_cards.save_assessment(
+                attempt, plan.assessed[variable], plan.reference, run=run, columns=columns):
             live.close()
             screen.dim(RECORD_NOT_SAVED.format(variable=variable))
 
     def the_find() -> Mapping[str, Any]:
         if "find" not in held:
             assessed = reuse_inputs()
-            if not find_variables():
-                held["find"] = reuse_cards.merge_find(None, assessed)
-                return held["find"]
             live.label = section
+            # CHANGED (2026-10-22, reuse review fix): the export question
+            # comes first, also when no Find runs. The early return needs
+            # assessed sources, so a run with no reuse plan is the run of
+            # before. The mark "assessed_only" says that the held find is
+            # no real find (saved_find_covers).
             ask_exports()
+            if assessed.get("shortlist") and not find_variables():
+                held["find"] = reuse_cards.merge_find(None, assessed)
+                held["assessed_only"] = True
+                return held["find"]
             # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
             # stop, cleared after a normal return.
             state.paid_step = (section, "find")
@@ -2480,7 +2515,16 @@ def run_agent(
         return found
 
     def saved_find_covers(variable: str) -> bool:
+        """True when the held or saved find covers the variable.
+
+        CHANGED (2026-10-22, reuse review fix): a real find (held, or a saved
+        find that loads) covers every variable, as before the reuse plan:
+        covering() gives the entry of a variable that it does not list. Only
+        a packet that holds assessed sources alone covers just its own
+        variables, so it does not hide the Find of the other variables."""
         found = saved_find_of()
+        if "find" in held and not held.get("assessed_only"):
+            return True
         return isinstance(found, Mapping) and variable in (found.get("shortlist") or {})
 
     def has_questions(extract: Any) -> bool:
@@ -2771,7 +2815,27 @@ def run_agent(
         CHANGED (2026-10-01, B4a item 2): a gateway error stops the run in
         place of the D5 unresolved cards. The approved default: "a gateway
         error in a find stops the run, in place of the D5 unresolved
-        cards"."""
+        cards".
+
+        CHANGED (2026-10-22, reuse review fix): when every name has
+        assessed sources, no Find runs. The result is the saved find with
+        the assessed sources (saved_find_of), after the export question.
+        Before, a declined retry of a failed find still started the paid
+        Find of the other variables. A failed Find gives the find_failed
+        card only to the names with no assessed source, and
+        held["find_failed_names"] holds them until the next call, so the
+        caller leaves them out. They get no no_source entry: their
+        find_failed card stays, and the next run asks the retry question.
+        Before, they got a second card that said that the find found no
+        column."""
+        assessed = reuse_inputs()
+        known = set(assessed.get("shortlist") or {})
+        held["find_failed_names"] = set()
+        if names and known.issuperset(names):
+            live.label = section
+            ask_exports()
+            found = saved_find_of()
+            return found if found is not None else reuse_cards.merge_find(None, assessed)
         try:
             return the_find()
         except (questionnaire_extract.SavedFindError,
@@ -2781,16 +2845,12 @@ def run_agent(
             if section_session.gateway_fault(error) is not None:
                 raise
             state.paid_step = None
-            assessed = reuse_inputs()
-            known = set(assessed.get("shortlist") or {})
             unknown = [name for name in names if name not in known]
-            find_failed(unknown, error)
+            held["find_failed_names"] = set(unknown)
+            if unknown:
+                find_failed(unknown, error)
             if known.intersection(names):
-                kept = reuse_cards.merge_find(None, assessed)
-                for name in unknown:
-                    kept["shortlist"][name] = {"no_source": True,
-                        "reason": "The Find session did not produce a source."}
-                return kept
+                return reuse_cards.merge_find(None, assessed)
             return None
 
     def open_without_proposal(variable: str) -> bool:
@@ -2930,6 +2990,12 @@ def run_agent(
         if given is None:
             found = found_or_failed(names)
             if found is None:
+                return
+            # CHANGED (2026-10-22, reuse review fix): a name whose card the
+            # failed Find just marked leaves the fill.
+            names = [name for name in names
+                     if name not in held.get("find_failed_names", set())]
+            if not names:
                 return
             # CHANGED (2026-10-04, find variables): every fill gets an entry
             # for each of its variables (covering), also a fill that the
@@ -4256,6 +4322,13 @@ def run_agent(
             find_variables()
             found = found_or_failed(needed)
             if found is not None:
+                # CHANGED (2026-10-22, reuse review fix): the variables whose
+                # card the failed Find just marked find_failed leave the
+                # batch and the small list. Before, they got a second card.
+                failed = held.get("find_failed_names", set())
+                batch[:] = [name for name in batch if name not in failed]
+                small[:] = [item for item in small if item[0] not in failed]
+                needed = [name for name in needed if name not in failed]
                 # CHANGED (2026-10-04, find variables): a variable that the
                 # held or saved find does not cover gets an entry with no
                 # question (covering), and no new find runs. Before, every
@@ -4265,7 +4338,11 @@ def run_agent(
                     entry = found["shortlist"][variable]
                     if entry.get("no_source"):
                         batch.remove(variable)
-                        unresolved(variable, "no_source", entry.get("reason"))
+                        # CHANGED (2026-10-22, reuse review fix): an
+                        # assessed no_source entry gives its LOGIC line.
+                        unresolved(variable, "no_source", entry.get("reason"),
+                                   **({"logic": entry["logic"]}
+                                      if isinstance(entry.get("logic"), str) else {}))
                 if batch:
                     fill_and_mark(batch, None, found)
                 for variable, note in small:

@@ -62,6 +62,12 @@ PLAN_NAME = "plan.json"
 STALE_LINE = "The reuse plan is out of date. Run harmonize-compare again."
 UNREADABLE_LINE = ("The reuse plan cannot be read. Run harmonize-compare "
                    "again.")
+# Added (2026-10-22, reuse review fix): the LOGIC line of the unresolved
+# card of an assessed variable with no source to use. No Find runs for it.
+NO_SOURCE_LOGIC = {
+    "unavailable": "the reuse assessment found no usable source, and no Find ran",
+    "unresolved": "the reuse assessment needs more evidence, and no Find ran",
+}
 # The sha256 of a file by (path, size, mtime), so a whole run hashes each
 # raw file once.
 _HASHES: dict[tuple[str, int, int], str] = {}
@@ -270,7 +276,24 @@ ASSESSMENT_NAME = "reuse-assessment.json"
 # that still fails returns False: the caller shows one dim line and the run
 # goes on. A rerun writes a missing record again (record_missing). Before,
 # a short file hold stopped the run after the paid Fill and lost the record.
-def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str) -> bool:
+#
+# CHANGED (2026-10-22, reuse review fix): the record holds what the run did
+# with the assessment ("run", one of RUN_LINES), and for Fill the assembled
+# columns of the assessed sources ("assessed_columns"). The REUSE block shows
+# the run line, and a flag when the proposal reads other columns. The run
+# writes a record only when it used the assessment (section_run.reuse_run).
+# Before, a card whose source Find chose showed the assessed mapping.
+RUN_LINES = {
+    "code": "Code built this card from the previous construction.",
+    "fill": "Fill got the assessed sources, and Find did not run.",
+    "no_source": "No Find and no Fill ran for this variable.",
+    "find": "Find chose the sources, as the assessment recommends.",
+    "find_none": "Find ran, as the assessment recommends, and found no source.",
+}
+
+
+def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str, *,
+                    run: str | None = None, columns: Sequence[str] | None = None) -> bool:
     """Keep the rationale beside the resulting card, independently of approval.
     False when the file cannot be written."""
     if not isinstance(entry.get("assessment"), Mapping):
@@ -278,7 +301,9 @@ def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str) -> 
     record = {"reference": reference, "assessment": entry["assessment"],
               "execution_route": entry.get("execution_route"),
               "execution_reason": (entry.get("card") or {}).get("why"),
-              "plan_entry_sha256": entry.get("entry_sha256")}
+              "plan_entry_sha256": entry.get("entry_sha256"),
+              **({"run": run} if run else {}),
+              **({"assessed_columns": list(columns)} if columns is not None else {})}
     target = attempt / ASSESSMENT_NAME
     if target.exists():
         return True
@@ -336,6 +361,27 @@ def record_missing(attempt: Path, plan: Plan, variable: str) -> bool:
     return started is not None and made is not None and started >= made
 
 
+def _prep_names(assembly: Mapping[str, Any], names: Sequence[str]) -> dict[str, str]:
+    """The file that prep reads for each compared file name: the same name
+    when prep reads it, else the one file of prep with the same stem (a
+    compared persons.sav and the persons.dta of prep). A name with no such
+    file, or two compared names for one file of prep, keeps its own name.
+
+    Added (2026-10-22, reuse review fix)."""
+    read = [assembly.get("master"), *(step.get("input") for step in assembly.get("steps") or []
+                                      if isinstance(step, Mapping))]
+    read = [item for item in read if isinstance(item, str) and item]
+    found: dict[str, str] = {}
+    for name in names:
+        if name in read:
+            continue
+        same = [item for item in read if Path(item).stem.casefold() == Path(name).stem.casefold()]
+        if len(same) == 1:
+            found[name] = same[0]
+    taken = [*found.values(), *(name for name in names if name in read)]
+    return {name: item for name, item in found.items() if taken.count(item) == 1}
+
+
 def _assembled_sources(survey: Path, payload: Any, plan: Plan,
                        targets: Sequence[Mapping[str, Any]]) -> list[str]:
     """Resolve qualified raw sources through prep's lineage, or an exact unique name.
@@ -350,17 +396,29 @@ def _assembled_sources(survey: Path, payload: Any, plan: Plan,
     by_name: dict[str, list[str]] = {}
     for dataset in inventory:
         by_name.setdefault(Path(dataset).name, []).append(dataset)
-    source_columns = {name: inventory[paths[0]] for name, paths in by_name.items()
-                      if len(paths) == 1}
     lineage: Mapping[str, Any] = {}
+    # CHANGED (2026-10-22, reuse review fix): the compared file names map to
+    # the files that prep reads before the lineage lookup (_prep_names), for
+    # example a compared Data/Original .sav to the .dta of prep. Before, the
+    # lineage named no compared file, so the column went back to Find.
+    prep_name: dict[str, str] = {}
     try:
         prep = run_common._harmonization_root(survey).parent / "harmonization-prep"
         assembly = json.loads((prep / "assembly-plan.json").read_text(encoding="utf-8"))
+        prep_name = _prep_names(assembly, [name for name, paths in by_name.items()
+                                           if len(paths) == 1])
+        source_columns = {prep_name.get(name, name): inventory[paths[0]]
+                          for name, paths in by_name.items() if len(paths) == 1}
         lineage = column_lineage.inspect_column_lineage(
             assembly, source_columns, available).mapping
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
-    selected = {(Path(item["dataset"]).name, item["variable"]) for item in targets}
+
+    def read_as(dataset: str) -> str:
+        name = Path(dataset).name
+        return prep_name.get(name, name)
+
+    selected = {(read_as(item["dataset"]), item["variable"]) for item in targets}
     result: list[str] = []
     for item in targets:
         dataset, variable = item["dataset"], item["variable"]
@@ -368,7 +426,7 @@ def _assembled_sources(survey: Path, payload: Any, plan: Plan,
             raise ReuseRefused(f"the assessed source {variable} is no longer in the source inventory")
         if len(by_name.get(Path(dataset).name, [])) != 1:
             raise ReuseRefused(f"the source dataset for {variable} is ambiguous")
-        origins = (Path(dataset).name, variable)
+        origins = (read_as(dataset), variable)
         matches = [column for column, rows in lineage.items()
                    if origins in {(row["dataset"], row["variable"]) for row in rows}]
         exact = [column for column in matches
@@ -413,7 +471,11 @@ def assessed_find(survey: Path, payload: Any, plan: Plan,
         assessment = entry["assessment"]
         route = entry.get("execution_route")
         if route in {"unavailable", "unresolved"}:
-            shortlist[variable] = {"no_source": True, "reason": assessment["reason"]}
+            # CHANGED (2026-10-22, reuse review fix): the card gets the LOGIC
+            # line of the assessment. It said "the find found no column", but
+            # no Find runs for this variable.
+            shortlist[variable] = {"no_source": True, "reason": assessment["reason"],
+                                   "logic": NO_SOURCE_LOGIC[route]}
             continue
         if route not in {"fill", "code"}:
             continue
