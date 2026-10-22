@@ -14,8 +14,14 @@ harmonization "C:\surveys\GEO_2024_LFS"
 
 The first command builds local evidence and asks once before the billable
 assessment. It permits at most 50 requests and stops after three consecutive
-responses without progress or three consecutive refused tool calls. Accepted
-findings are saved while the agent works. Run the same command to resume; a
+requests without progress. A request whose tool calls are all refused is a
+request without progress. Accepted
+findings are saved while the agent works. A batch saves each decision that
+passes the check. A check of evidence (a cited page that the agent did not
+read, or a cited page or program line past the end) writes a flag in the
+decision and does not refuse it. The flag shows in `report.md` and in the
+REUSE block of the card. Only an id outside the packet, the schema and the
+contract of a route refuse. Run the same command to resume; a
 complete assessment with matching inputs loads without signing in or spending
 another model request.
 

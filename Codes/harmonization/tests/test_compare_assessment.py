@@ -64,12 +64,23 @@ class Validation(unittest.TestCase):
             assessment.validate_assessment(data, packet())
 
     def test_reference_and_document_citations_are_confined(self):
+        # CHANGED (2026-10-22, reuse review fix): a citation of code lines
+        # past the end of the program is a check of evidence. It now gives a
+        # flag in the saved decision and no refusal (owner, 2026-10-22:
+        # "avoid too much strictness in the guardrails"). An id outside the
+        # packet still refuses. Before, the line case refused too.
         for evidence in ({'kind': 'profile', 'ref': 'invented'},
-                         {'kind': 'reference_code', 'ref': 'reference-do', 'line_end': 10},
+                         {'kind': 'reference_code', 'ref': 'other-do', 'line_end': 1},
                          {'kind': 'questionnaire', 'ref': '/etc/passwd', 'page': 1}):
             data = answer(); data['variables'][0]['evidence'] = [evidence]
             with self.subTest(evidence=evidence), self.assertRaises(assessment.AssessmentError):
                 assessment.validate_assessment(data, packet())
+        data = answer()
+        data['variables'][0]['evidence'] = [{'kind': 'reference_code', 'ref': 'reference-do', 'line_end': 10}]
+        got = assessment.validate_assessment(data, packet())['variables'][0]
+        self.assertEqual(['Cites lines 1 to 10 of the reference do-file, which has 1 lines.'],
+                         got['flags'])
+        self.assertNotIn('flags', assessment.validate_assessment(answer(), packet())['variables'][0])
 
     def test_reuse_needs_compatible_alignments_and_explicit_changes(self):
         for change in ('different', 'unresolved'):
@@ -81,12 +92,21 @@ class Validation(unittest.TestCase):
             assessment.validate_assessment(data, packet())
 
     def test_reuse_cannot_omit_an_input_condition(self):
+        # CHANGED (2026-10-22, reuse review fix): an input of the previous
+        # bundle with no alignment now gives a flag that names the input,
+        # and no refusal. The local parser makes the list, so it can name an
+        # input that the construction does not need. An input with no
+        # alignment keeps the variable out of a code card, so Fill checks it.
+        # Before, the test asserted the refusal 'full previous source bundle'.
         data = packet()
         data['variables'] = [{'variable': 'age', 'inputs': [{'record': 'age-input'}]}]
         data['observations'] = [{'id': 'age-input', 'reference': 'old-age', 'target': 'new-age'}]
         value = answer(); value['variables'][0]['source_alignments'] = []
-        with self.assertRaisesRegex(assessment.AssessmentError, 'full previous source bundle'):
-            assessment.validate_assessment(value, data)
+        got = assessment.validate_assessment(value, data)['variables'][0]
+        self.assertEqual(['The decision does not align the previous input persons.dta: Age, '
+                          'so Fill checks the construction.'], got['flags'])
+        aligned = assessment.validate_assessment(answer(), data)['variables'][0]
+        self.assertNotIn('flags', aligned)
 
     def test_unchanged_reuse_cannot_hide_an_adjustment(self):
         value = answer()
@@ -219,12 +239,32 @@ class Session(unittest.TestCase):
         self.assertEqual(3, held.runner.requests)
 
     def test_new_read_resets_refusal_count(self):
+        # CHANGED (2026-10-22, reuse review fix): refusals count per
+        # request, as in section_session, so the test sends each call in
+        # its own request (dispatch, then the request record). Before, it
+        # counted two refusals from two calls with no request.
         held = self.build(lambda _: None)
-        held.dispatch('unknown', {}); held.dispatch('unknown', {})
+        for _ in range(2):
+            held.dispatch('unknown', {})
+            held._observe({'request_no': held.requests + 1, 'status': 'completed'})
         self.assertEqual(2, held.refusals)
         held.dispatch('read_comparison_profiles', {'profile_ids': ['new-age']})
+        held._observe({'request_no': held.requests + 1, 'status': 'completed'})
         self.assertEqual(0, held.refusals)
         self.assertFalse(held.should_stop())
+
+    def test_three_refused_calls_of_one_request_count_once(self):
+        held = self.build(lambda _: None)
+        for _ in range(3):
+            held.dispatch('unknown', {})
+            self.assertFalse(held.should_stop())
+        held._observe({'request_no': 1, 'status': 'completed'})
+        self.assertEqual(1, held.refusals)
+        self.assertFalse(held.should_stop())
+        for number in (2, 3):
+            held.dispatch('unknown', {})
+            held._observe({'request_no': number, 'status': 'completed'})
+        self.assertTrue(held.should_stop())
 
     def test_batch_is_durable_before_completion_and_can_resume(self):
         held = self.build(lambda _: None)
@@ -289,6 +329,102 @@ class Session(unittest.TestCase):
         self.assertEqual('age', self.build(action).run()['variables'][0]['variable'])
         self.assertEqual(2, len(calls))
         self.assertIs(calls[0], calls[1])
+
+    def batch_packet(self):
+        self.packet['requested_variables'] = ['age', 'sex', 'urban', 'region']
+        self.packet['variables'] = []
+
+    def other(self, name, page=None):
+        row = {'variable': name, 'route': 'find_fill', 'reason': 'Needs a source.',
+               'source_alignments': [], 'adjustments': [], 'gaps': [],
+               'evidence': [{'kind': 'reference_code', 'ref': 'reference-do'}]}
+        if page is not None:
+            row['evidence'] = [{'kind': 'reference_code', 'ref': 'reference-do', 'line_start': page}]
+        return row
+
+    def test_one_bad_row_does_not_refuse_the_batch(self):
+        self.batch_packet()
+        held = self.build(lambda _: None)
+        rows = [decision(), self.other('sex'), self.other('urban'), self.other('region', page=0)]
+        reply = json.loads(held.dispatch('record_variable_assessments', {'variables': rows}))
+        held._observe({'request_no': 1, 'status': 'completed'})
+        self.assertEqual('accepted', reply['status'])
+        self.assertEqual(['age', 'sex', 'urban'], reply['saved_variables'])
+        self.assertEqual(['region'], reply['remaining_variables'])
+        self.assertEqual('region', reply['refused'][0]['variable'])
+        self.assertIn('line_start', reply['refused'][0]['reason'])
+        self.assertEqual((0, 0), (held.no_progress, held.refusals))
+        saved = json.loads((self.folder / 'assessment-draft.json').read_text())
+        self.assertEqual(3, len(saved['variables']))
+
+    def test_a_batch_with_no_valid_row_refuses_and_names_each_row(self):
+        self.batch_packet()
+        held = self.build(lambda _: None)
+        reply = json.loads(held.dispatch('record_variable_assessments', {
+            'variables': [self.other('sex', page=0), {'route': 'reuse'}]}))
+        held._observe({'request_no': 1, 'status': 'completed'})
+        self.assertEqual('refused', reply['status'])
+        self.assertIn('sex: ', reply['reason'])
+        self.assertIn('row 2: ', reply['reason'])
+        self.assertEqual((1, 1), (held.no_progress, held.refusals))
+        self.assertFalse((self.folder / 'assessment-draft.json').exists())
+
+    def pdf(self, pages=3):
+        from pypdf import PdfWriter
+        pdf = Path(self.temp.name) / 'questionnaire.pdf'
+        writer = PdfWriter()
+        for _ in range(pages):
+            writer.add_blank_page(width=300, height=300)
+        with pdf.open('wb') as handle:
+            writer.write(handle)
+        self.packet['documents'] = [{'id': 'target-q', 'ref': 'Doc/q.pdf', 'kind': 'pdf',
+            'side': 'target', 'pages': pages, 'sha256': assessment.hashlib.sha256(pdf.read_bytes()).hexdigest()}]
+        self.packet['_document_paths'] = {'target-q': str(pdf)}
+
+    def cites(self, page):
+        row = decision()
+        row['evidence'].append({'kind': 'questionnaire', 'ref': 'target-q', 'page': page})
+        return row
+
+    def test_an_unread_cited_page_is_saved_with_a_flag(self):
+        self.pdf()
+        held = self.build(lambda _: None)
+        reply = json.loads(held.dispatch('record_variable_assessments', {'variables': [self.cites(2)]}))
+        self.assertEqual('accepted', reply['status'])
+        flag = 'Cites page 2 of target-q, which the session did not read.'
+        self.assertEqual({'age': [flag]}, reply['flags'])
+        self.assertEqual([flag], held.saved_variables['age']['flags'])
+
+    def test_a_read_cited_page_has_no_flag_and_the_read_is_saved_at_once(self):
+        self.pdf()
+        held = self.build(lambda _: None)
+        held.dispatch('read_questionnaire_pages', {'document_id': 'target-q', 'pages': [2]})
+        draft = json.loads((self.folder / 'assessment-draft.json').read_text())
+        self.assertIn('target-q', json.dumps(draft['read_document_pages']))
+        resumed = self.build(lambda _: None)
+        self.assertIn(('target-q', 2), resumed.read_document_pages)
+        reply = json.loads(resumed.dispatch('record_variable_assessments', {'variables': [self.cites(2)]}))
+        self.assertEqual('accepted', reply['status'])
+        self.assertNotIn('flags', reply)
+        self.assertNotIn('flags', resumed.saved_variables['age'])
+
+    def test_a_page_past_the_end_is_saved_with_a_flag(self):
+        self.pdf(pages=3)
+        held = self.build(lambda _: None)
+        reply = json.loads(held.dispatch('record_variable_assessments', {'variables': [self.cites(12)]}))
+        self.assertEqual('accepted', reply['status'])
+        self.assertEqual(['Cites page 12 of target-q, which has 3 pages.'], reply['flags']['age'])
+
+    def test_finish_keeps_the_flags_and_the_report_shows_them(self):
+        self.pdf()
+        held = self.build(lambda runner: runner.request('finish_assessment', {
+            'recommendation': 'Reuse with checks pending.', 'new_source_review': [], 'shared_setup': []}))
+        held.dispatch('record_variable_assessments', {'variables': [self.cites(2)]})
+        got = held.run()
+        self.assertEqual(['Cites page 2 of target-q, which the session did not read.'],
+                         got['variables'][0]['flags'])
+        saved = json.loads((self.folder / 'assessment.json').read_text())
+        self.assertEqual(got['variables'][0]['flags'], saved['variables'][0]['flags'])
 
     def test_tool_cannot_open_arbitrary_file_or_read_raw_rows(self):
         held = self.build(lambda _: None)

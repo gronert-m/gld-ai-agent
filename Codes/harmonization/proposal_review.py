@@ -7775,6 +7775,12 @@ def _reuse_assessment_block(screen: plan_page.Screen, root: Path) -> None:
         lines += _fold(f"source: {old} -> {targets}")
     for adjustment in assessment.get("adjustments", []):
         lines += _fold("change: " + _terminal_text(adjustment.get("description")))
+    # CHANGED (2026-10-22, reuse review fix): a check of evidence flags the
+    # decision and does not refuse it; an input that changed after the
+    # assessment flags it too. Each flag shows here, folded, never cut.
+    flags = assessment.get("flags")
+    for flag in flags if isinstance(flags, list) else []:
+        lines += _flag_fold(screen, _terminal_text(flag))
     if _task_record(root).get("conversation_of"):
         lines += _fold("This was the starting recommendation. The code and result below include your later revision.")
     _block(screen, "REUSE", lines)

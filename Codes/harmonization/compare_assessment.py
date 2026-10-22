@@ -257,9 +257,53 @@ def _structural_check(value: Any, definition: str | None = None) -> None:
         raise AssessmentError(f'{path}: {first.message}')
 
 
-def _ground(value: Mapping[str, Any], packet: Mapping[str, Any]) -> None:
+# CHANGED (2026-10-22, reuse review fix): the flags of a check of evidence.
+# Owner, 2026-10-22: "please avoid too much strictness in the guardrails".
+# A check of a cited page, a cited code line or the source bundle writes a
+# flag in the saved decision ("flags", a local field outside the model
+# contract). Only an id outside the packet, the schema and the route
+# contract refuse.
+FLAGS = 'flags'
+
+
+def _bare(row: Any) -> Any:
+    """The row without its local flags, for the schema check."""
+    if not isinstance(row, Mapping):
+        return row
+    return {key: value for key, value in row.items() if key != FLAGS}
+
+
+def _bare_assessment(value: Any) -> Any:
+    """The assessment without its local fields ("inputs" and the flags)."""
+    if not isinstance(value, Mapping):
+        return value
+    held = {key: entry for key, entry in value.items() if key != 'inputs'}
+    for key in ('variables', 'new_source_review', 'shared_setup'):
+        if isinstance(held.get(key), list):
+            held[key] = [_bare(row) for row in held[key]]
+    return held
+
+
+def _with_flags(row: Mapping[str, Any], flags: list[str]) -> dict:
+    """A copy of the row with its unique flags; no field when none."""
+    result = copy.deepcopy(dict(row))
+    result.pop(FLAGS, None)
+    unique = list(dict.fromkeys(flag for flag in flags if isinstance(flag, str) and flag))
+    if unique:
+        result[FLAGS] = unique
+    return result
+
+
+def _kept_flags(row: Any) -> list[str]:
+    held = row.get(FLAGS) if isinstance(row, Mapping) else None
+    return [flag for flag in held if isinstance(flag, str)] if isinstance(held, list) else []
+
+
+def _ground(value: Mapping[str, Any], packet: Mapping[str, Any]) -> list[str]:
+    """The flags of the citations. An id outside the packet refuses."""
     profiles = packet['profiles']
     documents = {row['id']: row for row in packet['documents']}
+    flags = []
     for evidence in _walk_evidence(value):
         ref = evidence['ref']
         if evidence['kind'] == 'profile':
@@ -271,17 +315,46 @@ def _ground(value: Mapping[str, Any], packet: Mapping[str, Any]) -> None:
             last = len(packet['reference_program']['text'].splitlines())
             start, end = evidence.get('line_start', 1), evidence.get('line_end', last)
             if start > end or end > last:
-                raise AssessmentError('Reference code citation is outside the program.')
+                flags.append(f'Cites lines {start} to {end} of the reference do-file, '
+                             f'which has {last} lines.')
         else:
             document = documents.get(ref)
             if document is None:
                 raise AssessmentError(f'Unknown questionnaire citation: {ref}.')
-            page = evidence.get('page')
-            if page is None or page > document.get('pages', 1):
-                raise AssessmentError('A document citation needs a valid page (1 for non-PDF files).')
+            page, pages = evidence.get('page'), document.get('pages', 1)
+            if page is None:
+                flags.append(f'Cites {ref} with no page.')
+            elif page > pages:
+                flags.append(f'Cites page {page} of {ref}, which has {pages} '
+                             f'page{"s" if pages != 1 else ""}.')
+    return flags
 
 
-def validate_variable(value: Mapping[str, Any], packet: Mapping[str, Any]) -> dict:
+def _unread(value: Mapping[str, Any], packet: Mapping[str, Any],
+            read_pages: Any) -> list[str]:
+    """The flags of cited document pages that the session did not read."""
+    documents = {row['id']: row for row in packet['documents']}
+    flags = []
+    for evidence in _walk_evidence(value):
+        if evidence['kind'] != 'questionnaire':
+            continue
+        ref, page = evidence['ref'], evidence.get('page')
+        pages = documents.get(ref, {}).get('pages', 1)
+        if page is None or page > pages or (ref, page) in read_pages:
+            continue
+        flags.append(f'Cites page {page} of {ref}, which the session did not read.')
+    return flags
+
+
+def validate_variable(value: Mapping[str, Any], packet: Mapping[str, Any], *,
+                      read_pages: Any = None) -> dict:
+    """The checked decision with its flags, or AssessmentError.
+
+    ``read_pages`` is the set of (document id, page) that the session read.
+    With it, the flags are made again. Without it (a saved decision), the
+    saved flags stay and the new flags join them."""
+    kept = [] if read_pages is not None else _kept_flags(value)
+    value = _bare(value)
     _structural_check(value, 'variable')
     if value['variable'] not in packet['requested_variables']:
         raise AssessmentError(f'Unrequested GLD variable: {value["variable"]}.')
@@ -314,6 +387,7 @@ def validate_variable(value: Mapping[str, Any], packet: Mapping[str, Any]) -> di
             entry['kind'] == 'recode' and entry.get('code_map') for entry in value['adjustments']):
         raise AssessmentError('reuse_recoded needs an explicit reference-code to target-codes mapping.')
     prior = next((row for row in packet.get('variables', []) if row['variable'] == value['variable']), {})
+    flags = _ground(value, packet)
     if value['route'] in REUSE_ROUTES:
         records = {row['id']: row for row in packet.get('observations', [])}
         required = set()
@@ -324,17 +398,29 @@ def validate_variable(value: Mapping[str, Any], packet: Mapping[str, Any]) -> di
                 required.add(_key(profile))
         aligned = {_key(row['reference']) for row in value['source_alignments']
                    if row['reference'] is not None}
-        if not required <= aligned:
-            raise AssessmentError('Account for the full previous source bundle, including conditions and context inputs.')
+        # CHANGED (2026-10-22, reuse review fix): a flag, not a refusal.
+        # The list comes from the local parser, so it can name an input that
+        # the construction does not need. An input with no alignment keeps
+        # the variable out of a code card (compare_plan.apply_assessment).
+        missing = sorted(required - aligned)
+        if missing:
+            flags.append('The decision does not align the previous input'
+                         f'{"s" if len(missing) != 1 else ""} '
+                         + ', '.join(f'{dataset}: {name}' for dataset, name in missing)
+                         + ', so Fill checks the construction.')
     if value['route'] == 'fill' and prior.get('inputs') and not any(
             row['target'] for row in value['source_alignments']):
         raise AssessmentError('Use find_fill when the current sources have not been identified.')
-    _ground(value, packet)
-    return copy.deepcopy(dict(value))
+    if read_pages is not None:
+        flags += _unread(value, packet, read_pages)
+    return _with_flags(value, kept + flags)
 
 
-def validate_assessment(value: Mapping[str, Any], packet: Mapping[str, Any]) -> dict:
+def validate_assessment(value: Mapping[str, Any], packet: Mapping[str, Any], *,
+                        read_pages: Any = None) -> dict:
     """Validate structure and references, without trying to replace agent judgment."""
+    rows = value.get('variables') if isinstance(value, Mapping) else None
+    value = _bare_assessment(value)
     _structural_check(value)
     if value['input_revision'] != packet['input_revision']:
         raise AssessmentError('input_revision must match the supplied comparison inputs.')
@@ -343,18 +429,20 @@ def validate_assessment(value: Mapping[str, Any], packet: Mapping[str, Any]) -> 
     if len(names) != len(set(names)) or set(names) != expected:
         missing = ', '.join(sorted(expected - set(names))) or 'none'
         raise AssessmentError(f'Account for each requested GLD variable exactly once. Missing: {missing}.')
-    for row in value['variables']:
-        validate_variable(row, packet)
+    checked = [validate_variable(row, packet, read_pages=read_pages) for row in rows]
     new_keys = [_key(row['source']) for row in value['new_source_review']]
     if len(new_keys) != len(set(new_keys)) or set(new_keys) != {_key(row) for row in packet['new_sources']}:
         raise AssessmentError('Review each listed new target source exactly once, including renames and no-action sources.')
     for row in [*value['new_source_review'], *value['shared_setup']]:
         if not set(row['affected_variables']) <= expected:
             raise AssessmentError('An affected_variables entry is outside the requested GLD variables.')
-    _ground(value, packet)
     result = copy.deepcopy(dict(value))
+    for key in ('new_source_review', 'shared_setup'):
+        result[key] = [_with_flags(row, _ground(row, packet) + (
+            _unread(row, packet, read_pages) if read_pages is not None else []))
+            for row in value[key]]
     order = {name: index for index, name in enumerate(packet['requested_variables'])}
-    result['variables'].sort(key=lambda row: order[row['variable']])
+    result['variables'] = sorted(checked, key=lambda row: order[row['variable']])
     return result
 
 

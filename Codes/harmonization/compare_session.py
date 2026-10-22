@@ -41,7 +41,7 @@ class AssessmentSession:
         self.runner = None
         self.accepted = None
         self.no_progress = self.refusals = self.requests = 0
-        self._progress = False
+        self._progress = self._refused = False
         self._seen = set()
         self.stop_reason = ''
         self.audit_complete = True
@@ -108,12 +108,18 @@ class AssessmentSession:
                     self.no_progress >= MAX_NO_PROGRESS or self.refusals >= MAX_NO_PROGRESS)
 
     def _observe(self, record):
+        # CHANGED (2026-10-22, reuse review fix): refusals count per request,
+        # as in section_session. Before, three refused calls of one response
+        # stopped the session after its first request.
         self.requests += 1
         if self._progress:
-            self.no_progress = 0
-        elif not (record.get('status') == 'error' and record.get('server_retry') is True):
-            self.no_progress += 1
-        self._progress = False
+            self.no_progress = self.refusals = 0
+        else:
+            if not (record.get('status') == 'error' and record.get('server_retry') is True):
+                self.no_progress += 1
+            if self._refused:
+                self.refusals += 1
+        self._progress = self._refused = False
         try:
             self.request_log(record)
         except Exception:
@@ -132,14 +138,50 @@ class AssessmentSession:
             return False
         self._seen.add(key)
         self._progress = True
-        self.refusals = 0
         return True
 
-    def _check_read_citations(self, value):
-        for evidence in assessment._walk_evidence(value):
-            if evidence['kind'] == 'questionnaire' and (
-                    evidence['ref'], evidence.get('page')) not in self.read_document_pages:
-                raise AssessmentError('Read a cited questionnaire page or file before relying on it.')
+    def _save_reads(self):
+        """Keep the pages read so far, so a resumed session knows them."""
+        try:
+            self._checkpoint()
+        except OSError:
+            pass
+
+    def _record(self, rows):
+        """Check each row on its own; save the rows that pass."""
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
+            raise AssessmentError('Save 1 to 20 variable decisions in a batch.')
+        checked, refused, seen = [], [], set()
+        for number, row in enumerate(rows, 1):
+            name = row.get('variable') if isinstance(row, Mapping) else None
+            name = name if isinstance(name, str) and name else f'row {number}'
+            try:
+                if name in seen:
+                    raise AssessmentError('A batch cannot repeat a variable.')
+                seen.add(name)
+                checked.append(assessment.validate_variable(
+                    row, self.packet, read_pages=self.read_document_pages))
+            except (AssessmentError, KeyError, TypeError) as error:
+                refused.append({'variable': name, 'reason': str(error)})
+        changed = [row for row in checked if self.saved_variables.get(row['variable']) != row]
+        if not changed:
+            if refused:
+                raise AssessmentError('No decision was saved. ' + ' '.join(
+                    f"{row['variable']}: {row['reason']}" for row in refused))
+            raise AssessmentError('These variable decisions were already saved; continue with the remaining work.')
+        self.saved_variables.update({row['variable']: row for row in changed})
+        self._checkpoint()
+        self._fresh(('variables', assessment.digest(changed)))
+        reply = {'status': 'accepted', 'saved_variables': list(self.saved_variables),
+                 'remaining_variables': [name for name in self.packet['requested_variables']
+                                         if name not in self.saved_variables]}
+        if refused:
+            reply['refused'] = refused
+        flags = {row['variable']: row[assessment.FLAGS] for row in changed
+                 if row.get(assessment.FLAGS)}
+        if flags:
+            reply['flags'] = flags
+        return json.dumps(reply, ensure_ascii=False)
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]):
         try:
@@ -175,46 +217,34 @@ class AssessmentSession:
                 if result.fresh:
                     self._fresh(('pages', json.dumps(arguments, sort_keys=True)))
                     self.read_document_pages.update(self.documents.pages_seen)
+                    self._save_reads()
                 return result.reply
             if name == 'read_questionnaire_file' and self.documents.handles(name):
                 result = self.documents.file_read(arguments, request=self.requests + 1)
                 if result.fresh:
                     self._fresh(('file', result.key))
                     self.read_document_pages.add((arguments['document_id'], 1))
+                    self._save_reads()
                 return result.reply
             if name == 'record_variable_assessments':
-                rows = arguments.get('variables')
-                if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
-                    raise AssessmentError('Save 1 to 20 variable decisions in a batch.')
-                checked = [assessment.validate_variable(row, self.packet) for row in rows]
-                if len({row['variable'] for row in checked}) != len(checked):
-                    raise AssessmentError('A batch cannot repeat a variable.')
-                for row in checked:
-                    self._check_read_citations(row)
-                changed = any(self.saved_variables.get(row['variable']) != row for row in checked)
-                if not changed:
-                    raise AssessmentError('These variable decisions were already saved; continue with the remaining work.')
-                self.saved_variables.update({row['variable']: row for row in checked})
-                self._checkpoint()
-                self._fresh(('variables', assessment.digest(checked)))
-                return json.dumps({'status': 'accepted', 'saved_variables': list(self.saved_variables),
-                    'remaining_variables': [name for name in self.packet['requested_variables'] if name not in self.saved_variables]})
+                return self._record(arguments.get('variables'))
             if name not in ('finish_assessment', 'submit_assessment'):
                 raise AssessmentError('Choose one of the tools offered in this session.')
             value = dict(arguments)
             if name == 'finish_assessment':
                 value.update(schema=assessment.SCHEMA, input_revision=self.packet['input_revision'],
                              variables=list(self.saved_variables.values()))
-            checked = assessment.validate_assessment(value, self.packet)
-            self._check_read_citations(checked)
+            checked = assessment.validate_assessment(
+                value, self.packet, read_pages=self.read_document_pages)
             self._save('assessment.json', checked)
             self.accepted = checked  # Only acknowledge after the durable write.
             self._progress = True
-            self.refusals = 0
+            flagged = sum(bool(row.get(assessment.FLAGS)) for row in checked['variables'])
             return json.dumps({'status': 'accepted', 'variables': len(checked['variables']),
+                               'flagged_variables': flagged,
                                'message': 'Saved for the ordinary per-variable execution and approval.'})
         except (AssessmentError, self.runtime.SectionSessionError, OSError, TypeError, KeyError) as error:
-            self.refusals += 1
+            self._refused = True
             if isinstance(error, OSError):
                 self.stop_reason = 'The local save failed; previously accepted decisions were kept.'
             return json.dumps({'status': 'refused', 'reason': str(error)})

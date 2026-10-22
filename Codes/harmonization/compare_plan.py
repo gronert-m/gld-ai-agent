@@ -1049,9 +1049,11 @@ def assessment_report(result: Result, made: str) -> str:
             "| Source | Assessment | Affected GLD variables | Reason |", "|---|---|---|---|"]
     for item in assessment.get("new_source_review", []):
         source = item.get("source") or {}
+        reason = " ".join([str(item.get("reason", ""))]
+                          + [f"Flag: {flag}" for flag in item.get("flags") or []])
         out.append("| " + " | ".join(_cell(value) for value in (
             f"{source.get('dataset')}: {source.get('variable')}", item.get("disposition", ""),
-            ", ".join(item.get("affected_variables", [])), item.get("reason", ""))) + " |")
+            ", ".join(item.get("affected_variables", [])), reason)) + " |")
     out += ["", "## Evidence and required edits", ""]
     for entry in result.variables:
         decision = entry.get("assessment")
@@ -1068,6 +1070,10 @@ def assessment_report(result: Result, made: str) -> str:
             out.append(f"- Change: {change.get('description', '')}")
         for gap in decision.get("gaps", []):
             out.append(f"- Gap: {gap}")
+        # CHANGED (2026-10-22, reuse review fix): the flags of the checks of
+        # evidence, which no longer refuse the decision.
+        for flag in decision.get("flags") or []:
+            out.append(f"- Flag: {flag}")
         out += ["", f"Execution: {entry['card']['why']}", ""]
     return "\n".join(out) + "\n"
 

@@ -73,6 +73,21 @@ class AssessmentFlowTests(ReuseCase):
         code, second, remaining = self.run_geo(None)
         self.assertEqual(0, code, "\n".join(second))
 
+    def test_the_reuse_block_shows_the_flags_of_the_decision(self):
+        flagged = self.assessed(URBAN)
+        flagged["assessment"]["flags"] = ["Cites page 4 of target-q1, which the session did not read."]
+        self.write_assessed(self.assessed(SUBNATID1), flagged)
+        script = Script()
+        code, lines, _ = self.run_geo(script, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("Cites page 4 of target-q1, which the session did not", text)
+        self.assertEqual(1, text.count("which the session did not"))
+        record = json.loads((self.current("urban") / reuse_cards.ASSESSMENT_NAME).read_text())
+        self.assertEqual(flagged["assessment"]["flags"], record["assessment"]["flags"])
+        self.assertNotIn("flags", json.loads((self.current("subnatid1")
+                                               / reuse_cards.ASSESSMENT_NAME).read_text())["assessment"])
+
     def test_only_unknown_sources_go_to_find_then_fill_receives_both(self):
         self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN, "find_fill"))
         script = Script()

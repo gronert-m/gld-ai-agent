@@ -51,12 +51,16 @@ Save decisions in batches with record_variable_assessments, then finish_assessme
 with the overall recommendation, all new-source dispositions and shared setup
 findings. Alternatively submit_assessment can save the whole object once. A
 saved variable can be revised by submitting it again. Previously saved decisions
-are supplied on resume. Do not repeat them unchanged. Always account for all
+are supplied on resume. Do not repeat them unchanged. A batch saves each decision
+that passes the check; the reply names each refused decision with its reason.
+A citation of a page that you did not read, or of a page or program line past
+the end, is saved with a flag. Read the page and submit the decision again to
+remove the flag. Always account for all
 requested variables; use unresolved with its specific gap when evidence cannot
 settle a case. New opportunities do not silently add unrequested GLD outputs.
 
-One session allows at most 50 model requests. Three consecutive refusals or
-requests without new evidence or changed decisions stop it. Budget your reads,
+One session allows at most 50 model requests. Three consecutive requests
+without new evidence or changed decisions stop it. Budget your reads,
 submit useful batches early, and leave unresolved decisions explicit if needed.
 Accepted decisions are saved immediately. These are recommendations, not human
 approvals, and target-year execution remains pending.
