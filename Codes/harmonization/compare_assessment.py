@@ -9,10 +9,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
-import compare_inventory
+import compare_inventory  # noqa: F401  It puts Codes/varprofile on the path.
 import compare_logic
 
 HERE = Path(__file__).resolve().parent
@@ -66,30 +67,6 @@ def _documents(survey: Path, side: str, columns: list[dict]) -> tuple[list, dict
             held.append(entry)
     notes = [f'{item.ref}: {item.detail}' for item in (*sources.flagged, *sources.not_listed)]
     return held, paths, [*notes, *books.notes]
-
-
-def directory_members(path: Path | str, suffixes: list[str]) -> list[str]:
-    """Discovery is top-level only; archives and Office lock files stay out."""
-    folder = Path(path)
-    if not folder.exists():
-        return []
-    return sorted(item.name for item in folder.iterdir()
-                  if item.is_file() and not item.is_symlink()
-                  and not item.name.startswith(('.', '~$'))
-                  and item.suffix.lower() in suffixes)
-
-
-def _input_directories(result: Any) -> list[dict]:
-    documents = ['.pdf', '.xls', '.xlsx', '.xlsm', '.docx', '.txt', '.csv', '.xml']
-    held = []
-    for side, master in (('reference', result.ref_master), ('target', result.new_master)):
-        for relative, suffixes in [('Data/Original', list(compare_inventory.DATA_SUFFIXES)),
-                                   ('Data/Stata', list(compare_inventory.DATA_SUFFIXES)),
-                                   ('Doc/Questionnaires', documents), ('Doc/Technical', documents)]:
-            path = master / relative
-            held.append({'side': side, 'path': str(path), 'relative': relative,
-                         'suffixes': suffixes, 'files': directory_members(path, suffixes)})
-    return held
 
 
 def build_packet(result: Any) -> dict[str, Any]:
@@ -175,8 +152,6 @@ def build_packet(result: Any) -> dict[str, Any]:
     new_sets = [two for _, two in result.comparison.pairs] + list(result.comparison.new_only)
     packet = {
         'schema': 'gld-reuse-assessment-input/1',
-        'assessment_contract_sha256': hashlib.sha256(SCHEMA_PATH.read_bytes()).hexdigest(),
-        'assessment_prompt_sha256': hashlib.sha256((HERE / 'prompts/reuse-assessment.md').read_bytes()).hexdigest(),
         'reference_survey': result.reference.name,
         'target_survey': result.new.name,
         'reference_program': {'id': 'reference-do', 'file': result.do_file.name,
@@ -191,28 +166,171 @@ def build_packet(result: Any) -> dict[str, Any]:
                              for item in datasets]
                       for side, datasets in (('reference', ref_sets), ('target', new_sets))},
     }
-    directories = _input_directories(result)
-    packet['input_directory_membership'] = [{key: value for key, value in item.items()
-        if key != 'path'} for item in directories]
-    packet['input_revision'] = digest(packet)
-    packet['_input_directories'] = directories
+    # CHANGED (2026-10-22, reuse review fix): the key holds only the inputs
+    # that the model saw: the reference do-file and the raw files here, and
+    # the documents that the assessment read or cites in its saved "inputs".
+    # The prompt and schema sha256, the folder lists and local_translation
+    # left the key. Before, any of them discarded the paid assessment.
+    packet['input_revision'] = input_revision(packet)
     packet['_document_paths'] = document_paths
     packet['_input_files'] = [
-        {'path': str(result.do_file), 'sha256': result.do_sha256},
-        {'path': str(SCHEMA_PATH), 'sha256': packet['assessment_contract_sha256']},
-        {'path': str(HERE / 'prompts/reuse-assessment.md'), 'sha256': packet['assessment_prompt_sha256']},
-        *({'path': str(item.path), 'sha256': item.sha256} for item in [*ref_sets, *new_sets]),
-        *({'path': document_paths[item['id']], 'sha256': item['sha256']} for item in documents)]
+        {**item, 'path': str(path)} for item, path in [
+            (_item('program', 'reference', result.do_file.name, result.do_sha256), result.do_file),
+            *((_item('data', 'reference', item.path.name, item.sha256), item.path) for item in ref_sets),
+            *((_item('data', 'target', item.path.name, item.sha256), item.path) for item in new_sets),
+            *((_item('document', item['side'], item['ref'], item['sha256'], item['id']),
+               document_paths[item['id']]) for item in documents)]]
     for item in packet['_input_files']:
         stat = Path(item['path']).stat()
         item['size'], item['mtime_ns'] = stat.st_size, stat.st_mtime_ns
     return packet
 
 
+def input_revision(packet: Mapping[str, Any]) -> str:
+    """The digest of the reference do-file and the raw files of both years."""
+    program = packet.get('reference_program') or {}
+    return digest({'reference_program': {'file': program.get('file'), 'sha256': program.get('sha256')},
+                   'raw_files': packet.get('raw_files') or {}})
+
+
+# The key of the inputs of an assessment that does not record them.
+UNRECORDED = ('unrecorded',)
+
+
+def _item(kind: str, side: str, name: str, sha256: str, identity: str | None = None) -> dict:
+    item = {'kind': kind, 'side': side, 'name': name, 'sha256': sha256}
+    if identity is not None:
+        item['id'] = identity
+    return item
+
+
+def input_key(item: Mapping[str, Any]) -> tuple:
+    """('program',), ('data', side, file name) or ('document', id)."""
+    if item['kind'] == 'document':
+        return ('document', item['id'])
+    if item['kind'] == 'data':
+        return ('data', item['side'], item['name'])
+    return ('program',)
+
+
+def input_label(item: Mapping[str, Any]) -> str:
+    kind = {'program': 'do-file', 'data': 'file', 'document': 'document'}.get(item.get('kind'), 'file')
+    return f"the {item.get('side')} {kind} {item.get('name')}"
+
+
+def current_inputs(packet: Mapping[str, Any]) -> dict[tuple, dict]:
+    """The inputs that a model of this packet can see, by input_key."""
+    held = {}
+    program = packet.get('reference_program') or {}
+    if program.get('sha256'):
+        held[('program',)] = _item('program', 'reference', program.get('file') or 'reference-do',
+                                   program['sha256'])
+    for side, rows in (packet.get('raw_files') or {}).items():
+        for row in rows:
+            item = _item('data', side, row['file'], row['sha256'])
+            held[input_key(item)] = item
+    for row in packet.get('documents') or []:
+        if row.get('sha256'):
+            item = _item('document', row.get('side'), row.get('ref'), row['sha256'], row['id'])
+            held[input_key(item)] = item
+    return held
+
+
+def cited_keys(value: Any, packet: Mapping[str, Any]) -> set[tuple]:
+    """The inputs that one decision or finding rests on: the reference
+    do-file (every decision saw its previous code), the raw files of its
+    sources and cited profiles, and its cited documents."""
+    keys = {('program',)}
+    profiles = packet.get('profiles') or {}
+
+    def data(side: str, source: Any) -> None:
+        if isinstance(source, Mapping) and source.get('dataset'):
+            keys.add(('data', side, Path(str(source['dataset'])).name))
+
+    if not isinstance(value, Mapping):
+        return keys
+    for alignment in value.get('source_alignments') or []:
+        if isinstance(alignment, Mapping):
+            data('reference', alignment.get('reference'))
+            for target in alignment.get('target') or []:
+                data('target', target)
+    for adjustment in value.get('adjustments') or []:
+        if isinstance(adjustment, Mapping):
+            data('reference', adjustment.get('reference'))
+            data('target', adjustment.get('target'))
+    data('target', value.get('source'))
+    for evidence in _walk_evidence(value):
+        if not isinstance(evidence, Mapping):
+            continue
+        if evidence.get('kind') == 'profile':
+            profile = profiles.get(evidence.get('ref'))
+            if profile is not None:
+                data(profile['side'], profile)
+        elif evidence.get('kind') == 'questionnaire':
+            keys.add(('document', evidence.get('ref')))
+    return keys
+
+
+def input_record(packet: Mapping[str, Any], keys: Any) -> list[dict]:
+    """The current inputs of ``keys``, with their sha256."""
+    current = current_inputs(packet)
+    return [copy.deepcopy(current[key]) for key in sorted(keys, key=str) if key in current]
+
+
+def assessment_inputs(packet: Mapping[str, Any], value: Mapping[str, Any],
+                      read_pages: Any = ()) -> list[dict]:
+    """The inputs of an accepted assessment: the do-file, every raw file and
+    each document that it read or cites."""
+    keys = {key for key in current_inputs(packet) if key[0] != 'document'}
+    for name in ('variables', 'new_source_review', 'shared_setup'):
+        for row in value.get(name) or []:
+            keys |= cited_keys(row, packet)
+    keys |= {('document', ref) for ref, _page in read_pages}
+    return input_record(packet, keys)
+
+
+def changed_inputs(saved: Any, packet: Mapping[str, Any]) -> list[tuple[tuple, str]]:
+    """(key, label) of each saved input that changed or is gone, and of each
+    raw file or do-file that the saved record does not hold."""
+    if not isinstance(saved, list):
+        return [(UNRECORDED, 'the inputs of the saved assessment (it has no record of them)')]
+    current = current_inputs(packet)
+    changed, seen = [], set()
+    for item in saved:
+        try:
+            key = input_key(item)
+        except (KeyError, TypeError):
+            return [(UNRECORDED, 'the inputs of the saved assessment (its record is damaged)')]
+        seen.add(key)
+        now = current.get(key)
+        if now is None or (now['sha256'], now['name']) != (item.get('sha256'), item.get('name')):
+            changed.append((key, input_label(now or item)))
+    for key, item in current.items():
+        if key[0] != 'document' and key not in seen:
+            changed.append((key, input_label(item)))
+    return changed
+
+
+def decision_changes(value: Any, changed: Any, packet: Mapping[str, Any]) -> list[str]:
+    """The labels of the changed inputs that one decision rests on."""
+    keys = cited_keys(value, packet)
+    return [label for key, label in changed or [] if key == UNRECORDED or key in keys]
+
+
+@dataclass
+class Saved:
+    """A saved assessment, the inputs that changed since, and the line that
+    says why no saved assessment can load (None when it loads or is absent)."""
+
+    assessment: dict | None = None
+    changed: list = field(default_factory=list)
+    problem: str | None = None
+
+
 def opening(packet: Mapping[str, Any], saved_variables: list[dict] | None = None) -> dict:
     """Compact initial evidence. The tool index retains every raw column."""
     held = {key: value for key, value in packet.items()
-            if not key.startswith('_') and key not in ('profiles', 'reference_program', 'variables', 'input_directory_membership')}
+            if not key.startswith('_') and key not in ('profiles', 'reference_program', 'variables')}
     held['profile_index'] = [
         {key: value for key, value in row.items()
          if key in ('id', 'side', 'dataset', 'variable', 'label', 'storage')}
@@ -446,10 +564,46 @@ def validate_assessment(value: Mapping[str, Any], packet: Mapping[str, Any], *,
     return result
 
 
-def load_saved_assessment(folder: Path | str, packet: Mapping[str, Any]) -> dict | None:
-    """A matching accepted assessment resumes before sign-in or any paid request."""
+def read_saved(folder: Path | str, packet: Mapping[str, Any]) -> Saved:
+    """The saved assessment checked against the current schema.
+
+    CHANGED (2026-10-22, reuse review fix): a saved answer that matches the
+    current schema loads, also when an input changed. A content check that
+    the saved answer no longer passes is a flag on its decision. The caller
+    names the changed inputs and offers a new assessment."""
     path = Path(folder) / 'assessment.json'
+    if not path.is_file():
+        return Saved()
     try:
-        return validate_assessment(json.loads(path.read_text(encoding='utf-8')), packet)
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
+        value = json.loads(path.read_text(encoding='utf-8'))
+        _structural_check(_bare_assessment(value))
+    except (OSError, ValueError):
+        return Saved(problem='The saved reuse assessment cannot be read or does not match '
+                             'the current schema, so it does not load.')
+    result = copy.deepcopy(value)
+    order = {name: index for index, name in enumerate(packet['requested_variables'])}
+    rows = []
+    for row in value['variables']:
+        try:
+            rows.append(validate_variable(row, packet))
+        except (AssessmentError, KeyError, TypeError) as error:
+            rows.append(_with_flags(row, _kept_flags(row) + [
+                f'The saved decision does not pass the current check: {error}']))
+    result['variables'] = sorted(rows, key=lambda row: order.get(row['variable'], len(order)))
+    for key in ('new_source_review', 'shared_setup'):
+        held = []
+        for row in value[key]:
+            try:
+                flags = _ground(_bare(row), packet)
+            except (AssessmentError, KeyError, TypeError) as error:
+                flags = [f'The saved finding does not pass the current check: {error}']
+            held.append(_with_flags(row, _kept_flags(row) + flags))
+        result[key] = held
+    return Saved(result, changed_inputs(value.get('inputs'), packet))
+
+
+def load_saved_assessment(folder: Path | str, packet: Mapping[str, Any]) -> dict | None:
+    """A saved assessment whose inputs did not change resumes before sign-in
+    or any paid request."""
+    saved = read_saved(folder, packet)
+    return saved.assessment if saved.assessment is not None and not saved.changed else None

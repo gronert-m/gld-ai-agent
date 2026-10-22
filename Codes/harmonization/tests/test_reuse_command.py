@@ -143,3 +143,76 @@ def test_current_explicit_target_saves_where_harmonization_loads():
         assert plan.path.samefile(pair.reuse / "plan.json")
         expected = f'Next: harmonization "{pair.new.resolve()}"'
         assert "".join(expected.split()) in "".join("".join(lines).split())
+
+
+# Added (2026-10-22, reuse review fix): a saved assessment follows the inputs
+# that the model saw. Owner, 2026-10-22: "Yes it should be paid by default...
+# we have tokens, we dont want to waste time".
+def _assessed_pair(tmp):
+    pair = fx.make_pair(Path(tmp))
+    runner = mock.Mock(side_effect=ScriptedRunner)
+    lines = []
+    arguments = [str(pair.reference), str(pair.new)]
+    assert cli.run(arguments, ask=lambda _: "yes", say=lines.append,
+                   runner_factory=runner) == 0, lines
+    assert runner.call_count == 1
+    return pair, runner, arguments
+
+
+def test_an_unrelated_new_document_keeps_the_saved_assessment_without_a_question():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair, runner, arguments = _assessed_pair(tmp)
+        note = pair.new_master / "Doc" / "Technical" / "note.txt"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("An invented note that the assessment never read.")
+        lines = []
+        assert cli.run(arguments, ask=mock.Mock(side_effect=AssertionError("no prompt")),
+                       say=lines.append, runner_factory=runner) == 0, lines
+        assert runner.call_count == 1
+        assert any("No model call needed" in line for line in lines)
+        assert not any("changed" in line for line in lines)
+
+
+def test_a_changed_do_file_loads_the_saved_assessment_with_a_flag_and_enter_keeps_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair, runner, arguments = _assessed_pair(tmp)
+        before = (pair.reuse / "assessment.json").read_bytes()
+        with pair.do_file.open("a", encoding="utf-8") as handle:
+            handle.write("* An invented comment line.\n")
+        prompts, lines = [], []
+        def enter(prompt):
+            prompts.append(prompt)
+            return ""
+        assert cli.run(arguments, ask=enter, say=lines.append, runner_factory=runner) == 0, lines
+        assert runner.call_count == 1
+        assert prompts == ["Type yes to assess reuse again (Enter keeps the saved assessment): "]
+        text = " ".join(lines)
+        assert f"the reference do-file {pair.do_file.name}" in text
+        assert 1 == text.count("The inputs of the saved reuse assessment changed")
+        assert "Kept the saved reuse assessment" in text
+        assert (pair.reuse / "assessment.json").read_bytes() == before
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        flagged = [row for row in plan["variables"] if row.get("assessment")]
+        assert flagged and all(
+            any("changed after the reuse assessment" in flag
+                for flag in row["assessment"].get("flags", [])) for row in flagged)
+        import reuse_cards
+        loaded, problem = reuse_cards.load_plan(pair.new)
+        assert loaded is not None, problem
+        assert loaded.notes == []
+
+
+def test_a_changed_do_file_and_yes_start_a_new_paid_assessment():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair, runner, arguments = _assessed_pair(tmp)
+        with pair.do_file.open("a", encoding="utf-8") as handle:
+            handle.write("* An invented comment line.\n")
+        lines = []
+        assert cli.run(arguments, ask=lambda _: "yes", say=lines.append,
+                       runner_factory=runner) == 0, lines
+        assert runner.call_count == 2
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        assert not any(row.get("assessment", {}).get("flags") for row in plan["variables"])
+        assert cli.run(arguments, ask=mock.Mock(side_effect=AssertionError("no prompt")),
+                       say=lines.append, runner_factory=runner) == 0
+        assert runner.call_count == 2

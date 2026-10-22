@@ -341,60 +341,67 @@ def run(reference: inventory.Survey, new: inventory.Survey, *,
 
 
 def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
-                     packet: Mapping[str, Any] | None = None) -> Result:
+                     packet: Mapping[str, Any] | None = None,
+                     changed: Any = ()) -> Result:
     """Turn the agent's recommendations into paths through the existing cards.
 
     A semantic recommendation and an executable draft are separate facts.
     Unsupported translations go to Fill with the old code and known sources;
     they never become a claim that the survey information changed.
+
+    CHANGED (2026-10-22, reuse review fix): ``changed`` holds the (key,
+    label) of each input that changed after a saved assessment
+    (compare_assessment.changed_inputs). A decision that rests on one gets a
+    flag and no code card, so Fill checks it. The plan keeps only the inputs
+    that the model saw, and each entry names the inputs that it cites
+    ("cited_inputs"), so the run can flag a later change of one file.
     """
     result.assessment = copy.deepcopy(dict(assessment))
     import compare_assessment
 
     if packet is None:
         packet = compare_assessment.build_packet(result)
-    if packet is not None:
-        result.assessment_documents = copy.deepcopy(packet.get("documents") or [])
-        roots = {"target": result.new.container.parent.resolve(),
-                 "reference": result.reference.container.parent.resolve()}
-        files = []
-        for item in packet.get("_input_files", []):
-            path = Path(item["path"]).resolve()
-            if path in {compare_assessment.SCHEMA_PATH.resolve(),
-                        (compare_assessment.HERE / "prompts/reuse-assessment.md").resolve()}:
-                continue
-            side = next((side for side, root in roots.items()
-                         if path.is_relative_to(root)), None)
-            if side is None:
-                raise inventory.CompareError(
-                    "A comparison input is outside both selected survey roots.")
-            files.append({"side": side, "path": path.relative_to(roots[side]).as_posix(),
-                          "sha256": item["sha256"]})
-        directories = []
-        for item in packet.get("_input_directories", []):
-            side = item["side"]
-            path = Path(item["path"]).resolve()
-            if side not in roots or not path.is_relative_to(roots[side]):
-                raise inventory.CompareError("A comparison input directory is outside its survey root.")
-            directories.append({"side": side, "path": path.relative_to(roots[side]).as_posix(),
-                                "suffixes": list(item["suffixes"]), "files": list(item["files"])})
-        result.assessment_inputs = {
-            "files": files,
-            "directories": directories,
-            "schema_sha256": inventory.file_sha256(compare_assessment.SCHEMA_PATH),
-            "prompt_sha256": inventory.file_sha256(
-                compare_assessment.HERE / "prompts/reuse-assessment.md"),
-            "input_revision": assessment["input_revision"],
-        }
+    roots = {"target": result.new.container.parent.resolve(),
+             "reference": result.reference.container.parent.resolve()}
+    files, where = [], {}
+    result.assessment_documents = copy.deepcopy(packet.get("documents") or [])
+    saved = assessment.get("inputs")
+    keep = ({compare_assessment.input_key(item) for item in saved}
+            if isinstance(saved, list) else set())
+    for name in ("variables", "new_source_review", "shared_setup"):
+        for row in assessment.get(name) or []:
+            keep |= compare_assessment.cited_keys(row, packet)
+    for item in packet.get("_input_files", []):
+        key = compare_assessment.input_key(item)
+        if key[0] == "document" and key not in keep:
+            continue
+        path = Path(item["path"]).resolve()
+        side = item["side"]
+        if side not in roots or not path.is_relative_to(roots[side]):
+            raise inventory.CompareError(
+                "A comparison input is outside both selected survey roots.")
+        where[key] = {"side": side, "path": path.relative_to(roots[side]).as_posix()}
+        files.append({**where[key], "sha256": item["sha256"]})
+    result.assessment_inputs = {"files": files,
+                                "input_revision": assessment["input_revision"]}
     decisions = {item["variable"]: item for item in assessment["variables"]}
     for entry in result.variables:
         if entry["class"] == "built_by_code":
             continue
         decision = decisions.get(entry["variable"])
         if decision is None:
-            raise inventory.CompareError(
-                f"The assessment has no decision for {entry['variable']}.")
+            # A saved assessment can miss a variable that a changed do-file
+            # added. That variable keeps its entry of the local comparison.
+            continue
         entry["assessment"] = copy.deepcopy(dict(decision))
+        cited = compare_assessment.cited_keys(decision, packet)
+        entry["cited_inputs"] = [where[key] for key in sorted(cited, key=str) if key in where]
+        moved = compare_assessment.decision_changes(decision, changed, packet)
+        if moved:
+            entry["assessment"]["flags"] = list(dict.fromkeys(
+                [*(decision.get("flags") or []),
+                 *(f"{label[:1].upper()}{label[1:]} changed after the reuse assessment."
+                   for label in moved)]))
         route = decision["route"]
         entry["execution_route"] = "fill" if route.startswith("reuse") else route
         entry["reasons"] = [{"code": "assessment", "input": "",
@@ -432,7 +439,7 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
                                          "to": target["variable"], "by": "assessment"})
         # Only rename-only equivalence can go through the old translator.
         # Explicit code mappings are retained for Fill to express and check.
-        if route not in {"reuse", "reuse_renamed"} or not complete or any(
+        if moved or route not in {"reuse", "reuse_renamed"} or not complete or any(
                 item.get("kind") not in {"rename"}
                 for item in decision.get("adjustments", [])):
             entry["card"]["why"] = (

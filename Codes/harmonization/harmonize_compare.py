@@ -2,7 +2,9 @@
 
 The default command builds local evidence, then asks once before one billable
 assessment agent runs. It saves accepted findings and a reuse plan in the target
-survey's Work/harmonization/reuse folder. A matching assessment resumes for free.
+survey's Work/harmonization/reuse folder. A saved assessment resumes for free.
+When an input that the model saw changed, the saved assessment still loads with
+a flag, and a new paid assessment is a question (Enter keeps the saved one).
 
 The normal harmonization command consumes that plan, calculates current-year
 results and uses the existing variable cards. One approval accepts the displayed
@@ -843,8 +845,18 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
 
     try:
         packet = compare_assessment.build_packet(result)
-        assessment = compare_assessment.load_saved_assessment(folder, packet)
-        if assessment is None:
+        # CHANGED (2026-10-22, reuse review fix): a saved assessment follows
+        # its files. When an input that the model saw changed, the saved
+        # assessment still loads. One flag line names the changed files, and
+        # a new paid assessment is a question (Enter keeps the saved one).
+        saved = compare_assessment.read_saved(folder, packet)
+        assessment, changed = saved.assessment, saved.changed
+        if saved.problem:
+            screen.mark("flag", saved.problem)
+        if assessment is not None and changed:
+            screen.mark("flag", "The inputs of the saved reuse assessment changed: "
+                        + ", ".join(label for _key, label in changed) + ".")
+        if assessment is None or changed:
             screen.box(f"REUSE ASSESSMENT · {reference.label} to {new.label}")
             screen.line(f"Reference do-file: {result.do_file}")
             screen.line("One agent compares the previous construction, both years' "
@@ -853,11 +865,18 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
                         "Find or Fill. You approve the resulting variable cards later.")
             screen.line(f"Billable: at most {compare_session.REQUEST_LIMIT} model requests. "
                         "Three consecutive responses without progress stop the session.")
-            response = screen.ask("Type yes to assess reuse (Enter stops): ",
-                                  color=theme.QUESTION_COLOR)
-            if (response or "").strip().casefold() != "yes":
+            question = ("Type yes to assess reuse again (Enter keeps the saved assessment): "
+                        if assessment is not None else
+                        "Type yes to assess reuse (Enter stops): ")
+            again = (screen.ask(question, color=theme.QUESTION_COLOR)
+                     or "").strip().casefold() == "yes"
+            if not again and assessment is None:
                 screen.line("Reuse assessment not started. Existing saved work was kept.")
                 return 0
+        else:
+            again = False
+        if assessment is None or again:
+            changed = []
             screen.line("Assessing reuse. Accepted findings are saved as the agent works.")
 
             def observe(record: dict[str, Any]) -> None:
@@ -872,9 +891,12 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
             assessment = compare_session.run_assessment(
                 result, folder, packet=packet, runner_factory=runner_factory,
                 observer=observe)
+        elif changed:
+            screen.mark("done", "Kept the saved reuse assessment with no model call. "
+                        "A variable whose inputs changed shows a flag and goes to Fill.")
         else:
             screen.mark("done", "Loaded the saved reuse assessment. No model call needed.")
-        compare_plan.apply_assessment(result, assessment, packet=packet)
+        compare_plan.apply_assessment(result, assessment, packet=packet, changed=changed)
         compare_plan.write(result, folder)
         show_assessment(screen, result, assessment, folder)
         return 0

@@ -15,15 +15,24 @@ harmonization "C:\surveys\GEO_2024_LFS"
 The first command builds local evidence and asks once before the billable
 assessment. It permits at most 50 requests and stops after three consecutive
 requests without progress. A request whose tool calls are all refused is a
-request without progress. Accepted
-findings are saved while the agent works. A batch saves each decision that
-passes the check. A check of evidence (a cited page that the agent did not
+request without progress. The command saves accepted findings while the
+agent works. A batch saves each decision that passes the check. A check of evidence (a cited page that the agent did not
 read, or a cited page or program line past the end) writes a flag in the
 decision and does not refuse it. The flag shows in `report.md` and in the
 REUSE block of the card. Only an id outside the packet, the schema and the
-contract of a route refuse. Run the same command to resume; a
-complete assessment with matching inputs loads without signing in or spending
-another model request.
+contract of a route refuse. Run the same command to resume. A saved
+assessment loads without a sign-in or another model request.
+
+The saved assessment follows the inputs that the model saw: the reference
+do-file, the raw files of both years, and each document that the assessment
+read or cites. A new note in a document folder, a new prompt or a new gld
+release does not change it. When one of these inputs changed, the command
+still loads the saved assessment and prints one flag line that names the
+changed files. It then asks "Type yes to assess reuse again (Enter keeps the
+saved assessment)". With Enter, each variable whose cited inputs changed
+shows a flag in its REUSE block and goes to Fill, not to a code card. A
+resumed session uses the draft rows whose cited inputs did not change. It
+keeps the other rows in the draft and never overwrites them.
 
 The second command uses the saved recommendations within the existing
 harmonization run. The target survey still needs the assembly prepared by
@@ -114,7 +123,7 @@ The target survey's `Work/harmonization/reuse` folder contains:
 | File | Purpose |
 |---|---|
 | `assessment.json` | Complete accepted agent assessment. |
-| `assessment-draft.json` | Accepted variable findings from an incomplete session. |
+| `assessment-draft.json` | Accepted variable findings from an incomplete session, each with the inputs that it cites. |
 | `assessment-status.json` | Request usage, completion and stop reason. |
 | `assessment-requests.jsonl` | Value-free request audit. |
 | `comparison.json` | Locally measured input differences. |

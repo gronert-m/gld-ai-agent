@@ -3825,7 +3825,21 @@ def run_agent(
         before the pre-pass, so a reused variable does not join the fill
         batch. A variable whose card code cannot build goes to its agent,
         and one flag line says why. A plan that is not used gives its line
-        once in the run. No model call."""
+        once in the run. No model call.
+
+        CHANGED (2026-10-22, reuse review fix): the plan loads first here, so
+        its notes (a changed input of the assessment, a reference folder
+        that the plan found again) show once in the run."""
+        reuse_inputs()
+        plan = held.get("reuse_plan")
+        for kind, text in (plan.notes if plan is not None else []):
+            if text not in state.reuse_said:
+                state.reuse_said.add(text)
+                live.close()
+                if kind == "flag":
+                    screen.mark("flag", text, whole=True)
+                else:
+                    screen.dim(text)
         built, refused, problem = reuse_cards.build_attempts(
             survey, payload, section=section, variables=variables,
             has_attempt=lambda name: state_of(name)[0] is not None)

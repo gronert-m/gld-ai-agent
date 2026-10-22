@@ -31,6 +31,11 @@ validate.
 A plan is current when the sha256 of each raw file of the new year and of
 the reference do-file match the plan. Else the run says "The reuse plan is
 out of date. Run harmonize-compare again." once, and builds no reused card.
+
+CHANGED (2026-10-22, reuse review fix): that rule is for the free plan of
+--local. A plan with a paid assessment follows its files: a changed input
+gives one flag line, a flag in the REUSE block of each variable that cites
+the input, and no code card for that variable. The plan still loads.
 """
 from __future__ import annotations
 
@@ -71,6 +76,9 @@ class Plan:
     assessed: dict[str, dict[str, Any]] = field(default_factory=dict)
     source_inventory: dict[str, list[str]] = field(default_factory=dict)
     documents: list[dict[str, Any]] = field(default_factory=list)
+    # The lines that the run shows once: ("flag", text) or ("dim", text).
+    notes: list[tuple[str, str]] = field(default_factory=list)
+    made: str = ""
 
 
 def plan_path(survey: Path) -> Path:
@@ -127,55 +135,73 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
         return None, (f"The reuse plan is for {new.get('survey')}, not "
                       f"{survey.name}. Run harmonize-compare again.")
     root = survey.parent
+    # CHANGED (2026-10-22, reuse review fix): a plan with a paid assessment
+    # follows its files. A changed or missing input gives one flag line, a
+    # flag in the REUSE block of each variable that cites it, and no code
+    # card for that variable. The plan still loads. A free plan of --local
+    # keeps the rule of before: a change makes it out of date, and a free
+    # rerun of harmonize-compare makes it again.
+    assessed = isinstance(document.get("assessment"), Mapping)
+    changed: list[tuple[str, str]] = []
     files = new.get("raw_files") if isinstance(new.get("raw_files"), list) else []
-    if not files:
+    if not files and not assessed:
         return None, STALE_LINE
     for item in files:
-        held = _inside(root, item.get("path") if isinstance(item, Mapping) else None)
+        relative = item.get("path") if isinstance(item, Mapping) else None
+        held = _inside(root, relative)
         if held is None or _sha256(held) != item.get("sha256"):
-            return None, STALE_LINE
+            if not assessed:
+                return None, STALE_LINE
+            changed.append(("target", str(relative)))
     reference_root = Path(reference.get("root") or root)
     held = _inside(reference_root, reference.get("path"))
     if held is None or _sha256(held) != reference.get("sha256"):
-        return None, STALE_LINE
+        if not assessed:
+            return None, STALE_LINE
+        changed.append(("reference", str(reference.get("path"))))
     assessment_inputs = document.get("assessment_inputs")
-    if document.get("assessment") and not isinstance(assessment_inputs, Mapping):
-        return None, STALE_LINE
-    if isinstance(assessment_inputs, Mapping):
-        import compare_assessment
-
-        if assessment_inputs.get("schema_sha256") != _sha256(compare_assessment.SCHEMA_PATH):
-            return None, STALE_LINE
-        prompt_sha = assessment_inputs.get("prompt_sha256")
-        if prompt_sha and prompt_sha != _sha256(compare_assessment.HERE / "prompts/reuse-assessment.md"):
-            return None, STALE_LINE
-        for item in assessment_inputs.get("files") or []:
-            input_root = reference_root if item.get("side") == "reference" else root
-            held = _inside(input_root, item.get("path") if isinstance(item, Mapping) else None)
-            if held is None or _sha256(held) != item.get("sha256"):
-                return None, STALE_LINE
-        for item in assessment_inputs.get("directories") or []:
-            input_root = reference_root if item.get("side") == "reference" else root
-            directory = input_root / str(item.get("path") or "")
-            if not directory.resolve().is_relative_to(input_root.resolve()):
-                return None, STALE_LINE
-            if compare_assessment.directory_members(directory, item.get("suffixes") or []) != item.get("files"):
-                return None, STALE_LINE
+    for item in (assessment_inputs.get("files") or []) \
+            if isinstance(assessment_inputs, Mapping) else []:
+        if not isinstance(item, Mapping):
+            continue
+        side = "reference" if item.get("side") == "reference" else "target"
+        held = _inside(reference_root if side == "reference" else root, item.get("path"))
+        if held is None or _sha256(held) != item.get("sha256"):
+            changed.append((side, str(item.get("path"))))
+    changed = list(dict.fromkeys(changed))
     label = " ".join(str(part) for part in (
         str(reference.get("survey") or "").replace("_", " ").rsplit(" ", 1)[0],
         reference.get("version") or "") if part)
     plan = Plan(path=path, reference=label,
                 source_inventory=dict(document.get("target_source_inventory") or {}),
-                documents=list(document.get("assessment_documents") or []))
+                documents=list(document.get("assessment_documents") or []),
+                made=str(document.get("made") or ""))
+    if changed:
+        plan.notes.append(("flag", "The inputs of the reuse assessment changed after "
+                           "harmonize-compare: " + ", ".join(
+                               f"the {side} file {name}" for side, name in changed)
+                           + ". The cards that use them show a flag, and Fill checks them."))
     for entry in document.get("variables") or []:
         if not isinstance(entry, Mapping):
             continue
         card = entry.get("card")
+        moved: list[tuple[str, str]] = []
         if isinstance(entry.get("assessment"), Mapping) and isinstance(entry.get("variable"), str):
-            plan.assessed[entry["variable"]] = dict(entry)
+            entry = copy.deepcopy(dict(entry))
+            cited = entry.get("cited_inputs")
+            cited = {(item.get("side"), item.get("path")) for item in cited
+                     if isinstance(item, Mapping)} if isinstance(cited, list) else None
+            moved = [item for item in changed if cited is None or item in cited]
+            if moved:
+                flags = entry["assessment"].get("flags")
+                entry["assessment"]["flags"] = list(dict.fromkeys([
+                    *(flags if isinstance(flags, list) else []),
+                    *(f"The {side} file {name} changed after the reuse assessment."
+                      for side, name in moved)]))
+            plan.assessed[entry["variable"]] = entry
         if isinstance(card, Mapping) and card.get("source") == "code" \
                 and isinstance(card.get("draft"), Mapping) \
-                and isinstance(entry.get("variable"), str):
+                and isinstance(entry.get("variable"), str) and not moved:
             plan.cards[entry["variable"]] = dict(entry)
     return plan, None
 

@@ -166,30 +166,75 @@ class AssessmentFlowTests(ReuseCase):
         self.assertEqual("fill", json.loads(saved.read_text())["assessment"]["route"])
 
     def test_reference_raw_and_document_changes_invalidate_assessment(self):
+        # CHANGED (2026-10-22, reuse review fix): a changed input of a paid
+        # assessment no longer drops the plan. The plan loads with one flag
+        # note that names the file, and the variable that cites the file
+        # gets a flag. Before, the test asserted STALE_LINE. Owner,
+        # 2026-10-22: "we have tokens, we dont want to waste time".
         path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
         document = self.do_file.parent / "questionnaire.txt"
         document.write_text("original question")
+        relative = document.relative_to(self.root).as_posix()
         data = json.loads(path.read_text())
-        data["assessment_inputs"]["files"] = [{"side": "reference",
-            "path": document.relative_to(self.root).as_posix(),
+        data["assessment_inputs"]["files"] = [{"side": "reference", "path": relative,
             "sha256": hashlib.sha256(document.read_bytes()).hexdigest()}]
+        data["variables"][0]["cited_inputs"] = [{"side": "reference", "path": relative}]
+        data["variables"][1]["cited_inputs"] = []
         path.write_text(json.dumps(data))
-        self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertEqual(([], None), (plan.notes, problem))
         document.write_text("changed question")
-        self.assertEqual((None, reuse_cards.STALE_LINE), reuse_cards.load_plan(self.survey))
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertIsNone(problem)
+        self.assertEqual(1, len(plan.notes))
+        self.assertIn(f"the reference file {relative}", plan.notes[0][1])
+        self.assertEqual([f"The reference file {relative} changed after the reuse assessment."],
+                         plan.assessed["subnatid1"]["assessment"]["flags"])
+        self.assertNotIn("flags", plan.assessed["urban"]["assessment"])
 
     def test_an_added_questionnaire_makes_the_assessment_stale(self):
-        path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        # CHANGED (2026-10-22, reuse review fix): the folder lists left the
+        # key of the plan, so a new questionnaire that the assessment did not
+        # read changes nothing: the plan loads with no flag. Before, the test
+        # asserted STALE_LINE after the new file.
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
         directory = self.raw.parent.parent.parent / "Doc" / "Questionnaires"
         directory.mkdir(parents=True, exist_ok=True)
-        data = json.loads(path.read_text())
-        data["assessment_inputs"]["directories"] = [{"side": "target",
-            "path": directory.relative_to(self.root).as_posix(), "suffixes": [".txt"],
-            "files": compare_assessment.directory_members(directory, [".txt"])}]
-        path.write_text(json.dumps(data))
-        self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
         (directory / "new-questionnaire.txt").write_text("New question")
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertIsNone(problem)
+        self.assertEqual([], plan.notes)
+        self.assertEqual({"subnatid1", "urban"}, set(plan.assessed))
+
+    def test_a_changed_raw_file_keeps_the_assessed_plan_with_a_flag_and_no_code_card(self):
+        self.write_assessed(self.assessed(SUBNATID1, "reuse", execution="code"), self.assessed(URBAN))
+        plan, _ = reuse_cards.load_plan(self.survey)
+        self.assertEqual({"subnatid1"}, set(plan.cards))
+        self.raw.write_bytes(self.raw.read_bytes() + b"\0")
+        reuse_cards._HASHES.clear()
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertIsNone(problem)
+        self.assertEqual({}, plan.cards)
+        self.assertEqual({"subnatid1", "urban"}, set(plan.assessed))
+        self.assertIn("changed after the reuse assessment",
+                      plan.assessed["urban"]["assessment"]["flags"][0])
+
+    def test_a_free_plan_with_a_changed_raw_file_is_still_out_of_date(self):
+        self.write_plan(SUBNATID1, URBAN, raw_sha="0" * 64)
         self.assertEqual((None, reuse_cards.STALE_LINE), reuse_cards.load_plan(self.survey))
+
+    def test_the_run_shows_the_changed_input_once_and_flags_the_card(self):
+        path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        data = json.loads(path.read_text())
+        data["reference"]["sha256"] = "0" * 64
+        path.write_text(json.dumps(data))
+        script = Script()
+        code, lines, _ = self.run_geo(script, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(1, text.count("The inputs of the reuse assessment changed"))
+        self.assertEqual(2, text.count("changed after the reuse assessment."))
+        self.assertEqual(["section_fill_task"], [item["kind"] for item in script.sessions])
 
     def test_reference_can_live_in_another_parent_folder(self):
         path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))

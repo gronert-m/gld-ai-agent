@@ -276,10 +276,42 @@ class Session(unittest.TestCase):
         self.assertEqual('age', resumed.run()['variables'][0]['variable'])
 
     def test_stale_checkpoint_not_reused(self):
+        # CHANGED (2026-10-22, reuse review fix): a draft row is stale only
+        # when an input that it cites changed (here the reference do-file),
+        # and the stale row stays in the draft after the next save. Before,
+        # a new input_revision alone dropped every row and the next save
+        # overwrote it. The other direction is
+        # test_a_draft_row_with_unchanged_cited_inputs_is_reused.
+        held = self.build(lambda _: None)
+        held.dispatch('record_variable_assessments', {'variables': [decision()]})
+        self.packet['reference_program']['sha256'] = 'd' * 64
+        resumed = self.build(lambda _: None)
+        self.assertEqual({}, resumed.saved_variables)
+        self.batch_packet()
+        reply = json.loads(resumed.dispatch('record_variable_assessments',
+                                            {'variables': [self.other('sex')]}))
+        self.assertEqual('accepted', reply['status'])
+        rows = json.loads((self.folder / 'assessment-draft.json').read_text())['rows']
+        self.assertEqual(['age', 'sex'], [row['decision']['variable'] for row in rows])
+        self.assertEqual('b' * 64, rows[0]['inputs'][0]['sha256'])
+
+    def test_a_draft_row_with_unchanged_cited_inputs_is_reused(self):
         held = self.build(lambda _: None)
         held.dispatch('record_variable_assessments', {'variables': [decision()]})
         self.packet['input_revision'] = 'd' * 64
-        self.assertEqual({}, self.build(lambda _: None).saved_variables)
+        self.packet['raw_files'] = {'target': [{'file': 'other.dta', 'sha256': 'e' * 64}]}
+        self.assertEqual(['age'], list(self.build(lambda _: None).saved_variables))
+
+    def test_the_draft_of_before_is_kept_and_not_used(self):
+        self.folder.mkdir(parents=True)
+        old = {'input_revision': 'a' * 64, 'variables': [decision()], 'read_document_pages': []}
+        (self.folder / 'assessment-draft.json').write_text(json.dumps(old))
+        resumed = self.build(lambda _: None)
+        self.assertEqual({}, resumed.saved_variables)
+        self.batch_packet()
+        resumed.dispatch('record_variable_assessments', {'variables': [self.other('sex')]})
+        rows = json.loads((self.folder / 'assessment-draft.json').read_text())['rows']
+        self.assertEqual([None, 'age'], [rows[0]['inputs'], rows[0]['decision']['variable']])
 
     def test_changed_inputs_keep_accepted_assessment_but_prevent_application(self):
         raw = Path(self.temp.name) / 'raw.dta'
@@ -297,14 +329,19 @@ class Session(unittest.TestCase):
         self.assertFalse(json.loads((self.folder / 'assessment-status.json').read_text())['current'])
 
     def test_new_input_module_prevents_stale_application(self):
+        # CHANGED (2026-10-22, reuse review fix): the folder lists left the
+        # key, so a new file in a folder during the session no longer stops
+        # the accepted assessment. The next harmonize-compare compares the
+        # new module, names it as a changed input and asks about a new
+        # assessment (test_reuse_command.py). Before, the test asserted
+        # 'inputs changed' from a folder list.
         folder = Path(self.temp.name) / 'Data/Original'; folder.mkdir(parents=True)
-        self.packet['_input_directories'] = [{'path': str(folder), 'suffixes': ['.dta'], 'files': []}]
         def action(runner):
             runner.request('submit_assessment', answer())
             (folder / 'new-module.dta').write_bytes(b'new fixture module')
-        with self.assertRaisesRegex(assessment.AssessmentError, 'inputs changed'):
-            self.build(action).run()
+        self.assertEqual('age', self.build(action).run()['variables'][0]['variable'])
         self.assertTrue((self.folder / 'assessment.json').is_file())
+        self.assertNotIn('_input_directories', self.packet)
 
     def test_same_bytes_with_a_new_timestamp_do_not_invalidate_acceptance(self):
         import os
@@ -355,7 +392,7 @@ class Session(unittest.TestCase):
         self.assertIn('line_start', reply['refused'][0]['reason'])
         self.assertEqual((0, 0), (held.no_progress, held.refusals))
         saved = json.loads((self.folder / 'assessment-draft.json').read_text())
-        self.assertEqual(3, len(saved['variables']))
+        self.assertEqual(3, len(saved['rows']))
 
     def test_a_batch_with_no_valid_row_refuses_and_names_each_row(self):
         self.batch_packet()
@@ -425,6 +462,88 @@ class Session(unittest.TestCase):
                          got['variables'][0]['flags'])
         saved = json.loads((self.folder / 'assessment.json').read_text())
         self.assertEqual(got['variables'][0]['flags'], saved['variables'][0]['flags'])
+
+    def saved(self, **change):
+        self.packet['raw_files'] = {'reference': [{'file': 'persons.dta', 'sha256': '1' * 64}],
+                                    'target': [{'file': 'persons.dta', 'sha256': '2' * 64}]}
+        self.packet['input_revision'] = assessment.input_revision(self.packet)
+        self.build(lambda runner: runner.request('submit_assessment', {
+            **answer(), 'input_revision': self.packet['input_revision']})).run()
+        for key, value in change.items():
+            self.packet[key] = value
+        return assessment.read_saved(self.folder, self.packet)
+
+    def test_saved_inputs_are_the_do_file_the_raw_files_and_the_read_documents(self):
+        self.pdf()
+        held = self.build(lambda _: None)
+        held.dispatch('read_questionnaire_pages', {'document_id': 'target-q', 'pages': [1]})
+        other = Path(self.temp.name) / 'other.txt'
+        other.write_text('An unread note.')
+        self.packet['documents'].append({'id': 'target-q2', 'ref': 'Doc/other.txt', 'kind': 'file',
+            'side': 'target', 'pages': 1, 'size': other.stat().st_size,
+            'sha256': assessment.hashlib.sha256(other.read_bytes()).hexdigest()})
+        self.packet['_document_paths']['target-q2'] = str(other)
+        got = self.saved()
+        kinds = sorted((item['kind'], item['name']) for item in
+                       json.loads((self.folder / 'assessment.json').read_text())['inputs'])
+        self.assertEqual([('data', 'persons.dta'), ('data', 'persons.dta'),
+                          ('document', 'Doc/q.pdf'), ('program', 'prior.do')], kinds)
+        self.assertEqual([], got.changed)
+        self.assertEqual('age', assessment.load_saved_assessment(self.folder, self.packet)['variables'][0]['variable'])
+
+    def test_a_document_that_the_assessment_did_not_use_is_not_an_input(self):
+        self.pdf()
+        documents = copy.deepcopy(self.packet['documents'])
+        documents[0]['sha256'] = '8' * 64
+        got = self.saved(documents=documents)
+        self.assertEqual([], got.changed)
+        self.assertIsNotNone(assessment.load_saved_assessment(self.folder, self.packet))
+
+    def test_a_changed_cited_input_loads_with_its_name_and_a_flag(self):
+        got = self.saved()
+        self.packet['raw_files']['target'][0]['sha256'] = '3' * 64
+        self.packet['input_revision'] = assessment.input_revision(self.packet)
+        got = assessment.read_saved(self.folder, self.packet)
+        self.assertEqual('age', got.assessment['variables'][0]['variable'])
+        self.assertEqual(['the target file persons.dta'], [label for _key, label in got.changed])
+        self.assertEqual(['the target file persons.dta'], assessment.decision_changes(
+            got.assessment['variables'][0], got.changed, self.packet))
+        self.assertIsNone(assessment.load_saved_assessment(self.folder, self.packet))
+
+    def test_an_added_raw_file_is_a_changed_input_that_no_decision_cites(self):
+        self.saved()
+        self.packet['raw_files']['target'].append({'file': 'extra.dta', 'sha256': '4' * 64})
+        got = assessment.read_saved(self.folder, self.packet)
+        self.assertEqual(['the target file extra.dta'], [label for _key, label in got.changed])
+        self.assertEqual([], assessment.decision_changes(got.assessment['variables'][0],
+                                                         got.changed, self.packet))
+
+    def test_the_key_leaves_out_the_prompt_the_schema_and_local_translation(self):
+        self.packet['raw_files'] = {'target': [{'file': 'persons.dta', 'sha256': '2' * 64}]}
+        first = assessment.input_revision(self.packet)
+        self.packet['variables'] = [{'variable': 'age', 'local_translation': {'available': False}}]
+        self.packet['assessment_prompt_sha256'] = '5' * 64
+        self.assertEqual(first, assessment.input_revision(self.packet))
+        self.packet['reference_program']['sha256'] = '6' * 64
+        self.assertNotEqual(first, assessment.input_revision(self.packet))
+
+    def test_a_saved_answer_that_the_schema_refuses_does_not_load_and_says_why(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / 'assessment.json').write_text(json.dumps({**answer(), 'route_table': {}}))
+        got = assessment.read_saved(self.folder, self.packet)
+        self.assertIsNone(got.assessment)
+        self.assertIn('current schema', got.problem)
+
+    def test_a_saved_decision_that_fails_a_new_check_loads_with_a_flag(self):
+        self.saved()
+        saved = json.loads((self.folder / 'assessment.json').read_text())
+        saved['variables'][0]['route'] = 'fill'
+        saved['variables'][0]['source_alignments'][0]['target'] = []
+        self.packet['variables'] = [{'variable': 'age', 'inputs': [{'record': 'x'}]}]
+        (self.folder / 'assessment.json').write_text(json.dumps(saved))
+        got = assessment.read_saved(self.folder, self.packet)
+        self.assertEqual([], got.changed)
+        self.assertIn('does not pass the current check', got.assessment['variables'][0]['flags'][0])
 
     def test_tool_cannot_open_arbitrary_file_or_read_raw_rows(self):
         held = self.build(lambda _: None)

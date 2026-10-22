@@ -47,6 +47,8 @@ class AssessmentSession:
         self.audit_complete = True
         self.saved_variables: dict[str, dict] = {}
         self.read_document_pages: set[tuple[str, int]] = set()
+        # The draft rows whose cited inputs changed. They stay in the draft.
+        self._kept_rows: list = []
         self._load_checkpoint()
         manifest = {'source': 'comparison', 'documents': [], 'files': []}
         for row in packet['documents']:
@@ -60,26 +62,64 @@ class AssessmentSession:
             variable='comparison', section='comparison',
             attempt_id=packet['input_revision'][:16], output_root=self.folder)
 
+    # CHANGED (2026-10-22, reuse review fix): each draft row keeps the
+    # inputs that it cites. A resumed session uses a row whose cited inputs
+    # did not change; the other rows stay in the draft and are never
+    # overwritten. Before, one changed input anywhere dropped the whole draft
+    # and the next save overwrote it.
     def _load_checkpoint(self):
         try:
             checkpoint = json.loads((self.folder / 'assessment-draft.json').read_text(encoding='utf-8'))
-            if checkpoint['input_revision'] != self.packet['input_revision']:
-                return
-            self.saved_variables = {row['variable']: assessment.validate_variable(row, self.packet)
-                                    for row in checkpoint['variables']}
-            self.read_document_pages = {tuple(item) for item in checkpoint.get('read_document_pages', [])}
-        except (OSError, ValueError, KeyError, TypeError):
-            self.saved_variables = {}
-            self.read_document_pages = set()
+        except (OSError, ValueError):
+            return
+        if not isinstance(checkpoint, Mapping):
+            return
+        current = assessment.current_inputs(self.packet)
+        documents = {key[1]: item['sha256'] for key, item in current.items() if key[0] == 'document'}
+        for item in checkpoint.get('read_document_pages') or []:
+            if isinstance(item, list) and len(item) == 3 and documents.get(item[0]) == item[2]:
+                self.read_document_pages.add((item[0], item[1]))
+        rows = checkpoint.get('rows')
+        if rows is None and isinstance(checkpoint.get('variables'), list):
+            # The draft of before has no record of its inputs.
+            rows = [{'decision': row, 'inputs': None} for row in checkpoint['variables']]
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                if not self._reusable(row, current):
+                    raise AssessmentError('A cited input changed.')
+                decision = assessment.validate_variable(
+                    row['decision'], self.packet, read_pages=self.read_document_pages)
+            except (AssessmentError, KeyError, TypeError):
+                self._kept_rows.append(row)
+                continue
+            self.saved_variables[decision['variable']] = decision
+
+    @staticmethod
+    def _reusable(row: Any, current: Mapping) -> bool:
+        inputs = row.get('inputs') if isinstance(row, Mapping) else None
+        if not isinstance(inputs, list):
+            return False
+        for item in inputs:
+            now = current.get(assessment.input_key(item))
+            if now is None or (now['sha256'], now['name']) != (item.get('sha256'), item.get('name')):
+                return False
+        return True
 
     def _save(self, name: str, value: dict):
         self.runtime._atomic_json(self.folder / name, value, root=self.folder)
 
     def _checkpoint(self):
+        current = assessment.current_inputs(self.packet)
+        rows = [{'decision': row, 'inputs': assessment.input_record(
+                    self.packet, assessment.cited_keys(row, self.packet))}
+                for row in self.saved_variables.values()]
         self._save('assessment-draft.json', {
+            'schema': 'gld-reuse-draft/2',
             'input_revision': self.packet['input_revision'],
-            'variables': list(self.saved_variables.values()),
-            'read_document_pages': sorted(self.read_document_pages)})
+            'rows': [*self._kept_rows, *rows],
+            'read_document_pages': sorted(
+                [ref, page, current[('document', ref)]['sha256']]
+                for ref, page in self.read_document_pages if ('document', ref) in current)})
 
     def _tools(self):
         full = assessment.schema()
@@ -236,6 +276,8 @@ class AssessmentSession:
                              variables=list(self.saved_variables.values()))
             checked = assessment.validate_assessment(
                 value, self.packet, read_pages=self.read_document_pages)
+            checked['inputs'] = assessment.assessment_inputs(
+                self.packet, checked, self.read_document_pages)
             self._save('assessment.json', checked)
             self.accepted = checked  # Only acknowledge after the durable write.
             self._progress = True
@@ -252,12 +294,6 @@ class AssessmentSession:
     def _inputs_current(self) -> bool:
         """Use the build snapshots; only a changed file needs another hash."""
         import compare_inventory
-        for item in self.packet.get('_input_directories', []):
-            try:
-                if assessment.directory_members(item['path'], item['suffixes']) != item['files']:
-                    return False
-            except OSError:
-                return False
         for item in self.packet.get('_input_files', []):
             try:
                 path = Path(item['path'])

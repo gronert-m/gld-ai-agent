@@ -46,9 +46,11 @@ The system is organized around two layers: a standing context that encodes the G
   assesses what can be reused. The next harmonization run reuses supported
   constructions, sends known sources straight to Fill, and uses Find/Fill
   where sources are uncertain. Every result uses the ordinary review card;
-  one approval accepts its mapping and calculated result. Accepted findings
-  are saved in `Work/harmonization/reuse` and matching assessments resume
-  without another model call. Add `--local` for the earlier free comparison.
+  one approval accepts its mapping and calculated result. The command saves
+  accepted findings in `Work/harmonization/reuse`, and a saved assessment
+  resumes without another model call. When an input that the model saw
+  changed, the saved assessment still loads with a flag, and a new
+  assessment is a question. Add `--local` for the earlier free comparison.
   See the [reuse workflow](Codes/harmonization/reuse-workflow.md).
 - `Codes/Summarized Data`: Stata and Python workflow for creating a
   harmonizer-facing raw metadata and category workbook from Stata-ready survey
