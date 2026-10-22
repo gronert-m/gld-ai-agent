@@ -4077,12 +4077,20 @@ to Find, with one flag line.
 check of evidence writes it and saves the decision. These checks are a cited
 page that the agent did not read, a cited page or program line past the end,
 and an input of the previous construction with no **source mapping**. An
-input that changed after the assessment writes one too. The flag shows in
-`report.md` and in the **REUSE block**, and it never blocks an approval.
+input that changed after the assessment writes one too. So do a reuse
+decision that adds a source or needs adjusted sources (the variable then
+goes to Fill), and a better source that a new-source finding names for a
+reused variable. The flag shows in `report.md` and in the **REUSE block**,
+and it never blocks an approval.
 
 **REUSE block.** The block of a card that shows the **reuse assessment** of
 its variable: the recommendation, the reason, each **source mapping**, each
-change and each **assessment flag**.
+change, the new-source and shared-setup findings that name the variable, one
+line that says what the run did (for example "Fill got the assessed sources,
+and Find did not run.") and each **assessment flag**. A flag line also shows
+when the proposal reads other columns than the **assessed sources**. The run
+writes the block only when the run used the assessment. A card whose
+assessed source the run refused has none, because Find chose its source.
 
 **Reference year.** Survey 1 of harmonize-compare: the year whose GLD
 do-file gives the **reference logic**. The newest GLD folder gives it: the

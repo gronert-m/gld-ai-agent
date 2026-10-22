@@ -585,6 +585,18 @@ pattern sends that variable to the SUR fill batch instead.
   is `reuse-assessment.json` in the attempt folder. A failed write of that
   record gives one dim line, and the next run writes it again. The block
   shows on the variable card, the unresolved card and the failure card.
+  The block also shows one line for each new-source finding ("new source:
+  <column> (<disposition>): <reason>") and shared-setup finding ("shared
+  setup (<kind>): <description>") that names the variable, and one line of
+  what the run did ("run: Fill got the assessed sources, and Find did not
+  run."). A reuse decision that adds a source or needs adjusted sources, a
+  better source for a reused variable, and a proposal that reads other
+  columns than the assessed sources each give a flag line. The run writes
+  the record only when it used the assessment, so a card whose assessed
+  source the run refused has no REUSE block. The unresolved card of an
+  assessed `unresolved` or `unavailable` variable has the LOGIC line "the
+  reuse assessment needs more evidence, and no Find ran" or "the reuse
+  assessment found no usable source, and no Find ran".
 - harmonize-compare, check round 1 (2026-10-07): NOTES of a reused card
   flags each rename of its plan entry, for example "rename: Sex in GEO 2023
   V03 is Gender in this survey." Owner, 2026-10-06: "If different name we
