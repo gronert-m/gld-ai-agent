@@ -69,6 +69,28 @@ def _documents(survey: Path, side: str, columns: list[dict]) -> tuple[list, dict
     return held, paths, [*notes, *books.notes]
 
 
+def _value_labels(kind: str, side: Mapping[str, Any]) -> dict[str, Any]:
+    """The value labels of one profile under the privacy gate of Fill.
+
+    Added (2026-10-22, reuse review fix). The labels go to the model only
+    when the column has at most MAX_SHOWN_CODES (40) distinct values and
+    labels, as in payload_builder._profiles. Else the profile says why in
+    codes_withheld. Before, a label set of up to 100 entries went to the
+    model, for example the names of interviewers."""
+    labels = side.get('value_labels') or {}
+    if kind == 'identifier':
+        return {'value_labels': {}, **({'codes_withheld': 'it identifies rows'} if labels else {})}
+    if kind == 'text':
+        return {'value_labels': {}, **({'codes_withheld': 'it holds free text'} if labels else {})}
+    distinct = (side.get('stats') or {}).get('distinct')
+    limit = compare_inventory.MAX_SHOWN_CODES
+    if isinstance(distinct, int) and distinct > limit:
+        return {'value_labels': {}, 'codes_withheld': f'it has more than {limit} distinct values'}
+    if len(labels) > limit:
+        return {'value_labels': {}, 'codes_withheld': f'it has more than {limit} value labels'}
+    return {'value_labels': labels}
+
+
 def build_packet(result: Any) -> dict[str, Any]:
     """Build without paid calls or writes; all data values are aggregates.
 
@@ -105,7 +127,7 @@ def build_packet(result: Any) -> dict[str, Any]:
                     'id': identity, 'side': key, 'dataset': side['file'],
                     'variable': side['name'], 'label': side['label'],
                     'storage': side['storage'], 'statistics': side['stats'],
-                    'value_labels': {} if record.kind in ('identifier', 'text') else side.get('value_labels', {})}
+                    **_value_labels(record.kind, side)}
             pair[key] = identity
         # Do not send the heuristic SS/SR/NS class as a semantic conclusion.
         observations.append(pair)

@@ -140,6 +140,47 @@ class Validation(unittest.TestCase):
             self.assertEqual([{'dataset': 'extra.dta', 'variable': 'Age'}], got['new_sources'])
             self.assertNotIn('SECRET-ID', json.dumps(got))
 
+    # Added (2026-10-22, reuse review fix): the value labels of a profile
+    # pass the privacy gate of Fill, at most 40 codes. The names are
+    # invented.
+    def labelled_profile(self, codes, *, labels=None):
+        from types import SimpleNamespace as NS
+        names = {str(code): f'Interviewer Person{code:02d}' for code in range(1, codes + 1)}
+        new = NS(file=lambda: 'staff.dta', name='ENUM')
+        raw = {'id': 'r1', 'changes': [], 'notes': [], 'reference': None,
+               'new': {'file': 'staff.dta', 'name': 'ENUM', 'label': 'Interviewer code',
+                       'storage': 'number', 'stats': {'kind': 'number', 'rows': 500, 'distinct': codes},
+                       'value_labels': names if labels is None else labels}}
+        record = NS(id='r1', kind='number', reference=None, new=new, as_dict=lambda: raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'prior.do'; path.write_text('gen age = Age\n')
+            result = NS(comparison=NS(records=[record], pairs=[], reference_only=[], new_only=[]),
+                        variables=[], do_file=path, do_sha256=assessment.hashlib.sha256(path.read_bytes()).hexdigest(),
+                        reference=NS(name='XYZ_2030_LFS'), new=NS(name='XYZ_2031_LFS'),
+                        ref_master=Path(tmp), new_master=Path(tmp), assembly=[], unloaded=[])
+            with mock.patch.object(assessment, '_documents', return_value=([], {}, [])):
+                got = assessment.build_packet(result)
+        return next(iter(got['profiles'].values())), json.dumps(got)
+
+    def test_a_column_with_41_codes_sends_no_value_label(self):
+        profile, text = self.labelled_profile(41)
+        self.assertEqual({}, profile['value_labels'])
+        self.assertEqual('it has more than 40 distinct values', profile['codes_withheld'])
+        self.assertNotIn('Interviewer Person', text)
+
+    def test_a_column_with_40_codes_still_sends_its_value_labels(self):
+        profile, _text = self.labelled_profile(40)
+        self.assertEqual(40, len(profile['value_labels']))
+        self.assertEqual('Interviewer Person40', profile['value_labels']['40'])
+        self.assertNotIn('codes_withheld', profile)
+
+    def test_more_than_40_labels_on_few_codes_send_no_value_label(self):
+        many = {str(code): f'Interviewer Person{code:02d}' for code in range(1, 61)}
+        profile, text = self.labelled_profile(12, labels=many)
+        self.assertEqual({}, profile['value_labels'])
+        self.assertEqual('it has more than 40 value labels', profile['codes_withheld'])
+        self.assertNotIn('Interviewer Person', text)
+
     def test_document_selection_stays_inside_the_selected_master(self):
         from pypdf import PdfWriter
         with tempfile.TemporaryDirectory() as tmp:
