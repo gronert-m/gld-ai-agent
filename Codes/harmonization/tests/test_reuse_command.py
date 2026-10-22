@@ -216,3 +216,21 @@ def test_a_changed_do_file_and_yes_start_a_new_paid_assessment():
         assert cli.run(arguments, ask=mock.Mock(side_effect=AssertionError("no prompt")),
                        say=lines.append, runner_factory=runner) == 0
         assert runner.call_count == 2
+
+
+def test_the_plan_keeps_the_reference_folder_relative_and_follows_a_moved_folder():
+    """Added (2026-10-22, reuse review fix). Before, the plan held the
+    absolute folder, and a move of the survey folders made it out of date."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pair = fx.make_pair(Path(tmp) / "drive_a")
+        assert cli.run([str(pair.reference), str(pair.new)], ask=lambda _: "yes",
+                       say=[].append, runner_factory=ScriptedRunner) == 0
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        assert plan["reference"]["root"] == "."
+        (Path(tmp) / "drive_a").rename(Path(tmp) / "drive_b")
+        import reuse_cards
+        moved = Path(tmp) / "drive_b" / pair.new.name
+        loaded, problem = reuse_cards.load_plan(moved)
+        assert loaded is not None, problem
+        assert loaded.notes == []
+        assert loaded.assessed

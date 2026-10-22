@@ -250,6 +250,44 @@ class AssessmentFlowTests(ReuseCase):
         path.write_text(json.dumps(data))
         self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
 
+    # Added (2026-10-22, reuse review fix): the reference folder of an
+    # assessed plan is relative to the target's folder, and a plan with
+    # another computer's absolute folder finds the reference again.
+    def with_root(self, root):
+        path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        data = json.loads(path.read_text())
+        data["reference"]["root"] = root
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_a_relative_reference_folder_loads_with_no_line(self):
+        self.with_root(".")
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertIsNone(problem)
+        self.assertEqual([], plan.notes)
+
+    def test_another_computers_folder_finds_the_reference_and_rewrites_the_record(self):
+        path = self.with_root("C:/Users/other/OneDrive/surveys")
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertIsNone(problem)
+        self.assertEqual(1, len(plan.notes))
+        self.assertEqual("dim", plan.notes[0][0])
+        self.assertIn(f"found the reference survey in {self.root}", plan.notes[0][1])
+        self.assertEqual({"subnatid1", "urban"}, set(plan.assessed))
+        self.assertEqual(".", json.loads(path.read_text())["reference"]["root"])
+        again, _ = reuse_cards.load_plan(self.survey)
+        self.assertEqual([], again.notes)
+
+    def test_a_changed_do_file_in_the_target_folder_is_not_taken_as_the_reference(self):
+        path = self.with_root("C:/Users/other/OneDrive/surveys")
+        self.do_file.write_text("*<_urban_>\n\tgen urban = 2\n*</_urban_>\n", encoding="utf-8")
+        reuse_cards._HASHES.clear()
+        plan, problem = reuse_cards.load_plan(self.survey)
+        self.assertIsNone(problem)
+        self.assertEqual(["flag"], [kind for kind, _text in plan.notes])
+        self.assertEqual("C:/Users/other/OneDrive/surveys",
+                         json.loads(path.read_text())["reference"]["root"])
+
 
 
 class AssessedPlanTests(__import__("test_compare_plan").PlanCase):

@@ -127,7 +127,7 @@ The target survey's `Work/harmonization/reuse` folder contains:
 | `assessment-status.json` | Request usage, completion and stop reason. |
 | `assessment-requests.jsonl` | Value-free request audit. |
 | `comparison.json` | Locally measured input differences. |
-| `plan.json` | Instructions consumed by the normal harmonization run. |
+| `plan.json` | Instructions consumed by the normal harmonization run. It records the reference folder relative to the target's folder. When that folder is not found, the run looks in the target's folder, uses a matching do-file there and records that folder. |
 | `report.md` | Readable recommendations, sources, reasons and changes. |
 
 The assessment does not approve variables or certify the old code as correct.

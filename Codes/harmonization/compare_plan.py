@@ -49,6 +49,7 @@ from __future__ import annotations
 import hashlib
 import copy
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -838,6 +839,19 @@ def _relative(path: Path, root: Path) -> str:
         return path.name
 
 
+def reference_root_text(root_ref: Path, root_new: Path) -> str:
+    """The folder of the reference survey, relative to the folder of the
+    target survey ("." when both sit in one folder). Another drive on
+    Windows has no relative path, so it stays absolute.
+
+    Added (2026-10-22, reuse review fix): an absolute path made the plan out
+    of date after a move of the survey folders or on another computer."""
+    try:
+        return Path(os.path.relpath(root_ref.resolve(), root_new.resolve())).as_posix()
+    except ValueError:
+        return str(root_ref.resolve())
+
+
 def _assembly(logic: compare_logic.Logic, comparison: typology.Comparison,
               to_compared, reference: inventory.Survey,
               new: inventory.Survey) -> list[dict[str, Any]]:
@@ -928,7 +942,8 @@ def plan_document(result: Result, made: str,
                       "path": _relative(result.do_file, root_ref),
                       "sha256": result.do_sha256,
                       "version": inventory.gld_version(result.gld),
-                      **({"root": str(root_ref.resolve())} if result.assessment is not None else {})},
+                      **({"root": reference_root_text(root_ref, root_new)}
+                         if result.assessment is not None else {})},
         "new": {"survey": result.new.name, "raw_files": new_files, "prep": None},
         "comparison_sha256": comparison_sha256,
         "counts": result.counts(),

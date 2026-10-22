@@ -42,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import copy
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -153,7 +154,7 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
             if not assessed:
                 return None, STALE_LINE
             changed.append(("target", str(relative)))
-    reference_root = Path(reference.get("root") or root)
+    reference_root, note = _reference_root(path, document, reference, root)
     held = _inside(reference_root, reference.get("path"))
     if held is None or _sha256(held) != reference.get("sha256"):
         if not assessed:
@@ -176,6 +177,8 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
                 source_inventory=dict(document.get("target_source_inventory") or {}),
                 documents=list(document.get("assessment_documents") or []),
                 made=str(document.get("made") or ""))
+    if note:
+        plan.notes.append(("dim", note))
     if changed:
         plan.notes.append(("flag", "The inputs of the reuse assessment changed after "
                            "harmonize-compare: " + ", ".join(
@@ -204,6 +207,58 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
                 and isinstance(entry.get("variable"), str) and not moved:
             plan.cards[entry["variable"]] = dict(entry)
     return plan, None
+
+
+def _write_json(path: Path, value: Any) -> None:
+    """Write a JSON file whole: a temporary file, then a replace with the
+    short retries of file_retry (a synced folder can hold a file)."""
+    import tempfile
+
+    import file_retry
+
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp",
+                                             dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(value, indent=1, ensure_ascii=False, default=str) + "\n")
+        file_retry.replace(temporary, path)
+    except BaseException:
+        file_retry.remove(temporary)
+        raise
+
+
+def _reference_root(path: Path, document: Mapping[str, Any],
+                    reference: Mapping[str, Any], root: Path) -> tuple[Path, str | None]:
+    """The folder of the reference survey and the line of a found folder.
+
+    Added (2026-10-22, reuse review fix). The plan holds the folder relative
+    to the target's folder. When the do-file is not under that folder with
+    its sha256, the run tries the target's folder. A match there is used:
+    the plan file then records that folder, and one dim line says so. A
+    plan with no folder uses the target's folder, as before."""
+    stored = reference.get("root")
+    if not isinstance(stored, str) or not stored:
+        return root, None
+    first = root / stored
+    for candidate in dict.fromkeys([first, root]):
+        held = _inside(candidate, reference.get("path"))
+        if held is None or _sha256(held) != reference.get("sha256"):
+            continue
+        if candidate == first:
+            return candidate, None
+        try:
+            text = Path(os.path.relpath(candidate.resolve(), root.resolve())).as_posix()
+        except ValueError:
+            text = str(candidate.resolve())
+        record = copy.deepcopy(dict(document))
+        record["reference"] = {**reference, "root": text}
+        try:
+            _write_json(path, record)
+            saved = "The plan file now records that folder."
+        except OSError:
+            saved = "The plan file could not record that folder."
+        return candidate, (f"The reuse plan found the reference survey in {candidate}. {saved}")
+    return first, None
 
 
 ASSESSMENT_NAME = "reuse-assessment.json"
