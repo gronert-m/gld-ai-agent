@@ -527,6 +527,16 @@ class Session(unittest.TestCase):
         self.packet['reference_program']['sha256'] = '6' * 64
         self.assertNotEqual(first, assessment.input_revision(self.packet))
 
+    def test_an_assessment_saved_with_no_record_of_its_inputs_loads_with_one_flag(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / 'assessment.json').write_text(json.dumps(answer()))
+        got = assessment.read_saved(self.folder, self.packet)
+        self.assertEqual('age', got.assessment['variables'][0]['variable'])
+        self.assertEqual(assessment.NO_RECORD, assessment.changes_line(got.changed))
+        self.assertEqual([assessment.NO_RECORD], assessment.change_flags(
+            got.assessment['variables'][0], got.changed, self.packet))
+        self.assertIsNone(assessment.load_saved_assessment(self.folder, self.packet))
+
     def test_a_saved_answer_that_the_schema_refuses_does_not_load_and_says_why(self):
         self.folder.mkdir(parents=True)
         (self.folder / 'assessment.json').write_text(json.dumps({**answer(), 'route_table': {}}))

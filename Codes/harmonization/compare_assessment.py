@@ -293,14 +293,14 @@ def changed_inputs(saved: Any, packet: Mapping[str, Any]) -> list[tuple[tuple, s
     """(key, label) of each saved input that changed or is gone, and of each
     raw file or do-file that the saved record does not hold."""
     if not isinstance(saved, list):
-        return [(UNRECORDED, 'the inputs of the saved assessment (it has no record of them)')]
+        return [(UNRECORDED, 'no record of its inputs')]
     current = current_inputs(packet)
     changed, seen = [], set()
     for item in saved:
         try:
             key = input_key(item)
         except (KeyError, TypeError):
-            return [(UNRECORDED, 'the inputs of the saved assessment (its record is damaged)')]
+            return [(UNRECORDED, 'no record of its inputs')]
         seen.add(key)
         now = current.get(key)
         if now is None or (now['sha256'], now['name']) != (item.get('sha256'), item.get('name')):
@@ -315,6 +315,25 @@ def decision_changes(value: Any, changed: Any, packet: Mapping[str, Any]) -> lis
     """The labels of the changed inputs that one decision rests on."""
     keys = cited_keys(value, packet)
     return [label for key, label in changed or [] if key == UNRECORDED or key in keys]
+
+
+NO_RECORD = 'The saved reuse assessment has no record of its inputs.'
+
+
+def changes_line(changed: Any) -> str:
+    """The one flag line of the compare page about the changed inputs."""
+    if any(key == UNRECORDED for key, _label in changed):
+        return NO_RECORD
+    return ('The inputs of the saved reuse assessment changed: '
+            + ', '.join(label for _key, label in changed) + '.')
+
+
+def change_flags(value: Any, changed: Any, packet: Mapping[str, Any]) -> list[str]:
+    """The flags of one decision whose cited inputs changed."""
+    if any(key == UNRECORDED for key, _label in changed or []):
+        return [NO_RECORD]
+    return [f'{label[:1].upper()}{label[1:]} changed after the reuse assessment.'
+            for label in decision_changes(value, changed, packet)]
 
 
 @dataclass

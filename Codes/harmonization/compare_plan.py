@@ -397,12 +397,10 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
         entry["assessment"] = copy.deepcopy(dict(decision))
         cited = compare_assessment.cited_keys(decision, packet)
         entry["cited_inputs"] = [where[key] for key in sorted(cited, key=str) if key in where]
-        moved = compare_assessment.decision_changes(decision, changed, packet)
+        moved = compare_assessment.change_flags(decision, changed, packet)
         if moved:
             entry["assessment"]["flags"] = list(dict.fromkeys(
-                [*(decision.get("flags") or []),
-                 *(f"{label[:1].upper()}{label[1:]} changed after the reuse assessment."
-                   for label in moved)]))
+                [*(decision.get("flags") or []), *moved]))
         route = decision["route"]
         entry["execution_route"] = "fill" if route.startswith("reuse") else route
         entry["reasons"] = [{"code": "assessment", "input": "",

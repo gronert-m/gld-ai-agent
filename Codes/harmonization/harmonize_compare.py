@@ -886,8 +886,7 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         if saved.problem:
             screen.mark("flag", saved.problem)
         if assessment is not None and changed:
-            screen.mark("flag", "The inputs of the saved reuse assessment changed: "
-                        + ", ".join(label for _key, label in changed) + ".")
+            screen.mark("flag", compare_assessment.changes_line(changed))
         if assessment is None or changed:
             screen.box(f"REUSE ASSESSMENT · {reference.label} to {new.label}")
             screen.line(f"Reference do-file: {result.do_file}")
