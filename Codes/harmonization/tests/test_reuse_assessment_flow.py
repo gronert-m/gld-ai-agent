@@ -421,3 +421,15 @@ class AssessedPlanTests(__import__("test_compare_plan").PlanCase):
         report = compare_plan.report_text(result, "today")
         self.assertIn("No variable is approved by this assessment", report)
         self.assertIn("reuse_recoded", report)
+
+    def test_the_report_shows_the_flags_of_a_decision(self):
+        """Added (2026-10-22, reuse review fix): a flag of a check of
+        evidence shows in report.md, and a decision with no flag shows none."""
+        result = self.compare()
+        assessment = self.assessment(result)
+        entry = next(row for row in assessment["variables"] if row["variable"] == "urban")
+        entry["flags"] = ["Cites page 4 of target-q1, which the session did not read."]
+        compare_plan.apply_assessment(result, assessment, packet={"_input_files": []})
+        report = compare_plan.report_text(result, "today")
+        self.assertIn("- Flag: Cites page 4 of target-q1, which the session did not read.", report)
+        self.assertEqual(1, report.count("- Flag:"))
