@@ -1,49 +1,16 @@
-"""The command harmonize-compare: how much of an earlier harmonization a new
-year can reuse.
+"""Compare two survey years and recommend which constructions to reuse.
 
-    harmonize-compare "<survey 1 folder>" "<survey 2 folder>"
+The default command builds local evidence, then asks once before one billable
+assessment agent runs. It saves accepted findings and a reuse plan in the target
+survey's Work/harmonization/reuse folder. A matching assessment resumes for free.
 
-Added (2026-10-07, harmonize-compare, part A). Owner, 2026-10-06: "i also
-want to create a command called harmonize-compare [survey 1] [survey 2]...
-lets say we already have harmonization for 2023, and we need to compare the
-variable profile, how much we can re-use the harmonization for 2023... the
-goal here is to make ahrmonization more efficinet ... it only needs the one
-that are not recyclable".
+The normal harmonization command consumes that plan, calculates current-year
+results and uses the existing variable cards. One approval accepts the displayed
+mapping and result together. No comparison decision approves a variable.
 
-Survey 1 is the reference year: it has a GLD do-file. Survey 2 is the new
-year. Each folder can be the survey container, the raw master or a GLD
-folder. The command compares the raw variables of the two years
-(compare_typology.py), reads the do-file of survey 1 (compare_logic.py) and
-gives each GLD variable one class: reuse, reuse_renamed, review, redo or
-built_by_code (compare_plan.py). It writes plan.json, comparison.json and
-report.md into <Work>/harmonization/reuse of survey 2, and nothing anywhere
-else.
-
-The command makes no model call and no network call. It asks nothing. It
-reads data rows only to count, and it writes aggregates only. It never
-reads the do-file or the harmonized file of survey 2, any Data/Harmonized
-file of survey 2, or any Archive subfolder.
-
-A refusal is one line, exit 1, and nothing is written.
-
-CHANGED (2026-10-07, harmonize-compare, part B): the plan names the code
-cards (compare_plan._reuse_cards), and the harmonization run builds them
-(reuse_cards.py). The fidelity gate reads one more file: the harmonized
-file of survey 1, which is the reference result of its own do-file
-(compare_gate.py). The page says how many cards code builds, and it names
-each variable that the gate refused.
-
-CHANGED (2026-10-09, compare groups): the page puts each agent variable in
-one of five groups, by what happened to its source variables (group_of).
-Owner, 2026-10-09: "1. Variables that are the same name ... 2. Variables
-that changed names ... 3. New and relevant source variables ... 4. Lost
-variables and not changed name ... Are we missing anything?", and "i like
-that minimalist and colored". The owner approved the layout ("Yes, as
-shown"). The groups, the counts and the words come from the plan and the
-comparison, never from the words of a name. Code lists each new source
-variable with its label, and it never pairs one with a GLD variable. The
-plain page and the styled page hold the same words; the styled page adds
-the colors, the box and the rules of the plan page and the cards.
+The --local option retains the earlier deterministic comparison for diagnostics.
+It makes no model request. Neither mode reads the target-year harmonized data or
+target do-file. The reference-year fidelity check can read its completed output.
 """
 from __future__ import annotations
 
@@ -66,6 +33,16 @@ import plan_page  # noqa: E402
 theme = plan_page.theme
 
 USAGE = 'harmonize-compare "<survey 1 folder>" "<survey 2 folder>"'
+
+ASSESSMENT_ROUTES = {
+    "reuse": "Reuse unchanged",
+    "reuse_renamed": "Reuse with renamed sources",
+    "reuse_recoded": "Reuse with response-code changes",
+    "fill": "Sources found; revise the construction",
+    "find_fill": "Find sources, then construct",
+    "unresolved": "Needs investigation",
+    "unavailable": "No usable source identified",
+}
 
 
 def check(first: str, second: str) -> tuple[inventory.Survey, inventory.Survey]:
@@ -750,15 +727,91 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
                        shown, after])
 
 
+def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
+                    assessment: dict[str, Any], folder: Path) -> None:
+    """Account for every variable, with one later approval on its result card."""
+    page = _Page(screen)
+    page.title(f"HARMONIZE-COMPARE · {result.reference.label} to {result.new.label}")
+    page.rule("the recommendation")
+    page.prose(assessment["recommendation"])
+    page.prose("This is a reuse recommendation. Current-year results are calculated "
+               "and checked during harmonization, before you approve each card.")
+    entries = {entry["variable"]: entry for entry in result.variables}
+    for route, title in ASSESSMENT_ROUTES.items():
+        rows = [row for row in assessment["variables"] if row["route"] == route]
+        if not rows:
+            continue
+        page.rule(f"{title} · {len(rows)}")
+        starts = _starts(NAME_WIDTH, 44)
+        _header(page, ("GLD variable", "source mapping", "next"), starts)
+        for row in rows:
+            mappings = []
+            for alignment in row["source_alignments"]:
+                old = alignment.get("reference")
+                old_name = old["variable"] if old else "new"
+                new_names = ", ".join(item["variable"] for item in alignment["target"])
+                mappings.append(f"{old_name} -> {new_names or 'not found'}")
+            shown = "; ".join(mappings[:2])
+            if len(mappings) > 2:
+                shown += f"; +{len(mappings) - 2} inputs"
+            card = entries.get(row["variable"], {}).get("card", {})
+            next_action = ("calculate card" if card.get("source") == "code" else
+                           "investigate / skip" if route in ("unresolved", "unavailable") else
+                           "Find + Fill" if route == "find_fill" else "Fill only")
+            color = "g" if route.startswith("reuse") else "y"
+            page.table([(row["variable"], "c"), (shown or "see assessment", None),
+                        (next_action, color)], starts)
+    page.prose("Full source names, reasons and proposed edits are in report.md "
+               "and appear on each variable card.")
+    if assessment["shared_setup"]:
+        page.rule("shared setup and assembly")
+        for finding in assessment["shared_setup"]:
+            page.prose(f"{finding['kind']}: {finding['description']}")
+    if assessment["new_source_review"]:
+        page.rule("new source columns")
+        dispositions = {
+            "renamed_source": "renamed inputs", "better_source": "better sources",
+            "new_opportunity": "new opportunities", "affects_existing": "changes to check",
+            "no_action": "no action needed", "unresolved": "unresolved",
+        }
+        for disposition, label in dispositions.items():
+            findings = [item for item in assessment["new_source_review"]
+                        if item["disposition"] == disposition]
+            if findings:
+                affected = sorted({name for item in findings
+                                   for name in item["affected_variables"]})
+                suffix = f" · affects {', '.join(affected)}" if affected else ""
+                page.prose(f"{len(findings)} {label}{suffix}")
+        page.prose("The report lists every new column and the reason for its assessment.")
+    built = [entry["variable"] for entry in result.variables
+             if entry["class"] == "built_by_code"]
+    if built:
+        page.rule("built by the workflow")
+        page.prose(", ".join(built))
+    page.rule("review one variable at a time")
+    page.prose("Each card shows the approach, source mapping, changes and "
+               "current-year results. Approve accepts the mapping and result together.")
+    page.prose("[a] approve   [s] ask agent   [k] skip   [c] show code")
+    page.prose(f'Next: harmonization "{result.new.container}"')
+    page.prose(f"Assessment and reuse plan saved in {folder}.")
+
+
 def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
-        stream: Any = None, plain: bool = False) -> int:
+        stream: Any = None, plain: bool = False,
+        ask: Callable[[str], str | None] | None = None,
+        runner_factory: Callable | None = None) -> int:
     """The command. The return value is the exit code."""
     plain = plain or os.environ.get("GLD_PLAIN") == "1"
-    screen = plan_page.Screen(say=say, stream=stream, plain=plain)
+    screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain)
+    local = "--local" in argv
+    argv = [item for item in argv if item != "--local"]
     if argv in (["--help"], ["-h"]):
         screen.line(USAGE)
         screen.line("Compare the harmonization inputs of two survey folders. "
                     "The first folder is the completed reference survey.")
+        screen.line("One agent assesses reuse after your billable confirmation. "
+                    "Matching saved assessments load without another model call.")
+        screen.line("Add --local for the original local comparison without a model call.")
         return 0
     if len(argv) != 2 or any(item.startswith("-") for item in argv):
         screen.mark("fail", "Give two survey folders: " + USAGE, whole=True)
@@ -766,20 +819,82 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
     try:
         reference, new = check(argv[0], argv[1])
         folder = _safe_folder(new)
+        if not local and (new.selected_master is not None or new.selected_gld is not None):
+            current = inventory.resolve_survey(new.container)
+            if (folder != compare_plan.reuse_folder(current)
+                    or inventory.newest_master(new) != inventory.newest_master(current)):
+                raise inventory.CompareError(
+                    "This target is an older version than the normal harmonization command uses. "
+                    f'Use the current target container "{new.container}" for the reusable plan, '
+                    "or add --local to inspect this older version without starting an agent.")
+        if not local:
+            screen.line("Comparing the raw columns and the previous construction...")
         result = compare_plan.run(reference, new)
     except inventory.CompareError as error:
         screen.mark("fail", str(error), whole=True)
         return 1
-    compare_plan.write(result, folder)
-    show(screen, result, folder)
-    return 0
+    if local:
+        compare_plan.write(result, folder)
+        show(screen, result, folder)
+        return 0
+    # Import the model path only after local input checks have succeeded.
+    import compare_assessment
+    import compare_session
+
+    try:
+        packet = compare_assessment.build_packet(result)
+        assessment = compare_assessment.load_saved_assessment(folder, packet)
+        if assessment is None:
+            screen.box(f"REUSE ASSESSMENT · {reference.label} to {new.label}")
+            screen.line(f"Reference do-file: {result.do_file}")
+            screen.line("One agent compares the previous construction, both years' "
+                        "column profiles and the survey documents it needs.")
+            screen.line("It recommends what to reuse, what to change, and what needs "
+                        "Find or Fill. You approve the resulting variable cards later.")
+            screen.line(f"Billable: at most {compare_session.REQUEST_LIMIT} model requests. "
+                        "Three consecutive responses without progress stop the session.")
+            response = screen.ask("Type yes to assess reuse (Enter stops): ")
+            if (response or "").strip().casefold() != "yes":
+                screen.line("Reuse assessment not started. Existing saved work was kept.")
+                return 0
+            screen.line("Assessing reuse. Accepted findings are saved as the agent works.")
+
+            def observe(record: dict[str, Any]) -> None:
+                number = record.get("request_no")
+                if number is not None:
+                    screen.line(f"Reuse assessment: request {number} completed.")
+                elif record.get("waiting") is not None:
+                    screen.line(f"Reuse assessment: waiting for request {record['waiting']}.")
+                elif record.get("message"):
+                    screen.line(str(record["message"]))
+
+            assessment = compare_session.run_assessment(
+                result, folder, packet=packet, runner_factory=runner_factory,
+                observer=observe)
+        else:
+            screen.mark("done", "Loaded the saved reuse assessment. No model call needed.")
+        compare_plan.apply_assessment(result, assessment, packet=packet)
+        compare_plan.write(result, folder)
+        show_assessment(screen, result, assessment, folder)
+        return 0
+    except KeyboardInterrupt:
+        screen.mark("flag", "Reuse assessment interrupted. Accepted findings remain "
+                    "saved; run the same command to continue.")
+        return 130
+    except Exception as error:
+        # Gateway exceptions can include credentials or request contents.
+        safe = isinstance(error, (inventory.CompareError, ValueError))
+        message = str(error) if safe else type(error).__name__
+        screen.mark("fail", f"Reuse assessment stopped: {message}", whole=True)
+        screen.line("Accepted findings remain saved. Run the same command to continue.")
+        return 1
 
 
 def main(argv: list[str] | None = None) -> None:
     try:
         code = run(list(sys.argv[1:] if argv is None else argv))
     except KeyboardInterrupt:
-        print("harmonize-compare was interrupted. Nothing was written.")
+        print("harmonize-compare was interrupted. Accepted saved work was kept.")
         code = 130
     raise SystemExit(code)
 

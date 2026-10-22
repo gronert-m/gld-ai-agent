@@ -47,13 +47,14 @@ no data row.
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import compare_gate as gate
 import compare_inventory as inventory
@@ -114,6 +115,11 @@ def reuse_folder(survey: inventory.Survey) -> Path:
     harmonization_folder). Nothing is created here."""
     import plan_choices  # noqa: PLC0415
 
+    selected = getattr(survey, "selected_gld", None)
+    if selected is None and getattr(survey, "selected_master", None) is not None:
+        selected = inventory.newest_gld(survey)
+    if selected is not None:
+        return Path(selected) / "Work" / "harmonization" / REUSE_DIRNAME
     return Path(plan_choices.plan_file(survey.container)).parent / REUSE_DIRNAME
 
 
@@ -141,6 +147,9 @@ class Result:
     unloaded: list[str] = field(default_factory=list)
     # CHANGED (2026-10-07, part B): the fidelity gate of the code cards.
     gate: dict[str, Any] = field(default_factory=dict)
+    assessment: dict[str, Any] | None = None
+    assessment_inputs: dict[str, Any] | None = None
+    assessment_documents: list[dict[str, Any]] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         held = {name: 0 for name in CLASSES}
@@ -329,6 +338,129 @@ def run(reference: inventory.Survey, new: inventory.Survey, *,
 # ---------------------------------------------------------------------------
 # the classes
 # ---------------------------------------------------------------------------
+
+
+def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
+                     packet: Mapping[str, Any] | None = None) -> Result:
+    """Turn the agent's recommendations into paths through the existing cards.
+
+    A semantic recommendation and an executable draft are separate facts.
+    Unsupported translations go to Fill with the old code and known sources;
+    they never become a claim that the survey information changed.
+    """
+    result.assessment = copy.deepcopy(dict(assessment))
+    import compare_assessment
+
+    if packet is None:
+        packet = compare_assessment.build_packet(result)
+    if packet is not None:
+        result.assessment_documents = copy.deepcopy(packet.get("documents") or [])
+        roots = {"target": result.new.container.parent.resolve(),
+                 "reference": result.reference.container.parent.resolve()}
+        files = []
+        for item in packet.get("_input_files", []):
+            path = Path(item["path"]).resolve()
+            if path in {compare_assessment.SCHEMA_PATH.resolve(),
+                        (compare_assessment.HERE / "prompts/reuse-assessment.md").resolve()}:
+                continue
+            side = next((side for side, root in roots.items()
+                         if path.is_relative_to(root)), None)
+            if side is None:
+                raise inventory.CompareError(
+                    "A comparison input is outside both selected survey roots.")
+            files.append({"side": side, "path": path.relative_to(roots[side]).as_posix(),
+                          "sha256": item["sha256"]})
+        directories = []
+        for item in packet.get("_input_directories", []):
+            side = item["side"]
+            path = Path(item["path"]).resolve()
+            if side not in roots or not path.is_relative_to(roots[side]):
+                raise inventory.CompareError("A comparison input directory is outside its survey root.")
+            directories.append({"side": side, "path": path.relative_to(roots[side]).as_posix(),
+                                "suffixes": list(item["suffixes"]), "files": list(item["files"])})
+        result.assessment_inputs = {
+            "files": files,
+            "directories": directories,
+            "schema_sha256": inventory.file_sha256(compare_assessment.SCHEMA_PATH),
+            "prompt_sha256": inventory.file_sha256(
+                compare_assessment.HERE / "prompts/reuse-assessment.md"),
+            "input_revision": assessment["input_revision"],
+        }
+    decisions = {item["variable"]: item for item in assessment["variables"]}
+    for entry in result.variables:
+        if entry["class"] == "built_by_code":
+            continue
+        decision = decisions.get(entry["variable"])
+        if decision is None:
+            raise inventory.CompareError(
+                f"The assessment has no decision for {entry['variable']}.")
+        entry["assessment"] = copy.deepcopy(dict(decision))
+        route = decision["route"]
+        entry["execution_route"] = "fill" if route.startswith("reuse") else route
+        entry["reasons"] = [{"code": "assessment", "input": "",
+                              "text": decision["reason"]}]
+        entry["class"] = ("reuse_renamed" if route == "reuse_renamed" else
+                          "reuse" if route in {"reuse", "reuse_recoded"} else
+                          "redo" if route == "find_fill" else "review")
+        entry["card"] = {"source": "agent", "draft": None,
+                         "why": decision["reason"]}
+        entry["renames"] = []
+        by_reference: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+        for alignment in decision.get("source_alignments", []):
+            reference = alignment.get("reference")
+            if isinstance(reference, Mapping):
+                by_reference.setdefault((reference["dataset"], reference["variable"]), []).append(alignment)
+        complete = True
+        for item in entry.get("inputs", []):
+            record = next((record for record in result.comparison.records
+                           if record.id == item.get("record") and record.reference is not None), None)
+            identity = (record.reference.file(), record.reference.name) if record is not None else None
+            alignments = by_reference.get(identity, [])
+            targets = [target for match in alignments for target in match.get("target", [])
+                       if match.get("relationship") in
+                       {"equivalent", "equivalent_with_adjustments"}]
+            # A split source cannot be substituted as one name in old code.
+            if len(alignments) != 1 or len(targets) != 1:
+                complete = False
+                item["new_name"] = None
+                continue
+            target = targets[0]
+            item["new_name"] = target["variable"]
+            item["new_dataset"] = target["dataset"]
+            if item.get("reference_name") != target["variable"]:
+                entry["renames"].append({"from": item["reference_name"],
+                                         "to": target["variable"], "by": "assessment"})
+        # Only rename-only equivalence can go through the old translator.
+        # Explicit code mappings are retained for Fill to express and check.
+        if route not in {"reuse", "reuse_renamed"} or not complete or any(
+                item.get("kind") not in {"rename"}
+                for item in decision.get("adjustments", [])):
+            entry["card"]["why"] = (
+                "Fill will use the assessed sources and reference construction."
+                if entry["execution_route"] == "fill" else decision["reason"])
+            continue
+        entry["_translate_assessment"] = True
+
+    def codes_of(name: str) -> list[float] | None:
+        matches = [record.reference.facts for record in result.comparison.records
+                   if record.reference is not None and record.reference.name == name]
+        if len(matches) != 1 or matches[0].shares is None:
+            return None
+        numbers = [typology._number(code) for code in matches[0].shares]
+        return None if any(number is None for number in numbers) else sorted(numbers)
+
+    candidates = [entry for entry in result.variables
+                  if entry.pop("_translate_assessment", False)]
+    result.gate = _reuse_cards(candidates, result.logic, result.reference,
+                               result.gld, result.do_file, codes_of)
+    for entry in result.variables:
+        if entry.get("assessment"):
+            if entry["card"]["source"] == "code":
+                entry["execution_route"] = "code"
+        entry.pop("entry_sha256", None)
+        body = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
+        entry["entry_sha256"] = hashlib.sha256(body).hexdigest()
+    return result
 
 
 QUESTION_CODE = re.compile(r"^[A-Za-z]{1,3}\d+[A-Za-z]?$")
@@ -683,7 +815,13 @@ def _logic_record(logic_v: compare_logic.VariableLogic,
             "later_lines": sorted({line.number for line in logic_v.later}),
             "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()
             if text else None,
-            "text": text}
+            "text": text,
+            "later_code": [{"line": line.number, "code": line.code}
+                           for line in logic_v.later],
+            "helper_code": [{"name": helper["name"], "lines": [
+                {"line": line.number, "code": line.code} for line in logic.lines
+                if line.number in helper.get("lines", [])]}
+                for helper in logic_v.helpers]}
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -782,12 +920,20 @@ def plan_document(result: Result, made: str,
         "reference": {"survey": result.reference.name, "logic": "gld_do_file",
                       "path": _relative(result.do_file, root_ref),
                       "sha256": result.do_sha256,
-                      "version": inventory.gld_version(result.gld)},
+                      "version": inventory.gld_version(result.gld),
+                      **({"root": str(root_ref.resolve())} if result.assessment is not None else {})},
         "new": {"survey": result.new.name, "raw_files": new_files, "prep": None},
         "comparison_sha256": comparison_sha256,
         "counts": result.counts(),
         "assembly_notes": result.assembly,
         "variables": result.variables,
+        **({"assessment": result.assessment,
+            "assessment_inputs": result.assessment_inputs,
+            "assessment_documents": result.assessment_documents,
+            "target_source_inventory": {
+                _relative(dataset.path, root_new): sorted(dataset.names)
+                for dataset in compared_new}}
+           if result.assessment is not None else {}),
     }
 
 
@@ -881,7 +1027,54 @@ def questionnaire_line(result: Result) -> str | None:
             "old copies, so the command does not use them as evidence.")
 
 
+def assessment_report(result: Result, made: str) -> str:
+    assessment = result.assessment or {}
+    out = [f"# Reuse assessment: {result.reference.label} to {result.new.label}",
+           "", f"Made {made}.", "", str(assessment.get("recommendation", "")),
+           "", "Each recommendation still needs execution on the current data and "
+           "your approval of the variable card. No variable is approved by this assessment.",
+           "", "| GLD variable | Recommendation | Next step | Reason |",
+           "|---|---|---|---|"]
+    for entry in result.variables:
+        decision = entry.get("assessment") or {}
+        out.append("| " + " | ".join(_cell(item) for item in (
+            entry["variable"], decision.get("route", "built by code"),
+            entry.get("execution_route", "code"), decision.get("reason", "Code builds this variable."))) + " |")
+    out += ["", "## Shared setup", ""]
+    for item in assessment.get("shared_setup", []):
+        out.append(f"- {_cell(item.get('description', ''))}")
+    if not assessment.get("shared_setup"):
+        out.append("No shared change identified.")
+    out += ["", "## New source columns", "",
+            "| Source | Assessment | Affected GLD variables | Reason |", "|---|---|---|---|"]
+    for item in assessment.get("new_source_review", []):
+        source = item.get("source") or {}
+        out.append("| " + " | ".join(_cell(value) for value in (
+            f"{source.get('dataset')}: {source.get('variable')}", item.get("disposition", ""),
+            ", ".join(item.get("affected_variables", [])), item.get("reason", ""))) + " |")
+    out += ["", "## Evidence and required edits", ""]
+    for entry in result.variables:
+        decision = entry.get("assessment")
+        if not decision:
+            continue
+        out += [f"### {entry['variable']}", "", decision["reason"], ""]
+        for alignment in decision.get("source_alignments", []):
+            reference = alignment.get("reference") or {}
+            targets = ", ".join(f"{target['dataset']}: {target['variable']}"
+                                for target in alignment.get("target", [])) or "not identified"
+            out.append(f"- {reference.get('variable', 'New source')} → {targets}: "
+                       f"{alignment.get('relationship', '')}.")
+        for change in decision.get("adjustments", []):
+            out.append(f"- Change: {change.get('description', '')}")
+        for gap in decision.get("gaps", []):
+            out.append(f"- Gap: {gap}")
+        out += ["", f"Execution: {entry['card']['why']}", ""]
+    return "\n".join(out) + "\n"
+
+
 def report_text(result: Result, made: str) -> str:
+    if result.assessment is not None:
+        return assessment_report(result, made)
     ref, new = result.reference, result.new
     version = inventory.gld_version(result.gld)
     out: list[str] = []

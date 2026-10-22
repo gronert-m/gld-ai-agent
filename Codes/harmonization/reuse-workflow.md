@@ -1,0 +1,121 @@
+# Reuse a previous year's harmonization
+
+The comparison answers a practical question: does the current survey contain
+equivalent information, so that the previous harmonization approach still makes
+sense? One assessment agent makes that judgment. Python measures differences;
+matching names or similar distributions do not automatically establish equivalence.
+
+## Run it
+
+```powershell
+harmonize-compare "C:\surveys\GEO_2023_LFS" "C:\surveys\GEO_2024_LFS"
+harmonization "C:\surveys\GEO_2024_LFS"
+```
+
+The first command builds local evidence and asks once before the billable
+assessment. It permits at most 50 requests and stops after three consecutive
+responses without progress or three consecutive refused tool calls. Accepted
+findings are saved while the agent works. Run the same command to resume; a
+complete assessment with matching inputs loads without signing in or spending
+another model request.
+
+The second command uses the saved recommendations within the existing
+harmonization run. The target survey still needs the assembly prepared by
+harmonization-prep. It calculates and checks each proposed variable on that
+assembly and presents the usual cards. Approval accepts the displayed source
+mapping and the calculated result together. There is no separate mapping approval.
+
+The comparison accepts survey containers, raw master folders or GLD folders.
+Passing a container selects its newest version. Passing a specific master or GLD
+folder retains that selection; it cannot silently substitute a different version.
+The reference can be any selected completed version. The agentic workflow's
+target must be the current version used by `harmonization`; an older target is
+refused before a paid session. Use `--local` to inspect older target versions.
+
+For the original deterministic diagnostic without a model request, use:
+
+```powershell
+harmonize-compare "C:\surveys\GEO_2023_LFS" "C:\surveys\GEO_2024_LFS" --local
+```
+
+## What the agent receives
+
+- An index of both years' columns, labels, files and aggregate differences.
+- The previous do-file's variable blocks, helper inputs and dependencies, with a
+  tool to read the exact program lines.
+- Tools to retrieve detailed aggregate column profiles and value labels.
+- Both years' available questionnaires and technical documents, read through the
+  same document tools used by harmonization.
+- A structured assessment schema requiring a decision for every requested GLD
+  variable and a review of new source columns.
+
+Identifier values and free-text answers are withheld. The target year's completed
+do-file and harmonized output are not inputs. The reference year's completed
+output can be read locally to test a translated reference construction.
+
+## How the recommendation changes the work
+
+| Assessment | Next action |
+|---|---|
+| Same sources and equivalent information | Reuse a supported construction and calculate the card. |
+| Renamed sources and equivalent information | Substitute the verified names and calculate the card where supported. |
+| Equivalent information with changed response codes | Give Fill the explicit code map and previous construction. |
+| Sources found, but construction needs changing | Run Fill with those sources; do not repeat Find. |
+| Sources unknown or uncertain | Run Find, then Fill. |
+| Unresolved or unavailable | Show an unresolved card with the reason; the user can investigate with the agent or skip. |
+
+A recommendation to reuse and the ability to translate the old code are separate.
+The existing local translator supports a limited set of constructions and checks
+them against the reference year's results. Where it cannot safely translate a
+construction, Fill expresses the old approach using the identified current sources.
+The card explains that handoff; it does not pretend that a target-year test has
+already passed.
+
+A GLD variable can need several raw columns, helper variables and approved GLD
+parents. The assessment covers that whole input set. Ambiguous assembled-column
+matches go back to investigation. The existing dependency checks and approval
+workflow continue to apply, including recalculation after an upstream change.
+
+New columns receive explicit consideration: they may be renamed inputs, better
+sources, newly available information, or unrelated administrative fields. A
+working previous construction does not justify ignoring a better current source.
+
+## Review screen
+
+The comparison first shows a grouped table of GLD variables, source mappings and
+next actions. Full reasons and proposed edits are saved in the report. During
+harmonization, each variable card adds the reuse explanation to its normal logic,
+statistics and checks:
+
+```text
+REUSE    Reuse with renamed sources
+SOURCE   AGE -> AGE_YRS
+WHY      Both record age in completed years.
+CHANGE   Replace the previous source name.
+RESULT   [Calculated current-year statistics and checks]
+
+[a] approve   [s] ask agent   [k] skip   [c] show code
+```
+
+The example is illustrative. The actual card uses the assessment and measured
+result. The user can ask the card agent to investigate or revise a recommendation;
+the revised construction is calculated again before approval.
+
+## Saved files
+
+The target survey's `Work/harmonization/reuse` folder contains:
+
+| File | Purpose |
+|---|---|
+| `assessment.json` | Complete accepted agent assessment. |
+| `assessment-draft.json` | Accepted variable findings from an incomplete session. |
+| `assessment-status.json` | Request usage, completion and stop reason. |
+| `assessment-requests.jsonl` | Value-free request audit. |
+| `comparison.json` | Locally measured input differences. |
+| `plan.json` | Instructions consumed by the normal harmonization run. |
+| `report.md` | Readable recommendations, sources, reasons and changes. |
+
+The assessment does not approve variables or certify the old code as correct.
+Current-year execution, checks and the human's card decisions remain necessary.
+An interrupted session preserves accepted findings; it does not publish a partial
+assessment as a complete reuse plan.

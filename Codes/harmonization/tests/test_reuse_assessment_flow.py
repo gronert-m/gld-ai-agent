@@ -1,0 +1,270 @@
+"""Agent recommendations enter real Find/Fill, execution and one card decision.
+
+All surveys and model answers are invented. No gateway request is made.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import sys
+from types import SimpleNamespace
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+import compare_plan
+import compare_assessment
+import reuse_cards
+import section_run
+from test_reuse_cards import ReuseCase, SUBNATID1, URBAN, chain_entry
+from test_section_run import Script
+
+
+class AssessmentFlowTests(ReuseCase):
+    def assessed(self, original, route="fill", *, execution=None):
+        entry = copy.deepcopy(original)
+        draft = entry["card"]["draft"]
+        source = draft["new_source"]
+        dataset = self.raw.relative_to(self.root).as_posix()
+        entry["assessment"] = {
+            "variable": entry["variable"], "route": route,
+            "reason": "The questionnaire meaning is equivalent; use the current source.",
+            "source_alignments": [{
+                "reference": {"dataset": "previous.dta", "variable": draft["source"]},
+                "target": [{"dataset": dataset, "variable": source}],
+                "role": "value", "relationship": "equivalent", "evidence": []}],
+            "adjustments": [], "evidence": [], "gaps": [],
+        }
+        entry["execution_route"] = execution or ("fill" if route.startswith("reuse") else route)
+        entry["reference_logic"] = {"text": "gen urban = Urban_Rural == 1", "file": "previous.do"}
+        if entry["execution_route"] != "code":
+            entry["card"]["source"] = "agent"
+        return entry
+
+    def write_assessed(self, *entries):
+        path = self.write_plan(*entries)
+        record = json.loads(path.read_text())
+        record["assessment"] = {"schema": "gld-reuse-assessment/1"}
+        record["assessment_inputs"] = {"files": [], "input_revision": "test",
+            "schema_sha256": hashlib.sha256(compare_assessment.SCHEMA_PATH.read_bytes()).hexdigest()}
+        record["target_source_inventory"] = {
+            self.raw.relative_to(self.root).as_posix(): ["Region", "Urban_Rural"]}
+        path.write_text(json.dumps(record))
+        return path
+
+    def test_known_sources_run_fill_only_and_keep_reference_evidence_and_card(self):
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        script = Script()
+        code, lines, remaining = self.run_geo(script, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], remaining)
+        self.assertEqual(["section_fill_task"], [item["kind"] for item in script.sessions])
+        evidence = script.sessions[0]["opening"]["evidence"]
+        self.assertEqual({"subnatid1", "urban"}, set(evidence["shortlist"]))
+        self.assertIn("reference_logic", evidence["shortlist"]["urban"]["reuse_context"])
+        self.assertIn("Known sources; revise the construction", text)
+        self.assertIn("Find is not repeated", text)
+        self.assertTrue((self.current("urban") / reuse_cards.ASSESSMENT_NAME).is_file())
+        self.assertEqual(1, text.count("urban approved"))
+        # A rerun keeps the approved cards and makes no paid request.
+        code, second, remaining = self.run_geo(None)
+        self.assertEqual(0, code, "\n".join(second))
+
+    def test_only_unknown_sources_go_to_find_then_fill_receives_both(self):
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN, "find_fill"))
+        script = Script()
+        code, lines, _ = self.run_geo(script, "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["section_find_task", "section_fill_task"],
+                         [item["kind"] for item in script.sessions])
+        brief = script.sessions[0]["opening"]["section_brief"]
+        self.assertEqual(["urban"], [item["variable"] for item in brief])
+        fill = script.sessions[1]["opening"]
+        self.assertEqual({"subnatid1", "urban"}, set(fill["evidence"]["shortlist"]))
+        self.assertIn("reuse_context", fill["evidence"]["shortlist"]["subnatid1"])
+
+    def test_partial_assessment_does_not_hide_a_requested_retry_of_failed_find(self):
+        first = Script()
+        first.find_calls = lambda opening: [("submit_section_find", {"questions": [], "shortlist": {}})]
+        code, lines, _ = self.run_geo(first)
+        self.assertEqual(2, code, "\n".join(lines))
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN, "find_fill"))
+        second = Script()
+        ask, lines, _ = self.answers("a", "a")
+        start = SimpleNamespace(rebuild=None, scan=None, retry={"GEO"}, carry=(), old_rules=())
+        code = section_run.run(self.survey, section="GEO", say=lines.append, ask=ask,
+                               runner_factory=second.factory, start=start)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["section_find_task", "section_fill_task"],
+                         [item["kind"] for item in second.sessions])
+        self.assertEqual(["urban"], [entry["variable"] for entry in
+                                     second.sessions[0]["opening"]["section_brief"]])
+
+    def test_unavailable_gets_unresolved_card_without_find_or_fill(self):
+        self.write_assessed(self.assessed(SUBNATID1, "reuse", execution="code"),
+                            self.assessed(URBAN, "unavailable"))
+        code, lines, remaining = self.run_geo(None, "a", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], remaining)
+        self.assertIn("No usable source identified", text)
+        self.assertIn("Unresolved: approval is unavailable", text)
+        self.assertEqual("no_source", self.task("urban")["origin"])
+        self.assertTrue((self.current("urban") / reuse_cards.ASSESSMENT_NAME).is_file())
+
+    def test_recoded_reuse_passes_explicit_code_map_to_fill(self):
+        entry = self.assessed(URBAN, "reuse_recoded")
+        entry["assessment"]["adjustments"] = [{"kind": "recode", "description": "Codes moved.",
+            "code_map": [{"reference_code": 1, "target_codes": [10]}]}]
+        self.write_assessed(self.assessed(SUBNATID1, "reuse", execution="code"), entry)
+        script = Script()
+        code, lines, _ = self.run_geo(script, "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["section_fill_task"], [item["kind"] for item in script.sessions])
+        context = script.sessions[0]["opening"]["evidence"]["shortlist"]["urban"]["reuse_context"]
+        self.assertEqual([10], context["recommendation"]["adjustments"][0]["code_map"][0]["target_codes"])
+        self.assertIn("Reuse with changed response codes", "\n".join(lines))
+
+    def test_ambiguous_assembled_source_returns_to_find(self):
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        plan, _ = reuse_cards.load_plan(self.survey)
+        plan.source_inventory["other/another.dta"] = ["Region"]
+        with mock.patch("column_lineage.inspect_column_lineage", side_effect=ValueError):
+            found, refused = reuse_cards.assessed_find(self.survey,
+                type("Payload", (), {"available_columns": ["Region", "Urban_Rural"]})(),
+                plan, ["subnatid1", "urban"])
+        self.assertNotIn("subnatid1", found["shortlist"])
+        self.assertIn("urban", found["shortlist"])
+        self.assertIn("no unique assembled column", refused[0][1])
+
+    def test_source_decision_and_rationale_survive_a_card_revision(self):
+        self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        script = Script()
+        code, lines, _ = self.run_geo(script, "s", "Use these labels.", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual("card-conversation", self.task("subnatid1")["agent"])
+        saved = self.current("subnatid1") / reuse_cards.ASSESSMENT_NAME
+        self.assertTrue(saved.is_file())
+        self.assertEqual("fill", json.loads(saved.read_text())["assessment"]["route"])
+
+    def test_reference_raw_and_document_changes_invalidate_assessment(self):
+        path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        document = self.do_file.parent / "questionnaire.txt"
+        document.write_text("original question")
+        data = json.loads(path.read_text())
+        data["assessment_inputs"]["files"] = [{"side": "reference",
+            "path": document.relative_to(self.root).as_posix(),
+            "sha256": hashlib.sha256(document.read_bytes()).hexdigest()}]
+        path.write_text(json.dumps(data))
+        self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
+        document.write_text("changed question")
+        self.assertEqual((None, reuse_cards.STALE_LINE), reuse_cards.load_plan(self.survey))
+
+    def test_an_added_questionnaire_makes_the_assessment_stale(self):
+        path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        directory = self.raw.parent.parent.parent / "Doc" / "Questionnaires"
+        directory.mkdir(parents=True, exist_ok=True)
+        data = json.loads(path.read_text())
+        data["assessment_inputs"]["directories"] = [{"side": "target",
+            "path": directory.relative_to(self.root).as_posix(), "suffixes": [".txt"],
+            "files": compare_assessment.directory_members(directory, [".txt"])}]
+        path.write_text(json.dumps(data))
+        self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
+        (directory / "new-questionnaire.txt").write_text("New question")
+        self.assertEqual((None, reuse_cards.STALE_LINE), reuse_cards.load_plan(self.survey))
+
+    def test_reference_can_live_in_another_parent_folder(self):
+        path = self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN))
+        reference_root = self.root / "different-location"
+        relative = self.do_file.relative_to(self.root)
+        moved = reference_root / relative
+        moved.parent.mkdir(parents=True)
+        self.do_file.rename(moved)
+        data = json.loads(path.read_text())
+        data["reference"]["root"] = str(reference_root)
+        data["assessment_inputs"]["files"] = [{"side": "reference", "path": relative.as_posix(),
+            "sha256": hashlib.sha256(moved.read_bytes()).hexdigest()}]
+        path.write_text(json.dumps(data))
+        self.assertIsNotNone(reuse_cards.load_plan(self.survey)[0])
+
+
+
+class AssessedPlanTests(__import__("test_compare_plan").PlanCase):
+    def test_reference_packet_keeps_helper_definitions_and_later_cleanup_code(self):
+        result = self.compare()
+        weight = next(entry for entry in result.variables if entry["variable"] == "weight_q")
+        self.assertTrue(any("hlpr_wgt" in line["code"]
+                            for helper in weight["reference_logic"]["helper_code"]
+                            for line in helper["lines"]))
+        education = next(entry for entry in result.variables if entry["variable"] == "educat7")
+        self.assertTrue(education["reference_logic"]["later_code"])
+
+    def assessment(self, result, *, variable="urban", route="reuse"):
+        decisions = []
+        for entry in result.variables:
+            if entry["class"] == "built_by_code":
+                continue
+            alignments = []
+            for source in entry["inputs"]:
+                record = next((row for row in result.comparison.records
+                               if row.id == source.get("record")), None)
+                if record is not None and record.reference is not None:
+                    alignments.append({"reference": {"dataset": record.reference.file(),
+                        "variable": record.reference.name},
+                        "target": [{"dataset": record.new.file(), "variable": record.new.name}]
+                                  if record.new is not None else [],
+                        "relationship": "equivalent", "role": source.get("role", "value"), "evidence": []})
+            decisions.append({"variable": entry["variable"],
+                "route": route if entry["variable"] == variable else "find_fill",
+                "reason": "Equivalent question meaning.", "source_alignments": alignments,
+                "adjustments": [], "evidence": [], "gaps": []})
+        return {"schema": "gld-reuse-assessment/1", "input_revision": "test",
+                "recommendation": "Reuse with listed edits.", "variables": decisions,
+                "new_source_review": [], "shared_setup": []}
+
+    def test_semantic_decision_overrides_heuristic_without_claiming_executable_support(self):
+        def change(frame, labels, values):
+            labels["Urban_Rural"] = "Settlement residence category"
+            frame["Urban_Rural"] = 1.0
+            return frame
+        result = self.compare(change)
+        old = next(entry for entry in result.variables if entry["variable"] == "urban")
+        self.assertIn(old["class"], {"redo", "review"})
+        assessment = self.assessment(result)
+        compare_plan.apply_assessment(result, assessment, packet={"_input_files": []})
+        entry = next(entry for entry in result.variables if entry["variable"] == "urban")
+        self.assertEqual("reuse", entry["assessment"]["route"])
+        # The fixture has no gold file for the fidelity gate. This is Fill,
+        # not a semantic rebuild and not an unverified executable code card.
+        self.assertEqual("fill", entry["execution_route"])
+        self.assertEqual("agent", entry["card"]["source"])
+        self.assertIn("fidelity gate", entry["card"]["why"])
+        self.assertEqual("Urban_Rural", entry["card"]["draft"]["new_source"])
+
+    def test_wrong_reference_dataset_never_qualifies_a_same_named_column_for_translation(self):
+        result = self.compare()
+        assessment = self.assessment(result)
+        entry = next(row for row in assessment["variables"] if row["variable"] == "urban")
+        entry["source_alignments"][0]["reference"]["dataset"] = "wrong-module.dta"
+        compare_plan.apply_assessment(result, assessment, packet={"_input_files": []})
+        entry = next(row for row in result.variables if row["variable"] == "urban")
+        self.assertEqual("fill", entry["execution_route"])
+        self.assertIsNone(entry["card"]["draft"])
+
+    def test_recoded_reuse_keeps_mapping_and_never_blindly_copies_reference_codes(self):
+        result = self.compare()
+        assessment = self.assessment(result, route="reuse_recoded")
+        entry = next(row for row in assessment["variables"] if row["variable"] == "urban")
+        entry["adjustments"] = [{"kind": "recode", "description": "1 became 10.",
+            "code_map": [{"reference_code": 1, "target_codes": [10]}]}]
+        compare_plan.apply_assessment(result, assessment, packet={"_input_files": []})
+        entry = next(row for row in result.variables if row["variable"] == "urban")
+        self.assertEqual("fill", entry["execution_route"])
+        self.assertIsNone(entry["card"]["draft"])
+        self.assertEqual(10, entry["assessment"]["adjustments"][0]["code_map"][0]["target_codes"][0])
+        report = compare_plan.report_text(result, "today")
+        self.assertIn("No variable is approved by this assessment", report)
+        self.assertIn("reuse_recoded", report)

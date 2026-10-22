@@ -45,7 +45,7 @@ class CommandCase(unittest.TestCase):
 
     def command(self, *argv):
         lines: list[str] = []
-        code = harmonize_compare.run([str(item) for item in argv],
+        code = harmonize_compare.run(["--local", *[str(item) for item in argv]],
                                      say=lines.append)
         return code, lines
 
@@ -206,7 +206,7 @@ class PageTests(CommandCase):
             "socket.socket = refuse",
             f"sys.path.insert(0, {str(HERE.parent)!r})",
             "import harmonize_compare",
-            f"code = harmonize_compare.run([{str(pair.reference)!r}, "
+            f"code = harmonize_compare.run(['--local', {str(pair.reference)!r}, "
             f"{str(pair.new)!r}], say=lambda line: None)",
             f"print(code, sorted(set({list(MODEL_MODULES)!r}) & set(sys.modules)))",
         ])

@@ -40,14 +40,16 @@ The system is organized around two layers: a standing context that encodes the G
   fill session, followed by the same variable review cards. Section and
   tier runs keep their results for later runs and do not finalize a
   complete do-file automatically.
-- `Codes/harmonization/harmonize_compare.py`: the free command
+- `Codes/harmonization/harmonize_compare.py`: the command
   `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
-  variables of a new year with a year that has a GLD do-file, gives each GLD
-  variable a reuse class, and writes the reuse plan in
-  `Work/harmonization/reuse` of the new year. The fidelity gate
-  (`compare_gate.py`) checks each translated block (`compare_translate.py`)
-  on the reference year, and the harmonization run builds a reused card for
-  each variable that the plan gives to code (`reuse_cards.py`).
+  inputs with a completed year's do-file, then asks once before an agent
+  assesses what can be reused. The next harmonization run reuses supported
+  constructions, sends known sources straight to Fill, and uses Find/Fill
+  where sources are uncertain. Every result uses the ordinary review card;
+  one approval accepts its mapping and calculated result. Accepted findings
+  are saved in `Work/harmonization/reuse` and matching assessments resume
+  without another model call. Add `--local` for the earlier free comparison.
+  See the [reuse workflow](Codes/harmonization/reuse-workflow.md).
 - `Codes/Summarized Data`: Stata and Python workflow for creating a
   harmonizer-facing raw metadata and category workbook from Stata-ready survey
   files. The workbook is descriptive and supports intake/mapping review; it

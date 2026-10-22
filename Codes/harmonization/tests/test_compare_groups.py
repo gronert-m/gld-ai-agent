@@ -106,7 +106,7 @@ class PageCase(unittest.TestCase):
         try:
             cls.pair = make_every_group(cls.root)
             cls.lines: list[str] = []
-            cls.code = hc.run([str(cls.pair.reference), str(cls.pair.new)],
+            cls.code = hc.run(["--local", str(cls.pair.reference), str(cls.pair.new)],
                               say=cls.lines.append)
             cls.result = fx.run_compare(cls.pair)
         finally:
@@ -187,7 +187,7 @@ class WidthTests(PageCase):
         with mock.patch.dict(os.environ, {"GLD_PLAIN": "", "GLD_THEME": "",
                                           "GLD_GLYPHS": "unicode"}), \
                 mock.patch.object(socket, "socket", _refuse):
-            code = hc.run([str(self.pair.reference), str(self.pair.new)],
+            code = hc.run(["--local", str(self.pair.reference), str(self.pair.new)],
                           stream=stream)
         self.assertEqual(0, code)
         styled = stream.getvalue()
@@ -211,7 +211,7 @@ class WidthTests(PageCase):
         with mock.patch.dict(os.environ, {"GLD_PLAIN": "", "GLD_THEME": "",
                                           "GLD_GLYPHS": "cp437"}), \
                 mock.patch.object(socket, "socket", _refuse):
-            self.assertEqual(0, hc.run([str(self.pair.reference),
+            self.assertEqual(0, hc.run(["--local", str(self.pair.reference),
                                         str(self.pair.new)], stream=stream))
         bare = ANSI.sub("", stream.getvalue())
         self.assertIn("√ no source variable", bare)
@@ -221,7 +221,7 @@ class WidthTests(PageCase):
     def test_the_plain_stream_has_no_color_code_and_two_clock_times(self):
         stream = io.StringIO()
         with mock.patch.object(socket, "socket", _refuse):
-            code = hc.run([str(self.pair.reference), str(self.pair.new)],
+            code = hc.run(["--local", str(self.pair.reference), str(self.pair.new)],
                           stream=stream, plain=True)
         self.assertEqual(0, code)
         text = stream.getvalue()
@@ -277,7 +277,7 @@ class QuietTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.pair = fx.make_pair(root)
         self.lines: list[str] = []
-        self.assertEqual(0, hc.run([str(self.pair.reference), str(self.pair.new)],
+        self.assertEqual(0, hc.run(["--local", str(self.pair.reference), str(self.pair.new)],
                                    say=self.lines.append))
 
     def test_an_empty_group_prints_its_header_and_none(self):

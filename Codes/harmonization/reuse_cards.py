@@ -35,6 +35,7 @@ out of date. Run harmonize-compare again." once, and builds no reused card.
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,9 @@ class Plan:
     path: Path
     reference: str
     cards: dict[str, dict[str, Any]] = field(default_factory=dict)
+    assessed: dict[str, dict[str, Any]] = field(default_factory=dict)
+    source_inventory: dict[str, list[str]] = field(default_factory=dict)
+    documents: list[dict[str, Any]] = field(default_factory=list)
 
 
 def plan_path(survey: Path) -> Path:
@@ -126,23 +130,202 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
     files = new.get("raw_files") if isinstance(new.get("raw_files"), list) else []
     if not files:
         return None, STALE_LINE
-    for item in [*files, reference]:
+    for item in files:
         held = _inside(root, item.get("path") if isinstance(item, Mapping) else None)
         if held is None or _sha256(held) != item.get("sha256"):
             return None, STALE_LINE
+    reference_root = Path(reference.get("root") or root)
+    held = _inside(reference_root, reference.get("path"))
+    if held is None or _sha256(held) != reference.get("sha256"):
+        return None, STALE_LINE
+    assessment_inputs = document.get("assessment_inputs")
+    if document.get("assessment") and not isinstance(assessment_inputs, Mapping):
+        return None, STALE_LINE
+    if isinstance(assessment_inputs, Mapping):
+        import compare_assessment
+
+        if assessment_inputs.get("schema_sha256") != _sha256(compare_assessment.SCHEMA_PATH):
+            return None, STALE_LINE
+        prompt_sha = assessment_inputs.get("prompt_sha256")
+        if prompt_sha and prompt_sha != _sha256(compare_assessment.HERE / "prompts/reuse-assessment.md"):
+            return None, STALE_LINE
+        for item in assessment_inputs.get("files") or []:
+            input_root = reference_root if item.get("side") == "reference" else root
+            held = _inside(input_root, item.get("path") if isinstance(item, Mapping) else None)
+            if held is None or _sha256(held) != item.get("sha256"):
+                return None, STALE_LINE
+        for item in assessment_inputs.get("directories") or []:
+            input_root = reference_root if item.get("side") == "reference" else root
+            directory = input_root / str(item.get("path") or "")
+            if not directory.resolve().is_relative_to(input_root.resolve()):
+                return None, STALE_LINE
+            if compare_assessment.directory_members(directory, item.get("suffixes") or []) != item.get("files"):
+                return None, STALE_LINE
     label = " ".join(str(part) for part in (
         str(reference.get("survey") or "").replace("_", " ").rsplit(" ", 1)[0],
         reference.get("version") or "") if part)
-    plan = Plan(path=path, reference=label)
+    plan = Plan(path=path, reference=label,
+                source_inventory=dict(document.get("target_source_inventory") or {}),
+                documents=list(document.get("assessment_documents") or []))
     for entry in document.get("variables") or []:
         if not isinstance(entry, Mapping):
             continue
         card = entry.get("card")
+        if isinstance(entry.get("assessment"), Mapping) and isinstance(entry.get("variable"), str):
+            plan.assessed[entry["variable"]] = dict(entry)
         if isinstance(card, Mapping) and card.get("source") == "code" \
                 and isinstance(card.get("draft"), Mapping) \
                 and isinstance(entry.get("variable"), str):
             plan.cards[entry["variable"]] = dict(entry)
     return plan, None
+
+
+ASSESSMENT_NAME = "reuse-assessment.json"
+
+
+def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str) -> None:
+    """Keep the rationale beside the resulting card, independently of approval."""
+    if not isinstance(entry.get("assessment"), Mapping):
+        return
+    record = {"reference": reference, "assessment": entry["assessment"],
+              "execution_route": entry.get("execution_route"),
+              "execution_reason": (entry.get("card") or {}).get("why"),
+              "plan_entry_sha256": entry.get("entry_sha256")}
+    target = attempt / ASSESSMENT_NAME
+    if target.exists():
+        return
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n",
+                         encoding="utf-8")
+    temporary.replace(target)
+
+
+def copy_assessment(source: Path, target: Path) -> None:
+    path = source / ASSESSMENT_NAME
+    if path.is_file():
+        (target / ASSESSMENT_NAME).write_bytes(path.read_bytes())
+
+
+def _assembled_sources(survey: Path, payload: Any, plan: Plan,
+                       targets: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Resolve qualified raw sources through prep's lineage, or an exact unique name.
+
+    A name shared by two raw modules is never enough to select an assembled
+    column. Transformed columns also need a fresh Find decision.
+    """
+    import column_lineage
+
+    available = set(payload.available_columns)
+    inventory = plan.source_inventory
+    by_name: dict[str, list[str]] = {}
+    for dataset in inventory:
+        by_name.setdefault(Path(dataset).name, []).append(dataset)
+    source_columns = {name: inventory[paths[0]] for name, paths in by_name.items()
+                      if len(paths) == 1}
+    lineage: Mapping[str, Any] = {}
+    try:
+        prep = run_common._harmonization_root(survey).parent / "harmonization-prep"
+        assembly = json.loads((prep / "assembly-plan.json").read_text(encoding="utf-8"))
+        lineage = column_lineage.inspect_column_lineage(
+            assembly, source_columns, available).mapping
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    selected = {(Path(item["dataset"]).name, item["variable"]) for item in targets}
+    result: list[str] = []
+    for item in targets:
+        dataset, variable = item["dataset"], item["variable"]
+        if variable not in inventory.get(dataset, []):
+            raise ReuseRefused(f"the assessed source {variable} is no longer in the source inventory")
+        if len(by_name.get(Path(dataset).name, [])) != 1:
+            raise ReuseRefused(f"the source dataset for {variable} is ambiguous")
+        origins = (Path(dataset).name, variable)
+        matches = [column for column, rows in lineage.items()
+                   if origins in {(row["dataset"], row["variable"]) for row in rows}]
+        exact = [column for column in matches
+                 if all((row["dataset"], row["variable"]) in selected
+                        and row.get("value_identity") != "transformed"
+                        for row in lineage[column])]
+        if len(exact) == 1:
+            name = exact[0]
+        elif matches:
+            raise ReuseRefused(f"the assembled source of {variable} has changed or overlapping origins")
+        elif variable in available and sum(variable in names for names in inventory.values()) == 1:
+            name = variable
+        else:
+            raise ReuseRefused(f"the assessed source {variable} has no unique assembled column")
+        if name not in result:
+            result.append(name)
+    return result
+
+
+def assessed_find(survey: Path, payload: Any, plan: Plan,
+                  variables: Sequence[str]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """The trusted sources already found by the assessment, for Fill and chat.
+
+    This is an internal Find-shaped packet, not a model Find submission. Its
+    reuse_context is retained by the existing fill evidence builder.
+    """
+    shortlist: dict[str, Any] = {}
+    refused: list[tuple[str, str]] = []
+
+    def cited_documents(value: Any) -> set[str]:
+        if isinstance(value, Mapping):
+            return ({str(value["ref"])} if value.get("kind") == "questionnaire" and value.get("ref") else set()) \
+                | set().union(*(cited_documents(item) for item in value.values()))
+        if isinstance(value, list):
+            return set().union(*(cited_documents(item) for item in value))
+        return set()
+
+    for variable in variables:
+        entry = plan.assessed.get(variable)
+        if entry is None:
+            continue
+        assessment = entry["assessment"]
+        route = entry.get("execution_route")
+        if route in {"unavailable", "unresolved"}:
+            shortlist[variable] = {"no_source": True, "reason": assessment["reason"]}
+            continue
+        if route not in {"fill", "code"}:
+            continue
+        targets = [target for alignment in assessment.get("source_alignments", [])
+                   for target in alignment.get("target", [])]
+        targets = list({(item["dataset"], item["variable"]): item for item in targets}.values())
+        try:
+            columns = _assembled_sources(survey, payload, plan, targets)
+        except ReuseRefused as error:
+            refused.append((variable, str(error)))
+            continue
+        # No source can be legitimate for a fixed metadata value; Fill has
+        # the assessed evidence and the complete reference block to decide.
+        shortlist[variable] = {
+            "columns": columns, "question_ids": [],
+            "reuse_context": {
+                "reference": plan.reference,
+                "recommendation": copy.deepcopy(assessment),
+                "document_references": [copy.deepcopy(document) for document in plan.documents
+                                        if document.get("id") in cited_documents(assessment)],
+                "reference_logic": copy.deepcopy(entry.get("reference_logic")),
+                "dependencies": list(entry.get("depends_on") or []),
+                "helpers": copy.deepcopy(entry.get("helpers") or {}),
+                "lookups": copy.deepcopy(entry.get("lookups") or []),
+                "instruction": "Use these assessed sources and the reference construction. "
+                "Apply the listed edits, verify current meaning, and submit a normal proposal. "
+                "Read the relevant documents when evidence is incomplete. Do not repeat source "
+                "discovery unless the evidence proves a source unsuitable. "
+                "Comparison evidence references are hints: use the current Fill document IDs "
+                "when citing source evidence in the proposal. "
+                "The recommendation is not an approval.",
+            },
+        }
+    return {"questions": [], "shortlist": shortlist}, refused
+
+
+def merge_find(found: Mapping[str, Any] | None, assessed: Mapping[str, Any]) -> dict[str, Any]:
+    """Combine newly found sources with assessed ones without losing either."""
+    result = copy.deepcopy(dict(found or {"questions": [], "shortlist": {}}))
+    result["shortlist"] = {**dict(result.get("shortlist") or {}),
+                           **copy.deepcopy(assessed.get("shortlist") or {})}
+    return result
 
 
 class ReuseRefused(Exception):
@@ -213,8 +396,17 @@ def build_attempts(survey: Path, payload: Any, *, section: str,
         if entry is None or has_attempt(variable):
             continue
         try:
+            if entry.get("assessment") and entry["card"]["draft"].get("form") != "constant":
+                entry = copy.deepcopy(entry)
+                raw_source = entry["card"]["draft"].get("new_source")
+                targets = [target for alignment in entry["assessment"].get("source_alignments", [])
+                           for target in alignment.get("target", []) if target["variable"] == raw_source]
+                resolved = _assembled_sources(survey, payload, plan, targets)
+                if len(resolved) != 1:
+                    raise ReuseRefused("the source cannot be resolved to one assembled column")
+                entry["card"]["draft"]["new_source"] = resolved[0]
             proposal = proposal_for(payload, variable, entry, section=section)
-            code_built.write_code_attempt(
+            attempt = code_built.write_code_attempt(
                 survey, payload, variable, proposal, section=section,
                 basis=basis_text(entry), origin=REUSED,
                 fields={"reused_from": plan.reference,
@@ -222,6 +414,7 @@ def build_attempts(survey: Path, payload: Any, *, section: str,
                         "plan_class": entry.get("class"),
                         "plan_entry_sha256": entry.get("entry_sha256"),
                         "renames": list(entry.get("renames") or [])})
+            save_assessment(attempt, entry, plan.reference)
         except ReuseRefused as error:
             refused.append((variable, str(error)))
             continue
@@ -231,4 +424,3 @@ def build_attempts(survey: Path, payload: Any, *, section: str,
             continue
         built.append(variable)
     return built, refused, None
-

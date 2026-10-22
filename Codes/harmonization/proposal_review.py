@@ -7600,6 +7600,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
            + ([reused] if reused else [])
            + classification_lines(screen, proposal, result)
            + ([version_what(pair)] if pair is not None else []))
+    _reuse_assessment_block(screen, root)
     _block(screen, "SOURCE", _source_lines(proposal, root))
     routed = route_card(proposal)
     # CHANGED (2026-10-04, build D2a): the owner's rule of potential_lf,
@@ -7744,6 +7745,39 @@ def reused_line(task: Mapping[str, Any]) -> str | None:
     where = lines[lines.find(marker) + 2:] if marker in lines else ""
     label = _terminal_text(task.get("reused_from") or "the reference year").strip()
     return f"reused from {label}" + (f", {where}" if where else "")
+
+
+def _reuse_assessment_block(screen: plan_page.Screen, root: Path) -> None:
+    """Show the prior-year recommendation beside this result's normal approval."""
+    path = root / "reuse-assessment.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(record, Mapping) or not isinstance(record.get("assessment"), Mapping):
+        return
+    assessment = record["assessment"]
+    titles = {"reuse": "Reuse the previous construction",
+              "reuse_renamed": "Reuse with renamed sources",
+              "reuse_recoded": "Reuse with changed response codes",
+              "fill": "Known sources; revise the construction",
+              "find_fill": "Find sources and prepare a new construction",
+              "unresolved": "The reuse assessment needs more evidence",
+              "unavailable": "No usable source identified"}
+    lines = ["recommendation: " + titles.get(assessment.get("route"), "Previous-year assessment")]
+    lines += _fold("reference: " + _terminal_text(record.get("reference")))
+    lines += _fold("why: " + _terminal_text(assessment.get("reason")))
+    for alignment in assessment.get("source_alignments", []):
+        reference = alignment.get("reference") or {}
+        old = _terminal_text(reference.get("variable") or "new source")
+        targets = ", ".join(_terminal_text(item.get("variable"))
+                            for item in alignment.get("target", [])) or "not identified"
+        lines += _fold(f"source: {old} -> {targets}")
+    for adjustment in assessment.get("adjustments", []):
+        lines += _fold("change: " + _terminal_text(adjustment.get("description")))
+    if _task_record(root).get("conversation_of"):
+        lines += _fold("This was the starting recommendation. The code and result below include your later revision.")
+    _block(screen, "REUSE", lines)
 
 
 # CHANGED (2026-10-07, harmonize-compare, check round 1): the renames of a
@@ -7956,6 +7990,7 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
     # from the contract too, as on every card. It was "Labor status (GLD: 1
     # employed, 2 unemployed, 3 outside the labor force)".
     _block(screen, "WHAT", [_what_line(variable), "proposal: unresolved"])
+    _reuse_assessment_block(screen, root)
     if any(isinstance(source, Mapping) for source in proposal.get("sources") or []):
         _block(screen, "SOURCE", _source_lines(proposal, root))
     logic, codes_case = unresolved_logic(proposal, task)
@@ -8047,6 +8082,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     construction = construction if isinstance(construction, Mapping) else {}
 
     _block(screen, "WHAT", [_what_line(variable)] + proposal_lines(proposal))
+    _reuse_assessment_block(screen, root)
     _block(screen, "SOURCE", _source_lines(proposal, root))
     _block(screen, "LOGIC", _recall_lines(proposal)
            + _logic_lines(screen, construction, proposal, root, result))
@@ -8464,6 +8500,7 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
     variable = _attempt_variable(root)
     # CHANGED (2026-10-02, card titles): the short title of the variable.
     card_box(screen, proposal.get("survey_id") or "survey", [variable])
+    _reuse_assessment_block(screen, root)
     screen.rule("local failure")
     screen.mark(
         "fail",

@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gld.local/schemas/reuse-assessment.schema.json",
+  "title": "Previous-year harmonization reuse assessment",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "gld-reuse-assessment/1"
+    },
+    "input_revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "recommendation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 6000
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/variable"
+      }
+    },
+    "new_source_review": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/new_source"
+      }
+    },
+    "shared_setup": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/shared"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "input_revision",
+    "recommendation",
+    "variables",
+    "new_source_review",
+    "shared_setup"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "source": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "minLength": 1
+        },
+        "variable": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "dataset",
+        "variable"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "profile",
+            "reference_code",
+            "questionnaire"
+          ]
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "line_start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "line_end": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "quote": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "alignment": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "relationship": {
+          "enum": [
+            "equivalent",
+            "equivalent_with_adjustments",
+            "different",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "reference",
+        "target",
+        "role",
+        "relationship",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "adjustment": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "rename",
+            "recode",
+            "unit",
+            "constant",
+            "logic",
+            "source",
+            "other"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference": {
+          "$ref": "#/$defs/source"
+        },
+        "target": {
+          "$ref": "#/$defs/source"
+        },
+        "code_map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reference_code": {
+                "type": [
+                  "number",
+                  "string",
+                  "null"
+                ]
+              },
+              "target_codes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "string",
+                    "null"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "reference_code",
+              "target_codes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "description"
+      ],
+      "additionalProperties": false
+    },
+    "variable": {
+      "type": "object",
+      "properties": {
+        "variable": {
+          "type": "string",
+          "minLength": 1
+        },
+        "route": {
+          "enum": [
+            "reuse",
+            "reuse_renamed",
+            "reuse_recoded",
+            "fill",
+            "find_fill",
+            "unresolved",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "source_alignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/alignment"
+          }
+        },
+        "adjustments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/adjustment"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "variable",
+        "route",
+        "reason",
+        "source_alignments",
+        "adjustments",
+        "evidence",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "new_source": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "disposition": {
+          "enum": [
+            "renamed_source",
+            "better_source",
+            "new_opportunity",
+            "affects_existing",
+            "no_action",
+            "unresolved"
+          ]
+        },
+        "affected_variables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "source",
+        "disposition",
+        "affected_variables",
+        "reason",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "shared": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "assembly",
+            "identifier",
+            "path",
+            "year",
+            "helper",
+            "crosswalk",
+            "other"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "affected_variables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "kind",
+        "description",
+        "affected_variables",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

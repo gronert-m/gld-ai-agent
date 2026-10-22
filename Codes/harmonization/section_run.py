@@ -776,6 +776,7 @@ def _copied_attempt(
         "revision_of": attempt.name,
     }, root=root)
     section_session._atomic_json(copy_root / "proposal.json", validated, root=root)
+    reuse_cards.copy_assessment(attempt, copy_root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -935,6 +936,7 @@ def _carried_attempt(
         section_session._atomic_json(copy_root / "failure.json",
                                      {**dict(failure or {}), "attempt_id": attempt_id},
                                      root=root)
+    reuse_cards.copy_assessment(attempt, copy_root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -2368,8 +2370,32 @@ def run_agent(
             **say_option(find, questionnaire_extract.find_or_load),
             **dim_option(find, questionnaire_extract.find_or_load))
 
+    def reuse_inputs() -> Mapping[str, Any]:
+        """Known assessed sources bypass Find; their construction still needs review."""
+        if "reuse_inputs" not in held:
+            plan, _problem = reuse_cards.load_plan(survey)
+            held["reuse_plan"] = plan
+            found, refused = (reuse_cards.assessed_find(survey, payload, plan, variables)
+                              if plan is not None else ({"questions": [], "shortlist": {}}, []))
+            held["reuse_inputs"] = found
+            for name, reason in refused:
+                live.close()
+                screen.mark("flag", f"{name}: Find will check its source because {reason}.",
+                            whole=True)
+        return held["reuse_inputs"]
+
+    def remember_reuse(variable: str, attempt: Path | None) -> None:
+        reuse_inputs()
+        plan = held.get("reuse_plan")
+        if attempt is not None and plan is not None and variable in plan.assessed:
+            reuse_cards.save_assessment(attempt, plan.assessed[variable], plan.reference)
+
     def the_find() -> Mapping[str, Any]:
         if "find" not in held:
+            assessed = reuse_inputs()
+            if not find_variables():
+                held["find"] = reuse_cards.merge_find(None, assessed)
+                return held["find"]
             live.label = section
             ask_exports()
             # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
@@ -2401,6 +2427,7 @@ def run_agent(
                     state.paid_step = (section, "find")
                     held["find"] = model_find()
             state.paid_step = None
+            held["find"] = reuse_cards.merge_find(held["find"], assessed)
         return held["find"]
 
     def saved_find_of() -> Mapping[str, Any] | None:
@@ -2423,18 +2450,29 @@ def run_agent(
             if found is None and extract_agent:
                 extract = saved_extract_of()
                 if not has_questions(extract):
-                    return None
-                found = extract_find(
-                    survey, payload, extract, section=section,
-                    extract_revision=payload.revision)
+                    found = None
+                else:
+                    found = extract_find(
+                        survey, payload, extract, section=section,
+                        extract_revision=payload.revision)
         except (questionnaire_extract.SavedFindError,
                 questionnaire_extract.SavedExtractError):
             raise
         except section_session.SectionSessionError:
             return None
+        assessed = reuse_inputs()
         if found is not None:
+            found = reuse_cards.merge_find(found, assessed)
             held["find"] = found
+        elif assessed.get("shortlist"):
+            # A partial assessed packet is enough for chat, but must not
+            # suppress a later Find for other variables of this section.
+            return reuse_cards.merge_find(None, assessed)
         return found
+
+    def saved_find_covers(variable: str) -> bool:
+        found = saved_find_of()
+        return isinstance(found, Mapping) and variable in (found.get("shortlist") or {})
 
     def has_questions(extract: Any) -> bool:
         """True when an extract holds a question with an id (Added
@@ -2542,6 +2580,7 @@ def run_agent(
             # whose current attempt is a reused card leaves the find.
             built |= {name for name in variables
                       if _origin(state_of(name)[0]) == reuse_cards.REUSED}
+            built |= set(reuse_inputs().get("shortlist") or {})
             held["find_variables"] = [
                 name for name in variables
                 if name not in store
@@ -2580,6 +2619,7 @@ def run_agent(
         fill_stopped card after an [s] fill, and the interrupted model
         attempt of an [s] fill that the rerun repeats (no proposal yet). A
         key that is not clear has no code proposal, so it still gives none."""
+        found = reuse_cards.merge_find(found, reuse_inputs())
         shortlist = found.get("shortlist") if isinstance(found, Mapping) else None
         shortlist = shortlist if isinstance(shortlist, Mapping) else {}
         missing = [name for name in names
@@ -2615,9 +2655,11 @@ def run_agent(
                    **fields: Any) -> Path:
         # CHANGED (2026-10-06, Escape stops one variable): it returns the
         # attempt.
-        return _unresolved_attempt(survey, payload_of(variable), variable,
-                                   section=section_of(variable), origin=origin,
-                                   reason=reason, **fields)
+        attempt = _unresolved_attempt(survey, payload_of(variable), variable,
+                                      section=section_of(variable), origin=origin,
+                                      reason=reason, **fields)
+        remember_reuse(variable, attempt)
+        return attempt
 
     def waits(variable: str, names: Sequence[str],
               attempt: Path | None = None) -> None:
@@ -2730,7 +2772,16 @@ def run_agent(
             if section_session.gateway_fault(error) is not None:
                 raise
             state.paid_step = None
-            find_failed(names, error)
+            assessed = reuse_inputs()
+            known = set(assessed.get("shortlist") or {})
+            unknown = [name for name in names if name not in known]
+            find_failed(unknown, error)
+            if known.intersection(names):
+                kept = reuse_cards.merge_find(None, assessed)
+                for name in unknown:
+                    kept["shortlist"][name] = {"no_source": True,
+                        "reason": "The Find session did not produce a source."}
+                return kept
             return None
 
     def open_without_proposal(variable: str) -> bool:
@@ -2876,6 +2927,8 @@ def run_agent(
             # card loop starts. Before, every variable was in the find.
             given = covering(found, names)
         failed, stop, stopped = the_fill(names, note, given)
+        for variable in names:
+            remember_reuse(variable, state_of(variable)[0])
         # CHANGED (2026-10-06, Escape stops one variable): the variables that
         # the person stopped, from their receipts.
         by_person = [name for name in failed
@@ -3061,12 +3114,16 @@ def run_agent(
                 options["batch_proposals"] = saved_batch_proposals()
             earlier = state.paid_step
             try:
-                return talk(survey, payload_of(variable), variable=variable,
-                            card_attempt=card, section=section_of(variable),
-                            find=found, column_loader=loader_of(variable),
-                            runner_factory=runner_factory, screen=screen,
-                            status=tell, before_turn=before_turn,
-                            after_turn=live.close, **options)
+                changed = talk(survey, payload_of(variable), variable=variable,
+                               card_attempt=card, section=section_of(variable),
+                               find=found, column_loader=loader_of(variable),
+                               runner_factory=runner_factory, screen=screen,
+                               status=tell, before_turn=before_turn,
+                               after_turn=live.close, **options)
+                current = state_of(variable)[0]
+                if changed and current is not None and current != card:
+                    reuse_cards.copy_assessment(card, current)
+                return changed
             finally:
                 # B4a's gateway stop reads the paid step. A failed turn does
                 # not stop the run, so no paid step stays open.
@@ -3785,6 +3842,14 @@ def run_agent(
             live.close()
             screen.mark("flag", f"{name} goes to its agent: code cannot build "
                         f"its reused card, because {reason}.", whole=True)
+        assessed = reuse_inputs().get("shortlist") or {}
+        fill_only = [name for name in variables if name in assessed
+                     and not assessed[name].get("no_source")
+                     and state_of(name)[0] is None]
+        if fill_only:
+            live.close()
+            screen.dim(f"{section}: sources already assessed for {', '.join(fill_only)}. "
+                       "Fill will prepare their cards; Find is not repeated.")
 
     def group_step(members: Sequence[str]) -> str:
         """Step 7: the free local stages of each member with a code attempt
@@ -4106,7 +4171,7 @@ def run_agent(
                 # Owner: "yes".
                 if _origin(attempt) == "find_failed" \
                         and state_record.decision is None \
-                        and (saved_find_of() is not None
+                        and (saved_find_covers(variable)
                              or section in state.retry):
                     missing = store.missing(variable, open_names=open_names)
                     if missing:

@@ -1,0 +1,316 @@
+"""Reuse recommendations remain agentic, grounded, durable and reviewable."""
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import compare_assessment as assessment
+import compare_session as session
+
+
+def packet():
+    return {
+        'schema': 'gld-reuse-assessment-input/1', 'input_revision': 'a' * 64,
+        'reference_survey': 'XYZ_2030_LFS', 'target_survey': 'XYZ_2031_LFS',
+        'requested_variables': ['age'], 'variables': [], 'new_sources': [],
+        'reference_program': {'id': 'reference-do', 'text': 'gen age = Age\n',
+                              'sha256': 'b' * 64, 'file': 'prior.do'},
+        'profiles': {
+            'old-age': {'id': 'old-age', 'side': 'reference', 'dataset': 'persons.dta',
+                        'variable': 'Age', 'label': 'Age in years', 'storage': 'number',
+                        'statistics': {'rows': 100}, 'value_labels': {}},
+            'new-age': {'id': 'new-age', 'side': 'target', 'dataset': 'persons.dta',
+                        'variable': 'Age', 'label': 'Age in years', 'storage': 'number',
+                        'statistics': {'rows': 105}, 'value_labels': {}}},
+        'documents': [], '_document_paths': {}, 'observations': []}
+
+
+def decision():
+    return {'variable': 'age', 'route': 'reuse', 'reason': 'Both record age in completed years.',
+            'source_alignments': [{'reference': {'dataset': 'persons.dta', 'variable': 'Age'},
+                'target': [{'dataset': 'persons.dta', 'variable': 'Age'}],
+                'role': 'value', 'relationship': 'equivalent',
+                'evidence': [{'kind': 'profile', 'ref': 'old-age'}, {'kind': 'profile', 'ref': 'new-age'}]}],
+            'adjustments': [], 'gaps': [], 'evidence': [{'kind': 'reference_code', 'ref': 'reference-do',
+                                                        'line_start': 1, 'line_end': 1}]}
+
+
+def answer():
+    return {'schema': assessment.SCHEMA, 'input_revision': 'a' * 64,
+            'recommendation': 'Reuse the age construction; execution remains pending.',
+            'variables': [decision()], 'new_source_review': [], 'shared_setup': []}
+
+
+class Validation(unittest.TestCase):
+    def test_accepts_reasoned_reuse_without_statistical_threshold(self):
+        data = packet()
+        data['profiles']['new-age']['statistics'] = {'rows': 100, 'mean': 70}
+        data['profiles']['old-age']['statistics'] = {'rows': 100, 'mean': 20}
+        self.assertEqual('reuse', assessment.validate_assessment(answer(), data)['variables'][0]['route'])
+
+    def test_all_requested_variables_exactly_once(self):
+        for rows in ([], [decision(), decision()]):
+            data = answer(); data['variables'] = rows
+            with self.subTest(rows=rows), self.assertRaises(assessment.AssessmentError):
+                assessment.validate_assessment(data, packet())
+
+    def test_unknown_and_ambiguous_dataset_source_is_not_invented(self):
+        data = answer(); data['variables'][0]['source_alignments'][0]['target'][0]['dataset'] = 'other.dta'
+        with self.assertRaisesRegex(assessment.AssessmentError, 'Unknown target source'):
+            assessment.validate_assessment(data, packet())
+
+    def test_reference_and_document_citations_are_confined(self):
+        for evidence in ({'kind': 'profile', 'ref': 'invented'},
+                         {'kind': 'reference_code', 'ref': 'reference-do', 'line_end': 10},
+                         {'kind': 'questionnaire', 'ref': '/etc/passwd', 'page': 1}):
+            data = answer(); data['variables'][0]['evidence'] = [evidence]
+            with self.subTest(evidence=evidence), self.assertRaises(assessment.AssessmentError):
+                assessment.validate_assessment(data, packet())
+
+    def test_reuse_needs_compatible_alignments_and_explicit_changes(self):
+        for change in ('different', 'unresolved'):
+            data = answer(); data['variables'][0]['source_alignments'][0]['relationship'] = change
+            with self.assertRaises(assessment.AssessmentError):
+                assessment.validate_assessment(data, packet())
+        data = answer(); data['variables'][0]['route'] = 'reuse_recoded'
+        with self.assertRaises(assessment.AssessmentError):
+            assessment.validate_assessment(data, packet())
+
+    def test_reuse_cannot_omit_an_input_condition(self):
+        data = packet()
+        data['variables'] = [{'variable': 'age', 'inputs': [{'record': 'age-input'}]}]
+        data['observations'] = [{'id': 'age-input', 'reference': 'old-age', 'target': 'new-age'}]
+        value = answer(); value['variables'][0]['source_alignments'] = []
+        with self.assertRaisesRegex(assessment.AssessmentError, 'full previous source bundle'):
+            assessment.validate_assessment(value, data)
+
+    def test_unchanged_reuse_cannot_hide_an_adjustment(self):
+        value = answer()
+        value['variables'][0]['source_alignments'][0]['relationship'] = 'equivalent_with_adjustments'
+        with self.assertRaisesRegex(assessment.AssessmentError, 'edit route'):
+            assessment.validate_assessment(value, packet())
+
+    def test_every_new_source_needs_a_disposition(self):
+        data = packet(); data['new_sources'] = [{'dataset': 'persons.dta', 'variable': 'ExactAge'}]
+        with self.assertRaisesRegex(assessment.AssessmentError, 'each listed new target source'):
+            assessment.validate_assessment(answer(), data)
+
+    def test_same_names_in_new_file_are_reviewed_and_private_values_withheld(self):
+        import compare_typology
+        from types import SimpleNamespace as NS
+        old = NS(file=lambda: 'old.dta', name='Age')
+        new = NS(file=lambda: 'extra.dta', name='Age')
+        raw = {'id': 'r1', 'changes': [{'code': 'C1', 'text': 'new code SECRET-ID', 'values': {'new': ['SECRET-ID']}}],
+               'notes': [], 'reference': None,
+               'new': {'file': 'extra.dta', 'name': 'Age', 'label': 'Person identifier',
+                       'storage': 'number', 'stats': {'rows': 2}, 'value_labels': {'SECRET-ID': 'private'}}}
+        record = NS(id='r1', kind='identifier', reference=None, new=new, as_dict=lambda: raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'prior.do'; path.write_text('gen age = Age\n')
+            result = NS(comparison=NS(records=[record], pairs=[], reference_only=[], new_only=[]),
+                        variables=[], do_file=path, do_sha256=assessment.hashlib.sha256(path.read_bytes()).hexdigest(),
+                        reference=NS(name='XYZ_2030_LFS'), new=NS(name='XYZ_2031_LFS'),
+                        ref_master=Path(tmp), new_master=Path(tmp), assembly=[], unloaded=[])
+            with mock.patch.object(assessment, '_documents', return_value=([], {}, [])):
+                got = assessment.build_packet(result)
+            self.assertEqual([{'dataset': 'extra.dta', 'variable': 'Age'}], got['new_sources'])
+            self.assertNotIn('SECRET-ID', json.dumps(got))
+
+    def test_document_selection_stays_inside_the_selected_master(self):
+        from pypdf import PdfWriter
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / 'XYZ_2030_LFS_V01_M'
+            newer = root / 'XYZ_2030_LFS_V02_M'
+            for master, name in ((old, 'old-questionnaire.pdf'), (newer, 'new-questionnaire.pdf')):
+                folder = master / 'Doc/Questionnaires'; folder.mkdir(parents=True)
+                writer = PdfWriter(); writer.add_blank_page(width=300, height=300)
+                with (folder / name).open('wb') as handle: writer.write(handle)
+            found, paths, notes = assessment._documents(old, 'reference', [])
+            self.assertEqual(['Doc/Questionnaires/old-questionnaire.pdf'], [item['ref'] for item in found])
+            self.assertTrue(all(Path(path).is_relative_to(old.resolve()) for path in paths.values()))
+
+    def test_schema_itself_is_valid(self):
+        from jsonschema import Draft202012Validator
+        Draft202012Validator.check_schema(assessment.schema())
+
+
+class FakeRunner:
+    def __init__(self, dispatch, observer, action):
+        self.dispatch, self.observer, self.action = dispatch, observer, action
+        self.requests = 0
+        self.stop = lambda: False
+    def configure_limits(self, *, max_requests, should_stop):
+        self.limit, self.stop = max_requests, should_stop
+    def run_turn(self, text, retry_text=None):
+        return self.action(self)
+    def usage(self):
+        return {'requests': self.requests, 'input_tokens': 0, 'output_tokens': 0}
+    def request(self, name, args):
+        if self.stop() or self.requests >= self.limit:
+            return None
+        self.requests += 1
+        reply = self.dispatch(name, args)
+        self.observer({'request_no': self.requests, 'status': 'completed',
+                       'input_tokens': 0, 'output_tokens': 0})
+        return reply
+
+
+class Session(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name) / 'reuse'
+        self.packet = packet()
+    def build(self, action):
+        def factory(provider, prompt, tools, dispatch, *, observer):
+            self.assertEqual('company', provider)
+            self.assertIn('read_comparison_profiles', [tool['name'] for tool in tools])
+            return FakeRunner(dispatch, observer, action)
+        return session.AssessmentSession(self.packet, self.folder, runner_factory=factory)
+
+    def test_saved_before_accepted_and_no_repeat_paid_request(self):
+        def action(runner):
+            reply = json.loads(runner.request('submit_assessment', answer()))
+            self.assertEqual('accepted', reply['status'])
+            self.assertTrue((self.folder / 'assessment.json').is_file())
+        got = self.build(action).run()
+        with mock.patch.object(session, 'AssessmentSession', side_effect=AssertionError('must not create client')):
+            self.assertEqual(got, session.run_assessment(None, self.folder, packet=self.packet))
+
+    def test_transport_timeout_and_ctrl_c_after_acceptance_keep_proposal(self):
+        for fault in (TimeoutError(), RuntimeError('HTTP 502'), KeyboardInterrupt()):
+            with self.subTest(fault=type(fault).__name__):
+                def action(runner):
+                    runner.request('submit_assessment', answer())
+                    raise fault
+                got = self.build(action).run()
+                self.assertEqual('age', got['variables'][0]['variable'])
+                self.assertEqual(got, assessment.load_saved_assessment(self.folder, self.packet))
+
+    def test_audit_failure_after_acceptance_does_not_discard(self):
+        held = self.build(lambda runner: runner.request('submit_assessment', answer()))
+        held.request_log = mock.Mock(side_effect=OSError('locked'))
+        held.request_log.records = 0
+        self.assertEqual('age', held.run()['variables'][0]['variable'])
+        self.assertFalse(held.audit_complete)
+        self.assertTrue((self.folder / 'assessment.json').is_file())
+
+    def test_three_refusals_stop_the_model(self):
+        def action(runner):
+            for _ in range(50):
+                runner.request('submit_assessment', {**answer(), 'input_revision': 'b' * 64})
+        held = self.build(action)
+        with self.assertRaises(assessment.AssessmentError):
+            held.run()
+        self.assertEqual(3, held.runner.requests)
+
+    def test_three_no_tool_progress_requests_stop(self):
+        def action(runner):
+            for _ in range(50):
+                if runner.stop(): break
+                runner.requests += 1
+                runner.observer({'request_no': runner.requests, 'status': 'completed'})
+        held = self.build(action)
+        with self.assertRaises(assessment.AssessmentError): held.run()
+        self.assertEqual(3, held.runner.requests)
+
+    def test_new_read_resets_refusal_count(self):
+        held = self.build(lambda _: None)
+        held.dispatch('unknown', {}); held.dispatch('unknown', {})
+        self.assertEqual(2, held.refusals)
+        held.dispatch('read_comparison_profiles', {'profile_ids': ['new-age']})
+        self.assertEqual(0, held.refusals)
+        self.assertFalse(held.should_stop())
+
+    def test_batch_is_durable_before_completion_and_can_resume(self):
+        held = self.build(lambda _: None)
+        reply = json.loads(held.dispatch('record_variable_assessments', {'variables': [decision()]}))
+        self.assertEqual('accepted', reply['status'])
+        resumed = self.build(lambda runner: runner.request('finish_assessment', {
+            'recommendation': 'Reuse with target checks pending.', 'new_source_review': [], 'shared_setup': []}))
+        self.assertEqual(['age'], list(resumed.saved_variables))
+        self.assertEqual('age', resumed.run()['variables'][0]['variable'])
+
+    def test_stale_checkpoint_not_reused(self):
+        held = self.build(lambda _: None)
+        held.dispatch('record_variable_assessments', {'variables': [decision()]})
+        self.packet['input_revision'] = 'd' * 64
+        self.assertEqual({}, self.build(lambda _: None).saved_variables)
+
+    def test_changed_inputs_keep_accepted_assessment_but_prevent_application(self):
+        raw = Path(self.temp.name) / 'raw.dta'
+        raw.write_bytes(b'original fixture')
+        info = raw.stat()
+        self.packet['_input_files'] = [{'path': str(raw),
+            'sha256': assessment.hashlib.sha256(raw.read_bytes()).hexdigest(),
+            'size': info.st_size, 'mtime_ns': info.st_mtime_ns}]
+        def action(runner):
+            runner.request('submit_assessment', answer())
+            raw.write_bytes(b'changed fixture')
+        with self.assertRaisesRegex(assessment.AssessmentError, 'inputs changed'):
+            self.build(action).run()
+        self.assertTrue((self.folder / 'assessment.json').is_file())
+        self.assertFalse(json.loads((self.folder / 'assessment-status.json').read_text())['current'])
+
+    def test_new_input_module_prevents_stale_application(self):
+        folder = Path(self.temp.name) / 'Data/Original'; folder.mkdir(parents=True)
+        self.packet['_input_directories'] = [{'path': str(folder), 'suffixes': ['.dta'], 'files': []}]
+        def action(runner):
+            runner.request('submit_assessment', answer())
+            (folder / 'new-module.dta').write_bytes(b'new fixture module')
+        with self.assertRaisesRegex(assessment.AssessmentError, 'inputs changed'):
+            self.build(action).run()
+        self.assertTrue((self.folder / 'assessment.json').is_file())
+
+    def test_same_bytes_with_a_new_timestamp_do_not_invalidate_acceptance(self):
+        import os
+        raw = Path(self.temp.name) / 'raw.dta'; raw.write_bytes(b'original fixture')
+        info = raw.stat()
+        self.packet['_input_files'] = [{'path': str(raw),
+            'sha256': assessment.hashlib.sha256(raw.read_bytes()).hexdigest(),
+            'size': info.st_size, 'mtime_ns': info.st_mtime_ns}]
+        def action(runner):
+            runner.request('submit_assessment', answer())
+            os.utime(raw, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000000))
+        self.assertEqual('age', self.build(action).run()['variables'][0]['variable'])
+
+    def test_continues_the_same_runner_after_a_transport_turn_pause(self):
+        calls = []
+        def action(runner):
+            calls.append(runner)
+            if len(calls) == 1:
+                runner.request('read_comparison_profiles', {'profile_ids': ['old-age']})
+            else:
+                runner.request('submit_assessment', answer())
+        self.assertEqual('age', self.build(action).run()['variables'][0]['variable'])
+        self.assertEqual(2, len(calls))
+        self.assertIs(calls[0], calls[1])
+
+    def test_tool_cannot_open_arbitrary_file_or_read_raw_rows(self):
+        held = self.build(lambda _: None)
+        for name, arguments in [('read_questionnaire_pages', {'document_id': '/etc/passwd', 'pages': [1]}),
+                                ('run_python', {'code': 'print(raw_data)'}),
+                                ('read_comparison_profiles', {'profile_ids': ['../person']})]:
+            self.assertEqual('refused', json.loads(held.dispatch(name, arguments))['status'])
+
+    def test_scanned_pdf_page_is_returned_as_attachment(self):
+        from pypdf import PdfWriter
+        from transport_control import ToolResult
+        pdf = Path(self.temp.name) / 'questionnaire.pdf'
+        writer = PdfWriter(); writer.add_blank_page(width=300, height=300)
+        with pdf.open('wb') as handle: writer.write(handle)
+        self.packet['documents'] = [{'id': 'target-questionnaire', 'ref': pdf.name, 'kind': 'pdf',
+            'side': 'target', 'pages': 1, 'sha256': assessment.hashlib.sha256(pdf.read_bytes()).hexdigest()}]
+        self.packet['_document_paths'] = {'target-questionnaire': str(pdf)}
+        held = self.build(lambda _: None)
+        got = held.dispatch('read_questionnaire_pages', {'document_id': 'target-questionnaire', 'pages': [1]})
+        self.assertIsInstance(got, ToolResult)
+        self.assertEqual(1, len(got.documents))
+        self.assertIn(('target-questionnaire', 1), held.read_document_pages)
+
+
+if __name__ == '__main__': unittest.main()
