@@ -4074,11 +4074,11 @@ Fill uses these columns. A source with no unique assembled column goes back
 to Find, with one flag line.
 
 **Assessment flag.** A flag in one decision of the **reuse assessment**. A
-check of evidence writes it and saves the decision: a cited page that the
-agent did not read, a cited page or program line past the end, or an input
-of the previous construction with no **source mapping**. An input that
-changed after the assessment writes one too. The flag shows in `report.md`
-and in the **REUSE block**, and it never blocks an approval.
+check of evidence writes it and saves the decision. These checks are a cited
+page that the agent did not read, a cited page or program line past the end,
+and an input of the previous construction with no **source mapping**. An
+input that changed after the assessment writes one too. The flag shows in
+`report.md` and in the **REUSE block**, and it never blocks an approval.
 
 **REUSE block.** The block of a card that shows the **reuse assessment** of
 its variable: the recommendation, the reason, each **source mapping**, each
@@ -4195,7 +4195,7 @@ free plan of `--local`) whose raw files of the new year or whose reference
 do-file changed after harmonize-compare wrote it. The run then builds no
 **reused card** and says "The reuse plan is out of date. Run
 harmonize-compare again." A plan with a reuse assessment does not go out of
-date: a changed input gives an **assessment flag** on each variable that
+date. A changed input gives an **assessment flag** on each variable that
 cites it, and that variable gets no reused card.
 
 **Source group.** One of the five groups of the harmonize-compare page. Each

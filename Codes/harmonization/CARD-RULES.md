@@ -575,12 +575,13 @@ pattern sends that variable to the SUR fill batch instead.
   reference survey, the reason, one line for each source mapping
   ("source: <previous name> -> <current names>") and one line for each
   change. Each flag of the decision shows as a flag line in the block,
-  folded and never cut: a check of evidence (a cited page that the agent
-  did not read, a cited page or program line past the end, an input of the
-  previous construction with no mapping) and an input that changed after the
-  assessment (for example "The target file persons.dta changed after the
-  reuse assessment."). A flag never blocks [a]. After an [s] revision the
-  block adds "This was the starting recommendation." The record of the block
+  folded and never cut. A check of evidence gives a flag: a cited page that
+  the agent did not read, a cited page or program line past the end, or an
+  input of the previous construction with no mapping. An input that changed
+  after the assessment gives a flag too, for example "The target file
+  persons.dta changed after the reuse assessment." A flag never blocks
+  [a]. After an [s] revision the block adds "This was the starting
+  recommendation." The record of the block
   is `reuse-assessment.json` in the attempt folder. A failed write of that
   record gives one dim line, and the next run writes it again. The block
   shows on the variable card, the unresolved card and the failure card.
