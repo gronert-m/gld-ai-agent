@@ -16,16 +16,16 @@ The first command builds local evidence and asks once before the billable
 assessment. It permits at most 50 requests and stops after three consecutive
 requests without progress. A request whose tool calls are all refused is a
 request without progress. The command saves accepted findings while the
-agent works. A batch saves each decision that passes the check. A check of evidence (a cited page that the agent did not
-read, or a cited page or program line past the end) writes a flag in the
-decision and does not refuse it. The flag shows in `report.md` and in the
+agent works. A batch saves each decision that passes the check. A check of evidence writes a flag in the decision and
+does not refuse it. These checks are a cited page that the agent did not
+read and a cited page or program line past the end. The flag shows in `report.md` and in the
 REUSE block of the card. Only an id outside the packet, the schema and the
 contract of a route refuse. Run the same command to resume. A saved
 assessment loads without a sign-in or another model request.
 
-The saved assessment follows the inputs that the model saw: the reference
-do-file, the raw files of both years, and each document that the assessment
-read or cites. A new note in a document folder, a new prompt or a new gld
+The saved assessment follows the inputs that the model saw. These inputs are
+the reference do-file, the raw files of both years and each document that
+the assessment read or cites. A new note in a document folder, a new prompt or a new gld
 release does not change it. When one of these inputs changed, the command
 still loads the saved assessment and prints one flag line that names the
 changed files. It then asks "Type yes to assess reuse again (Enter keeps the
