@@ -53,6 +53,12 @@ For the original deterministic diagnostic without a model request, use:
 harmonize-compare "C:\surveys\GEO_2023_LFS" "C:\surveys\GEO_2024_LFS" --local
 ```
 
+`--local` never replaces a plan that holds a paid assessment. It also never
+writes `plan.json` into the Work folder of the current version for an older
+target. In these two cases it writes `comparison.json` and `report.md` in
+`Work/harmonization/reuse/local` and leaves `plan.json` as it is. With no
+assessed plan, `--local` writes the free plan, as before.
+
 ## What the agent receives
 
 - An index of both years' columns, labels, files and aggregate differences.

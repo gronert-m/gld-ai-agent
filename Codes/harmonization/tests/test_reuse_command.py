@@ -234,3 +234,71 @@ def test_the_plan_keeps_the_reference_folder_relative_and_follows_a_moved_folder
         assert loaded is not None, problem
         assert loaded.notes == []
         assert loaded.assessed
+
+
+# Added (2026-10-22, reuse review fix): --local never replaces the plan that
+# the harmonization run reads when that plan holds a paid assessment, and an
+# older target never writes plan.json into the Work folder of the current
+# version.
+def test_local_keeps_an_assessed_plan_and_writes_its_report_beside_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair, runner, arguments = _assessed_pair(tmp)
+        before = (pair.reuse / "plan.json").read_bytes()
+        lines = []
+        assert cli.run([*arguments, "--local"], ask=mock.Mock(side_effect=AssertionError),
+                       say=lines.append, runner_factory=runner) == 0, lines
+        assert (pair.reuse / "plan.json").read_bytes() == before
+        assert (pair.reuse / "local" / "report.md").is_file()
+        assert (pair.reuse / "local" / "comparison.json").is_file()
+        assert not (pair.reuse / "local" / "plan.json").exists()
+        assert "keeps the assessed reuse plan" in " ".join(lines)
+        assert runner.call_count == 1
+
+
+def test_local_with_no_assessed_plan_still_writes_the_free_plan():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair = fx.make_pair(Path(tmp))
+        lines = []
+        assert cli.run([str(pair.reference), str(pair.new), "--local"], say=lines.append,
+                       runner_factory=mock.Mock(side_effect=AssertionError)) == 0, lines
+        plan = json.loads((pair.reuse / "plan.json").read_text())
+        assert "assessment" not in plan
+        assert not (pair.reuse / "local").exists()
+
+
+def _older_master_without_its_own_gld(pair):
+    """V01_M keeps its data, V02_M is the current master, and the only GLD
+    folder is the one of V02_M (invented layout)."""
+    import shutil
+    newer = pair.new / pair.new_master.name.replace("_V01_M", "_V02_M")
+    shutil.copytree(pair.new_master, newer)
+    gld = pair.new / pair.new_gld.name.replace("_V01_M_", "_V02_M_")
+    pair.new_gld.rename(gld)
+    return gld / "Work" / "harmonization" / "reuse"
+
+
+def test_an_older_master_with_local_never_writes_the_current_plan():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair = fx.make_pair(Path(tmp))
+        current = _older_master_without_its_own_gld(pair)
+        lines = []
+        assert cli.run([str(pair.reference), str(pair.new)], ask=lambda _: "yes",
+                       say=lines.append, runner_factory=ScriptedRunner) == 0, lines
+        before = (current / "plan.json").read_bytes()
+        assert cli.run([str(pair.reference), str(pair.new_master), "--local"],
+                       say=lines.append, runner_factory=mock.Mock(side_effect=AssertionError)) == 0, lines
+        assert (current / "plan.json").read_bytes() == before
+        assert (current / "local" / "report.md").is_file()
+        assert not (current / "local" / "plan.json").exists()
+        assert "older version writes no plan.json" in " ".join(lines)
+
+
+def test_an_older_master_with_local_and_no_plan_writes_no_plan_either():
+    with tempfile.TemporaryDirectory() as tmp:
+        pair = fx.make_pair(Path(tmp))
+        current = _older_master_without_its_own_gld(pair)
+        lines = []
+        assert cli.run([str(pair.reference), str(pair.new_master), "--local"],
+                       say=lines.append, runner_factory=mock.Mock(side_effect=AssertionError)) == 0, lines
+        assert not (current / "plan.json").exists()
+        assert (current / "local" / "comparison.json").is_file()

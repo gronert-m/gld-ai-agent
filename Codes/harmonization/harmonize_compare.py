@@ -16,6 +16,7 @@ target do-file. The reference-year fidelity check can read its completed output.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -670,7 +671,7 @@ GROUP_TITLES = {
 
 
 def show(screen: plan_page.Screen, result: compare_plan.Result,
-         folder: Path) -> None:
+         folder: Path, kept: str | None = None) -> None:
     ref, new = result.reference, result.new
     version = inventory.gld_version(result.gld)
     page = _Page(screen)
@@ -719,6 +720,9 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
         shown = folder.relative_to(new.container).as_posix()
     except ValueError:
         shown = str(folder)
+    if kept is not None:
+        page.mark("done", ["Wrote comparison.json and report.md in", shown, kept])
+        return
     by_code = result.counts()["card_by_code"]
     after = (f'Next: harmonization "<{new.label} folder>" builds the {by_code} '
              f"code card{'s' if by_code != 1 else ''} first."
@@ -727,6 +731,25 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
              "variable to its agent.")
     page.mark("done", ["Wrote plan.json, comparison.json and report.md in",
                        shown, after])
+
+
+# CHANGED (2026-10-22, reuse review fix): --local keeps the plan that the
+# harmonization run reads when that plan holds a paid assessment, or when an
+# older target would write into the Work folder of the current version. It
+# then writes comparison.json and report.md in reuse/local, with no plan.json.
+LOCAL_FOLDER = "local"
+KEPT_ASSESSED = ("plan.json keeps the assessed reuse plan, which harmonization "
+                 "uses. Run without --local to load it.")
+KEPT_OLDER = ("This older version writes no plan.json, so harmonization keeps the "
+              "plan of the current version.")
+
+
+def _assessed_plan(folder: Path) -> bool:
+    try:
+        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(plan, dict) and isinstance(plan.get("assessment"), dict)
 
 
 def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
@@ -821,10 +844,14 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
     try:
         reference, new = check(argv[0], argv[1])
         folder = _safe_folder(new)
-        if not local and (new.selected_master is not None or new.selected_gld is not None):
+        older_here = False
+        if new.selected_master is not None or new.selected_gld is not None:
             current = inventory.resolve_survey(new.container)
-            if (folder != compare_plan.reuse_folder(current)
-                    or inventory.newest_master(new) != inventory.newest_master(current)):
+            current_folder = compare_plan.reuse_folder(current)
+            older = (folder != current_folder
+                     or inventory.newest_master(new) != inventory.newest_master(current))
+            older_here = older and folder == current_folder
+            if older and not local:
                 raise inventory.CompareError(
                     "This target is an older version than the normal harmonization command uses. "
                     f'Use the current target container "{new.container}" for the reusable plan, '
@@ -836,6 +863,11 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         screen.mark("fail", str(error), whole=True)
         return 1
     if local:
+        kept = KEPT_OLDER if older_here else KEPT_ASSESSED if _assessed_plan(folder) else None
+        if kept is not None:
+            compare_plan.write(result, folder / LOCAL_FOLDER, plan=False)
+            show(screen, result, folder / LOCAL_FOLDER, kept)
+            return 0
         compare_plan.write(result, folder)
         show(screen, result, folder)
         return 0

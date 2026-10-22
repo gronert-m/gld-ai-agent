@@ -959,21 +959,24 @@ def plan_document(result: Result, made: str,
     }
 
 
-def write(result: Result, folder: Path, *, made: str | None = None) -> list[Path]:
+def write(result: Result, folder: Path, *, made: str | None = None,
+          plan: bool = True) -> list[Path]:
     """Write the three files into ``folder``. Each file is written whole to a
-    temporary name and then moved into place."""
+    temporary name and then moved into place. ``plan=False`` leaves out
+    plan.json (CHANGED 2026-10-22, reuse review fix: the --local result next
+    to an assessed plan or for an older target)."""
     made = made or utc_now()
     folder.mkdir(parents=True, exist_ok=True)
     comparison = json.dumps(comparison_document(result, made), indent=1,
                             ensure_ascii=False, default=str) + "\n"
     comparison_bytes = comparison.encode("utf-8")
-    plan = json.dumps(plan_document(result, made,
-                                    hashlib.sha256(comparison_bytes).hexdigest()),
-                      indent=1, ensure_ascii=False, default=str) + "\n"
+    plan_text = json.dumps(plan_document(result, made,
+                                         hashlib.sha256(comparison_bytes).hexdigest()),
+                           indent=1, ensure_ascii=False, default=str) + "\n"
     report = report_text(result, made)
     written = []
     for name, data in (("comparison.json", comparison_bytes),
-                       ("plan.json", plan.encode("utf-8")),
+                       *([("plan.json", plan_text.encode("utf-8"))] if plan else []),
                        ("report.md", report.encode("utf-8"))):
         path = folder / name
         temporary = folder / (name + ".tmp")
