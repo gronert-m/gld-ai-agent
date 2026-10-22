@@ -34,8 +34,8 @@ comparison of before, with no model call.
 The next harmonization run uses the assessment. A supported reuse becomes a
 reused card. For the **assessed sources** of a variable, the run sends the
 variable straight to Fill and does not repeat Find. A variable with unknown
-sources goes to Find, then Fill. Each card adds a **REUSE block** with the
-recommendation. One approval of the card still accepts the mapping and the
+sources goes to Find, then Fill. The card of each assessed variable adds a
+**REUSE block** with the recommendation. One approval of the card still accepts the mapping and the
 result together.
 
 The fixes of the review of 2026-10-22 are part of this change:
