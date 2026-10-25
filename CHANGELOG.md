@@ -20,6 +20,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The fill instructions say that a label fault gives a flag (hash: pending)
+
+What changed: the instructions of the fill agent
+(`Codes/harmonization/prompts/section-fill.md`) said two things that stopped
+being true on 2026-10-17. They said that the program refuses a recode that
+maps a stored code with no value label and no document. They also said that
+the program checks the quote of a cited label, as if a quote that code does
+not find stops the proposal. Since 2026-10-17 both faults give a **label
+flag** on the card, and the program keeps the proposal. The instructions now
+say so. They still ask for the page or sheet and an exact quote of the
+printed labels. They still tell the agent to declare a code that no document
+explains a missing code, and never to guess its meaning.
+
+Why: the owner, 2026-10-20, on the correction of these lines: "yes, please
+update that". Instructions that promise a refusal make the agent more
+careful than it needs to be. It can leave codes out of a recode, or spend
+requests on a search for a quote.
+
+What you will see differently: no new screen. The fill, and the [s] talk of
+a card, which reads the fill instructions first, get the corrected text from
+the next run. The instructions are not part of the saved input revision of a
+variable, so saved work stays valid and needs no new paid run. The talk
+instructions of the card (`card-conversation.md`) do not change here.
+
 ## A codebook with no variable column is read by tab and flagged (hash: pending)
 
 What changed: for a survey with no questionnaire file, code makes a free map
