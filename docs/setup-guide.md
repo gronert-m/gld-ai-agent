@@ -420,7 +420,7 @@ The two other commands are not part of the first run. `survey-board` shows
 where each survey stands, from the records that the tools wrote. `wba` is a
 helper agent for the files of any one folder.
 
-`harmonize-compare "<survey 1>" "<survey 2>"` is free: it compares a new year with a year that has a GLD do-file and writes a reuse plan in `Work\harmonization\reuse`.
+`harmonize-compare "<survey 1>" "<survey 2>"` compares a new year with a year that has a GLD do-file. It asks once, and then an agent assesses what the new year can reuse. This assessment is billable and uses at most 50 model requests. The command writes the reuse plan in `Work\harmonization\reuse`. Add `--local` for the free comparison, which makes no model call.
 
 ### Step 9. Check the setup
 
