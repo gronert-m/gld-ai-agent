@@ -96,10 +96,19 @@ class SelectionTests(unittest.TestCase):
 
 
 class TierOneTests(unittest.TestCase):
-    def test_virtual_agent_has_thirteen_priorities_and_six_support_variables(self):
-        self.assertEqual(len(catalog.TIER1_PRIORITY), 13)
-        self.assertEqual(len(catalog.TIER1_SUPPORT), 6)
-        self.assertEqual(len(catalog.TIER1_VARIABLES), 19)
+    def test_virtual_agent_has_sixteen_priorities_and_seven_support_variables(self):
+        # CHANGED (2026-10-21, tier 1 in one run): ocusec, whours and
+        # wage_no_compen join the priorities, and unitwage joins the
+        # supports. The test was named ..._thirteen_priorities_and_six_...,
+        # and the counts were 13, 6 and 19. Owner, 2026-10-20: "for tier 1
+        # can we add whours empstat ocusec and wage_no_compen?", then "Yes
+        # also unit wage".
+        self.assertEqual(len(catalog.TIER1_PRIORITY), 16)
+        self.assertEqual(len(catalog.TIER1_SUPPORT), 7)
+        self.assertEqual(len(catalog.TIER1_VARIABLES), 23)
+        self.assertTrue({'ocusec', 'whours', 'wage_no_compen'}
+                        <= set(catalog.TIER1_PRIORITY))
+        self.assertIn('unitwage', catalog.TIER1_SUPPORT)
         self.assertEqual(set(catalog.TIER1_VARIABLES),
                          set(catalog.TIER1_PRIORITY) | set(catalog.TIER1_SUPPORT))
         self.assertFalse(set(catalog.TIER1_PRIORITY) & set(catalog.TIER1_SUPPORT))
@@ -111,11 +120,16 @@ class TierOneTests(unittest.TestCase):
 
     def test_tier_uses_one_group_with_fixed_card_order_and_keeps_approved_cards(self):
         result = selection.plan(tier=1, approved=('age', 'lstatus', 'weight'))
+        # CHANGED (2026-10-21, tier 1 in one run): the four new variables
+        # follow the order of the agents: ocusec and whours after empstat
+        # (JOB), wage_no_compen and unitwage last (WAGE). The tuple had the
+        # 19 names without them.
         expected = (
             'hhid', 'pid', 'weight', 'weight_q', 'age', 'ed_mod_age', 'educat7',
-            'minlaborage', 'lstatus', 'icls_v', 'empstat',
+            'minlaborage', 'lstatus', 'icls_v', 'empstat', 'ocusec', 'whours',
             'industry_orig', 'industrycat_isic', 'isic_version', 'industrycat10',
             'occup_orig', 'occup_isco', 'isco_version', 'occup',
+            'wage_no_compen', 'unitwage',
         )
         self.assertEqual(result.requested, expected)
         self.assertEqual(result.groups, (selection.Group('TIER1', expected),))

@@ -20,6 +20,260 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Tier 1 fills its variables in two sessions in one run (hash: pending)
+
+What changed: the **Tier 1** run has one find and then two **fill
+sessions**, one after the other in the same run. The run does not stop
+between them, and it asks you nothing between them.
+
+- Fill 1 drafts hhid, pid, weight, weight_q, age, ed_mod_age, educat7,
+  minlaborage, lstatus and icls_v.
+- Fill 2 drafts every other Tier 1 variable: empstat, ocusec, whours,
+  wage_no_compen, unitwage and the industry and occupation variables. Each
+  of them needs lstatus.
+- Fill 2 is a new session. Its requests hold none of the conversation of
+  fill 1, so the early variables leave its requests. It gets the accepted
+  drafts of fill 1, lstatus included, so a draft of fill 2 can refer to the
+  lstatus draft before you approve lstatus.
+- The find stays one find for all Tier 1 variables. Each fill gets the find
+  entries of its own variables.
+- The cards still come at the end of the run, in the same order, with the
+  lstatus card before the cards that need it. No new flag was added for a
+  child whose parent changes on its card. The run already counts a child
+  whose approval used an earlier result of its parent as stale.
+- Each fill can make up to 20 requests. A first Tier 1 run can make at most
+  200 + 20 + 20 = 240 requests. It was 220.
+- The instructions of the fill say that, in the second fill, a listed
+  variable with no task in the conversation has its draft from the first
+  fill.
+
+Why: the owner, 2026-10-20: "Lets make sure that after we harmonize
+lstatus, we remove the cache from all previous ones before lstatus", then
+"i dont want to approv elstatus, i want it in one run.. all of them, create
+different agents, just separate it idk but split the processes but not
+necessarily it stops then i approve then run again".
+
+What you will see: the Tier 1 plan page says "One shared find, then two
+fills in one run with no stop" and "At most 240 requests
+for these three harmonization sessions". The fill row says "Two sessions,
+one after the other, at most 20 requests each". The live line names "fill
+1 of 2" and "fill 2 of 2", and each fill prints its own "TIER1 proposals
+received" line. A rerun after a stop in fill 2 runs fill 2 again only.
+A section run, for example JOB or WAGE, still has one fill. No saved work
+changes.
+
+## Tier 1 also harmonizes ocusec, whours, wage_no_compen and unitwage (hash: pending)
+
+What changed: **Tier 1** has four more variables. `ocusec` (the sector of
+the main job), `whours` (the hours of work) and `wage_no_compen` (the wage
+amount) are priority variables now. `unitwage` (the period of the wage
+amount) is a supporting field. Tier 1 now has 16 priority variables and 7
+supporting fields, 23 variables in all. `empstat` was already in Tier 1.
+
+- The shared find of Tier 1 looks for the sources of the four variables
+  too, and the fill proposes them.
+- Each of the four needs `lstatus`, and `unitwage` also needs
+  `wage_no_compen`. Their cards come after the `lstatus` card, in the order
+  of the agents: `ocusec` and `whours` after `empstat`, and `wage_no_compen`
+  and `unitwage` after the occupation cards.
+- A section run of JOB or WAGE does not change.
+
+Why: the owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec
+and wage_no_compen?", then "Yes also unit wage".
+
+What you will see: the Tier 1 plan page says "One agent for 16 priority
+variables and 7 supporting fields" and lists the four names. A Tier 1 run
+shows a card for each of the four. No saved work changes. A saved Tier 1
+run has a payload of 19 variables, so the start check of the next Tier 1
+run says "the variable list of the agent changed" and asks before it
+builds the payload again, as for any agent whose variables change.
+
+## A find can make 20 requests, and the tier 1 find 200 (hash: pending)
+
+What changed: the **find session** has a new request limit.
+
+- The find of a section can make up to 20 requests. The limit was 10.
+- The questionnaire read of the labor-status agent is the find of an LS
+  run, so it can also make up to 20 requests.
+- The shared find of **Tier 1** can make up to 200 requests.
+- One turn of a model session stops after 24 requests, so that a chat
+  cannot run on with no end. A session with a request limit above 24 now
+  can use its whole limit in one turn, because its limit stops it. Only
+  the tier 1 find has such a limit. Without this rule the tier 1 find
+  stopped after 24 requests and never got its **last-request notice**. The
+  chat has no request limit, and every other session has a limit of 24 or
+  less, so they keep the stop after 24.
+- The fills keep their limits: 20 for JOB and for tier 1, and 10 for every
+  other agent. A message of a **card conversation** keeps 10 requests. The
+  code repair of the do-file keeps 10 requests.
+- The stop after 3 requests with no progress and the **read budget** do
+  not change.
+
+Why: the owner, 2026-10-20: "Set find limit to 200, then tier 1 find should
+be way more like 200", then "20* and tier 1 200". The limit is a maximum.
+A find still stops when it submits its answer. But each request sends the
+whole conversation again, so a long find costs more than a short one.
+
+What you will see: the plan page names the new limits. A section page says
+"One session, at most 20 requests" on the find row. The tier 1 page says
+"At most 220 requests for these two harmonization sessions" (200 for the
+find and 20 for the fill). The most requests of a whole first run is 300.
+It was 200. The reason of a find that stopped at its limit names the limit
+of that find, for example "it used its 200-request limit". The retry
+question of a failed find names the new limit too. No saved work changes.
+
+## A card talk can cite a question that it read in the talk (hash: pending)
+
+What changed: the rules of the **change mode** of a **card conversation**
+now say how to cite a question that the evidence of the first message does
+not hold.
+
+- Each question id in a binding, a data condition, `questionnaire_when`, a
+  substitute or a data step needs an entry in the question list of the
+  proposal (`proposal.questions`).
+- The agent may add such an entry for a question that it read on a page in
+  this talk with the document tools. The entry has every field of a
+  question, the text and the options as the page prints them, and cites
+  that page.
+- Without an entry, the agent tests the column of the question in the data
+  logic (`when`) and leaves the question id out of the questionnaire logic
+  (`questionnaire_when`) and the bindings.
+- The agent never cites a question that is not in the evidence and that it
+  did not read in this talk.
+
+The rule of the `lstatus` card says the same for `questionnaire_when`. The
+check of the proposal does not change.
+
+Why: on an `lstatus` card the agent drafted routes on two questions that
+the evidence did not hold. The check refused each of them in
+`questionnaire_when`, and no revised proposal was saved. The old rule "Cite
+a question only when it is in the evidence of the first message" kept the
+agent from adding the entries. The owner, 2026-10-20: "Yes it should add a
+record for a question that it reads during the talk."
+
+What you will see: after the agent reads a page in a card talk, the revised
+proposal can cite a question of that page in its questionnaire logic. When
+the agent did not read the page, the route uses the column, and the card
+chain does not show that question. The prompts are not part of the payload
+revision, so no saved work changes.
+
+## The find lists up to 25 columns, and the labor questions of the find include own-use production (hash: pending)
+
+What changed: two changes to the **find session**.
+
+- A **shortlist** entry now holds up to 25 columns. It held up to 5. This
+  holds for every variable. The limit is a maximum, not a target: the find
+  prompt says to list only the columns that can give the variable, the best
+  first, and not to add a column only to fill the list. An entry still needs
+  one column, and the list of question ids has no limit.
+- The labor-status rule of the find prompt now has the same list as the
+  questionnaire read of the labor-status agent: work for pay or profit and
+  in a family business or farm, a job absence and its reason, own-use
+  production, job search and its methods, availability, the reasons for not
+  searching or not being available, a provided labor-status question, and
+  the filter questions of these questions. The find lists a needed question
+  even when it finds no column for it. A new line for `icls_v` asks for the
+  questions that decide the labor definition, the own-use production
+  questions included.
+
+Why: in a tier 1 run the find chose the labor questions with a list of four
+kinds (work, job absence, job search and availability). It did not ask for
+own-use production. The questionnaire read of an LS run asks for it. The
+`lstatus` card talk then could not cite the own-use questions. The cap of 5
+columns was also too small for the labor module. The owner, 2026-10-20: "the
+Labor status for tier 1 should have the same logic as the lstatus find agent
+in the main. I think in general, we should raise it to 25 columns for
+candidates for all, not just Tier 1 or lstatus but make sure this is the
+maximum not populate 25 columns by default".
+
+What you will see: a new find can shortlist more columns for a variable, and
+the fill and the card then show their profiles. The `lstatus` and `icls_v`
+entries of a new find can list the own-use production questions. A saved
+find with 5 columns or fewer stays valid and is reused, so a survey with a
+saved find gets the new rule only after a new find, which is a paid step.
+The prompts are not part of the payload revision, so no saved work changes.
+
+## A run lists the cards that an earlier run decided, and you can reopen one (hash: pending)
+
+What changed: a card that an earlier run approved or skipped (also with
+Esc) still shows no card. Now, at the end of each run (a section run, the
+Tier 1 run and the whole run), one list names these cards:
+
+```text
+3 cards were kept from earlier runs:
+  1 industrycat_isic   approved, IND run, 2026-10-18
+  2 occup_isco         approved, IND run, 2026-10-18
+  3 icls_v             skipped while it waited for lstatus, tier 1 run, 2026-10-19; lstatus is approved now
+Type a number to reopen a card, or press Enter to go on:
+```
+
+The names and dates above are invented. A number shows that card again
+with its keys `a`, `s`, `k` and `c`. Your new decision replaces the old
+one: the card gets a new attempt with its own `approval.json` or
+`skip.json`, which the card log reads, and the old attempt keeps its
+record. A skipped "waits for" card whose parent is approved now shows the
+agent's proposal behind it. Then the list shows again with the other cards.
+Enter goes on. The list is free.
+
+Why: on 2026-10-19 the Tier 1 run of one survey showed no
+`industrycat_isic` card and no line about it, because an earlier run had
+decided it. The owner, 2026-10-20: "Yes, but i want the option to revisit
+it rather than it being no card", and he chose this list (design B).
+
+What you will see: a rerun ends with the list when an earlier run decided
+some cards. A first run shows no list.
+
+## The occup card shows the agent's proposal when code cannot derive it (hash: pending)
+
+What changed: code derives `occup` from the first digit of the approved
+`occup_isco`, and `industrycat10` from the approved `industrycat_isic`. When
+code cannot do this, the card now names the reason and shows the fill
+agent's own proposal of the same run, with the flag "Code could not derive
+occup from occup_isco: <reason>. This card shows the agent's proposal." You
+can approve it with `a`, talk with `s`, skip it with `k` and see the code
+with `c`. The reason is the message of the refusal, for example "the
+first-digit rule holds for ISCO-88 and ISCO-08 only" or the words of the
+check that refused the code proposal. When the agent gave no proposal, the
+card is unresolved, its LOGIC line gives the reason, and `s` opens the talk.
+The NOTES line "needed: A later version of the app" no longer shows on this
+card. The first-digit rule does not change: the digits 1 to 9 give the
+groups 1 to 9, 0 gives 10 (armed forces), and a code that is not four digits
+gives no group and is counted.
+
+Why: on 2026-10-19 the `occup` card of a tier 1 run showed only the error
+class `ProposalTransportError` and "needed: A later version of the app",
+and `s` ran the same code again, so the only way out was `k`. The owner
+approved the fix on 2026-10-20: "Yes".
+
+What you will see: on the laptop, the `occup` card now tells why code could
+not derive it, so the cause of the 2026-10-19 refusal shows on the screen.
+
+## [s] on a waiting card talks with the agent (hash: pending)
+
+What changed: `s` on a **waiting card** ("waits for lstatus") of a variable
+that an agent fills now opens the **card conversation**, for every variable,
+not only for `lstatus`. While the parent has no approved result, the agent
+answers your question, explains the wait and gives the way to the parent
+card: stop the run with Ctrl+Break, run the section of the parent, approve
+it, and run again. A change request gets one plain line, "empstat waits for
+lstatus. The card does not change until it has an approved result.", and
+the card stays as it is. When the parent is approved now, the talk is the
+normal talk, and a change gives the card its proposal. On a waiting card of
+a variable that code makes, for example `isic_version`, `s` shows one line
+and sends no request. The key `[s]` says "(billable)" only when `s` can make
+a model call.
+
+Why: on 2026-10-19 the owner pressed `s` on the `empstat` card that waited
+for `lstatus`. The console asked "What should the agent change?", said
+"Agent revision requested", ran no agent and showed the same card again.
+The owner: "It should be able to answer my question and do whatever it is
+that I want it to do." On 2026-10-20 he chose options A and B of issue 4:
+"Yes do this".
+
+What you will see: on a waiting card, `s` asks "Ask the agent a question or
+ask for a change". Each message is billable. A card where `s` runs only code
+shows `[s] spawn agent` with no "(billable)".
+
 ## A failed start of gld no longer leaves its session lock open (hash: pending)
 
 What changed: when gld cannot read its own state file at the start of a

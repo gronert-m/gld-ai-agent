@@ -732,12 +732,22 @@ groups expose only their needed variables to find/fill. Existing full section
 payloads stay reusable. Current approved results load across regular and tier
 runs, without resurrecting an older decision over a newer current pointer.
 
-`--tier 1` selects 13 priorities and six support variables through a virtual
+`--tier 1` selects 16 priorities and seven support variables through a virtual
 TIER1 catalog entry; it does not enter the nine-agent full run. It uses the
 existing find, fill, tools, schema validation and colored cards. The normal
 find also records the cited labor universe, so this bundle needs no separate
-labor questionnaire read. The find permits 10 requests and the fill 20,
-with the existing stop after three requests without progress.
+labor questionnaire read. The find permits 200 requests (10 before
+2026-10-20; owner: "20* and tier 1 200") and each fill 20, with the existing
+stop after three requests without progress.
+
+Since 2026-10-21 tier 1 also holds ocusec, whours, wage_no_compen and
+unitwage (owner: "for tier 1 can we add whours empstat ocusec and
+wage_no_compen?", then "Yes also unit wage"). Its fill is two sessions in the
+same run, with no stop between them (`schema_catalog.TIER1_FILLS`). Fill 1
+ends with lstatus and icls_v. Fill 2 is a new session for the variables that
+need lstatus, and it gets the accepted drafts of fill 1 through
+`saved_batch_proposals`. The most requests of a first tier 1 run is
+200 + 20 + 20 = 240.
 
 Same-batch dependencies stay draft references until their parents are
 approved. Runtime binds them to the real approved result for calculation and

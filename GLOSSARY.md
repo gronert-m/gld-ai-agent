@@ -1687,11 +1687,16 @@ skipped prerequisite leaves its dependent card waiting; it is never treated
 as an approval.
 
 **Tier 1.** The shortened run selected by `harmonization "<survey>" --tier 1`.
-It covers weight, age, hhid, pid, ed_mod_age, educat7, minlaborage, lstatus,
-empstat, industrycat_isic, industrycat10, occup_isco and occup, plus their
-six supporting variables: weight_q, industry_orig, occup_orig, icls_v,
-isic_version and isco_version. One shared find session and one shared fill
-session serve the whole selection. The existing cards still appear one by
+It covers 16 priority variables: weight, age, hhid, pid, ed_mod_age,
+educat7, minlaborage, lstatus, empstat, ocusec, whours, industrycat_isic,
+industrycat10, occup_isco, occup and wage_no_compen. It also covers their
+seven supporting variables: weight_q, industry_orig, occup_orig, icls_v,
+isic_version, isco_version and unitwage. One shared find session serves the
+whole selection. Two fill sessions follow, one after the other in the same
+run, with no stop and no approval between them. The first fill ends with
+lstatus and icls_v. The second fill is a new session with no conversation of
+the first, for the variables that need lstatus. It gets the accepted drafts
+of the first fill, lstatus included. The existing cards still appear one by
 one, with required parents first, and the automatic education, industry
 and occupation outputs follow their parents. A saved proposal may refer to
 another tier variable that is not approved yet. Code waits for that actual
@@ -1702,6 +1707,15 @@ and does not automatically finalize the complete do-file.
 > Added on 2026-09-30 (build B1, the run loop). The owner approved the
 > spec: "R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from
 > B1" (the runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
+>
+> Changed on 2026-10-21: ocusec, whours, wage_no_compen and unitwage joined
+> Tier 1. Owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec and
+> wage_no_compen?", then "Yes also unit wage". empstat was already in it.
+>
+> Changed on 2026-10-21: the one fill became two fills in the same run.
+> Owner, 2026-10-20: "i dont want to approv elstatus, i want it in one run..
+> all of them, create different agents, just separate it idk but split the
+> processes but not necessarily it stops then i approve then run again".
 
 **Start steps.** The steps of a session before its request 1. The live line
 names each one with its running seconds, for example "signing in (3 s)".
@@ -1769,6 +1783,22 @@ its decision with the note "made under the old rules" (`old_rules` in
 `task.json`). The skip of a "waits for" card gets a copy that names the
 kept card of its parent (`carried_from` in `skip.json`). A card of the
 Tier 1 run is kept in a run of its agent, and the other way round.
+
+**Earlier-decision list.** The list at the end of a section run, a Tier 1
+run and the **whole run** of the cards that showed no card because an
+earlier run decided them: approved, skipped, or stopped with Esc, also a
+**kept card** (2026-10-20; owner, issue 3: "i want the option to revisit
+it rather than it being no card", design B). Each line gives the number,
+the variable, the decision, the run mode and the date, for example "3
+icls_v   skipped, tier 1 run, 2026-10-19". A skipped **waiting card** whose
+parent is approved now ends with "; lstatus is approved now". The question
+"Type a number to reopen a card, or press Enter to go on." follows. A
+number reopens the card: a free copy of the decided attempt (task.json
+`reopened_from`), or of the agent's proposal behind a skipped waiting card
+whose parent is approved now, shows with its normal keys. The new decision
+goes in the copy (`approval.json` or `skip.json`), `current.json` names the
+copy, and the old attempt keeps its record. The list shows no data value
+and makes no model call.
 
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
@@ -2086,6 +2116,26 @@ mode**: the message asks to change the proposal, and the session cannot
 the agent now works with the full card.", and the same message goes into a
 **change mode** session at once (CHANGED 2026-10-08: no typed yes and no
 token estimate; owner: "just send it!!!").
+
+**Waiting card.** The **unresolved card** of a variable whose **parent**
+has no approved result, for example "waits for lstatus". Since 2026-10-20,
+`s` on a waiting card of a variable that an agent fills opens the **card
+conversation** in **question mode** with the wait: the first message holds
+`waits_for`, the parents and the route to the card of each parent (stop
+with Ctrl+Break, run the section of the parent, approve it, run again). The
+agent answers questions and explains the wait. A **change request** gets
+one plain line, "<variable> waits for <names>. The card does not change
+until it has an approved result.", and the card does not change. When every
+parent is approved now, the talk is the normal talk. On a waiting card of a
+variable that code makes (a version, `hsize`, or `industrycat10` and
+`occup` after their approved detailed variable), `s` shows one line and
+makes no request. Owner, 2026-10-20, issue 4: "Yes do this".
+
+**Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
+Since 2026-10-20 it shows only when `s` can make a model call: a **card
+conversation**, or a note that leads to a fill. A note that only runs code
+again, or that gives the **waiting card** again, makes no call, so its key
+has no mark.
 
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**
@@ -2687,6 +2737,18 @@ only when no detailed code is approved. When `industrycat_isic` and
 code, and the model's map of the broad column only serves the comparison.
 The same holds for `occup`.
 
+**Derivation fallback.** The card of `industrycat10` or `occup` when code
+cannot derive it from the approved detailed variable, for example when the
+approved `isco_version` is not ISCO-88 or ISCO-08, or when the check refuses
+the code proposal (2026-10-20; owner, issue 2: "Yes"). The card shows the
+fill agent's own proposal of the same run, as a free copy with the origin
+`derive_refused`, and a NOTES flag that names the reason: "Code could not
+derive occup from occup_isco: <reason>. This card shows the agent's
+proposal." `[a]`, `[s]`, `[k]` and `[c]` work as on a model card. With no
+agent proposal, the card is an **unresolved card** of the same origin. Its
+LOGIC line gives the reason, NOTES say "needed: A valid proposal from the
+agent ([s] on the card).", and `s` opens the **card conversation**.
+
 **Short classification card.** The card of `industrycat_isic` and
 `occup_isco`: LOGIC gives the rule in one line, then the declared version
 with its match share, then only the codes that are not in the list of that
@@ -2803,8 +2865,10 @@ PDFs are attached once in full; otherwise the session reads the pages that
 it needs. It submits the questions of the section
 and a **shortlist** for each find variable. It does not classify and does
 not code. Code checks each column name, question id, document and page. The
-session has at most 10 requests (build B4b; it was 3) and stops after 3
-requests with no progress. Its result is saved once per section and payload revision in
+session has at most 20 requests (since 2026-10-20; it was 10 from build B4b,
+and 3 before). The questionnaire read of the labor-status agent has the same
+limit, and the find of **Tier 1** has at most 200 (owner, 2026-10-20: "20*
+and tier 1 200"). The session stops after 3 requests with no progress. Its result is saved once per section and payload revision in
 `sections/<SECTION>/find/<revision>.json`, and a rerun reuses it. A
 **gateway error** in a find stops the run (build B4a), in place of the
 unresolved cards of a failed find, so the rerun runs the find again. The
@@ -2905,8 +2969,10 @@ session (and of the general variable session) holds it too, in place of the
 full column list. That agent reads a full profile with its profile tool.
 
 **Shortlist.** The answer of the **find session** for one variable: up to
-5 candidate columns, best first, and the related question ids, or
-`no_source` with a short reason. Before the **fill session**, code keeps
+25 candidate columns, best first, and the related question ids, or
+`no_source` with a short reason. The limit is a maximum: the find lists
+only the columns that can give the variable. The list of question ids has
+no limit. The limit was 5 before 2026-10-20. Before the **fill session**, code keeps
 the full profiles of the shortlisted columns and the listed questions
 only. The first message then says "columns shown: k of N". The fill tools
 still accept every column name, so the agent can read a column that the

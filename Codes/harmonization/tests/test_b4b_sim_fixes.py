@@ -484,7 +484,11 @@ class ThePageTests(rebuild.PausedRunCase):
         # 140. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
-        self.assertIn("at most 150 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-10-20, find limit): each find and the LS read count
+        # 20, so GEO counts 10 (its fill), EDU, IND, OCC and WAGE count 30,
+        # LS counts 50 and JOB counts 40: 10 + 4 * 30 + 50 + 40 = 220. It
+        # was 150. Owner, 2026-10-20: "20* and tier 1 200".
+        self.assertIn("at most 220 requests for harmonization sessions in this run", self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
 
     def test_every_variable_decided_makes_no_request(self):
@@ -510,7 +514,10 @@ class ThePageTests(rebuild.PausedRunCase):
         # fill of 20. It was 190. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
-        self.assertIn("at most 200 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-10-20, find limit): 9 x (20 + 10) + 20 + 10 = 300,
+        # with a find limit of 20 for each find and the LS read. It was 200.
+        # Owner, 2026-10-20: "20* and tier 1 200".
+        self.assertIn("at most 300 requests for harmonization sessions in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

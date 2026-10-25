@@ -58,7 +58,10 @@ LS = ("minlaborage", "lstatus", "icls_v")
 # refused once for its missing shortlist.
 REASON = "1 submission in 1 request, the last with 1 error (required)"
 GEO_LINE = f"  GEO: {REASON}"
-ONE_FIND = "Billable: 1 find of at most 10 requests, then the fill of its cards."
+# CHANGED (2026-10-20, find limit): the line names the find limit of 20
+# (session_limits.find_requests). It named 10. Owner, 2026-10-20: "20* and
+# tier 1 200".
+ONE_FIND = "Billable: 1 find of at most 20 requests, then the fill of its cards."
 
 
 class RetryCase(rf.RunCase):
@@ -331,7 +334,9 @@ class TheQuestionTests(RetryCase):
         lead = lines.index("flag  " + resume_scan.RETRY_LEAD_MANY.format(count=2))
         self.assertTrue(lines[lead + 1].startswith("  DEM: "), lines[lead + 1])
         self.assertEqual(GEO_LINE, lines[lead + 2])
-        self.assertEqual("Billable: 2 finds of at most 10 requests each, then the "
+        # CHANGED (2026-10-20, find limit): each find has 20 requests. The
+        # line said 10.
+        self.assertEqual("Billable: 2 finds of at most 20 requests each, then the "
                          "fill of their cards.", lines[lead + 3])
         # A yes names both agents.
         ask, lines, _held = self.answers(*self.start_answers(), "YES")
@@ -370,7 +375,9 @@ class TheQuestionTests(RetryCase):
         code, lines, _prompts, _held = self.rerun("LS", "yes", script=script)
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
-        self.assertIn("Billable: 1 questionnaire read of at most 10 requests, then "
+        # CHANGED (2026-10-20, find limit): the read of LS has 20 requests.
+        # The line said 10.
+        self.assertIn("Billable: 1 questionnaire read of at most 20 requests, then "
                       "the fill of its cards.", lines)
         # One read (no section find for LS), then one fill of the three
         # cards. CHANGED (2026-10-05, option B): the fill has lstatus too (see

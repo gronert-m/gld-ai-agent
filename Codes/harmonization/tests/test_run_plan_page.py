@@ -85,6 +85,15 @@ place. The prompt "Type yes to run the 9 agents ..." starts with
 theme.py. Owner, 2026-10-15: "they should be all consistent". A diff of
 the old and the new file holds only that code. run-plan-plain.txt did not
 change.
+
+CHANGED (2026-10-20, find limit): the two goldens changed once more. Owner,
+2026-10-20: "Set find limit to 200, then tier 1 find should be way more like
+200", then "20* and tier 1 200". Each find of an agent and the LS read count
+20 requests (session_limits.find_requests), so the maximum of the run is
+9 x (20 + 10) + 20 + 10 = 300. The new goldens were made with
+write_golden_files() and checked by diff: only "at most 200" becomes "at
+most 300" (line 12 of the plain file and line 14 of the styled file), and
+the fold does not change.
 """
 from __future__ import annotations
 
@@ -380,24 +389,57 @@ class RunPlanPageTests(unittest.TestCase):
     def test_tier_one_names_its_batch_sessions_limits_and_review_rules(self):
         text = self.text(section="TIER1", whole_run=False)
         words = " ".join(word for word in text.split() if word != fx.CLOCK)
-        self.assertIn("One agent for 13 priority variables and 6 supporting fields.", words)
-        self.assertIn("One shared find and one shared fill; each session may use "
-                      "several requests.", words)
-        self.assertIn("At most 30 requests for these two harmonization sessions.", words)
-        self.assertIn("One session, at most 10 requests", words)
-        self.assertIn("One session, at most 20 requests", words)
+        # CHANGED (2026-10-21, tier 1 in one run): ocusec, whours and
+        # wage_no_compen join the priorities and unitwage the supports. The
+        # assertion said 13 and 6.
+        self.assertIn("One agent for 16 priority variables and 7 supporting fields.", words)
+        # CHANGED (2026-10-21, tier 1 in one run): one find, then two fills
+        # in the same run. The assertion was "One shared find and one shared
+        # fill; each session may use several requests."
+        self.assertIn("One shared find, then two fills in one run with no stop; "
+                      "each session may use several requests.", words)
+        self.assertIn("Fill 1 ends with lstatus and icls_v. Fill 2 is a new "
+                      "session for the variables that need lstatus, with the "
+                      "drafts of fill 1.", words)
+        # CHANGED (2026-10-20, find limit): the tier 1 find has 200 requests
+        # (session_limits.TIER1_FIND_REQUESTS), so the two sessions have
+        # 200 + 20 = 220. The assertions were "At most 30 requests ..." and
+        # "One session, at most 10 requests" (the find line). Owner,
+        # 2026-10-20: "20* and tier 1 200".
+        # CHANGED (2026-10-21, tier 1 in one run): two fills of 20 give
+        # 200 + 20 + 20 = 240 for three sessions, and the fill row names two
+        # sessions. The assertions were "At most 220 requests for these two
+        # harmonization sessions." and "One session, at most 20 requests.
+        # [s] on a card".
+        self.assertIn("At most 240 requests for these three harmonization "
+                      "sessions.", words)
+        self.assertIn("One session, at most 200 requests, the PDFs attached once.", words)
+        self.assertIn("Two sessions, one after the other, at most 20 requests "
+                      "each. [s] on a card", words)
         self.assertIn("Priority variables: " + ", ".join(schema_catalog.TIER1_PRIORITY), words)
         self.assertIn("Supporting fields: " + ", ".join(schema_catalog.TIER1_SUPPORT), words)
         self.assertIn("Current approvals and a saved shared find are reused.", words)
         self.assertIn("A dependent result runs only after its prerequisites are approved.", words)
         self.assertIn("skipped prerequisites leave dependent cards waiting.", words)
-        self.assertIn("Type yes to run tier 1 with one shared find and fill", words)
+        # CHANGED (2026-10-21, tier 1 in one run): "one shared find and two
+        # fills". The assertion was "... one shared find and fill".
+        self.assertIn("Type yes to run tier 1 with one shared find and two fills",
+                      words)
         self.assertNotIn("questionnaire read of at most", words)
         self.assertNotIn("automatically creates the draft", words)
         self.assertNotIn("run 9 agents", words)
+        # CHANGED (2026-10-20, find limit): 200 + 21 = 221. The assertion
+        # was "At most 31 requests". The find part reads its constant too.
+        # CHANGED (2026-10-21, tier 1 in one run): two fills of 21 give
+        # 200 + 21 + 21 = 242, and 150 + 20 + 20 = 190. The assertions were
+        # "At most 221 requests" and "At most 170 requests".
         with mock.patch.object(session_limits, "TIER1_FILL_REQUESTS", 21):
             changed = self.text(section="TIER1", whole_run=False)
-        self.assertIn("At most 31 requests", changed)
+        self.assertIn("At most 242 requests", changed)
+        with mock.patch.object(session_limits, "TIER1_FIND_REQUESTS", 150):
+            changed = " ".join(self.text(section="TIER1", whole_run=False).split())
+        self.assertIn("At most 190 requests", changed)
+        self.assertIn("One session, at most 150 requests, the PDFs", changed)
 
     def test_job_plan_discloses_missing_prerequisites_and_normal_approvals(self):
         text = self.text(section="JOB", whole_run=False)

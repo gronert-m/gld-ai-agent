@@ -296,7 +296,12 @@ class TierOneCardOrderingTests(unittest.TestCase):
                  if name in {"weight_q", "age"}]
         self.assertEqual(["weight_q", "age", "weight_q"], cards)
         self.assertEqual(1, script.kinds().count("section_find_task"))
-        self.assertEqual(1, script.kinds().count("section_fill_task"))
+        # CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fills,
+        # one after the other in the same run (schema_catalog.TIER1_FILLS),
+        # and still one find. The assertion was one fill session. Owner,
+        # 2026-10-20: "i dont want to approv elstatus, i want it in one
+        # run.. all of them".
+        self.assertEqual(2, script.kinds().count("section_fill_task"))
         proposal = json.loads((case.attempt("weight_q") / "proposal.json").read_text())
         self.assertEqual("DRAFT", proposal["dependency_revisions"]["age"])
         # The fixed Stata template cannot place age before weight_q. The

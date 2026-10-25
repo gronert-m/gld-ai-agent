@@ -31,7 +31,10 @@ import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
 from test_retry_question import LS, RetryCase  # noqa: E402
 
-ONE_FIND = "Billable: 1 find of at most 10 requests, then the fill of its cards."
+# CHANGED (2026-10-20, find limit): the line names the find limit of 20
+# (session_limits.find_requests). It named 10. Owner, 2026-10-20: "20* and
+# tier 1 200".
+ONE_FIND = "Billable: 1 find of at most 20 requests, then the fill of its cards."
 
 
 def empty_read(script):
