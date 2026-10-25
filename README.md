@@ -40,14 +40,23 @@ The system is organized around two layers: a standing context that encodes the G
   sessions in the same run, followed by the same variable review cards.
   Section and tier runs keep their results for later runs and do not
   finalize a complete do-file automatically.
-- `Codes/harmonization/harmonize_compare.py`: the free command
+- `Codes/harmonization/harmonize_compare.py`: the command
   `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
-  variables of a new year with a year that has a GLD do-file, gives each GLD
-  variable a reuse class, and writes the reuse plan in
-  `Work/harmonization/reuse` of the new year. The fidelity gate
-  (`compare_gate.py`) checks each translated block (`compare_translate.py`)
-  on the reference year, and the harmonization run builds a reused card for
-  each variable that the plan gives to code (`reuse_cards.py`).
+  inputs with a completed year's do-file, then asks once before an agent
+  assesses what can be reused. The session is billable. It uses at most 50
+  model requests. It stops after 3 requests in a row with no progress, or
+  after 3 refused requests in a row. The model gets the aggregate column
+  profiles, the value labels of columns with at most 40 codes, the lines of
+  the previous do-file and the document pages that the agent reads. The
+  next harmonization run reuses supported constructions, sends known
+  sources straight to Fill, and uses Find/Fill
+  where sources are uncertain. Every result uses the ordinary review card;
+  one approval accepts its mapping and calculated result. The command saves
+  accepted findings in `Work/harmonization/reuse`, and a saved assessment
+  resumes without another model call. When an input that the model saw
+  changed, the saved assessment still loads with a flag, and a new
+  assessment is a question. Add `--local` for the earlier free comparison.
+  See the [reuse workflow](Codes/harmonization/reuse-workflow.md).
 - `Codes/Summarized Data`: Stata and Python workflow for creating a
   harmonizer-facing raw metadata and category workbook from Stata-ready survey
   files. The workbook is descriptive and supports intake/mapping review; it

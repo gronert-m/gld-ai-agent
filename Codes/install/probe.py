@@ -180,12 +180,19 @@ def runtime_assets(repo=None):
                 failed(module_name + " prompt / schema", exc)
         for relative in ("Codes/docmap/schemas/document_map.schema.json",
                          "Codes/varprofile/schemas/reviewed-labels.schema.json",
-                         "Codes/varprofile/schemas/questionnaire-label-proposals.schema.json"):
+                         "Codes/varprofile/schemas/questionnaire-label-proposals.schema.json",
+                         "Codes/harmonization/schemas/reuse-assessment.schema.json"):
             try:
                 schema = json.loads((repo / relative).read_text(encoding="utf-8"))
                 validator_for(schema).check_schema(schema)
             except Exception as exc:
                 failed(relative, exc)
+        try:
+            prompt = repo / "Codes/harmonization/prompts/reuse-assessment.md"
+            if not prompt.read_text(encoding="utf-8").strip():
+                raise ValueError("reuse-assessment.md is empty")
+        except Exception as exc:
+            failed("Reuse assessment prompt", exc)
         try:
             wba = load("wba.wba")
             entries = wba._skill_index()

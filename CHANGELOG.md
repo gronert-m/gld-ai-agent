@@ -20,6 +20,113 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## harmonize-compare asks one paid agent to assess reuse (hash: pending)
+
+What changed: `harmonize-compare "<survey 1>" "<survey 2>"` now makes a
+**reuse assessment** by default. The command builds the local evidence,
+shows what the agent reads and the request limit, and asks "Type yes to
+assess reuse". After the yes, one paid agent gives an **assessment route**
+for each GLD variable, with the reason, the **source mapping** and the
+changes. The command saves the accepted findings in
+`Work/harmonization/reuse` while the agent works. `--local` gives the free
+comparison of before, with no model call.
+
+The next harmonization run uses the assessment. A supported reuse becomes a
+reused card. For the **assessed sources** of a variable, the run sends the
+variable straight to Fill and does not repeat Find. A variable with unknown
+sources goes to Find, then Fill. The card of each assessed variable adds a
+**REUSE block** with the recommendation. One approval of the card still accepts the mapping and the
+result together.
+
+The fixes of the review of 2026-10-22 are part of this change:
+
+- The saved assessment follows the inputs that the model saw: the
+  reference do-file, the raw files of both years and the documents that the
+  assessment read or cites. A new note in a document folder, a new prompt, a
+  new schema or a new translator in a gld release no longer discards it.
+  When a cited input changes, the command still loads the saved assessment.
+  It prints one flag line that names the changed files. Then it asks "Type
+  yes to assess reuse again (Enter keeps the saved assessment)". With
+  Enter, each variable whose inputs changed shows an **assessment flag** and
+  goes to Fill. The harmonization run does the same with one flag line. The
+  draft of an interrupted session keeps every row. A resumed session uses
+  the rows whose cited inputs did not change.
+- A check of evidence writes an **assessment flag** and saves the decision.
+  These checks are a cited page that the agent did not read, a cited page
+  or program line past the end, and a previous input with no mapping. Only
+  an id outside the evidence packet, the schema and the contract of a route
+  refuse. A batch
+  of decisions saves each valid row and names each refused row. Refusals
+  count per request, so three refused calls in one response do not stop
+  the session. The session saves the pages that the agent read at once.
+- The plan records the reference folder relative to the target's folder.
+  A moved folder or another computer no longer makes the paid plan out of
+  date. When the run does not find the stored folder, it looks in the
+  target's folder. It uses a matching do-file there, records that folder and
+  shows one dim line.
+- `--local` no longer replaces a plan that holds a paid assessment. An
+  older target never writes `plan.json` into the Work folder of the current
+  version. In these cases `--local` writes `comparison.json` and `report.md`
+  in `Work/harmonization/reuse/local`.
+- A short file hold on the reuse record of a card gives one dim line, and
+  the run goes on. The next run writes the record again with no model call.
+  Before, the hold stopped the run right after the paid Fill.
+- The consent question has the question color.
+- A failed Find in a run with assessed variables gives the find_failed card
+  only to the other variables. They get no second card that says "the find
+  found no column", and the next run asks the retry question for their
+  agent. When every variable of a fill has **assessed sources**, no Find
+  runs. So a declined retry starts no paid Find.
+- A run with no reuse plan works as before the reuse assessment. A saved
+  find refills every find_failed card, and the question about tables that
+  look like data exports comes before the Find, also when no Find runs.
+- The **REUSE block** says what the run did, for example "Fill got the
+  assessed sources, and Find did not run." It shows a flag when the proposal
+  reads other columns than the assessed sources. The run writes the block
+  only when it used the assessment. So a card whose assessed source the run
+  refused shows no mapping that the card does not use. A reuse decision that
+  adds a source or needs adjusted sources goes to Fill with an **assessment
+  flag**.
+- The new-source and shared-setup findings that name a variable reach its
+  REUSE block and its Fill. A better source for a reused variable gives an
+  assessment flag.
+- An assessed reuse finds the codes of its source as the comparison does,
+  through the bridge of the compared files. So a column name in two
+  reference files, or a renamed column of the converted .dta, keeps the code
+  card. The run maps a compared file, for example a .sav, to the .dta file
+  that prep reads before it looks up the assembled column.
+- The card of an assessed `unresolved` or `unavailable` variable says "the
+  reuse assessment needs more evidence" or "found no usable source", and
+  that no Find ran. It said "the find found no column".
+- The model gets the value labels of a column only when the column has at
+  most 40 codes, as in Fill. For a larger column, the profile says why the
+  labels are withheld.
+- The consent screen says what goes to the model. These are the aggregate
+  column profiles and the value labels of columns with at most 40 codes.
+  They are also the lines of the previous do-file and the document pages
+  that the agent reads. The screen names the stop after 3 refused requests
+  in a row. On a resume, it says how many decisions of the earlier session
+  are saved. The reuse workflow note and the README say the same.
+- The compare page removes control characters from the text of the model,
+  as the cards do.
+
+Why: the owner asked for the paid assessment as the default on 2026-10-22:
+"Yes it should be paid by default... we have tokens, we dont want to waste
+time.. also please avoid too much strictness in the guardrails". The review
+of the branch found three faults. Unrelated changes discarded the paid work.
+Evidence checks refused sound decisions. `--local` could replace the paid
+plan. It also found that a failed Find gave false cards, that a card could
+show a mapping that its result did not use, and that the model got value
+labels that Fill withholds.
+
+What you will see: a consent box and the question before the first paid
+assessment. The box says what goes to the model and names both stops. A
+rerun loads the saved assessment with no question, or with one flag line
+and the question "assess reuse again" when a cited input changed. Cards of
+assessed variables show the REUSE block, with the line of what the run did
+and a flag line for each assessment flag. With `--local` next to an
+assessed plan, the page says that `plan.json` keeps the assessed plan.
+
 ## Tier 1 fills its variables in two sessions in one run (hash: pending)
 
 What changed: the **Tier 1** run has one find and then two **fill

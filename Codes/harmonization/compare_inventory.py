@@ -11,8 +11,9 @@ The rules of this module:
   (..._Vnn_M) or one of its GLD folders (..._Vnn_M_Vnn_A_GLD). The folder
   names come from gld_folders, so the audit tools and this command give one
   answer to "which folder is this".
-* The reference logic is the GLD do-file of the newest GLD folder of survey 1:
-  the highest master version, then the highest A version.
+* A container selects the newest GLD folder: the highest master version,
+  then the highest A version. An explicitly supplied GLD folder keeps that
+  version; an explicitly supplied raw master selects only its GLD versions.
 * The raw files are the top-level .dta and .sav files of Data/Original and
   Data/Stata of a raw master. The listing never goes into a subfolder, so an
   Archive folder is never read. The inventory never reads a Data/Harmonized
@@ -75,7 +76,7 @@ class CompareError(RuntimeError):
 
 @dataclass(frozen=True)
 class Survey:
-    """One survey year: its container and its GLD children."""
+    """One survey year and any version explicitly selected by the caller."""
 
     container: Path
     country: str
@@ -83,6 +84,8 @@ class Survey:
     survey: str
     masters: tuple[Path, ...]
     harmonized: tuple[Path, ...]
+    selected_master: Path | None = None
+    selected_gld: Path | None = None
 
     @property
     def label(self) -> str:
@@ -101,14 +104,20 @@ class Survey:
 
 
 def resolve_survey(folder: Path | str) -> Survey | None:
-    """The survey of a container, a raw master or a GLD folder, or None."""
+    """Resolve a survey folder without losing an explicit version choice.
+
+    Country/root folders are not expanded to an arbitrary survey. A version
+    folder must be a recognised child of its container, including the same
+    survey base name. Resolve aliases before retaining the choice.
+    """
     path = Path(folder)
     if not path.is_dir():
         return None
     path = path.resolve()
+    is_master = bool(gld_folders.MASTER_NAME.match(path.name))
+    is_gld = bool(gld_folders.HARM_NAME.match(path.name))
     candidates = [path]
-    if gld_folders.MASTER_NAME.match(path.name) \
-            or gld_folders.HARM_NAME.match(path.name):
+    if is_master or is_gld:
         candidates = [path.parent]
     for candidate in candidates:
         if not gld_folders.is_survey_container(candidate):
@@ -116,10 +125,16 @@ def resolve_survey(folder: Path | str) -> Survey | None:
         found, _ = gld_folders.discover_surveys(candidate, 1)
         for survey in found:
             if survey.path == candidate:
+                if is_master and path not in survey.masters:
+                    return None
+                if is_gld and path not in survey.harmonized:
+                    return None
                 return Survey(container=candidate, country=survey.country.upper(),
                               year=int(survey.year), survey=survey.survey,
                               masters=survey.masters,
-                              harmonized=survey.harmonized)
+                              harmonized=survey.harmonized,
+                              selected_master=path if is_master else None,
+                              selected_gld=path if is_gld else None)
     return None
 
 
@@ -132,10 +147,17 @@ def _versions(path: Path) -> tuple[int, int]:
 
 
 def newest_gld(survey: Survey) -> Path | None:
-    """The GLD folder with the highest master version, then A version."""
-    if not survey.harmonized:
+    """The selected GLD folder, or the newest version within the selection."""
+    if survey.selected_gld is not None:
+        return survey.selected_gld
+    candidates = survey.harmonized
+    if survey.selected_master is not None:
+        candidates = tuple(folder for folder in candidates
+                           if gld_folders.matching_master(
+                               folder, (survey.selected_master,)) is not None)
+    if not candidates:
         return None
-    return max(survey.harmonized, key=_versions)
+    return max(candidates, key=_versions)
 
 
 def gld_version(folder: Path) -> str:
@@ -146,14 +168,22 @@ def gld_version(folder: Path) -> str:
 
 def reference_master(survey: Survey, gld: Path) -> Path | None:
     """The raw master that the reference GLD folder was built from."""
+    if survey.selected_gld is not None and gld != survey.selected_gld:
+        return None
     master = gld_folders.matching_master(gld, survey.masters)
-    if master is None and survey.masters:
+    if survey.selected_master is not None:
+        return master if master == survey.selected_master else None
+    if master is None and survey.selected_gld is None and survey.masters:
         master = max(survey.masters, key=_versions)
     return master
 
 
 def newest_master(survey: Survey) -> Path | None:
-    """The raw master of the new year with the highest version."""
+    """The selected raw master, or the newest master of an unpinned survey."""
+    if survey.selected_master is not None:
+        return survey.selected_master
+    if survey.selected_gld is not None:
+        return gld_folders.matching_master(survey.selected_gld, survey.masters)
     if not survey.masters:
         return None
     return max(survey.masters, key=_versions)
