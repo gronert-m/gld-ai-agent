@@ -20,6 +20,53 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The chats have a message box with the keys of Claude Code (hash: pending)
+
+What changed: in every chat on a terminal, you type the message in a box,
+as in Claude Code. This includes the readiness, prep, plan and doc-check
+chats, wba and the [s] talk of a card.
+
+- The box is a frame across the window. It is one line high at the start
+  and grows as you type or paste. A long line wraps inside it. The first
+  line starts with `> `.
+- The empty box shows a grey placeholder. In [s] it is "Ask the agent about
+  this card, or press Enter to end the talk". Each chat has its own short
+  text.
+- One grey line under the box names the main keys:
+  `Enter sends   Shift+Enter new line   Esc Esc clears   Up earlier messages`.
+  Outside Windows Terminal, the line names Ctrl+J in place of Shift+Enter.
+  The hint line of the chat banner and of the [s] talk is gone.
+- Enter sends the message. The box then goes away, and the message shows
+  above as `you  <text>`. While the agent works, the box is hidden, and the
+  live line shows, as before.
+- The keys are the keys of Claude Code. Shift+Enter (Windows Terminal),
+  Ctrl+J, Esc+Enter, or a backslash then Enter starts a new line. Esc Esc
+  clears the message and keeps it in the history, so Up gives it back.
+  Ctrl+R searches the earlier messages. Shift with the arrows, Home or End
+  selects text (Fn+Shift+Left is Shift+Home on many laptops). The editing
+  keys are Ctrl+A, Ctrl+E, Home, End, Ctrl+K, Ctrl+U, Ctrl+W,
+  Ctrl+Backspace, Ctrl+Y, Alt+B, Alt+F, Alt+D, Ctrl+Left, Ctrl+Right, and
+  Ctrl+_ for undo. Ctrl+L draws the box again. The table of
+  `docs/setup-guide.md` gives each key.
+- Two keys work in a new way. Ctrl+C clears the message (and keeps it in the
+  history). In an empty box it does nothing. Before, Ctrl+C at the question
+  ended the chat or stopped the run. Type `exit` or press Ctrl+D in an empty
+  box to leave a chat. Ctrl-Break still stops a run on Windows, and Ctrl-C
+  while the agent works still stops it. On Windows, Ctrl+Z now undoes. Before,
+  Ctrl+Z in an empty box ended the input.
+
+Why: the owner asked on 2026-10-22: "i want it to be like the way you can
+type in Claude Code CLi in powershell", and "like use the same shortcuts as
+claduecode".
+
+What you will see: a box for each message, a grey placeholder and one grey
+key line under it. A pipe, the mailbox and the tests read one line, as
+before. Without `prompt_toolkit`, or after an error inside it, each message
+is one line, after one dim line "The chat box stopped (<error>). Each
+message is one line from now on." Shift+Enter needs a small key hook for
+Windows. If the hook cannot find the key reader of `prompt_toolkit`, Ctrl+J
+and the backslash still give a new line.
+
 ## The Doc copy into the adaptation folder is an exact mirror (hash: pending)
 
 What changed: after the doc check ends PROCEED and the person types yes,

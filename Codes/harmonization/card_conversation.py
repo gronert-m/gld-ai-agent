@@ -203,6 +203,13 @@ revision. The submit tool of change mode has the optional argument
 reason_for_change, one sentence of the agent in the same request. The
 session takes it out before the envelope check. A failed write prints one
 dim line in the talk and never stops it.
+
+CHANGED (2026-10-22, chat box). Owner, 2026-10-22: "like use the same
+shortcuts as claduecode". On the terminal screen of a run, the message of
+the talk is typed in the chat box of ui.ask_message, with the keys of
+Claude Code (_talk_message). In the box, Ctrl+C clears the draft, so it no
+longer stops the run at the question. Ctrl-C while the agent works still
+stops the run, and Ctrl-Break stops it on Windows.
 """
 from __future__ import annotations
 
@@ -251,6 +258,11 @@ MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
 MAX_MESSAGE_CHARS = 4000
 TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
                  "ends the talk): ")
+# The grey text of the empty chat box of the talk (ui.ask_message). Added
+# (2026-10-22, chat box). On a terminal the box shows this text in place of
+# TALK_QUESTION, so it keeps the rule that an empty message ends the talk.
+TALK_PLACEHOLDER = ("Ask the agent about this card, or press Enter to end "
+                    "the talk")
 TOO_LONG = f"A message holds at most {MAX_MESSAGE_CHARS:,} characters."
 LIMIT_LINE = "The agent used the {limit} requests of this message."
 STALL_LINE = "The agent stopped after {stalls} requests with no progress."
@@ -1563,18 +1575,26 @@ def _talk_message(screen: Any, terminal: bool) -> str | None:
     """The typed message of the talk, or None at the end of input.
 
     Added (2026-10-16, multi-line messages). On the terminal screen of a
-    run (``terminal``), ui.ask_message reads it: Enter sends it, and
-    Alt+Enter, Ctrl+J or a paste give a new line. Every other screen reads
+    run (``terminal``), ui.ask_message reads it. Every other screen reads
     one line with screen.ask, as before, and so does a terminal with no
     prompt_toolkit. ``screen.asking`` is True during the read, as in
-    screen.ask, so a Ctrl-C at the question ends its line."""
+    screen.ask, so a stop of the run at the question ends its line.
+
+    CHANGED (2026-10-22, chat box): the message is typed in the chat box of
+    ui.ask_message, with the keys of Claude Code. Enter sends it.
+    Shift+Enter (Windows), Ctrl+J, Esc+Enter, a backslash then Enter, or a
+    paste give a new line. The empty box shows TALK_PLACEHOLDER. Ctrl+C
+    and Esc Esc clear the draft. Ctrl+C no longer stops the run at the
+    question: Ctrl-Break does (Windows), and Ctrl+D in an empty box ends
+    the talk."""
     import ui  # noqa: PLC0415 - Codes/readiness
 
     if not (terminal and ui.multiline_ready()):
         return screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
     screen.asking = True
     try:
-        answer = ui.ask_message(TALK_QUESTION, color=bool(screen.styled))
+        answer = ui.ask_message(TALK_QUESTION, color=bool(screen.styled),
+                                placeholder=TALK_PLACEHOLDER)
     except EOFError:
         answer = None
     screen.asking = False
@@ -1704,13 +1724,10 @@ def talk(
 
     screen.dim(TALK_HELP)
     # CHANGED (2026-10-16, multi-line messages): on the terminal screen of a
-    # run, a message can hold several lines (_talk_message), and one dim
-    # line gives the keys, once for each talk.
+    # run, a message can hold several lines (_talk_message).
+    # CHANGED (2026-10-22, chat box): the hint line of the keys sits under
+    # the chat box (ui.message_hint), so the talk prints no hint line here.
     terminal = terminal_screen(screen)
-    import ui  # noqa: PLC0415 - Codes/readiness
-
-    if terminal and ui.multiline_ready():
-        screen.dim(ui.MULTILINE_HINT)
     while True:
         if again is not None:
             # After request_change: the same message, in a change

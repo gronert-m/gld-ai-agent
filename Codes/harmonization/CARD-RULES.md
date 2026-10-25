@@ -896,11 +896,12 @@ unless the rule names a card.
      question comes again. A reply that comes after the cut changes
      nothing. A next message that comes before the cut request ends waits
      for it, with one dim line: "The stopped request still runs. This
-     message waits until it ends." Ctrl-C stops the run, at the question
-     and while the agent works, and the completed work is kept. On
-     Windows, Ctrl-C copies text, and Ctrl-Break stops the run. Owner,
-     2026-10-02: "can we not use control C to stop one message can we use
-     escape?".
+     message waits until it ends." Ctrl-C stops the run while the agent
+     works, and the completed work is kept. On Windows, Ctrl-C copies
+     text, and Ctrl-Break stops the run. Owner, 2026-10-02: "can we not
+     use control C to stop one message can we use escape?". At the
+     question, the message is typed in the chat box (2026-10-22): there
+     Ctrl+C clears the draft and does not stop the run.
    - An empty line ends the conversation, and the key row of the same card
      comes back. A line with no printable character (an Escape and Enter)
      ends it too (2026-10-04, lstatus fix A1); before, it went to the agent

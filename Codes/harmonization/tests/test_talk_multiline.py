@@ -13,6 +13,10 @@ The GEO tests use the section fixture of test_section_run.py through
 test_card_log_talk.py. A scripted runner answers each turn, so no model
 call and no network call happen. Every message is invented. Each rule is
 tested in both directions.
+
+CHANGED (2026-10-22, chat box): the message is typed in the chat box of
+ui.ask_message, which gets TALK_PLACEHOLDER, and the hint line of the keys
+sits under the box, so the talk prints no hint line.
 """
 from __future__ import annotations
 
@@ -105,8 +109,14 @@ class TheTerminalScreenTests(unittest.TestCase):
                                   side_effect=AssertionError("screen.ask")):
             self.assertEqual(THREE_LINES,
                              card_conversation._talk_message(screen, True))
-        self.assertEqual([(card_conversation.TALK_QUESTION, {"color": False},
+        # CHANGED (2026-10-22, chat box): the box also gets the placeholder
+        # of the talk. The test checked {"color": False} alone.
+        self.assertEqual([(card_conversation.TALK_QUESTION,
+                           {"color": False,
+                            "placeholder": card_conversation.TALK_PLACEHOLDER},
                            True)], seen)
+        self.assertIn("press Enter to end the talk",
+                      card_conversation.TALK_PLACEHOLDER)
         self.assertFalse(screen.asking)
 
     def test_the_end_of_input_gives_none(self):
@@ -188,10 +198,11 @@ class TheTalkTests(log_tests.GeoTalkCase):
         self.assertEqual({"mode": "question", "text": THREE_LINES},
                          message["payload"])
         self.assertEqual(1, len(self.of("agent_reply")))
-        # The hint shows once, after the help line of the talk.
-        self.assertEqual(1, lines.count(ui.MULTILINE_HINT))
-        self.assertEqual(lines.index(card_conversation.TALK_HELP) + 1,
-                         lines.index(ui.MULTILINE_HINT))
+        # CHANGED (2026-10-22, chat box): the talk prints no hint line; the
+        # hint sits under the box. The test checked one hint line after the
+        # help line of the talk.
+        self.assertIn(card_conversation.TALK_HELP, lines)
+        self.assertFalse([line for line in lines if "new line" in line])
         # The card keys came from the screen, never from ask_message.
         self.assertNotIn(card_conversation.TALK_QUESTION, prompts)
         self.assertEqual(["subnatid1 > ", "subnatid1 > ", "urban > "],
@@ -227,7 +238,9 @@ class TheTalkTests(log_tests.GeoTalkCase):
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual([], asked)
         self.assertIn(card_conversation.TALK_QUESTION, prompts)
-        self.assertNotIn(ui.MULTILINE_HINT, lines)
+        # CHANGED (2026-10-22, chat box): the old hint constant is gone, so
+        # the test checks the words of the new hint line.
+        self.assertFalse([line for line in lines if "new line" in line])
         message, = self.of("person_message")
         self.assertEqual(THREE_LINES, message["payload"]["text"])
 
