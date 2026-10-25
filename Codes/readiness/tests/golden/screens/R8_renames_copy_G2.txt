@@ -39,18 +39,22 @@ DOCUMENTS   4 documents to classify
             ok filed LFS-Demographic-Questionnarie.pdf as GEO_2024_LFS_Q-Demographic.pdf (verified)
             ok filed LFS-Refusal-Sheet.pdf as GEO_2024_LFS_Q-Refusal-Sheet.pdf (verified)
 
-            Copy Doc into the adaptation folder? 4 document(s). The master does not change.
+            Copy Doc into the adaptation folder? 4 document(s). 4 old file(s) move to the Archive.
+            The master does not change.
             1 already there and identical.
+            in the adaptation only, moves to the Archive:
+            Questionnaires/LFS--Main-Questionnaire.pdf
+            in the adaptation only, moves to the Archive:
+            Questionnaires/LFS-Demographic-Questionnarie.pdf
+            in the adaptation only, moves to the Archive: Questionnaires/LFS-Refusal-Sheet.pdf
+            in the adaptation only, moves to the Archive: Technical/GEO_2024_report.pdf
+            Nothing is deleted.
             Type yes to copy (Enter skips): y
+            ok moved 4 old file(s) to the Archive
             ok copied 4
-            flag The adaptation folder keeps the 4 documents under their old names too. Remove the old
-              names by hand.
             time            <t> s
 ==================================================================
 READY for harmonization-prep
-
-  1  documents   The adaptation folder keeps the 4 documents under their old names too. Remove the
-                 old names by hand.
 
   next     harmonization-prep "GEO_2024_LFS"
   details  GEO_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/

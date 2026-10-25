@@ -1247,14 +1247,19 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
                                         "problem": problem})
         return
     manifest = doc_check.promotion_manifest(doc_dir, target, waivers)
+    # CHANGED (2026-10-20, exact mirror): the block also counts the files
+    # that move to the archive and the files that are replaced. The
+    # readiness pending item reads all three counts.
     block: dict[str, Any] = {
         "target": target.name,
         "to_copy": len(manifest.to_copy),
+        "to_replace": len(manifest.to_replace),
+        "to_archive": len(manifest.to_archive),
         "already_there": len(manifest.already_there),
         "held": len(manifest.held),
         "target_only": len(manifest.target_only),
     }
-    if not manifest.to_copy:
+    if not manifest.outstanding:
         if manifest.already_there:
             if not doc_check.blocks_mode():
                 print()
@@ -1273,17 +1278,29 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
     for shown in ([] if doc_check.blocks_mode() else manifest.target_only):
         doc_check.say_skipped(
             f"in the adaptation only, left untouched: {shown}")
+    moves = doc_check.promotion_move_lines(manifest)
+    for line in ([] if doc_check.blocks_mode() else moves):
+        doc_check.say_warn(line)
     try:
         if doc_check.blocks_mode():
             # CHANGED (2026-10-02, screens build): the question in the
             # DOCUMENTS block, with the one prompt form.
+            # CHANGED (2026-10-20, exact mirror): the count holds the
+            # replaced files too, and the facts name each file that moves
+            # to the archive, before the yes.
             view = doc_check.block_view()
+            moved = len(manifest.to_archive) + len(manifest.to_replace)
             view.question(
                 f"Copy Doc into the adaptation folder? "
-                f"{len(manifest.to_copy)} document(s). The master does not "
-                "change.", [f"{len(manifest.already_there)} already there "
-                            "and identical."
-                            if manifest.already_there else ""])
+                f"{len(manifest.to_copy) + len(manifest.to_replace)} "
+                "document(s)."
+                + (f" {moved} old file(s) move to the Archive."
+                   if moved else "")
+                + " The master does not change.",
+                [f"{len(manifest.already_there)} already there "
+                 "and identical." if manifest.already_there else "",
+                 *moves,
+                 "Nothing is deleted." if moves else ""])
             answer = view.prompt("Type yes to copy (Enter skips):",
                                  back=False,
                                  why_not="the documents are settled")
@@ -1312,6 +1329,12 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
         _save_promotion_block(out_dir, dict(block, outcome="declined"))
         return
     summary = doc_check.run_promotion(manifest, log=log)
+    if doc_check.blocks_mode() and summary["archived"]:
+        doc_check.say_done(f"moved {len(summary['archived'])} old file(s) "
+                           "to the Archive")
+    for record in ([] if doc_check.blocks_mode() else summary["archived"]):
+        doc_check.say_done(f"moved {record['shown']} to {record['to']} "
+                           f"({record['why']})")
     if doc_check.blocks_mode() and summary["records"]:
         # The vertical screen says the count. The document log keeps each
         # copy with its sha256.
@@ -1323,14 +1346,19 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
                            "(verified)")
     for shown, why in summary["held_now"]:
         doc_check.say_failed(f"{shown}: {why}")
+    if summary["held_now"]:
+        doc_check.say_warn(
+            doc_check.mirror_incomplete_sentence(summary["held_now"]))
+        session["promotion_pending"] = doc_check.PROMOTION_PENDING_REASON
     session["promoted"] = (len(summary["records"]), target.name)
     _adaptation_only(doc_dir, manifest, gld_dir)
     # After the run every to_copy file was either copied or held, so
     # to_copy is 0 on this snapshot. The next run recomputes it fresh,
     # which is how a cleared lock brings a held file back.
     _save_promotion_block(out_dir, dict(
-        block, outcome="copied", to_copy=0,
+        block, outcome="copied", to_copy=0, to_replace=0, to_archive=0,
         copied=len(summary["records"]),
+        archived=len(summary["archived"]),
         held=len(summary["held_files"])))
 
 

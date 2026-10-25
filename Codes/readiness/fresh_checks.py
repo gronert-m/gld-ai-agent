@@ -54,8 +54,8 @@ AGENT_ACTOR = "person via chat"
 CHANGE_KINDS = frozenset({
     "renamed", "moved", "copied", "converted", "converted_dataset",
     "archived", "folder_created", "split_pdf", "merged_pdfs", "waived",
-    "waiver_revoked", "filed", "doc_promoted", "readme_moved",
-    "readme_written",
+    "waiver_revoked", "filed", "doc_promoted", "doc_set_aside",
+    "readme_moved", "readme_written",
 })
 # The words of each kind, for the one line that names the changes.
 KIND_WORDS = {
@@ -65,6 +65,7 @@ KIND_WORDS = {
     "split_pdf": "PDF split", "merged_pdfs": "PDFs merged",
     "waived": "waived", "waiver_revoked": "waiver revoked",
     "filed": "filed", "doc_promoted": "copied to _A_GLD",
+    "doc_set_aside": "moved to an _A_GLD archive",
     "readme_moved": "ReadMe moved", "readme_written": "note written",
 }
 # The item of changes_since for a log whose changes the run cannot tell:

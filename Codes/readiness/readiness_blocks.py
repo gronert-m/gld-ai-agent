@@ -1121,8 +1121,11 @@ def doc_items(run: Run, doc_dir: Path | None) -> list[tuple[str, str]]:
                                    "them."))
     promotion = screen.get("promotion")
     if state == "PROCEED" and isinstance(promotion, dict):
+        # CHANGED (2026-10-20, exact mirror): a file that moves to the
+        # archive or is replaced waits for the copy too.
         try:
-            waiting = int(promotion.get("to_copy") or 0)
+            waiting = sum(int(promotion.get(key) or 0)
+                          for key in ("to_copy", "to_replace", "to_archive"))
         except (TypeError, ValueError):
             waiting = 0
         if waiting:

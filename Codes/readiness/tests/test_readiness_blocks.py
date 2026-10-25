@@ -397,9 +397,14 @@ class TestTheBlockedDocReview(unittest.TestCase):
 
 class TestTheRenamesAndTheCopy(unittest.TestCase):
     """G2 of BRAINSTORM section 3.3: four renames in the Doc subfolders,
-    then the copy into the adaptation folder. The copy never deletes, so
-    the adaptation folder keeps the old names, and the closing says so.
-    Verifier round 1, item 4."""
+    then the copy into the adaptation folder. Verifier round 1, item 4.
+
+    CHANGED (2026-10-20, exact mirror): the copy kept the old names in the
+    adaptation folder, and the closing told the person to remove them by
+    hand. Now the yes moves the old names to the Archive of their folder,
+    so the adaptation holds only the names of the master and the closing
+    has no item. The question names the four old names before the yes.
+    The owner, 2026-10-20: "Yes exact mirror"."""
 
     ANSWERS = ["no", "y", "y", "y", "y", "y"]
     OLD = ("The adaptation folder keeps the 4 documents under their old "
@@ -410,6 +415,14 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
                    responses=sf.GEO_RESPONSES, extra=extra)
 
     def test_the_screen_matches_the_golden(self):
+        # CHANGED (2026-10-20, exact mirror): the golden R8_renames_copy_G2
+        # and the assertions below. The question names the 4 old names
+        # that move to the Archive, the block says "moved 4 old file(s) to
+        # the Archive", and the old-names flag and the closing item are
+        # gone (assertNotIn instead of a count of 1). The old names are in
+        # the Archive of their folder, not beside the new names. The words
+        # "in the adaptation only" now name each old name that moves, so
+        # the check that no file stays is on "left untouched".
         screen, script, root, survey = self.renamed(self.ANSWERS)
         sf.golden(self, "R8_renames_copy_G2", sf.normalize(screen, root))
         shown = sf.visible(screen)
@@ -419,14 +432,22 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
                           "Type yes to copy (Enter skips):"], script.prompts)
         block = shown[shown.index("Copy Doc into"):shown.index("READY for")]
         self.assertIn("copied 4", block)
-        self.assertEqual(1, " ".join(block.split()).count(self.OLD))
+        self.assertIn("moved 4 old file(s) to the Archive", block)
+        flat = " ".join(block.split())
+        for old, (folder, _, _, _) in sf.GEO_RENAMES.items():
+            self.assertIn("in the adaptation only, moves to the Archive: "
+                          f"{folder}/{old}", flat)
+        self.assertNotIn(self.OLD, flat)
         closing = shown[shown.index("READY for harmonization-prep"):]
-        self.assertIn(self.OLD, " ".join(closing.split()))
-        self.assertNotIn("in the adaptation only", shown)
-        # The copy deletes nothing: both names are in the adaptation.
+        self.assertNotIn(self.OLD, " ".join(closing.split()))
+        self.assertNotIn("left untouched", shown)
+        # Nothing is deleted: each old name is in the Archive of its
+        # folder, and the new name is in the folder.
         kept = survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
         for old, (folder, _, _, _) in sf.GEO_RENAMES.items():
-            self.assertTrue((kept / folder / old).is_file(), old)
+            self.assertFalse((kept / folder / old).exists(), old)
+            self.assertEqual(1, len(list((kept / folder / "Archive")
+                                         .glob(f"*/{old}"))), old)
         self.assertTrue((kept / "Questionnaires"
                          / "GEO_2024_LFS_Q-Main.pdf").is_file())
 
@@ -436,20 +457,32 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
         self.assertNotIn("under their old names", shown)
         self.assertIn("Copy the settled Doc into the _A_GLD folder.", shown)
 
-    def test_a_file_there_only_that_is_no_old_name_keeps_its_line(self):
+    def test_a_file_there_only_that_is_no_old_name_moves_too(self):
+        # CHANGED (2026-10-20, exact mirror): the test was
+        # test_a_file_there_only_that_is_no_old_name_keeps_its_line. It said
+        # that Technical/extra.pdf stays with one "left untouched" line,
+        # and that the old-names flag shows. Now extra.pdf is named with
+        # the old names before the yes and moves to the Archive with them,
+        # and no old-names flag shows.
         def extra(survey: Path) -> None:
             shutil.copy2(sf.DOCS / "mystery_document.pdf",
                          survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
                          / "Technical" / "extra.pdf")
 
-        screen, _, _, _ = self.renamed(self.ANSWERS, extra=extra)
-        shown = sf.visible(screen)
-        self.assertIn("in the adaptation only, left untouched: "
+        screen, _, _, survey = self.renamed(self.ANSWERS, extra=extra)
+        shown = " ".join(sf.visible(screen).split())
+        self.assertIn("in the adaptation only, moves to the Archive: "
                       "Technical/extra.pdf", shown)
-        self.assertEqual(1, shown.count("in the adaptation only"))
-        self.assertIn(self.OLD, " ".join(shown.split()))
+        self.assertEqual(5, shown.count("in the adaptation only"))
+        self.assertIn("moved 5 old file(s) to the Archive", shown)
+        self.assertNotIn("left untouched", shown)
+        self.assertNotIn(self.OLD, shown)
+        technical = survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc" \
+            / "Technical"
+        self.assertFalse((technical / "extra.pdf").exists())
+        self.assertEqual(1, len(list(technical.glob("Archive/*/extra.pdf"))))
 
-    def test_a_run_after_the_copy_keeps_the_item(self):
+    def test_a_run_after_the_copy_has_no_old_names_item(self):
         _, _, root, survey = self.renamed(self.ANSWERS)
         with sf.readiness_run([], responses=sf.GEO_RESPONSES,
                               root=root) as (out, script):
@@ -462,8 +495,13 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
         # Every document is filed and copied, so the run asks nothing.
         self.assertEqual([], script.prompts)
         self.assertNotIn("Copy Doc into", shown)
+        # CHANGED (2026-10-20, exact mirror): the closing kept the
+        # old-names item (assertIn). The copy moved the old names to the
+        # Archive, so the adaptation keeps no old name and the closing has
+        # no item (assertNotIn). The test was
+        # test_a_run_after_the_copy_keeps_the_item.
         closing = shown[shown.index("READY for harmonization-prep"):]
-        self.assertIn(self.OLD, " ".join(closing.split()))
+        self.assertNotIn(self.OLD, " ".join(closing.split()))
 
 
 @unittest.skipUnless(sf.stata_exe(), "the conversion needs Stata")

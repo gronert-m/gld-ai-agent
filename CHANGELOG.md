@@ -20,6 +20,55 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The Doc copy into the adaptation folder is an exact mirror (hash: pending)
+
+What changed: after the doc check ends PROCEED and the person types yes,
+the promotion makes `Doc/Questionnaires` and `Doc/Technical` of the
+adaptation folder (`_A_GLD`) hold exactly the files of the master folder.
+Before, it only copied the files that were missing. It left a file that
+only the adaptation had, and it held a file with the same name and other
+bytes.
+
+- A file that only the adaptation has moves to
+  `<subfolder>/Archive/<YYYYMMDD-HHMMSS>/` of the adaptation, for example
+  `Doc/Technical/Archive/20261020-101500/extra.pdf` (the names and the
+  date are invented).
+- A file with the same name and other bytes moves to the same archive
+  folder, and then the master file is copied. Each copy is verified by
+  sha256, as before.
+- An identical file stays and is not copied again.
+- The question names each file that moves, before the yes. One yes covers
+  the copies and the moves. A no changes nothing, and the offer returns on
+  the next settled run.
+- A file that another program holds is reported, and the other files go
+  on. The screen then says "The mirror is not complete" with the names,
+  and the offer returns on the next settled run.
+- The readiness board and the next doc-check run also count the files that
+  move and the files that differ, so the offer returns until the mirror is
+  complete.
+- The log gets one `doc_set_aside` entry for each moved file. The chat
+  step `promote_doc` does the same, with its own yes.
+
+Nothing is deleted, and nothing in the master changes. The archive sits
+inside the folder of the files, by the archive rule of 2026-10-04 ("It
+should not create the Archive in Data or Doc top folders"). The harmonization
+agents do not read it: they list only the files directly in
+`Doc/Questionnaires` and `Doc/Technical`. The top of `Doc` keeps the old
+rules: a file there that only the adaptation has stays and is named "in the
+adaptation only, left untouched". A dot file and an Office owner file
+(`~$...`) of the adaptation stay too.
+
+Why: the owner, 2026-10-19: "the files from it should be exactly the same.
+So like if there are files that are in harmonization doc, then they should
+be removed." On 2026-10-20 he chose the mirror: "Yes exact mirror".
+
+What you will see: when the adaptation has old files, the copy question
+lists them, for example "in the adaptation only, moves to the Archive:
+Technical/extra.pdf". After the yes, "moved 1 old file(s) to the Archive".
+The closing item "The adaptation folder keeps the N documents under their
+old names too. Remove the old names by hand." no longer shows after a
+copy, because the old names move to the archive.
+
 ## The fill instructions say that a label fault gives a flag (hash: pending)
 
 What changed: the instructions of the fill agent

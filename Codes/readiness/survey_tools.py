@@ -4294,8 +4294,11 @@ class SurveyTools:
         The same discovery, the same copy discipline, and the same log
         entries as the pipeline's closing offer, behind the same kind
         of typed yes. The master is read-only: every file is copied
-        and sha256-verified, nothing moves, nothing is deleted, and
-        nothing is overwritten. This verb is never listed in
+        and sha256-verified, nothing in the master moves, nothing is
+        deleted, and nothing is overwritten. CHANGED (2026-10-20, exact
+        mirror): in Doc/Questionnaires and Doc/Technical of the
+        adaptation, a file there only and a file that differs move to
+        the Archive of their folder first. This verb is never listed in
         proposed_actions.json: it is not a doc-check action, it is the
         step after the doc check is settled, and it stays a chat verb
         with its own consent.
@@ -4343,7 +4346,10 @@ class SurveyTools:
                  for shown, why in manifest.held]
         notes += [f"  in the adaptation only, left untouched: {shown}"
                   for shown in manifest.target_only]
-        if not manifest.to_copy:
+        # CHANGED (2026-10-20, exact mirror): a file in the adaptation only
+        # and a file that differs also need the yes, and the panel names
+        # each one before the yes.
+        if not manifest.outstanding:
             head = (f"everything is already there: "
                     f"{len(manifest.already_there)} file(s) already in "
                     f"{target.name}/Doc and identical; nothing to copy. "
@@ -4352,6 +4358,8 @@ class SurveyTools:
         ui.confirm_panel("promote doc", [
             doc_check.promotion_question(manifest),
             *[f"  copy: {shown}" for _, _, shown in manifest.to_copy],
+            *[f"  {line}"
+              for line in doc_check.promotion_move_lines(manifest)],
             *notes,
         ])
         try:
@@ -4365,6 +4373,9 @@ class SurveyTools:
         log = self._run_log("Doc/x")
         summary = doc_check.run_promotion(manifest, log=log,
                                           actor="person via chat")
+        for record in summary["archived"]:
+            self._record_receipt("promote doc archive", record["from"],
+                                 record["to"])
         for record in summary["records"]:
             self._record_receipt("promote doc", record["from"],
                                  record["to"])
@@ -4373,8 +4384,13 @@ class SurveyTools:
                  f"{len(manifest.already_there)} already there. Nothing "
                  "in the master moved or changed. Recorded in "
                  f"{CHANGES_FILENAME}."]
+        lines += [f"  moved {record['shown']} to {record['to']} "
+                  f"({record['why']})" for record in summary["archived"]]
         lines += [f"  not copied: {shown}: {why}"
                   for shown, why in summary["held_now"]]
+        if summary["held_now"]:
+            lines.append("  " + doc_check.mirror_incomplete_sentence(
+                summary["held_now"]))
         lines += notes
         return "\n".join(lines)
 
@@ -6289,7 +6305,11 @@ def tool_schemas() -> list[dict]:
                            "Doc/Questionnaires and Doc/Technical, plus "
                            "waived files at the top of Doc) from the "
                            "master folder into the harmonized _A_GLD Doc "
-                           "folder. Copy only: each file is "
+                           "folder. Doc/Questionnaires and Doc/Technical "
+                           "of _A_GLD become the same as the master: a "
+                           "file there only, and a file with other "
+                           "bytes, move to the Archive of their folder "
+                           "in _A_GLD first. Each file is "
                            "sha256-verified, nothing in the master moves "
                            "or changes, nothing is overwritten, nothing "
                            "is deleted, and the person at the keyboard "
