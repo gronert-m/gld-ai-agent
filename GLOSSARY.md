@@ -1842,6 +1842,37 @@ shows the list and moves nothing. The code is `fresh_run.py`. A fresh run
 is not the **fresh checks** of harmonization-readiness. Added on 2026-10-02
 (owner: "yes --fresh would be good.. put that in the pipeline").
 
+**Held folder.** A variable folder below `Work/harmonization/variables` that
+a **fresh run** cannot move, because a program has a file in it open (on
+Windows, a held file blocks the move of its folder). The run asks Windows
+which programs hold it (the Restart Manager), names them, and asks for a
+typed yes to try again. After any other answer, or a second failure, the
+folder stays in place. Only its **reuse files** move to the archive folder,
+so the variable starts from scratch, and one flag line says so. The old
+attempts stay in the folder, and the run does not use them. Nothing is
+deleted. A held payload, a held section folder or a held
+`benchmarks.json` still stops the move, and everything goes back. Added on
+2026-10-20 (owner: "Yes do this").
+
+**Reuse files.** The files that make a run reuse the saved work of one
+variable: `current.json`, the `approval.json` and `skip.json` records below
+`automatic/` of an automatic variable, and the saved extracts below
+`questionnaire-extracts/` of lstatus. A **held folder** moves only these. If
+one of them is held too, the fresh run stops and nothing moves. Added on
+2026-10-20.
+
+**Saved dataset profile.** The column profile of the assembled dataset that
+the payload build keeps, in
+`Work/harmonization/profile-cache/<sha256 of the dataset>.json`. It holds
+the column names, the row count, the checks of the row key, and the column
+facts and categories of the payload, never more values than the payload
+holds. A later payload build of the same file uses it and does not read the
+dataset again: the next agent of the same run, a rerun, and a **fresh run**,
+because `--fresh` does not move the folder. A new sha256, another row key or
+other profile code makes a new profile. A profile that does not load or
+does not match its own hash is not used. Added on 2026-10-20 (owner: "Yes!
+no need to redo it...").
+
 **Agent.** One part of the **whole run** with its own payload, its own
 find and one fill. There are 9: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND

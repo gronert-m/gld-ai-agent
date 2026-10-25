@@ -20,6 +20,73 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The payload build reads an unchanged dataset only once (hash: pending)
+
+What changed: the payload build keeps the profile of the assembled dataset
+by its sha256, in `Work\harmonization\profile-cache`. This is the **saved
+dataset profile**. A later payload build of the same file uses it and does
+not read and profile the dataset again. This holds for the next agent of the
+same run, for a rerun, and for a fresh run, because `--fresh` does not move
+the folder. A changed dataset has a new sha256, so it gets a new profile.
+The payload is the same, byte for byte.
+
+The step line of the payload build now names the file and its size, for
+example (invented): "SUR · building the payload · assembled.dta, 1.2 GB ·
+0:35". The clock counts up from the start of the payload build. The line
+says "reading" only when a full read starts. The last line gives the time of the build and
+says when the saved profile was used, for example "payload ready in 0:02,
+from the saved profile of assembled.dta". Before, the line said "reading
+the assembled dataset" in every case and gave no time.
+
+Why: on 2026-10-19, after `--tier 1 --fresh` on a survey with 493,886 rows
+and 370 columns, the screen showed nothing new for a long time. The owner
+asked: "Whats going on here exactly why taking too long". `--fresh` had
+moved the saved payload, so the build read and profiled the whole dataset
+again. Each agent of a whole run also read it again. The owner approved the
+fix on 2026-10-20: "Yes! no need to redo it...".
+
+What you will see: when the dataset did not change, a fresh run and each
+later agent of the same run build their payload without a read of the
+dataset. The time on the laptop is not measured yet. The file size and the
+time show on the payload line. The plan page is not changed.
+
+## A fresh run goes on when a program holds one variable folder (hash: pending)
+
+What changed: `harmonization "<survey folder>" --fresh` no longer stops when
+a program holds a file in one variable folder, for example
+`Work\harmonization\variables\age`. The run now does this:
+
+1. It asks Windows which programs hold a file in the folder and names them.
+   For example (the program is invented): "variables\age could not move to
+   the archive. Visual Studio Code has a file in it open. Close it, then type
+   yes to try again. Any other answer goes on without this folder." When
+   Windows names no program, the message says so and names OneDrive and an
+   antivirus as possible holders.
+2. A typed yes tries the move again.
+3. After any other answer, or a second failure, the folder stays in place.
+   Only its **reuse files** move to the archive folder, so the variable
+   starts from scratch. One flag line names the folder. Nothing is deleted.
+
+A held payload, a held section folder, a held `benchmarks.json` or a held
+reuse file still stops the move, and everything goes back. The message of
+such a stop now says "move" and not "create", and the next line shows the
+whole path of what is held. In the whole run, a held `variables` folder
+moves child by child, so only the held variable stays.
+
+Why: on 2026-10-19 the owner ran `--tier 1 --fresh` on a survey twice, and
+both times the run stopped with "Windows would not let the run create age".
+The word "create" was wrong, the message named only the last part of the
+path, and the run could not go on. The owner asked: "If that error occurs
+can we just ignore it and just restart". He approved the flow on 2026-10-19
+("Yes") and the build on 2026-10-20 ("Yes do this").
+
+What you will see: the question above when a program holds a variable
+folder, and then one yellow line, for example (invented):
+"Work\harmonization\variables\age stayed in place, because a program holds
+it. Its saved card moved to the archive folder, so age starts from scratch."
+The old attempts stay in that folder. The card log export lists them as
+leftovers.
+
 ## harmonize-compare asks one paid agent to assess reuse (hash: pending)
 
 What changed: `harmonize-compare "<survey 1>" "<survey 2>"` now makes a
