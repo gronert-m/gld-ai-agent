@@ -774,9 +774,13 @@ class PlanPage:
         # labor-status page with no section and the fresh page do not
         # change. (CHANGED 2026-10-05, option B: the labor-status page is
         # gone; the_run covers the page with no section that starts a run.)
+        # CHANGED (2026-10-20, one doc map row): the page reads the doc map
+        # lines before the documents block, so the block knows the files
+        # that the doc map step names (step.named), and shows them after it.
         if self.the_run() or self.section:
+            mapped = self.doc_map_page()
             self.questionnaires()
-            self.doc_map_lines()
+            self.doc_map_lines(mapped)
         self.assembled()
 
     def the_run(self) -> bool:
@@ -1296,6 +1300,7 @@ class PlanPage:
             names.append(TECHNICAL_ROW)
         width = min(max(len(name) for name in names) + 2, 60)
         rows: list[tuple[str, str]] = []
+        named = self.named_maps()
         for item in held.files:
             info = view.readings.get(item.ref, {})
             reading = info.get("reading", {})
@@ -1307,6 +1312,11 @@ class PlanPage:
                 detail = s.c("dim", "same as " + view.same_as[item.ref])
             elif info.get("by_blocks"):
                 detail = f"{progress.count(item.pages, 'page')}   by question   {info['mapped']} mapped"
+            elif reading.get("mode") == "blocks" and item.ref in view.attached \
+                    and getattr(item, "sha256", None) in named:
+                # CHANGED (2026-10-20, one doc map row): the doc map line
+                # under the block says that the run maps this file first.
+                detail = progress.count(item.pages, "page")
             elif reading.get("mode") == "blocks" and item.ref in view.attached:
                 rows.append(("⚑ " + item.name, s.c("y", "dense, no map: every find reads the whole file")))
                 rows.append((f'    map it: python Codes\\docmap\\docmap.py "{self.tasks.survey}" --map', ""))
@@ -1353,7 +1363,10 @@ class PlanPage:
         file."""
         import document_access  # noqa: PLC0415
 
-        rows = document_access.codebook_rows(self.tasks.survey)
+        # CHANGED (2026-10-20, one doc map row): a file that the doc map
+        # step names gets no 'no map' row.
+        rows = document_access.codebook_rows(self.tasks.survey,
+                                             named=self.named_maps())
         if not rows:
             return
         s = self.screen
@@ -1368,7 +1381,7 @@ class PlanPage:
                                            break_on_hyphens=False) or [note]:
                     s.dim(piece, 6)
 
-    def doc_map_lines(self) -> None:
+    def doc_map_lines(self, lines: list[tuple[str, bool]] | None = None) -> None:
         """The lines of the doc map under the documents block: the paid map
         that the run makes before its first find, with its most calls, and
         the free map of a codebook (doc_map_step.page_lines). The yes of
@@ -1377,16 +1390,41 @@ class PlanPage:
 
         Added (2026-10-17, doc map before the find). Owner, 2026-10-17: "ok
         so before the fill agent starts, it should check if there is a doc
-        map and if not it runs". A page with no step shows nothing more."""
+        map and if not it runs". A page with no step shows nothing more.
+
+        CHANGED (2026-10-20, one doc map row): ``lines`` are the lines that
+        doc_map_page read before the documents block. None reads them
+        here."""
         step = getattr(self, "doc_map", None)
         if step is None:
             return
-        import doc_map_step  # noqa: PLC0415
-
+        if lines is None:
+            lines = self.doc_map_page()
         s = self.screen
-        for text, paid in doc_map_step.page_lines(self.tasks.survey, step):
+        for text, paid in lines:
             for piece in textwrap.wrap(text, LINE_LIMIT - 2) or [text]:
                 s.line(s.c("y", piece) if paid else piece)
+
+    def doc_map_page(self) -> list[tuple[str, bool]]:
+        """The doc map lines of the page (doc_map_step.page_lines), or []
+        with no step. The call sets step.named, the sha256 of each file
+        whose paid map the page names (Added 2026-10-20, one doc map
+        row)."""
+        step = getattr(self, "doc_map", None)
+        if step is None:
+            return []
+        import doc_map_step  # noqa: PLC0415
+
+        return doc_map_step.page_lines(self.tasks.survey, step)
+
+    def named_maps(self) -> frozenset[str]:
+        """The sha256 of each file whose paid map the doc map lines name.
+        The documents block shows no 'no map' row and no 'map it' row for
+        such a file, because the doc map line says that the run maps it
+        first. Added (2026-10-20, one doc map row), ISSUES.md issue 12."""
+        step = getattr(self, "doc_map", None)
+        named = getattr(step, "named", None) if step is not None else None
+        return frozenset(named or ())
 
     def _document_row(self, name: str, detail: str, width: int) -> None:
         """One row of the questionnaire block: the name, then the detail."""

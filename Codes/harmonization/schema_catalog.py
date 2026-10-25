@@ -2359,6 +2359,12 @@ def _refuse(rule, locations, ids=(), then=''):
 
 
 _DEPENDENCY_RULE = 'Proposal dependencies must be exactly the referenced GLD outputs'
+# CHANGED (2026-10-20, no quote rule): the flag of an industry_orig proposal
+# that declares code 0 a documented missing code with no quoted document. It
+# was a refusal. validate_proposal returns it in 'flags', and the card shows
+# it in NOTES.
+ZERO_NOT_QUOTED_FLAG = ('Code 0 of {column} is a documented missing code, but '
+                        'no cited document quotes it.')
 
 
 def validate_proposal(proposal, available_columns=None, output_schema=None):
@@ -2385,6 +2391,10 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
     Draft7Validator(schema).validate(proposal)
+    # CHANGED (2026-10-20, no quote rule): the flags of a check that does not
+    # refuse, for the card. Each item holds a kind, a column, the locations
+    # and a plain text.
+    flags=[]
     def unique(items,field='id',path=()):
         result={}
         repeated=[]
@@ -2831,13 +2841,23 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             _refuse('Zero missing-code treatment and selected source disagree',
                     [('domain','zero_handling','treatment'),
                      ('sources',selected_index,'missing_codes')],[selected_id])
+        # CHANGED (2026-10-20, no quote rule): a documented missing zero
+        # with no quoted document is accepted with a flag, in place of the
+        # refusal 'Documented missing zero needs a quoted authoritative
+        # source'. The card shows the flag (proposal_transport). Owner,
+        # 2026-10-17: "Please stop having so strict checks. Remove the
+        # checks." Owner decision of 2026-10-20: "Yes, don't refuse." The
+        # refusal above, that the treatment and the missing codes agree,
+        # stays.
         if treatment=='documented_missing_code':
             cited=[evidence[ref] for ref in domain['zero_handling']['evidence_refs']]
             if not any(item['kind'] in {'questionnaire','codebook','survey_document','metadata'}
                        and isinstance(item['quote'],str) and item['quote'].strip()
                        for item in cited):
-                _refuse('Documented missing zero needs a quoted authoritative source',
-                        [('domain','zero_handling','evidence_refs')])
+                flags.append({'kind':'zero_not_quoted','column':selected_id,
+                              'locations':[_json_pointer(('domain','zero_handling',
+                                                          'evidence_refs'))],
+                              'text':ZERO_NOT_QUOTED_FLAG.format(column=selected_id)})
         if construction['strategy']=='recode_or_standardize':
             zero_mappings=[index for index,mapping in enumerate(construction['mapping'])
                            if any(represents_zero(code) for code in mapping['source_codes'])]
@@ -2903,7 +2923,7 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             'assembly_columns_checked':available_columns is not None,
             'semantic_review_required':True,'executed':False,
             'local_data_checked':False,'question_inputs_without_confirmed_bindings':sorted(missing_bindings),
-            'unbound_question_locations':sorted(unbound_locations)}
+            'unbound_question_locations':sorted(unbound_locations),'flags':flags}
 
 
 def main():

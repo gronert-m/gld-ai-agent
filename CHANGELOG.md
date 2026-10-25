@@ -20,6 +20,73 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A codebook with no variable column is read by tab and flagged (hash: pending)
+
+What changed: for a survey with no questionnaire file, code makes a free map
+of an Excel, CSV or text codebook from its variable column. When code finds
+no such column, for example in a long layout where the variable name repeats
+on each value row:
+
+- A workbook with two or more tabs gets one **tab block** for each tab. The
+  find and the fill read one tab with `read_blocks` and the tab name. The
+  opening of the find lists the tabs. A tab longer than one part of the file
+  tool gets one block for each part.
+- The map record gets one **document map flag**, `no_variable_column`. The
+  plan page shows the file as a flag row with the flag under it, for example
+  (invented): "⚑ codes.xlsx  by tab   2 tabs" and "This codebook has no
+  variable column that code can read. The agents read it by tab." A file
+  with one tab says "The agents read the whole file."
+- The file stays with the agents in both cases, as before. A codebook with a
+  variable column keeps its blocks by variable.
+
+Why: the plan page showed no sign that the free map failed, and the agents
+read the whole file. Owner, 2026-10-20: "just flag it, but still send it out
+to the agent, or maybe try, at least by tabs, if there are multiple tabs, we
+should be able to index that in the doc or variable map".
+
+What you will see: a yellow row and one dim flag line on the plan page for
+such a codebook, and the line "✓ codes.xlsx   2 tabs mapped for free" when
+the run makes the map.
+
+## The plan page names a file that the run maps in one line (hash: pending)
+
+What changed: when the plan page says "Doc map: book.pdf has no map yet. The
+run makes it first, ...", the documents block above it now shows the plain
+row of the file, for example "book.pdf  12 pages". Before, the block also
+showed the old rows "⚑ book.pdf  no map: the agents read whole pages" (or
+"dense, no map: every find reads the whole file") and "map it: python
+Codes\docmap\docmap.py ... --map". A file whose earlier map failed gets the
+same plain row when the run maps it again. With no model connection, the run
+makes no paid map, so the old rows stay.
+
+Why: the two rows said opposite things about the same file. The issue list
+of 2026-10-19 holds the fault. The owner said yes on 2026-10-20.
+
+What you will see: one line about the map of each file on the plan page.
+
+## The label checks ask for no quote (hash: pending)
+
+What changed: two quote rules are gone.
+
+- A code label source that cites a page but no quote is a label source. The
+  card gets no **label flag** for it. Before, the card said "... gives its
+  label, but it cites no quote." A quote that code does not find on the
+  cited page still gives its flag.
+- An industry_orig proposal that makes code 0 a documented missing code, with
+  no cited document that quotes it, is accepted. The card shows one flag in
+  NOTES, for example (invented): "limit: Code 0 of ind_code is a documented
+  missing code, but no cited document quotes it." Before, the fill refused
+  the proposal with "Documented missing zero needs a quoted authoritative
+  source". The refusal when the treatment of code 0 and the missing codes of
+  the source disagree stays.
+
+Why: the owner wants the page and no quote rule. Owner, 2026-10-17: "I don't
+want that rule. I only want the page." Owner decision of 2026-10-20: "Yes,
+don't refuse."
+
+What you will see: fewer flags about quotes, and an industry_orig card in
+place of a refused fill. No contract and no output schema changed.
+
 ## The payload build reads an unchanged dataset only once (hash: pending)
 
 What changed: the payload build keeps the profile of the assembled dataset

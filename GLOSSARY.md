@@ -17,6 +17,16 @@ paid map, after one typed yes. An Excel, CSV or text codebook gets them from
 code for free. The find and the fill read them with `read_blocks`, and the
 whole pages stay available.
 
+**Tab block.** A **question block** that holds the rows of one tab of an
+Excel codebook. Code makes tab blocks for free when the workbook has two or
+more tabs and no column that code can read as the variable names. The block
+id is the tab name, and the find and the fill read one tab with
+`read_blocks`. A tab longer than one part of the file tool (20,000
+characters) gets one block for each part, for example `Codes part 2`. The
+map record of such a codebook holds the **document map flag**
+`no_variable_column`. Added on 2026-10-20 (owner: "maybe try, at least by
+tabs, if there are multiple tabs").
+
 **Dense page.** A page whose text is at least the configured token estimate.
 The starting threshold is 1,500 tokens, estimated at four characters per
 token. `GLD_HEAVY_PAGE_TOKENS` changes it in the user settings or environment.
@@ -27,7 +37,11 @@ file, listed pages, or question blocks. Page tools stay available.
 **Document map flag.** One yellow sentence about a reading problem. The
 stored codes are `fallback_pages` (use pages after a failed question map),
 `scan_page` (read the page image), and `read_past` (add a page that a find
-used outside its map to its next slice). A flag does not stop a run.
+used outside its map to its next slice). Since 2026-10-20 the code
+`no_variable_column` marks an Excel, CSV or text codebook with no column
+that code can read as the variable names. The agents read such a file by
+**tab block**, or read the whole file when it has one tab. A flag does not
+stop a run.
 
 ## The survey and what is inside it
 
@@ -1979,8 +1993,10 @@ item 23 (owner, 2026-10-01: "just line between WHAT SOURCE, etc...").
 **Code label source.** The question, codebook entry or sheet row that gives
 the label of a stored code with no value label in the dataset. The proposal
 puts it in `questions` and pairs the stored code with one of its options
-through a matched binding `code_map`. Its quote must be on the cited page or
-sheet, or in the find or extract text of that page. The card row shows the
+through a matched binding `code_map`. It cites a page. Since 2026-10-20 it
+needs no quote. A quote that it gives must be on the cited page or sheet, or
+in the find or extract text of that page, or the card gets a **label flag**.
+The card row shows the
 label with its source, for example
 `1 "no education" (DataLayout-Records1, sheet Records1-5)`. Build B4b, item
 14. It is not the **Label gate** of prep.
@@ -2004,7 +2020,12 @@ The agent mapped it to 1 Paid employee.` The proposal keeps the flag as a
 limitation, so the acceptance receipt, a restart and a copy for rebuilt
 inputs keep it too. The card shows the file name of the document. The
 flag never stops [a]. In a card revision that the person asked for, the
-line starts with "Applied at your request."
+line starts with "Applied at your request." Since 2026-10-20 a code label
+source with no quote gives no flag. The same path carries the flag of an
+industry_orig proposal that makes code 0 a documented missing code with no
+quoted document, for example (invented): `limit: Code 0 of ind_code is a
+documented missing code, but no cited document quotes it.` Before
+2026-10-20 the fill refused that proposal.
 
 **Code - name rule.** The rule of subnatid1 since 2026-10-05. When the
 source column has codes with names (value labels, or the code labels of a
