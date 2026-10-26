@@ -2653,6 +2653,28 @@ first, under "stored series, computed by code (no tokens)", with one table
 for each source and year, the source line, a flag for a year that is not
 the survey year, and one line for each series with no value.
 
+**Count table.** The first table of the **stored comparison** of `lstatus`,
+`educat7` and `empstat` (2026-10-25, owner: "So can we pull the counts
+instead of the percent"). It shows people, not percents. The total comes
+first, then one row for each category. Each row has ours, the ILOSTAT value,
+the gap in people and the gap in percent of the ILOSTAT value. Ours is the
+weighted count of the card's result with the approved weight and the
+approved age. The ILOSTAT value is the published count in thousands, times
+1,000, rounded to whole people. `lstatus` uses the employed, the unemployed,
+the labor force and the working-age population (aged 15+). `educat7` uses
+the ISCED-11 levels (aged 25+). `empstat` uses the ICSE-93 statuses of the
+employed (aged 15+). The shares below the table come from the same counts. A
+row of fewer than 30 people shows "-" for ours and its gaps. People with a
+blank result get their own row ("no lstatus"), and that row is not in the
+total of ours. The WDI tables stay percents.
+
+**Same total.** The test that ours and ILOSTAT count the same people
+(2026-10-25). Ours total and the ILOSTAT total differ by at most 0.1% of the
+ILOSTAT total. Then the survey and the weights are the same, and a gap in a
+row of the **count table** is a difference of definition or coding. With a
+different total, the weights or the survey round differ, and the card says to
+compare the shares, not the counts. A count gap above 1% then gives no flag.
+
 **Token question.** The question about the tokens of a comparison
 (2026-10-04, owner: "we need to ask that first, say, the information
 requested ins not part of the stored series, do you want to use tokens to
