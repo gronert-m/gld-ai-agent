@@ -1280,7 +1280,10 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
         except ImportError:
             frame = pd.read_spss(target)  # unbounded fallback
     elif ext in {".csv", ".txt"}:
-        frame = pd.read_csv(target, usecols=columns, nrows=nrows)
+        # The delimiter and the decimal mark of data-check (2026-10-26).
+        sep = _text_delimiter(target, ext)
+        frame = pd.read_csv(target, sep=sep, usecols=columns, nrows=nrows,
+                            decimal=_name_lineage().decimal_mark(target, sep)[0])
     elif ext in {".tsv", ".tab"}:
         frame = pd.read_csv(target, sep="\t", usecols=columns, nrows=nrows)
     elif ext in {".xlsx", ".xls"}:
@@ -5497,15 +5500,36 @@ def _header_lines(cells: list, where: str) -> list[str]:
     return lines
 
 
-def _text_delimiter(ext: str) -> str:
-    return "\t" if ext in (".tsv", ".tab") else ","
+def _name_lineage():
+    """name_lineage of data-check. It holds the delimiter rule and the
+    decimal rule of a text data file, and it needs no pandas."""
+    if str(_DATACHECK_DIR) not in sys.path:
+        sys.path.insert(0, str(_DATACHECK_DIR))
+    import name_lineage  # noqa: PLC0415
+
+    return name_lineage
+
+
+def _text_delimiter(target: Path, ext: str) -> str:
+    """The delimiter of a text data file, by the rule of data-check
+    (name_lineage.text_delimiter).
+
+    CHANGED (2026-10-26, semicolon CSV): a .csv and a .txt were always read
+    with a comma, so a semicolon file read as one column. A .txt with no
+    clear delimiter keeps the comma."""
+    if ext in (".tsv", ".tab"):
+        return "\t"
+    with target.open("r", encoding="utf-8-sig", errors="replace",
+                     newline="") as handle:
+        return _name_lineage().text_delimiter(handle, ext) or ","
 
 
 def _text_header(target: Path, ext: str) -> list[str]:
     """The first record of a text data file, and nothing more."""
+    delimiter = _text_delimiter(target, ext)
     with target.open("r", encoding="utf-8-sig", errors="replace",
                      newline="") as handle:
-        return next(csv.reader(handle, delimiter=_text_delimiter(ext)), [])
+        return next(csv.reader(handle, delimiter=delimiter), [])
 
 
 def _describe_text_file(target: Path, rel: str, ext: str) -> str:
@@ -5630,7 +5654,7 @@ def _shape_frame(target: Path, ext: str, wanted: list[str]):
     missing = [name for name in wanted if name not in header]
     if missing:
         raise _UnknownColumns(missing, list(header))
-    frame = pd.read_csv(target, sep=_text_delimiter(ext), usecols=wanted,
+    frame = pd.read_csv(target, sep=_text_delimiter(target, ext), usecols=wanted,
                         dtype=str, keep_default_na=False, na_filter=False,
                         encoding="utf-8-sig", encoding_errors="replace")
     kinds = {name: {"kind": "text", "storage": "text in a delimited file",

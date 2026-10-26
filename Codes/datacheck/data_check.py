@@ -333,6 +333,10 @@ class StemRecord:
     # of a .dta under another name. See possible_variant_groups. It goes in
     # the reasons column for the same reason as duplicate_notes.
     variant_notes: list[str] = field(default_factory=list)
+    # The read error of the one file of this name, when the check opened it
+    # and could not read it. Empty otherwise. See process_stem. Added
+    # (2026-10-26, semicolon CSV): such a file had no word about it.
+    unread: str = ""
 
     @property
     def dta_files(self) -> list[FileRef]:
@@ -1673,6 +1677,22 @@ def process_stem(
                 + UNCONVERTIBLE_HINTS.get(base.ext, "")
             )
 
+    # Added (2026-10-26, semicolon CSV). rescue_links opened the one source
+    # of bucket C. When it could not be read, the row says why. Nothing is
+    # opened here.
+    profiles = cache.cached(base.path) if record.bucket == "C" else None
+    if profiles is not None and not any(p.read_ok for p in profiles):
+        record.unread = first_error(cache, base)
+        record.notes.append(f"{base.name}: unreadable: {record.unread}")
+    # A semicolon file with a decimal comma and a decimal point: the reader
+    # read those columns as text (name_lineage.decimal_mark). It is a flag.
+    for ref in record.files:
+        for profile in cache.cached(ref.path) or []:
+            unclear = (profile.source_selection or {}).get("decimal_unclear")
+            if unclear:
+                record.notes.append(f"{ref.name}: decimal mark unclear: "
+                                    + ", ".join(str(name) for name in unclear))
+
     # The human conversion note, demoted from a grade to a note. See
     # attestation_for and the section comment above load_manual_conversions.
     for dta in record.dta_files:
@@ -1731,7 +1751,11 @@ def build_row(record: StemRecord, opened: set[Path]) -> Row:
         equivalence = "not compared"
     else:
         agreeing = [o.file for o in record.outcomes if o.verdict == "agrees"]
-        if not record.outcomes:
+        if not record.outcomes and record.unread:
+            # The one file of this name was opened and could not be read
+            # (added 2026-10-26, semicolon CSV).
+            equivalence = "not compared, could not read"
+        elif not record.outcomes:
             # Nothing to compare it against. Bucket A1 and bucket C. When a
             # duplicate under another name was found, "only one file" would
             # contradict the reasons cell on the same row, so the phrase says
@@ -1758,6 +1782,8 @@ def build_row(record: StemRecord, opened: set[Path]) -> Row:
     reasons: list[str] = []
     if record.bucket in {"C", "D"}:
         reasons.append("no .dta in Data/Stata, conversion needed")
+    if record.unread and record.baseline is not None:
+        reasons.append(f"{record.baseline.name}: could not read ({record.unread})")
 
     # A scope="baseline" reason is about the file every format on this row was
     # measured against, so it is stated ONCE at row level and never repeated
@@ -1799,6 +1825,8 @@ def build_row(record: StemRecord, opened: set[Path]) -> Row:
     methods = sorted({o.method for o in record.outcomes})
     if methods:
         method = ", ".join(methods)
+    elif record.unread:
+        method = "read_failed"
     elif any(f.path in opened for f in record.files):
         method = "read_not_compared"
     else:
@@ -2606,7 +2634,10 @@ def short_equivalence(value: str, comparisons: list[dict[str, Any]]) -> str:
     if value == "not compared, could not read":
         methods = {str(c.get("method", "")) for c in comparisons
                    if c.get("verdict") == "not_checked"}
-        return "not read" if methods and methods <= UNREAD_METHODS else "not compared"
+        # No comparison at all: the one file of the name could not be read
+        # (build_row, 2026-10-26).
+        return ("not read" if not comparisons or (methods and methods <= UNREAD_METHODS)
+                else "not compared")
     if value in EQUIVALENCE_SHORT:
         return EQUIVALENCE_SHORT[value]
     if value.startswith("not compared") or value == "none agree":
@@ -2672,7 +2703,7 @@ def _comparison_sentence(comparison: dict[str, Any],
             suffix = f"({file})"
             if code.endswith(suffix):
                 code = code[:-len(suffix)].strip()
-            return f"{shown} could not be read ({_plain_code(code)})."
+            return _unreadable_sentence(shown, code)
         m = re.match(r"([a-z_]+):\s*(.+)$", reason)
         if m:
             return (f"{shown} could not be checked: {m.group(1).replace('_', ' ')}, "
@@ -2700,6 +2731,20 @@ def _comparison_sentence(comparison: dict[str, Any],
     return ""
 
 
+def _unreadable_sentence(shown: str, code: str) -> str:
+    """One sentence about a file that the check opened and could not read.
+
+    CHANGED (2026-10-26, semicolon CSV): a file that is not a table says so
+    in words. "could not be read (content not tabular)" did not say what
+    the file is. Other codes keep their words."""
+    if code == "content_not_tabular":
+        marks = ("a tab" if shown.lower().endswith((".tsv", ".tab"))
+                 else "a comma, a semicolon or a tab")
+        return (f"{shown} is not a table. Its first line does not split into "
+                f"columns at {marks}.")
+    return f"{shown} could not be read ({_plain_code(code)})."
+
+
 def _baseline_sentence(comparisons: list[dict[str, Any]]) -> str:
     """One sentence for the comparisons that never ran because the file
     they were measured against could not be read. Said once, and about the
@@ -2724,7 +2769,9 @@ def _note_sentences(notes: list[str]) -> list[str]:
     (valid or void, because the difference between an attested row and an
     unattested one is the point of the record), and a content match that
     put a file under another name. A note that only records something fine
-    (a matched sheet, a predicted rename) stays in the report.
+    (a matched sheet, a predicted rename) stays in the report. Two kinds
+    were added on 2026-10-26 (semicolon CSV): a lone file that could not
+    be read, and a semicolon file whose decimal mark is not clear.
     """
     out: list[str] = []
     for note in notes:
@@ -2743,6 +2790,13 @@ def _note_sentences(notes: list[str]) -> list[str]:
         elif note.startswith("content match:"):
             # The sentence starts with a file name, kept exactly as it is.
             out.append(note[len("content match:"):].strip() + ".")
+        elif rest.startswith("unreadable:"):
+            # The one file of a name, opened and not read (process_stem).
+            out.append(_unreadable_sentence(name, rest[len("unreadable:"):].strip()))
+        elif rest.startswith("decimal mark unclear:"):
+            columns = rest[len("decimal mark unclear:"):].strip()
+            out.append(f"{name} has numbers with a decimal comma and numbers with a "
+                       f"decimal point. The check read these columns as text: {columns}.")
     return out
 
 
@@ -2959,6 +3013,41 @@ def variant_report(groups: list[dict[str, Any]], ui=None) -> None:
             print(f"  {line}")
 
 
+REVIEW_COLUMNS = ["dataset", "formats", "equivalence", "issue"]
+
+
+def review_cells(summary: dict[str, Any]) -> tuple[list[list[Any]], list[str]]:
+    """The review table of the screen: (the cells, the numbered notes).
+
+    One row for each dataset name, in the columns of REVIEW_COLUMNS. A
+    cell is a text, or a (text, style) pair with a rich style. The issue
+    cell of a row with a note says [n], and note n is item n - 1 of the
+    notes. terminal_report draws the table, and so does the DATA block of
+    harmonization-readiness (readiness_blocks.data_block, 2026-10-26).
+    """
+    notes = issue_notes(summary)
+    entries = {e.get("filename"): e for e in summary.get("names", []) or []}
+    ordered: list[str] = []
+    cells: list[list[Any]] = []
+    for row in summary.get("rows", []) or []:
+        name = row.get("filename", "")
+        mark = ""
+        if name in notes:
+            ordered.append(notes[name])
+            mark = f"[{len(ordered)}]"
+        equivalence = row.get("equivalence", "")
+        extensions = row.get("extensions", "")
+        comparisons = entries.get(name, {}).get("comparisons", []) or []
+        cells.append([
+            (name, "bold"),
+            extensions,
+            (short_equivalence(equivalence, comparisons),
+             equivalence_style(equivalence, extensions, comparisons)),
+            mark,
+        ])
+    return cells, ordered
+
+
 def terminal_report(summary: dict[str, Any], metadata_dir: Path,
                     survey_dir: Path | None = None) -> None:
     """Print the findings to the screen.
@@ -2981,27 +3070,8 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path,
     rows = summary.get("rows", []) or []
     if rows:
         print(counts_line(summary.get("counts", {}) or {}))
-        notes = issue_notes(summary)
-        entries = {e.get("filename"): e for e in summary.get("names", []) or []}
-        ordered: list[str] = []
-        cells: list[list[Any]] = []
-        for row in rows:
-            name = row.get("filename", "")
-            mark = ""
-            if name in notes:
-                ordered.append(notes[name])
-                mark = f"[{len(ordered)}]"
-            equivalence = row.get("equivalence", "")
-            extensions = row.get("extensions", "")
-            comparisons = entries.get(name, {}).get("comparisons", []) or []
-            cells.append([
-                (name, "bold"),
-                extensions,
-                (short_equivalence(equivalence, comparisons),
-                 equivalence_style(equivalence, extensions, comparisons)),
-                mark,
-            ])
-        columns = ["dataset", "formats", "equivalence", "issue"]
+        cells, ordered = review_cells(summary)
+        columns = REVIEW_COLUMNS
         if ui:
             ui.flat_table(columns, cells, justify={"issue": "right"})
             if ordered:

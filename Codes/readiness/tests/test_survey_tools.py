@@ -460,6 +460,28 @@ class TestReviewLoopTools(unittest.TestCase):
         for value in ("10", "20", "30"):
             self.assertNotIn(value, out)
 
+    def test_the_data_tools_read_a_semicolon_csv_as_data_check_does(self):
+        # Added (2026-10-26, semicolon CSV). The values are invented; the
+        # hours use a decimal comma. The comma files above read as before.
+        (self.survey / "Data" / "Stata" / "semi.csv").write_text(
+            "id;hours;sex\n1;40,5;m\n2;38,25;f\n3;0;m\n")
+        path = "Data/Stata/semi.csv"
+        out = self.tools.describe_dataset(path)
+        for said in ("1. id", "2. hours", "3. sex", "columns: 3"):
+            self.assertIn(said, out)
+        out = self.tools.preview_rows(path)
+        self.assertIn("first 3 rows", out)
+        self.assertIn("40.5", out)
+        out = self.tools.tabulate_column(path, "sex")
+        self.assertIn("3 rows", out)
+        self.assertNotIn("no column", out)
+        out = self.tools.value_shapes(path, "hours")
+        self.assertIn("hours: text", out)
+        self.assertIn("3 rows", out)
+        profile = json.loads(self.tools.profile_dataset(path))[0]
+        self.assertTrue(profile["read_ok"])
+        self.assertEqual(3, profile["columns"])
+
     def test_search_document(self):
         out = self.tools.search_document("Doc/note.txt", "questionnaire")
         self.assertIn("questionnaire", out)

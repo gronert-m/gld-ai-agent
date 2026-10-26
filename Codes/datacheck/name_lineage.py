@@ -13,6 +13,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 
 SCHEMA_VERSION = 1
@@ -21,6 +22,10 @@ MAX_COLUMNS = 100_000
 MAX_NAME_CHARS = 4096
 MAX_DELIMITED_ROWS = 20_000_000
 MAX_HEADER_BYTES = 1024 * 1024
+# The data rows that decide the decimal mark of a semicolon file.
+DECIMAL_SAMPLE_ROWS = 1000
+_DECIMAL_COMMA = re.compile(r"[+-]?\d+,\d+")
+_DECIMAL_POINT = re.compile(r"[+-]?\d*\.\d+")
 
 
 class LineageError(ValueError):
@@ -218,6 +223,108 @@ def _check_names(names: list[str]) -> list[str]:
     return names
 
 
+def _header_record(handle, delimiter: str) -> list[str]:
+    """The first record of a text file that is not blank, read with one
+    delimiter. The handle goes back to the start first."""
+    handle.seek(0)
+    for row in csv.reader(handle, delimiter=delimiter):
+        if row and not (len(row) == 1 and not row[0].strip()):
+            return row
+    return []
+
+
+def text_delimiter(handle, suffix: str) -> str | None:
+    """The delimiter of a delimited text file, from its header record.
+
+    A .tsv and a .tab use a tab. A .csv uses a comma when the header gives
+    more than one field with a comma, as before. Else it uses a semicolon
+    when the header gives more than one field with a semicolon, and else a
+    tab. A .txt uses a comma or a tab when exactly one of the two gives
+    more than one field, as before. When neither does, it uses a semicolon
+    that gives more than one field. Else the answer is None, and no
+    delimiter is guessed. So each file that was read before is read the
+    same way. The handle is left at an unknown place: seek before a read.
+
+    CHANGED (2026-10-26, semicolon CSV): a .csv was always read with a
+    comma, so a file with semicolons was not a table to the check. The
+    owner asked that such a file read. dataset_profile, the inventory below,
+    the chat tools (survey_tools) and the calculation tool (calc_child) use
+    this one rule, so they read the same table.
+    """
+    suffix = suffix.lower()
+    if suffix in {".tsv", ".tab"}:
+        return "\t"
+
+    def splits(delimiter: str) -> bool:
+        return len(_header_record(handle, delimiter)) > 1
+
+    if suffix == ".csv":
+        for delimiter in (",", ";"):
+            if splits(delimiter):
+                return delimiter
+        return "\t"
+    choices = ([d for d in (",", "\t") if splits(d)]
+               or [d for d in (";",) if splits(d)])
+    return choices[0] if len(choices) == 1 else None
+
+
+def decimal_mark(path: Path | str, delimiter: str) -> tuple[str, list[str]]:
+    """The decimal mark of a semicolon file, and the columns it leaves
+    unclear.
+
+    A file with another delimiter keeps the point, as before. In a
+    semicolon file the first DECIMAL_SAMPLE_ROWS data rows decide. A number
+    such as 1,5 and no number such as 1.5 make the comma the mark. With no
+    1,5 the point stays. With both, the sample is not clear: the point
+    stays, so a column that holds 1,5 reads as text, and the answer names
+    those columns so that the check can flag them. The decimal mark never
+    makes a file unreadable.
+    """
+    if delimiter != ";":
+        return ".", []
+    comma: set[int] = set()
+    point = False
+    names: list[str] | None = None
+    sampled = 0
+    with Path(path).open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+        for row in csv.reader(handle, delimiter=delimiter):
+            if names is None:
+                if row and not (len(row) == 1 and not row[0].strip()):
+                    names = row
+                continue
+            if not row:
+                continue
+            for index, cell in enumerate(row):
+                text = cell.strip()
+                if _DECIMAL_COMMA.fullmatch(text):
+                    comma.add(index)
+                elif _DECIMAL_POINT.fullmatch(text):
+                    point = True
+            sampled += 1
+            if sampled >= DECIMAL_SAMPLE_ROWS:
+                break
+    if not comma:
+        return ".", []
+    if not point:
+        return ",", []
+    names = names or []
+    return ".", [names[index] if index < len(names) else f"column {index + 1}"
+                 for index in sorted(comma)]
+
+
+def decimal_selection(path: Path | str, delimiter: str) -> dict:
+    """The source_selection keys of the decimal mark. Empty for a file that
+    is not a semicolon file, so the record of such a file stays as it was
+    before, and the conversion records written before still verify."""
+    if delimiter != ";":
+        return {}
+    mark, unclear = decimal_mark(path, delimiter)
+    selection = {"decimal": mark}
+    if unclear:
+        selection["decimal_unclear"] = unclear
+    return selection
+
+
 def _delimited_inventory(path: Path, *, encoding: str | None = None) -> dict:
     suffix = path.suffix.lower()
     with path.open("rb") as handle:
@@ -242,15 +349,10 @@ def _delimited_inventory(path: Path, *, encoding: str | None = None) -> dict:
                 first_line = handle.readline(MAX_HEADER_BYTES + 1)
                 if len(first_line) > MAX_HEADER_BYTES:
                     raise LineageError("source header exceeds the read limit")
-                if suffix in {".tsv", ".tab"}:
-                    delimiter = "\t"
-                elif suffix == ".csv":
-                    delimiter = ","
-                else:
-                    choices = [d for d in (",", "\t") if len(next(csv.reader([first_line], delimiter=d))) > 1]
-                    if len(choices) != 1:
-                        raise LineageError("TXT delimiter is not uniquely comma or tab; no mapping is guessed")
-                    delimiter = choices[0]
+                delimiter = text_delimiter(handle, suffix)
+                if delimiter is None:
+                    raise LineageError("TXT delimiter is not uniquely comma, tab or semicolon; "
+                                       "no mapping is guessed")
                 handle.seek(0)
                 reader = csv.reader(handle, delimiter=delimiter, strict=True)
                 names = _check_names(next(reader, []))
@@ -268,6 +370,7 @@ def _delimited_inventory(path: Path, *, encoding: str | None = None) -> dict:
             return {"names": names, "rows": rows, "source_selection": {
                 "sheet": None, "header_row": 1, "delimiter": delimiter,
                 "encoding": requested_encoding or ("UTF-8" if encoding == "utf-8-sig" else "ISO-8859-1"),
+                **decimal_selection(path, delimiter),
                 "full_table": True, "order_preserved": True}}
         except UnicodeDecodeError as exc:
             last_error = exc
