@@ -57,6 +57,11 @@ from short_paths import (display_path_text, durable_screen, durable_text,
 from survey_paths import survey_folder_of
 
 MAX_REPORT_CHARS = 40_000
+# The grey text of the empty chat box of each stage (ui.ask_message).
+# Added (2026-10-22, chat box).
+CHAT_PLACEHOLDERS = {"readiness": "Ask about the readiness reports",
+                     "plan": "Ask the planning agent",
+                     "prep": "Ask the prep agent"}
 # Where the mountable tool packs live. A module constant so a test can point
 # it at an empty folder.
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
@@ -1392,8 +1397,30 @@ def _durable_view(prep_dir: Path | None, durable_prep: Path | None):
 # ---------------------------------------------------------------------------
 
 
-def _tool_limit_reply() -> str:
-    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
+def _turn_rounds(control) -> int:
+    """The most tool rounds of one turn.
+
+    MAX_TOOL_ROUNDS is the runaway guard of a turn. A session that gave
+    configure_limits a request limit above it can use its whole limit in
+    one turn, because that limit stops the session. The chat has no limit,
+    and every other session has a limit of MAX_TOOL_ROUNDS or less, so
+    they keep MAX_TOOL_ROUNDS. Added (2026-10-20, find limit): the tier 1
+    find has a limit of 200 (owner, 2026-10-20: "20* and tier 1 200"), and
+    before this rule its turn stopped after 24 requests."""
+    rounds = getattr(control, "turn_rounds", None)
+    if isinstance(rounds, int) and not isinstance(rounds, bool) \
+            and rounds > MAX_TOOL_ROUNDS:
+        return rounds
+    return MAX_TOOL_ROUNDS
+
+
+def _tool_limit_reply(rounds: int | None = None) -> str:
+    """The reply of a turn that used all its tool rounds.
+
+    CHANGED (2026-10-20, find limit): ``rounds`` is the round cap of the
+    turn (_turn_rounds). None names MAX_TOOL_ROUNDS."""
+    rounds = MAX_TOOL_ROUNDS if rounds is None else rounds
+    return (f"(paused after {rounds} tool rounds in one turn; "
             "some requested work may be unfinished. Say 'continue' to "
             "review the tool results and keep going.)")
 
@@ -1756,7 +1783,10 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     if control is not None and control.pending_documents:
         messages.append(document_message(control.pending_documents, transport="chat"))
         control.pending_documents.clear()
-    for _ in range(MAX_TOOL_ROUNDS):
+    # CHANGED (2026-10-20, find limit): the round cap follows the request
+    # limit of the session when that limit is higher (_turn_rounds).
+    rounds = _turn_rounds(control)
+    for _ in range(rounds):
         if control is not None and not control.begin_request():
             return "(the session has finished)"
         kwargs = dict(model=model, messages=messages, tools=oa_tools)
@@ -1875,7 +1905,7 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
             messages.append({"role": "user",
                              "content": "\n".join(control.pending_notes)})
             control.pending_notes.clear()
-    return _tool_limit_reply()
+    return _tool_limit_reply(rounds)
 
 
 def to_responses_tools(tools) -> list[dict]:
@@ -1996,7 +2026,10 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     if control is not None and control.pending_documents:
         state["input"].append(document_message(control.pending_documents, transport="responses"))
         control.pending_documents.clear()
-    for _ in range(MAX_TOOL_ROUNDS):
+    # CHANGED (2026-10-20, find limit): the round cap follows the request
+    # limit of the session when that limit is higher (_turn_rounds).
+    rounds = _turn_rounds(control)
+    for _ in range(rounds):
         if control is not None and not control.begin_request():
             return "(the session has finished)"
         kwargs = dict(
@@ -2134,7 +2167,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
             state["input"].append({"role": "user", "content": [
                 {"type": "input_text", "text": "\n".join(control.pending_notes)}]})
             control.pending_notes.clear()
-    return _tool_limit_reply()
+    return _tool_limit_reply(rounds)
 
 
 # ---------------------------------------------------------------------------
@@ -2918,9 +2951,9 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
                       stage, "Harmonization-prep agent")
     ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
               "Ask a question, or 'exit'.")
-    # CHANGED (2026-10-16, multi-line messages): one dim line of the keys
-    # of a message, on a terminal that reads several lines.
-    ui.multiline_hint()
+    # CHANGED (2026-10-22, chat box): the banner has no hint line of the
+    # keys. The hint line sits under the chat box (ui.message_hint).
+    placeholder = CHAT_PLACEHOLDERS.get(stage, CHAT_PLACEHOLDERS["prep"])
     findings = getattr(args, "findings", None) or []
     print_context(findings)
     print("Answering sends report text from the given folders (up to "
@@ -2956,7 +2989,9 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
             # CHANGED (2026-10-16, multi-line messages): a message can hold
             # several lines (ui.ask_message). It read one line with ui.ask,
             # so a paste of several lines sent only its first line.
-            user = ui.ask_message("you> ").strip()
+            # CHANGED (2026-10-22, chat box): the box shows the placeholder
+            # of the stage.
+            user = ui.ask_message("you> ", placeholder=placeholder).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break

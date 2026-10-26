@@ -35,8 +35,13 @@ DOCUMENTS), one fact a line, and one verdict at the end. `GLD_SCREEN=long`
 keeps the long screens of before.
 
 1. **DATA**: data-check runs quiet, and the block gives its state (OK,
-   REVIEW, BLOCKED or NOT RUN), its counts one a line, and one line for each
-   file with a finding. `data_check.md` keeps the table.
+   REVIEW, BLOCKED or NOT RUN) and the table of the datasets (2026-10-26):
+   one row for each dataset name with its formats, its equivalence (which
+   formats agree, `single file`, `not read` or `none agree`) and its issue
+   number. The numbered notes under the table say each duplicate, each file
+   to convert, each disagreement, each file not checked, each possible
+   alternate and each file that is not a table. The time is the last line.
+   `data_check.md` keeps the full report.
 2. **conversion**, for each file that needs converting: "Convert income.csv
    to Stata?" On a yes Stata converts that file (`ensure_stata_inputs.py
    --only`), and data-check runs again. On a no: "Move income.csv to

@@ -392,6 +392,11 @@ def sentence(entry: dict[str, Any]) -> str:
         return f"{_name(get('from'))} was not filed: {get('why', 'no reason recorded')}."
     if kind == "doc_promoted":
         return f"Copied {_name(get('from'))} to {get('to')} (sha256 verified)."
+    if kind == "doc_set_aside":
+        # Added (2026-10-20, exact mirror): a file of the adaptation Doc
+        # that the promotion moved to the Archive of its folder.
+        return (f"Moved {_name(get('from'))} to {get('to')}"
+                + (f": {get('why')}" if get("why") else "") + ".")
     if kind == "doc_promotion":
         target = get("target") or "the harmonized folder"
         if get("why"):
@@ -405,6 +410,13 @@ def sentence(entry: dict[str, Any]) -> str:
             parts.append(f"{get('held')} held.")
         if get("target_only"):
             parts.append(f"{get('target_only')} in the adaptation only.")
+        if get("archived"):
+            parts.append(f"{get('archived')} moved to the Archive.")
+        if get("replaced"):
+            parts.append(f"{get('replaced')} replaced.")
+        if get("incomplete"):
+            parts.append(f"The mirror is not complete: {get('incomplete')} "
+                         "file(s) did not move or copy.")
         return " ".join(parts)
     if kind == "not_archived":
         return (f"{_name(get('file'))} stays where it is: "

@@ -2552,15 +2552,22 @@ _DIAGNOSTIC_FLAGS = (
 
 
 def _key_row(screen: plan_page.Screen, *, approvable: bool,
-             code: bool = True, spawn: bool = True) -> str:
+             code: bool = True, spawn: bool = True,
+             billable: bool = True) -> str:
     """The keys that apply: [a] only when the result can be approved.
 
     CHANGED (2026-10-01, B2 new constructions): a card computed by code has
     no [s] (``spawn`` False), because no model made its result (decision
-    B2-D14)."""
+    B2-D14).
+
+    CHANGED (2026-10-20, the waiting cards): "(billable)" follows [s] only
+    when [s] can make a model call (``billable``). The run decides it for
+    every card (section_run, spawn_billable). Owner, 2026-10-20, issue 4
+    option B: "Yes do this"."""
     keys = [("a", "approve")] if approvable else []
     if spawn:
-        keys.append(("s", "spawn agent " + screen.c("y", "(billable)")))
+        keys.append(("s", "spawn agent" + (" " + screen.c("y", "(billable)")
+                                           if billable else "")))
     keys.append(("k", "skip"))
     if code:
         keys.append(("c", "show the harmonization code"))
@@ -5304,9 +5311,13 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                                 checker=checker)
     variable = str(proposal.get("variable"))
     construction = proposal.get("construction")
+    # CHANGED (2026-10-20, the derivation fallback): the copy of the agent's
+    # proposal after code could not derive the variable has no such line,
+    # because the detailed code is approved. Its NOTES flag gives the reason.
     if variable in schema_catalog.CODE_INPUTS and isinstance(construction, Mapping) \
             and construction.get("operation") not in ("isic_broad_group",
-                                                      "isco_major_group"):
+                                                      "isco_major_group") \
+            and _task_record(root).get("origin") != DERIVE_REFUSED:
         lines = [BROAD_FALLBACK, *lines]
     if isinstance(construction, Mapping):
         lines += labor_rule_lines(variable) + fixed_rule_lines(variable)
@@ -7600,6 +7611,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
            + ([reused] if reused else [])
            + classification_lines(screen, proposal, result)
            + ([version_what(pair)] if pair is not None else []))
+    _reuse_assessment_block(screen, root)
     _block(screen, "SOURCE", _source_lines(proposal, root))
     routed = route_card(proposal)
     # CHANGED (2026-10-04, build D2a): the owner's rule of potential_lf,
@@ -7658,7 +7670,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # wrote, for example a version rule that differs from the declared
     # version ("When the rule differs from the declared version, NOTES flags
     # both", B2 plan, section 4.2).
-    flag = _terminal_text(task.get("flag")).strip() if by_code else ""
+    # CHANGED (2026-10-20, the derivation fallback): and the flag of the
+    # copy of the agent's proposal when code could not derive the variable.
+    flag = (_terminal_text(task.get("flag")).strip()
+            if by_code or task.get("origin") == DERIVE_REFUSED else "")
     if flag:
         pieces = _fold(flag, LINE_LIMIT - CARD_LABEL - 8)
         notes = [_flagged(screen, "flag", pieces[0]),
@@ -7732,6 +7747,12 @@ CODE_BUILT_NO_SPAWN = "Code computed this result, so no agent can be spawned."
 # that code built from the reuse plan (reuse_cards.py). Its card keeps the
 # keys [a] [s] [k] [c]: [s] opens the conversation with the agent.
 REUSED = "reused"
+# CHANGED (2026-10-20, the derivation fallback): the origin of the card of
+# industrycat10 or occup when code cannot derive it from the approved
+# detailed variable (section_run.cannot_derive). A copy of the agent's
+# proposal shows the flag of task.json in NOTES; the unresolved card of the
+# same origin gives the reason as its LOGIC line.
+DERIVE_REFUSED = "derive_refused"
 
 
 def reused_line(task: Mapping[str, Any]) -> str | None:
@@ -7744,6 +7765,92 @@ def reused_line(task: Mapping[str, Any]) -> str | None:
     where = lines[lines.find(marker) + 2:] if marker in lines else ""
     label = _terminal_text(task.get("reused_from") or "the reference year").strip()
     return f"reused from {label}" + (f", {where}" if where else "")
+
+
+def _mappings(value: Any) -> list[Mapping[str, Any]]:
+    return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
+
+
+def _other_sources(root: Path, assessed: Any) -> tuple[str, str] | None:
+    """(the source columns of the proposal, the assessed columns) as text
+    when the two sets differ, else None. None also with no assessed column
+    or no readable proposal with sources. Added (2026-10-22, reuse review
+    fix)."""
+    if not isinstance(assessed, list) or not assessed:
+        return None
+    try:
+        proposal = _read_json(_artifact_path(root, "proposal.json"))
+    except (ProposalReviewError, OSError, ValueError):
+        return None
+    if not isinstance(proposal, Mapping) or proposal.get("status") == "unresolved":
+        return None
+    used = [str(item.get("id")) for item in _mappings(proposal.get("sources")) if item.get("id")]
+    named = [str(name) for name in assessed]
+    if set(used) == set(named):
+        return None
+    return (", ".join(_terminal_text(name) for name in used) or "no source column",
+            ", ".join(_terminal_text(name) for name in named))
+
+
+def _reuse_assessment_block(screen: plan_page.Screen, root: Path) -> None:
+    """Show the prior-year recommendation beside this result's normal approval."""
+    path = root / "reuse-assessment.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(record, Mapping) or not isinstance(record.get("assessment"), Mapping):
+        return
+    assessment = record["assessment"]
+    titles = {"reuse": "Reuse the previous construction",
+              "reuse_renamed": "Reuse with renamed sources",
+              "reuse_recoded": "Reuse with changed response codes",
+              "fill": "Known sources; revise the construction",
+              "find_fill": "Find sources and prepare a new construction",
+              "unresolved": "The reuse assessment needs more evidence",
+              "unavailable": "No usable source identified"}
+    lines = ["recommendation: " + titles.get(assessment.get("route"), "Previous-year assessment")]
+    lines += _fold("reference: " + _terminal_text(record.get("reference")))
+    lines += _fold("why: " + _terminal_text(assessment.get("reason")))
+    for alignment in assessment.get("source_alignments", []):
+        reference = alignment.get("reference") or {}
+        old = _terminal_text(reference.get("variable") or "new source")
+        targets = ", ".join(_terminal_text(item.get("variable"))
+                            for item in alignment.get("target", [])) or "not identified"
+        lines += _fold(f"source: {old} -> {targets}")
+    for adjustment in assessment.get("adjustments", []):
+        lines += _fold("change: " + _terminal_text(adjustment.get("description")))
+    # CHANGED (2026-10-22, reuse review fix): the new-source and
+    # shared-setup findings that name this variable (compare_plan
+    # _findings_of), and the line of what the run did (reuse_cards
+    # RUN_LINES).
+    for finding in _mappings(assessment.get("new_sources")):
+        source = finding.get("source") if isinstance(finding.get("source"), Mapping) else {}
+        lines += _fold(f"new source: {_terminal_text(source.get('variable'))} "
+                       f"({_words(finding.get('disposition'))}): "
+                       + _terminal_text(finding.get("reason")))
+    for finding in _mappings(assessment.get("shared_setup")):
+        lines += _fold(f"shared setup ({_words(finding.get('kind'))}): "
+                       + _terminal_text(finding.get("description")))
+    if isinstance(record.get("run"), str) and record["run"].strip():
+        lines += _fold("run: " + _terminal_text(record["run"]))
+    # CHANGED (2026-10-22, reuse review fix): a check of evidence flags the
+    # decision and does not refuse it; an input that changed after the
+    # assessment flags it too. Each flag shows here, folded, never cut.
+    flags = assessment.get("flags")
+    for flag in flags if isinstance(flags, list) else []:
+        lines += _flag_fold(screen, _terminal_text(flag))
+    # CHANGED (2026-10-22, reuse review fix): a flag when the proposal reads
+    # other source columns than the assessed sources that Fill got. The
+    # approval is not blocked.
+    other = _other_sources(root, record.get("assessed_columns"))
+    if other is not None:
+        used, named = other
+        lines += _flag_fold(screen, f"The proposal reads {used}, but the assessment "
+                                    f"named {named}. Check the source before you approve.")
+    if _task_record(root).get("conversation_of"):
+        lines += _fold("This was the starting recommendation. The code and result below include your later revision.")
+    _block(screen, "REUSE", lines)
 
 
 # CHANGED (2026-10-07, harmonize-compare, check round 1): the renames of a
@@ -7889,7 +7996,9 @@ def unresolved_logic(proposal: Mapping[str, Any],
     origin = task.get("origin")
     if origin == "waits_for":
         return f"waits for {_terminal_text(task.get('waits_for') or 'its parent')}", False
-    if origin in {"cannot_run", "keys_unclear", "fill_stopped"}:
+    # CHANGED (2026-10-20, the derivation fallback): and DERIVE_REFUSED,
+    # whose logic names the reason why code could not derive the variable.
+    if origin in {"cannot_run", "keys_unclear", "fill_stopped", DERIVE_REFUSED}:
         # CHANGED (2026-10-01, B2 new constructions): the reason of an
         # operation that cannot run, or the problem of prep's key, which code
         # wrote in task.json.
@@ -7908,6 +8017,13 @@ def unresolved_logic(proposal: Mapping[str, Any],
             strategy, (_words(strategy) or "a construction",
                        schema_catalog.LATER_VERSION))
         return f"needs {words} ({build})", False
+    # CHANGED (2026-10-22, reuse review fix): the no_source card of an
+    # assessed variable names the reuse assessment (reuse_cards
+    # NO_SOURCE_LOGIC), because no Find ran. A no_source card of a Find has
+    # no logic field, so it keeps the text of before.
+    logic = task.get("logic")
+    if origin == "no_source" and isinstance(logic, str) and logic.strip():
+        return _terminal_text(logic).strip(), False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False
     # CHANGED (2026-10-04, the minimum ages): a minimum age that the
@@ -7956,6 +8072,7 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
     # from the contract too, as on every card. It was "Labor status (GLD: 1
     # employed, 2 unemployed, 3 outside the labor force)".
     _block(screen, "WHAT", [_what_line(variable), "proposal: unresolved"])
+    _reuse_assessment_block(screen, root)
     if any(isinstance(source, Mapping) for source in proposal.get("sources") or []):
         _block(screen, "SOURCE", _source_lines(proposal, root))
     logic, codes_case = unresolved_logic(proposal, task)
@@ -8047,6 +8164,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     construction = construction if isinstance(construction, Mapping) else {}
 
     _block(screen, "WHAT", [_what_line(variable)] + proposal_lines(proposal))
+    _reuse_assessment_block(screen, root)
     _block(screen, "SOURCE", _source_lines(proposal, root))
     _block(screen, "LOGIC", _recall_lines(proposal)
            + _logic_lines(screen, construction, proposal, root, result))
@@ -8464,6 +8582,7 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
     variable = _attempt_variable(root)
     # CHANGED (2026-10-02, card titles): the short title of the variable.
     card_box(screen, proposal.get("survey_id") or "survey", [variable])
+    _reuse_assessment_block(screen, root)
     screen.rule("local failure")
     screen.mark(
         "fail",
@@ -8481,8 +8600,13 @@ def review_failed_attempt(
     attempt_root: Path | str,
     *,
     screen: plan_page.Screen,
+    billable: bool = True,
 ) -> ReviewDecision:
-    """Review a local failure and durably request a retry or skip it for now."""
+    """Review a local failure and durably request a retry or skip it for now.
+
+    CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
+    with no "(billable)", because the retry of this card makes no model
+    call (section_run, spawn_billable)."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -8506,7 +8630,7 @@ def review_failed_attempt(
         )
     render_failed_review(screen, root)
 
-    keys = _key_row(screen, approvable=False, code=False)
+    keys = _key_row(screen, approvable=False, code=False, billable=billable)
     prompt = _key_prompt(screen, _attempt_variable(root))
     while True:
         screen.blank()
@@ -8579,8 +8703,14 @@ def review_attempt(
     screen: plan_page.Screen,
     converse: Callable[[Path], bool] | None = None,
     pair: VersionPair | None = None,
+    billable: bool = True,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
+    with no "(billable)", because [s] on this card makes no model call. The
+    run decides it for every card (section_run, spawn_billable). Owner,
+    2026-10-20, issue 4 option B: "Yes do this".
 
     CHANGED (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
     version pairs on one card"): ``pair`` is the version that code sets for
@@ -8667,7 +8797,7 @@ def review_attempt(
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
-                    spawn=not by_code or talks)
+                    spawn=not by_code or talks, billable=billable)
     while True:
         screen.blank()
         screen.line(keys)

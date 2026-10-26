@@ -248,13 +248,14 @@ class Blocks:
             else f"{name:<{LABEL}}"
         self.emit((head + str(text)).rstrip())
 
-    def line(self, text: str = "", color: str | None = None) -> None:
+    def line(self, text: str = "", color: str | None = None, *,
+             hang: int = 0) -> None:
         """One line inside the block, at the column of the facts. A long
-        line wraps under itself."""
+        line wraps under itself, ``hang`` spaces in (a numbered note)."""
         if not text:
             self.emit("")
             return
-        for part in self._wrap(text):
+        for part in self._wrap(text, hang):
             shown = self.c(color, part) if color else part
             self.emit(" " * LABEL + shown)
 
@@ -306,30 +307,39 @@ class Blocks:
     def undone(self, text: str) -> None:
         self.mark("undo", text)
 
-    def table(self, columns: list[str], rows: list[list[str]], *,
+    def table(self, columns: list[str], rows: list[list[Any]], *,
               right: Iterable[str] = ()) -> None:
         """A table inside the block: a dim header, then one row a line.
-        The columns are 2 spaces apart, as the rows of the card."""
+        The columns are 2 spaces apart, as the rows of the card.
+
+        A cell is a text, or a (text, color) pair. The color paints the
+        text and not the padding, so the columns stay aligned (added
+        2026-10-26, for the colored equivalence of the DATA block)."""
         if not rows:
             return
         right = set(right)
-        widths = [max([len(str(col))] + [len(str(row[i])) for row in rows])
+        plain = [[cell[0] if isinstance(cell, tuple) else cell for cell in row]
+                 for row in rows]
+        widths = [max([len(str(col))] + [len(str(row[i])) for row in plain])
                   for i, col in enumerate(columns)]
 
-        def fmt(cells: list[str]) -> str:
+        def fmt(cells: list[Any]) -> str:
             parts = []
             for i, cell in enumerate(cells):
-                text = str(cell)
+                text, color = cell if isinstance(cell, tuple) else (cell, None)
+                text = str(text)
+                gap = " " * (widths[i] - len(text))
+                shown = self.c(color, text) if color else text
                 if columns[i] in right:
-                    text = text.rjust(widths[i])
+                    shown = gap + shown
                 elif i < len(cells) - 1:
-                    text = text.ljust(widths[i])
-                parts.append(text)
+                    shown = shown + gap
+                parts.append(shown)
             return "  ".join(parts).rstrip()
 
         self.emit(" " * LABEL + self.c("dim", fmt(columns)))
         for row in rows:
-            self.emit(" " * LABEL + fmt([str(cell) for cell in row]))
+            self.emit(" " * LABEL + fmt(list(row)))
 
     def box(self, title: str, lines: list[str]) -> None:
         """The yellow box of a billable step, inside the block."""

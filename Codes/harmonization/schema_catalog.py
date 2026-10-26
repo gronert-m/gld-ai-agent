@@ -379,22 +379,57 @@ AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
 # Tier 1 shares one find/fill across these variables. It is a virtual agent,
 # so the regular full run and each variable's canonical owner stay unchanged.
+# CHANGED (2026-10-21, tier 1 in one run): ocusec, whours and wage_no_compen
+# join the priority variables, and unitwage joins the supporting fields. Each
+# of the four needs lstatus, and unitwage also needs wage_no_compen (NEEDS).
+# TIER1_VARIABLES keeps the order of the agents: ocusec and whours follow
+# empstat (JOB), and wage_no_compen and unitwage come last (WAGE). Owner,
+# 2026-10-20: "for tier 1 can we add whours empstat ocusec and
+# wage_no_compen?", then "Yes also unit wage". empstat was already here.
 TIER1_PRIORITY = (
     'weight', 'age', 'hhid', 'pid', 'ed_mod_age', 'educat7', 'minlaborage',
-    'lstatus', 'empstat', 'industrycat_isic', 'industrycat10', 'occup_isco',
-    'occup',
+    'lstatus', 'empstat', 'ocusec', 'whours', 'industrycat_isic',
+    'industrycat10', 'occup_isco', 'occup', 'wage_no_compen',
 )
 TIER1_SUPPORT = (
     'weight_q', 'industry_orig', 'occup_orig', 'icls_v', 'isic_version',
-    'isco_version',
+    'isco_version', 'unitwage',
 )
 TIER1_VARIABLES = (
     'hhid', 'pid', 'weight', 'weight_q', 'age', 'ed_mod_age', 'educat7',
-    'minlaborage', 'lstatus', 'icls_v', 'empstat',
+    'minlaborage', 'lstatus', 'icls_v', 'empstat', 'ocusec', 'whours',
     'industry_orig', 'industrycat_isic', 'isic_version', 'industrycat10',
     'occup_orig', 'occup_isco', 'isco_version', 'occup',
+    'wage_no_compen', 'unitwage',
 )
 TIER1_AGENT = Agent('TIER1', 'Tier 1', 'Tier 1', TIER1_VARIABLES)
+# CHANGED (2026-10-21, tier 1 in one run): the tier 1 fill is two sessions,
+# one after the other in the same run, with no stop and no approval between
+# them. Fill 1 ends with lstatus and icls_v. Fill 2 holds every other tier 1
+# variable, and each of them needs lstatus. Fill 2 starts with no
+# conversation of fill 1, and it gets the accepted drafts of fill 1 in its
+# dependency graph (section_run.saved_batch_proposals). The one find of tier
+# 1 stays. Owner, 2026-10-20: "i dont want to approv elstatus, i want it in
+# one run.. all of them, create different agents, just separate it idk but
+# split the processes but not necessarily it stops then i approve then run
+# again".
+TIER1_FIRST_FILL = (
+    'hhid', 'pid', 'weight', 'weight_q', 'age', 'ed_mod_age', 'educat7',
+    'minlaborage', 'lstatus', 'icls_v',
+)
+TIER1_FILLS = (
+    TIER1_FIRST_FILL,
+    tuple(name for name in TIER1_VARIABLES if name not in TIER1_FIRST_FILL),
+)
+
+
+def fill_groups(code):
+    """The variables of each fill session of one first run of an agent, in
+    the order of the sessions: TIER1_FILLS for tier 1, else one group with
+    the variables of the agent. Added (2026-10-21, tier 1 in one run)."""
+    if code == TIER1_AGENT.code:
+        return TIER1_FILLS
+    return (agent_variables(code),)
 
 # CHANGED (2026-10-02, card titles): the section title of the do-file
 # template (templates/GLD_Harmonization_Template.do) that holds the variables
@@ -2324,6 +2359,12 @@ def _refuse(rule, locations, ids=(), then=''):
 
 
 _DEPENDENCY_RULE = 'Proposal dependencies must be exactly the referenced GLD outputs'
+# CHANGED (2026-10-20, no quote rule): the flag of an industry_orig proposal
+# that declares code 0 a documented missing code with no quoted document. It
+# was a refusal. validate_proposal returns it in 'flags', and the card shows
+# it in NOTES.
+ZERO_NOT_QUOTED_FLAG = ('Code 0 of {column} is a documented missing code, but '
+                        'no cited document quotes it.')
 
 
 def validate_proposal(proposal, available_columns=None, output_schema=None):
@@ -2350,6 +2391,10 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
     Draft7Validator(schema).validate(proposal)
+    # CHANGED (2026-10-20, no quote rule): the flags of a check that does not
+    # refuse, for the card. Each item holds a kind, a column, the locations
+    # and a plain text.
+    flags=[]
     def unique(items,field='id',path=()):
         result={}
         repeated=[]
@@ -2796,13 +2841,23 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             _refuse('Zero missing-code treatment and selected source disagree',
                     [('domain','zero_handling','treatment'),
                      ('sources',selected_index,'missing_codes')],[selected_id])
+        # CHANGED (2026-10-20, no quote rule): a documented missing zero
+        # with no quoted document is accepted with a flag, in place of the
+        # refusal 'Documented missing zero needs a quoted authoritative
+        # source'. The card shows the flag (proposal_transport). Owner,
+        # 2026-10-17: "Please stop having so strict checks. Remove the
+        # checks." Owner decision of 2026-10-20: "Yes, don't refuse." The
+        # refusal above, that the treatment and the missing codes agree,
+        # stays.
         if treatment=='documented_missing_code':
             cited=[evidence[ref] for ref in domain['zero_handling']['evidence_refs']]
             if not any(item['kind'] in {'questionnaire','codebook','survey_document','metadata'}
                        and isinstance(item['quote'],str) and item['quote'].strip()
                        for item in cited):
-                _refuse('Documented missing zero needs a quoted authoritative source',
-                        [('domain','zero_handling','evidence_refs')])
+                flags.append({'kind':'zero_not_quoted','column':selected_id,
+                              'locations':[_json_pointer(('domain','zero_handling',
+                                                          'evidence_refs'))],
+                              'text':ZERO_NOT_QUOTED_FLAG.format(column=selected_id)})
         if construction['strategy']=='recode_or_standardize':
             zero_mappings=[index for index,mapping in enumerate(construction['mapping'])
                            if any(represents_zero(code) for code in mapping['source_codes'])]
@@ -2868,7 +2923,7 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             'assembly_columns_checked':available_columns is not None,
             'semantic_review_required':True,'executed':False,
             'local_data_checked':False,'question_inputs_without_confirmed_bindings':sorted(missing_bindings),
-            'unbound_question_locations':sorted(unbound_locations)}
+            'unbound_question_locations':sorted(unbound_locations),'flags':flags}
 
 
 def main():

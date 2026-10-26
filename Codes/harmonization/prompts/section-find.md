@@ -141,9 +141,10 @@ discard it merely because its printed name differs from the data name.
 
 Put one entry for each variable of the brief in `shortlist`:
 
-- `columns`: up to 5 names from the column index that can give the
-  variable, the best first. Copy each name exactly. When the index has a
-  column with the GLD name of the variable, put it first.
+- `columns`: up to 25 names from the column index that can give the
+  variable, the best first. List only such columns. The limit is a maximum,
+  so do not add a column only to fill the list. Copy each name exactly. When
+  the index has a column with the GLD name of the variable, put it first.
 - `question_ids`: the ids of the questions in `questions` that relate to the
   variable. Use an empty list when no question relates to it. When the
   value needs two or more questions (for example educat7 from "ever
@@ -180,15 +181,28 @@ Put one entry for each variable of the brief in `shortlist`:
   states the age, code sets minlaborage to the youngest approved age with an
   answer in that column, and the card says "from the data". Do not send
   no_source for minlaborage when the index holds such a column.
-- lstatus needs the questions of the labor module: classify it "several
-  questions", and put the columns of the work question, the job absence
-  question, the job search question and the availability question in
-  `columns`, the work question first.
+- lstatus needs the questions of the labor module. Classify it "several
+  questions". In `question_ids`, list every question that the labor-status
+  agent needs:
+  - work for pay or profit, and work in a family business or farm;
+  - a job or business that the person did not work at in the reference
+    week, and the reason for the absence;
+  - own-use production: work that produces goods mainly for the household's
+    own use;
+  - job search, the search methods, and availability for work;
+  - the reasons for not searching or not being available;
+  - a provided labor-status question, when the questionnaire has one;
+  - the filter questions that decide who is asked these questions.
+  Put the column of each listed question in `columns`, the work question
+  first. List a needed question even when you find no column for it.
+- icls_v: list the questions that decide the labor definition, the own-use
+  production questions included. ICLS-19 excludes people who produce only
+  for their own use.
 <!-- end section -->
 - When the brief marks a variable `household_level`, you may add the columns
   that identify a household to its `columns`, after the columns that can give
   the variable. A key column never takes the place of a source column in the
-  limit of 5.
+  limit of 25.
 
 Copy the text exactly. Never invent a question, a page, an option, a code, a
 skip rule or a column name. If a page is not legible, leave its questions

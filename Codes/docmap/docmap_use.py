@@ -155,6 +155,13 @@ def _model_routing(held: Mapping[str, Any]) -> bool:
 
 CODEBOOK_HINT = ("one block for each variable: its name, its label and its "
                  "value codes. Call read_blocks with variable names as block ids.")
+# CHANGED (2026-10-20, codebook tabs): the hint of a codebook that code
+# mapped by tab, because it has no variable column. The entry lists the tab
+# block ids under "tabs", so the rule "read the listed blocks first" of the
+# prompts does not read every tab.
+TAB_HINT = ("code found no variable column in this codebook, so it has one "
+            "block for each tab (a long tab has one block for each part). "
+            "Call read_blocks with an id from tabs to read that tab.")
 
 
 def _codebook_entry(item: Mapping[str, Any], held: Mapping[str, Any],
@@ -162,6 +169,11 @@ def _codebook_entry(item: Mapping[str, Any], held: Mapping[str, Any],
     """The slice entry of a codebook map (Added 2026-10-17, codebook map).
     It names the variable blocks of the agent when the model listed them,
     and never gives a "none" hint: a row codebook has no agent list."""
+    if blocks.tab_count(held):
+        return {"document_id": str(item.get("id")),
+                "file": PurePosixPath(str(item.get("ref"))).name,
+                "reading": "blocks", "codebook": TAB_HINT,
+                "tabs": [str(block["block_id"]) for block in held.get("blocks") or []]}
     entry: dict[str, Any] = {
         "document_id": str(item.get("id")),
         "file": PurePosixPath(str(item.get("ref"))).name,
@@ -419,7 +431,9 @@ def recall_lines(folder: Path | str) -> list[str]:
             continue
         name = held["document"]["file"]
         mode = held.get("reading", {}).get("mode", "pages")
-        detail = (f"by {'variable' if blocks.is_codebook(held) else 'question'}   "
+        # CHANGED (2026-10-20, codebook tabs): a codebook mapped by tab.
+        detail = (f"by tab   {blocks.tab_count(held)} tabs" if blocks.tab_count(held)
+                  else f"by {'variable' if blocks.is_codebook(held) else 'question'}   "
                   f"{blocks.question_count(held)} mapped" if blocks.has_blocks(held)
                   else "whole" if mode == "attach" else "by page")
         flags = held.get("flags", [])

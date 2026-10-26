@@ -884,7 +884,7 @@ def main(argv: list[str] | None = None) -> None:
              + ", ".join(codes) + ")",
     )
     selection.add_argument("--tier", type=int, choices=(1,),
-                           help="run tier 1 with one shared find and fill, then review each variable")
+                           help="run tier 1 with one shared find and two fills, then review each variable")
     # Keep the old switch as a harmless compatibility alias. It no longer
     # changes behavior: with no flag, the command runs the whole survey.
     # CHANGED (2026-10-05, option B): the pilot loop that it named is gone.

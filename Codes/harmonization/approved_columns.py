@@ -177,6 +177,15 @@ class ApprovedColumns:
         self._identities[variable] = dict(identity)
         self._held.pop(variable, None)
 
+    def discard(self, variable: str) -> None:
+        """Forget the approved column of one variable, for example before
+        the person reopens its card (Added 2026-10-20, the earlier
+        decisions). A variable with no column does nothing."""
+        self._columns.pop(variable, None)
+        self._identities.pop(variable, None)
+        self._held.pop(variable, None)
+        self.stale.discard(variable)
+
     def hold(self, attempt: Path, variable: str, values: Sequence[Any],
              revision: str) -> None:
         """Keep the column of the last execution of one variable."""

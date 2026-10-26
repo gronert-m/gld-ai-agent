@@ -20,6 +20,13 @@ A question about the data asks for a number of the data, for example
 "what is the minimum value of age who responded to s4aq1". A question is
 not a change request: keep the proposal as it is. Explain or defend the
 proposal only when the person asks about it.
+
+When the first message holds `waits_for`, this card waits for a parent
+variable with no approved result. Explain the wait when the person asks
+about the card or the next step: name each parent, say why this variable
+needs it, and give the steps in `waits_for.route`. No change can run on
+this card until each parent has an approved result. When the person asks
+for a change, say this and give the steps.
 <!-- tool: request_change -->
 When the message asks you to change the proposal, for example to set a
 value, a column, a recode, missing, a scope or the classification, briefly

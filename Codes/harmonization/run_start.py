@@ -423,8 +423,13 @@ def retry_cost(failed: Iterable[resume_scan.FailedFind]) -> str:
         parts.append(progress.count(finds, "find"))
     if reads:
         parts.append(progress.count(reads, "questionnaire read"))
+    # CHANGED (2026-10-20, find limit): the highest find limit of the failed
+    # finds (session_limits.find_requests), 200 for a tier 1 find and 20 for
+    # the others. It was MAX_READ_REQUESTS (10) for every find.
     return RETRY_COST.format(sessions=" and ".join(parts),
-                             limit=session_limits.MAX_READ_REQUESTS,
+                             limit=max((session_limits.find_requests(code)
+                                        for code in codes),
+                                       default=session_limits.MAX_READ_REQUESTS),
                              each=" each" if len(codes) > 1 else "",
                              its="their" if len(codes) > 1 else "its")
 

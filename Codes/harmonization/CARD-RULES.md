@@ -569,6 +569,34 @@ pattern sends that variable to the SUR fill batch instead.
   keys: [a] approves, [s] opens the conversation with the agent (paid),
   [k] skips and [c] shows the code. A parent with no approval gives "waits
   for", as on a model card.
+- The reuse assessment (2026-10-21, with fixes on 2026-10-22): the card of
+  a variable that the reuse assessment covers gets a REUSE block after WHAT.
+  The block shows the recommendation (the route in plain words), the
+  reference survey, the reason, one line for each source mapping
+  ("source: <previous name> -> <current names>") and one line for each
+  change. Each flag of the decision shows as a flag line in the block,
+  folded and never cut. A check of evidence gives a flag: a cited page that
+  the agent did not read, a cited page or program line past the end, or an
+  input of the previous construction with no mapping. An input that changed
+  after the assessment gives a flag too, for example "The target file
+  persons.dta changed after the reuse assessment." A flag never blocks
+  [a]. After an [s] revision the block adds "This was the starting
+  recommendation." The record of the block
+  is `reuse-assessment.json` in the attempt folder. A failed write of that
+  record gives one dim line, and the next run writes it again. The block
+  shows on the variable card, the unresolved card and the failure card.
+  The block also shows one line for each new-source finding ("new source:
+  <column> (<disposition>): <reason>") and shared-setup finding ("shared
+  setup (<kind>): <description>") that names the variable, and one line of
+  what the run did ("run: Fill got the assessed sources, and Find did not
+  run."). A reuse decision that adds a source or needs adjusted sources, a
+  better source for a reused variable, and a proposal that reads other
+  columns than the assessed sources each give a flag line. The run writes
+  the record only when it used the assessment, so a card whose assessed
+  source the run refused has no REUSE block. The unresolved card of an
+  assessed `unresolved` or `unavailable` variable has the LOGIC line "the
+  reuse assessment needs more evidence, and no Find ran" or "the reuse
+  assessment found no usable source, and no Find ran".
 - harmonize-compare, check round 1 (2026-10-07): NOTES of a reused card
   flags each rename of its plan entry, for example "rename: Sex in GEO 2023
   V03 is Gender in this survey." Owner, 2026-10-06: "If different name we
@@ -623,6 +651,17 @@ pattern sends that variable to the SUR fill batch instead.
   derived `industrycat10` and `occup` cards with the comparison line of a
   broad column; and one LOGIC line for each fixed line of the template
   block.
+- Built on fix/cards-waiting-occup-kept (hash pending, 2026-10-20; owner,
+  issue 2: "Yes"): the derivation fallback. When code cannot derive
+  `industrycat10` or `occup` from the approved detailed variable, the card
+  is a free copy of the fill agent's own proposal (origin
+  `derive_refused`) with the NOTES flag "Code could not derive occup from
+  occup_isco: <reason>. This card shows the agent's proposal." The reason
+  is the message of the refusal, not only its error class. LOGIC has no
+  "broad fallback" line on this card. With no agent proposal, the card is
+  unresolved: LOGIC gives the reason, NOTES say "needed: A valid proposal
+  from the agent ([s] on the card).", and [s] opens the conversation. The
+  NOTES text "needed: A later version of the app" is gone from this path.
 - Built on harmonization-2 (build B4a, hash bf9f718): the unresolved card
   of a variable that the fill did not reach ("not looked at" or "not
   finished").
@@ -857,11 +896,12 @@ unless the rule names a card.
      question comes again. A reply that comes after the cut changes
      nothing. A next message that comes before the cut request ends waits
      for it, with one dim line: "The stopped request still runs. This
-     message waits until it ends." Ctrl-C stops the run, at the question
-     and while the agent works, and the completed work is kept. On
-     Windows, Ctrl-C copies text, and Ctrl-Break stops the run. Owner,
-     2026-10-02: "can we not use control C to stop one message can we use
-     escape?".
+     message waits until it ends." Ctrl-C stops the run while the agent
+     works, and the completed work is kept. On Windows, Ctrl-C copies
+     text, and Ctrl-Break stops the run. Owner, 2026-10-02: "can we not
+     use control C to stop one message can we use escape?". At the
+     question, the message is typed in the chat box (2026-10-22): there
+     Ctrl+C clears the draft and does not stop the run.
    - An empty line ends the conversation, and the key row of the same card
      comes back. A line with no printable character (an Escape and Enter)
      ends it too (2026-10-04, lstatus fix A1); before, it went to the agent
@@ -885,19 +925,46 @@ unless the rule names a card.
      A failed request ends the conversation with one line ("The
      conversation stopped: ..."), and the card stays.
    - [s] keeps the note ("What should the agent change? ") on the
-     local-failure card, every "waits for" card, a card whose parent has no
-     approval, the keys_unclear card, the person_stopped card (CHANGED
-     2026-10-06, Escape stops one variable: [s] there runs one small fill
-     with the note, billable), and the cards that code rules decide:
-     `isic_version`, `isco_version`, and `industrycat10` and `occup` when
-     the detailed variable is approved. A card that code built has no [s].
-     On the version pair card (build D2b), [s] is the [s] of the detailed
-     variable; the version attempt of the pair stays undecided, and the
-     revised detailed card gets a new version attempt.
-     On the lstatus card that waits for a parent, [s] shows one line,
-     "lstatus waits for <names>. No agent runs until it has an approved
-     result.", and saves no note (2026-10-04, lstatus fix A1). A note with
-     no printable character, for example an Escape and Enter, is no note.
+     local-failure card, a card whose parent has no approval (other than a
+     "waits for" card), the keys_unclear card, the person_stopped card
+     (CHANGED 2026-10-06, Escape stops one variable: [s] there runs one
+     small fill with the note, billable), and the cards that code rules
+     decide: `isic_version`, `isco_version`, `hsize`, and `industrycat10`
+     and `occup` when the detailed variable is approved. A card that code
+     built has no [s]. On the version pair card (build D2b), [s] is the [s]
+     of the detailed variable; the version attempt of the pair stays
+     undecided, and the revised detailed card gets a new version attempt.
+     A note with no printable character, for example an Escape and Enter,
+     is no note.
+   - CHANGED (2026-10-20, the waiting cards; owner, issue 4 options A and
+     B: "Yes do this"). [s] on every "waits for" card of a variable that an
+     agent fills opens the conversation, the lstatus card included. While
+     a parent has no approved result, the conversation answers questions:
+     its first message holds `waits_for` (the parents and the route to the
+     card of each parent: stop with Ctrl+Break, run the section of the
+     parent, approve it, run again). A change request gets one plain line,
+     "<variable> waits for <names>. The card does not change until it has
+     an approved result.", and no change session starts. When every parent
+     is approved now, the conversation is the normal one, so a change gives
+     the card its proposal. On a "waits for" card of a variable that code
+     makes, [s] shows one line, "<variable> waits for <names>. Code makes
+     <variable> after it has an approved result, so no agent runs.", and
+     saves no note. Before, [s] kept the note on every "waits for" card,
+     and only the lstatus card got a line (2026-10-04, lstatus fix A1).
+   - CHANGED (2026-10-20, the earlier decisions; owner, issue 3, design
+     B). A card that an earlier run decided shows no card, as before. At
+     the end of the run (a section run, the Tier 1 run or the whole run),
+     one list names each such card with the decision, the run mode and the
+     date, and asks "Type a number to reopen a card, or press Enter to go
+     on." A reopened card shows with its normal keys, and its new decision
+     replaces the old one. No line of the list is cut.
+   - CHANGED (2026-10-20, the waiting cards). The key [s] says
+     "(billable)" only when [s] can make a model call: a conversation, or
+     a note that leads to a fill. The note of a card that code rules
+     decide, the note of a card whose parent has no approval and the line
+     of a "waits for" card that code makes show "[s] spawn agent" with no
+     "(billable)". One rule decides it for every card
+     (section_run.spawn_billable).
 9. The box "GLD HARMONIZATION · <survey>" shows once, before the first card
    of one harmonization command. A resumed run is a new command, so it
    shows the box again before its first card. The title box of each card

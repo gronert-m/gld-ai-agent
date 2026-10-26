@@ -1169,8 +1169,11 @@ def doc_pending_items(ran_docs: bool,
     # of OneDrive hydration.
     promotion = screen.get("promotion") if isinstance(screen, dict) else None
     if state == "PROCEED" and isinstance(promotion, dict):
+        # CHANGED (2026-10-20, exact mirror): a file that moves to the
+        # archive or is replaced waits for the copy too.
         try:
-            waiting = int(promotion.get("to_copy") or 0)
+            waiting = sum(int(promotion.get(key) or 0)
+                          for key in ("to_copy", "to_replace", "to_archive"))
         except (TypeError, ValueError):
             waiting = 0
         if waiting > 0:
