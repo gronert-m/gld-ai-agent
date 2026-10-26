@@ -203,6 +203,14 @@ def run(
                 screen.dim(PAUSED_MESSAGE)
                 summary_line(screen, survey, state)
                 return REVIEW_PENDING
+        # CHANGED (2026-10-20, the earlier decisions): the list of the cards
+        # that an earlier run decided, before the summary line, so the
+        # counts hold a decision of a reopened card. Owner, 2026-10-20,
+        # issue 3, design B.
+        if section_run.earlier_review(screen, state) == "paused":
+            screen.dim(PAUSED_MESSAGE)
+            summary_line(screen, survey, state)
+            return REVIEW_PENDING
         summary_line(screen, survey, state)
         return 0
     except KeyboardInterrupt:

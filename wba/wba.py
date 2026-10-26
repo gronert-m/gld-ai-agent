@@ -88,6 +88,9 @@ MAX_OUTPUT_CHARS = 20_000
 MAX_LIST_ENTRIES = 300
 COMMAND_TIMEOUT_SECONDS = 1800
 WBA_DIRNAME = ".wba"
+# The grey text of the empty chat box (ui.ask_message). Added (2026-10-22,
+# chat box).
+PLACEHOLDER = "Ask wba about this workspace"
 # Every pack in Codes/tools. All of them mount unless the operator says
 # otherwise: nothing here costs anything until it is called, the audits are
 # read-only, and the one tool that writes is gated behind the same red box as
@@ -1427,16 +1430,16 @@ def main() -> None:
 
     ui.banner(f"wba (World Bank gateway, {runner.model}) - workspace: "
               f"{workspace}")
-    # CHANGED (2026-10-16, multi-line messages): one dim line of the keys
-    # of a message, on a terminal that reads several lines.
-    ui.multiline_hint()
+    # CHANGED (2026-10-22, chat box): the banner has no hint line of the
+    # keys. The hint line sits under the chat box (ui.message_hint).
     print("Every write, move, copy, and command needs your typed yes. "
           "Type 'usage' for tokens, 'exit' to leave.\n")
     while True:
         try:
             # CHANGED (2026-10-16, multi-line messages): a message can hold
             # several lines (ui.ask_message), as in the readiness chat.
-            user = ui.ask_message("wba> ").strip()
+            # CHANGED (2026-10-22, chat box): the box shows PLACEHOLDER.
+            user = ui.ask_message("wba> ", placeholder=PLACEHOLDER).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break

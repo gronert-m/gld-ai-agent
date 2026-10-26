@@ -18,8 +18,8 @@ CHANGED (2026-09-30, GEO section run): the same session class also runs the
 find session of a section. One short model session reads the full
 questionnaires once, with a brief of the section variables and a column
 index of the assembled dataset. It submits the section questions and a
-shortlist of up to five columns for each variable, or no_source with a
-reason. It does not classify or code anything. Code checks each column
+shortlist of up to five columns (25 since 2026-10-20, MAX_FIND_COLUMNS) for
+each variable, or no_source with a reason. It does not classify or code anything. Code checks each column
 name, question id, document id and page, and saves the result once per
 section and payload revision. The lstatus reader keeps every text and every
 file name.
@@ -155,7 +155,14 @@ EXTRACT_FIND_REASON = ("Code built this find from the lstatus extract; the "
 # labor module.
 EXTRACT_ROUTE_REASON = ("Code built this find from the lstatus extract; the "
                         "value needs the questions of the labor module.")
-MAX_FIND_COLUMNS = 5
+# CHANGED (2026-10-20, find cap): a find entry lists up to 25 columns. It was
+# 5. The cap is a maximum: the find lists only the columns that can give the
+# variable, the best first, and an entry still needs one column. The list of
+# question ids has no cap. A saved find with 5 columns or fewer stays valid.
+# Owner, 2026-10-20: "we should raise it to 25 columns for candidates for
+# all, not just Tier 1 or lstatus but make sure this is the maximum not
+# populate 25 columns by default".
+MAX_FIND_COLUMNS = 25
 MAX_REASON_CHARS = 300
 # CHANGED (2026-10-05, find check): the one dim line of the find entries
 # that the check drops, because their variables left the brief
@@ -614,6 +621,9 @@ class QuestionnaireReadSession:
     AGENT = AGENT_NAME
     PROMPT_PATH = PROMPT
     TOOL = TOOL_NAME
+    # CHANGED (2026-10-20, find limit): __init__ sets the limit of each
+    # session from _request_limit(): 20 for the read and the find of a
+    # section, 200 for the tier 1 find. The class value is the limit of 20.
     MAX_REQUESTS = MAX_READ_REQUESTS
     # The name in the prompt cache key and in the request log. The find
     # session sets them per section before this __init__ runs.
@@ -628,7 +638,9 @@ class QuestionnaireReadSession:
         "accepted": ("A valid questionnaire extract is already accepted. Do not "
                      "call any tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
-        "limit": f"The questionnaire read exceeded its {MAX_READ_REQUESTS}-request limit.",
+        # CHANGED (2026-10-20, find limit): the stop fills in the limit of
+        # the session (run).
+        "limit": "The questionnaire read exceeded its {limit}-request limit.",
         "audit": ("The value-free request audit of the questionnaire read is "
                   "incomplete."),
         "no_result": "The questionnaire read gave no valid extract.",
@@ -659,6 +671,9 @@ class QuestionnaireReadSession:
         document_map: Mapping[str, Any] | None = None,
         calc: Any = None,
     ) -> None:
+        # CHANGED (2026-10-20, find limit): the limit of this session, set
+        # before the runner reads it (_request_limit).
+        self.MAX_REQUESTS = self._request_limit()
         self.status = status
         # CHANGED (2026-10-08, s-start-speed): the start of the session and
         # its first start step (section_session.PREPARING_SESSION).
@@ -782,6 +797,13 @@ class QuestionnaireReadSession:
         self._initial_text = self._opening(contract, documents, survey_id)
 
     # -- the hooks of a subclass ---------------------------------------
+
+    def _request_limit(self) -> int:
+        """The request limit of the read: the find limit of LS
+        (session_limits.find_requests), because the read is the find of LS.
+        Added (2026-10-20, find limit). Owner, 2026-10-20: "20* and tier 1
+        200"."""
+        return session_limits.find_requests(EXTRACT_FIND_SECTION)
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
         """The object-root schema of the one submission."""
@@ -1277,7 +1299,8 @@ class QuestionnaireReadSession:
         except (TypeError, ValueError):
             requests = -1
         if requests > self.MAX_REQUESTS:
-            raise SectionSessionError(self.TEXTS["limit"])
+            raise SectionSessionError(
+                self.TEXTS["limit"].format(limit=self.MAX_REQUESTS))
         if (self.request_audit_failed or requests < 1
                 or self.request_logger.records != requests):
             raise SectionSessionError(self.TEXTS["audit"])
@@ -1302,8 +1325,9 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
     """The object-root schema of one find submission.
 
     ``questions`` uses the question shape of the lstatus extract.
-    ``shortlist`` has one entry for each name of ``variables``: up to five
-    column names with the related question ids, or no_source with a reason.
+    ``shortlist`` has one entry for each name of ``variables``: up to
+    MAX_FIND_COLUMNS column names (25; it was five before 2026-10-20) with
+    the related question ids, or no_source with a reason.
     CHANGED (2026-10-04, find variables): ``variables`` holds the find
     variables of the agent, and no longer every assigned variable.
     The section is refused when its output schemas differ in their question
@@ -1621,6 +1645,8 @@ class SectionFindSession(QuestionnaireReadSession):
     brief and the column index. Its one submission holds the section
     questions and the shortlist. The limits are those of the reader: the
     request limit, and the stop after three requests with no progress.
+    CHANGED (2026-10-20, find limit): the request limit is the find limit of
+    the section (_request_limit), 200 for TIER1 and 20 for the others.
     """
 
     AGENT = FIND_AGENT
@@ -1636,7 +1662,9 @@ class SectionFindSession(QuestionnaireReadSession):
         "accepted": ("A valid find result is already accepted. Do not call any "
                      "tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
-        "limit": f"The find exceeded its {MAX_READ_REQUESTS}-request limit.",
+        # CHANGED (2026-10-20, find limit): the stop fills in the limit of
+        # the session (run).
+        "limit": "The find exceeded its {limit}-request limit.",
         "audit": "The value-free request audit of the find is incomplete.",
         "no_result": "The find gave no valid result.",
         "unknown_tool": "Unknown find tool",
@@ -1699,6 +1727,14 @@ class SectionFindSession(QuestionnaireReadSession):
             calc=calc,
         )
 
+    def _request_limit(self) -> int:
+        """The request limit of the find: the find limit of its section
+        (session_limits.find_requests), 200 for TIER1 and 20 for every
+        other section. Added (2026-10-20, find limit). Owner, 2026-10-20:
+        "Set find limit to 200, then tier 1 find should be way more like
+        200", then "20* and tier 1 200"."""
+        return session_limits.find_requests(self.section)
+
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
         schemas = {}
         for name, task in self.task_payloads.items():
@@ -1715,11 +1751,13 @@ class SectionFindSession(QuestionnaireReadSession):
             "name": FIND_TOOL,
             # CHANGED (2026-10-04, find variables): "each variable of the
             # brief", because the brief lists only the find variables.
+            # CHANGED (2026-10-20, find cap): the text reads the cap from
+            # MAX_FIND_COLUMNS (25). It said "up to five columns".
             "description": (
                 "Submit the section find: the section questions and, for each "
-                "variable of the brief, up to five columns with the related "
-                "question ids, or no_source with a reason, and, when a "
-                "document lists variables, the layout_variables. The runtime "
+                f"variable of the brief, up to {MAX_FIND_COLUMNS} columns with "
+                "the related question ids, or no_source with a reason, and, "
+                "when a document lists variables, the layout_variables. The runtime "
                 "checks the column names, question ids, document ids, pages "
                 "and sheets."
             ),

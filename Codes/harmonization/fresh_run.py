@@ -54,6 +54,19 @@ session, so ``--section LS --fresh`` still moves them (the agent with the
 extract find, schema_catalog.Agent.extract_find), and the list still counts
 the old "lstatus attempts" (LSTATUS_AGENT, the agent name of those attempts).
 
+CHANGED (2026-10-20, held folder): a variable folder that a program holds
+no longer stops the whole move. ``move`` asks Windows which programs hold
+a file in it (file_retry.holders), names them, and asks for a typed yes to
+try again. After any other answer, or a second failure, the folder stays in
+place and only its reuse files move to the archive folder: its current
+pointer, the decisions of its automatic cards and the lstatus extracts
+(``_reuse_files``). The variable then starts from scratch, and one flag line
+says so. A held reuse file, the payloads, the sections and benchmarks.json
+still stop the move, and everything goes back. In the whole run a held
+``variables`` folder moves child by child. Owner, 2026-10-19: "If that
+error occurs can we just ignore it and just restart like not keep them as
+archive", then "Yes" to the flow; 2026-10-20: "Yes do this".
+
 This module imports no model module and makes no model call and no network
 call. Only ``move`` changes files, and it only moves them.
 """
@@ -62,6 +75,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -107,6 +121,12 @@ LSTATUS_AGENT = "lstatus-specialist"
 TALK_AGENT = proposal_review.CONVERSATION_AGENT
 # The answer at the resume prompt.
 ANSWER = "start fresh"
+# CHANGED (2026-10-20, held folder): the current pointer of a variable and
+# the folder of the records of its automatic cards. code_cards imports a
+# model module, so this module copies the folder name. A drift test compares
+# them.
+POINTER_NAME = "current.json"
+AUTOMATIC_FOLDER = "automatic"
 
 RULE = "set aside for a fresh run"
 LEAD = "A fresh run sets this saved work aside:"
@@ -152,6 +172,27 @@ UNDO_AGENT = ("To undo it, move what is in its folders payloads, sections and "
 NOT_MOVED = "The saved run could not be moved: {error} Nothing was moved."
 PART_MOVED = ("The saved run could not be moved: {error} A part of it is in "
               "the folder below. Move it back before the next run.")
+# CHANGED (2026-10-20, held folder): the question and the flag of a held
+# variable folder, and the line that names the programs of any other held
+# entry. Owner, 2026-10-19: "please close VS Code or Notepad, which could
+# hold... Before suggesting that, please make sure that otherwise, please
+# yes to continue".
+HELD_BY = "{entry} could not move to the archive. {names} {has} a file in it open."
+HELD_UNKNOWN = ("{entry} could not move to the archive. {system} did not say "
+                "which program holds it. OneDrive or an antivirus may hold it.")
+HELD_PROMPT_BY = ("Close {them}, then type yes to try again. Any other answer "
+                  "goes on without this folder. ")
+HELD_PROMPT = ("Type yes to try again. Any other answer goes on without this "
+               "folder. ")
+HELD_FLAG = ("{path} stayed in place, because a program holds it. Its saved card "
+             "moved to the archive folder, so {name} starts from scratch. The run "
+             "does not use the old attempts that stay in the folder.")
+HELD_FLAG_NONE = ("{path} stayed in place, because a program holds it. It held no "
+                  "saved card, so {name} starts from scratch.")
+HELD_REUSE = ("A program holds {path}, so {name} cannot start from scratch. Close "
+              "the program that uses this file, or pause OneDrive, and run the "
+              "command again.")
+HELD_ENTRY_BY = "{names} {has} a file in it open. Close {them}, then run the command again."
 
 _SAFE_ATTEMPT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _REVISION = re.compile(r"[0-9a-f]{64}")
@@ -170,6 +211,23 @@ class PartlyMoved(FreshRunError):
     def __init__(self, message: str, folder: Path) -> None:
         super().__init__(message)
         self.folder = folder
+
+
+class HeldEntry(FreshRunError):
+    """A program holds an entry that never stays behind (a payload, a
+    section folder, benchmarks.json or a file). ``path`` is the entry and
+    ``holders`` names the programs that Windows gave. Added (2026-10-20,
+    held folder)."""
+
+    def __init__(self, message: str, path: Path, holders: Iterable[str] = ()) -> None:
+        super().__init__(message)
+        self.path = path
+        self.holders = tuple(holders)
+
+
+class HeldReuseFile(FreshRunError):
+    """A program holds a reuse file of a held variable folder, so that
+    variable cannot start from scratch. Added (2026-10-20, held folder)."""
 
 
 @dataclass(frozen=True)
@@ -236,10 +294,14 @@ class SetAside:
 @dataclass(frozen=True)
 class Outcome:
     """The end of a fresh question: "moved" (with the archive folder),
-    "nothing" (no saved work), "kept" (no yes) or "failed"."""
+    "nothing" (no saved work), "kept" (no yes) or "failed".
+
+    CHANGED (2026-10-20, held folder): ``held`` names the variable folders
+    that stayed in place after "moved" (paths below Work/harmonization)."""
 
     status: str
     archive: Path | None = None
+    held: tuple[str, ...] = ()
 
     @property
     def goes_on(self) -> bool:
@@ -573,24 +635,117 @@ def _prune(folder: Path, stop: Path) -> None:
         current = current.parent
 
 
-def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now) -> Path:
+def _shown(entry: str) -> str:
+    """An entry below Work/harmonization in the form of the system, for
+    example variables\\age on Windows."""
+    return str(Path(entry))
+
+
+def _variable_folder(work: Path, entry: str) -> bool:
+    """Whether ``entry`` is the folder of one variable, the only entry that
+    can stay in place."""
+    parts = entry.split("/")
+    source = work / entry
+    return len(parts) == 2 and parts[0] == VARIABLES_FOLDER \
+        and source.is_dir() and not source.is_symlink()
+
+
+def _reuse_files(work: Path, entry: str) -> list[Path]:
+    """The files that make a run reuse the saved work of one variable
+    folder: its current pointer, the approval and skip records of its
+    automatic cards, and the saved lstatus extracts. Every run reader of a
+    saved card starts at one of them. The attempts are not in the list.
+
+    Added (2026-10-20, held folder), from the trace of the held folder."""
+    base = work / entry
+    found: list[Path] = []
+    pointer = base / POINTER_NAME
+    if pointer.is_file() or pointer.is_symlink():
+        found.append(pointer)
+    automatic = base / AUTOMATIC_FOLDER
+    if automatic.is_dir() and not automatic.is_symlink():
+        for record in sorted(automatic.iterdir()):
+            if record.is_dir() and not record.is_symlink():
+                for name in (proposal_review.APPROVAL_RECORD,
+                             proposal_review.SKIP_RECORD):
+                    if (record / name).is_file():
+                        found.append(record / name)
+    extracts = base / resume_scan.EXTRACT_FOLDER
+    if extracts.is_dir() and not extracts.is_symlink():
+        found.extend(path for path in sorted(extracts.glob("*.json"))
+                     if path.is_file())
+    return found
+
+
+def _rename(source: Path, target: Path, done: list[tuple[Path, Path]]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    file_retry.rename(source, target)
+    done.append((source, target))
+
+
+def _move_entry(work: Path, folder: Path, entry: str,
+                done: list[tuple[Path, Path]], held: list[str],
+                ask: Callable[[str, list[str]], bool] | None) -> None:
+    """Move one entry into the archive folder, or keep a held variable
+    folder in place and move its reuse files. Added (2026-10-20, held
+    folder)."""
+    source = work / entry
+    target = folder / entry
+    try:
+        _rename(source, target, done)
+        return
+    except file_retry.FileHeldError as error:
+        if entry == VARIABLES_FOLDER and source.is_dir() and not source.is_symlink():
+            # The whole run: a held variables folder moves child by child.
+            for child in sorted(source.iterdir()):
+                _move_entry(work, folder, f"{VARIABLES_FOLDER}/{child.name}",
+                            done, held, ask)
+            _prune(target, folder)
+            return
+        if not _variable_folder(work, entry):
+            raise HeldEntry(str(error), source, file_retry.holders(source)) from None
+    if ask is not None and ask(entry, file_retry.holders(source)):
+        try:
+            _rename(source, target, done)
+            return
+        except file_retry.FileHeldError:
+            pass
+    name = entry.split("/")[1]
+    for reuse in _reuse_files(work, entry):
+        relative = reuse.relative_to(work).as_posix()
+        try:
+            _rename(reuse, folder / relative, done)
+        except file_retry.FileHeldError:
+            raise HeldReuseFile(HELD_REUSE.format(
+                path=_shown(f"Work/harmonization/{relative}"), name=name)) from None
+    _prune(target.parent, folder)
+    held.append(entry)
+
+
+def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now,
+         ask: Callable[[str, list[str]], bool] | None = None,
+         held: list[str] | None = None) -> Path:
     """Move the saved run into a new archive folder and return it.
 
     Each entry keeps its place below the archive folder. Nothing is
     deleted. When one move fails, the entries that moved go back, and
     FreshRunError says so. When they cannot go back, the error is
-    ``PartlyMoved`` and names the archive folder."""
+    ``PartlyMoved`` and names the archive folder.
+
+    CHANGED (2026-10-20, held folder): a held variable folder calls ``ask``
+    with the entry and the names of the programs that hold it; True tries
+    the move again. After False, no ``ask`` or a second failure, the folder
+    stays in place, its reuse files move, and the entry goes into ``held``.
+    A held reuse file raises HeldReuseFile, and any other held entry raises
+    HeldEntry. Both put every moved entry back, as before."""
     if plan.empty:
         raise FreshRunError("There is no saved run to move.")
     folder = _stamp_folder(plan.work, now)
     done: list[tuple[Path, Path]] = []
+    stayed: list[str] = []
     try:
         for entry in plan.entries:
-            source = plan.work / entry
-            target = folder / entry
-            target.parent.mkdir(parents=True, exist_ok=True)
-            file_retry.rename(source, target)
-            done.append((source, target))
+            _move_entry(plan.work, folder, entry, done, stayed, ask)
     except BaseException as error:
         stuck = False
         for source, target in reversed(done):
@@ -600,15 +755,46 @@ def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now) -> Path:
             except OSError:
                 stuck = True
         if not stuck:
+            # CHANGED (2026-10-20, held folder): the empty folders that a
+            # failed move made below the archive folder go too.
+            for below in sorted(folder.rglob("*"), reverse=True):
+                if below.is_dir() and not below.is_symlink():
+                    _prune(below, folder)
             _prune(folder, plan.work / ARCHIVE_FOLDER)
         if isinstance(error, (KeyboardInterrupt, SystemExit)) and not stuck:
             raise
-        message = str(error) if isinstance(error, OSError) and str(error) \
-            else type(error).__name__
+        message = str(error) if isinstance(error, (OSError, FreshRunError)) \
+            and str(error) else type(error).__name__
         if stuck:
             raise PartlyMoved(message, folder) from None
+        if isinstance(error, FreshRunError):
+            raise error from None
         raise FreshRunError(message) from None
+    if held is not None:
+        held.extend(stayed)
     return folder
+
+
+def _have(names: list[str]) -> dict[str, str]:
+    return {"names": _names(names), "has": "has" if len(names) == 1 else "have",
+            "them": "it" if len(names) == 1 else "them"}
+
+
+def _held_question(screen: plan_page.Screen) -> Callable[[str, list[str]], bool]:
+    """The question of a held variable folder: True for a typed yes."""
+    def ask(entry: str, names: list[str]) -> bool:
+        if names:
+            screen.mark("flag", HELD_BY.format(entry=_shown(entry), **_have(names)),
+                        whole=True)
+            prompt = HELD_PROMPT_BY.format(**_have(names))
+        else:
+            system = "Windows" if os.name == "nt" else "The system"
+            screen.mark("flag", HELD_UNKNOWN.format(entry=_shown(entry), system=system),
+                        whole=True)
+            prompt = HELD_PROMPT
+        answer = _answer(screen, prompt)
+        return answer is not None and ui.is_yes(answer)
+    return ask
 
 
 def confirm(survey: Path | str, screen: plan_page.Screen, *,
@@ -632,20 +818,32 @@ def confirm(survey: Path | str, screen: plan_page.Screen, *,
     if answer is None or not ui.is_yes(answer):
         screen.mark("flag", KEPT, whole=True)
         return Outcome("kept")
+    stayed: list[str] = []
     try:
-        folder = move(plan, now=now)
+        folder = move(plan, now=now, ask=_held_question(screen), held=stayed)
     except PartlyMoved as error:
         screen.mark("fail", PART_MOVED.format(error=_sentence(error)), whole=True)
         screen.dim(plan_page.durable(str(error.folder)), 4)
         return Outcome("failed", error.folder)
     except FreshRunError as error:
         screen.mark("fail", NOT_MOVED.format(error=_sentence(error)), whole=True)
+        # CHANGED (2026-10-20, held folder): the whole path of the held
+        # entry, and the programs that Windows names.
+        if isinstance(error, HeldEntry):
+            screen.dim(plan_page.durable(str(error.path)), 4)
+            if error.holders:
+                _wrap(screen, HELD_ENTRY_BY.format(**_have(list(error.holders))))
         return Outcome("failed")
     screen.mark("done", MOVED_AGENT.format(code=plan.section) if plan.section
                 else MOVED, whole=True)
     screen.dim(plan_page.durable(str(folder)), 4)
+    for entry in stayed:
+        flag = HELD_FLAG if (folder / entry).exists() else HELD_FLAG_NONE
+        screen.mark("flag", flag.format(
+            path=_shown(f"Work/harmonization/{entry}"), name=entry.split("/")[1]),
+            whole=True)
     _wrap(screen, UNDO_AGENT.format(code=plan.section) if plan.section else UNDO)
-    return Outcome("moved", folder)
+    return Outcome("moved", folder, tuple(stayed))
 
 
 def preview(survey: Path | str, screen: plan_page.Screen, *,
@@ -672,6 +870,8 @@ __all__ = [
     "BENCHMARKS_FILE",
     "FRESH_FILES",
     "FreshRunError",
+    "HeldEntry",
+    "HeldReuseFile",
     "Outcome",
     "PROMPT",
     "PartlyMoved",

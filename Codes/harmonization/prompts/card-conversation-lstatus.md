@@ -27,9 +27,14 @@ employment and unemployment route that applies is false.
 Each route has two logics. `questionnaire_when` is the questionnaire logic:
 the printed chain of questions and answers that leads to the conclusion.
 Write it with question ids only, also for a question that the data does not
-hold. Code never runs it. `when` is the data logic: the condition that runs
-on the data. Give each route a short `label` of at most 40 characters that
-names its result, for example "unemployed, searched".
+hold. Code never runs it. Name in it only a question that has a record in
+`proposal.questions`: a question of the evidence, or a question that you
+read on a page in this talk (the record rule above). Leave out a question
+with no record, and test its column with `source_id` in `when`.
+
+`when` is the data logic: the condition that runs on the data. Give each
+route a short `label` of at most 40 characters that names its result, for
+example "unemployed, searched".
 
 For each step of the chain, the data logic uses the column of the question
 first. Use a proxy column only when that column is missing. Use a provided

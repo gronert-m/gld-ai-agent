@@ -1280,7 +1280,10 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
         except ImportError:
             frame = pd.read_spss(target)  # unbounded fallback
     elif ext in {".csv", ".txt"}:
-        frame = pd.read_csv(target, usecols=columns, nrows=nrows)
+        # The delimiter and the decimal mark of data-check (2026-10-26).
+        sep = _text_delimiter(target, ext)
+        frame = pd.read_csv(target, sep=sep, usecols=columns, nrows=nrows,
+                            decimal=_name_lineage().decimal_mark(target, sep)[0])
     elif ext in {".tsv", ".tab"}:
         frame = pd.read_csv(target, sep="\t", usecols=columns, nrows=nrows)
     elif ext in {".xlsx", ".xls"}:
@@ -4294,8 +4297,11 @@ class SurveyTools:
         The same discovery, the same copy discipline, and the same log
         entries as the pipeline's closing offer, behind the same kind
         of typed yes. The master is read-only: every file is copied
-        and sha256-verified, nothing moves, nothing is deleted, and
-        nothing is overwritten. This verb is never listed in
+        and sha256-verified, nothing in the master moves, nothing is
+        deleted, and nothing is overwritten. CHANGED (2026-10-20, exact
+        mirror): in Doc/Questionnaires and Doc/Technical of the
+        adaptation, a file there only and a file that differs move to
+        the Archive of their folder first. This verb is never listed in
         proposed_actions.json: it is not a doc-check action, it is the
         step after the doc check is settled, and it stays a chat verb
         with its own consent.
@@ -4343,7 +4349,10 @@ class SurveyTools:
                  for shown, why in manifest.held]
         notes += [f"  in the adaptation only, left untouched: {shown}"
                   for shown in manifest.target_only]
-        if not manifest.to_copy:
+        # CHANGED (2026-10-20, exact mirror): a file in the adaptation only
+        # and a file that differs also need the yes, and the panel names
+        # each one before the yes.
+        if not manifest.outstanding:
             head = (f"everything is already there: "
                     f"{len(manifest.already_there)} file(s) already in "
                     f"{target.name}/Doc and identical; nothing to copy. "
@@ -4352,6 +4361,8 @@ class SurveyTools:
         ui.confirm_panel("promote doc", [
             doc_check.promotion_question(manifest),
             *[f"  copy: {shown}" for _, _, shown in manifest.to_copy],
+            *[f"  {line}"
+              for line in doc_check.promotion_move_lines(manifest)],
             *notes,
         ])
         try:
@@ -4365,6 +4376,9 @@ class SurveyTools:
         log = self._run_log("Doc/x")
         summary = doc_check.run_promotion(manifest, log=log,
                                           actor="person via chat")
+        for record in summary["archived"]:
+            self._record_receipt("promote doc archive", record["from"],
+                                 record["to"])
         for record in summary["records"]:
             self._record_receipt("promote doc", record["from"],
                                  record["to"])
@@ -4373,8 +4387,13 @@ class SurveyTools:
                  f"{len(manifest.already_there)} already there. Nothing "
                  "in the master moved or changed. Recorded in "
                  f"{CHANGES_FILENAME}."]
+        lines += [f"  moved {record['shown']} to {record['to']} "
+                  f"({record['why']})" for record in summary["archived"]]
         lines += [f"  not copied: {shown}: {why}"
                   for shown, why in summary["held_now"]]
+        if summary["held_now"]:
+            lines.append("  " + doc_check.mirror_incomplete_sentence(
+                summary["held_now"]))
         lines += notes
         return "\n".join(lines)
 
@@ -5481,15 +5500,36 @@ def _header_lines(cells: list, where: str) -> list[str]:
     return lines
 
 
-def _text_delimiter(ext: str) -> str:
-    return "\t" if ext in (".tsv", ".tab") else ","
+def _name_lineage():
+    """name_lineage of data-check. It holds the delimiter rule and the
+    decimal rule of a text data file, and it needs no pandas."""
+    if str(_DATACHECK_DIR) not in sys.path:
+        sys.path.insert(0, str(_DATACHECK_DIR))
+    import name_lineage  # noqa: PLC0415
+
+    return name_lineage
+
+
+def _text_delimiter(target: Path, ext: str) -> str:
+    """The delimiter of a text data file, by the rule of data-check
+    (name_lineage.text_delimiter).
+
+    CHANGED (2026-10-26, semicolon CSV): a .csv and a .txt were always read
+    with a comma, so a semicolon file read as one column. A .txt with no
+    clear delimiter keeps the comma."""
+    if ext in (".tsv", ".tab"):
+        return "\t"
+    with target.open("r", encoding="utf-8-sig", errors="replace",
+                     newline="") as handle:
+        return _name_lineage().text_delimiter(handle, ext) or ","
 
 
 def _text_header(target: Path, ext: str) -> list[str]:
     """The first record of a text data file, and nothing more."""
+    delimiter = _text_delimiter(target, ext)
     with target.open("r", encoding="utf-8-sig", errors="replace",
                      newline="") as handle:
-        return next(csv.reader(handle, delimiter=_text_delimiter(ext)), [])
+        return next(csv.reader(handle, delimiter=delimiter), [])
 
 
 def _describe_text_file(target: Path, rel: str, ext: str) -> str:
@@ -5614,7 +5654,7 @@ def _shape_frame(target: Path, ext: str, wanted: list[str]):
     missing = [name for name in wanted if name not in header]
     if missing:
         raise _UnknownColumns(missing, list(header))
-    frame = pd.read_csv(target, sep=_text_delimiter(ext), usecols=wanted,
+    frame = pd.read_csv(target, sep=_text_delimiter(target, ext), usecols=wanted,
                         dtype=str, keep_default_na=False, na_filter=False,
                         encoding="utf-8-sig", encoding_errors="replace")
     kinds = {name: {"kind": "text", "storage": "text in a delimited file",
@@ -6289,7 +6329,11 @@ def tool_schemas() -> list[dict]:
                            "Doc/Questionnaires and Doc/Technical, plus "
                            "waived files at the top of Doc) from the "
                            "master folder into the harmonized _A_GLD Doc "
-                           "folder. Copy only: each file is "
+                           "folder. Doc/Questionnaires and Doc/Technical "
+                           "of _A_GLD become the same as the master: a "
+                           "file there only, and a file with other "
+                           "bytes, move to the Archive of their folder "
+                           "in _A_GLD first. Each file is "
                            "sha256-verified, nothing in the master moves "
                            "or changes, nothing is overwritten, nothing "
                            "is deleted, and the person at the keyboard "

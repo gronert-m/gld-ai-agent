@@ -533,7 +533,8 @@ class CodebookRow:
     notes: tuple[str, ...] = ()
 
 
-def codebook_rows(survey: Path | str) -> list[CodebookRow]:
+def codebook_rows(survey: Path | str, *,
+                  named: frozenset[str] = frozenset()) -> list[CodebookRow]:
     """The codebooks that the agents read by variable, and why a file is
     not read that way, for the plan page of a survey with no questionnaire
     file. It reads the files and the saved maps and writes no file.
@@ -542,7 +543,12 @@ def codebook_rows(survey: Path | str) -> list[CodebookRow]:
     codebook type or it has no type, and it is not the ReadMe of the survey
     (docmap_mapper.is_codebook_file). A file
     that does not read is named whatever its type, with the OneDrive line
-    when its attributes say so."""
+    when its attributes say so.
+
+    CHANGED (2026-10-20, one doc map row): ``named`` holds the sha256 of
+    each PDF whose paid map the doc map line of the page names. Such a file
+    shows its page count, with no 'no map' row and no 'map it' line, because
+    the doc map line says that the run maps it first."""
     survey = Path(survey)
     import progress  # noqa: PLC0415
 
@@ -564,7 +570,8 @@ def codebook_rows(survey: Path | str) -> list[CodebookRow]:
         if sha == _EMPTY_SHA:
             continue
         try:
-            row = _codebook_row(survey, path, sha, reviews, books, mapper, unread)
+            row = _codebook_row(survey, path, sha, reviews, books, mapper, unread,
+                                named)
         except Exception:  # noqa: BLE001 - the file is named, the page goes on
             row = unread(path.name, path)
         if row is not None:
@@ -573,7 +580,8 @@ def codebook_rows(survey: Path | str) -> list[CodebookRow]:
 
 
 def _codebook_row(survey: Path, path: Path, sha: str | None, reviews: Mapping,
-                  books: Any, mapper: Any, unread: Callable) -> "CodebookRow | None":
+                  books: Any, mapper: Any, unread: Callable,
+                  named: frozenset[str] = frozenset()) -> "CodebookRow | None":
     """The plan page row of one Doc/Technical file, or None for a file that
     is no codebook (codebook_rows)."""
     import progress  # noqa: PLC0415
@@ -592,8 +600,20 @@ def _codebook_row(survey: Path, path: Path, sha: str | None, reviews: Mapping,
         info = codebook_file_info(survey, path, sha)
         if info.get("problem"):
             return unread(name, path)
+        # CHANGED (2026-10-20, codebook tabs): a codebook with no variable
+        # column is a flag row with the flag of its map record as a dim
+        # line. A workbook with two or more tabs is read by tab.
+        docmap_blocks = _docmap("docmap_blocks")
+        held = info.get("held") or {}
+        flag = docmap_blocks.no_column_flag(held)
+        tabs = docmap_blocks.tab_count(held)
+        if tabs:
+            return CodebookRow("⚑ " + name, f"by tab   {tabs:,} tabs", True,
+                               (flag,) if flag else ())
         if info.get("by_blocks"):
             return CodebookRow(name, f"by variable   {info['mapped']:,} mapped")
+        if info and flag:
+            return CodebookRow("⚑ " + name, "no variable list found", True, (flag,))
         if info:
             return CodebookRow(name, "no variable list found: the agents read "
                                      "the whole file")
@@ -612,6 +632,10 @@ def _codebook_row(survey: Path, path: Path, sha: str | None, reviews: Mapping,
         if held.get("status") == "partial":
             detail += "; some pages whole"
         return CodebookRow(name, detail)
+    if sha in named:
+        # CHANGED (2026-10-20, one doc map row): the doc map line of the
+        # page says that the run maps this file first.
+        return CodebookRow(name, progress.count(pages, "page"))
     if any(item.get("code") == "fallback_pages" for item in held.get("flags") or []):
         return CodebookRow("⚑ " + name, "map failed: the agents read whole pages", True)
     return CodebookRow("⚑ " + name, "no map: the agents read whole pages", True,

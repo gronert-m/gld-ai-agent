@@ -13,6 +13,9 @@ def _codebook_decision(plan, document) -> str:
     if (held.get("document") or {}).get("problem"):
         return f"⚑ {document.file}   could not be read"
     if document.kind != "pdf":
+        # CHANGED (2026-10-20, codebook tabs): a codebook mapped by tab.
+        if blocks.tab_count(held):
+            return f"{document.file}   {blocks.tab_count(held)} tabs   read by tab, free"
         if blocks.has_blocks(held):
             return (f"{document.file}   {blocks.question_count(held)} variables   "
                     "read by variable, free")
@@ -69,7 +72,9 @@ def _codebook_lines(held: dict, flags: list[str]) -> list[str]:
             return flags
         return [f"{name}   no map: read whole", *flags]
     free = held.get("reading", {}).get("reason") == blocks.CODEBOOK_ROWS
-    head = f"✓ {name}   {blocks.question_count(held)} variables mapped"
+    # CHANGED (2026-10-20, codebook tabs): a codebook mapped by tab.
+    head = (f"✓ {name}   {blocks.tab_count(held)} tabs mapped" if blocks.tab_count(held)
+            else f"✓ {name}   {blocks.question_count(held)} variables mapped")
     if free:
         head += " for free"
     if held.get("status") == store.PARTIAL:

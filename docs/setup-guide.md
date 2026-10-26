@@ -420,7 +420,7 @@ The two other commands are not part of the first run. `survey-board` shows
 where each survey stands, from the records that the tools wrote. `wba` is a
 helper agent for the files of any one folder.
 
-`harmonize-compare "<survey 1>" "<survey 2>"` is free: it compares a new year with a year that has a GLD do-file and writes a reuse plan in `Work\harmonization\reuse`.
+`harmonize-compare "<survey 1>" "<survey 2>"` compares a new year with a year that has a GLD do-file. It asks once, and then an agent assesses what the new year can reuse. This assessment is billable and uses at most 50 model requests. The command writes the reuse plan in `Work\harmonization\reuse`. Add `--local` for the free comparison, which makes no model call.
 
 ### Step 9. Check the setup
 
@@ -585,17 +585,40 @@ The screen goes through these steps:
 6. **The verdict.** The screen shows `READY for harmonization-prep` or
    `NOT READY`, with the open items. A ready survey also gets a `next` line
    with the command to run.
-7. **The chat.** The chat opens with the prompt `you>`. You can ask about the
-   survey and its reports. Each answer is billable. Type `exit` to leave.
-   In every chat and in the [s] talk of a card, Enter sends the message, and
-   Alt+Enter or Ctrl+J starts a new line. A paste keeps its lines. Windows
-   Terminal uses Alt+Enter for full screen by default. To free the key, open
-   **Settings**, then **Actions**, find **Toggle fullscreen**, and delete its
-   Alt+Enter key. Ctrl+J always works. The keys need the `prompt_toolkit`
-   package. The installer of [windows-install.md](windows-install.md)
-   installs it. In a checkout of step 4, type
-   `python -m pip install prompt_toolkit==3.0.51`. Without the package, each
-   message is one line.
+7. **The chat.** The chat opens with a box for your message. Without the box,
+   the prompt is `you>`. You can ask about the survey and its reports. Each
+   answer is billable. Type `exit` to leave.
+   In every chat and in the [s] talk of a card, you type the message in a
+   box, as in Claude Code. The box grows as you type, and a long line wraps
+   inside it. A grey line under the box names the main keys. Enter sends the
+   message. A paste keeps its lines. The table gives the other keys. The
+   keys need the `prompt_toolkit` package. The installer of
+   [windows-install.md](windows-install.md) installs it. In a checkout of
+   step 4, type `python -m pip install prompt_toolkit==3.0.51`. Without the
+   package, each message is one line.
+
+   | Key | What it does |
+   |---|---|
+   | Enter | It sends the message. |
+   | Shift+Enter, Ctrl+J | It starts a new line. Shift+Enter works in Windows Terminal. Ctrl+J works in every terminal. |
+   | `\` then Enter | It starts a new line, and the `\` goes away. This works in every terminal. |
+   | Ctrl+A, Home | It goes to the start of the line. |
+   | Ctrl+E, End | It goes to the end of the line. |
+   | Alt+B, Ctrl+Left | It goes one word back. |
+   | Alt+F, Ctrl+Right | It goes one word forward. |
+   | Ctrl+K | It deletes the text from the cursor to the end of the line. |
+   | Ctrl+U | It deletes the text from the cursor to the start of the line. Press it again to delete the earlier lines. |
+   | Ctrl+W | It deletes the text back to the previous space. |
+   | Ctrl+Backspace | It deletes the previous word. |
+   | Alt+D | It deletes the text to the end of the word. |
+   | Ctrl+Y | It pastes the text that Ctrl+K, Ctrl+U or Ctrl+W deleted last. |
+   | Ctrl+_ (Ctrl+Shift+-), Ctrl+Z | It undoes the last change. Ctrl+Z undoes on Windows only. |
+   | Shift+Left, Shift+Right, Shift+Home, Shift+End, Ctrl+Shift+Left, Ctrl+Shift+Right | It selects text. Typing replaces the selection, and Backspace or Delete removes it. On many laptops, Fn+Shift+Left is Shift+Home. |
+   | Up, Down | It moves between the lines of the message. Then it goes through your earlier messages of this chat. |
+   | Ctrl+R | It searches your earlier messages. |
+   | Esc Esc, Ctrl+C | It clears the message, and Up gives it back. In the box, Ctrl+C does not stop the chat. Type `exit` to leave a chat. |
+   | Ctrl+D | It deletes the character after the cursor. In an empty box, it ends the chat or the talk. |
+   | Ctrl+L | It draws the box again. |
 
 The results are in `Work\harmonization-readiness` in the harmonized folder.
 The `metadata` folder holds the data check reports. The `docreview` folder
@@ -686,19 +709,24 @@ To prepare the priority variables together, use Tier 1:
 harmonization "C:\path\to\ABC_2024_LFS" --tier 1
 ```
 
-Tier 1 uses one agent with one shared find session and one shared fill
-session across these variables:
+Tier 1 uses one agent with one shared find session and two fill sessions
+across these variables:
 
-- The 13 priorities: `weight`, `age`, `hhid`, `pid`, `ed_mod_age`, `educat7`,
-  `minlaborage`, `lstatus`, `empstat`, `industrycat_isic`, `industrycat10`,
-  `occup_isco` and `occup`.
-- Six supporting fields: `weight_q`, `industry_orig`, `occup_orig`, `icls_v`,
-  `isic_version` and `isco_version`. `weight_q` applies only when the survey
-  needs it; the preparation records supply the period context.
+- The 16 priorities: `weight`, `age`, `hhid`, `pid`, `ed_mod_age`, `educat7`,
+  `minlaborage`, `lstatus`, `empstat`, `ocusec`, `whours`, `industrycat_isic`,
+  `industrycat10`, `occup_isco`, `occup` and `wage_no_compen`.
+- Seven supporting fields: `weight_q`, `industry_orig`, `occup_orig`, `icls_v`,
+  `isic_version`, `isco_version` and `unitwage`. `weight_q` applies only when
+  the survey needs it; the preparation records supply the period context.
+  `unitwage` gives the period of the `wage_no_compen` amount.
 
-One session can make several model requests. Tier 1 has limits of 10 requests
-for find and 20 for fill, at most 30 across those two sessions. It drafts the
-batch together, then calculates and presents cards in dependency order.
+One session can make several model requests. The two fills run one after
+the other in the same run, with no stop and no question between them. The
+first fill ends with `lstatus` and `icls_v`. The second fill is a new session
+for the variables that need `lstatus`, and it uses the drafts of the first
+fill. Tier 1 has limits of 200 requests for the find and 20 for each fill, at
+most 240 across those three sessions. After the fills, it calculates and
+presents all cards in dependency order, with `lstatus` before its dependents.
 A draft can refer to another variable in the batch, but its result uses that
 parent only after approval. Current approvals and the saved shared find are
 reused. The existing automatic derivatives follow their approved parents.
@@ -812,7 +840,13 @@ or `--tier 1` flag when used. The whole-run plan page asks
 the first variable that has no decision.
 
 A skip with `k` counts as a decision, so a resumed run does not show that card
-again. To see the skipped cards again, start fresh. Type `start fresh` at the
+again. At the end of the run, one list names each card that an earlier run
+decided (approved, skipped, or stopped with Esc), with the run mode and the
+date, for example `3 icls_v   skipped, tier 1 run, 2026-10-19`. A skipped
+"waits for" card whose parent is approved now says so. Type its number to
+reopen that card with its keys `a`, `s`, `k` and `c`; the new decision
+replaces the old one. Press Enter to go on. The list is free. To see every
+card again from the start, start fresh. Type `start fresh` at the
 resume prompt, or add `--fresh` to the command. After you type `yes`, the run
 moves the saved work to `Work\harmonization\archive\<stamp>\`. The run
 deletes nothing. To start only one agent fresh, add `--section <agent> --fresh`, for
