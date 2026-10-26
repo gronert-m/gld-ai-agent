@@ -144,10 +144,17 @@ OCCUPATIONS = [row("SEX_T", f"OCU_ISCO08_{code}", 2024, value)
                                    ("2", 50.0), ("9", 100.0), ("X", 20.0))] \
     + [row("SEX_T", "OCU_ISCO08_TOTAL", 2024, 900.0, source="PHC - Census"),
        row("SEX_T", "OCU_ISCO08_1", 2024, 300.0, source="PHC - Census")]
+# CHANGED (2026-10-25, benchmark counts): the four count series of lstatus
+# (thousands, invented); the labor force has 2023 too.
 ILOSTAT = {
     "UNE_DEAP_SEX_AGE_RT_A": [row("SEX_T", AGE15, 2024, 5.0)],
     "EMP_DWAP_SEX_AGE_RT_A": [row("SEX_T", AGE15, 2024, 58.0)],
     "EAP_DWAP_SEX_AGE_RT_A": [row("SEX_T", AGE15, 2023, 62.0)],
+    "EMP_TEMP_SEX_AGE_NB_A": [row("SEX_T", AGE15, 2024, 580.0)],
+    "UNE_TUNE_SEX_AGE_NB_A": [row("SEX_T", AGE15, 2024, 30.5)],
+    "EAP_TEAP_SEX_AGE_NB_A": [row("SEX_T", AGE15, 2024, 610.5),
+                              row("SEX_T", AGE15, 2023, 600.0)],
+    "POP_XWAP_SEX_AGE_NB_A": [row("SEX_T", AGE15, 2024, 1000.0)],
     "POP_XWAP_SEX_AGE_EDU_NB_A": EDUCATION,
     "EMP_TEMP_SEX_OCU_NB_A": OCCUPATIONS,
     "EMP_TEMP_SEX_ECO_NB_A": [row("SEX_T", f"ECO_SECTOR_{code}", 2024, value,
@@ -200,8 +207,11 @@ class TheFetchTests(unittest.TestCase):
         self.assertEqual(9, result["counts"]["wdi"][1])
         # (W) The ILOSTAT rows of ROW_DEFINITIONS serve their stored series
         # with no second request.
-        self.assertEqual({"unemployment_rate": 5.0},
-                         values(series(cache, "ILOSTAT UNE_DEAP_SEX_AGE_RT_A")))
+        # CHANGED (2026-10-25, benchmark counts): UNE_DEAP_SEX_AGE_RT_A is no
+        # stored series now; the four lstatus counts replace it. It was
+        # {"unemployment_rate": 5.0}. Owner, 2026-10-25: "So can we pull the
+        # counts instead of the percent".
+        self.assertNotIn("ILOSTAT UNE_DEAP_SEX_AGE_RT_A", cache[shortlist.BLOCK]["series"])
         self.assertEqual({"agriculture": 30.0, "industry": 20.0, "services": 50.0},
                          values(series(cache, "ILOSTAT EMP_TEMP_SEX_ECO_NB_A")))
         # CHANGED (2026-10-08, empstat benchmark): the empstat series of
@@ -219,27 +229,45 @@ class TheFetchTests(unittest.TestCase):
         # not four: the empstat series of ILOSTAT is the fifth. The total was
         # 1 + 6 + 4.
         own = [url for url in opener.urls if "type=both" in url]
-        self.assertEqual(5, len(own))
-        self.assertEqual(own, opener.urls[-5:])
-        self.assertEqual(1 + 6 + 5, result["requests"])
+        # CHANGED (2026-10-25, benchmark counts): seven requests of their own,
+        # not five: the four lstatus counts replace the two rate requests
+        # (EMP_DWAP_SEX_AGE_RT_A, EAP_DWAP_SEX_AGE_RT_A). The total was 1 + 6
+        # + 5, and the education, occupation and status requests were own[2],
+        # own[3] and own[4]. Owner, 2026-10-25: "So can we pull the counts
+        # instead of the percent".
+        self.assertEqual(7, len(own))
+        self.assertEqual(own, opener.urls[-7:])
+        self.assertEqual(1 + 6 + 7, result["requests"])
         self.assertEqual(0, result["failed_requests"])
+        self.assertIn("id=EMP_TEMP_SEX_AGE_NB_A&ref_area=TST&timefrom=2019"
+                      "&timeto=2029&type=both&format=.csv&sex=SEX_T"
+                      "&classif1=AGE_YTHADULT_YGE15", own[0])
+        self.assertIn("id=POP_XWAP_SEX_AGE_NB_A&", own[3])
         self.assertIn("id=POP_XWAP_SEX_AGE_EDU_NB_A&ref_area=TST&timefrom=2019"
                       "&timeto=2029&type=both&format=.csv&sex=SEX_T"
-                      "&classif1=AGE_YTHADULT_YGE25", own[2])
-        self.assertTrue(own[3].endswith("type=both&format=.csv&sex=SEX_T"))
-        self.assertIn("id=EMP_TEMP_SEX_STE_NB_A&", own[4])
-        self.assertTrue(own[4].endswith("type=both&format=.csv&sex=SEX_T"))
-        # (W) The rates of their own; the year fallback gives 2023.
-        self.assertEqual(({"employment_to_population": 58.0}, 2024),
-                         (values(series(cache, "ILOSTAT EMP_DWAP_SEX_AGE_RT_A")),
-                          series(cache, "ILOSTAT EMP_DWAP_SEX_AGE_RT_A")["year"]))
-        self.assertEqual(2023, series(cache, "ILOSTAT EAP_DWAP_SEX_AGE_RT_A")["year"])
-        # The cache keeps it, and stored() reads it back.
+                      "&classif1=AGE_YTHADULT_YGE25", own[4])
+        self.assertTrue(own[5].endswith("type=both&format=.csv&sex=SEX_T"))
+        self.assertIn("id=EMP_TEMP_SEX_STE_NB_A&", own[6])
+        self.assertTrue(own[6].endswith("type=both&format=.csv&sex=SEX_T"))
+        # (C) The replaced rate series get no request.
+        self.assertFalse(any("EMP_DWAP" in url or "EAP_DWAP" in url for url in opener.urls))
+        # (W) The counts of their own, as whole people, with each year of the
+        # window. The labor force has 2023 too.
+        entry = series(cache, "ILOSTAT EAP_TEAP_SEX_AGE_NB_A")
+        self.assertEqual(("found", 2024), (entry["status"], entry["year"]))
+        self.assertEqual({"2023": 600_000, "2024": 610_500},
+                         {used: cell["value"] for used, cell in entry["by_year"].items()})
+        # The cache keeps it, and count_table reads it back: the rates come
+        # from the counts. By hand: unemployed 30,500 of a labor force of
+        # 610,500 is 4.996 percent; the employed 580,000 of 1,000,000 is 58.0.
         saved = benchmarks.read_cache(benchmarks.cache_path(self.root))
         self.assertTrue(shortlist.held(saved))
-        read = {item["id"]: item for item in shortlist.stored(saved, "lstatus")}
-        self.assertEqual(62.0, read["EAP_DWAP_SEX_AGE_RT_A"]["rows"][
-            "labor_force_participation"]["value"])
+        self.assertTrue(shortlist.counts_held(saved))
+        table = shortlist.count_table(saved, "lstatus", 2024, 5)
+        self.assertEqual((2024, 1_000_000, 389_500),
+                         (table["year"], table["total"], table["rows"]["outside"]))
+        self.assertAlmostEqual(100 * 30_500 / 610_500, table["shares"]["unemployment_rate"])
+        self.assertAlmostEqual(58.0, table["shares"]["employment_to_population"])
 
     def test_education_is_isced_1_to_8_and_3_to_8_over_the_stated_levels(self):
         cache = fetch(self.root, Opener(wdi=WDI, ilostat=ILOSTAT))["cache"]
@@ -369,8 +397,11 @@ class TheFetchTests(unittest.TestCase):
         self.assertEqual(3.0, found["SL.EMP.MPYR.ZS"]["rows"]["employer"]["value"])
 
     def test_a_failed_request_of_a_stored_series_counts(self):
+        # CHANGED (2026-10-25, benchmark counts): the refused series is the
+        # count series EMP_TEMP_SEX_AGE_NB_A. It was the rate series
+        # EMP_DWAP_SEX_AGE_RT_A, which is no stored series now.
         ilostat = {**ILOSTAT, "EMP_TEMP_SEX_OCU_NB_A": OSError("HTTP Error 502"),
-                   "EMP_DWAP_SEX_AGE_RT_A": ValueError(
+                   "EMP_TEMP_SEX_AGE_NB_A": ValueError(
                        "the ILOSTAT API refused the request: invalid dataset")}
         result = fetch(self.root, Opener(wdi=WDI, ilostat=ilostat))
         cache = result["cache"]
@@ -380,7 +411,7 @@ class TheFetchTests(unittest.TestCase):
         self.assertEqual(1, cache["failed_requests"])
         self.assertEqual(2, result["failed_requests"])
         # (W) A refusal of the API is an answer: no value, no failure.
-        self.assertEqual("none", series(cache, "ILOSTAT EMP_DWAP_SEX_AGE_RT_A")["status"])
+        self.assertEqual("none", series(cache, "ILOSTAT EMP_TEMP_SEX_AGE_NB_A")["status"])
         # (C) A failed request of a row of ROW_DEFINITIONS fails its stored
         # series too.
         ilostat = {**ILOSTAT, "EMP_TEMP_SEX_ECO_NB_A": OSError("off")}
@@ -389,6 +420,10 @@ class TheFetchTests(unittest.TestCase):
 
         # (W) A failed request of another row of the same series (the
         # unemployment rate of men) leaves the stored total rate as it is.
+        # CHANGED (2026-10-25, benchmark counts): the stored lstatus series
+        # are the counts, with requests of their own, so the failed rate
+        # request of men leaves the stored counts as they are. It asserted the
+        # stored rate {"unemployment_rate": 5.0} of UNE_DEAP_SEX_AGE_RT_A.
         class MenDown(Opener):
             def __call__(self, url):
                 if "UNE_DEAP" in url and "sex=SEX_M" in url:
@@ -397,8 +432,7 @@ class TheFetchTests(unittest.TestCase):
 
         cache = fetch(self.root, MenDown(wdi=WDI, ilostat=ILOSTAT))["cache"]
         self.assertEqual(1, cache["failed_requests"])
-        self.assertEqual({"unemployment_rate": 5.0},
-                         values(series(cache, "ILOSTAT UNE_DEAP_SEX_AGE_RT_A")))
+        self.assertEqual("found", series(cache, "ILOSTAT UNE_TUNE_SEX_AGE_NB_A")["status"])
         # (C) A failed WDI request fails every WDI series.
         cache = fetch(self.root, Opener(wdi={"SP.POP.TOTL": [(2024, 1.0)]},
                                         ilostat=ILOSTAT))["cache"]
@@ -451,10 +485,14 @@ class TheTableTests(unittest.TestCase):
         def ids(variable):
             return [(item["source"], item["id"]) for item in shortlist.series_of(variable)]
 
+        # CHANGED (2026-10-25, benchmark counts): the four count series of
+        # ILOSTAT in place of the three rate series. Owner, 2026-10-25: "So
+        # can we pull the counts instead of the percent".
         self.assertEqual([("WDI", "SL.UEM.TOTL.ZS"), ("WDI", "SL.EMP.TOTL.SP.ZS"),
-                          ("ILOSTAT", "UNE_DEAP_SEX_AGE_RT_A"),
-                          ("ILOSTAT", "EMP_DWAP_SEX_AGE_RT_A"),
-                          ("ILOSTAT", "EAP_DWAP_SEX_AGE_RT_A")], ids("lstatus"))
+                          ("ILOSTAT", "EMP_TEMP_SEX_AGE_NB_A"),
+                          ("ILOSTAT", "UNE_TUNE_SEX_AGE_NB_A"),
+                          ("ILOSTAT", "EAP_TEAP_SEX_AGE_NB_A"),
+                          ("ILOSTAT", "POP_XWAP_SEX_AGE_NB_A")], ids("lstatus"))
         self.assertEqual([("ILOSTAT", "EMP_TEMP_SEX_OCU_NB_A")], ids("occup"))
         self.assertEqual([("WDI", "SP.URB.TOTL.IN.ZS")], ids("urban"))
         self.assertEqual([("WDI", "SP.POP.TOTL.FE.ZS")], ids("male"))
@@ -508,9 +546,14 @@ class TheTableTests(unittest.TestCase):
             "industrycat10": ["agriculture", "industry", "services"],
             "occup": [f"occup_{code}" for code in range(1, 11)],
             "urban": ["urban"], "male": ["female"]}, keys)
+        # CHANGED (2026-10-25, benchmark counts): lstatus has the four count
+        # series of ILOSTAT in place of UNE_DEAP_SEX_AGE_RT_A,
+        # EMP_DWAP_SEX_AGE_RT_A and EAP_DWAP_SEX_AGE_RT_A. The other
+        # variables do not change.
         self.assertEqual(
-            ["WDI SL.UEM.TOTL.ZS", "WDI SL.EMP.TOTL.SP.ZS", "ILOSTAT UNE_DEAP_SEX_AGE_RT_A",
-             "ILOSTAT EMP_DWAP_SEX_AGE_RT_A", "ILOSTAT EAP_DWAP_SEX_AGE_RT_A",
+            ["WDI SL.UEM.TOTL.ZS", "WDI SL.EMP.TOTL.SP.ZS", "ILOSTAT EMP_TEMP_SEX_AGE_NB_A",
+             "ILOSTAT UNE_TUNE_SEX_AGE_NB_A", "ILOSTAT EAP_TEAP_SEX_AGE_NB_A",
+             "ILOSTAT POP_XWAP_SEX_AGE_NB_A",
              "WDI SE.PRM.CUAT.ZS", "WDI SE.SEC.CUAT.UP.ZS",
              "ILOSTAT POP_XWAP_SEX_AGE_EDU_NB_A", "WDI SL.AGR.EMPL.ZS", "WDI SL.IND.EMPL.ZS",
              "WDI SL.SRV.EMPL.ZS", "ILOSTAT EMP_TEMP_SEX_ECO_NB_A",
