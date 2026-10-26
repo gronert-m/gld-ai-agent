@@ -607,16 +607,22 @@ def stored(cache: Mapping[str, Any] | None, variable: str) -> list[dict[str, Any
 
 
 def _table_held(block: Mapping[str, Any], variable: str) -> bool:
-    """True when the block holds the counts of the count table of one
-    variable, or the variable has no count table. A cache from before
-    2026-10-25 has no entry of the lstatus count series, and its educat7 and
-    empstat entries keep no counts."""
-    for item in table_series(variable):
+    """False when the block is of a fetch from before 2026-10-25 for the
+    count table of one variable: it holds a rate series of REPLACED and no
+    count series (lstatus), or an entry with a value and no counts (educat7,
+    empstat). True otherwise, also for a variable with no count table. A
+    series that the block does not hold at all (a hand-edit) is no value, as
+    in stored()."""
+    items = table_series(variable)
+    if not any(isinstance(block.get(key(item)), Mapping) for item in items) and any(
+            isinstance(block.get(key(old)), Mapping)
+            for old in REPLACED if old["variable"] == variable):
+        return False
+    for item in items:
         entry = block.get(key(item))
-        if not isinstance(entry, Mapping):
-            return False
         field = "by_year" if item["fetch"] == "count" else "counts"
-        if entry.get("status") == FOUND and not isinstance(entry.get(field), Mapping):
+        if isinstance(entry, Mapping) and entry.get("status") == FOUND \
+                and not isinstance(entry.get(field), Mapping):
             return False
     return True
 
@@ -659,7 +665,8 @@ def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
     if not _table_held(block, variable):
         return {"held": False}
     items = table_series(variable)
-    entries = [block.get(key(item)) for item in items]
+    entries = [block.get(key(item)) if isinstance(block.get(key(item)), Mapping) else {}
+               for item in items]
     statuses = [{"source": item["source"], "id": item["id"],
                  "status": entry.get("status") if entry.get("status") in {
                      FOUND, NONE, FAILED} else NONE}

@@ -267,6 +267,16 @@ class TheOldCacheTests(unittest.TestCase):
         self.assertIn("EMP_TEMP_SEX_AGE_NB_A", found)
         self.assertNotIn("UNE_DEAP_SEX_AGE_RT_A", found)
 
+    def test_a_block_with_no_series_of_the_table_is_no_value(self):
+        # (W) A block with neither the count series nor the rate series of
+        # before (a hand-edit) is not a fetch of before: the counts are held,
+        # and each count series is no value, as in stored().
+        edited = {"year": 2024, "sources": {}, shortlist.BLOCK: {"urls": [], "series": {}}}
+        self.assertTrue(shortlist.counts_held(edited))
+        table = shortlist.count_table(edited, "lstatus", 2024, 5)
+        self.assertEqual(("none", ["none"] * 4), (table["status"], [
+            item["status"] for item in table["series"]]))
+
     def test_a_hand_edit_that_is_not_a_number_is_no_value(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = fetch(Path(folder), ilo.Opener(wdi=WDI))["cache"]
