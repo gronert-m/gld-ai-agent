@@ -100,8 +100,11 @@ class TheFetchLineTests(unittest.TestCase):
         # CHANGED (2026-10-08, empstat benchmark): 14 web requests, with the
         # request of its own of the empstat series of ILOSTAT. It said "1 of
         # 13". Owner, 2026-10-08: "how about self-employed, etc???".
+        # CHANGED (2026-10-25, benchmark counts): 16 web requests, with the 2
+        # more requests of the lstatus counts. It said "1 of 14". Owner,
+        # 2026-10-25: "So can we pull the counts instead of the percent".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 0 of 9, "
-                          "ILOSTAT 3 of 11, 1 of 14 web requests failed",
+                          "ILOSTAT 3 of 11, 1 of 16 web requests failed",
                           "  WDI did not answer; the population comes from ILOSTAT "
                           "(UN estimates)."], lines)
         cache = benchmarks.read_cache(self.cache)
@@ -127,8 +130,11 @@ class TheFetchLineTests(unittest.TestCase):
         # CHANGED (2026-10-08, empstat benchmark): 14 web requests, with the
         # request of its own of the empstat series of ILOSTAT. It said "3 of
         # 13". Owner, 2026-10-08: "how about self-employed, etc???".
+        # CHANGED (2026-10-25, benchmark counts): 16 web requests, with the 2
+        # more requests of the lstatus counts. It said "3 of 14". Owner,
+        # 2026-10-25: "So can we pull the counts instead of the percent".
         self.assertEqual(["flag  benchmark fetch: no WDI population within 5 years of "
-                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 3 of 14 web requests "
+                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 3 of 16 web requests "
                           "failed. The weight card shows no population."], lines)
         self.assertFalse(benchmarks.holds_population(benchmarks.read_cache(self.cache)))
         self.assertTrue(bt.needs_fetch(self.survey))
@@ -144,8 +150,11 @@ class TheFetchLineTests(unittest.TestCase):
         # CHANGED (2026-10-08, empstat benchmark): 14 web requests, with the
         # request of its own of the empstat series of ILOSTAT. It said "2 of
         # 13". Owner, 2026-10-08: "how about self-employed, etc???".
+        # CHANGED (2026-10-25, benchmark counts): 16 web requests, with the 2
+        # more requests of the lstatus counts. It said "2 of 14". Owner,
+        # 2026-10-25: "So can we pull the counts instead of the percent".
         self.assertEqual(["flag  benchmark fetch: no WDI population within 5 years of "
-                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 2 of 14 web requests "
+                          "2024, WDI 0 of 9, ILOSTAT 3 of 11, 2 of 16 web requests "
                           "failed. The weight card shows no population.",
                           "  WDI did not answer; the population aged 15+ comes from "
                           "ILOSTAT (UN estimates)."], lines)
