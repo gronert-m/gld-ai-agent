@@ -310,13 +310,127 @@ class TheTotalTests(unittest.TestCase):
         for ours in (1_001_000, 999_000):
             self.assertIn(sc.SAME_TOTAL + sc.SAME_TAIL, self.text(self.counts(ours)))
         # (C) 1,001 people is above 0.1%: a different total, both ways.
+        # CHANGED (2026-10-25, benchmark counts, fix round 2): the percent is
+        # "0.1001", not "0.10". "0.10" read as the 0.1% limit of the same total.
         for ours in (1_001_001, 998_999):
             text = self.text(self.counts(ours))
             self.assertNotIn("same total", text)
-            self.assertIn("different total: ours differs from the ILO total by 0.10% "
+            self.assertIn("different total: ours differs from the ILO total by 0.1001% "
                           "(1,001 people), so the weights or the survey round differ. "
                           "Compare the shares, not the counts.", text)
         self.assertIn("by 5.0% (50,000 people)", self.text(self.counts(950_000)))
+        # Added (2026-10-25, benchmark counts, fix round 2). (W) A percent
+        # below 1 that 2 decimals show above the limit keeps 2 decimals.
+        self.assertIn("by 0.25% (2,500 people)", self.text(self.counts(1_002_500)))
+
+
+def wide_counts(variable, ours, ilo, *, shares=True):
+    """A count record of a large invented country: the rows of the variable,
+    with the people ``ours`` and ``ilo`` in turn, and shares of 100.0 and
+    0.5 (the widest share cells)."""
+    spec = shortlist.COUNT_TABLES[variable]
+    rows = [{"key": row["key"], "label": row["label"], "isced": row.get("isced"),
+             "shown": row.get("shown"), "ours": mine, "ilo": published, "small": False}
+            for row, mine, published in zip(spec["rows"], ours, ilo)]
+    return {"source": "ILOSTAT", "year": 2024, "year_flag": None, "ids": ["X_A"],
+            "words": None, "data_source": "BA:1", "head": spec["head"],
+            "total_label": spec["total"],
+            "code_heads": list(spec["code_heads"]) if spec["code_heads"] else None,
+            "label_width": spec["label_width"], "gap_width": spec["gap_width"],
+            "total": {"ours": sum(ours), "ilo": sum(ilo)}, "rows": rows, "extra": [],
+            "blank": None, "shares_head": spec["shares_head"],
+            "shares": [{"key": share["key"], "label": share["label"],
+                        "flag": share["flag"], "ours": 100.0, "ilo": 0.5}
+                       for share in spec["shares"]] if shares else [],
+            "limit_flag": spec["limit_flag"], "same_tail": spec["same_tail"],
+            "note": spec["note"], "group6": False, "group6_row": None,
+            "people": spec["people"]}
+
+
+# Invented countries at the scale of real ones (Added 2026-10-25, benchmark
+# counts, fix round 2). The people have 8 to 12 digits, and the row gaps 7
+# to 12 digits.
+WIDE = {
+    "empstat 48 million employed": ("empstat",
+        [30_000_000, 2_000_000, 1_500_000, 13_000_000, 1_700_000],
+        [28_800_000, 2_100_000, 1_400_000, 12_500_000, 3_000_000]),
+    "empstat 550 million employed": ("empstat",
+        [130_000_000, 60_000_000, 9_000_000, 280_000_000, 71_000_000],
+        [125_000_000, 75_000_000, 8_000_000, 270_000_000, 72_000_000]),
+    "educat7 180 million aged 25+": ("educat7",
+        [12_000_000, 60_000_000, 70_000_000, 15_000_000, 23_000_000],
+        [10_500_000, 62_000_000, 68_000_000, 16_000_000, 23_500_000]),
+    "educat7 with weights 1,000 times too large": ("educat7",
+        [120_000_000_000, 600_000_000_000, 70_000_000_000, 150_000_000_000,
+         230_000_000_000],
+        [100_000_000, 600_000_000, 70_000_000, 150_000_000, 80_000_000]),
+    "lstatus 1 billion aged 15+": ("lstatus",
+        [550_000_000, 25_000_000, 425_000_000], [540_000_000, 30_000_000, 430_000_000]),
+}
+
+
+class TheWidthTests(unittest.TestCase):
+    """Item 10 for any size of country (Added 2026-10-25, benchmark counts,
+    fix round 2). Before, a table of a country with 10 million people or
+    more, or with a row gap of 1 million or more, passed 99 columns."""
+
+    def test_every_size_fits_the_plain_and_the_styled_card(self):
+        for name, (variable, ours, ilo) in WIDE.items():
+            for shares in (True, False):
+                with self.subTest(case=name, shares=shares):
+                    lines = sc.count_lines("! ", wide_counts(variable, ours, ilo,
+                                                             shares=shares), variable)
+                    widest = max(len(line) for line in lines)
+                    # (C) The plain card adds the label column (11), and the
+                    # styled card 2 more columns.
+                    self.assertLessEqual(proposal_review.CARD_LABEL + widest,
+                                         proposal_review.LINE_LIMIT)
+                    self.assertLessEqual(proposal_review.CARD_LABEL + 2 + widest,
+                                         proposal_review.LINE_LIMIT)
+                    self.assertFalse(any("..." in line for line in lines))
+
+    def test_whole_people_when_they_fit(self):
+        # (W) 48 million employed and a gap of 1.2 million fit in whole people.
+        variable, ours, ilo = WIDE["empstat 48 million employed"]
+        lines = sc.count_lines("! ", wide_counts(variable, ours, ilo), variable)
+        self.assertEqual(["paid", "employee", "1", "1", "30,000,000", "28,800,000",
+                          "+1,200,000", "+4.2%"], lines[2].split())
+        self.assertFalse(any("the table shows the counts" in line for line in lines))
+        # (W) 1 billion aged 15+ fits in whole people.
+        variable, ours, ilo = WIDE["lstatus 1 billion aged 15+"]
+        lines = sc.count_lines("! ", wide_counts(variable, ours, ilo), variable)
+        self.assertEqual(["total", "aged", "15+", "1,000,000,000", "1,000,000,000", "0",
+                          "0.0%"], lines[1].split())
+
+    def test_thousands_and_millions_when_people_do_not_fit(self):
+        # (C) 180 million aged 25+ in whole people is 88 columns: the table
+        # shows thousands, and one line says so. The gap % comes from the
+        # whole counts (1,500,000 / 10,500,000 = 14.3%).
+        variable, ours, ilo = WIDE["educat7 180 million aged 25+"]
+        lines = sc.count_lines("! ", wide_counts(variable, ours, ilo), variable)
+        self.assertEqual(["less", "than", "primary", "X,", "0", "1-2", "12,000", "10,500",
+                          "+1,500", "+14.3%"], lines[2].split())
+        text = " ".join(" ".join(lines).split())
+        self.assertIn("the table shows the counts in thousands of people, because the "
+                      "whole numbers do not fit the screen.", text)
+        # The total lines keep the whole people.
+        self.assertIn("same total: ours is within 0.1%", text)
+        # (C) Weights 1,000 times too large: millions, and the gap % is
+        # ">+999%" so that its column stays narrow.
+        variable, ours, ilo = WIDE["educat7 with weights 1,000 times too large"]
+        lines = sc.count_lines("! ", wide_counts(variable, ours, ilo), variable)
+        self.assertEqual(["total", "aged", "25+", "1,170,000", "1,000", "+1,169,000",
+                          ">+999%"], lines[1].split())
+        self.assertIn("counts in millions of people", " ".join(" ".join(lines).split()))
+        self.assertIn("(1,169,000,000,000 people)", " ".join(" ".join(lines).split()))
+
+    def test_the_unit_rounds_half_away_from_zero(self):
+        self.assertEqual([2, -2, 1, -1, 0, None], [
+            sc._in_unit(1_500, 1_000), sc._in_unit(-1_500, 1_000),
+            sc._in_unit(1_499, 1_000), sc._in_unit(-1_499, 1_000),
+            sc._in_unit(499, 1_000), sc._in_unit(None, 1_000)])
+        self.assertEqual(">+999%", sc._percent_text(999.95))
+        self.assertEqual("+999.9%", sc._percent_text(999.94))
 
 
 def flag_counts(rows, shares, *, ours_total=1_000_000, variable_rows=None):
@@ -608,7 +722,7 @@ class TheCardTests(CountCase):
     """Item 9 and the card: the count table comes first, then the WDI table
     of before; the cards of the other variables do not change."""
 
-    def card(self, variable, *, styled=False):
+    def card(self, variable, *, styled=False, data=None):
         folder = Path(self._tmp.name) / "Work" / "harmonization"
         root = folder / "variables" / variable / "attempts" / "a1"
         root.mkdir(parents=True)
@@ -616,7 +730,7 @@ class TheCardTests(CountCase):
                                           encoding="utf-8")
         (folder / benchmarks.CACHE_NAME).write_text(json.dumps(fixture_cache()),
                                                     encoding="utf-8")
-        values, weights, ages = DATA[variable]
+        values, weights, ages = data or DATA[variable]
         bt.register(bt.RunContext(survey=folder, folder=folder, country="GEO", year=2024,
                                   lookups=True, opener=None,
                                   store=Store(weight=weights, age=ages)))
@@ -674,6 +788,29 @@ class TheCardTests(CountCase):
                     self.assertEqual(proposal_review.LINE_LIMIT, widest)
                 for line in lines:
                     self.assertNotIn("...", line)
+
+    def test_a_large_country_fits_the_styled_screen(self):
+        # Added (2026-10-25, benchmark counts, fix round 2). Invented weights
+        # give 48.2 million employed and 182.5 million aged 25+ against the
+        # GEO values of ILOSTAT. (C) No line of the styled card passes
+        # LINE_LIMIT.
+        large = {"empstat": column([([1], 40, 750_000.0), ([2], 40, 50_000.0),
+                                    ([3], 40, 37_500.0), ([4], 40, 325_000.0),
+                                    ([5], 40, 42_500.0)]),
+                 "educat7": column([([1, 2], 40, 300_000.0), ([3, 4], 40, 1_500_000.0),
+                                    ([5], 40, 1_750_000.0), ([6], 40, 375_000.0),
+                                    ([7], 40, 637_500.0)])}
+        for variable, data in large.items():
+            with self.subTest(variable=variable):
+                bt.clear()
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(self._tmp.cleanup)
+                lines = self.card(variable, styled=True, data=data)
+                self.assertTrue(any("ILOSTAT 2024" in line for line in lines))
+                self.assertLessEqual(max(len(line) for line in lines),
+                                     proposal_review.LINE_LIMIT)
+                self.assertFalse(any("..." in line for line in lines))
 
     def test_the_other_variables_have_no_count_table(self):
         # (C) Only the three variables of the scope have a count table.

@@ -50,9 +50,15 @@ What changed: the stored comparison of three cards now starts with a
   above 0.3 points, and, with a same total, each count row with a gap above
   1%. The check uses the gap before it is rounded, so a gap of 0.34 points
   flags and the line says "0.34 points".
-- Every line fits 99 columns on the colored screen too. For this, the column
-  "ours" of the `educat7` and `empstat` tables is 1 column narrower than in
-  the approved mockups.
+- Every line fits 99 columns on the colored screen too, for a country of any
+  size. For this, the column "ours" of the `educat7` and `empstat` tables is
+  1 column narrower than in the approved mockups. A table of a large country
+  first takes the space between its columns. When the whole numbers still do
+  not fit, the table shows the counts in thousands of people, or in
+  millions, and one line says so. The gap in percent always comes from the
+  whole counts. A gap of 1,000% or more shows as ">+999%".
+- A different total below 1% shows the decimals that put it above the 0.1%
+  limit, for example "0.1001%", not "0.10%".
 - A row of fewer than 30 people shows "-", and one line names it. People
   with a blank result get their own row ("no lstatus"), which is not in the
   total.

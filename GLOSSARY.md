@@ -2666,7 +2666,9 @@ the ISCED-11 levels (aged 25+). `empstat` uses the ICSE-93 statuses of the
 employed (aged 15+). The shares below the table come from the same counts. A
 row of fewer than 30 people shows "-" for ours and its gaps. People with a
 blank result get their own row ("no lstatus"), and that row is not in the
-total of ours. The WDI tables stay percents.
+total of ours. The WDI tables stay percents. When the whole numbers of a
+large country do not fit 99 columns, the table shows the counts in thousands
+of people, or in millions, and one line says so.
 
 **Same total.** The test that ours and ILOSTAT count the same people
 (2026-10-25). Ours total and the ILOSTAT total differ by at most 0.1% of the

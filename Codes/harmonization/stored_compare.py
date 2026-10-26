@@ -133,6 +133,11 @@ COUNTS_DUE = ("no count table: benchmarks.json is from before the counts. The ne
 NO_COMMON = ("{source} {ids}: no year with every count within {window} years of "
              "{year}")
 PUBLISHED = "published in thousands"
+# The units of a count table, and the line of a table that does not show
+# whole people (Added 2026-10-25, benchmark counts, fix round 2).
+UNITS = {1: "people", 1_000: "thousands", 1_000_000: "millions"}
+UNIT_LINE = ("the table shows the counts in {unit} of people, because the whole "
+             "numbers do not fit the screen.")
 # A count row flags above 1% of its ILOSTAT value, with a same total only. A
 # share flags above 0.3 points. The total is the same within 0.1%.
 COUNT_LIMIT = 1.0
@@ -515,9 +520,72 @@ def _percent_of(gap: Any, published: Any) -> float | None:
 
 
 def _percent_text(value: float | None) -> str:
+    """A gap in percent to one decimal. A gap of 1,000% or more is
+    ">+999%", so that the column keeps a small width (Added 2026-10-25,
+    benchmark counts, fix round 2)."""
     if value is None:
         return "-"
+    if round(value, 1) >= 1000:
+        return ">+999%"
     return "0.0%" if round(value, 1) == 0 else f"{value:+.1f}%"
+
+
+def _in_unit(value: Any, unit: int) -> Any:
+    """A count in a unit of people, rounded half away from zero; any other
+    value as it is."""
+    if not isinstance(value, int) or isinstance(value, bool) or unit == 1:
+        return value
+    whole = (abs(value) * 2 + unit) // (2 * unit)
+    return whole if value >= 0 else -whole
+
+
+def _fit(counts: Mapping[str, Any], table: Sequence[tuple[str, str, str, Any, Any]],
+         share_cells: Sequence[tuple[str, str, str, str]], bench: str, heads: bool
+         ) -> tuple[int, list[tuple[str, ...]], tuple[int, int, int, int, int]]:
+    """(the unit, the cells, the widths of the label, ours, ILOSTAT, gap and
+    gap % columns) of a count table that fits TABLE_WIDTH (Added
+    2026-10-25, benchmark counts, fix round 2).
+
+    The table first uses the widths of the mockups. A wider table takes
+    the columns from the column "ours", then from the columns ILOSTAT, gap
+    and gap % and the label column, each down to its widest text and 1
+    space. When the people still do not fit, the table shows the counts
+    in thousands of people, then in millions. The gap % always comes from
+    the full counts."""
+    labels = [len(str(counts.get("head"))), len(str(counts.get("shares_head"))),
+              *(len(row[0]) for row in table), *(len(cell[0]) for cell in share_cells)]
+    codes = 13 if heads else 0
+    for unit in UNITS:
+        cells = []
+        for label, isced, shown, mine, published in table:
+            gap = (mine - published if isinstance(mine, int) and isinstance(published, int)
+                   else None)
+            cells.append((label, isced, shown, _people(_in_unit(mine, unit)),
+                          _people(_in_unit(published, unit)), _signed(_in_unit(gap, unit)),
+                          _percent_text(_percent_of(gap, published))))
+        widths = [
+            max([int(counts.get("label_width") or 30), *labels]),
+            max([11, *(len(cell[3]) + 2 for cell in cells)]),
+            max([14, len(bench) + 2, *(len(cell[4]) + 2 for cell in cells)]),
+            max([int(counts.get("gap_width") or 9), *(len(cell[5]) + 1 for cell in cells)]),
+            max([8, *(len(cell[6]) + 1 for cell in cells)])]
+        least = [
+            max(labels),
+            max([len("ours"), *(len(cell[3]) for cell in cells),
+                 *(len(cell[1]) for cell in share_cells)]) + 1,
+            max([len(bench), *(len(cell[4]) for cell in cells),
+                 *(len(cell[2]) for cell in share_cells)]) + 1,
+            max([len("gap"), *(len(cell[5]) for cell in cells),
+                 *(len(cell[3]) for cell in share_cells)]) + 1,
+            max([len("gap %"), *(len(cell[6]) for cell in cells)]) + 1]
+        for index in (1, 2, 3, 4, 0):
+            over = codes + sum(widths) - TABLE_WIDTH
+            if over <= 0:
+                break
+            widths[index] = max(least[index], widths[index] - over)
+        if codes + sum(widths) <= TABLE_WIDTH or unit == max(UNITS):
+            return unit, cells, tuple(widths)
+    raise AssertionError("UNITS is empty")
 
 
 def _share_gap(mine: Any, published: Any) -> str:
@@ -565,29 +633,18 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
                row.get("ilo")) for row in extra]
     if blank is not None:
         table.append(("  " + str(blank.get("label")), "", "", blank.get("ours"), None))
-    cells = []
-    for label, isced, shown, mine, published in table:
-        gap = (mine - published if isinstance(mine, int) and isinstance(published, int)
-               else None)
-        cells.append((label, isced, shown, _people(mine), _people(published), _signed(gap),
-                      _percent_text(_percent_of(gap, published))))
-    width = max([int(counts.get("label_width") or 30), len(str(counts.get("head"))),
-                 len(str(counts.get("shares_head"))),
-                 *(len(cell[0]) for cell in cells),
-                 *(len(str(row.get("label"))) for row in shares)])
-    mine_w = max([11, *(len(cell[3]) + 2 for cell in cells)])
-    bench_w = max([14, len(bench) + 2, *(len(cell[4]) + 2 for cell in cells)])
-    gap_w = max([int(counts.get("gap_width") or 9), *(len(cell[5]) + 1 for cell in cells)])
-    percent_w = max([8, *(len(cell[6]) + 1 for cell in cells)])
-    # CHANGED (2026-10-25, benchmark counts, fix round 1): the styled screen
-    # puts 2 columns before the label column, so a table line holds at most
-    # LINE_LIMIT - 2 - 11 = TABLE_WIDTH columns. A wider table takes the
-    # columns from the column "ours", down to 1 space before its widest
-    # value. The educat7 and empstat tables of the mockups were 87 columns,
-    # so their column "ours" is 1 column narrower than in the mockups.
-    wide = width + (13 if heads else 0) + mine_w + bench_w + gap_w + percent_w
-    least = max([len("ours"), *(len(cell[3]) for cell in cells)]) + 1
-    mine_w = max(least, mine_w - max(wide - TABLE_WIDTH, 0))
+    share_cells = [(str(row.get("label")), _cell(row.get("ours")), _cell(row.get("ilo")),
+                    _share_gap(row.get("ours"), row.get("ilo"))) for row in shares]
+    # CHANGED (2026-10-25, benchmark counts, fix rounds 1 and 2): the styled
+    # screen puts 2 columns before the label column, so a table line holds
+    # at most LINE_LIMIT - 2 - 11 = TABLE_WIDTH columns. _fit takes the
+    # columns from the column "ours" first, then from the other columns,
+    # and shows the counts in thousands or in millions when the people do
+    # not fit. The educat7 and empstat tables of the mockups were 87
+    # columns, so their column "ours" is 1 column narrower than in the
+    # mockups.
+    unit, cells, (width, mine_w, bench_w, gap_w, percent_w) = _fit(
+        counts, table, share_cells, bench, bool(heads))
     codes = f"{heads[0]:>5}{heads[1]:>8}" if heads else ""
     blank_codes = " " * 13 if heads else ""
     out = [f"{str(counts.get('head')):<{width}}{codes}{'ours':>{mine_w}}{bench:>{bench_w}}"
@@ -600,10 +657,9 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
         out.append("")
         out.append(f"{str(counts.get('shares_head')):<{width}}{blank_codes}"
                    f"{'ours':>{mine_w}}{bench:>{bench_w}}{'gap':>{gap_w}}")
-        for row in shares:
-            out.append(f"{str(row.get('label')):<{width}}{blank_codes}"
-                       f"{_cell(row.get('ours')):>{mine_w}}{_cell(row.get('ilo')):>{bench_w}}"
-                       f"{_share_gap(row.get('ours'), row.get('ilo')):>{gap_w}}")
+        for label, mine, published, gap in share_cells:
+            out.append(f"{label:<{width}}{blank_codes}"
+                       f"{mine:>{mine_w}}{published:>{bench_w}}{gap:>{gap_w}}")
     out.append("")
     said = ", ".join(str(item) for item in counts.get("ids") or [])
     if counts.get("words"):
@@ -611,6 +667,8 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     survey = _survey_words(counts.get("data_source"))
     out += _fold(f"source  {counts.get('source')} {said} ("
                  + (f"{survey}, " if survey else "") + PUBLISHED + ")")
+    if unit > 1:
+        out += _fold(UNIT_LINE.format(unit=UNITS[unit]))
     if counts.get("year_flag"):
         out.append(flag + str(counts["year_flag"]))
     mine, published = total.get("ours"), total.get("ilo")
@@ -622,8 +680,12 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
             out += _fold(SAME_TOTAL + (SAME_TAIL if counts.get("same_tail") else ""))
         else:
             percent = 100.0 * abs(gap) / published
+            # CHANGED (2026-10-25, benchmark counts, fix round 2): a percent
+            # below 1 gets the decimals that show it above the 0.1% limit.
+            # Before, 1,001 people of 1,000,000 read "0.10%", as the limit.
             out += _fold(DIFFERENT_TOTAL.format(
-                percent=f"{percent:.1f}" if percent >= 1 else f"{percent:.2f}",
+                percent=f"{percent:.1f}" if percent >= 1
+                else _above(percent, 100.0 / TOTAL_LIMIT, first=2),
                 people=f"{abs(gap):,}"))
     if counts.get("limit_flag"):
         text = _limit_text(counts, rows, shares, bool(same))
@@ -646,10 +708,11 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     return out
 
 
-def _above(value: float, limit: float) -> str:
-    """A gap above a limit as text: one decimal, or more decimals when one
-    decimal reads as the limit or less (0.34 points is "0.34", not "0.3")."""
-    for decimals in range(1, 10):
+def _above(value: float, limit: float, first: int = 1) -> str:
+    """A gap above a limit as text: ``first`` decimals, or more decimals
+    when they read as the limit or less (0.34 points is "0.34", not
+    "0.3")."""
+    for decimals in range(first, 10):
         text = f"{value:.{decimals}f}"
         if float(text) > limit:
             return text
