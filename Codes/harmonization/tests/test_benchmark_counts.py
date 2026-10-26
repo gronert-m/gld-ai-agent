@@ -24,6 +24,7 @@ import io
 import json
 from pathlib import Path
 import random
+import re
 import socket
 import sys
 import tempfile
@@ -45,6 +46,9 @@ import proposal_review  # noqa: E402
 import section_session  # noqa: E402
 import shortlist  # noqa: E402
 import stored_compare as sc  # noqa: E402
+import theme  # noqa: E402
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 _HELD_SOCKET = None
 
@@ -128,6 +132,10 @@ DATA = {"lstatus": LSTATUS, "educat7": EDUCAT7, "empstat": EMPSTAT}
 # name only some of those rows: unemployed (-13.0%) is not in the lstatus
 # mockup, and paid employee (+1.5%, share +0.8), non-paid employee (-5.4%)
 # and employer (+1.7%) are not in the empstat mockup.
+# CHANGED (2026-10-25, benchmark counts, fix round 1): the column "ours" of
+# the educat7 and empstat tables is 10 wide, not 11 as in the mockups. The
+# mockup lines are 87 columns after the label column, and the styled screen
+# adds 2, so they were 100 columns, above LINE_LIMIT (99).
 LSTATUS_BLOCK = """\
 COMPARE    stored series, computed by code (no tokens)
            people aged 15+                      ours  ILOSTAT 2024       gap   gap %
@@ -150,17 +158,17 @@ COMPARE    stored series, computed by code (no tokens)
            ours: the result of this card with the approved weight, aged 15+"""
 EDUCAT7_BLOCK = """\
 COMPARE    stored series, computed by code (no tokens)
-           people aged 25+                 ISCED educat7       ours  ILOSTAT 2024      gap   gap %
-           total aged 25+                                 2,590,400     2,590,616     -216    0.0%
-             less than primary              X, 0     1-2     11,000        10,493     +507   +4.8%
-             primary or lower secondary      1-2     3-4    160,200       157,567   +2,633   +1.7%
-             upper secondary                   3       5  1,040,000     1,052,796  -12,796   -1.2%
-             post-secondary, short tertiary  4-5       6    505,000       496,631   +8,369   +1.7%
-             bachelor or more                6-8       7    874,200       873,129   +1,071   +0.1%
+           people aged 25+                 ISCED educat7      ours  ILOSTAT 2024      gap   gap %
+           total aged 25+                                2,590,400     2,590,616     -216    0.0%
+             less than primary              X, 0     1-2    11,000        10,493     +507   +4.8%
+             primary or lower secondary      1-2     3-4   160,200       157,567   +2,633   +1.7%
+             upper secondary                   3       5 1,040,000     1,052,796  -12,796   -1.2%
+             post-secondary, short tertiary  4-5       6   505,000       496,631   +8,369   +1.7%
+             bachelor or more                6-8       7   874,200       873,129   +1,071   +0.1%
 
-           shares from the counts                              ours  ILOSTAT 2024      gap
-           at least completed primary                          99.6          99.6      0.0
-           at least upper secondary                            93.4          93.5     -0.1
+           shares from the counts                             ours  ILOSTAT 2024      gap
+           at least completed primary                         99.6          99.6      0.0
+           at least upper secondary                           93.4          93.5     -0.1
 
            source  ILOSTAT POP_XWAP_SEX_AGE_EDU_NB_A, ISCED-11 levels (labour force survey,
              published in thousands)
@@ -172,20 +180,20 @@ COMPARE    stored series, computed by code (no tokens)
            ours: the result of this card with the approved weight, aged 25+"""
 EMPSTAT_BLOCK = """\
 COMPARE    stored series, computed by code (no tokens)
-           employed aged 15+                ICSE empstat       ours  ILOSTAT 2024      gap   gap %
-           total employed aged 15+                        1,821,200     1,821,308     -108    0.0%
-             paid employee                     1       1    975,000       960,393  +14,607   +1.5%
-             non-paid employee                 5       2     80,100        84,633   -4,533   -5.4%
-             employer                          2       3     45,000        44,258     +742   +1.7%
-             self-employed                     3       4    720,500       312,583 +407,917 +130.5%
-             other                          4, 6       5        600       419,440 -418,840  -99.9%
+           employed aged 15+                ICSE empstat      ours  ILOSTAT 2024      gap   gap %
+           total employed aged 15+                       1,821,200     1,821,308     -108    0.0%
+             paid employee                     1       1   975,000       960,393  +14,607   +1.5%
+             non-paid employee                 5       2    80,100        84,633   -4,533   -5.4%
+             employer                          2       3    45,000        44,258     +742   +1.7%
+             self-employed                     3       4   720,500       312,583 +407,917 +130.5%
+             other                          4, 6       5       600       419,440 -418,840  -99.9%
 
-           share of the employed                               ours  ILOSTAT 2024      gap
-           paid employee                                       53.5          52.7     +0.8
-           non-paid employee                                    4.4           4.6     -0.2
-           employer                                             2.5           2.4      0.0
-           self-employed                                       39.6          17.2    +22.4
-           other                                                0.0          23.0    -23.0
+           share of the employed                              ours  ILOSTAT 2024      gap
+           paid employee                                      53.5          52.7     +0.8
+           non-paid employee                                   4.4           4.6     -0.2
+           employer                                            2.5           2.4      0.0
+           self-employed                                      39.6          17.2    +22.4
+           other                                               0.0          23.0    -23.0
 
            source  ILOSTAT EMP_TEMP_SEX_STE_NB_A, ICSE-93 statuses (labour force survey,
              published in thousands)
@@ -355,6 +363,32 @@ class TheFlagTests(unittest.TestCase):
         self.assertEqual("employed differs by 2.0% (limit 1%).", self.flag(flag_counts(
             [("employed", 98_000, 100_000)], [("rate", 60.0, 60.0)])))
 
+    def test_the_limits_use_the_gap_before_it_is_rounded(self):
+        # Added (2026-10-25, benchmark counts, fix round 1). Before, a share gap
+        # of 0.31 to 0.35 points and a count gap of 1.01% to 1.049% gave no flag.
+        # (C) 0.31 points and 1.01% flag. One decimal reads as the limit, so the
+        # flag gives 2 decimals.
+        self.assertEqual("employed differs by 1.01% (limit 1%), the rate by 0.31 points "
+                         "(limit 0.3).", self.flag(flag_counts(
+                             [("employed", 101_010, 100_000)], [("rate", 60.31, 60.0)])))
+        for ours, text in ((60.34, "0.34"), (60.349, "0.35"), (59.66, "0.34"),
+                           (60.36, "0.4")):
+            with self.subTest(ours=ours):
+                self.assertEqual(f"the rate differs by {text} points (limit 0.3).",
+                                 self.flag(flag_counts([("employed", 100_000, 100_000)],
+                                                       [("rate", ours, 60.0)])))
+        for ours, text in ((101_040, "1.04"), (101_049, "1.05"), (98_960, "1.04"),
+                           (101_050, "1.1")):
+            with self.subTest(ours=ours):
+                self.assertEqual(f"employed differs by {text}% (limit 1%).",
+                                 self.flag(flag_counts([("employed", ours, 100_000)],
+                                                       [("rate", 60.0, 60.0)])))
+        # (W) A gap that equals the limit in floating point does not flag.
+        self.assertIsNone(self.flag(flag_counts(
+            [("employed", 99_000, 100_000)], [("rate", 60.4, 60.1)])))
+        self.assertIsNone(self.flag(flag_counts(
+            [("employed", 100_999, 100_000)], [("rate", 60.29, 60.0)])))
+
     def test_a_different_total_never_flags_a_count(self):
         # (C) 5% on a total 2% away: no count in the flag; the share still flags.
         counts = flag_counts([("employed", 105_000, 100_000)], [("rate", 61.0, 60.0)],
@@ -432,13 +466,15 @@ class TheEducationTests(CountCase):
         self.assertEqual(["4-5", "6", "505,000", "496,631", "+8,369", "+1.7%"],
                          next(line for line in lines if "post-secondary" in line).split()[3:])
         # (W) The invented ISCED 9 row, with no ours, inside the published total.
-        # The columns of the mockup: 32, 5, 8, 11, 14, 9 and 8 wide.
-        self.assertEqual(f"{'  level not stated':<32}{'9':>5}{'':>8}{'-':>11}{'12,500':>14}"
+        # The columns: 32, 5, 8, 10, 14, 9 and 8 wide. The column "ours" is 1
+        # column narrower than in the mockup (11), so that the line fits the
+        # styled screen (TheWidthTests).
+        self.assertEqual(f"{'  level not stated':<32}{'9':>5}{'':>8}{'-':>10}{'12,500':>14}"
                          f"{'-':>9}{'-':>8}",
                          next(line for line in lines if "level not stated" in line))
         # The level not stated stays in the published total, so ours differs
         # from it by 12,716 people (0.49%): a different total.
-        self.assertEqual(f"{'total aged 25+':<32}{'':>13}{'2,590,400':>11}{'2,603,116':>14}"
+        self.assertEqual(f"{'total aged 25+':<32}{'':>13}{'2,590,400':>10}{'2,603,116':>14}"
                          f"{'-12,716':>9}{'-0.5%':>8}", lines[2])
         text = " ".join(" ".join(lines).split())
         self.assertIn("different total: ours differs from the ILO total by 0.49% (12,716 "
@@ -447,7 +483,7 @@ class TheEducationTests(CountCase):
         self.assertIn("at least completed primary 99.6 99.6 0.0", text)
         # (W) 35 people with a blank educat7 (weight 100): their own row, not
         # in the total of ours.
-        self.assertEqual(f"{'  no educat7':<32}{'':>5}{'':>8}{'3,500':>11}{'-':>14}"
+        self.assertEqual(f"{'  no educat7':<32}{'':>5}{'':>8}{'3,500':>10}{'-':>14}"
                          f"{'-':>9}{'-':>8}",
                          next(line for line in lines if line.startswith("  no educat7")))
         self.assertIn("no educat7: the people aged 25+ with a blank educat7. This row is "
@@ -572,7 +608,7 @@ class TheCardTests(CountCase):
     """Item 9 and the card: the count table comes first, then the WDI table
     of before; the cards of the other variables do not change."""
 
-    def card(self, variable):
+    def card(self, variable, *, styled=False):
         folder = Path(self._tmp.name) / "Work" / "harmonization"
         root = folder / "variables" / variable / "attempts" / "a1"
         root.mkdir(parents=True)
@@ -590,8 +626,13 @@ class TheCardTests(CountCase):
             self.assertTrue(sc.refresh(Path(self._tmp.name), None, root, section="LBR",
                                        column_loader=None))
         lines: list[str] = []
-        proposal_review._compare_block(plan_page.Screen(say=lines.append), root, variable)
-        return lines
+        screen = plan_page.Screen(say=lines.append)
+        if styled:
+            screen.styled = True
+            screen.glyph_set = "unicode"
+            screen.marks = theme.GLYPH_SETS["unicode"]
+        proposal_review._compare_block(screen, root, variable)
+        return [ANSI.sub("", line) for line in lines]
 
     def test_the_lstatus_card(self):
         lines = self.card("lstatus")
@@ -612,6 +653,27 @@ class TheCardTests(CountCase):
         for line in lines:
             self.assertLessEqual(len(line), proposal_review.LINE_LIMIT)
             self.assertNotIn("...", line)
+
+    def test_every_line_fits_the_styled_screen(self):
+        # Added (2026-10-25, benchmark counts, fix round 1). The styled screen
+        # puts 2 columns before each line of the card. Before, the educat7 and
+        # empstat tables were 100 columns there.
+        for variable in BLOCKS:
+            with self.subTest(variable=variable):
+                bt.clear()
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(self._tmp.cleanup)
+                lines = self.card(variable, styled=True)
+                self.assertTrue(any("ILOSTAT 2024" in line for line in lines))
+                # (C) No line passes LINE_LIMIT, and (W) the widest table line
+                # uses the whole width when the table needs it.
+                widest = max(len(line) for line in lines)
+                self.assertLessEqual(widest, proposal_review.LINE_LIMIT)
+                if variable != "lstatus":
+                    self.assertEqual(proposal_review.LINE_LIMIT, widest)
+                for line in lines:
+                    self.assertNotIn("...", line)
 
     def test_the_other_variables_have_no_count_table(self):
         # (C) Only the three variables of the scope have a count table.

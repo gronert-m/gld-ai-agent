@@ -109,6 +109,9 @@ CHARS_PER_TOKEN = 4
 # The widest stored line: benchmark_tools.CARD_WIDTH, the block less its
 # label column. A longer line folds, and its next lines start 2 columns in.
 _WIDTH = benchmark_tools.CARD_WIDTH
+# The widest line of a count table: LINE_LIMIT (99) less the label column
+# (11) and the indent of the styled screen (2). A table line does not fold.
+TABLE_WIDTH = benchmark_tools.CARD_WIDTH + 2
 # The lines of the count table (Added 2026-10-25, benchmark counts; the
 # mockups of SPEC.md section 2).
 SAME_TOTAL = ("same total: ours is within 0.1% of the ILO total, so the survey and "
@@ -135,6 +138,9 @@ PUBLISHED = "published in thousands"
 COUNT_LIMIT = 1.0
 SHARE_LIMIT = 0.3
 TOTAL_LIMIT = 1000
+# A gap must pass a limit by more than this to flag, so that a floating
+# point gap equal to the limit (60.3 - 60.0) does not flag.
+LIMIT_EPSILON = 1e-9
 
 # The words that a covered message may hold (an allow-list). A message is
 # covered only when each of its words is a request word, a stored source, a
@@ -521,8 +527,7 @@ def _share_gap(mine: Any, published: Any) -> str:
     return "0.0" if gap == 0 else f"{gap:+.1f}"
 
 
-def _points(value: float) -> str:
-    text = f"{value:.1f}"
+def _points(text: str) -> str:
     return text + (" point" if text == "1.0" else " points")
 
 
@@ -574,6 +579,15 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     bench_w = max([14, len(bench) + 2, *(len(cell[4]) + 2 for cell in cells)])
     gap_w = max([int(counts.get("gap_width") or 9), *(len(cell[5]) + 1 for cell in cells)])
     percent_w = max([8, *(len(cell[6]) + 1 for cell in cells)])
+    # CHANGED (2026-10-25, benchmark counts, fix round 1): the styled screen
+    # puts 2 columns before the label column, so a table line holds at most
+    # LINE_LIMIT - 2 - 11 = TABLE_WIDTH columns. A wider table takes the
+    # columns from the column "ours", down to 1 space before its widest
+    # value. The educat7 and empstat tables of the mockups were 87 columns,
+    # so their column "ours" is 1 column narrower than in the mockups.
+    wide = width + (13 if heads else 0) + mine_w + bench_w + gap_w + percent_w
+    least = max([len("ours"), *(len(cell[3]) for cell in cells)]) + 1
+    mine_w = max(least, mine_w - max(wide - TABLE_WIDTH, 0))
     codes = f"{heads[0]:>5}{heads[1]:>8}" if heads else ""
     blank_codes = " " * 13 if heads else ""
     out = [f"{str(counts.get('head')):<{width}}{codes}{'ours':>{mine_w}}{bench:>{bench_w}}"
@@ -632,33 +646,53 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     return out
 
 
+def _above(value: float, limit: float) -> str:
+    """A gap above a limit as text: one decimal, or more decimals when one
+    decimal reads as the limit or less (0.34 points is "0.34", not "0.3")."""
+    for decimals in range(1, 10):
+        text = f"{value:.{decimals}f}"
+        if float(text) > limit:
+            return text
+    return f"{value:.9f}"
+
+
 def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
                 shares: Sequence[Mapping[str, Any]], same: bool) -> str:
     """The limit flag of lstatus and empstat: every count row above 1% of
     its ILOSTAT value (with a same total only) and every share above 0.3
-    points, or "" when there is none. The values are the ones of the table,
-    to one decimal."""
+    points, or "" when there is none.
+
+    CHANGED (2026-10-25, benchmark counts, fix round 1): the check compares
+    the gap before it is rounded. Before, it compared the gap to one
+    decimal, so a share gap of 0.34 points or a count gap of 1.04% gave no
+    flag. The later alignment agent starts at the same limits. LIMIT_EPSILON
+    keeps a gap that equals the limit in floating point (60.3 - 60.0) out
+    of the flag."""
     flagged = []
     for row in rows if same else []:
         mine, published = row.get("ours"), row.get("ilo")
         gap = mine - published if isinstance(mine, int) and isinstance(published, int) \
             else None
         percent = _percent_of(gap, published)
-        if percent is not None and round(abs(percent), 1) > COUNT_LIMIT:
-            flagged.append((str(row.get("key")), str(row.get("label")), abs(percent)))
+        if percent is not None and abs(percent) > COUNT_LIMIT + LIMIT_EPSILON:
+            flagged.append((str(row.get("key")), str(row.get("label")),
+                            _above(abs(percent), COUNT_LIMIT)))
     points = []
     for row in shares:
-        gap = _gap(row.get("ours"), row.get("ilo"))
-        if gap is not None and abs(gap) > SHARE_LIMIT:
-            points.append((str(row.get("key")), str(row.get("flag")), abs(gap)))
+        mine, published = row.get("ours"), row.get("ilo")
+        if not isinstance(mine, (int, float)) or not isinstance(published, (int, float)):
+            continue
+        if abs(mine - published) > SHARE_LIMIT + LIMIT_EPSILON:
+            points.append((str(row.get("key")), str(row.get("flag")),
+                           _above(abs(mine - published), SHARE_LIMIT)))
     pieces = []
     if flagged:
-        items = [f"{flagged[0][1]} differs by {flagged[0][2]:.1f}%"] + \
-            [f"{label} by {value:.1f}%" for _key, label, value in flagged[1:]]
+        items = [f"{flagged[0][1]} differs by {flagged[0][2]}%"] + \
+            [f"{label} by {value}%" for _key, label, value in flagged[1:]]
         pieces.append(_join(items) + " (limit 1%)")
     if points:
         if flagged and [key for key, _l, _v in points] == [key for key, _l, _v in flagged]:
-            numbers = [f"{value:.1f}" for _key, _label, value in points]
+            numbers = [value for _key, _label, value in points]
             unit = " point" if numbers == ["1.0"] else " points"
             pieces.append("and their shares by " + _join(numbers) + unit + " (limit 0.3)")
         else:
