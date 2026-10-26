@@ -76,6 +76,25 @@ class TheBlockTests(unittest.TestCase):
                       "check again.", "invented"):
             self.assertIn(words, folded, words)
 
+    def test_the_block_asks_for_the_facts_of_an_item_under_it(self):
+        # Added (2026-10-26, nested bullets). Owner, 2026-10-26: "it's not
+        # very obvious here that the second and third bullet points are
+        # related to Turk 2021 LFS codebook microdata, that PDF". He chose
+        # option A: the facts of a file go as nested bullets under it.
+        folded = " ".join(BLOCK.split())
+        self.assertIn(
+            "3. If two or more facts belong to one file, variable, survey or "
+            "other item, give the item as a bullet. Put its facts under it as "
+            "bullets indented by two spaces. Put a blank line between two of "
+            "these items. If each item has one fact, give one line for each "
+            "item.", folded)
+        self.assertEqual(1, folded.count("indented by two spaces"))
+
+    def test_the_rules_are_numbered_in_order(self):
+        numbers = [int(found) for found in re.findall(r"^(\d+)\. ", BLOCK,
+                                                       re.M)]
+        self.assertEqual(list(range(1, 21)), numbers)
+
     def test_the_block_follows_its_own_rules(self):
         self.assertNotIn("\u2014", BLOCK)
         for sentence in sentences(BLOCK):

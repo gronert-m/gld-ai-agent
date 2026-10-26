@@ -1331,11 +1331,19 @@ def ask_message(prompt: str, *, color: bool | None = None,
 # The width of a reply on the plain screen: the width of the [s] reply lines
 # (proposal_review.LINE_LIMIT - 6). Added (2026-10-15, reply style).
 REPLY_WIDTH = 93
+# The marks of a bullet in a reply, by its level in the list: "•" for the
+# first level, "-" for the second, then "•" again. Each nested item has a
+# mark that is not the mark of its parent. Added (2026-10-26, nested
+# bullets).
+REPLY_MARKS = ("•", "-")
 # The markdown marks of a reply line. Added (2026-10-15, reply style). A
 # mark is a mark only with a space after it, so ">15 years: 4,512 people"
 # and "#3 is the code" stay as they are.
+# CHANGED (2026-10-26, nested bullets): _ITEM keeps the indent and the mark
+# of an item as groups, and its end is the start of the item text. It
+# matches the same lines as before.
 _FENCE = re.compile(r"^\s{0,3}(?:```|~~~)")
-_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s")
+_ITEM = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])\s+")
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
 _BARE_QUOTE = re.compile(r"^(\s{0,3})>(?=\S)")
 _HEADING_MARK = re.compile(r"^(\s{0,3})#{1,6} (?=\S)")
@@ -1399,14 +1407,23 @@ def _reply_markdown_class():
     Added (2026-10-15, reply style). The owner's rule is no cut on the
     screens ("we don't like trunctation"). A rich without the table
     element of 13.7.1 gets the plain Markdown, because the laptop may have
-    a newer rich."""
+    a newer rich.
+
+    CHANGED (2026-10-26, nested bullets): a bullet takes the mark of its
+    level (REPLY_MARKS), so a nested item has "-" under its "•" parent. A
+    blank line goes between two items of the first level if one of them
+    has a nested list. Owner, 2026-10-26: "it's not very obvious here that
+    the second and third bullet points are related to Turk 2021 LFS
+    codebook microdata, that PDF"."""
     if "class" in _REPLY_MARKDOWN:
         return _REPLY_MARKDOWN["class"]
     from rich.markdown import Markdown  # noqa: PLC0415
 
     chosen = Markdown
     try:
-        from rich.markdown import TableElement  # noqa: PLC0415
+        from rich.markdown import (ListElement, ListItem,  # noqa: PLC0415
+                                   TableElement)
+        from rich.segment import Segment  # noqa: PLC0415
         from rich.table import Table  # noqa: PLC0415
 
         class FoldTableElement(TableElement):
@@ -1417,8 +1434,45 @@ def _reply_markdown_class():
                             column.overflow = "fold"
                     yield part
 
+        class NestedListItem(ListItem):
+            mark = REPLY_MARKS[0]
+            previous = None
+
+            def on_enter(self, context):
+                super().on_enter(context)
+                level = sum(isinstance(part, ListItem)
+                            for part in context.stack)
+                self.mark = REPLY_MARKS[(level - 1) % len(REPLY_MARKS)]
+                # The stack holds the list of this item below the item.
+                done = getattr(context.stack[-2], "items", None)
+                self.previous = done[-1] if level == 1 and done else None
+
+            def _gap(self):
+                # True before an item of the first level if it or the item
+                # before it has a nested list.
+                return self.previous is not None and any(
+                    isinstance(part, ListElement)
+                    for item in (self.previous, self) for part in item.elements)
+
+            def render_bullet(self, console, options):
+                if self._gap():
+                    yield Segment.line()
+                parts = super().render_bullet(console, options)
+                bullet = next(parts, None)
+                if bullet is not None:
+                    yield Segment(bullet.text.replace("•", self.mark),
+                                  bullet.style)
+                    yield from parts
+
+            def render_number(self, console, options, number, last_number):
+                if self._gap():
+                    yield Segment.line()
+                yield from super().render_number(console, options, number,
+                                                 last_number)
+
         class ReplyMarkdown(Markdown):
-            elements = {**Markdown.elements, "table_open": FoldTableElement}
+            elements = {**Markdown.elements, "table_open": FoldTableElement,
+                        "list_item_open": NestedListItem}
 
         chosen = ReplyMarkdown
     except Exception:  # noqa: BLE001 - another rich keeps its Markdown
@@ -1457,9 +1511,18 @@ def plain_reply_lines(text: str, width: int = REPLY_WIDTH) -> list[str]:
     item of a list continues two spaces in. A word longer than the line,
     such as a path, stays whole on its line. The lines of a code block keep
     their characters and are not folded, and each fence line is a blank
-    line."""
+    line.
+
+    CHANGED (2026-10-26, nested bullets): a nested item keeps its indent,
+    its bullet takes the mark of its level as in the styled box
+    (REPLY_MARKS), and its folded line continues under its text. An item
+    is nested if it starts at or after the text of the item above it, as
+    in markdown. An item of the first level keeps its mark and its fold of
+    two spaces."""
     lines: list[str] = []
     fence = False
+    # The column of the text of each open item, from the first level down.
+    columns: list[int] = []
     for raw in str(text).splitlines():
         line = _printable(raw).rstrip()
         if _FENCE.match(line):
@@ -1471,7 +1534,21 @@ def plain_reply_lines(text: str, width: int = REPLY_WIDTH) -> list[str]:
             continue
         line = _QUOTE_MARK.sub(r"\1", _HEADING_MARK.sub(r"\1", line))
         line = _CODE_MARK.sub(r"\1", _BOLD_MARK.sub("", line)).rstrip()
-        indent = "  " if _ITEM.match(line) else ""
+        item = _ITEM.match(line)
+        indent = "  " if item else ""
+        if item:
+            while columns and len(item.group(1)) < columns[-1]:
+                columns.pop()
+            columns.append(item.end())
+            if len(columns) > 1:
+                mark = item.group(2)
+                if mark in ("-", "*", "+"):
+                    mark = REPLY_MARKS[(len(columns) - 1) % len(REPLY_MARKS)]
+                line = item.group(1) + mark + line[item.end(2):]
+                indent = " " * item.end()
+        elif line[:1].strip():
+            # A line of text at the left edge ends the list.
+            columns.clear()
         # A word longer than the line, such as a path, stays whole, so it
         # can be copied and a drive alias in it can still be shown as the
         # durable folder (short_paths.durable_screen).
