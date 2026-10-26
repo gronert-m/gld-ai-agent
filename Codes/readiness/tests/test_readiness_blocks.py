@@ -397,9 +397,14 @@ class TestTheBlockedDocReview(unittest.TestCase):
 
 class TestTheRenamesAndTheCopy(unittest.TestCase):
     """G2 of BRAINSTORM section 3.3: four renames in the Doc subfolders,
-    then the copy into the adaptation folder. The copy never deletes, so
-    the adaptation folder keeps the old names, and the closing says so.
-    Verifier round 1, item 4."""
+    then the copy into the adaptation folder. Verifier round 1, item 4.
+
+    CHANGED (2026-10-20, exact mirror): the copy kept the old names in the
+    adaptation folder, and the closing told the person to remove them by
+    hand. Now the yes moves the old names to the Archive of their folder,
+    so the adaptation holds only the names of the master and the closing
+    has no item. The question names the four old names before the yes.
+    The owner, 2026-10-20: "Yes exact mirror"."""
 
     ANSWERS = ["no", "y", "y", "y", "y", "y"]
     OLD = ("The adaptation folder keeps the 4 documents under their old "
@@ -410,6 +415,14 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
                    responses=sf.GEO_RESPONSES, extra=extra)
 
     def test_the_screen_matches_the_golden(self):
+        # CHANGED (2026-10-20, exact mirror): the golden R8_renames_copy_G2
+        # and the assertions below. The question names the 4 old names
+        # that move to the Archive, the block says "moved 4 old file(s) to
+        # the Archive", and the old-names flag and the closing item are
+        # gone (assertNotIn instead of a count of 1). The old names are in
+        # the Archive of their folder, not beside the new names. The words
+        # "in the adaptation only" now name each old name that moves, so
+        # the check that no file stays is on "left untouched".
         screen, script, root, survey = self.renamed(self.ANSWERS)
         sf.golden(self, "R8_renames_copy_G2", sf.normalize(screen, root))
         shown = sf.visible(screen)
@@ -419,14 +432,22 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
                           "Type yes to copy (Enter skips):"], script.prompts)
         block = shown[shown.index("Copy Doc into"):shown.index("READY for")]
         self.assertIn("copied 4", block)
-        self.assertEqual(1, " ".join(block.split()).count(self.OLD))
+        self.assertIn("moved 4 old file(s) to the Archive", block)
+        flat = " ".join(block.split())
+        for old, (folder, _, _, _) in sf.GEO_RENAMES.items():
+            self.assertIn("in the adaptation only, moves to the Archive: "
+                          f"{folder}/{old}", flat)
+        self.assertNotIn(self.OLD, flat)
         closing = shown[shown.index("READY for harmonization-prep"):]
-        self.assertIn(self.OLD, " ".join(closing.split()))
-        self.assertNotIn("in the adaptation only", shown)
-        # The copy deletes nothing: both names are in the adaptation.
+        self.assertNotIn(self.OLD, " ".join(closing.split()))
+        self.assertNotIn("left untouched", shown)
+        # Nothing is deleted: each old name is in the Archive of its
+        # folder, and the new name is in the folder.
         kept = survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
         for old, (folder, _, _, _) in sf.GEO_RENAMES.items():
-            self.assertTrue((kept / folder / old).is_file(), old)
+            self.assertFalse((kept / folder / old).exists(), old)
+            self.assertEqual(1, len(list((kept / folder / "Archive")
+                                         .glob(f"*/{old}"))), old)
         self.assertTrue((kept / "Questionnaires"
                          / "GEO_2024_LFS_Q-Main.pdf").is_file())
 
@@ -436,20 +457,32 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
         self.assertNotIn("under their old names", shown)
         self.assertIn("Copy the settled Doc into the _A_GLD folder.", shown)
 
-    def test_a_file_there_only_that_is_no_old_name_keeps_its_line(self):
+    def test_a_file_there_only_that_is_no_old_name_moves_too(self):
+        # CHANGED (2026-10-20, exact mirror): the test was
+        # test_a_file_there_only_that_is_no_old_name_keeps_its_line. It said
+        # that Technical/extra.pdf stays with one "left untouched" line,
+        # and that the old-names flag shows. Now extra.pdf is named with
+        # the old names before the yes and moves to the Archive with them,
+        # and no old-names flag shows.
         def extra(survey: Path) -> None:
             shutil.copy2(sf.DOCS / "mystery_document.pdf",
                          survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
                          / "Technical" / "extra.pdf")
 
-        screen, _, _, _ = self.renamed(self.ANSWERS, extra=extra)
-        shown = sf.visible(screen)
-        self.assertIn("in the adaptation only, left untouched: "
+        screen, _, _, survey = self.renamed(self.ANSWERS, extra=extra)
+        shown = " ".join(sf.visible(screen).split())
+        self.assertIn("in the adaptation only, moves to the Archive: "
                       "Technical/extra.pdf", shown)
-        self.assertEqual(1, shown.count("in the adaptation only"))
-        self.assertIn(self.OLD, " ".join(shown.split()))
+        self.assertEqual(5, shown.count("in the adaptation only"))
+        self.assertIn("moved 5 old file(s) to the Archive", shown)
+        self.assertNotIn("left untouched", shown)
+        self.assertNotIn(self.OLD, shown)
+        technical = survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc" \
+            / "Technical"
+        self.assertFalse((technical / "extra.pdf").exists())
+        self.assertEqual(1, len(list(technical.glob("Archive/*/extra.pdf"))))
 
-    def test_a_run_after_the_copy_keeps_the_item(self):
+    def test_a_run_after_the_copy_has_no_old_names_item(self):
         _, _, root, survey = self.renamed(self.ANSWERS)
         with sf.readiness_run([], responses=sf.GEO_RESPONSES,
                               root=root) as (out, script):
@@ -462,8 +495,13 @@ class TestTheRenamesAndTheCopy(unittest.TestCase):
         # Every document is filed and copied, so the run asks nothing.
         self.assertEqual([], script.prompts)
         self.assertNotIn("Copy Doc into", shown)
+        # CHANGED (2026-10-20, exact mirror): the closing kept the
+        # old-names item (assertIn). The copy moved the old names to the
+        # Archive, so the adaptation keeps no old name and the closing has
+        # no item (assertNotIn). The test was
+        # test_a_run_after_the_copy_keeps_the_item.
         closing = shown[shown.index("READY for harmonization-prep"):]
-        self.assertIn(self.OLD, " ".join(closing.split()))
+        self.assertNotIn(self.OLD, " ".join(closing.split()))
 
 
 @unittest.skipUnless(sf.stata_exe(), "the conversion needs Stata")
@@ -788,6 +826,119 @@ class TestTheClosingHoldsEveryFinding(unittest.TestCase):
         self.assertIn("data-check wrote no fresh report this run. Run "
                       "harmonization-readiness again.",
                       self.run_for(None, {"state": "PROCEED", "rows": []}))
+
+
+class TestTheDataTable(unittest.TestCase):
+    """The DATA block shows the table of the long screen (2026-10-26): one
+    row for each dataset with its formats, equivalence and issue, and the
+    numbered notes. The owner approved the mockup:
+
+        DATA     REVIEW
+                 dataset    formats      equivalence   issue
+                 income     .csv, .dta   .csv, .dta
+                 members    .csv         not read      [1]
+                 [1] members.csv is not a table ...
+                 time       4 s
+
+    The survey is invented: a .csv and its .dta, a lone file that is not a
+    table, a duplicate .dta, and a .csv that disagrees with its .dta."""
+
+    def survey(self) -> tuple[Path, Path]:
+        import pandas as pd  # noqa: PLC0415
+
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        root = Path(holder.name)
+        survey = root / "INV_2024_LFS"
+        master = survey / "INV_2024_LFS_V01_M"
+        original = master / "Data" / "Original"
+        stata = master / "Data" / "Stata"
+        for folder in (original, stata, survey / "INV_2024_LFS_V01_M_V01_A_GLD"):
+            folder.mkdir(parents=True)
+        income = pd.DataFrame({"hhid": [1, 2, 3], "wage": [1200.5, 830.25, 0.0]})
+        income.to_csv(original / "income.csv", index=False)
+        income.to_stata(stata / "income.dta", write_index=False)
+        (original / "notes.csv").write_text(
+            "<!DOCTYPE html>\n<html><body>busy</body></html>\n", encoding="utf-8")
+        roster = pd.DataFrame({"pid": [1, 2], "age": [30, 40]})
+        roster.to_stata(stata / "roster.dta", write_index=False)
+        shutil.copy2(stata / "roster.dta", stata / "roster (1).dta")
+        wages = pd.DataFrame({"pid": [1, 2, 3], "pay": [10.0, 20.0, 30.0]})
+        wages.to_csv(original / "wages.csv", index=False)
+        wages.head(2).to_stata(stata / "wages.dta", write_index=False)
+        meta = root / "meta"
+        return survey, meta
+
+    def block(self, styled: bool = False) -> str:
+        import io  # noqa: PLC0415
+        import os  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        import blocks  # noqa: PLC0415
+        import child_screen  # noqa: PLC0415
+
+        data_check = rb._datacheck_module()
+        survey, meta = self.survey()
+        report = data_check.run_data_check(survey, meta)
+        stream = sf.Tty() if styled else io.StringIO()
+        with mock.patch.dict(os.environ, {"GLD_PLAIN": "", "GLD_THEME": "",
+                                          "GLD_GLYPHS": "unicode",
+                                          "COLUMNS": "100", "GLD_PILOT": ""}):
+            view = blocks.Blocks(child_screen.Screen(stream))
+            args = run_readiness.argparse.Namespace(convert=None, docs_live=None,
+                                                    no_chat=True)
+            state = rb.Run(args, survey, meta, meta, meta, view)
+            state.report = report
+            rb.data_block(state)
+        return stream.getvalue()
+
+    def test_the_block_shows_the_table_and_the_notes(self):
+        lines = [line.rstrip() for line in self.block().splitlines()]
+        start = lines.index("DATA        REVIEW")
+        block = lines[start:]
+        self.assertEqual(["dataset", "formats", "equivalence", "issue"],
+                         block[1].split())
+        rows = block[2:7]
+        self.assertEqual([" " * 12 + "income      .dta, .csv  .dta, .csv",
+                          " " * 12 + "notes       .csv        not read     [1]",
+                          " " * 12 + "roster      .dta        single file  [2]",
+                          " " * 12 + "roster (1)  .dta        single file  [3]",
+                          " " * 12 + "wages       .dta, .csv  none agree   [4]"],
+                         rows)
+        notes = " ".join(" ".join(block[7:-1]).split())
+        for said in (
+                "[1] No .dta in Data/Stata. Conversion needed for notes.csv. "
+                "notes.csv is not a table. Its first line does not split into "
+                "columns at a comma, a semicolon or a tab.",
+                "[2] roster.dta holds the same bytes as roster (1).dta. One "
+                "dataset delivered twice.",
+                "[3] roster (1).dta holds the same bytes as roster.dta. One "
+                "dataset delivered twice.",
+                "[4] wages.csv disagrees on"):
+            self.assertIn(said, notes)
+        self.assertEqual(4, sum(1 for line in block[7:-1]
+                                if line.lstrip().startswith("[")))
+        # A wrapped note hangs under its text, not under its number.
+        for line in block[7:-1]:
+            self.assertTrue(line.startswith(" " * 12 + "[")
+                            or line.startswith(" " * 16), line)
+        self.assertTrue(block[-1].startswith(" " * 12 + "time"), block[-1])
+
+    def test_the_count_facts_and_the_file_table_are_gone(self):
+        shown = self.block()
+        for old in ("datasets        ", "duplicates      ", "to convert      ",
+                    "disagree        ", "not checked     ", "alternates      ",
+                    "finding"):
+            self.assertNotIn(old, shown)
+
+    def test_the_styled_block_colors_the_equivalence_and_keeps_the_columns(self):
+        styled = self.block(styled=True)
+        self.assertIn("\x1b[32m.dta, .csv\x1b[0m", styled)
+        self.assertIn("\x1b[31mnone agree\x1b[0m", styled)
+        plain = [line.rstrip() for line in self.block().splitlines()]
+        shown = [line.rstrip() for line in sf.visible(styled).splitlines()]
+        self.assertEqual(plain[plain.index("DATA        REVIEW") + 1:],
+                         shown[shown.index("DATA        ⚑ REVIEW") + 1:])
 
 
 if __name__ == "__main__":

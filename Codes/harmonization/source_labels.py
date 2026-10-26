@@ -25,6 +25,13 @@ proposal." Each fault becomes one flag line of the column (flag_texts),
 which the proposal keeps as a limitation, and the card shows it in NOTES.
 The code keeps the agent's mapping. The person decides on the card.
 
+CHANGED (2026-10-20, no quote rule): a code label source with no quote is a
+label source. It gives no flag. Owner, 2026-10-17: "I don't want that rule.
+I only want the page." The output schema keeps the page: every question
+cites a page. A quote that code does not find on the cited page still gives
+its flag (quote_not_found). Owner decision of 2026-10-20 on the issue list:
+"Yes, don't refuse."
+
 Pure functions. No model call and no data row. A repair message holds no
 label text. A flag names the agent's target of each code, with its GLD
 label from the contract. This module never imports proposal_review,
@@ -249,8 +256,9 @@ class Problem:
 
     CHANGED (2026-10-17, the label checks flag): ``targets`` holds the
     target of the mapping row of each code, in the order of ``keys``, for
-    the flag line (flag_texts). A no_label fault whose code has a label
-    source with no quote names its question in ``question``."""
+    the flag line (flag_texts). A quote_not_found fault names its question
+    in ``question``. CHANGED (2026-10-20, no quote rule): a label source
+    with no quote gives no fault."""
 
     kind: str
     column: str
@@ -375,15 +383,9 @@ def problems(proposal: Mapping[str, Any],
             targets=tuple(targets.get(key) for key in missing)))
     for source, keys in sources.values():
         checked, first = _quote_check(proposal, source, texts)
-        if checked:
-            continue
-        if first is None:
-            found.append(Problem(
-                kind="no_label", column=column, keys=tuple(keys),
-                pointers=("/bindings", "/evidence"),
-                document_id=source.document_id, page=source.page,
-                question=source.printed_id or source.question_id,
-                targets=tuple(targets.get(key) for key in keys)))
+        # CHANGED (2026-10-20, no quote rule): a label source with no quote
+        # gives no fault. The schema keeps its page.
+        if checked or first is None:
             continue
         index, item = first
         page = item.get("page")
@@ -541,15 +543,10 @@ def _flag_sentences(problem: Problem, labels: Sequence[Any]) -> list[str]:
                          if problem.page is not None else
                          "The citation gives no page, so code did not check the quote.")
         return sentences
-    if problem.question:
-        first = (f"{codes[0].upper()}{codes[1:]} of {column} "
-                 f"{'have' if many else 'has'} no value label. Question "
-                 f"{_terminal_text(problem.question).strip()} on {_where(problem)} "
-                 f"gives {'their labels' if many else 'its label'}, but it cites "
-                 "no quote.")
-    else:
-        first = (f"{codes[0].upper()}{codes[1:]} of {column} "
-                 f"{'have' if many else 'has'} no value label and no cited source.")
+    # CHANGED (2026-10-20, no quote rule): no sentence says that a label
+    # source cites no quote. A no_label fault has no label source.
+    first = (f"{codes[0].upper()}{codes[1:]} of {column} "
+             f"{'have' if many else 'has'} no value label and no cited source.")
     mapped = _mapped(problem, labels)
     return [first] + ([mapped] if mapped else [])
 

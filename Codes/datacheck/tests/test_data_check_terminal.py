@@ -195,7 +195,11 @@ class TestFixtures(unittest.TestCase):
         self.assertIn("single file", by_name["orphan"])
         self.assertIn("Issues (4)", text)
         self.assertIn("[1] book.xlsx could not be read (first sheet has no data).", text)
-        self.assertIn("[2] fake.csv could not be read (content not tabular).", text)
+        # CHANGED (2026-10-26, semicolon CSV): content_not_tabular is said in
+        # plain words, as the owner asked. It was "could not be read
+        # (content not tabular)".
+        self.assertIn("[2] fake.csv is not a table. Its first line does not split into "
+                      "columns at a comma, a semicolon or a tab.", text)
         self.assertIn("[3] No .dta in Data/Stata. Conversion needed for orphan.nesstar. "
                       "The Stata conversion step does not handle .nesstar, so convert it "
                       "by hand.", text)
@@ -538,7 +542,14 @@ class TestNotes(unittest.TestCase):
             "unreadable: reader_unavailable:pyreadstat (r.sav)":
                 "r.sav could not be read (reader unavailable: pyreadstat).",
             "unreadable: RuntimeError: boom (e.sav)": "e.sav could not be read (RuntimeError: boom).",
-            "unreadable: content_not_tabular (fake.csv)": "fake.csv could not be read (content not tabular).",
+            # CHANGED (2026-10-26, semicolon CSV): this code is said in plain
+            # words. It was "could not be read (content not tabular)".
+            "unreadable: content_not_tabular (fake.csv)":
+                "fake.csv is not a table. Its first line does not split into columns at "
+                "a comma, a semicolon or a tab.",
+            "unreadable: content_not_tabular (fake.tsv)":
+                "fake.tsv is not a table. Its first line does not split into columns at "
+                "a tab.",
         }
         for reason, expected in cases.items():
             with self.subTest(reason=reason):
@@ -607,7 +618,10 @@ class TestNotes(unittest.TestCase):
              "data (1).nesstar is a format the check cannot open (.nesstar)."),
             (comparison(file="fake (1).csv", verdict="not_checked",
                         reason="unreadable: content_not_tabular (fake (1).csv)", method="read_failed"),
-             "fake (1).csv could not be read (content not tabular)."),
+             # CHANGED (2026-10-26, semicolon CSV): the plain words of
+             # content_not_tabular. The name stays whole, as before.
+             "fake (1).csv is not a table. Its first line does not split into columns "
+             "at a comma, a semicolon or a tab."),
         ]
         for comp, expected in cases:
             with self.subTest(file=comp["file"]):

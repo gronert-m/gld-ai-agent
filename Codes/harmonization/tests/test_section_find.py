@@ -113,9 +113,15 @@ class SectionFindTests(unittest.TestCase):
              "/questions/1/page (page outside 1-2)"),
             (lambda f: f["shortlist"].pop("subnatid1"),
              "/shortlist (required)"),
+            # CHANGED (2026-10-20, find cap): the case lists 26 columns. It
+            # listed the 6 GEO columns, one more than the cap of 5 of before.
+            # The cap is 25 now (qx.MAX_FIND_COLUMNS), so 6 columns pass;
+            # test_find_cap.py tests 6, 25 and 26. Owner, 2026-10-20: "we
+            # should raise it to 25 columns for candidates for all".
             (lambda f: f["shortlist"]["urban"].update(
                 columns=["Region", "Urban_Rural", "hhid", "pid", "income",
-                         "district_name"]),
+                         "district_name"]
+                + [f"invented_{index:02d}" for index in range(1, 21)]),
              "/shortlist/urban/columns (maxItems)"),
             (lambda f: f["questions"][1].update(id="Q10"),
              "/questions/1/id (repeated id)"),

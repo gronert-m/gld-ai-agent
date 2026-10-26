@@ -190,6 +190,77 @@ class TheTransportTests(unittest.TestCase):
         self.assertNotIn("source_label_override", validation)
 
 
+class TheZeroFlagTests(unittest.TestCase):
+    """Added (2026-10-20, no quote rule): an industry_orig zero that is a
+    documented missing code with no quoted document is accepted with a flag
+    that the card shows. It was the refusal 'Documented missing zero needs a
+    quoted authoritative source'. Owner decision of 2026-10-20: "Yes, don't
+    refuse." Every column and code is invented."""
+
+    FLAG = ("Code 0 of raw_value is a documented missing code, but no cited "
+            "document quotes it.")
+
+    def proposal(self):
+        proposal = label_tests.catalog_tests.industry_original(
+            "industry_orig", "documented_missing_code")
+        proposal["sources"][0]["missing_codes"] = [0]
+        return proposal
+
+    def submit(self, proposal, *, person=False):
+        session = proposal_transport.ProposalDraftSession(
+            expected_variable="industry_orig",
+            proposal_schema=proposal_transport.load_output_schema("industry_orig"),
+            available_columns=["raw_value"],
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            # The section session always gives the recode label rule. A
+            # direct copy gives it no fault.
+            semantic_check=lambda candidate: [],
+        )
+        session.person_basis = person
+        return session.submit({"variable": "industry_orig", "proposal": proposal})
+
+    def test_an_unquoted_missing_zero_is_accepted_and_the_card_flags_it(self):
+        accepted, validation = self.submit(self.proposal())
+        self.assertEqual([self.FLAG], flags(accepted))
+        self.assertEqual(["raw_value"], accepted["limitations"][0]["affected_refs"])
+        override = validation["source_label_override"]
+        self.assertEqual(("label_check", {"raw_value": self.FLAG}),
+                         (override["basis"], override["flags"]))
+        self.assertEqual([("zero_not_quoted", ["/domain/zero_handling/evidence_refs"])],
+                         [(item["kind"], item["locations"])
+                          for item in override["problems"]])
+        self.assertIn("limit: " + self.FLAG,
+                      joined(proposal_review._note_lines(accepted)))
+        # A revision that the person asked for keeps the flag with its start.
+        revised, _ = self.submit(self.proposal(), person=True)
+        self.assertEqual(["Applied at your request. Source labels could not be "
+                          "verified automatically. " + self.FLAG], flags(revised))
+
+    def test_a_quoted_missing_zero_gets_no_flag(self):
+        # The other direction: a codebook quote for code 0.
+        proposal = self.proposal()
+        proposal["evidence"][0].update(kind="codebook",
+                                       quote="Invented: code 0 means not stated.")
+        accepted, validation = self.submit(proposal)
+        self.assertEqual([], flags(accepted))
+        self.assertNotIn("source_label_override", validation)
+        # A later quoted revision removes the flag of the fill.
+        flagged, _ = self.submit(self.proposal())
+        flagged["evidence"][0].update(kind="codebook",
+                                      quote="Invented: code 0 means not stated.")
+        revised, _ = self.submit(flagged)
+        self.assertEqual([], flags(revised))
+
+    def test_a_treatment_that_disagrees_with_the_missing_codes_is_still_refused(self):
+        proposal = self.proposal()
+        proposal["sources"][0]["missing_codes"] = []
+        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
+            self.submit(proposal)
+        self.assertIn("Zero missing-code treatment and selected source disagree",
+                      str(error.exception))
+
+
 class TheCardLineTests(unittest.TestCase):
     """The card: every code, no cut, and the file name of the document."""
 

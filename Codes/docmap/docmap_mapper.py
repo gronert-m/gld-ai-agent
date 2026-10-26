@@ -461,6 +461,9 @@ class Plan:
     # CHANGED (2026-10-17, codebook map): the row codebooks that got their
     # variable blocks from code for free.
     coded: list[str] = field(default_factory=list)
+    # CHANGED (2026-10-20, codebook tabs): the row codebooks of ``coded``
+    # that code mapped by tab, because they have no variable column.
+    by_tab: list[str] = field(default_factory=list)
 
     @property
     def pages(self) -> int:
@@ -569,14 +572,20 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
             record = blocks.row_map(document.path, document.sha256,
                                     folder=document.folder, doc_type=document.doc_type)
             document.reading = record["reading"]
+            # CHANGED (2026-10-20, codebook tabs): the flags count too, so
+            # the saved record gets the flag of a file with no variable
+            # column.
             same = held is not None and store.is_valid(held, current) and all(
-                held.get(key) == record.get(key) for key in ("status", "blocks", "reading"))
+                held.get(key) == record.get(key)
+                for key in ("status", "blocks", "reading", "flags"))
             if not same:
                 if save:
                     store.save(folder, record)
                 plan.outlined.append(document.file)
             if record["status"] == store.MAPPED:
                 plan.coded.append(document.file)
+            if blocks.tab_count(record):
+                plan.by_tab.append(document.file)
             continue
         if held:
             document.reading = held.get("reading", {"mode": "pages", "measures": {
@@ -1263,8 +1272,15 @@ def summary_line(plan: Plan, result: MapResult | None) -> str:
                  and document.reading.get("mode") != "attach"])
     # CHANGED (2026-10-17, codebook map): the row codebooks, which code
     # maps for free. Only a survey with no questionnaire file has them.
-    coded = (f"{_count(len(plan.coded), 'codebook')} read by variable for free"
-             if plan.coded else "")
+    # CHANGED (2026-10-20, codebook tabs): a codebook that code mapped by
+    # tab is named apart.
+    by_variable = [name for name in plan.coded if name not in plan.by_tab]
+    parts = []
+    if by_variable:
+        parts.append(f"{_count(len(by_variable), 'codebook')} read by variable for free")
+    if plan.by_tab:
+        parts.append(f"{_count(len(plan.by_tab), 'codebook')} read by tab for free")
+    coded = "; ".join(parts)
     if total == 0 and coded:
         return coded + "; no paid map is needed"
     if total == 0:

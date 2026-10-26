@@ -121,6 +121,59 @@ class TestTheVerbCopies(PromoteDocCase):
         self.assertIn("everything is already there", out)
         self.assertIn("2 file(s) already in", out)
 
+    def test_a_yes_makes_the_subfolders_a_mirror_of_the_master(self):
+        # Added 2026-10-20 (exact mirror). The names and bytes are
+        # invented.
+        from unittest import mock
+
+        self.record_doc_state("PROCEED")
+        for sub in ("Questionnaires", "Technical"):
+            (self.gld / "Doc" / sub).mkdir(parents=True)
+        (self.gld / "Doc" / "Technical" / "extra.pdf").write_bytes(b"%PDF x")
+        (self.gld / "Doc" / "Questionnaires" / Q_FILED).write_bytes(b"%PDF y")
+        before = hash_tree(self.master)
+        panels: list[list[str]] = []
+        with mock.patch.object(survey_tools_mod.ui, "confirm_panel",
+                               lambda _action, lines: panels.append(lines)):
+            out = self.tools().promote_doc(confirm=lambda _: "yes")
+        shown = "\n".join(panels[0])
+        self.assertIn("  in the adaptation only, moves to the Archive: "
+                      "Technical/extra.pdf", shown)
+        self.assertIn("  differs from the master, the old file moves to "
+                      f"the Archive: Questionnaires/{Q_FILED}", shown)
+        self.assertIn("Nothing is deleted.", shown)
+        self.assertIn("moved Technical/extra.pdf to "
+                      f"{GLD}/Doc/Technical/Archive/", out)
+        mirror = {rel: sha for rel, sha in
+                  hash_tree(self.gld / "Doc").items()
+                  if "/Archive/" not in rel}
+        self.assertEqual(hash_tree(self.doc), mirror)
+        self.assertEqual(before, hash_tree(self.master))
+        kept = sorted(p.read_bytes() for p in
+                      (self.gld / "Doc").rglob("Archive/*/*"))
+        self.assertEqual([b"%PDF x", b"%PDF y"], kept)
+        receipts = json.loads(
+            (self.meta / "chat_changes.json").read_text())["changes"]
+        self.assertEqual(2, len([r for r in receipts
+                                 if r["action"] == "promote doc archive"]))
+        aside = [e for e in self.log_entries()
+                 if e.get("kind") == "doc_set_aside"]
+        self.assertEqual(2, len(aside))
+        self.assertEqual({"person via chat"}, {e["actor"] for e in aside})
+        # The second call has nothing to do and asks nothing.
+        again = self.tools().promote_doc(confirm=self.never_asked)
+        self.assertIn("everything is already there", again)
+
+    def test_a_no_moves_nothing_in_the_adaptation(self):
+        self.record_doc_state("PROCEED")
+        (self.gld / "Doc" / "Technical").mkdir(parents=True)
+        extra = self.gld / "Doc" / "Technical" / "extra.pdf"
+        extra.write_bytes(b"%PDF x")
+        out = self.tools().promote_doc(confirm=lambda _: "no")
+        self.assertIn("did not confirm; nothing was copied", out)
+        self.assertEqual(b"%PDF x", extra.read_bytes())
+        self.assertEqual([], list(self.gld.rglob("Archive")))
+
     def test_a_no_declines_and_copies_nothing(self):
         self.record_doc_state("PROCEED")
         out = self.tools().promote_doc(confirm=lambda _: "no")
@@ -208,6 +261,15 @@ class TestReadinessPlumbing(PromoteDocCase):
         self.assertIn("the settled Doc is not yet copied to the "
                       "_A_GLD folder", items)
 
+    def test_a_move_or_a_replacement_is_a_pending_item_too(self):
+        # Added 2026-10-20 (exact mirror).
+        for key in ("to_archive", "to_replace"):
+            screen = {"state": "PROCEED", "reasons": [], "rows": [],
+                      "promotion": {"target": GLD, "to_copy": 0, key: 1,
+                                    "outcome": "declined"}}
+            self.assertIn("the settled Doc is not yet copied to the "
+                          "_A_GLD folder", self.pending(screen), key)
+
     def test_no_item_when_the_copy_landed_or_no_block_exists(self):
         done = {"state": "PROCEED", "reasons": [], "rows": [],
                 "promotion": {"target": GLD, "to_copy": 0,
@@ -235,6 +297,23 @@ class TestReadinessPlumbing(PromoteDocCase):
         self.assertEqual(f"Promoted the settled Doc into {GLD}: "
                          "2 file(s) copied. 1 already there. 1 held. "
                          "1 in the adaptation only.", summary)
+        # Added 2026-10-20 (exact mirror): the moves and an incomplete
+        # mirror.
+        mirror = runlog.sentence({"kind": "doc_promotion", "target": GLD,
+                                  "copied": 1, "archived": 2,
+                                  "replaced": 1, "incomplete": 1})
+        self.assertEqual(f"Promoted the settled Doc into {GLD}: "
+                         "1 file(s) copied. 2 moved to the Archive. "
+                         "1 replaced. The mirror is not complete: 1 file(s) "
+                         "did not move or copy.", mirror)
+        aside = runlog.sentence({
+            "kind": "doc_set_aside",
+            "from": f"{GLD}/Doc/Technical/extra.pdf",
+            "to": f"{GLD}/Doc/Technical/Archive/20261020-101500/extra.pdf",
+            "why": "in the adaptation only"})
+        self.assertEqual(f"Moved extra.pdf to {GLD}/Doc/Technical/Archive/"
+                         "20261020-101500/extra.pdf: in the adaptation "
+                         "only.", aside)
         skipped = runlog.sentence({"kind": "doc_promotion", "target": GLD,
                                    "why": "no keyboard"})
         self.assertEqual(f"The settled Doc was not copied into {GLD}: "

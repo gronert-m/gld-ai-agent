@@ -64,6 +64,12 @@ FIXTURES = HERE / "fixtures" / "datacheck"
 # change to the report for a survey without the folder must move this pin
 # to the commit before that change.
 BEFORE_ARCHIVE_COMMIT = "36e6bc1"
+# The one deliberate change to the screen after the pin (2026-10-26,
+# semicolon CSV): (the sentence now, the sentence of the pin).
+PLAIN_NOT_TABULAR = (
+    "fake.csv is not a table. Its first line does not split into columns at "
+    "a comma, a semicolon or a tab.",
+    "fake.csv could not be read (content not tabular).")
 
 try:
     import pandas  # noqa: E402, F401
@@ -708,7 +714,11 @@ class TestWithoutTheFolderNothingChanges(ArchiveCase):
                 self.assertEqual((meta / "old.md").read_bytes(),
                                  (meta / "new.md").read_bytes())
                 self.assertEqual(old_md, new_md)
-                self.assertEqual(old_screen, new_screen)
+                # CHANGED (2026-10-26, semicolon CSV): the screen says
+                # content_not_tabular in plain words, a change after the
+                # archive change. Only that one sentence of S5 is put back
+                # into its old words; every other byte is compared as before.
+                self.assertEqual(old_screen, new_screen.replace(*PLAIN_NOT_TABULAR))
                 self.assertTrue(old["skipped_subdirectories"], "the table was not compared")
 
                 self.assertIsNone(new.pop("archived_data"))

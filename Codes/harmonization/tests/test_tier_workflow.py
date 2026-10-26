@@ -96,13 +96,27 @@ class TierWorkflowTests(JobRunCase):
         code, lines = self.run_selected(script, "TIER1", {
             name: "a" for name in ("age", "minlaborage", "lstatus", "icls_v", "empstat")})
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
-        self.assertEqual(["TIER1"], script.sections("section_fill_task"))
+        # CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fills,
+        # one after the other in the same run (schema_catalog.TIER1_FILLS),
+        # and still one find. The assertion was one fill session. Owner,
+        # 2026-10-20: "i dont want to approv elstatus, i want it in one
+        # run.. all of them".
+        self.assertEqual(["section_find_task", "section_fill_task",
+                          "section_fill_task"], script.kinds())
+        self.assertEqual(["TIER1", "TIER1"], script.sections("section_fill_task"))
         cards = rf.shown_cards(lines)
         self.assertLess(cards.index("age"), cards.index("minlaborage"))
         self.assertLess(cards.index("minlaborage"), cards.index("lstatus"))
         self.assertLess(cards.index("lstatus"), cards.index("empstat"))
-        self.assertNotIn("whours", cards)
+        # CHANGED (2026-10-21, tier 1 in one run): whours is a tier 1
+        # variable now, so it has a card after lstatus. The assertion was
+        # assertNotIn("whours", cards). A JOB variable outside tier 1
+        # (firmsize_l, which the script also fills) still has no card.
+        # Owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec
+        # and wage_no_compen?".
+        self.assertLess(cards.index("lstatus"), cards.index("whours"))
+        self.assertNotIn("firmsize_l", cards)
+        self.assertNotIn("firmsize_u", cards)
         state = section_run.RunState()
         section_run.replay_saved(self.survey, state=state)
         self.assertEqual([None, 3, 1, 3], state.approved.column("lstatus"))
@@ -123,7 +137,13 @@ class TierWorkflowTests(JobRunCase):
             name: "a" for name in ("minlaborage", "lstatus", "icls_v")})
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(age_attempt, self.attempt("age"))
-        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
+        # CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fills,
+        # one after the other in the same run (schema_catalog.TIER1_FILLS),
+        # and still one find. The assertion was one fill session. Owner,
+        # 2026-10-20: "i dont want to approv elstatus, i want it in one
+        # run.. all of them".
+        self.assertEqual(["section_find_task", "section_fill_task",
+                          "section_fill_task"], script.kinds())
         opening = script.sessions[0]["opening"]
         self.assertNotIn("age", [item["variable"] for item in opening["section_brief"]])
         self.assertIn("lstatus approved", "\n".join(lines))

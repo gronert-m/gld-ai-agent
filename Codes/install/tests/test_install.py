@@ -262,6 +262,10 @@ class InstallTests(unittest.TestCase):
                      "skills/gld_labor_status/references/sources.md",
                      "skills/gld-report-pr-workflow/scripts/publish_report_pr.sh",
                      "Codes/harmonization/templates/template.do",
+                     "Codes/harmonization/prompts/reuse-assessment.md",
+                     "Codes/harmonization/schemas/reuse-assessment.schema.json",
+                     "Codes/harmonization/compare_assessment.py",
+                     "Codes/harmonization/compare_session.py",
                      "Environment Prepping/GLD Schema/output schema/output_age.json",
                      "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
                      "Environment Prepping/blocking_conditions.yaml"):

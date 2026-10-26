@@ -45,7 +45,12 @@ class CommandCase(unittest.TestCase):
 
     def command(self, *argv):
         lines: list[str] = []
-        code = harmonize_compare.run([str(item) for item in argv],
+        # CHANGED (2026-10-22, reuse review fix): the original commit of the
+        # reuse assessment added "--local" here. The default command now asks
+        # for a paid assessment, and these tests check the page of the free
+        # comparison, which --local keeps. The assertions did not change.
+        # Every test that calls command() runs --local for this reason.
+        code = harmonize_compare.run(["--local", *[str(item) for item in argv]],
                                      say=lines.append)
         return code, lines
 
@@ -196,7 +201,13 @@ class PageTests(CommandCase):
     def test_no_model_module_is_imported(self):
         """A fresh Python process runs the command with the network closed
         and then lists the model modules that it imported. Other test files
-        import those modules, so the check needs its own process."""
+        import those modules, so the check needs its own process.
+
+        CHANGED (2026-10-22, reuse review fix): the original commit of the
+        reuse assessment added "--local" to this run. The default command
+        now asks for a paid assessment and imports the model modules after
+        the local checks, so the rule of this test is the rule of --local.
+        The assertion did not change."""
         import subprocess
 
         pair = fx.make_pair(self.root)
@@ -206,7 +217,7 @@ class PageTests(CommandCase):
             "socket.socket = refuse",
             f"sys.path.insert(0, {str(HERE.parent)!r})",
             "import harmonize_compare",
-            f"code = harmonize_compare.run([{str(pair.reference)!r}, "
+            f"code = harmonize_compare.run(['--local', {str(pair.reference)!r}, "
             f"{str(pair.new)!r}], say=lambda line: None)",
             f"print(code, sorted(set({list(MODEL_MODULES)!r}) & set(sys.modules)))",
         ])

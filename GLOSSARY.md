@@ -17,6 +17,16 @@ paid map, after one typed yes. An Excel, CSV or text codebook gets them from
 code for free. The find and the fill read them with `read_blocks`, and the
 whole pages stay available.
 
+**Tab block.** A **question block** that holds the rows of one tab of an
+Excel codebook. Code makes tab blocks for free when the workbook has two or
+more tabs and no column that code can read as the variable names. The block
+id is the tab name, and the find and the fill read one tab with
+`read_blocks`. A tab longer than one part of the file tool (20,000
+characters) gets one block for each part, for example `Codes part 2`. The
+map record of such a codebook holds the **document map flag**
+`no_variable_column`. Added on 2026-10-20 (owner: "maybe try, at least by
+tabs, if there are multiple tabs").
+
 **Dense page.** A page whose text is at least the configured token estimate.
 The starting threshold is 1,500 tokens, estimated at four characters per
 token. `GLD_HEAVY_PAGE_TOKENS` changes it in the user settings or environment.
@@ -27,7 +37,11 @@ file, listed pages, or question blocks. Page tools stay available.
 **Document map flag.** One yellow sentence about a reading problem. The
 stored codes are `fallback_pages` (use pages after a failed question map),
 `scan_page` (read the page image), and `read_past` (add a page that a find
-used outside its map to its next slice). A flag does not stop a run.
+used outside its map to its next slice). Since 2026-10-20 the code
+`no_variable_column` marks an Excel, CSV or text codebook with no column
+that code can read as the variable names. The agents read such a file by
+**tab block**, or read the whole file when it has one tab. A flag does not
+stop a run.
 
 ## The survey and what is inside it
 
@@ -137,7 +151,9 @@ any of them, and the pipeline deletes nothing in them.
   `Doc`, goes to `Doc/Technical/Archive` (the owner chose
   "Doc/Technical/Archive"). The pipeline moves files there after a typed
   yes. The doc check counts the files of each one on a line of its own, and
-  the promotion into `_A_GLD` leaves them behind.
+  the promotion into `_A_GLD` leaves them behind. In the adaptation folder,
+  the promotion puts its old files into a dated folder inside it (see
+  Promotion).
 
 A folder with the same name in other capitals, such as `archive`, is the
 same folder. The check adds a note that asks for a rename, and the note
@@ -179,6 +195,44 @@ the doc check. Nothing is overwritten, and the older file does not change.
 The answer and the log name the new name. `back` moves the file back under
 its own name. A taken name outside an archive folder is still refused.
 
+**Promotion.** The step after the doc check ends PROCEED. After one typed
+yes, it copies the settled `Doc` of the master folder (`_M`) into the
+`Doc` of the adaptation folder, the harmonized `_A_GLD` folder beside it.
+The doc-check close offers it, and the chat has the same step,
+`promote_doc`. Since 2026-10-20 the promotion is a **mirror** for
+`Doc/Questionnaires` and `Doc/Technical`: after the yes, these two folders
+of the adaptation hold exactly the files of the master, with the same names
+and the same bytes (the owner, 2026-10-20: "Yes exact mirror").
+
+- A file of the master that the adaptation does not have is copied.
+- A file with the same name and other bytes moves to the archive, and then
+  the master file is copied.
+- A file of the two folders that only the adaptation has moves to the
+  archive.
+- An identical file stays and is not copied again.
+
+The archive is `<subfolder>/Archive/<YYYYMMDD-HHMMSS>/` of the adaptation,
+for example `Doc/Technical/Archive/20261020-101500/` (the date is
+invented). It sits inside the folder of the files, by the rule of the
+archive folders. Nothing is deleted, nothing in the master changes, and no
+check or agent reads the archive. The question names each file that moves
+before the yes. A file that another program holds is reported, the other
+files go on, and the summary says that the mirror is not complete. The
+offer then returns on the next settled run. Each copy is verified by
+sha256. The archives of the master, a nested folder and a symlink stay
+behind, and a dot file or an Office owner file (`~$...`) of the adaptation
+stays. The top of `Doc` is no mirror: the waived files there are copied, a
+different file there is held, and a file there that only the adaptation has
+stays.
+
+**In the adaptation only.** A file at the top of the adaptation `Doc` that
+the promotion does not copy from the master. It stays, and the promotion
+names it with the words "in the adaptation only, left untouched". In
+`Doc/Questionnaires` and `Doc/Technical`, such a file moves to the archive
+(see Promotion), and the question names it with the words "in the
+adaptation only, moves to the Archive". The master folder is the one place
+to add a document.
+
 **Misplaced archive.** A folder named `archive`, in any capitals,
 deeper inside `Data/Original` or `Data/Stata`, such as
 `Data/Stata/2022/archive`. `Data/Original/Archive` and `Data/Stata/Archive`
@@ -210,6 +264,20 @@ data check lists the files of one group together. It stays in REVIEW
 until a person keeps one file and moves the others to `Data/Stata/Archive`.
 The conversion step holds back a source that may be one, and names the
 candidate files.
+
+**Equivalence.** The column of the data check's table that says which
+formats of one dataset hold the same data. `.dta, .csv` means that the
+two files agree. `single file` means that the dataset has one file, so
+there is nothing to compare. `not read` means that the check could not
+read a file. `none agree` means that the files differ. The DATA block of
+harmonization-readiness shows the column, and `data_check.md` gives the
+reasons.
+
+**Decimal comma.** A comma that separates the whole part of a number from
+its fraction, as in `1,5` for one and a half. Files with semicolons
+between the columns often use it. The data check reads a semicolon file
+with a decimal comma when its first 1,000 data rows hold numbers such as
+`1,5` and none such as `1.5`.
 
 ## Keys and how datasets connect
 
@@ -700,17 +768,42 @@ readiness, prep, plan and doc-check chats and wba show it
 (`Codes/readiness/chat_status.py`). Added on 2026-10-15 (owner: "it should
 update me whats happening").
 
+**Chat box.** The frame across the window where a person types a chat
+message on a terminal, as in Claude Code. It starts one line high and grows
+as the person types or pastes, and a long line wraps inside it. The first
+line starts with "> ". The empty box shows a grey placeholder, for example
+"Ask the agent about this card, or press Enter to end the talk" in [s]. One
+grey hint line under the box names the main keys. After Enter, the box goes
+away, and the message shows as "you  <text>".
+
+The box has the keys of Claude Code. Enter sends the message. Shift+Enter
+(Windows Terminal), Ctrl+J, Esc+Enter, or a backslash then Enter starts a
+new line. Esc Esc and Ctrl+C clear the draft and keep it in the history, so
+Up gives it back. Ctrl+D in an empty box ends the input. The editing keys
+are Ctrl+A, Home, Ctrl+E, End, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Backspace,
+Ctrl+Y, Alt+B, Alt+F, Alt+D, Ctrl+Left, Ctrl+Right, Ctrl+_ and Ctrl+Z
+(undo, Windows only), Up, Down, Ctrl+R (search), Ctrl+L (draw again), and
+Shift with an arrow, Home or End (select).
+
+While the agent works, the box is hidden, and the **live line** shows. The
+readiness, prep, plan and doc-check chats, wba and the [s] talk use the box
+(`ui.ask_message` in `Codes/readiness/ui.py`, with the `prompt_toolkit`
+package). The table of keys is in `docs/setup-guide.md`. Added on
+2026-10-22 (owner: "like use the same shortcuts as claduecode").
+
 **Multi-line message.** A chat message that holds more than one line, for
-example a block of code. Enter sends the message. Alt+Enter or Ctrl+J
+example a block of code. The person types it in the **chat box**.
+Shift+Enter (Windows Terminal), Ctrl+J, Esc+Enter, or a backslash then Enter
 starts a new line, and a paste keeps its line breaks. The readiness, prep,
 plan and doc-check chats, wba and the [s] talk read their messages this way
 on a terminal (`ui.ask_message` in `Codes/readiness/ui.py`, with the
-`prompt_toolkit` package). A pipe, the mailbox, the tests and a terminal
-with no `prompt_toolkit` read one line per message, as before. A yes
-question, a card key and a number choice always read one line. An empty
-message (only spaces and line breaks) means what an empty line meant: in
-[s], it ends the talk. Added on 2026-10-16 (owner: "yes, i want that alt +
-enter for a new line that makes sense").
+`prompt_toolkit` package). Until 2026-10-22, Alt+Enter or Ctrl+J started the
+new line, and Ctrl+C at the question stopped the chat. A pipe, the mailbox,
+the tests and a terminal with no `prompt_toolkit` read one line per message,
+as before. A yes question, a card key and a number choice always read one
+line. An empty message (only spaces and line breaks) means what an empty
+line meant: in [s], it ends the talk. Added on 2026-10-16 (owner: "yes, i
+want that alt + enter for a new line that makes sense").
 
 **Typed yes.** The explicit consent gate before a tool starts the work it
 describes. Most prep and workspace-assistant actions use one yes per action.
@@ -1687,11 +1780,16 @@ skipped prerequisite leaves its dependent card waiting; it is never treated
 as an approval.
 
 **Tier 1.** The shortened run selected by `harmonization "<survey>" --tier 1`.
-It covers weight, age, hhid, pid, ed_mod_age, educat7, minlaborage, lstatus,
-empstat, industrycat_isic, industrycat10, occup_isco and occup, plus their
-six supporting variables: weight_q, industry_orig, occup_orig, icls_v,
-isic_version and isco_version. One shared find session and one shared fill
-session serve the whole selection. The existing cards still appear one by
+It covers 16 priority variables: weight, age, hhid, pid, ed_mod_age,
+educat7, minlaborage, lstatus, empstat, ocusec, whours, industrycat_isic,
+industrycat10, occup_isco, occup and wage_no_compen. It also covers their
+seven supporting variables: weight_q, industry_orig, occup_orig, icls_v,
+isic_version, isco_version and unitwage. One shared find session serves the
+whole selection. Two fill sessions follow, one after the other in the same
+run, with no stop and no approval between them. The first fill ends with
+lstatus and icls_v. The second fill is a new session with no conversation of
+the first, for the variables that need lstatus. It gets the accepted drafts
+of the first fill, lstatus included. The existing cards still appear one by
 one, with required parents first, and the automatic education, industry
 and occupation outputs follow their parents. A saved proposal may refer to
 another tier variable that is not approved yet. Code waits for that actual
@@ -1702,6 +1800,15 @@ and does not automatically finalize the complete do-file.
 > Added on 2026-09-30 (build B1, the run loop). The owner approved the
 > spec: "R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from
 > B1" (the runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
+>
+> Changed on 2026-10-21: ocusec, whours, wage_no_compen and unitwage joined
+> Tier 1. Owner, 2026-10-20: "for tier 1 can we add whours empstat ocusec and
+> wage_no_compen?", then "Yes also unit wage". empstat was already in it.
+>
+> Changed on 2026-10-21: the one fill became two fills in the same run.
+> Owner, 2026-10-20: "i dont want to approv elstatus, i want it in one run..
+> all of them, create different agents, just separate it idk but split the
+> processes but not necessarily it stops then i approve then run again".
 
 **Start steps.** The steps of a session before its request 1. The live line
 names each one with its running seconds, for example "signing in (3 s)".
@@ -1770,6 +1877,22 @@ its decision with the note "made under the old rules" (`old_rules` in
 kept card of its parent (`carried_from` in `skip.json`). A card of the
 Tier 1 run is kept in a run of its agent, and the other way round.
 
+**Earlier-decision list.** The list at the end of a section run, a Tier 1
+run and the **whole run** of the cards that showed no card because an
+earlier run decided them: approved, skipped, or stopped with Esc, also a
+**kept card** (2026-10-20; owner, issue 3: "i want the option to revisit
+it rather than it being no card", design B). Each line gives the number,
+the variable, the decision, the run mode and the date, for example "3
+icls_v   skipped, tier 1 run, 2026-10-19". A skipped **waiting card** whose
+parent is approved now ends with "; lstatus is approved now". The question
+"Type a number to reopen a card, or press Enter to go on." follows. A
+number reopens the card: a free copy of the decided attempt (task.json
+`reopened_from`), or of the agent's proposal behind a skipped waiting card
+whose parent is approved now, shows with its normal keys. The new decision
+goes in the copy (`approval.json` or `skip.json`), `current.json` names the
+copy, and the old attempt keeps its record. The list shows no data value
+and makes no model call.
+
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
 It keeps each answer to the **resume question** (yes, fresh or stop), the
@@ -1811,6 +1934,37 @@ results, they are **stale approvals** or unresolved. `--plan-only --fresh`
 shows the list and moves nothing. The code is `fresh_run.py`. A fresh run
 is not the **fresh checks** of harmonization-readiness. Added on 2026-10-02
 (owner: "yes --fresh would be good.. put that in the pipeline").
+
+**Held folder.** A variable folder below `Work/harmonization/variables` that
+a **fresh run** cannot move, because a program has a file in it open (on
+Windows, a held file blocks the move of its folder). The run asks Windows
+which programs hold it (the Restart Manager), names them, and asks for a
+typed yes to try again. After any other answer, or a second failure, the
+folder stays in place. Only its **reuse files** move to the archive folder,
+so the variable starts from scratch, and one flag line says so. The old
+attempts stay in the folder, and the run does not use them. Nothing is
+deleted. A held payload, a held section folder or a held
+`benchmarks.json` still stops the move, and everything goes back. Added on
+2026-10-20 (owner: "Yes do this").
+
+**Reuse files.** The files that make a run reuse the saved work of one
+variable: `current.json`, the `approval.json` and `skip.json` records below
+`automatic/` of an automatic variable, and the saved extracts below
+`questionnaire-extracts/` of lstatus. A **held folder** moves only these. If
+one of them is held too, the fresh run stops and nothing moves. Added on
+2026-10-20.
+
+**Saved dataset profile.** The column profile of the assembled dataset that
+the payload build keeps, in
+`Work/harmonization/profile-cache/<sha256 of the dataset>.json`. It holds
+the column names, the row count, the checks of the row key, and the column
+facts and categories of the payload, never more values than the payload
+holds. A later payload build of the same file uses it and does not read the
+dataset again: the next agent of the same run, a rerun, and a **fresh run**,
+because `--fresh` does not move the folder. A new sha256, another row key or
+other profile code makes a new profile. A profile that does not load or
+does not match its own hash is not used. Added on 2026-10-20 (owner: "Yes!
+no need to redo it...").
 
 **Agent.** One part of the **whole run** with its own payload, its own
 find and one fill. There are 9: SUR (survey), DEM (demography), GEO
@@ -1918,8 +2072,10 @@ item 23 (owner, 2026-10-01: "just line between WHAT SOURCE, etc...").
 **Code label source.** The question, codebook entry or sheet row that gives
 the label of a stored code with no value label in the dataset. The proposal
 puts it in `questions` and pairs the stored code with one of its options
-through a matched binding `code_map`. Its quote must be on the cited page or
-sheet, or in the find or extract text of that page. The card row shows the
+through a matched binding `code_map`. It cites a page. Since 2026-10-20 it
+needs no quote. A quote that it gives must be on the cited page or sheet, or
+in the find or extract text of that page, or the card gets a **label flag**.
+The card row shows the
 label with its source, for example
 `1 "no education" (DataLayout-Records1, sheet Records1-5)`. Build B4b, item
 14. It is not the **Label gate** of prep.
@@ -1943,7 +2099,12 @@ The agent mapped it to 1 Paid employee.` The proposal keeps the flag as a
 limitation, so the acceptance receipt, a restart and a copy for rebuilt
 inputs keep it too. The card shows the file name of the document. The
 flag never stops [a]. In a card revision that the person asked for, the
-line starts with "Applied at your request."
+line starts with "Applied at your request." Since 2026-10-20 a code label
+source with no quote gives no flag. The same path carries the flag of an
+industry_orig proposal that makes code 0 a documented missing code with no
+quoted document, for example (invented): `limit: Code 0 of ind_code is a
+documented missing code, but no cited document quotes it.` Before
+2026-10-20 the fill refused that proposal.
 
 **Code - name rule.** The rule of subnatid1 since 2026-10-05. When the
 source column has codes with names (value labels, or the code labels of a
@@ -2028,12 +2189,14 @@ asks again. Each cut request gets a request-log row with the status
 `interrupted`. A reply that comes after the cut is discarded and changes
 nothing. When the next message comes before the cut request ends, the
 screen says "The stopped request still runs. This message waits until it
-ends." Ctrl-C stops the run, at the question and while the agent works,
-and the completed work is kept (on Windows, Ctrl-C copies text, and
-Ctrl-Break stops the run). Since 2026-10-02 (owner: "can we not use
-control C to stop one message can we use escape?"); before, a Ctrl-C cut
-the message, and a second Ctrl-C within 2 seconds stopped the run. During a
-**fill session**, Escape is a **variable stop** instead.
+ends." Ctrl-C stops the run while the agent works, and the completed
+work is kept (on Windows, Ctrl-C copies text, and Ctrl-Break stops the
+run). Since 2026-10-02 (owner: "can we not use control C to stop one
+message can we use escape?"); before, a Ctrl-C cut the message, and a
+second Ctrl-C within 2 seconds stopped the run. At the question, the
+message is typed in the **chat box**, where Ctrl+C clears the draft (since
+2026-10-22). During a **fill session**, Escape is a **variable stop**
+instead.
 
 **Variable stop.** The stop of one variable with the Escape key while the
 paid fill of an agent runs. The fill has one slot for each variable of its
@@ -2086,6 +2249,26 @@ mode**: the message asks to change the proposal, and the session cannot
 the agent now works with the full card.", and the same message goes into a
 **change mode** session at once (CHANGED 2026-10-08: no typed yes and no
 token estimate; owner: "just send it!!!").
+
+**Waiting card.** The **unresolved card** of a variable whose **parent**
+has no approved result, for example "waits for lstatus". Since 2026-10-20,
+`s` on a waiting card of a variable that an agent fills opens the **card
+conversation** in **question mode** with the wait: the first message holds
+`waits_for`, the parents and the route to the card of each parent (stop
+with Ctrl+Break, run the section of the parent, approve it, run again). The
+agent answers questions and explains the wait. A **change request** gets
+one plain line, "<variable> waits for <names>. The card does not change
+until it has an approved result.", and the card does not change. When every
+parent is approved now, the talk is the normal talk. On a waiting card of a
+variable that code makes (a version, `hsize`, or `industrycat10` and
+`occup` after their approved detailed variable), `s` shows one line and
+makes no request. Owner, 2026-10-20, issue 4: "Yes do this".
+
+**Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
+Since 2026-10-20 it shows only when `s` can make a model call: a **card
+conversation**, or a note that leads to a fill. A note that only runs code
+again, or that gives the **waiting card** again, makes no call, so its key
+has no mark.
 
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**
@@ -2687,6 +2870,18 @@ only when no detailed code is approved. When `industrycat_isic` and
 code, and the model's map of the broad column only serves the comparison.
 The same holds for `occup`.
 
+**Derivation fallback.** The card of `industrycat10` or `occup` when code
+cannot derive it from the approved detailed variable, for example when the
+approved `isco_version` is not ISCO-88 or ISCO-08, or when the check refuses
+the code proposal (2026-10-20; owner, issue 2: "Yes"). The card shows the
+fill agent's own proposal of the same run, as a free copy with the origin
+`derive_refused`, and a NOTES flag that names the reason: "Code could not
+derive occup from occup_isco: <reason>. This card shows the agent's
+proposal." `[a]`, `[s]`, `[k]` and `[c]` work as on a model card. With no
+agent proposal, the card is an **unresolved card** of the same origin. Its
+LOGIC line gives the reason, NOTES say "needed: A valid proposal from the
+agent ([s] on the card).", and `s` opens the **card conversation**.
+
 **Short classification card.** The card of `industrycat_isic` and
 `occup_isco`: LOGIC gives the rule in one line, then the declared version
 with its match share, then only the codes that are not in the list of that
@@ -2803,8 +2998,10 @@ PDFs are attached once in full; otherwise the session reads the pages that
 it needs. It submits the questions of the section
 and a **shortlist** for each find variable. It does not classify and does
 not code. Code checks each column name, question id, document and page. The
-session has at most 10 requests (build B4b; it was 3) and stops after 3
-requests with no progress. Its result is saved once per section and payload revision in
+session has at most 20 requests (since 2026-10-20; it was 10 from build B4b,
+and 3 before). The questionnaire read of the labor-status agent has the same
+limit, and the find of **Tier 1** has at most 200 (owner, 2026-10-20: "20*
+and tier 1 200"). The session stops after 3 requests with no progress. Its result is saved once per section and payload revision in
 `sections/<SECTION>/find/<revision>.json`, and a rerun reuses it. A
 **gateway error** in a find stops the run (build B4a), in place of the
 unresolved cards of a failed find, so the rerun runs the find again. The
@@ -2905,8 +3102,10 @@ session (and of the general variable session) holds it too, in place of the
 full column list. That agent reads a full profile with its profile tool.
 
 **Shortlist.** The answer of the **find session** for one variable: up to
-5 candidate columns, best first, and the related question ids, or
-`no_source` with a short reason. Before the **fill session**, code keeps
+25 candidate columns, best first, and the related question ids, or
+`no_source` with a short reason. The limit is a maximum: the find lists
+only the columns that can give the variable. The list of question ids has
+no limit. The limit was 5 before 2026-10-20. Before the **fill session**, code keeps
 the full profiles of the shortlisted columns and the listed questions
 only. The first message then says "columns shown: k of N". The fill tools
 still accept every column name, so the agent can read a column that the
@@ -4035,11 +4234,62 @@ never shown to the chat agent, not even in part.
 
 ## Comparing two years (harmonize-compare)
 
-**harmonize-compare.** The free command
+**harmonize-compare.** The command
 `harmonize-compare "<survey 1>" "<survey 2>"`. It compares the raw
 variables of two years of one survey and says how much of the GLD
 harmonization of survey 1 the new year can reuse. It writes the **reuse
-plan** and its report. It makes no model call.
+plan** and its report. Since 2026-10-21 it asks once, then one paid agent
+makes the **reuse assessment**. With `--local` it makes no model call, as
+before.
+
+**Reuse assessment.** The recommendation of one paid agent for each GLD
+variable of the **new year**: an **assessment route**, the reason, the
+**source mapping** and the changes. The agent reads the previous do-file,
+the column profiles of both years and the survey documents. It approves
+nothing: each result still gets its card and the person's approval. The
+command saves it as `assessment.json` in `Work/harmonization/reuse`. Its
+inputs are the reference do-file, the raw files of both years and the
+documents that it read or cites. When one of them changes, the saved
+assessment still loads with an **assessment flag**, and a new paid
+assessment is a question.
+
+**Assessment route.** The route of one GLD variable in the **reuse
+assessment**: `reuse` (equivalent inputs, the same construction),
+`reuse_renamed` (equivalent inputs under new names), `reuse_recoded` (the
+same approach with a map of changed response codes), `fill` (the sources
+are known, the construction needs Fill), `find_fill` (Find, then Fill),
+`unresolved` (the evidence cannot decide) and `unavailable` (no usable
+source). The cards show each route in plain words, for example "Known
+sources; revise the construction" for `fill`.
+
+**Source mapping.** One line of the **reuse assessment**: a raw input of
+the previous construction and the current columns that hold the same
+information, for example "Sex -> Gender".
+
+**Assessed sources.** The current columns that the **reuse assessment**
+names for a variable with the route `fill` or a reuse route. The
+harmonization run does not run Find for that variable: a **reused card** or
+Fill uses these columns. A source with no unique assembled column goes back
+to Find, with one flag line.
+
+**Assessment flag.** A flag in one decision of the **reuse assessment**. A
+check of evidence writes it and saves the decision. These checks are a cited
+page that the agent did not read, a cited page or program line past the end,
+and an input of the previous construction with no **source mapping**. An
+input that changed after the assessment writes one too. So do a reuse
+decision that adds a source or needs adjusted sources (the variable then
+goes to Fill), and a better source that a new-source finding names for a
+reused variable. The flag shows in `report.md` and in the **REUSE block**,
+and it never blocks an approval.
+
+**REUSE block.** The block of a card that shows the **reuse assessment** of
+its variable: the recommendation, the reason, each **source mapping**, each
+change, the new-source and shared-setup findings that name the variable, one
+line that says what the run did (for example "Fill got the assessed sources,
+and Find did not run.") and each **assessment flag**. A flag line also shows
+when the proposal reads other columns than the **assessed sources**. The run
+writes the block only when the run used the assessment. A card whose
+assessed source the run refused has none, because Find chose its source.
 
 **Reference year.** Survey 1 of harmonize-compare: the year whose GLD
 do-file gives the **reference logic**. The newest GLD folder gives it: the
@@ -4147,10 +4397,13 @@ variable goes to its agent.
 card says "reused from GEO 2023 V03, lines ..." and has the keys [a], [s],
 [k] and [c].
 
-**Out-of-date plan.** A **reuse plan** whose raw files of the new year or
-whose reference do-file changed after harmonize-compare wrote it. The run
-then builds no **reused card** and says "The reuse plan is out of date. Run
-harmonize-compare again."
+**Out-of-date plan.** A **reuse plan** with no **reuse assessment** (the
+free plan of `--local`) whose raw files of the new year or whose reference
+do-file changed after harmonize-compare wrote it. The run then builds no
+**reused card** and says "The reuse plan is out of date. Run
+harmonize-compare again." A plan with a reuse assessment does not go out of
+date. A changed input gives an **assessment flag** on each variable that
+cites it, and that variable gets no reused card.
 
 **Source group.** One of the five groups of the harmonize-compare page. Each
 agent variable is in one group, the group of its most serious **raw

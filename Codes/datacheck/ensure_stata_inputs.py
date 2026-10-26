@@ -937,10 +937,15 @@ def stata_import_lines(source: Path, inventory: dict | None = None) -> list[str]
             f'save "{dta_ref}", replace',
         ]
     if inventory and suffix in {".csv", ".tsv", ".tab", ".txt"}:
+        # CHANGED (2026-10-26, semicolon CSV): the delimiter of the
+        # inventory, a semicolon too, and the decimal comma when the
+        # inventory chose it (name_lineage.decimal_selection).
         selection = inventory["source_selection"]
-        delimiter = "tab" if selection["delimiter"] == "\t" else '","'
+        delimiter = {"\t": "tab", ",": '","', ";": '";"'}[selection["delimiter"]]
+        decimal = (" decimalseparator(,)" if selection.get("decimal") == ","
+                   else "")
         return [f'import delimited using "{raw_ref}", delimiter({delimiter}) '
-                'varnames(1) case(lower) clear',
+                f'varnames(1) case(lower){decimal} clear',
                 'local __gld_encoding "`r(encoding)\'"',
                 f'save "{dta_ref}", replace']
     if inventory and suffix in {".xlsx", ".xls"}:

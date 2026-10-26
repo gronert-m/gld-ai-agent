@@ -14,6 +14,12 @@ The payloads are the invented GEO payload of geo_fixtures, written for the
 sections JOB and DEM with two of their variables. Every column, code and
 label is invented. The runners are scripted, so no model call and no network
 call happen. Each rule is tested in both directions.
+
+CHANGED (2026-10-20, find limit): every find and the questionnaire read of
+LS get 20 requests (session_limits.MAX_READ_REQUESTS), and the tier 1 find
+gets 200. The fills keep their limits: 20 for JOB, 10 for the others.
+Owner, 2026-10-20: "20* and tier 1 200". The assertions that counted a find
+of 10 changed, and each has its own CHANGED note.
 """
 from __future__ import annotations
 
@@ -45,6 +51,8 @@ from test_section_session import REVISION, _shared_sha  # noqa: E402
 
 TEN = session_limits.MAX_SESSION_REQUESTS
 JOB_LIMIT = session_limits.JOB_FILL_REQUESTS
+# CHANGED (2026-10-20, find limit): the limit of a find of a section.
+FIND = 20
 JOB_VARIABLES = ("whours", "firmsize_l")
 DEM_VARIABLES = ("male", "marital")
 COLUMNS = ("Region", "Urban_Rural", "income", "district_name", "hhid", "pid")
@@ -128,7 +136,9 @@ class TheLimitTests(unittest.TestCase):
                     self.assertEqual(TEN, session_limits.fill_requests(code))
         # The other sessions keep the one limit of 10.
         self.assertEqual(TEN, session_limits.MAX_FILL_REQUESTS)
-        self.assertEqual(TEN, session_limits.MAX_READ_REQUESTS)
+        # CHANGED (2026-10-20, find limit): the find limit is FIND (20). The
+        # assertion was TEN for MAX_READ_REQUESTS.
+        self.assertEqual(FIND, session_limits.MAX_READ_REQUESTS)
         self.assertEqual(TEN, session_limits.MAX_TALK_REQUESTS)
         self.assertEqual(TEN, session_limits.fill_requests(None))
         self.assertEqual(TEN, session_limits.fill_requests("job"))
@@ -143,18 +153,23 @@ class TheLimitTests(unittest.TestCase):
 
     def test_the_first_run_maximum_counts_20_for_the_job_fill(self):
         job, dem = agent("JOB"), agent("DEM")
-        self.assertEqual(TEN + JOB_LIMIT, session_limits.max_requests([job]))
-        self.assertEqual(TEN + TEN, session_limits.max_requests([dem]))
-        # 9 x (10 + 10) + 10 for the LS find + 10 more for the JOB fill.
-        self.assertEqual(200, session_limits.max_requests())
-        self.assertEqual(len(schema_catalog.AGENTS) * 2 * TEN + TEN
+        # CHANGED (2026-10-20, find limit): each find counts FIND (20). The
+        # assertions counted a find of TEN: 30, 20, 200, the formula with
+        # 2 x TEN, and 190. Now: 9 x (20 + 10) + 20 for the LS find + 10
+        # more for the JOB fill = 300, and 290 with a JOB fill of 10.
+        self.assertEqual(FIND + JOB_LIMIT, session_limits.max_requests([job]))
+        self.assertEqual(FIND + TEN, session_limits.max_requests([dem]))
+        self.assertEqual(300, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * (FIND + TEN) + FIND
                          + (JOB_LIMIT - TEN), session_limits.max_requests())
         with mock.patch.object(session_limits, "JOB_FILL_REQUESTS", TEN):
-            self.assertEqual(190, session_limits.max_requests())
+            self.assertEqual(290, session_limits.max_requests())
 
     def test_the_remaining_count_counts_20_for_the_job_fill(self):
         job, dem = agent("JOB"), agent("DEM")
-        self.assertEqual(TEN + JOB_LIMIT,
+        # CHANGED (2026-10-20, find limit): the find of JOB counts FIND (20).
+        # The assertion was TEN + JOB_LIMIT.
+        self.assertEqual(FIND + JOB_LIMIT,
                          session_limits.requests_left([job], {}, ()))
         self.assertEqual(JOB_LIMIT,
                          session_limits.requests_left([job], {}, {"JOB"}))
@@ -327,19 +342,26 @@ class ThePageTests(unittest.TestCase):
         text = self.page("JOB")
         self.assertIn(f"One session, at most {JOB_LIMIT} requests. [s] on a card "
                       "opens a conversation with the agent.", text)
-        # The find of JOB keeps 10.
-        self.assertIn(f"One session, at most {TEN} requests,", text)
+        # CHANGED (2026-10-20, find limit): the find of JOB names FIND (20).
+        # The assertion was "The find of JOB keeps 10" with TEN. The GEO find
+        # names 20 too, so the last assertion looks at the fill line of GEO
+        # only. It was assertNotIn(f"at most {JOB_LIMIT} requests").
+        self.assertIn(f"One session, at most {FIND} requests, the PDFs attached "
+                      "once.", text)
         text = self.page("GEO")
         self.assertIn(f"One session, at most {TEN} requests. [s] on a card", text)
-        self.assertNotIn(f"at most {JOB_LIMIT} requests", text)
+        self.assertNotIn(f"at most {JOB_LIMIT} requests. [s] on a card", text)
 
-    def test_the_whole_run_page_counts_200(self):
+    def test_the_whole_run_page_counts_300(self):
+        # CHANGED (2026-10-20, find limit): the maximum is 300, with a find
+        # limit of 20. The test was test_the_whole_run_page_counts_200 and
+        # asserted "at most 200 requests in all".
         code, text = plan_tests.page_text(self.root, self.survey, self.schema,
                                           "plain")
         self.assertEqual(0, code, text)
         # The plain page starts each line with the clock.
         words = [word for word in text.split() if word != fx.CLOCK]
-        self.assertIn("at most 200 requests in all", " ".join(words))
+        self.assertIn("at most 300 requests in all", " ".join(words))
 
 
 if __name__ == "__main__":

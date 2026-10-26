@@ -61,6 +61,18 @@ importers that do not report their selected encoding can establish a record for
 ASCII input; non-ASCII input remains unverified when its actual decoding cannot
 be established. This does not force a different encoding or importer version.
 
+A text file is read with one rule (`name_lineage.text_delimiter`, 2026-10-26),
+in the check, in the conversion and in the chat tools. A `.csv` whose header
+splits into columns at a comma reads with a comma, as before. Else a header
+that splits at a semicolon reads with a semicolon, and else the file reads with
+a tab. A `.txt` reads with the one of comma and tab that splits its header, as
+before, and with a semicolon when neither does. A semicolon file whose first
+1,000 data rows hold numbers such as `1,5` and none such as `1.5` reads its
+numbers with the decimal comma, and the conversion adds `decimalseparator(,)`.
+When the rows hold both, the columns with `1,5` read as text, and the review
+table flags them. A file whose header splits at none of these is not a table,
+and its note says so in words.
+
 ## When two versions count as the same
 
 All of these must hold:

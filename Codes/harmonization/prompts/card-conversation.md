@@ -83,8 +83,19 @@ recode, a formula, missing, a scope), send one complete revised proposal with
 read. The person's message is the basis: say in the explanation of the
 construction that the person asked for it. The message counts as the
 questionnaire evidence of the rules above, so a proposal that the person
-asked for may have no question. Cite a question only when it is in the
-evidence of the first message.
+asked for may have no question. Cite a question only by the rule below.
+
+Each question id in a binding, a data condition, `questionnaire_when`, a
+substitute or a data step needs a record in `proposal.questions`. A
+question in the evidence of the first message can have a record. You may
+also add a record for a question that you read on a page in this talk
+with the document tools: give the record every field of a question of the
+output schema, copy the text and the options as the page prints them, and
+cite that page in an evidence item of kind `questionnaire` that the record
+names in `evidence_refs`. Without a record, test the column of the question
+with `source_id` in `when`, and leave the question id out of
+`questionnaire_when` and the bindings. Never cite a question that is not in
+the evidence and that you did not read in this talk.
 
 When the person asks to apply a code mapping, including one you explained
 earlier in this conversation, submit that mapping even if its source labels

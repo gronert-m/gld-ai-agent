@@ -30,6 +30,11 @@ class RuntimeProbeTests(unittest.TestCase):
         release.export(SOURCE, cls.base, "0.0.0-probe", ["Local regression test."])
         # The test must exercise this working change before it is committed.
         shutil.copyfile(HERE / "probe.py", cls.base / "Codes/install/probe.py")
+        for relative in ("Codes/harmonization/schemas/reuse-assessment.schema.json",
+                         "Codes/harmonization/prompts/reuse-assessment.md"):
+            target = cls.base / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SOURCE / relative, target)
         cls.refresh_manifest(cls.base)
 
     @classmethod
@@ -186,7 +191,9 @@ class RuntimeProbeTests(unittest.TestCase):
                 "Codes/questionnaire_index/prompts/question-index.md",
                 "Codes/questionnaire_index/schemas/question-index.schema.json",
                 "Codes/varprofile/schemas/reviewed-labels.schema.json",
-                "Codes/varprofile/schemas/questionnaire-label-proposals.schema.json"):
+                "Codes/varprofile/schemas/questionnaire-label-proposals.schema.json",
+                "Codes/harmonization/schemas/reuse-assessment.schema.json",
+                "Codes/harmonization/prompts/reuse-assessment.md"):
             with self.subTest(resource=relative):
                 path = self.code / relative
                 original = path.read_bytes()

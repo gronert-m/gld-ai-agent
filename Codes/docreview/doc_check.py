@@ -3184,8 +3184,19 @@ def _renames(ui: Any, renames: list[tuple[str, str, str]],
 # difference from filing.file_one is deliberate: file_one removes its
 # source after the verify, and a promotion must not. The master is
 # read-only throughout. Nothing is ever overwritten, and nothing in the
-# target is ever deleted: a file present only in the target is left
-# untouched and is only named in the summary.
+# target is ever deleted.
+#
+# CHANGED (2026-10-20, exact mirror): after the yes, Doc/Questionnaires
+# and Doc/Technical of the adaptation hold exactly the files of the
+# master. A file there only, and a file with the same name and other
+# bytes, move to <subfolder>/Archive/<YYYYMMDD-HHMMSS>/ of the
+# adaptation, and the master file is then copied. Before, the copy left
+# both alone. The owner, 2026-10-19: "if there are files that are in
+# harmonization doc, then they should be removed"; 2026-10-20: "Yes
+# exact mirror". The archive sits inside the folder of the files, by the
+# owner's archive rule of 2026-10-04 ("It should not create the Archive
+# in Data or Doc top folders"). The top of Doc keeps the copy rules: a
+# file there only stays and is named "in the adaptation only".
 
 PROMOTION_QUESTION = "copy the settled Doc into the harmonized folder"
 PROMOTION_PENDING_REASON = ("the settled Doc is not yet copied to the "
@@ -3203,7 +3214,22 @@ class PromotionManifest:
     already_there: list[str] = field(default_factory=list)
     # (shown path, why). A held file is reported and never copied.
     held: list[tuple[str, str]] = field(default_factory=list)
+    # The files at the top of the adaptation Doc that the master does not
+    # copy. They stay.
     target_only: list[str] = field(default_factory=list)
+    # (source file, target file, shown path): a file of Doc/Questionnaires
+    # or Doc/Technical whose adaptation copy has other bytes. The old file
+    # moves to the archive, then the master file is copied.
+    to_replace: list[tuple[Path, Path, str]] = field(default_factory=list)
+    # (target file, shown path): a file of Doc/Questionnaires or
+    # Doc/Technical that is in the adaptation only. It moves to the
+    # archive.
+    to_archive: list[tuple[Path, str]] = field(default_factory=list)
+
+    @property
+    def outstanding(self) -> bool:
+        """True when the yes would copy, replace or move a file."""
+        return bool(self.to_copy or self.to_replace or self.to_archive)
 
 
 def find_promotion_target(doc_dir: Path | str,
@@ -3283,6 +3309,16 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
     hydrate cloud-only OneDrive placeholders for files that already
     differ by size.
 
+    CHANGED (2026-10-20, exact mirror): in Doc/Questionnaires and
+    Doc/Technical, a regular file at the target with other bytes goes to
+    ``to_replace``, and a regular file that is in the adaptation only
+    goes to ``to_archive``. Before, the first was held and the second
+    was only named. A dot file and an Office owner file ("~$...") of the
+    adaptation stay: the harmonization walk does not list them either
+    (progress._listed_digests). A name that the master holds as a
+    symlink or a nested folder stays too, because those keep their hold.
+    At the top of Doc the rules do not change.
+
     Read-only: nothing is created, hashed sources are only read.
     """
     from vendored import sha256_file  # noqa: PLC0415
@@ -3321,10 +3357,12 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
 
     for src, shown in sources:
         dst = target_doc / shown
+        mirrored = "/" in shown
         # is_symlink() catches a broken link that exists() misses.
         if dst.is_symlink() or dst.exists():
             identical = False
-            if dst.is_file() and not dst.is_symlink():
+            regular = dst.is_file() and not dst.is_symlink()
+            if regular:
                 try:
                     if dst.stat().st_size == src.stat().st_size:
                         identical = sha256_file(dst) == sha256_file(src)
@@ -3332,16 +3370,22 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
                     identical = False
             if identical:
                 manifest.already_there.append(shown)
+            elif regular and mirrored:
+                manifest.to_replace.append((src, dst, shown))
             else:
                 manifest.held.append(
                     (shown, "a different file is already at the target"))
         else:
             manifest.to_copy.append((src, dst, shown))
 
-    # Files present only in the target are left untouched and are named
-    # as "in the adaptation only". They are never treated as pending
-    # and never removed: the promotion is a copy, not a mirror.
-    covered = {shown for _, shown in sources}
+    # A file of Doc/Questionnaires or Doc/Technical that is in the
+    # adaptation only moves to the archive. A file at the top of Doc that
+    # is in the adaptation only stays and is named "in the adaptation
+    # only". The names are compared in any capitals: Windows and macOS
+    # see q.pdf and Q.pdf as one file, and the copy of the master has
+    # already compared that file above.
+    covered = {shown.casefold() for _, shown in sources}
+    covered |= {shown.casefold() for shown, _ in manifest.held}
     spots = [(target_doc, "")]
     spots += [(target_doc / Path(rel).name, Path(rel).name + "/")
               for rel in (QUESTIONNAIRES, TECHNICAL)]
@@ -3349,10 +3393,15 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
         if not folder.is_dir():
             continue
         for child in sorted(folder.iterdir(), key=lambda p: p.name):
-            if child.is_file() and not child.is_symlink():
-                shown = prefix + child.name
-                if shown not in covered:
-                    manifest.target_only.append(shown)
+            if not child.is_file() or child.is_symlink():
+                continue
+            shown = prefix + child.name
+            if shown.casefold() in covered:
+                continue
+            if not prefix:
+                manifest.target_only.append(shown)
+            elif not child.name.startswith((".", "~$")):
+                manifest.to_archive.append((child, shown))
     return manifest
 
 
@@ -3411,12 +3460,47 @@ def _container_rel(path: Path, container: Path) -> str:
 
 
 def promotion_question(manifest: PromotionManifest) -> str:
-    """The one offer sentence, shared by the close and the chat verb."""
-    return (f"The doc check is settled. Copy Doc into "
+    """The one offer sentence, shared by the close and the chat verb.
+
+    CHANGED (2026-10-20, exact mirror): the sentence also counts the files
+    that move to the archive and the files that are replaced, so one yes
+    covers the copies and the moves. promotion_move_lines names each
+    file."""
+    text = (f"The doc check is settled. Copy Doc into "
             f"{manifest.target.name}/Doc? {len(manifest.to_copy)} "
             f"file(s) to copy, {len(manifest.already_there)} already "
-            "there and identical. Nothing in the master moves or "
-            "changes.")
+            "there and identical.")
+    if manifest.to_archive:
+        text += (f" {len(manifest.to_archive)} file(s) are in the "
+                 "adaptation only and move to the Archive of their "
+                 "folder.")
+    if manifest.to_replace:
+        text += (f" {len(manifest.to_replace)} file(s) differ from the "
+                 "master. The master file replaces each one, and the old "
+                 "file moves to the Archive of its folder.")
+    text += " Nothing in the master moves or changes."
+    if manifest.to_archive or manifest.to_replace:
+        text += " Nothing is deleted."
+    return text
+
+
+def promotion_move_lines(manifest: PromotionManifest) -> list[str]:
+    """One line for each file that the yes moves to the archive, shown
+    before the yes. Added 2026-10-20 (exact mirror)."""
+    lines = [f"in the adaptation only, moves to the Archive: {shown}"
+             for _, shown in manifest.to_archive]
+    lines += [f"differs from the master, the old file moves to the "
+              f"Archive: {shown}" for _, _, shown in manifest.to_replace]
+    return lines
+
+
+def mirror_incomplete_sentence(held_now: list[tuple[str, str]]) -> str:
+    """The flag after a promotion that could not move or copy every file.
+    Added 2026-10-20 (exact mirror)."""
+    names = ", ".join(shown for shown, _ in held_now)
+    return (f"The mirror is not complete: {len(held_now)} file(s) did not "
+            f"move or copy: {names}. The offer returns on the next "
+            "settled run.")
 
 
 def promotion_outstanding(doc_dir: Path | str,
@@ -3428,6 +3512,9 @@ def promotion_outstanding(doc_dir: Path | str,
     missing settled files. Read-only, so screen_and_ask can call it to
     make an already-settled run interactive, which is what lets the
     offer return after a decline.
+
+    CHANGED (2026-10-20, exact mirror): a file in the adaptation only and
+    a file that differs from the master count too.
     """
     target, _ = find_promotion_target(doc_dir, chosen)
     if target is None:
@@ -3436,7 +3523,7 @@ def promotion_outstanding(doc_dir: Path | str,
         manifest = promotion_manifest(doc_dir, target, waivers)
     except OSError:
         return False
-    return bool(manifest.to_copy)
+    return manifest.outstanding
 
 
 def old_names(doc_dir: Path | str,
@@ -3447,7 +3534,10 @@ def old_names(doc_dir: Path | str,
     Technical) whose path the master Doc does not have, and whose bytes
     are the bytes of a master file that the adaptation has under the
     master's own path. After a rename in the master and a copy, the
-    adaptation holds both names, because a copy never deletes. Read-only.
+    adaptation holds both names, because a copy never deletes. CHANGED
+    (2026-10-20, exact mirror): the yes of the promotion now moves an old
+    name of Doc/Questionnaires or Doc/Technical to the Archive of its
+    folder, so an old name stays there only until that yes. Read-only.
     Nothing is hashed unless the adaptation holds a file that the master
     does not have, and then only a same-size pair, so a settled survey
     does not hydrate cloud-only OneDrive files."""
@@ -3511,9 +3601,38 @@ def old_names_sentence(count: int) -> str:
             "old names too. Remove the old names by hand.")
 
 
+ONLY_IN_ADAPTATION = "in the adaptation only"
+REPLACED_BY_MASTER = "replaced by the master file"
+
+
+def _mirror_archive(target_file: Path, stamp: str) -> Path:
+    """The folder that takes an old file of the adaptation:
+    <subfolder>/Archive/<stamp>, inside the folder of the file. The
+    Archive is found in any capitals (archive_dir). Added 2026-10-20
+    (exact mirror)."""
+    return archive_dir(Path(target_file).parent) / stamp
+
+
+def _set_aside(target_file: Path, stamp: str) -> Path:
+    """Move one file of the adaptation into its archive folder. Returns
+    the new place. A taken name gets the numbered name
+    (free_archive_name), so nothing is overwritten. Raises OSError, and
+    PermissionError for a held file."""
+    folder = _mirror_archive(target_file, stamp)
+    folder.mkdir(parents=True, exist_ok=True)
+    free = free_archive_name(folder, target_file.name)
+    if free is None:
+        raise OSError(f"{folder.name} has no free numbered name for "
+                      f"{target_file.name}")
+    landed = folder / free
+    _replace_with_retry(target_file, landed)
+    return landed
+
+
 def run_promotion(manifest: PromotionManifest, log: Any = None,
-                  actor: str = "pipeline") -> dict[str, Any]:
-    """Copy every to_copy file, one at a time, and record each one.
+                  actor: str = "pipeline",
+                  stamp: str | None = None) -> dict[str, Any]:
+    """Move, replace and copy, one file at a time, and record each one.
 
     A PermissionError on a per-file step is reported with the locked
     file sentence, the file is counted as held, and the REST STILL
@@ -3522,18 +3641,48 @@ def run_promotion(manifest: PromotionManifest, log: Any = None,
     it must stop, and a promotion removes nothing, so one locked file
     must not hold the other copies back.
 
-    Writes one "doc_promoted" entry per copied file and one
-    "doc_promotion" summary entry. The summary kind is NEVER "run":
-    the harmonization-prep gate reads the newest kind=="run" entry's
-    state, and a promotion entry must not shadow the doc check's own
-    state word.
+    CHANGED (2026-10-20, exact mirror): first each to_archive file moves
+    to <subfolder>/Archive/<stamp> of the adaptation. Then for each
+    to_replace file the old file moves there, and the master file is
+    copied with promotion_copy. Then the to_copy files are copied. A file
+    whose move fails is held, and its master file is not copied, so
+    nothing is overwritten. ``stamp`` is YYYYMMDD-HHMMSS of this run.
+
+    Writes one "doc_set_aside" entry per moved file, one "doc_promoted"
+    entry per copied file and one "doc_promotion" summary entry. The
+    summary kind is NEVER "run": the harmonization-prep gate reads the
+    newest kind=="run" entry's state, and a promotion entry must not
+    shadow the doc check's own state word.
     """
     from vendored import locked_file_message  # noqa: PLC0415
 
+    stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
     container = manifest.target.parent
     copied: list[dict[str, Any]] = []
+    archived: list[dict[str, Any]] = []
     held_now: list[tuple[str, str]] = []
-    for src, dst, shown in manifest.to_copy:
+
+    def set_aside(old: Path, shown: str, why: str) -> bool:
+        try:
+            landed = _set_aside(old, stamp)
+        except PermissionError:
+            # The old file of the adaptation is the one that moves, so
+            # the sentence names it.
+            held_now.append((shown, locked_file_message(old)))
+            return False
+        except OSError as exc:
+            held_now.append((shown, str(exc)))
+            return False
+        record = {"from": _container_rel(old, container),
+                  "to": _container_rel(landed, container),
+                  "shown": shown, "why": why}
+        archived.append(record)
+        if log is not None:
+            log.record("doc_set_aside", actor=actor, why=why,
+                       **{"from": record["from"], "to": record["to"]})
+        return True
+
+    def copy(src: Path, dst: Path, shown: str) -> None:
         try:
             record = promotion_copy(src, dst)
         except PermissionError:
@@ -3541,10 +3690,10 @@ def run_promotion(manifest: PromotionManifest, log: Any = None,
             # the OneDrive sync) is the usual holder, so the sentence
             # names the source.
             held_now.append((shown, locked_file_message(src)))
-            continue
+            return
         except (filing_mod.FilingError, OSError) as exc:
             held_now.append((shown, str(exc)))
-            continue
+            return
         copied.append(record)
         if log is not None:
             log.record("doc_promoted", actor=actor,
@@ -3552,6 +3701,17 @@ def run_promotion(manifest: PromotionManifest, log: Any = None,
                           "to": _container_rel(dst, container),
                           "sha256": record["sha256"],
                           "verified": True})
+
+    for old, shown in manifest.to_archive:
+        set_aside(old, shown, ONLY_IN_ADAPTATION)
+    replaced = 0
+    for src, dst, shown in manifest.to_replace:
+        if set_aside(dst, shown, REPLACED_BY_MASTER):
+            before = len(copied)
+            copy(src, dst, shown)
+            replaced += len(copied) - before
+    for src, dst, shown in manifest.to_copy:
+        copy(src, dst, shown)
     held_all = list(manifest.held) + held_now
     if log is not None:
         log.record("doc_promotion", actor=actor,
@@ -3559,9 +3719,13 @@ def run_promotion(manifest: PromotionManifest, log: Any = None,
                    copied=len(copied),
                    already_there=len(manifest.already_there) or None,
                    held=len(held_all) or None,
-                   target_only=len(manifest.target_only) or None)
+                   target_only=len(manifest.target_only) or None,
+                   archived=len(archived) or None,
+                   replaced=replaced or None,
+                   incomplete=len(held_now) or None)
     return {"records": copied, "held_now": held_now,
             "held_files": held_all,
             "already_there": list(manifest.already_there),
             "target_only": list(manifest.target_only),
+            "archived": archived, "replaced": replaced,
             "target": manifest.target}

@@ -73,6 +73,30 @@ def tools_of(runner) -> dict:
     return {tool["name"]: tool for tool in runner.tools}
 
 
+# Added (2026-10-20, codebook tabs): a codebook in the long layout, where the
+# name repeats on each value row, so no column holds names that do not
+# repeat. Every name and label is invented.
+HOUSEHOLD_TAB = [["variable", "label", "value", "value_label"],
+                 ["urb", "Urban", 1, "Yes"], ["urb", "Urban", 2, "No"]]
+PERSON_TAB = [["variable", "label", "value", "value_label"],
+              ["emp", "Worked", 1, "Yes"], ["emp", "Worked", 2, "No"]]
+
+
+def tabbed_workbook(path: Path, sheets=None) -> Path:
+    """An invented workbook with one sheet for each (title, rows) pair."""
+    import openpyxl  # noqa: PLC0415
+
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for title, rows in sheets or (("Household", HOUSEHOLD_TAB), ("Person", PERSON_TAB)):
+        sheet = book.create_sheet(title)
+        for row in rows:
+            sheet.append(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book.save(path)
+    return path
+
+
 class CodebookCase(access_tests.DocCase):
     def setUp(self):
         super().setUp()
@@ -154,6 +178,34 @@ class TheFindTests(CodebookCase):
         self.assertIn("variable names as block ids", entry["codebook"])
         self.assertIsNotNone(find)
 
+    def test_the_find_gets_the_tabs_of_a_codebook_with_no_variable_column(self):
+        # Added (2026-10-20, codebook tabs): the doc map step saves the tab
+        # map before the find, and the find opening lists the tabs.
+        self.no_questionnaire()
+        tabbed_workbook(self.technical / "codes.xlsx")
+        plan = mapper.prepare(self.root, copy_from_siblings=False)
+        self.assertEqual(["codes.xlsx"], plan.by_tab)
+        document_access.clear_cache()
+        build = self.build(questionnaires=False)
+        book = access_tests.technical_id(self.documents(build), "codes.xlsx")
+        # The invented tabs print no question, so the find names columns only.
+        found = {"questions": [], "shortlist": {
+            "subnatid1": {"columns": ["Region"], "question_ids": []},
+            "urban": {"columns": ["Urban_Rural"], "question_ids": []}}}
+        _find, runners = self.run_find(build, [
+            [("read_blocks", {"document_id": book, "block_ids": ["Household"]})],
+            [(qx.FIND_TOOL, found)]])
+        runner = runners[0]
+        opening = json.loads(runner.texts[0])
+        entry = opening["document_map"]["documents"][0]
+        self.assertEqual((book, ["Household", "Person"]),
+                         (entry["document_id"], entry["tabs"]))
+        self.assertIn("one block for each tab", entry["codebook"])
+        self.assertNotIn("blocks", entry)
+        reply = runner.replies[0][0]
+        self.assertEqual(["Household"], [row["block_id"] for row in reply])
+        self.assertIn("A: urb | B: Urban", reply[0]["text"])
+
     def test_with_no_map_the_find_keeps_the_page_tools_only(self):
         # A declined yes: the outline is saved, no map, no call.
         self.no_questionnaire()
@@ -189,6 +241,27 @@ class TheFillTests(CodebookCase):
         reply = runner.replies[0][0]
         self.assertEqual("Q11", reply[0]["block_id"])
         self.assertIn("Q11 Urban or rural", reply[0]["text"])
+
+    def test_the_fill_reads_one_tab_of_a_codebook_with_no_variable_column(self):
+        # Added (2026-10-20, codebook tabs), ISSUES.md issue 5 with the
+        # owner's change: the workbook stays with the agents, and a tab is
+        # one block.
+        self.no_questionnaire()
+        tabbed_workbook(self.technical / "codes.xlsx")
+        build = self.build(questionnaires=False)
+        documents = self.documents(build)
+        book = access_tests.technical_id(documents, "codes.xlsx")
+        self.assertEqual([book], list(documents.codebook_maps))
+        runner = self.fill(build, [[("read_blocks", {"document_id": book,
+                                                     "block_ids": ["person"]})]])
+        tools = tools_of(runner)
+        self.assertIn("read_questionnaire_file", tools)
+        self.assertIn("an id from its tabs list", tools["read_blocks"]["description"])
+        reply = runner.replies[0][0]
+        self.assertEqual(["Person"], [row["block_id"] for row in reply])
+        self.assertIn("A: emp | B: Worked", reply[0]["text"])
+        # The block is rows 4-6; the reader adds three rows of context.
+        self.assertTrue(reply[0]["note"].startswith("rows 1-6 of 6"))
 
     def test_a_fill_with_a_questionnaire_has_no_block_tool(self):
         # The same stored codebook map, and labor.pdf in the payload: the
@@ -269,6 +342,55 @@ class ThePlanPageTests(CodebookCase):
         self.map_codebook("not JSON")
         self.assertIn("⚑ codebook.pdf  map failed: the agents read whole pages",
                       self.page())
+
+    def test_a_codebook_with_no_variable_column_is_flagged(self):
+        # Added (2026-10-20, codebook tabs), ISSUES.md issue 5: the row is a
+        # flag, and the flag of the map record is the dim line under it.
+        self.no_questionnaire()
+        tabbed_workbook(self.technical / "codes.xlsx")
+        lines = self.page()
+        self.assertIn("⚑ codes.xlsx  by tab   2 tabs", lines)
+        self.assertIn("This codebook has no variable column that code can read. "
+                      "The agents read it by tab.",
+                      " ".join(line.strip() for line in lines))
+        # A file with one tab keeps no block, and the agents read it whole.
+        tabbed_workbook(self.technical / "codes.xlsx", (("Codes", HOUSEHOLD_TAB + PERSON_TAB),))
+        document_access.clear_cache()
+        lines = self.page()
+        self.assertIn("⚑ codes.xlsx  no variable list found", lines)
+        self.assertIn("This codebook has no variable column that code can read. "
+                      "The agents read the whole file.",
+                      " ".join(line.strip() for line in lines))
+        # The other direction: a codebook with a variable column has no flag.
+        (self.technical / "codes.xlsx").unlink()
+        self.technical_workbook()
+        document_access.clear_cache()
+        lines = self.page()
+        self.assertIn("codebook.xlsx  by variable   10 mapped", lines)
+        self.assertNotIn("no variable column", " ".join(lines))
+        self.assertFalse([line for line in lines if line.startswith("⚑")])
+
+    def test_a_file_that_the_doc_map_line_names_has_one_plain_row(self):
+        # Added (2026-10-20, one doc map row), ISSUES.md issue 12: the doc
+        # map line of the page names the paid map of the file, so its row
+        # has no 'no map' or 'map failed' text and no 'map it' line.
+        self.no_questionnaire()
+        self.codebook_pdf()
+        sha = mapper.documents_to_map(self.root, save=False)[0].sha256
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                if failed:
+                    self.map_codebook("not JSON")
+                rows = document_access.codebook_rows(self.root,
+                                                     named=frozenset({sha}))
+                self.assertEqual([("codebook.pdf", "2 pages", False, ())],
+                                 [(row.name, row.detail, row.flag, row.notes)
+                                  for row in rows])
+                # The other direction: a file that the line does not name
+                # keeps its flag row.
+                rows = document_access.codebook_rows(self.root)
+                self.assertEqual(["⚑ codebook.pdf"], [row.name for row in rows])
+                self.assertTrue(rows[0].flag)
 
     def test_a_file_that_does_not_read_is_named(self):
         self.no_questionnaire()

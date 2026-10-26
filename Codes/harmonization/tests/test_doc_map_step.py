@@ -379,6 +379,25 @@ class TheRunTests(RunCase):
         self.assertFalse(store.folder_for(self.survey).exists())
         self.assertEqual([], self.tools)
 
+    def test_the_page_names_a_file_that_the_run_maps_in_one_line(self):
+        # Added (2026-10-20, one doc map row), ISSUES.md issue 12: the page
+        # had the old rows "no map: the agents read whole pages" and "map
+        # it: ..." above the doc map line of the same file.
+        code, lines = self.run_geo(self.step(), "yes", plan_only=True)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertIn(self.PAID, lines)
+        self.assertIn("codebook.pdf  2 pages", lines)
+        self.assertFalse([line for line in lines
+                          if "no map:" in line or "map it:" in line])
+        # The other direction: with no model connection the run makes no
+        # paid map, so the page keeps the old rows and has no doc map line.
+        code, lines = self.run_geo(self.step(backend=None), "yes", plan_only=True)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertNotIn(self.PAID, lines)
+        self.assertIn("⚑ codebook.pdf  no map: the agents read whole pages", lines)
+        self.assertTrue(any(line.strip().startswith("map it: python Codes")
+                            for line in lines))
+
     def test_a_file_the_page_did_not_name_gets_no_paid_map(self):
         # A codebook that comes after the page showed: the yes did not
         # cover it, so the run makes no paid call.
@@ -406,6 +425,34 @@ class StepCase(Settings):
 
 
 class TheDocumentTests(StepCase):
+    def test_a_workbook_with_no_variable_column_gets_a_tab_map_and_a_flag(self):
+        # Added (2026-10-20, codebook tabs), ISSUES.md issue 5: the run makes
+        # the free tab map and shows its flag. Every row is invented.
+        survey = fakes.make_survey(Path(self.enterContext(_temporary())))
+        technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
+        import openpyxl  # noqa: PLC0415
+
+        book = openpyxl.Workbook()
+        book.remove(book.active)
+        for title, rows in (("Household", [["variable", "value_label"],
+                                           ["urb", "Yes"], ["urb", "No"]]),
+                            ("Person", [["variable", "value_label"],
+                                        ["emp", "Yes"], ["emp", "No"]])):
+            sheet = book.create_sheet(title)
+            for row in rows:
+                sheet.append(row)
+        technical.mkdir(parents=True, exist_ok=True)
+        book.save(technical / "codes.xlsx")
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
+        page, lines = self.run_step(survey, step)
+        self.assertEqual(["Doc map: the run makes the map of codes.xlsx first. "
+                          "It is free."], page)
+        self.assertIn("ok    codes.xlsx   2 tabs mapped for free", lines)
+        self.assertIn("flag  " + blocks.NO_COLUMN_BY_TAB, lines)
+        # The other direction: the map is valid now, so the next run makes
+        # nothing and says nothing.
+        self.assertEqual(([], []), self.run_step(survey, step))
+
     def test_an_xlsx_codebook_gets_the_free_map_and_the_free_line(self):
         survey = fakes.make_survey(Path(self.enterContext(_temporary())))
         technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
@@ -445,6 +492,41 @@ class TheDocumentTests(StepCase):
         # With its map, no line and no call.
         step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
         self.assertEqual(([], []), self.run_step(survey, step))
+
+    def test_a_dense_questionnaire_that_the_run_maps_has_one_row(self):
+        # Added (2026-10-20, one doc map row), ISSUES.md issue 12: "dense,
+        # no map: every find reads the whole file" stood above the doc map
+        # line of the same file.
+        survey = fakes.make_survey(Path(self.enterContext(_temporary())),
+                                   questionnaires={"labor.pdf": DENSE})
+        os.environ["GLD_HEAVY_PAGE_TOKENS"] = "10"
+
+        def page(step):
+            lines: list[str] = []
+            shown = plan_page.PlanPage.__new__(plan_page.PlanPage)
+            shown.screen = plan_page.Screen(say=lines.append)
+            shown.tasks = mock.Mock(survey=survey)
+            shown.confirmation_only = False
+            shown.doc_map = step
+            mapped = shown.doc_map_page()
+            shown.questionnaires()
+            shown.doc_map_lines(mapped)
+            return lines
+
+        lines = page(doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing))
+        self.assertIn("labor.pdf  2 pages", lines)
+        self.assertIn("Doc map: labor.pdf has no map yet. The run makes it "
+                      "first, 1 call at most (billable).", lines)
+        self.assertFalse([line for line in lines
+                          if "no map:" in line or "map it:" in line])
+        # The other direction: with no model connection the old rows stay.
+        lines = page(doc_map_step.Step(backend=lambda: None, adapter=refusing))
+        self.assertTrue([line for line in lines if line.startswith("⚑ labor.pdf")
+                         and line.endswith("dense, no map: every find reads the "
+                                           "whole file")])
+        self.assertTrue(any(line.strip().startswith("map it: python Codes")
+                            for line in lines))
+        self.assertFalse([line for line in lines if line.startswith("Doc map:")])
 
     def test_a_light_questionnaire_needs_no_paid_map(self):
         survey = fakes.make_survey(Path(self.enterContext(_temporary())),

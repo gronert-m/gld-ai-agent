@@ -1488,24 +1488,36 @@ def _validate_candidate(
     # Checking the page and the code, and letting that block the proposal."
     # Only an item of the check that is not a fault of the label rule still
     # refuses.
+    # CHANGED (2026-10-20, no quote rule): the flags of
+    # schema_catalog.validate_proposal (an industry_orig zero that is a
+    # documented missing code with no quoted document) take the same path as
+    # the label flags: one limitation for each column, which the card shows
+    # in NOTES. Owner decision of 2026-10-20: "Yes, don't refuse."
     if semantic_check is not None \
             and proposal.get("status") in {"proposed", "partial"}:
         found = semantic_check(proposal)
-        if found:
-            if any(not isinstance(problem, source_labels.Problem)
-                   or problem.kind not in {"no_label", "quote_not_found"}
-                   for problem in found):
-                raise _CandidateValidationError(
-                    source_labels.problem_message(found),
-                    locations=source_labels.problem_pointers(found),
-                    error_count=len(found),
-                )
+        if found and any(not isinstance(problem, source_labels.Problem)
+                         or problem.kind not in {"no_label", "quote_not_found"}
+                         for problem in found):
+            raise _CandidateValidationError(
+                source_labels.problem_message(found),
+                locations=source_labels.problem_pointers(found),
+                error_count=len(found),
+            )
+        checked = [item for item in result.get("flags") or []
+                   if isinstance(item, Mapping)]
+        if found or checked:
+            flags = (source_labels.flag_texts(found, proposal.get("variable"))
+                     if found else {})
+            for item in checked:
+                column, text = str(item.get("column") or ""), str(item.get("text") or "")
+                flags[column] = f"{flags[column]} {text}" if column in flags else text
             # Keep the failed evidence check in the acceptance receipt so the
             # card flags it, including after a restart. This does not change
             # source labels or claim that the document was verified.
             result["source_label_override"] = {
                 "basis": "person_instruction" if person_basis else "label_check",
-                "flags": source_labels.flag_texts(found, proposal.get("variable")),
+                "flags": flags,
                 "problems": [{
                     "kind": problem.kind,
                     "column": problem.column,
@@ -1515,7 +1527,16 @@ def _validate_candidate(
                     "page": problem.page,
                     "question_id": problem.question,
                     "evidence_id": problem.evidence_id,
-                } for problem in found],
+                } for problem in found] + [{
+                    "kind": str(item.get("kind") or ""),
+                    "column": str(item.get("column") or ""),
+                    "codes": [],
+                    "locations": list(item.get("locations") or []),
+                    "document_id": "",
+                    "page": None,
+                    "question_id": "",
+                    "evidence_id": "",
+                } for item in checked],
             }
     # CHANGED (2026-09-29, check cleanup): the questionnaire citations are
     # not checked against the manifest. A citation changes no number. The

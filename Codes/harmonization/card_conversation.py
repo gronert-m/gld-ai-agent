@@ -203,6 +203,13 @@ revision. The submit tool of change mode has the optional argument
 reason_for_change, one sentence of the agent in the same request. The
 session takes it out before the envelope check. A failed write prints one
 dim line in the talk and never stops it.
+
+CHANGED (2026-10-22, chat box). Owner, 2026-10-22: "like use the same
+shortcuts as claduecode". On the terminal screen of a run, the message of
+the talk is typed in the chat box of ui.ask_message, with the keys of
+Claude Code (_talk_message). In the box, Ctrl+C clears the draft, so it no
+longer stops the run at the question. Ctrl-C while the agent works still
+stops the run, and Ctrl-Break stops it on Windows.
 """
 from __future__ import annotations
 
@@ -251,6 +258,11 @@ MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
 MAX_MESSAGE_CHARS = 4000
 TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
                  "ends the talk): ")
+# The grey text of the empty chat box of the talk (ui.ask_message). Added
+# (2026-10-22, chat box). On a terminal the box shows this text in place of
+# TALK_QUESTION, so it keeps the rule that an empty message ends the talk.
+TALK_PLACEHOLDER = ("Ask the agent about this card, or press Enter to end "
+                    "the talk")
 TOO_LONG = f"A message holds at most {MAX_MESSAGE_CHARS:,} characters."
 LIMIT_LINE = "The agent used the {limit} requests of this message."
 STALL_LINE = "The agent stopped after {stalls} requests with no progress."
@@ -338,6 +350,21 @@ CHANGE_NOTED = ("Noted. Code now sends the same message to a session that "
 QUESTION_ONLY = ("This session answers questions and cannot change the "
                  "proposal. When the message asks for a change, call "
                  "request_change.")
+# CHANGED (2026-10-20, the waiting cards): the talk of a card that waits for
+# a parent with no approval (``waits_for``). Owner, 2026-10-20, issue 4
+# option A: "Yes do this". The talk answers questions. request_change gets
+# WAITS_CHANGE_RULE, so no change session starts, and after the reply code
+# prints WAITS_NO_CHANGE. The card does not change. WAITS_ROUTE is the way
+# to the card of one parent, which the opening gives to the agent.
+WAITS_CHANGE_RULE = (
+    "This card waits for {names}. No change can run until {them} an approved "
+    "result, so the card stays as it is. Tell the person this in plain "
+    "words, give the route in waits_for.route, and end your turn.")
+WAITS_NO_CHANGE = ("{variable} waits for {names}. The card does not change "
+                   "until {them} an approved result.")
+WAITS_ROUTE = ("To work on {name} first: stop this run with Ctrl+Break, run "
+               "{command}, approve {name} on its card, then run this command "
+               "again.")
 # CHANGED (2026-10-16, card log step 2): the optional argument of the submit
 # tool of change mode. The agent writes the reason in the request that
 # submits the revision, so it costs no extra call.
@@ -349,6 +376,25 @@ REASON_SCHEMA = {
         "Optional. One sentence that says why the proposal changes, from "
         "what the person said and the documents. No respondent value."),
 }
+
+
+def _names_text(names: Iterable[str]) -> str:
+    """"a", "a and b" or "a, b and c", as approved_columns.names_text."""
+    names = [str(name) for name in names]
+    if len(names) < 2:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def waits_facts(names: Iterable[str], routes: Mapping[str, str]) -> dict[str, Any]:
+    """The ``waits_for`` fact of the talk of a card that waits: the parents
+    with no approval and one route line for each (WAITS_ROUTE). ``routes``
+    maps a parent to the command that shows its card. Added (2026-10-20,
+    the waiting cards)."""
+    parents = [str(name) for name in names]
+    return {"parents": parents,
+            "route": " ".join(WAITS_ROUTE.format(name=name, command=routes[name])
+                              for name in parents if name in routes)}
 
 
 class MessageCut(Exception):
@@ -400,6 +446,7 @@ class CardConversation(section_session.SectionFillSession):
                  calc_ask: Callable[[list[str]], bool | None] | None = None,
                  compare_ask: Callable[[int | None], bool | None] | None = None,
                  talk_log: Any = None,
+                 waits_for: Mapping[str, Any] | None = None,
                  **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
@@ -417,6 +464,12 @@ class CardConversation(section_session.SectionFillSession):
             raise section_session.SectionSessionError(
                 "The conversation mode is invalid")
         self.mode = mode
+        # CHANGED (2026-10-20, the waiting cards): ``waits_for`` holds the
+        # parents with no approval and the route to each (talk), or None.
+        # With it, request_change refuses (WAITS_CHANGE_RULE), and
+        # ``change_refused`` is True for the message.
+        self.waits_for = dict(waits_for) if isinstance(waits_for, Mapping) else None
+        self.change_refused = False
         self.earlier = [{"person_message": str(item.get("person_message", "")),
                          "reply": str(item.get("reply", "")),
                          **({"agent_change_reason": str(item["agent_change_reason"])}
@@ -775,6 +828,18 @@ class CardConversation(section_session.SectionFillSession):
         (2026-10-07, small [s] context)."""
         if self.should_stop():
             return self._stopped_reply()
+        # CHANGED (2026-10-20, the waiting cards): on a card that waits for a
+        # parent, no change session starts. The agent gets the rule and
+        # answers in text; talk() then prints WAITS_NO_CHANGE.
+        if self.waits_for is not None:
+            self.change_refused = True
+            self._made_progress()
+            names = [str(name) for name in self.waits_for.get("parents") or []]
+            return section_session._canonical_json({
+                "status": "refused",
+                "rule": WAITS_CHANGE_RULE.format(
+                    names=_names_text(names),
+                    them="it has" if len(names) == 1 else "they have")})
         self._tell(action="noting a change request")
         reason = arguments.get("reason") if isinstance(arguments, Mapping) else None
         reason = " ".join(str(reason or "").split())[:MAX_REASON_CHARS]
@@ -940,6 +1005,9 @@ class CardConversation(section_session.SectionFillSession):
             *([("documents", documents)] if documents else []),
             ("runtime", {"request_limit": self.REQUEST_LIMIT}),
             ("card", self.card_facts),
+            # CHANGED (2026-10-20, the waiting cards): the parents with no
+            # approval and the route to each, on a card that waits.
+            *([("waits_for", self.waits_for)] if self.waits_for is not None else []),
             ("person_message", self.message),
         ]
 
@@ -1052,6 +1120,7 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-07, small [s] context): a request_change of an
         # earlier message does not stop this one.
         self.change_requested = None
+        self.change_refused = False
         try:
             self.runner.configure_limits(max_requests=MAX_TALK_REQUESTS,
                                          should_stop=self.should_stop)
@@ -1219,6 +1288,7 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-07, small [s] context): a cut message asks for no
         # change.
         self.change_requested = None
+        self.change_refused = False
         if self.crosstab is not None:
             self.crosstab.temporary = dict(saved.get("temporary") or {})
         self._request_made_progress = False
@@ -1505,18 +1575,26 @@ def _talk_message(screen: Any, terminal: bool) -> str | None:
     """The typed message of the talk, or None at the end of input.
 
     Added (2026-10-16, multi-line messages). On the terminal screen of a
-    run (``terminal``), ui.ask_message reads it: Enter sends it, and
-    Alt+Enter, Ctrl+J or a paste give a new line. Every other screen reads
+    run (``terminal``), ui.ask_message reads it. Every other screen reads
     one line with screen.ask, as before, and so does a terminal with no
     prompt_toolkit. ``screen.asking`` is True during the read, as in
-    screen.ask, so a Ctrl-C at the question ends its line."""
+    screen.ask, so a stop of the run at the question ends its line.
+
+    CHANGED (2026-10-22, chat box): the message is typed in the chat box of
+    ui.ask_message, with the keys of Claude Code. Enter sends it.
+    Shift+Enter (Windows), Ctrl+J, Esc+Enter, a backslash then Enter, or a
+    paste give a new line. The empty box shows TALK_PLACEHOLDER. Ctrl+C
+    and Esc Esc clear the draft. Ctrl+C no longer stops the run at the
+    question: Ctrl-Break does (Windows), and Ctrl+D in an empty box ends
+    the talk."""
     import ui  # noqa: PLC0415 - Codes/readiness
 
     if not (terminal and ui.multiline_ready()):
         return screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
     screen.asking = True
     try:
-        answer = ui.ask_message(TALK_QUESTION, color=bool(screen.styled))
+        answer = ui.ask_message(TALK_QUESTION, color=bool(screen.styled),
+                                placeholder=TALK_PLACEHOLDER)
     except EOFError:
         answer = None
     screen.asking = False
@@ -1542,6 +1620,7 @@ def talk(
     column_index: bool = False,
     calc_ask: Callable[[list[str]], bool | None] | None = None,
     batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
+    waits_for: Mapping[str, Any] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -1588,7 +1667,14 @@ def talk(
     revision events of change mode (CardConversation._revision_call), and
     revision_accepted, which waits for the result of the revision
     (card_log.hold_revision). Nothing on the screen changes. A failed write
-    gives one dim line (card_log.FAILED_LINE) in the talk."""
+    gives one dim line (card_log.FAILED_LINE) in the talk.
+
+    CHANGED (2026-10-20, the waiting cards): ``waits_for`` (waits_facts) is
+    the wait of a card whose parent has no approval. The talk then answers
+    questions only: the opening holds the wait, request_change refuses with
+    WAITS_CHANGE_RULE, no change session starts, and after the reply one
+    flag line says that the card does not change (WAITS_NO_CHANGE). Owner,
+    2026-10-20, issue 4 option A: "Yes do this"."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -1622,6 +1708,7 @@ def talk(
                       batch_proposals=batch_proposals,
                       mode=mode, earlier=earlier,
                       earlier_provider=earlier_provider, talk_log=talk_log,
+                      **({"waits_for": waits_for} if waits_for is not None else {}),
                       **extra)
 
     def compare_ask(tokens: int | None) -> bool:
@@ -1637,13 +1724,10 @@ def talk(
 
     screen.dim(TALK_HELP)
     # CHANGED (2026-10-16, multi-line messages): on the terminal screen of a
-    # run, a message can hold several lines (_talk_message), and one dim
-    # line gives the keys, once for each talk.
+    # run, a message can hold several lines (_talk_message).
+    # CHANGED (2026-10-22, chat box): the hint line of the keys sits under
+    # the chat box (ui.message_hint), so the talk prints no hint line here.
     terminal = terminal_screen(screen)
-    import ui  # noqa: PLC0415 - Codes/readiness
-
-    if terminal and ui.multiline_ready():
-        screen.dim(ui.MULTILINE_HINT)
     while True:
         if again is not None:
             # After request_change: the same message, in a change
@@ -1773,6 +1857,13 @@ def talk(
                                            card_root)
             screen.mark("done", REVISED.format(variable=variable), whole=True)
             return True
+        # CHANGED (2026-10-20, the waiting cards): a change request on a card
+        # that waits gets one plain line from code, and the talk goes on.
+        if getattr(session, "change_refused", False):
+            names = [str(name) for name in (waits_for or {}).get("parents") or []]
+            screen.mark("flag", WAITS_NO_CHANGE.format(
+                variable=variable, names=_names_text(names),
+                them="it has" if len(names) == 1 else "they have"), whole=True)
         if session.mode == QUESTION_MODE:
             shown = "" if str(reply).strip() == FINISHED else str(reply)
             turn = {"person_message": message, "reply": shown}
@@ -1874,6 +1965,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            compare_ask: Callable[[int | None], bool | None] | None = None,
            prep_started: float | None = None,
            talk_log: Any = None,
+           waits_for: Mapping[str, Any] | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1900,7 +1992,10 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     counts its prep_seconds from it.
 
     CHANGED (2026-10-16, card log step 2): ``talk_log`` goes to the session:
-    the card log of the talk, or None."""
+    the card log of the talk, or None.
+
+    CHANGED (2026-10-20, the waiting cards): ``waits_for`` goes to the
+    session: the wait of a card whose parent has no approval, or None."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -1939,7 +2034,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         card_facts=facts, card_attempt=card_root.name, message=message,
         readme=readme, benchmark_card=card, mode=mode, earlier=earlier,
         earlier_provider=earlier_provider, calc_ask=calc_ask,
-        compare_ask=compare_ask, talk_log=talk_log,
+        compare_ask=compare_ask, talk_log=talk_log, waits_for=waits_for,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

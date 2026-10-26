@@ -603,14 +603,23 @@ class SchemaCatalogTests(unittest.TestCase):
         # industry_orig_2 has no output schema now, so its subtest is removed.
         for variable in ('industry_orig',):
             with self.subTest(variable=variable):
-                p=industry_original(variable);catalog.validate_proposal(p)
+                p=industry_original(variable)
+                self.assertEqual([],catalog.validate_proposal(p)['flags'])
                 p['sources'][0]['missing_codes']=[0];self.reject(p)
                 p['domain']['zero_handling']['treatment']='documented_missing_code'
-                self.reject(p)
+                # CHANGED (2026-10-20, no quote rule): the next two cases
+                # were self.reject(p). A documented missing zero with no
+                # quoted document is accepted with one flag (owner decision
+                # of 2026-10-20: "Yes, don't refuse").
+                flag=[{'kind':'zero_not_quoted','column':'raw_value',
+                       'locations':['/domain/zero_handling/evidence_refs'],
+                       'text':'Code 0 of raw_value is a documented missing code, '
+                              'but no cited document quotes it.'}]
+                self.assertEqual(flag,catalog.validate_proposal(p)['flags'])
                 p['evidence'][0].update(kind='codebook',quote='   ')
-                self.reject(p)
+                self.assertEqual(flag,catalog.validate_proposal(p)['flags'])
                 p['evidence'][0].update(kind='codebook',quote='Code 0 means not stated.')
-                catalog.validate_proposal(p)
+                self.assertEqual([],catalog.validate_proposal(p)['flags'])
                 p=industry_original(variable,'documented_missing_code')
                 p['evidence'][0].update(kind='codebook',quote='Code 0 means not stated.')
                 self.reject(p)

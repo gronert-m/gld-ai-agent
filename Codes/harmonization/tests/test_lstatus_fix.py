@@ -437,16 +437,25 @@ class TheLstatusConversationTests(LsCase):
     def test_s_on_the_card_that_waits_says_why_and_saves_nothing(self):
         # F8: before, [s] asked for a note, said "Agent revision requested",
         # lost the note and wrote the same card again.
+        # CHANGED (2026-10-20, the waiting cards): [s] on the lstatus card
+        # that waits opens the talk in question mode, as on every "waits
+        # for" card. The answers hold a question and the empty line that
+        # ends the talk. The agent's change request gets the plain line
+        # WAITS_NO_CHANGE, and no change session starts. The test asserted
+        # the line WAITS_NO_AGENT, no talk question and no talk session.
+        # The rest stays: no note, no retry.json and one waits card. Owner,
+        # 2026-10-20, issue 4 option A: "Yes do this".
         script = rf.RunScript()
         before = len(self.attempts())
-        code, lines, prompts = self.run_ls(script, "k", "s", "k", "k")
+        code, lines, prompts = self.run_ls(script, "k", "s", QUESTION, "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn(section_run.WAITS_NO_AGENT.format(
+        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
             variable="lstatus", names="minlaborage", them="it has"), text)
         self.assertNotIn(review._NOTE_PROMPT, prompts)
-        self.assertNotIn(card_conversation.TALK_QUESTION, prompts)
-        self.assertNotIn("card_conversation_task", script.kinds())
+        self.assertEqual(2, prompts.count(card_conversation.TALK_QUESTION))
+        self.assertEqual(1, script.kinds().count("card_conversation_task"))
+        self.assertEqual([], rf.change_talks(script))
         waits = self.current()
         self.assertEqual("waits_for", json.loads(
             (waits / "task.json").read_text())["origin"])

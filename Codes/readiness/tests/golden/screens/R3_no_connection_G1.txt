@@ -3,14 +3,16 @@ GLD READINESS - MSY_2024_LFS - <date> <time>
   flag The model connection is not set up on this machine. Run harmonization-readiness --configure.
 
 DATA        REVIEW
-            datasets        3
-            duplicates      1
-            to convert      1
+            dataset        formats     equivalence  issue
+            hh_roster      .dta, .sav  .dta, .sav   [1]
+            hh_roster (1)  .dta        single file  [2]
+            income         .csv        single file  [3]
+            [1] hh_roster.dta holds the same bytes as hh_roster (1).dta. One dataset delivered
+                twice.
+            [2] hh_roster (1).dta holds the same bytes as hh_roster.dta. One dataset delivered
+                twice.
+            [3] No .dta in Data/Stata. Conversion needed for income.csv.
             time            <t> s
-
-            file               finding
-            hh_roster (1).dta  same bytes as hh_roster.dta
-            income.csv         no .dta in Data/Stata
             You gave --no-convert, so the run converts nothing.
 ------------------------------------------------------------------
 DOCUMENTS   NOT RUN

@@ -592,7 +592,24 @@ READERS = {".dta": "stata", ".sav": "spss", ".csv": "csv", ".txt": "csv",
            ".tsv": "tsv", ".tab": "tsv", ".xlsx": "excel", ".xls": "excel"}
 
 
-def _names(path: str, kind: str) -> list[str]:
+def _text_options(path: str) -> dict:
+    """The delimiter and the decimal mark of a .csv or a .txt, by the rule
+    of data-check (name_lineage in Codes/datacheck), so a semicolon file
+    reads as a table. Added (2026-10-26, semicolon CSV). It runs before
+    the guard is armed. A .txt with no clear delimiter keeps the comma."""
+    datacheck = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "datacheck")
+    if datacheck not in sys.path:
+        sys.path.append(datacheck)
+    import name_lineage
+    with open(path, encoding="utf-8-sig", errors="replace",
+              newline="") as handle:
+        sep = name_lineage.text_delimiter(
+            handle, os.path.splitext(path)[1]) or ","
+    return {"sep": sep, "decimal": name_lineage.decimal_mark(path, sep)[0]}
+
+
+def _names(path: str, kind: str, text: dict | None = None) -> list[str]:
     """The column names of the file, read from its header only."""
     import pandas as pd
     if kind in ("stata", "spss"):
@@ -602,7 +619,7 @@ def _names(path: str, kind: str) -> list[str]:
         return list(meta.column_names)
     if kind == "excel":
         return [str(c) for c in pd.read_excel(path, nrows=0).columns]
-    sep = "\t" if kind == "tsv" else ","
+    sep = (text or {}).get("sep") or ("\t" if kind == "tsv" else ",")
     return [str(c) for c in pd.read_csv(path, sep=sep, nrows=0).columns]
 
 
@@ -614,8 +631,9 @@ def load(job: dict):
     if kind is None:
         raise ValueError("no reader for this file type")
     columns = job.get("columns") or None
+    text = _text_options(path) if kind == "csv" else None
     if columns:
-        names = _names(path, kind)
+        names = _names(path, kind, text)
         missing = [c for c in columns if c not in names]
         if missing:
             shown = ", ".join(names[:40])
@@ -632,6 +650,9 @@ def load(job: dict):
         varlabels = dict(zip(meta.column_names, meta.column_labels))
     elif kind == "excel":
         df = pd.read_excel(path, usecols=columns)
+    elif text:
+        df = pd.read_csv(path, sep=text["sep"], decimal=text["decimal"],
+                         usecols=columns)
     else:
         df = pd.read_csv(path, sep="\t" if kind == "tsv" else ",",
                          usecols=columns)

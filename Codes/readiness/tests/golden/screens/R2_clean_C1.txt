@@ -5,8 +5,8 @@ SIGN-IN     Desktop
             Gateway sign-in: Desktop (--sign-in desktop).
 ------------------------------------------------------------------
 DATA        OK
-            datasets        1
-            to convert      0
+            dataset    formats     equivalence  issue
+            hh_roster  .dta, .sav  .dta, .sav
             time            <t> s
 ------------------------------------------------------------------
 DOCUMENTS   every document is filed

@@ -33,6 +33,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 from jsonschema import ValidationError  # noqa: E402
 
 import approved_columns  # noqa: E402
+import card_conversation  # noqa: E402
 import constructions  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review  # noqa: E402
@@ -457,11 +458,19 @@ class TheWageRunTests(WageRunCase):
 
     def test_a_skipped_empstat_makes_the_wage_card_wait(self):
         # The other direction: with no approved empstat, the wage card waits
-        # for empstat after the fill, and [s] on it gives the same card with
-        # no request (rule C6, CHECKER K2).
+        # for empstat after the fill, and [s] on it gives the same card
+        # (rule C6, CHECKER K2).
+        # CHANGED (2026-10-20, the waiting cards): [s] on the waiting card
+        # opens the talk in question mode, so an empty line ends the talk
+        # before [k]. The agent's change request gets the plain line
+        # WAITS_NO_CHANGE, and no change session and no second fill start.
+        # The test asserted the note question, no request after the fill and
+        # two wage_no_compen cards (the note wrote the same card again). Now
+        # one question request follows the fill, and the card shows once.
+        # Owner, 2026-10-20, issue 4 option A: "Yes do this".
         script = self.wage_script()
         answers = tac.run_answers(empstat=["k"],
-                                  wage_no_compen=["s", tac.NOTE, "k"],
+                                  wage_no_compen=["s", tac.NOTE, "", "k"],
                                   unitwage=["k"])
         code, lines, held = self.run_all(script, *answers)
         text = "\n".join(lines)
@@ -470,14 +479,19 @@ class TheWageRunTests(WageRunCase):
         task = self.record("wage_no_compen", "task.json")
         self.assertEqual(("waits_for", "empstat"), (task["origin"], task["waits_for"]))
         self.assertIn("waits for empstat", text)
-        self.assertIn(proposal_review._NOTE_PROMPT + tac.NOTE, text)
-        # The WAGE find, one WAGE fill, and no request after the fill.
+        self.assertNotIn(proposal_review._NOTE_PROMPT, text)
+        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
+            variable="wage_no_compen", names="empstat", them="it has"), text)
+        # The WAGE find, one WAGE fill, then one question of the talk.
         wage = [item for item in script.sessions if item.get("section") == "WAGE"]
-        self.assertEqual(["section_find_task", "section_fill_task"],
+        self.assertEqual(["section_find_task", "section_fill_task",
+                          "card_conversation_task"],
                          [item["kind"] for item in wage])
         self.assertEqual(1, wage[1]["requests"])
-        self.assertIs(wage[1], script.sessions[-1])
-        self.assertEqual(2, tac.boxes(lines).count("wage_no_compen"))
+        self.assertEqual("question", wage[2]["opening"]["mode"])
+        self.assertEqual([], rf.change_talks(script))
+        self.assertIs(wage[2], script.sessions[-1])
+        self.assertEqual(1, tac.boxes(lines).count("wage_no_compen"))
 
 
 if __name__ == "__main__":
