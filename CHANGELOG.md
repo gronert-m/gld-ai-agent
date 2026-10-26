@@ -54,7 +54,36 @@ does not split into columns at a comma, a semicolon or a tab." Its row
 says `not read`. A semicolon CSV beside its `.dta` now shows `.dta, .csv`
 when the two agree.
 
----
+## A reply puts the facts of a file under the file (hash: pending)
+
+What changed: the shared block of reply rules
+(`Codes/readiness/reply-rules.md`) has a new rule 3. Sometimes two or more
+facts belong to one file, variable, survey or other item. Then the agent
+gives the item as a bullet and puts its facts as bullets under it. A blank
+line goes between two items. An item with one fact keeps one line. The later
+rules move down by one number. In the reply box, a nested bullet has the
+mark "-" under the "•" of its item. The box puts a blank line beside an item
+that has nested bullets. A bullet one level further down has "•" again. On the plain
+screen, a nested bullet keeps its indent and takes the mark of the box, and
+its folded line continues under its text. A flat list, a numbered list, a
+table and a code block show as before.
+
+Why: the owner, 2026-10-26, about a readiness reply on three codebooks:
+"it's not very obvious here that the second and third bullet points are
+related to Turk 2021 LFS codebook microdata, that PDF". He chose the first
+of two mockups.
+
+What you will see: each file of a reply as one bullet with its facts
+indented under it, for example:
+
+```
+ • TUR_2021_LFS_Codebook-Microdata.pdf
+    - 25 pages in English.
+    - Its variable codebook is on pages 12-21.
+
+ • TUR_2021_LFS_Codebook-Microdata-2.pdf
+    - 10 pages in English.
+```
 
 ## The chats have a message box with the keys of Claude Code (hash: pending)
 
