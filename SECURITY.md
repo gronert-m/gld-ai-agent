@@ -302,8 +302,9 @@ EMP_TEMP_SEX_OCU_NB_A (sex=SEX_T) and EMP_TEMP_SEX_STE_NB_A (sex=SEX_T). The
 four lstatus counts replace the two rate requests of before,
 EMP_DWAP_SEX_AGE_RT_A and EAP_DWAP_SEX_AGE_RT_A. Each request sends the
 country code, the years, the series id and the filter codes, and no survey
-data. The ids and the codes are fixed in the code. The stored comparison of a card is computed on this
-machine from the approved columns and benchmarks.json: it sends nothing and
+data. The ids and the codes are fixed in the code. The stored comparison of a
+card is computed on this machine from the approved columns and
+benchmarks.json: it sends nothing and
 makes no model request. A message of `[s]` that gets the comparison tools
 (a word of compare or benchmark, or a named source), and a comparison note
 of the lstatus card, send nothing to the model when the stored comparison
