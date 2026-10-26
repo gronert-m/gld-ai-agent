@@ -48,7 +48,11 @@ What changed: the stored comparison of three cards now starts with a
   the line says to compare the shares, not the counts.
 - For `lstatus` and `empstat`, one flag line names each share with a gap
   above 0.3 points, and, with a same total, each count row with a gap above
-  1%.
+  1%. The check uses the gap before it is rounded, so a gap of 0.34 points
+  flags and the line says "0.34 points".
+- Every line fits 99 columns on the colored screen too. For this, the column
+  "ours" of the `educat7` and `empstat` tables is 1 column narrower than in
+  the approved mockups.
 - A row of fewer than 30 people shows "-", and one line names it. People
   with a blank result get their own row ("no lstatus"), which is not in the
   total.
@@ -67,6 +71,8 @@ then show the tables of before (the rates and the shares of that file), and
 one line says: "no count table: benchmarks.json is from before the counts.
 The next run asks the fetch question again." The next run asks the free
 benchmark fetch question, and a yes fetches the counts.
+
+## The chats have a message box with the keys of Claude Code (hash: pending)
 
 What changed: in every chat on a terminal, you type the message in a box,
 as in Claude Code. This includes the readiness, prep, plan and doc-check
