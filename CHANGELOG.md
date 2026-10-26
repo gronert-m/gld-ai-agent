@@ -20,7 +20,53 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## The chats have a message box with the keys of Claude Code (hash: pending)
+## The lstatus, educat7 and empstat cards compare people, not only percents (hash: pending)
+
+What changed: the stored comparison of three cards now starts with a
+**count table** from ILOSTAT.
+
+- The table shows the total first, then one row for each category. Each row
+  has ours, the ILOSTAT value, the gap in people and the gap in percent of
+  the ILOSTAT value. Ours is the weighted count of the card's result, with
+  the approved weight and the approved age. ILOSTAT publishes thousands, so
+  the card multiplies by 1,000 and rounds to whole people.
+- `lstatus` (aged 15+) shows the employed, the unemployed and the people
+  outside the labor force. The ILOSTAT side comes from four count series:
+  the employed, the unemployed, the labor force and the working-age
+  population. They replace the three rate series of before. The three rates
+  under the table now come from these counts.
+- `educat7` (aged 25+) shows five rows of ISCED-11 levels: less than primary
+  (X, 0), primary or lower secondary (1-2), upper secondary (3),
+  post-secondary or short tertiary (4-5) and bachelor or more (6-8). A level
+  that ILOSTAT does not publish counts as 0. Level 9 (not stated) gets its own
+  row when ILOSTAT gives it. One flag line says that educat7 7 also holds an
+  incomplete university.
+- `empstat` (the employed aged 15+) shows the five codes with their ICSE-93
+  groups. The shares of the employed come from the counts.
+- One line says if the total is the **same total** (within 0.1%). Then a gap
+  in a row is a difference of definition or coding. With a different total,
+  the line says to compare the shares, not the counts.
+- For `lstatus` and `empstat`, one flag line names each share with a gap
+  above 0.3 points, and, with a same total, each count row with a gap above
+  1%.
+- A row of fewer than 30 people shows "-", and one line names it. People
+  with a blank result get their own row ("no lstatus"), which is not in the
+  total.
+- The WDI tables do not change. They stay percents, below the count table.
+- The benchmark fetch sends 2 more requests (7 requests for the stored
+  series in place of 5).
+
+Why: the owner asked on 2026-10-25: "So can we pull the counts instead of
+the percent", "Even for education, can we disaggregate the one from ILO,
+the typology for education?" and the scope "lstatus, educat7, empstat". He
+approved the mockups of the lstatus and the education tables.
+
+What you will see: on a new fetch, the three cards show the count table
+first. A `benchmarks.json` from before this change has no counts. The cards
+then show the tables of before (the rates and the shares of that file), and
+one line says: "no count table: benchmarks.json is from before the counts.
+The next run asks the fetch question again." The next run asks the free
+benchmark fetch question, and a yes fetches the counts.
 
 What changed: in every chat on a terminal, you type the message in a box,
 as in Claude Code. This includes the readiness, prep, plan and doc-check
