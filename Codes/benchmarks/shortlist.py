@@ -277,6 +277,10 @@ REPLACED: tuple[dict[str, Any], ...] = (
 # the measures of MEASURES under the table, with the label of the table and
 # the words of the limit flag. For lstatus each rate is one count over
 # another; for educat7 and empstat the share is the rule of counts_values.
+# ``blank_where`` (fix round 3) is the approved column and the code that a
+# person with a blank result must have to count in the blank row: empstat
+# is blank for every person who is not employed, so its blank row counts
+# the people with lstatus 1 only.
 COUNT_TABLES: dict[str, dict[str, Any]] = {
     "lstatus": {
         "kind": "parts", "age_min": 15, "head": "people aged 15+",
@@ -347,7 +351,8 @@ COUNT_TABLES: dict[str, dict[str, Any]] = {
         "shares": tuple({"key": name, "label": label.lower(),
                          "flag": f"the share of {label.lower()}"}
                         for _code, name, label in _STATUSES),
-        "blank": "no empstat", "limit_flag": True, "same_tail": True,
+        "blank": "no empstat", "blank_where": ("lstatus", 1),
+        "limit_flag": True, "same_tail": True,
         "note": None, "group6": ("other", "STE_ICSE93_6")},
 }
 
@@ -676,15 +681,7 @@ def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
         return result
     ids = [item["id"] for item in items]
     if table["kind"] == "parts":
-        values: dict[str, dict[int, tuple[int, Any]]] = {}
-        for item, entry in zip(items, entries):
-            kept = entry.get("by_year") if isinstance(entry.get("by_year"), Mapping) else {}
-            values[item["part"]] = {}
-            for text, cell in kept.items():
-                used = _year(text)
-                count = _whole(cell.get("value")) if isinstance(cell, Mapping) else None
-                if used is not None and count is not None:
-                    values[item["part"]][used] = (count, cell.get("source"))
+        values = _part_values(items, entries)
         common = set.intersection(*(set(found) for found in values.values()))
         picked = nearest_years(list(common), year, window)
         if not picked:
@@ -728,6 +725,66 @@ def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
                   words=item.get("words"), data_source=entry.get("data_source"),
                   total=total, rows=rows, extra=extra, shares=shares, group6=group6)
     return result
+
+
+def _part_values(items: Sequence[Mapping[str, Any]], entries: Sequence[Mapping[str, Any]]
+                 ) -> dict[str, dict[int, tuple[int, Any]]]:
+    """{part: {year: (people, data source)}} of the "count" series of a
+    "parts" table: the kept counts of each year, tolerant of a hand-edit."""
+    values: dict[str, dict[int, tuple[int, Any]]] = {}
+    for item, entry in zip(items, entries):
+        kept = entry.get("by_year") if isinstance(entry.get("by_year"), Mapping) else {}
+        values[item["part"]] = {}
+        for text, cell in kept.items():
+            used = _year(text)
+            count = _whole(cell.get("value")) if isinstance(cell, Mapping) else None
+            if used is not None and count is not None:
+                values[item["part"]][used] = (count, cell.get("source"))
+    return values
+
+
+def part_rates(cache: Mapping[str, Any] | None, variable: str, year: int,
+               window: int) -> list[dict[str, Any]]:
+    """The rates of a "parts" table (lstatus) whose two counts are held,
+    when the count table cannot be drawn (Added 2026-10-25, benchmark
+    counts, fix round 3).
+
+    Each item is {"key", "value" (percent, not rounded), "year", "ids",
+    "data_source"} of one share of COUNT_TABLES whose two series have the
+    status FOUND and a common year within ``window`` years of ``year`` (the
+    nearest, as in count_table). A share with a missing series, no common
+    year or a base of 0 gives no item. [] for a variable with no "parts"
+    table or a cache with no stored series. Reading never touches the
+    network."""
+    table = COUNT_TABLES.get(variable)
+    if table is None or table["kind"] != "parts" or not held(cache):
+        return []
+    block = cache[BLOCK].get("series")
+    block = block if isinstance(block, Mapping) else {}
+    items = table_series(variable)
+    entries = [block.get(key(item)) if isinstance(block.get(key(item)), Mapping) else {}
+               for item in items]
+    found = [(item, entry) for item, entry in zip(items, entries)
+             if entry.get("status") == FOUND]
+    values = _part_values([item for item, _entry in found],
+                          [entry for _item, entry in found])
+    ids = {item["part"]: item["id"] for item, _entry in found}
+    rates = []
+    for share in table["shares"]:
+        part, over = share["over"]
+        if part not in values or over not in values:
+            continue
+        picked = nearest_years(list(set(values[part]) & set(values[over])), year, window)
+        if not picked:
+            continue
+        used = picked[0]
+        if values[over][used][0] <= 0:
+            continue
+        rates.append({"key": share["key"],
+                      "value": 100.0 * values[part][used][0] / values[over][used][0],
+                      "year": used, "ids": [ids[part], ids[over]],
+                      "data_source": values[over][used][1]})
+    return rates
 
 
 # ---------------------------------------------------------------------------

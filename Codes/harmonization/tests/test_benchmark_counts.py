@@ -609,6 +609,217 @@ class TheEducationTests(CountCase):
         self.assertFalse(any("level not stated" in line for line in lines))
 
 
+class TheBlankRowTests(CountCase):
+    """The blank rows (Added 2026-10-25, benchmark counts, fix round 3).
+    empstat is blank for every person who is not employed, so the row "no
+    empstat" counts only the people with lstatus 1 in the approved lstatus
+    column. With no approved lstatus there is no row and no line. The rows
+    "no lstatus" and "no educat7" do not change."""
+
+    LINE = ("no empstat: the employed people aged 15+ (lstatus 1) with a blank "
+            "empstat. This row is not in the total of ours.")
+
+    def empstat(self, groups, **store):
+        """The empstat card of EMPSTAT plus, for each (lstatus, people,
+        weight), the people aged 40 with a blank empstat and that lstatus.
+        The people of EMPSTAT have lstatus 1."""
+        values, weights, ages = EMPSTAT
+        values, weights, ages, lstatus = list(values), list(weights), list(ages), \
+            [1] * len(values)
+        for code, people, weight in groups:
+            values += [None] * people
+            weights += [weight] * people
+            ages += [40] * people
+            lstatus += [code] * people
+        if store.pop("approved", True):
+            store.setdefault("lstatus", lstatus)
+        record = self.compute("empstat", (values, weights, ages), **store)
+        lines = sc.lines(Screen(), ilostat_part(record))
+        return record, lines, " ".join(" ".join(lines).split())
+
+    def test_people_who_are_not_employed_never_make_the_row(self):
+        # (C) 35 unemployed and 35 people outside the labor force with a
+        # blank empstat, and a blank lstatus for 35 more: no row, no line.
+        record, lines, text = self.empstat([(2, 35, 100.0), (3, 35, 100.0),
+                                            (None, 35, 100.0)])
+        self.assertIsNone(record["counts"]["blank"])
+        self.assertFalse(any("no empstat" in line for line in lines))
+        self.assertNotIn("not employed", text)
+        # The table of the mockup does not change.
+        self.assertEqual(1_821_200, record["counts"]["total"]["ours"])
+
+    def test_employed_people_with_a_blank_empstat_make_the_row(self):
+        # (W) 35 employed people with a blank empstat (weight 100) make the
+        # row; the 35 unemployed (weight 200) next to them do not.
+        record, lines, text = self.empstat([(1, 35, 100.0), (2, 35, 200.0)])
+        self.assertEqual({"label": "no empstat", "ours": 3_500, "small": False},
+                         record["counts"]["blank"])
+        self.assertEqual(f"{'  no empstat':<32}{'':>5}{'':>8}{'3,500':>10}{'-':>14}"
+                         f"{'-':>9}{'-':>8}",
+                         next(line for line in lines if line.startswith("  no empstat")))
+        self.assertIn(self.LINE, text)
+        # (C) The line of before is gone.
+        self.assertNotIn("A person who is not employed has no empstat.", text)
+        self.assertEqual(1_821_200, record["counts"]["total"]["ours"])
+        # (W) An approved lstatus in text form ("1") counts too.
+        record, _lines, _text = self.empstat(
+            [(1, 35, 100.0)], lstatus=["1"] * (len(EMPSTAT[0]) + 35))
+        self.assertEqual(3_500, record["counts"]["blank"]["ours"])
+
+    def test_29_employed_people_are_a_small_row(self):
+        # (C) 29 employed people with a blank empstat: "-" and the small line.
+        record, lines, text = self.empstat([(1, 29, 100.0), (3, 40, 100.0)])
+        self.assertEqual({"label": "no empstat", "ours": None, "small": True},
+                         record["counts"]["blank"])
+        self.assertIn("fewer than 30 people: no empstat", text)
+        self.assertIn(self.LINE, text)
+
+    def test_no_approved_lstatus_gives_no_row(self):
+        # (C) The store holds no approved lstatus: no row and no line, even
+        # with 35 employed people with a blank empstat.
+        record, lines, text = self.empstat([(1, 35, 100.0)], approved=False)
+        self.assertIsNone(record["counts"]["blank"])
+        self.assertFalse(any("no empstat" in line for line in lines))
+        # (C) An approved lstatus with other rows than the result: no row.
+        record, lines, _text = self.empstat([(1, 35, 100.0)], lstatus=[1] * 10)
+        self.assertIsNone(record["counts"]["blank"])
+        self.assertFalse(any("no empstat" in line for line in lines))
+        # (W) The rest of the table does not change.
+        self.assertEqual(1_821_200, record["counts"]["total"]["ours"])
+        self.assertEqual(EMPSTAT_BLOCK.splitlines()[2:9],
+                         drawn(lines).splitlines()[2:9])
+
+    def test_card_count_with_blank_where(self):
+        values = [1] * 30 + [None] * 4
+        store = Store(weight=[1.0] * 34, lstatus=[1] * 30 + [1, 2, 3, None])
+        spec = {"codes": [1], "among": None, "age_min": None, "sex": "all"}
+        # (W) Without blank_where every blank counts, as before.
+        found = bt.card_count(store, lambda: values, "empstat", spec)[0]
+        self.assertEqual((4, 4), (found["blank_rows"], found["blank"]))
+        # (W) With it, only the blank of lstatus 1.
+        found = bt.card_count(store, lambda: values, "empstat", spec,
+                              blank_where=("lstatus", 1))[0]
+        self.assertEqual((1, 1), (found["blank_rows"], found["blank"]))
+        self.assertEqual(30, found["people"])
+        # (C) No such column: no blank count, and the count stays.
+        found = bt.card_count(Store(weight=[1.0] * 34), lambda: values, "empstat", spec,
+                              blank_where=("lstatus", 1))[0]
+        self.assertEqual((None, None, 30), (found["blank_rows"], found["blank"],
+                                            found["people"]))
+
+    def test_the_lstatus_and_educat7_rows_do_not_change(self):
+        # (W) 35 people with a blank lstatus make "no lstatus", with the line
+        # of before. (The educat7 row: TheEducationTests.)
+        values, weights, ages = LSTATUS
+        data = (values + [None] * 35, weights + [100.0] * 35, ages + [40] * 35)
+        record = self.compute("lstatus", data)
+        lines = sc.lines(Screen(), ilostat_part(record))
+        text = " ".join(" ".join(lines).split())
+        self.assertEqual({"label": "no lstatus", "ours": 3_500, "small": False},
+                         record["counts"]["blank"])
+        self.assertIn("no lstatus: the people aged 15+ with a blank lstatus. This row is "
+                      "not in the total of ours.", text)
+        self.assertEqual(2_975_100, record["counts"]["total"]["ours"])
+
+
+class TheMissingSeriesTests(CountCase):
+    """A count series of lstatus with no value or a failed request (Added
+    2026-10-25, benchmark counts, fix round 3). The count table needs the
+    four series. Each rate whose two counts are held still shows, with the
+    line of the missing series and the line "ours:"."""
+
+    ALLOWED = {
+        "EMP_TEMP_SEX_AGE_NB_A": ["unemployment_rate", "labor_force_participation"],
+        "UNE_TUNE_SEX_AGE_NB_A": ["employment_to_population",
+                                  "labor_force_participation"],
+        "EAP_TEAP_SEX_AGE_NB_A": ["employment_to_population"],
+        "POP_XWAP_SEX_AGE_NB_A": ["unemployment_rate"]}
+
+    def without(self, *ids, status="none"):
+        cache = fixture_cache()
+        for item in ids:
+            cache[shortlist.BLOCK]["series"][f"ILOSTAT {item}"] = {
+                "status": status, "year": None, "rows": {}}
+        return self.compute("lstatus", cache=cache)
+
+    def test_each_missing_series_gives_the_rates_that_it_allows(self):
+        full = {row["key"]: row for row in next(
+            group for group in self.compute("lstatus")["groups"]
+            if group["source"] == "ILOSTAT")["rows"]}
+        for status, line in (("none", sc.NO_VALUE), ("failed", sc.FAILED)):
+            for missing, keys in self.ALLOWED.items():
+                with self.subTest(status=status, missing=missing):
+                    record = self.without(missing, status=status)
+                    self.assertNotIn("counts", record)
+                    groups = [group for group in record["groups"]
+                              if group["source"] == "ILOSTAT"]
+                    self.assertEqual(1, len(groups))
+                    group = groups[0]
+                    # (W) Each allowed rate, with the values of the full table.
+                    self.assertEqual(keys, [row["key"] for row in group["rows"]])
+                    for row in group["rows"]:
+                        self.assertEqual(full[row["key"]], row)
+                    # (C) The missing series is not a source of the rates.
+                    self.assertNotIn(missing, group["ids"])
+                    self.assertEqual(2024, group["year"])
+                    self.assertIsNone(group["year_flag"])
+                    lines = sc.lines(Screen(), record)
+                    text = " ".join(" ".join(lines).split())
+                    self.assertIn(line.format(source="ILOSTAT", id=missing,
+                                              window=benchmarks.YEAR_WINDOW, year=2024),
+                                  text)
+                    self.assertEqual("ours: the result of this card with the approved "
+                                     "weight, aged 15+", lines[-1])
+                    # (C) The ILOSTAT table draws the allowed rates only.
+                    head = next(index for index, text in enumerate(lines)
+                                if "ILOSTAT 2024" in text)
+                    labels = {key: label for key, label, _spec
+                              in shortlist.measure_rows("lstatus")}
+                    self.assertEqual([labels[key] for key in keys],
+                                     [" ".join(text.split()[:-3])
+                                      for text in lines[head + 1:head + 1 + len(keys)]])
+                    self.assertTrue(lines[head + 1 + len(keys)].startswith(
+                        "source  ILOSTAT "))
+
+    def test_the_drawn_block(self):
+        # (W) The unemployed series failed: the two rates of the employed
+        # and the labor force, under the WDI table.
+        lines = sc.lines(Screen(), self.without("UNE_TUNE_SEX_AGE_NB_A", status="failed"))
+        self.assertEqual(
+            ["aged 15+                     ours   ILOSTAT 2024    gap",
+             "employment to population     61.9           61.2    0.7",
+             "labor force participation    66.2           66.2    0.0",
+             "source  ILOSTAT EMP_TEMP_SEX_AGE_NB_A, EAP_TEAP_SEX_AGE_NB_A, "
+             "POP_XWAP_SEX_AGE_NB_A",
+             "ILOSTAT UNE_TUNE_SEX_AGE_NB_A: the request failed; the next run asks the fetch",
+             "  question again",
+             "ours: the result of this card with the approved weight, aged 15+"],
+            lines[5:])
+
+    def test_two_missing_series_can_leave_no_rate(self):
+        # (C) No labor force and no working-age population: no ILOSTAT rate,
+        # and one line for each series.
+        record = self.without("EAP_TEAP_SEX_AGE_NB_A", "POP_XWAP_SEX_AGE_NB_A")
+        self.assertFalse(any(group["source"] == "ILOSTAT" for group in record["groups"]))
+        self.assertEqual(2, sum("no value within" in line for line in record["missing"]))
+        # (W) No unemployed and no employed: the labor force participation.
+        record = self.without("EMP_TEMP_SEX_AGE_NB_A", "UNE_TUNE_SEX_AGE_NB_A")
+        self.assertEqual(["labor_force_participation"],
+                         [row["key"] for group in record["groups"]
+                          if group["source"] == "ILOSTAT" for row in group["rows"]])
+
+    def test_a_table_with_no_common_year_keeps_the_rule_of_before(self):
+        # (C) Four held series with no common year: no rate, and the line.
+        cache = fixture_cache()
+        entry = cache[shortlist.BLOCK]["series"]["ILOSTAT UNE_TUNE_SEX_AGE_NB_A"]
+        entry["by_year"] = {"2010": entry["by_year"]["2024"]}
+        record = self.compute("lstatus", cache=cache)
+        self.assertNotIn("counts", record)
+        self.assertFalse(any(group["source"] == "ILOSTAT" for group in record["groups"]))
+        self.assertTrue(any("no year with every count" in line
+                            for line in record["missing"]))
+
+
 class TheShareTests(CountCase):
     """Item 6: the shares from the counts equal card_share for every measure
     key."""

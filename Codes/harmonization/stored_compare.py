@@ -127,7 +127,11 @@ GROUP6 = ' ICSE-93 group 6 is "not classifiable by status".'
 SMALL = "fewer than {limit} people: {rows}"
 BLANK_ROW = ("{label}: the people {people} with a blank {variable}. This row is not "
              "in the total of ours.")
-BLANK_EMPSTAT = " A person who is not employed has no empstat."
+# CHANGED (2026-10-25, benchmark counts, fix round 3): the blank row of
+# empstat holds the employed people (lstatus 1) only, because empstat is
+# blank for every person who is not employed. The line says so.
+BLANK_EMPLOYED = ("{label}: the employed people {people} (lstatus 1) with a blank "
+                  "{variable}. This row is not in the total of ours.")
 COUNTS_DUE = ("no count table: benchmarks.json is from before the counts. The next "
               "run asks the fetch question again.")
 NO_COMMON = ("{source} {ids}: no year with every count within {window} years of "
@@ -299,9 +303,53 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
             missing.append(NO_COMMON.format(
                 source="ILOSTAT", ids=", ".join(item["id"] for item in table["series"]),
                 window=benchmarks.YEAR_WINDOW, year=year))
+        else:
+            # CHANGED (2026-10-25, benchmark counts, fix round 3): a series
+            # of the table has no value or failed. Each rate of lstatus
+            # whose two counts are held still shows, in the ILOSTAT group of
+            # its year (_rate_groups). A table with no common year keeps the
+            # rule of before: no rate.
+            groups += _rate_groups(found, variable, values, cache, year)
     record.update({"groups": groups, "missing": missing, "ours_note": note,
                    "universe": universe})
     return record
+
+
+def _rate_groups(found: Any, variable: str, values: Callable[[], Sequence[Any]],
+                 cache: Mapping[str, Any] | None, year: int) -> list[dict[str, Any]]:
+    """The ILOSTAT groups of the rates whose two counts are held, for a
+    card with no count table (Added 2026-10-25, benchmark counts, fix round
+    3).
+
+    The count table needs the four lstatus series. When one of them has no
+    value or failed, each rate of shortlist.part_rates still gets its row:
+    ours is the share of benchmark_tools.card_count, and the gap is the gap
+    of the two shares before they are rounded, as in the table. The rates
+    of one year make one group. The line of the missing series stays."""
+    rates = shortlist.part_rates(cache, variable, year, benchmarks.YEAR_WINDOW)
+    labels = {name: label for name, label, _spec in shortlist.measure_rows(variable)}
+    specs = {name: spec for name, _label, spec in shortlist.measure_rows(variable)}
+    groups: list[dict[str, Any]] = []
+    for rate in rates:
+        group = next((entry for entry in groups if entry["year"] == rate["year"]), None)
+        if group is None:
+            group = {"source": "ILOSTAT", "year": rate["year"], "ids": [], "words": [],
+                     "rows": [], "year_flag": benchmark_tools.year_flag(rate["year"], year)}
+            groups.append(group)
+        for item in rate["ids"]:
+            if item not in group["ids"]:
+                group["ids"].append(item)
+        result = benchmark_tools.card_count(found.store, values, variable,
+                                            {**specs[rate["key"]], "sex": "all"})[0]
+        exact = result["exact"] if result is not None else None
+        group["rows"].append({"key": rate["key"], "label": labels[rate["key"]],
+                              "ours": round(exact, 1) if exact is not None else None,
+                              "published": round(rate["value"], 1),
+                              "gap": _gap(exact, rate["value"])})
+    order = [item["id"] for item in shortlist.table_series(variable)]
+    for group in groups:
+        group["ids"].sort(key=order.index)
+    return groups
 
 
 def _gap(mine: float | None, published: float | None) -> float | None:
@@ -322,18 +370,25 @@ def _count_part(found: Any, variable: str, values: Callable[[], Sequence[Any]],
     the count of every code of the rows. A row of fewer than MIN_SHARE_ROWS
     people keeps no count ("small"), so no respondent value leaves the
     machine. The people of the age group with a blank result get the row
-    ``blank`` when there are any; it is not in the total. The shares are the
+    ``blank`` when there are any; it is not in the total. For empstat the
+    row holds only the people with lstatus 1 (fix round 3). The shares are the
     measures of shortlist.MEASURES, from the same counts: ours is
     card_count, whose share is the share of card_share."""
     spec = shortlist.COUNT_TABLES[variable]
     base = {"among": None, "age_min": spec["age_min"], "sex": "all"}
 
-    def count(codes: list[int]) -> tuple[dict[str, Any] | None, str | None]:
+    def count(codes: list[int], blank_where: tuple[str, Any] | None = None
+              ) -> tuple[dict[str, Any] | None, str | None]:
         return benchmark_tools.card_count(found.store, values, variable,
-                                          {**base, "codes": codes})
+                                          {**base, "codes": codes},
+                                          blank_where=blank_where)
 
     every = sorted({code for row in spec["rows"] for code in row["codes"]})
-    total, refusal = count(every)
+    # CHANGED (2026-10-25, benchmark counts, fix round 3): the blank row of
+    # empstat counts only the people with lstatus 1 in the approved lstatus
+    # column (spec "blank_where"). With no approved lstatus, blank_rows is
+    # None and the table has no blank row.
+    total, refusal = count(every, spec.get("blank_where"))
     limit = benchmark_tools.MIN_SHARE_ROWS
 
     def kept(result: Mapping[str, Any] | None) -> tuple[int | None, bool]:
@@ -353,7 +408,7 @@ def _count_part(found: Any, variable: str, values: Callable[[], Sequence[Any]],
               "ilo": table["extra"][row["key"]]}
              for row in spec["extra"] if row["key"] in table["extra"]]
     blank = None
-    if total is not None and total["blank_rows"] > 0:
+    if total is not None and total["blank_rows"]:
         small = total["blank_rows"] < limit
         blank = {"label": spec["blank"], "ours": None if small else total["blank"],
                  "small": small}
@@ -702,9 +757,9 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
         out += _fold(SMALL.format(limit=benchmark_tools.MIN_SHARE_ROWS,
                                   rows=", ".join(small)))
     if blank is not None:
-        out += _fold(BLANK_ROW.format(label=blank.get("label"), people=counts.get("people"),
-                                      variable=variable)
-                     + (BLANK_EMPSTAT if variable == "empstat" else ""))
+        text = BLANK_EMPLOYED if variable == "empstat" else BLANK_ROW
+        out += _fold(text.format(label=blank.get("label"), people=counts.get("people"),
+                                 variable=variable))
     return out
 
 

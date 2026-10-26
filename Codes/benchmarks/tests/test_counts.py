@@ -225,6 +225,35 @@ class TheTableTests(unittest.TestCase):
         self.assertEqual(["found", "none", "found", "found"],
                          [item["status"] for item in table["series"]])
 
+    def test_the_rates_of_a_table_with_a_missing_series(self):
+        # Added (2026-10-25, benchmark counts, fix round 3).
+        class Empty(ilo.Opener):
+            def __call__(self, url):
+                if "UNE_TUNE" in url:
+                    self.urls.append(url)
+                    return ilo.EMPTY
+                return super().__call__(url)
+
+        cache = fetch(self.root, Empty(wdi=WDI))["cache"]
+        rates = shortlist.part_rates(cache, "lstatus", 2024, benchmarks.YEAR_WINDOW)
+        # (W) The unemployed have no value: the two rates over the working-age
+        # population stay, from the real counts (61.216 and 66.155).
+        self.assertEqual(["employment_to_population", "labor_force_participation"],
+                         [rate["key"] for rate in rates])
+        self.assertEqual([61.2, 66.2], [round(rate["value"], 1) for rate in rates])
+        self.assertEqual([["EMP_TEMP_SEX_AGE_NB_A", "POP_XWAP_SEX_AGE_NB_A"],
+                          ["EAP_TEAP_SEX_AGE_NB_A", "POP_XWAP_SEX_AGE_NB_A"]],
+                         [rate["ids"] for rate in rates])
+        self.assertEqual([2024, 2024], [rate["year"] for rate in rates])
+        # (C) A year outside the window gives no rate, and a variable with no
+        # "parts" table gives none.
+        self.assertEqual([], shortlist.part_rates(cache, "lstatus", 2040,
+                                                  benchmarks.YEAR_WINDOW))
+        self.assertEqual([], shortlist.part_rates(cache, "empstat", 2024,
+                                                  benchmarks.YEAR_WINDOW))
+        self.assertEqual([], shortlist.part_rates(None, "lstatus", 2024,
+                                                  benchmarks.YEAR_WINDOW))
+
 
 class TheOldCacheTests(unittest.TestCase):
     """Item 8: a cache from before the counts does not crash, and the next

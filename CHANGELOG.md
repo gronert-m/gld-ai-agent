@@ -62,6 +62,12 @@ What changed: the stored comparison of three cards now starts with a
 - A row of fewer than 30 people shows "-", and one line names it. People
   with a blank result get their own row ("no lstatus"), which is not in the
   total.
+- The row "no empstat" counts only the employed people (lstatus 1 in the
+  approved `lstatus`) with a blank empstat, because empstat is blank for
+  every person who is not employed. With no approved `lstatus`, the card
+  shows no such row. When one of the four `lstatus` count series has no
+  value or failed, the card shows no count table, but it still shows each
+  ILOSTAT rate whose two counts it holds.
 - The WDI tables do not change. They stay percents, below the count table.
 - The benchmark fetch sends 2 more requests (7 requests for the stored
   series in place of 5).

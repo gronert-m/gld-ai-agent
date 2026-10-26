@@ -293,12 +293,16 @@ survey data. The ids and the codes are fixed in the code.
 
 Since 2026-10-04 the same fetch, under the same yes, keeps the stored series
 (`Codes/benchmarks/shortlist.py`). It adds their WDI ids to the one WDI
-request and sends 4 more requests to rplumber.ilo.org: EMP_DWAP_SEX_AGE_RT_A
-and EAP_DWAP_SEX_AGE_RT_A (sex=SEX_T, classif1=AGE_YTHADULT_YGE15),
-POP_XWAP_SEX_AGE_EDU_NB_A (sex=SEX_T, classif1=AGE_YTHADULT_YGE25) and
-EMP_TEMP_SEX_OCU_NB_A (sex=SEX_T). Each sends the country code, the years, the
-series id and the filter codes, and no survey data. The ids and the codes are
-fixed in the code. The stored comparison of a card is computed on this
+request and sends more requests to rplumber.ilo.org. Since 2026-10-25
+(benchmark counts) these are 7 requests (`shortlist.own_requests`):
+EMP_TEMP_SEX_AGE_NB_A, UNE_TUNE_SEX_AGE_NB_A, EAP_TEAP_SEX_AGE_NB_A and
+POP_XWAP_SEX_AGE_NB_A (sex=SEX_T, classif1=AGE_YTHADULT_YGE15),
+POP_XWAP_SEX_AGE_EDU_NB_A (sex=SEX_T, classif1=AGE_YTHADULT_YGE25),
+EMP_TEMP_SEX_OCU_NB_A (sex=SEX_T) and EMP_TEMP_SEX_STE_NB_A (sex=SEX_T). The
+four lstatus counts replace the two rate requests of before,
+EMP_DWAP_SEX_AGE_RT_A and EAP_DWAP_SEX_AGE_RT_A. Each request sends the
+country code, the years, the series id and the filter codes, and no survey
+data. The ids and the codes are fixed in the code. The stored comparison of a card is computed on this
 machine from the approved columns and benchmarks.json: it sends nothing and
 makes no model request. A message of `[s]` that gets the comparison tools
 (a word of compare or benchmark, or a named source), and a comparison note
