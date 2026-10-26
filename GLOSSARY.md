@@ -265,6 +265,20 @@ until a person keeps one file and moves the others to `Data/Stata/Archive`.
 The conversion step holds back a source that may be one, and names the
 candidate files.
 
+**Equivalence.** The column of the data check's table that says which
+formats of one dataset hold the same data. `.dta, .csv` means that the
+two files agree. `single file` means that the dataset has one file, so
+there is nothing to compare. `not read` means that the check could not
+read a file. `none agree` means that the files differ. The DATA block of
+harmonization-readiness shows the column, and `data_check.md` gives the
+reasons.
+
+**Decimal comma.** A comma that separates the whole part of a number from
+its fraction, as in `1,5` for one and a half. Files with semicolons
+between the columns often use it. The data check reads a semicolon file
+with a decimal comma when its first 1,000 data rows hold numbers such as
+`1,5` and none such as `1.5`.
+
 ## Keys and how datasets connect
 
 **Key.** A column used to connect rows across datasets.

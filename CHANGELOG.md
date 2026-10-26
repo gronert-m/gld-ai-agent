@@ -20,6 +20,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The DATA block shows each dataset again, and a semicolon CSV reads (hash: pending)
+
+What changed: two things.
+
+- The DATA block of harmonization-readiness shows the table of the datasets
+  again. Each dataset has one row with its formats, its **equivalence** and
+  an issue number. The numbered notes under the table say each duplicate,
+  each file to convert, each disagreement, each file that could not be
+  checked and each possible alternate. The lines of counts (datasets,
+  duplicates, to convert and the others) and the "file / finding" table are
+  gone. The long screen (`GLD_SCREEN=long`) keeps its form. A lone file
+  that the check opens and cannot read now gets the row `not read` and a
+  note there too.
+- A CSV with semicolons between the columns now reads as a table. A CSV
+  with commas reads exactly as before. A semicolon file that writes `1,5`
+  for one and a half (a **decimal comma**) reads its numbers that way, and
+  the conversion to Stata uses the same semicolon and decimal comma. When a
+  file has numbers with a comma and numbers with a point, the check reads
+  those columns as text and flags them in a note. It never refuses the
+  file. The chat tools and the calculation tool read the file the same way.
+
+Why it changed: the short DATA block said only counts, so it did not show
+that a dataset was there and that its formats agree. The owner asked for
+the table of before. A CSV with semicolons was not a table to the check,
+so it could not be compared or converted correctly.
+
+What you will see differently: under DATA, a table such as
+`income  .dta, .csv  .dta, .csv`, then notes such as `[1] No .dta in
+Data/Stata. Conversion needed for notes.csv.` A file that is still not a
+table gets a note in plain words: "notes.csv is not a table. Its first line
+does not split into columns at a comma, a semicolon or a tab." Its row
+says `not read`. A semicolon CSV beside its `.dta` now shows `.dta, .csv`
+when the two agree.
+
+---
+
 ## The chats have a message box with the keys of Claude Code (hash: pending)
 
 What changed: in every chat on a terminal, you type the message in a box,

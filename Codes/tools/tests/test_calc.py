@@ -249,6 +249,20 @@ class CorrectWorkRuns(_Base):
                 answer = tool.run(path, "df.shape")
                 self.assertEqual("ok", answer.status, answer.text)
 
+    def test_a_semicolon_csv_loads_as_a_table(self):
+        # Added (2026-10-26, semicolon CSV): the delimiter and the decimal
+        # mark of data-check. The values are invented; the hours use a
+        # decimal comma. persons.csv above reads with commas, as before.
+        path = ROOT / "Data" / "Original" / "semi.csv"
+        path.write_text("id;hours;sex\n1;40,5;m\n2;38,25;f\n3;0;m\n",
+                        encoding="utf-8")
+        self.addCleanup(path.unlink, True)
+        answer = self.tool().run("Data/Original/semi.csv",
+                                 "float(df['hours'].sum())", ["id", "hours"])
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("3 rows, 2 columns", answer.text.splitlines()[0])
+        self.assertIn("78.75", answer.text)
+
     def test_an_unknown_column_names_the_first_40_columns(self):
         answer = self.tool().run("Data/Original/wide.csv", "df.shape",
                                  ["v01", "nope"])

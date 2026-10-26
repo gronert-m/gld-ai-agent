@@ -81,8 +81,10 @@ STATA_NAME_MAX = 32
 # every .txt beside an unmatched .dta was held back forever with no way out.
 READABLE_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
 
-# TXT uses an unambiguous comma or tab header, matching conversion inventory.
-# CSV always uses commas; TSV/TAB always use tabs. Ambiguous TXT is not guessed.
+# TXT uses an unambiguous comma, tab or semicolon header, matching conversion
+# inventory. CSV uses commas when its header has them, else semicolons, else
+# tabs; TSV/TAB always use tabs. Ambiguous TXT is not guessed. The rule is
+# name_lineage.text_delimiter (CHANGED 2026-10-26, semicolon CSV).
 _DELIMITED_EXTENSIONS = {".csv", ".tsv", ".tab", ".txt"}
 
 # A missing-count difference is only trustworthy between two formats that can
@@ -482,23 +484,23 @@ def _header_looks_tabular(path: Path, delimiter: str) -> bool:
 
 
 def _delimited_header(path: Path, encodings=("utf-8-sig", "latin-1")) -> tuple[list[str], str, str]:
-    """Inspect headers before pandas can rename duplicate or empty fields."""
+    """Inspect headers before pandas can rename duplicate or empty fields.
+
+    CHANGED (2026-10-26, semicolon CSV): the delimiter comes from
+    name_lineage.text_delimiter, the one rule of the conversion inventory.
+    A .csv with semicolons is read with semicolons. A .csv with commas is
+    read with commas, as before."""
+    from name_lineage import text_delimiter  # noqa: PLC0415 - as _lineage_alignment
+
     for encoding in encodings:
         try:
             with path.open("r", encoding=encoding, newline="") as handle:
                 first = handle.readline(1024 * 1024 + 1)
                 if len(first) > 1024 * 1024:
                     raise ValueError("source header exceeds the bounded read limit")
-                ext = path.suffix.lower()
-                if ext in {".tab", ".tsv"}:
-                    delimiter = "\t"
-                elif ext == ".csv":
-                    delimiter = ","
-                else:
-                    choices = [d for d in (",", "\t") if len(next(csv.reader([first], delimiter=d))) > 1]
-                    if len(choices) != 1:
-                        raise ValueError("TXT delimiter is not uniquely comma or tab")
-                    delimiter = choices[0]
+                delimiter = text_delimiter(handle, path.suffix)
+                if delimiter is None:
+                    raise ValueError("TXT delimiter is not uniquely comma, tab or semicolon")
                 handle.seek(0)
                 for row in csv.reader(handle, delimiter=delimiter):
                     if row and not (len(row) == 1 and not row[0].strip()):
@@ -553,6 +555,9 @@ def profile_file(path: Path) -> list[DatasetProfile]:
     if ext not in READABLE_EXTENSIONS:
         return [_unreadable(path, ext, f"unsupported_extension:{ext or 'none'}")]
 
+    # The delimiter that explains a failed read. The header sets it when it
+    # can be read (CHANGED 2026-10-26, semicolon CSV).
+    delimiter = "\t" if ext in {".tsv", ".tab"} else ","
     try:
         version = _file_version(path)
         if ext == ".dta":
@@ -567,15 +572,21 @@ def profile_file(path: Path) -> list[DatasetProfile]:
             names, delimiter, encoding = _delimited_header(path)
             if error := _header_error(names):
                 return [_unreadable(path, ext, error)]
+            # A semicolon file can write 1,5 for one and a half. The
+            # conversion reads it with the same mark (decimal_selection).
+            from name_lineage import decimal_selection  # noqa: PLC0415
+            decimal = decimal_selection(path, delimiter)
             try:
-                frame = pd.read_csv(path, sep=delimiter, encoding=encoding)
+                frame = pd.read_csv(path, sep=delimiter, encoding=encoding,
+                                    decimal=decimal.get("decimal", "."))
             except UnicodeDecodeError:
                 # A UTF-8 header does not establish the encoding of later
                 # rows. The native converter uses the same Latin-1 fallback.
                 names, delimiter, encoding = _delimited_header(path, ("latin-1",))
                 if error := _header_error(names):
                     return [_unreadable(path, ext, error)]
-                frame = pd.read_csv(path, sep=delimiter, encoding=encoding)
+                frame = pd.read_csv(path, sep=delimiter, encoding=encoding,
+                                    decimal=decimal.get("decimal", "."))
             if len(names) != frame.shape[1]:
                 return [_unreadable(path, ext, "header_column_count_mismatch")]
             frame.columns = names
@@ -592,7 +603,6 @@ def profile_file(path: Path) -> list[DatasetProfile]:
         return [_unreadable(path, ext, f"reader_unavailable:{library}")]
     except Exception as exc:
         if ext in _DELIMITED_EXTENSIONS:
-            delimiter = "\t" if ext in {".tsv", ".tab"} else ","
             if not _header_looks_tabular(path, delimiter):
                 return [_unreadable(path, ext, "content_not_tabular")]
         return [_unreadable(path, ext, f"read_failed:{type(exc).__name__}")]
@@ -610,7 +620,8 @@ def profile_file(path: Path) -> list[DatasetProfile]:
         profile = _profile_frame(path, ext, frame, sheet=None)
         if ext in _DELIMITED_EXTENSIONS:
             profile.source_selection = {"sheet": None, "header_row": 1, "delimiter": delimiter,
-                                        "encoding": "UTF-8" if encoding == "utf-8-sig" else "ISO-8859-1"}
+                                        "encoding": "UTF-8" if encoding == "utf-8-sig" else "ISO-8859-1",
+                                        **decimal}
         del frame  # the whole point: the frame dies here, the profile survives
         return _complete_profiles(path, [profile], version)
     except Exception as exc:

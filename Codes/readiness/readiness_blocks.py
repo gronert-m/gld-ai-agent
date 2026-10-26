@@ -11,8 +11,9 @@ The screen of one run, in order:
 
 * the blue title box "GLD READINESS · <survey> · <time>" and the back line;
 * SIGN-IN, when the run can make a model call;
-* DATA: data-check runs quiet, and the block gives its state, one fact a
-  line, and one line for each file with a finding. For each file that
+* DATA: data-check runs quiet, and the block gives its state, the table of
+  the datasets (formats, equivalence, issue) with its numbered notes, and
+  the time (2026-10-26). For each file that
   needs converting, the conversion flow of the owner (2026-10-02): convert
   it to Stata? If no, move it to Data/Original/Archive? If no, it stays an
   open item, and the data agent question names it;
@@ -205,36 +206,6 @@ def _conversion_names(report: dict | None) -> list[str]:
             or []]
 
 
-def _file_rows(report: dict | None) -> list[list[str]]:
-    """One row for each file with a finding: the file and the finding."""
-    if not isinstance(report, dict):
-        return []
-    rows: list[list[str]] = []
-    for group in report.get("duplicate_files") or []:
-        names = sorted({str(entry.get("name") or "")
-                        for entry in group.get("files") or []},
-                       key=lambda name: (len(name), name))
-        for name in names[1:]:
-            rows.append([name, f"same bytes as {names[0]}"])
-    for name in _conversion_names(report):
-        rows.append([name, "no .dta in Data/Stata"])
-    for entry in report.get("names") or []:
-        for comparison in entry.get("comparisons") or []:
-            if comparison.get("verdict") not in ("disagrees", "not_checked"):
-                continue
-            name = str(comparison.get("file") or "")
-            said = _comparison_words(comparison)
-            if said.startswith(name + " "):
-                said = said[len(name) + 1:]
-            rows.append([name, said.rstrip(".")])
-    for group in report.get("possible_variant_groups") or []:
-        names = [str(entry.get("name") or "")
-                 for entry in group.get("files") or []]
-        for name in names[1:]:
-            rows.append([name, f"may be an alternate of {names[0]}"])
-    return rows
-
-
 def _comparison_words(comparison: dict) -> str:
     """data-check's own sentence about one comparison, so the screen and
     data_check.md say it in the same words."""
@@ -416,32 +387,54 @@ def _consent(run: Run, question: str, approved: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _datacheck_module() -> Any:
+    """data_check.py, or None when it cannot be imported."""
+    try:
+        datacheck = str(CODES / "datacheck")
+        if datacheck not in sys.path:
+            sys.path.insert(0, datacheck)
+        import data_check  # noqa: PLC0415
+
+        return data_check
+    except Exception:  # noqa: BLE001 - the block still draws
+        return None
+
+
+# The screen color of each rich style of data_check.review_cells.
+_STYLE_COLORS = {"bold": "b", "green": "g", "yellow": "y", "bold red": "r",
+                 "dim": "dim"}
+
+
 def data_block(run: Run) -> None:
-    """The DATA block: the state, the facts and the files with a finding."""
+    """The DATA block: the state, the table of the datasets, its numbered
+    notes and the time.
+
+    CHANGED (2026-10-26, data equivalence table): the block showed counts,
+    one a line, and a "file | finding" table. Now it shows the table of
+    the long screen (data_check.review_cells): one row for each dataset
+    name with its formats, its equivalence and its issue, and the numbered
+    notes under it. Each duplicate, each file to convert, each
+    disagreement, each file not checked and each possible alternate has a
+    note there. The owner asked for this table back on 2026-10-26, and he
+    approved its mockup."""
     view = run.view
     state = _data_state(run)
     view.label("DATA", view.state_text(state))
-    counts = (run.report or {}).get("counts") or {}
-    if run.report is not None:
-        if run.report.get("status") == "no_source_datasets":
-            view.line("Nothing is delivered yet: Data/Original and "
-                      "Data/Stata are empty.")
-        view.fact("datasets", f"{int(counts.get('names_total', 0)):,}")
-        for key, name in (("duplicate_file_groups", "duplicates"),
-                          ("conversions_needed", "to convert"),
-                          ("names_disagreed", "disagree"),
-                          ("names_not_checked", "not checked")):
-            value = int(counts.get(key, 0) or 0)
-            if value or key == "conversions_needed":
-                view.fact(name, f"{value:,}")
-        variants = len(run.report.get("possible_variant_groups") or [])
-        if variants:
-            view.fact("alternates", f"{variants:,}")
+    if run.report is not None and run.report.get("status") == "no_source_datasets":
+        view.line("Nothing is delivered yet: Data/Original and "
+                  "Data/Stata are empty.")
+    data_check = _datacheck_module()
+    if run.report is not None and data_check is None:
+        view.dim("data_check.md holds the table of the datasets.")
+    elif run.report is not None and run.report.get("rows"):
+        cells, notes = data_check.review_cells(run.report)
+        rows = [[(cell[0], _STYLE_COLORS.get(cell[1])) if isinstance(cell, tuple)
+                 else cell for cell in row] for row in cells]
+        view.table(data_check.REVIEW_COLUMNS, rows)
+        for number, note in enumerate(notes, 1):
+            mark = f"[{number}] "
+            view.line(mark + " ".join(note.split()), hang=len(mark))
     view.fact("time", _took(run.data_seconds))
-    rows = _file_rows(run.report)
-    if rows:
-        view.blank()
-        view.table(["file", "finding"], rows)
 
 
 def plan_conversion(run: Run) -> None:
