@@ -2647,18 +2647,19 @@ forms, as the owner chose them ("Ten parts"):
 - column: the value of one number column (`source_id`, `unit`, `if_blank`).
   The unit holds no bracket.
 - number: a fixed number, at most 1e15 in size.
-- add: the sum of 2 to 8 terms, from left to right.
+- add: the sum of 2 or more terms, from left to right.
 - subtract: the first term minus the second term.
-- multiply: the product of 2 to 8 terms, from left to right.
+- multiply: the product of 2 or more terms, from left to right.
 - divide: the first term divided by the second term. A division by 0 gives
   a blank.
-- minimum: the smallest of 2 to 8 terms. A blank term gives a blank.
-- maximum: the largest of 2 to 8 terms. A blank term gives a blank.
+- minimum: the smallest of 2 or more terms. A blank term gives a blank.
+- maximum: the largest of 2 or more terms. A blank term gives a blank.
 - round: the term rounded to the nearest multiple of `to` (above 0, at
   most 1e15); a half rounds up, as Stata's `round(x, to)` does.
 - floor: the term rounded down to a whole number.
 
-A formula has at most 6 levels and 24 nodes. Code refuses a formula with
+A formula has no cap on its terms or levels. Code refuses a formula whose
+Stata line passes the limits that Stata itself sets. Code also refuses a formula with
 no column or no operator, a column that is not a `raw_answer` source, one
 column with two units or two blank rules, the number 0 as a term of
 multiply, and the number 0 as a divisor. Code computes left to right, one
@@ -3282,7 +3283,8 @@ column.
 conversation fills the variables of the section batch. The parts of the
 output schemas that are the same for every variable go once, with the
 rule to rebuild each schema. One submit call is one variable, and each
-variable has its own repair budget and its own attempt folder
+variable has its own attempt folder. A try with no fewer errors counts as
+no progress, and no repair budget applies
 (`variables/<variable>/attempts/<id>`). The session has at most 10
 requests (build B4b; it was 4) and stops after 3 requests with no progress.
 Since 2026-10-08 the fill of JOB, with its 11 model variables, has at most

@@ -64,7 +64,7 @@ the agents lost their budget of one submission and two repairs.
   fixed line education_completion, and seven checks that never ran because
   no caller gave their context. classification_inventory and
   original_industry_zero give review with the names or the count, and
-  [a] stays open. With no saved find, classification_inventory gives no line.
+  [a] stays open. The card does not show these two reviews yet. With no saved find, classification_inventory gives no line.
   original_industry_zero also counts a zero that becomes another code, for
   example 9999, because the proposal check no longer refuses that mapping.
   A reused industry_orig card that loses or changes the zero is now built
