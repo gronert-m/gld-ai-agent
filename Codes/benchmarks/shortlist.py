@@ -19,6 +19,12 @@ The pairings:
   population ratio is lstatus 1 among every code (WDI SL.EMP.TOTL.SP.ZS,
   ILOSTAT EMP_DWAP_SEX_AGE_RT_A); the labor force participation rate is
   lstatus 1 and 2 among every code (ILOSTAT EAP_DWAP_SEX_AGE_RT_A).
+  CHANGED (2026-10-25, benchmark counts): the ILOSTAT side is four count
+  series, and each rate is one count over another: the unemployed
+  (UNE_TUNE_SEX_AGE_NB_A) over the labor force (EAP_TEAP_SEX_AGE_NB_A), the
+  employed (EMP_TEMP_SEX_AGE_NB_A) over the working-age population
+  (POP_XWAP_SEX_AGE_NB_A), and the labor force over the working-age
+  population. lstatus 3 is the working-age population less the labor force.
 * educat7, aged 25+: educat7 >= 3 is the share with ISCED-11 level 1 to 8
   (WDI SE.PRM.CUAT.ZS, at least completed primary), and educat7 >= 5 is the
   share with ISCED-11 level 3 to 8 (WDI SE.SEC.CUAT.UP.ZS, at least
@@ -59,6 +65,21 @@ The pairings:
 
 "Among every code" is every code of the card's result that is not blank.
 Ours uses the approved weight, and the approved age for an age group.
+
+CHANGED (2026-10-25, benchmark counts): the counts of lstatus, educat7 and
+empstat. Owner, 2026-10-25: "So can we pull the counts instead of the
+percent", "Even for education, can we disaggregate the one from ILO, the
+typology for education?" and the scope "lstatus, educat7, empstat". He
+approved the three mockups of gld-designs/benchmark-counts/SPEC.md. The
+lstatus series of ILOSTAT are now four count series (the employed, the
+unemployed, the labor force and the working-age population, aged 15+) in
+place of the three rate series (REPLACED). The fetch keeps the published
+counts of each "count" and "counts" series. COUNT_TABLES pairs the rows of
+the count table of each card with the GLD codes, and count_table gives the
+ILOSTAT side of the table. ILOSTAT publishes thousands; the counts are kept
+as whole people (UNIT). A cache from before keeps the present rule:
+stored() reads the rate series that it holds, and counts_held is False, so
+the next run asks the fetch question again.
 """
 from __future__ import annotations
 
@@ -74,6 +95,9 @@ FAILED = "failed"
 
 _AGE15 = {"sex": "SEX_T", "classif1": "AGE_YTHADULT_YGE15"}
 _AGE25 = {"sex": "SEX_T", "classif1": "AGE_YTHADULT_YGE25"}
+# ILOSTAT publishes the counts of these series in thousands (Added
+# 2026-10-25, benchmark counts). A count is kept as whole people.
+UNIT = 1000
 
 
 def _isced(low: int) -> tuple[str, ...]:
@@ -152,17 +176,28 @@ SERIES: tuple[dict[str, Any], ...] = (
     {"variable": "lstatus", "source": "WDI", "id": "SL.EMP.TOTL.SP.ZS", "fetch": "wdi",
      "title": "employment to population ratio, aged 15+",
      "rows": {"employment_to_population": None}},
-    {"variable": "lstatus", "source": "ILOSTAT", "id": "UNE_DEAP_SEX_AGE_RT_A",
-     "fetch": "row", "title": "unemployment rate by sex and age, 15+",
-     "rows": {"unemployment_rate": "unemployment_rate"}},
-    {"variable": "lstatus", "source": "ILOSTAT", "id": "EMP_DWAP_SEX_AGE_RT_A",
-     "fetch": "rate", "filters": _AGE15,
-     "title": "employment to population ratio by sex and age, 15+",
-     "rows": {"employment_to_population": None}},
-    {"variable": "lstatus", "source": "ILOSTAT", "id": "EAP_DWAP_SEX_AGE_RT_A",
-     "fetch": "rate", "filters": _AGE15,
-     "title": "labour force participation rate by sex and age, 15+",
-     "rows": {"labor_force_participation": None}},
+    # CHANGED (2026-10-25, benchmark counts): four count series in place of
+    # the three rate series of REPLACED. A "count" series has one published
+    # count for each year (no dimension). ``part`` names the count in the
+    # table, and ``rows`` names the measures that the count takes part in:
+    # "part" for the count above the line of a rate, "base" for the count
+    # below it. The rates come from the counts (COUNT_TABLES).
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "EMP_TEMP_SEX_AGE_NB_A",
+     "fetch": "count", "filters": _AGE15, "part": "employed",
+     "title": "employment by sex and age, 15+",
+     "rows": {"employment_to_population": "part"}},
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "UNE_TUNE_SEX_AGE_NB_A",
+     "fetch": "count", "filters": _AGE15, "part": "unemployed",
+     "title": "unemployment by sex and age, 15+",
+     "rows": {"unemployment_rate": "part"}},
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "EAP_TEAP_SEX_AGE_NB_A",
+     "fetch": "count", "filters": _AGE15, "part": "labor_force",
+     "title": "labour force by sex and age, 15+",
+     "rows": {"unemployment_rate": "base", "labor_force_participation": "part"}},
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "POP_XWAP_SEX_AGE_NB_A",
+     "fetch": "count", "filters": _AGE15, "part": "population",
+     "title": "working-age population by sex and age, 15+",
+     "rows": {"employment_to_population": "base", "labor_force_participation": "base"}},
     {"variable": "educat7", "source": "WDI", "id": "SE.PRM.CUAT.ZS", "fetch": "wdi",
      "title": "at least completed primary education, population 25+",
      "rows": {"at_least_3": None}},
@@ -213,6 +248,114 @@ SERIES: tuple[dict[str, Any], ...] = (
      "title": "female population", "rows": {"female": None}},
 )
 
+# The lstatus series of ILOSTAT that the counts replaced (2026-10-25,
+# benchmark counts). The fetch no longer asks for them. A benchmarks.json of
+# before holds them, and stored() reads them until the next fetch.
+REPLACED: tuple[dict[str, Any], ...] = (
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "UNE_DEAP_SEX_AGE_RT_A",
+     "fetch": "row", "title": "unemployment rate by sex and age, 15+",
+     "rows": {"unemployment_rate": "unemployment_rate"}},
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "EMP_DWAP_SEX_AGE_RT_A",
+     "fetch": "rate", "filters": _AGE15,
+     "title": "employment to population ratio by sex and age, 15+",
+     "rows": {"employment_to_population": None}},
+    {"variable": "lstatus", "source": "ILOSTAT", "id": "EAP_DWAP_SEX_AGE_RT_A",
+     "fetch": "rate", "filters": _AGE15,
+     "title": "labour force participation rate by sex and age, 15+",
+     "rows": {"labor_force_participation": None}},
+)
+
+# The count table of each card (Added 2026-10-25, benchmark counts; the
+# mockups of SPEC.md section 2). ``age_min`` is the age of ours. Each row
+# names its GLD codes (``codes``) and its ILOSTAT side: for lstatus the
+# counts of the parts that add up (+) or take away (-); for educat7 and
+# empstat the codes of the dimension. ``isced`` and ``shown`` are the codes
+# that the table shows. ``extra`` is a row of ILOSTAT only, shown when
+# ILOSTAT gives it. ``absent`` says what a row gets when ILOSTAT gives none
+# of its codes: "zero" (educat7: a level that ILO does not publish counts as
+# 0) or "none" (empstat: no count is no value, never a zero). ``shares`` are
+# the measures of MEASURES under the table, with the label of the table and
+# the words of the limit flag. For lstatus each rate is one count over
+# another; for educat7 and empstat the share is the rule of counts_values.
+# ``blank_where`` (fix round 3) is the approved column and the code that a
+# person with a blank result must have to count in the blank row: empstat
+# is blank for every person who is not employed, so its blank row counts
+# the people with lstatus 1 only.
+COUNT_TABLES: dict[str, dict[str, Any]] = {
+    "lstatus": {
+        "kind": "parts", "age_min": 15, "head": "people aged 15+",
+        "total": "total aged 15+", "universe": "aged 15+", "people": "aged 15+",
+        "code_heads": None, "label_width": 30, "gap_width": 10,
+        "ilo_total": "population",
+        "rows": (
+            {"key": "employed", "label": "employed", "codes": [1],
+             "parts": (("+", "employed"),)},
+            {"key": "unemployed", "label": "unemployed", "codes": [2],
+             "parts": (("+", "unemployed"),)},
+            {"key": "outside", "label": "outside the labor force", "codes": [3],
+             "parts": (("+", "population"), ("-", "labor_force"))}),
+        "extra": (), "absent": "zero",
+        "shares_head": "rates from the counts",
+        "shares": (
+            {"key": "unemployment_rate", "label": "unemployment rate",
+             "flag": "the unemployment rate", "over": ("unemployed", "labor_force")},
+            {"key": "employment_to_population", "label": "employment to population",
+             "flag": "the employment to population ratio",
+             "over": ("employed", "population")},
+            {"key": "labor_force_participation", "label": "labor force participation",
+             "flag": "the labor force participation rate",
+             "over": ("labor_force", "population")}),
+        "blank": "no lstatus", "limit_flag": True, "same_tail": True,
+        "note": None, "group6": None},
+    "educat7": {
+        "kind": "codes", "id": "POP_XWAP_SEX_AGE_EDU_NB_A", "age_min": 25,
+        "head": "people aged 25+", "total": "total aged 25+", "universe": "aged 25+",
+        "people": "aged 25+", "code_heads": ("ISCED", "educat7"), "label_width": 32,
+        "gap_width": 9,
+        "rows": (
+            {"key": "less_than_primary", "label": "less than primary", "codes": [1, 2],
+             "isced": "X, 0", "shown": "1-2", "ilo": ("EDU_ISCED11_X", "EDU_ISCED11_0")},
+            {"key": "primary", "label": "primary or lower secondary", "codes": [3, 4],
+             "isced": "1-2", "shown": "3-4", "ilo": ("EDU_ISCED11_1", "EDU_ISCED11_2")},
+            {"key": "upper_secondary", "label": "upper secondary", "codes": [5],
+             "isced": "3", "shown": "5", "ilo": ("EDU_ISCED11_3",)},
+            {"key": "post_secondary", "label": "post-secondary, short tertiary",
+             "codes": [6], "isced": "4-5", "shown": "6",
+             "ilo": ("EDU_ISCED11_4", "EDU_ISCED11_5")},
+            {"key": "bachelor", "label": "bachelor or more", "codes": [7],
+             "isced": "6-8", "shown": "7",
+             "ilo": ("EDU_ISCED11_6", "EDU_ISCED11_7", "EDU_ISCED11_8")}),
+        "extra": ({"key": "not_stated", "label": "level not stated", "isced": "9",
+                   "ilo": ("EDU_ISCED11_9",)},),
+        "absent": "zero",
+        "shares_head": "shares from the counts",
+        "shares": (
+            {"key": "at_least_3", "label": "at least completed primary",
+             "flag": "the share with at least completed primary"},
+            {"key": "at_least_5", "label": "at least upper secondary",
+             "flag": "the share with at least upper secondary"}),
+        "blank": "no educat7", "limit_flag": False, "same_tail": False,
+        "note": "educat7", "group6": None},
+    "empstat": {
+        "kind": "codes", "id": "EMP_TEMP_SEX_STE_NB_A", "age_min": 15,
+        "head": "employed aged 15+", "total": "total employed aged 15+",
+        "universe": "the employed aged 15+", "people": "aged 15+",
+        "code_heads": ("ICSE", "empstat"), "label_width": 32, "gap_width": 9,
+        "rows": tuple(
+            {"key": name, "label": label.lower(), "codes": [code], "isced": ", ".join(item.rsplit("_", 1)[1]
+                                                 for item in _ICSE93[name]),
+             "shown": str(code), "ilo": _ICSE93[name]}
+            for code, name, label in _STATUSES),
+        "extra": (), "absent": "none",
+        "shares_head": "share of the employed",
+        "shares": tuple({"key": name, "label": label.lower(),
+                         "flag": f"the share of {label.lower()}"}
+                        for _code, name, label in _STATUSES),
+        "blank": "no empstat", "blank_where": ("lstatus", 1),
+        "limit_flag": True, "same_tail": True,
+        "note": None, "group6": ("other", "STE_ICSE93_6")},
+}
+
 
 def key(series: Mapping[str, Any]) -> str:
     """The key of one series in the block: "<source> <id>"."""
@@ -224,14 +367,27 @@ def series_of(variable: str) -> list[dict[str, Any]]:
     return [dict(item) for item in SERIES if item["variable"] == variable]
 
 
+def table_series(variable: str) -> list[dict[str, Any]]:
+    """The series of the count table of one variable, or [] (Added
+    2026-10-25, benchmark counts)."""
+    table = COUNT_TABLES.get(variable)
+    if table is None:
+        return []
+    if table["kind"] == "parts":
+        return [item for item in series_of(variable) if item["fetch"] == "count"]
+    return [item for item in series_of(variable) if item["id"] == table["id"]]
+
+
 def wdi_ids() -> list[str]:
     """The WDI ids of the stored series, for the one WDI request."""
     return list(dict.fromkeys(item["id"] for item in SERIES if item["fetch"] == "wdi"))
 
 
 def own_requests() -> list[dict[str, Any]]:
-    """The series that need an ILOSTAT request of their own."""
-    return [dict(item) for item in SERIES if item["fetch"] in {"rate", "counts"}]
+    """The series that need an ILOSTAT request of their own.
+
+    CHANGED (2026-10-25, benchmark counts): the "count" series too."""
+    return [dict(item) for item in SERIES if item["fetch"] in {"rate", "counts", "count"}]
 
 
 def measure_rows(variable: str) -> list[tuple[str, str, dict[str, Any]]]:
@@ -266,29 +422,83 @@ def nearest_years(years: Sequence[int], year: int, window: int) -> list[int]:
                   key=lambda item: (abs(item - year), item))
 
 
+def people(value: Any) -> int | None:
+    """A published count in thousands as whole people, or None (Added
+    2026-10-25, benchmark counts)."""
+    number = _number(value)
+    return None if number is None else int(round(number * UNIT))
+
+
+def _source_of(row: Mapping[str, Any]) -> str:
+    return str(row.get("source.label") or row.get("source") or "")
+
+
+def _filtered(series: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """True when a row of an answer is outside the filters of the series.
+    The API filters the rows; a row that names another code of a filter
+    column (an answer with every age group) is passed over (Added
+    2026-10-25, benchmark counts)."""
+    for name, code in (series.get("filters") or {}).items():
+        held = str(row.get(name) or "").strip()
+        if held and held != code:
+            return True
+    return False
+
+
+def count_values(series: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
+                 year: int, window: int) -> dict[str, Any]:
+    """The counts of one "count" series (Added 2026-10-25, benchmark counts):
+    {"status", "year", "rows", "data_source", "by_year"}.
+
+    ``by_year`` holds each year of the window with a count, as whole people,
+    with its source: {"<year>": {"value", "source"}}. A year can hold the
+    rows of several data sources; the first source of that year is used.
+    ``year`` is the nearest year. The count table takes the nearest year that
+    every count of the table holds. ``rows`` stays empty: the rates come
+    from the counts."""
+    found: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        used = _year(row.get("time"))
+        count = people(row.get("obs_value"))
+        if used is None or count is None or _filtered(series, row):
+            continue
+        if used not in found:
+            found[used] = {"value": count, "source": _source_of(row) or None}
+    picked = nearest_years(list(found), year, window)
+    if not picked:
+        return {"status": NONE, "year": None, "rows": {}, "data_source": None,
+                "by_year": {}}
+    held = {str(used): found[used] for used in sorted(found)
+            if abs(used - year) <= window}
+    return {"status": FOUND, "year": picked[0], "rows": {},
+            "data_source": found[picked[0]]["source"], "by_year": held}
+
+
 def counts_values(series: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
                   year: int, window: int) -> dict[str, Any]:
     """The shares of one "counts" series: {"status", "year", "rows",
-    "data_source"}.
+    "data_source", "counts"}.
 
     The year is the nearest year (window) whose total is above 0 and that
     gives a value to at least one row. A year can hold the rows of several
     data sources; the rows of the first source of that year are used, as in
     benchmarks.breakdown_pick. A row's value is the sum of its codes over
     the total less the unstated codes, in percent to one decimal. A row
-    whose codes are all absent has no value."""
+    whose codes are all absent has no value.
+
+    CHANGED (2026-10-25, benchmark counts): ``counts`` keeps every code of
+    that year and source as whole people, for the count table. A row outside
+    the filters of the series is passed over."""
     dimension = series["dimension"]
     by_year: dict[int, list[Mapping[str, Any]]] = {}
     for row in rows:
         found = _year(row.get("time"))
-        if found is not None and _number(row.get("obs_value")) is not None:
+        if found is not None and _number(row.get("obs_value")) is not None \
+                and not _filtered(series, row):
             by_year.setdefault(found, []).append(row)
     for picked in nearest_years(list(by_year), year, window):
         held = by_year[picked]
-
-        def source_of(row: Mapping[str, Any]) -> str:
-            return str(row.get("source.label") or row.get("source") or "")
-
+        source_of = _source_of
         first = source_of(held[0])
         codes: dict[str, float] = {}
         for row in held:
@@ -306,9 +516,15 @@ def counts_values(series: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
             values[name] = ({"value": round(100.0 * sum(present) / total, 1),
                              "year": picked} if present else None)
         if any(item is not None for item in values.values()):
+            kept: dict[str, int] = {}
+            for row in held:
+                if source_of(row) == first:
+                    count = people(row.get("obs_value"))
+                    if count is not None:
+                        kept.setdefault(str(row.get(dimension)), count)
             return {"status": FOUND, "year": picked, "rows": values,
-                    "data_source": first or None}
-    return {"status": NONE, "year": None, "rows": {}, "data_source": None}
+                    "data_source": first or None, "counts": kept}
+    return {"status": NONE, "year": None, "rows": {}, "data_source": None, "counts": {}}
 
 
 def rate_values(series: Mapping[str, Any], value: float | None,
@@ -358,7 +574,18 @@ def stored(cache: Mapping[str, Any] | None, variable: str) -> list[dict[str, Any
     block = cache[BLOCK].get("series")
     block = block if isinstance(block, Mapping) else {}
     found: list[dict[str, Any]] = []
-    for series in series_of(variable):
+    listed = series_of(variable)
+    # CHANGED (2026-10-25, benchmark counts): a cache from before the counts
+    # keeps the present rule. It holds the rate series of REPLACED in place
+    # of the count series, so they are read in their place.
+    if not _table_held(block, variable):
+        ids = {item["id"] for item in table_series(variable)}
+        old = [dict(item) for item in REPLACED if item["variable"] == variable]
+        if old and ids:
+            at = next(index for index, item in enumerate(listed) if item["id"] in ids)
+            listed = [item for item in listed if item["id"] not in ids]
+            listed[at:at] = old
+    for series in listed:
         entry = block.get(key(series))
         entry = entry if isinstance(entry, Mapping) else {}
         rows: dict[str, Any] = {}
@@ -380,6 +607,187 @@ def stored(cache: Mapping[str, Any] | None, variable: str) -> list[dict[str, Any
 
 
 # ---------------------------------------------------------------------------
+# the count table (Added 2026-10-25, benchmark counts)
+# ---------------------------------------------------------------------------
+
+
+def _table_held(block: Mapping[str, Any], variable: str) -> bool:
+    """False when the block is of a fetch from before 2026-10-25 for the
+    count table of one variable: it holds a rate series of REPLACED and no
+    count series (lstatus), or an entry with a value and no counts (educat7,
+    empstat). True otherwise, also for a variable with no count table. A
+    series that the block does not hold at all (a hand-edit) is no value, as
+    in stored()."""
+    items = table_series(variable)
+    if not any(isinstance(block.get(key(item)), Mapping) for item in items) and any(
+            isinstance(block.get(key(old)), Mapping)
+            for old in REPLACED if old["variable"] == variable):
+        return False
+    for item in items:
+        entry = block.get(key(item))
+        field = "by_year" if item["fetch"] == "count" else "counts"
+        if isinstance(entry, Mapping) and entry.get("status") == FOUND \
+                and not isinstance(entry.get(field), Mapping):
+            return False
+    return True
+
+
+def counts_held(cache: Mapping[str, Any] | None) -> bool:
+    """True when the cache holds the counts of every count table. False for
+    a cache from before 2026-10-25, so the next run asks the fetch question
+    again (benchmark_tools.needs_fetch)."""
+    if not held(cache):
+        return False
+    block = cache[BLOCK].get("series")
+    block = block if isinstance(block, Mapping) else {}
+    return all(_table_held(block, variable) for variable in COUNT_TABLES)
+
+
+def _whole(value: Any) -> int | None:
+    """A kept count, tolerant of a hand-edit: a number is rounded to whole
+    people, anything else is no value."""
+    number = _number(value)
+    return None if number is None else int(round(number))
+
+
+def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
+                window: int) -> dict[str, Any] | None:
+    """The ILOSTAT side of the count table of one variable.
+
+    None for a variable with no count table or a cache with no stored
+    series. {"held": False} for a cache from before the counts (the present
+    rule applies). Otherwise {"held": True, "status", "series"} with the
+    status of each series of the table; with status FOUND also "year",
+    "data_source", "ids", "words", "total", "rows" ({key: people or None}),
+    "extra" ({key: people}, the rows that ILOSTAT gives), "shares" ({measure:
+    percent, not rounded, or None}) and "group6". Reading never touches the
+    network."""
+    table = COUNT_TABLES.get(variable)
+    if table is None or not held(cache):
+        return None
+    block = cache[BLOCK].get("series")
+    block = block if isinstance(block, Mapping) else {}
+    if not _table_held(block, variable):
+        return {"held": False}
+    items = table_series(variable)
+    entries = [block.get(key(item)) if isinstance(block.get(key(item)), Mapping) else {}
+               for item in items]
+    statuses = [{"source": item["source"], "id": item["id"],
+                 "status": entry.get("status") if entry.get("status") in {
+                     FOUND, NONE, FAILED} else NONE}
+                for item, entry in zip(items, entries)]
+    result: dict[str, Any] = {"held": True, "status": NONE, "series": statuses}
+    if any(item["status"] != FOUND for item in statuses):
+        return result
+    ids = [item["id"] for item in items]
+    if table["kind"] == "parts":
+        values = _part_values(items, entries)
+        common = set.intersection(*(set(found) for found in values.values()))
+        picked = nearest_years(list(common), year, window)
+        if not picked:
+            return result
+        used = picked[0]
+        parts = {name: found[used][0] for name, found in values.items()}
+        rows = {row["key"]: sum(parts[name] if sign == "+" else -parts[name]
+                                for sign, name in row["parts"])
+                for row in table["rows"]}
+        shares = {share["key"]: (100.0 * parts[share["over"][0]] / parts[share["over"][1]]
+                                 if parts[share["over"][1]] > 0 else None)
+                  for share in table["shares"]}
+        result.update(status=FOUND, year=used, ids=ids, words=None,
+                      data_source=values[table["ilo_total"]][used][1],
+                      total=parts[table["ilo_total"]], rows=rows, extra={},
+                      shares=shares, group6=False)
+        return result
+    item, entry = items[0], entries[0]
+    counts = {str(code): _whole(value) for code, value in
+              (entry.get("counts") or {}).items()}
+    counts = {code: value for code, value in counts.items() if value is not None}
+    listed = [code for row in (*table["rows"], *table["extra"]) for code in row["ilo"]]
+    total = counts.get(item["total"])
+    if total is None:
+        total = sum(counts.get(code, 0) for code in listed)
+    rows: dict[str, int | None] = {}
+    for row in table["rows"]:
+        present = [counts[code] for code in row["ilo"] if code in counts]
+        rows[row["key"]] = (sum(present) if present
+                            else (0 if table["absent"] == "zero" else None))
+    extra = {row["key"]: sum(counts[code] for code in row["ilo"] if code in counts)
+             for row in table["extra"] if any(code in counts for code in row["ilo"])}
+    base = total - sum(counts.get(code, 0) for code in item.get("unstated") or ())
+    shares: dict[str, float | None] = {}
+    for share in table["shares"]:
+        present = [counts[code] for code in item["rows"][share["key"]] if code in counts]
+        shares[share["key"]] = (100.0 * sum(present) / base if present and base > 0
+                                else None)
+    group6 = bool(table["group6"]) and counts.get(table["group6"][1], 0) > 0
+    result.update(status=FOUND, year=_year(entry.get("year")), ids=ids,
+                  words=item.get("words"), data_source=entry.get("data_source"),
+                  total=total, rows=rows, extra=extra, shares=shares, group6=group6)
+    return result
+
+
+def _part_values(items: Sequence[Mapping[str, Any]], entries: Sequence[Mapping[str, Any]]
+                 ) -> dict[str, dict[int, tuple[int, Any]]]:
+    """{part: {year: (people, data source)}} of the "count" series of a
+    "parts" table: the kept counts of each year, tolerant of a hand-edit."""
+    values: dict[str, dict[int, tuple[int, Any]]] = {}
+    for item, entry in zip(items, entries):
+        kept = entry.get("by_year") if isinstance(entry.get("by_year"), Mapping) else {}
+        values[item["part"]] = {}
+        for text, cell in kept.items():
+            used = _year(text)
+            count = _whole(cell.get("value")) if isinstance(cell, Mapping) else None
+            if used is not None and count is not None:
+                values[item["part"]][used] = (count, cell.get("source"))
+    return values
+
+
+def part_rates(cache: Mapping[str, Any] | None, variable: str, year: int,
+               window: int) -> list[dict[str, Any]]:
+    """The rates of a "parts" table (lstatus) whose two counts are held,
+    when the count table cannot be drawn (Added 2026-10-25, benchmark
+    counts, fix round 3).
+
+    Each item is {"key", "value" (percent, not rounded), "year", "ids",
+    "data_source"} of one share of COUNT_TABLES whose two series have the
+    status FOUND and a common year within ``window`` years of ``year`` (the
+    nearest, as in count_table). A share with a missing series, no common
+    year or a base of 0 gives no item. [] for a variable with no "parts"
+    table or a cache with no stored series. Reading never touches the
+    network."""
+    table = COUNT_TABLES.get(variable)
+    if table is None or table["kind"] != "parts" or not held(cache):
+        return []
+    block = cache[BLOCK].get("series")
+    block = block if isinstance(block, Mapping) else {}
+    items = table_series(variable)
+    entries = [block.get(key(item)) if isinstance(block.get(key(item)), Mapping) else {}
+               for item in items]
+    found = [(item, entry) for item, entry in zip(items, entries)
+             if entry.get("status") == FOUND]
+    values = _part_values([item for item, _entry in found],
+                          [entry for _item, entry in found])
+    ids = {item["part"]: item["id"] for item, _entry in found}
+    rates = []
+    for share in table["shares"]:
+        part, over = share["over"]
+        if part not in values or over not in values:
+            continue
+        picked = nearest_years(list(set(values[part]) & set(values[over])), year, window)
+        if not picked:
+            continue
+        used = picked[0]
+        if values[over][used][0] <= 0:
+            continue
+        rates.append({"key": share["key"],
+                      "value": 100.0 * values[part][used][0] / values[over][used][0],
+                      "year": used, "ids": [ids[part], ids[over]],
+                      "data_source": values[over][used][1]})
+    return rates
+
+
+# ---------------------------------------------------------------------------
 # the search of the agent: the shortlist first
 # ---------------------------------------------------------------------------
 
@@ -388,14 +796,19 @@ def search_hits(variables: Sequence[str], source: str, words: Any) -> list[dict[
     """The stored series of the variables of one source ("WDI" or
     "ILOSTAT") that match the words, best first. A series scores one point
     for each word of the search that starts a word of its title or its id,
-    as in benchmarks.search_catalogue."""
+    as in benchmarks.search_catalogue.
+
+    CHANGED (2026-10-25, benchmark counts): the rate series of REPLACED stay
+    in the search, after the stored series on a tie. They are the published
+    ILOSTAT rates of the same measures, and the agent's lookup still gets
+    them, so a search for the unemployment rate still finds the rate first."""
     wanted = [word[:6] for word in dict.fromkeys(
         re.findall(r"[a-z0-9]+", str(words).casefold()))]
     stop = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on",
             "or", "our", "the", "to", "vs", "with"}
     wanted = list(dict.fromkeys(word for word in wanted if word not in stop))
     scored = []
-    for index, series in enumerate(SERIES):
+    for index, series in enumerate((*SERIES, *REPLACED)):
         if series["variable"] not in variables or series["source"] != source:
             continue
         text = series["title"] + " " + re.sub(r"[_.]", " ", series["id"])
@@ -408,6 +821,7 @@ def search_hits(variables: Sequence[str], source: str, words: Any) -> list[dict[
              "variable": series["variable"]} for _score, _index, series in scored]
 
 
-__all__ = ["BLOCK", "MEASURES", "SERIES", "VARIABLES", "counts_values", "held",
-           "key", "measure_rows", "own_requests", "rate_values", "row_values",
-           "search_hits", "series_of", "stored", "wdi_ids"]
+__all__ = ["BLOCK", "COUNT_TABLES", "MEASURES", "REPLACED", "SERIES", "UNIT",
+           "VARIABLES", "count_table", "count_values", "counts_held", "counts_values",
+           "held", "key", "measure_rows", "own_requests", "people", "rate_values",
+           "row_values", "search_hits", "series_of", "stored", "table_series", "wdi_ids"]

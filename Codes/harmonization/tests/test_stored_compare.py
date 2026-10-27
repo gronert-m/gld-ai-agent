@@ -1121,11 +1121,21 @@ class TheSearchTests(compare_tests.CardCase):
         # (W) The stored series of lstatus come first, marked, then the
         # catalogue with no repeat. In the catalogue alone the education series
         # scores best (working, age, population), so it would come first.
-        self.assertEqual(["EMP_DWAP_SEX_AGE_RT_A", "EAP_DWAP_SEX_AGE_RT_A",
+        # CHANGED (2026-10-25, benchmark counts): the stored series of lstatus
+        # are the four count series, and the three rate series that they
+        # replaced stay in the search. The working-age population scores best
+        # (working, age, population), the employment to population ratio and
+        # the participation rate score 2, and the rest score 1 (age), stored
+        # series first on a tie. It was the three rate series (EMP_DWAP,
+        # EAP_DWAP, UNE_DEAP), then the education series at ids[3]. Owner,
+        # 2026-10-25: "So can we pull the counts instead of the percent".
+        self.assertEqual(["POP_XWAP_SEX_AGE_NB_A", "EMP_DWAP_SEX_AGE_RT_A",
+                          "EAP_DWAP_SEX_AGE_RT_A", "EMP_TEMP_SEX_AGE_NB_A",
+                          "UNE_TUNE_SEX_AGE_NB_A", "EAP_TEAP_SEX_AGE_NB_A",
                           "UNE_DEAP_SEX_AGE_RT_A"], marked)
-        self.assertEqual(marked, ids[:3])
+        self.assertEqual(marked, ids[:7])
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual("POP_XWAP_SEX_AGE_EDU_NB_A", ids[3])
+        self.assertEqual("POP_XWAP_SEX_AGE_EDU_NB_A", ids[7])
         catalogue = benchmarks.search_catalogue(
             benchmarks.load_catalogue(self.folder / benchmarks.CATALOGUE_NAME,
                                       "ilostat", opener=no_web)[0],

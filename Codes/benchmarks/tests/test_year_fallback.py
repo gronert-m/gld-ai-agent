@@ -464,15 +464,22 @@ class TheAnswerThatIsNotTheCsvTests(unittest.TestCase):
         # they are 14, 14 and 13. In the other direction they were (13, 0);
         # they are (14, 0). Owner, 2026-10-08: "why ILOStat estimates only
         # showing paid employee, how about self-employed, etc???".
-        self.assertEqual(14, result["requests"])
-        self.assertEqual(14, result["failed_requests"])
-        self.assertEqual(13, sum("not the expected CSV" in sentence
+        # CHANGED (2026-10-25, benchmark counts): 2 more requests, and each gets the page too. The counts were 14, 14 and 13; they are 16, 16 and 15. The lstatus series of
+        # ILOSTAT are four count series with a request each, in place of two
+        # rate series with a request each, so the stored series send 7
+        # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
+        # instead of the percent".
+        self.assertEqual(16, result["requests"])
+        self.assertEqual(16, result["failed_requests"])
+        self.assertEqual(15, sum("not the expected CSV" in sentence
                                  for sentence in result["sentences"]))
         self.assertIsNone(result["population_note"])
         # The other direction: real answers with no value fail no request.
         result = self.build(Opener({"worldbank": wdi_body([]),
                                     "rplumber": ilostat_body([])}))
-        self.assertEqual((14, 0), (result["requests"], result["failed_requests"]))
+        # CHANGED (2026-10-25, benchmark counts): 2 more requests of the stored
+        # series (the lstatus counts). It was (14, 0).
+        self.assertEqual((16, 0), (result["requests"], result["failed_requests"]))
         self.assertEqual({"wdi": (0, 9), "ilostat": (0, 11)}, result["counts"])
 
 

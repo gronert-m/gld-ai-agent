@@ -468,6 +468,72 @@ indented under it, for example:
     - 10 pages in English.
 ```
 
+## The lstatus, educat7 and empstat cards compare people, not only percents (hash: pending)
+
+What changed: the stored comparison of three cards now starts with a
+**count table** from ILOSTAT.
+
+- The table shows the total first, then one row for each category. Each row
+  has ours, the ILOSTAT value, the gap in people and the gap in percent of
+  the ILOSTAT value. Ours is the weighted count of the card's result, with
+  the approved weight and the approved age. ILOSTAT publishes thousands, so
+  the card multiplies by 1,000 and rounds to whole people.
+- `lstatus` (aged 15+) shows the employed, the unemployed and the people
+  outside the labor force. The ILOSTAT side comes from four count series:
+  the employed, the unemployed, the labor force and the working-age
+  population. They replace the three rate series of before. The three rates
+  under the table now come from these counts.
+- `educat7` (aged 25+) shows five rows of ISCED-11 levels: less than primary
+  (X, 0), primary or lower secondary (1-2), upper secondary (3),
+  post-secondary or short tertiary (4-5) and bachelor or more (6-8). A level
+  that ILOSTAT does not publish counts as 0. Level 9 (not stated) gets its own
+  row when ILOSTAT gives it. One flag line says that educat7 7 also holds an
+  incomplete university.
+- `empstat` (the employed aged 15+) shows the five codes with their ICSE-93
+  groups. The shares of the employed come from the counts.
+- One line says if the total is the **same total** (within 0.1%). Then a gap
+  in a row is a difference of definition or coding. With a different total,
+  the line says to compare the shares, not the counts.
+- For `lstatus` and `empstat`, one flag line names each share with a gap
+  above 0.3 points, and, with a same total, each count row with a gap above
+  1%. The check uses the gap before it is rounded, so a gap of 0.34 points
+  flags and the line says "0.34 points".
+- Every line fits 99 columns on the colored screen too, for a country of any
+  size. For this, the column "ours" of the `educat7` and `empstat` tables is
+  1 column narrower than in the approved mockups. A table of a large country
+  first takes the space between its columns. When the whole numbers still do
+  not fit, the table shows the counts in thousands of people, or in
+  millions, and one line says so. The gap in percent always comes from the
+  whole counts. A gap of 1,000% or more shows as ">+999%".
+- A different total below 1% shows the decimals that put it above the 0.1%
+  limit, for example "0.1001%", not "0.10%".
+- A row of fewer than 30 people shows "-", and one line names it. People
+  with a blank result get their own row ("no lstatus"), which is not in the
+  total.
+- The row "no empstat" counts only the employed people (lstatus 1 in the
+  approved `lstatus`) with a blank empstat, because empstat is blank for
+  every person who is not employed. With no approved `lstatus`, the card
+  shows no such row. When one of the four `lstatus` count series has no
+  value or failed, the card shows no count table, but it still shows each
+  ILOSTAT rate whose two counts it holds.
+- The WDI tables do not change. They stay percents, below the count table.
+- A long flag line wraps under its first letter, also on the plain screen.
+  Each wrapped line starts 2 columns in.
+- The benchmark fetch sends 2 more requests (7 requests for the stored
+  series in place of 5).
+
+Why: the owner asked on 2026-10-25: "So can we pull the counts instead of
+the percent", "Even for education, can we disaggregate the one from ILO,
+the typology for education?" and the scope "lstatus, educat7, empstat". He
+approved the mockups of the lstatus and the education tables.
+
+What you will see: on a new fetch, the three cards show the count table
+first. A `benchmarks.json` from before this change has no counts. The cards
+then show the tables of before (the rates and the shares of that file), and
+one line says: "no count table: benchmarks.json is from before the counts.
+The next run asks the fetch question again." The next run asks the free
+benchmark fetch question, and a yes fetches the counts.
+
 ## The chats have a message box with the keys of Claude Code (hash: pending)
 
 What changed: in every chat on a terminal, you type the message in a box,
