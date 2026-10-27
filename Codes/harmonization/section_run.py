@@ -639,7 +639,10 @@ def _bullet_rows(screen: plan_page.Screen,
     room = max(20, survey_width() - pad - lead - width)
     for name, words in rows:
         pieces = textwrap.wrap(words, room, break_on_hyphens=False) or [""]
-        screen.line(screen.marks["bullet"] + " " + screen.c("b", f"{name:<{width}}")
+        # CHANGED (2026-10-27, screen layout): the bullet is blue, as on
+        # the cards and the compare page.
+        screen.line(screen.c("c", screen.marks["bullet"]) + " "
+                    + screen.c("b", f"{name:<{width}}")
                     + pieces[0])
         for piece in pieces[1:]:
             screen.line(" " * (lead + width) + piece)

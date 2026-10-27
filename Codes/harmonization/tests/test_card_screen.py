@@ -711,7 +711,10 @@ class TheNotesLayoutTests(unittest.TestCase):
             lines.extend(review.notes_lines(shown, ["limit: An invented limit."]))
 
         styled(card)
-        self.assertEqual(["• \x1b[36mlimit\x1b[0m   An invented limit."], lines)
+        # CHANGED (2026-10-27, screen layout): the bullet is blue now, as on
+        # the compare page. It had no color.
+        self.assertEqual(["\x1b[36m•\x1b[0m \x1b[36mlimit\x1b[0m   An invented limit."],
+                         lines)
 
     def test_the_unresolved_card_has_the_bullets(self):
         cards = variable_cards.VariableCardTests(methodName="test_a_copy_shows_one_line")
@@ -808,8 +811,12 @@ class TheLogicLayoutTests(routes.RouteCase):
         lines = styled(lambda shown: review.render_review(shown, self.root))
         text = "\n".join(lines)
         self.assertIn("1   \x1b[1muniversity (7)\x1b[0m", text)
-        self.assertIn("      • OKUL_BITEN_K is one of:", text)
+        # CHANGED (2026-10-27, screen layout): the bullet is blue now, as on
+        # the compare page. It had no color.
+        self.assertIn("      \x1b[36m•\x1b[0m OKUL_BITEN_K is one of:", text)
         self.assertNotIn("      * OKUL_BITEN_K", text)
+        # A sub point under the bullet has the dim dash.
+        self.assertIn("          \x1b[2m-\x1b[0m 2 or 3 year higher education", text)
 
     def test_the_mockup_routes_of_the_tests_keep_their_order(self):
         # The other direction: a card of eight routes with no "or" keeps one

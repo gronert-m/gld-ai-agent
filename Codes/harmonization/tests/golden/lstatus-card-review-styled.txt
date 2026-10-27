@@ -22,7 +22,7 @@
   [36mLOGIC      [0mquestionnaire
   [36m           [0m
   [36m           [0m1   [1memployed (1)[0m
-  [36m           [0m      • Q1 "Did you work on your farm for at least one hour?" = Yes, then Q2 "Was
+  [36m           [0m      [36m•[0m Q1 "Did you work on your farm for at least one hour?" = Yes, then Q2 "Was
   [36m           [0m        production mainly for sale?" = Yes
   [36m           [0m
   [36m           [0motherwise   [1mno labor status[0m
@@ -31,7 +31,7 @@
   [36m           [0m
   [36m           [0m1   [1mlstatus = 1[0m
   [36m           [0m    One synthetic employment path requiring work and market orientation.
-  [36m           [0m      • q1 == 1 & q2 == 1
+  [36m           [0m      [36m•[0m q1 == 1 & q2 == 1
   [36m           [0m
   [36m           [0motherwise   [1mlstatus = .[0m
   [36m           [0m    No route fits
@@ -64,9 +64,9 @@
   [36m           [0mA person must review a partial result. It is never approved automatically.
 
   [2m──────────────────────────────────────────────────────────────────[0m
-  [36mNOTES      [0m• [36mlimit[0m   Other employment and unemployment paths omitted from this example.
+  [36mNOTES      [0m[36m•[0m [36mlimit[0m   Other employment and unemployment paths omitted from this example.
   [36m           [0m
-  [36m           [0m• [36mOwn-use production[0m  Own-use work alone does not establish this employment path.
+  [36m           [0m[36m•[0m [36mOwn-use production[0m  Own-use work alone does not establish this employment path.
 
 [36m────────────────────────────────────────────────────────────────────[0m
   [32m✓ Ready for your decision[0m

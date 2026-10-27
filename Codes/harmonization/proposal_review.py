@@ -2903,16 +2903,20 @@ def bullet_lines(screen: plan_page.Screen, head: str, text: str, *,
     columns wide on the screen), then ``text`` wrapped at its words. A
     wrapped line starts under the first letter of the text, or ``hang``
     columns after the bullet glyph when it is given. No word is cut."""
+    # CHANGED (2026-10-27, screen layout): the bullet is blue and the sub
+    # dash is dim, as on the compare page (BULLET_COLOR and SUB_COLOR in
+    # harmonize_compare.py), so the two screens look the same.
     start = len(screen.marks["bullet"]) + 1
+    mark = screen.c("c", screen.marks["bullet"])
     lead = start + (len(head) if shown is None else shown)
     pieces = textwrap.wrap(_terminal_text(text), max(20, width - lead),
                            break_on_hyphens=False) or [""]
     if hang is not None and len(pieces) > 1:
         rest = textwrap.wrap(" ".join(pieces[1:]), max(20, width - start - hang),
                              break_on_hyphens=False)
-        return [screen.marks["bullet"] + " " + head + pieces[0],
+        return [mark + " " + head + pieces[0],
                 *(" " * (start + hang) + piece for piece in rest)]
-    return [screen.marks["bullet"] + " " + head + pieces[0],
+    return [mark + " " + head + pieces[0],
             *(" " * lead + piece for piece in pieces[1:])]
 
 
@@ -3942,8 +3946,11 @@ def _route_bullets(screen: plan_page.Screen, tree: tuple | None,
     and later with "or". The parts of an alternative follow in questionnaire
     order with ", then ". Two or more answers of the last part are sub
     bullets."""
+    # CHANGED (2026-10-27, screen layout): the bullet is blue and the sub
+    # dash is dim, as on the compare page (BULLET_COLOR and SUB_COLOR in
+    # harmonize_compare.py), so the two screens look the same.
     bullet, sub = screen.marks["bullet"], screen.marks["sub"]
-    head = " " * ROUTE_BULLET + bullet + " "
+    head = " " * ROUTE_BULLET + screen.c("c", bullet) + " "
     text_at = ROUTE_BULLET + len(bullet) + 1
     if tree is None:
         return [head + _flagged(screen, "flag", "not stated")]
@@ -3998,7 +4005,7 @@ def _route_bullets(screen: plan_page.Screen, tree: tuple | None,
         text = ("or " if index else "") + ", then ".join(pieces)
         lines += _wrap_at(text, text_at, head)
         if len(labels) > 1:
-            sub_head = " " * ROUTE_SUB + sub + " "
+            sub_head = " " * ROUTE_SUB + screen.c("dim", sub) + " "
             for label in labels:
                 lines += _wrap_at(label, ROUTE_SUB + len(sub) + 1, sub_head)
     return lines
@@ -4034,7 +4041,7 @@ def _data_route(screen: plan_page.Screen, number: str, target: str,
     """One route of the data part: the GLD value first, in bold, the words
     of the agent under it, then one bullet for each "|" alternative."""
     bullet = screen.marks["bullet"]
-    head = " " * ROUTE_BULLET + bullet + " "
+    head = " " * ROUTE_BULLET + screen.c("c", bullet) + " "
     text_at = ROUTE_BULLET + len(bullet) + 1
     lines = ["", _route_head(screen, number, target)]
     if meaning:
