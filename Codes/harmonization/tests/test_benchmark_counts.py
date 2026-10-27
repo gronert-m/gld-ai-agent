@@ -283,13 +283,10 @@ class TheMockupTests(CountCase):
         self.assertTrue(group["counts"])
         self.assertEqual(2_975_100, record["counts"]["total"]["ours"])
         self.assertEqual(1_006_971, record["counts"]["rows"][2]["ilo"])
-        # (W) The [s] check still reads the rows, and the words of the table.
-        self.assertEqual("ILOSTAT 2024, 3 rows", sc.covers(
-            ilostat_part(record), "Compare the unemployment rate with ILOSTAT."))
-        self.assertEqual("ILOSTAT 2024, 3 rows", sc.covers(
-            ilostat_part(record), "Compare the employed and the unemployed counts."))
-        # (C) A word outside the table still gets the token question.
-        self.assertIsNone(sc.covers(ilostat_part(record), "Compare informality."))
+        # CHANGED (2026-10-27, check audit): the word rule covers is gone,
+        # because no live path called it. The three assertions of covers
+        # (two covered messages and "Compare informality.") left this test.
+        self.assertFalse(hasattr(sc, "covers"))
 
 
 class TheTotalTests(unittest.TestCase):

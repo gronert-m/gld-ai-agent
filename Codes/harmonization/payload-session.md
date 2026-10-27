@@ -303,9 +303,13 @@ model does the following:
    message in the card conversation), and a calculation never changes the
    closed set of operations of a proposal;
 10. submit one complete proposal for its assigned variable; and
-11. if local validation rejects that draft, make up to two restricted JSON
-    Patch repairs. One answer lists every schema error with its place. The
-    second repair is allowed only when the first one left fewer errors.
+11. if local validation rejects that draft, make restricted JSON Patch
+    repairs or a new submission. One answer lists every schema error and
+    every reference fault with its place and their count. CHANGED
+    (2026-10-27, check audit): the budget of up to two repairs is gone. A
+    failed submission or repair is progress only when it leaves fewer
+    errors, or errors at other places, and three requests in a row with no
+    progress stop the session.
 
 CHANGED (2026-10-02, document access): the document list lives outside the
 payload revision. document_access.document_set adds the files of

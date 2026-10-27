@@ -208,24 +208,45 @@ class SectionFindTests(unittest.TestCase):
                 f"missing_{index}" for index in range(count)]
             return find
 
-        # Equal error counts: the second repair is not allowed.
-        with self.assertRaisesRegex(section_session.SectionSessionError,
-                                    "gave no valid result"):
-            self.run_find(build, [submit(bad(2)), submit(bad(2)),
-                                  submit(bad(2))])
-        # Fewer errors each time: three requests, and the fourth never
-        # starts, because the submission and its two repairs are used.
+        # CHANGED (2026-10-27, check audit): the budget of one submission and
+        # two repairs is gone, and so is the cut of the error list to 40.
+        # The case "fewer errors each time" asserted that the fourth request
+        # never starts and the find gives no valid result. Now the fourth
+        # submission is accepted. The same errors three times in a row are
+        # no progress, and the find stops. Owner, 2026-10-26: "Stop being so
+        # anal."
         runners = []
         with self.assertRaisesRegex(section_session.SectionSessionError,
                                     "gave no valid result"):
             qx.find_or_load(self.root, build, section="GEO",
                             runner_factory=geo.factory(runners, [
-                                submit(bad(4)), submit(bad(3)),
+                                submit(bad(2)), submit(bad(2)), submit(bad(2)),
                                 submit(bad(2)), submit(geo.good_find())]))
-        self.assertEqual(3, runners[0].requests)
-        self.assertEqual(qx.MAX_READ_REQUESTS, runners[0].max_requests)
+        self.assertEqual(4, runners[0].requests)
         self.assertFalse(qx.find_path(self.work, "GEO",
                                       build.revision).exists())
+        # Fewer errors each time, also above 40: every submission is
+        # progress, and the fifth one is accepted. Each invented question id
+        # of the shortlist is one error.
+        def unknown_ids(count):
+            find = geo.good_find()
+            find["shortlist"]["urban"]["question_ids"] = [
+                f"QX{index}" for index in range(count)]
+            return find
+
+        runners = []
+        qx.find_or_load(self.root, build, section="GEO",
+                        runner_factory=geo.factory(runners, [
+                            submit(unknown_ids(60)), submit(unknown_ids(45)),
+                            submit(unknown_ids(41)), submit(unknown_ids(3)),
+                            submit(geo.good_find())]))
+        self.assertEqual(5, runners[0].requests)
+        self.assertEqual(qx.MAX_READ_REQUESTS, runners[0].max_requests)
+        self.assertTrue(qx.find_path(self.work, "GEO", build.revision).exists())
+        replies = runners[0].replies
+        self.assertEqual(60, replies[0][0]["error_count"])
+        self.assertEqual(60, len(replies[0][0]["locations"]))
+        self.assertEqual(45, replies[1][0]["error_count"])
         # The limit: each request searches a listed file for a new text, so
         # each one is progress, and the find stops at MAX_READ_REQUESTS.
         import openpyxl

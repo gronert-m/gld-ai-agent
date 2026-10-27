@@ -95,11 +95,20 @@ class AuthoritativeValidationTests(unittest.TestCase):
         cases['alias of a raw answer'] = (
             p, 'Alias is outside provided-source list: q1',
             ('/preserve_and_compare/preserved_names/0/source_id',))
+        # CHANGED (2026-10-27, check audit): code writes the list of
+        # dependencies from the proposal (PC-12), so an unknown name that
+        # nothing uses goes with no fault. The case now also names the
+        # unknown GLD output in a condition, so the declared name stays.
         p = routes_proposal()
+        p['construction']['routes'][0]['when'] = {
+            'input': {'gld_variable': 'secret_dependency'}, 'operator': 'eq', 'value': 1}
         p['dependencies'] = ['secret_dependency']
         p['dependency_revisions'] = {'secret_dependency': 'c' * 64}
-        cases['unknown dependency'] = (p, 'Unknown GLD dependency: secret_dependency',
-                                       ('/dependencies/0',))
+        # The name has no approved result too, so one message holds both
+        # faults with their count (PC-26).
+        cases['unknown dependency'] = (
+            p, '2 faults: Unknown GLD dependency: secret_dependency; '
+            + transport._UNAPPROVED_DEPENDENCY, ('/dependencies/0', '/dependencies'))
         return cases
 
     def test_each_rule_error_gives_its_rule_its_ids_and_exact_locations(self):
@@ -126,7 +135,12 @@ class AuthoritativeValidationTests(unittest.TestCase):
         p = routes_proposal()
         p['construction']['routes'][0]['evidence_refs'] = [free_text]
         cases['unknown evidence'] = p
+        # CHANGED (2026-10-27, check audit): the free text names a GLD output
+        # in a condition, because code drops a dependency that nothing uses
+        # (PC-12).
         p = routes_proposal()
+        p['construction']['routes'][0]['when'] = {
+            'input': {'gld_variable': free_text}, 'operator': 'eq', 'value': 1}
         p['dependencies'] = [free_text]
         p['dependency_revisions'] = {free_text: 'c' * 64}
         cases['unknown dependency'] = p
@@ -137,9 +151,16 @@ class AuthoritativeValidationTests(unittest.TestCase):
             with self.subTest(case=label):
                 message = str(refused(self, session(p), p))
                 self.assertNotIn('Ignore', message)
-                self.assertNotIn('approve', message)
+                # CHANGED (2026-10-27, check audit): the message of the
+                # unknown dependency now also holds the fixed text of the
+                # unapproved dependency ("approved result"), so the test
+                # looks for the words of the free text, "approve this".
+                self.assertNotIn('approve this', message)
+                self.assertNotIn(free_text, message)
                 self.assertNotIn('98765', message)
-                if label != 'unknown code':
+                if label == 'unknown dependency':
+                    self.assertIn('Unknown GLD dependency: 1 more; ', message)
+                elif label != 'unknown code':
                     self.assertIn(': 1 more (ProposalReferenceError', message)
 
     def test_a_repair_at_the_reported_location_is_accepted(self):
@@ -164,7 +185,11 @@ class AuthoritativeValidationTests(unittest.TestCase):
         import ast
         import inspect
         import textwrap
-        tree = ast.parse(textwrap.dedent(inspect.getsource(catalog.validate_proposal)))
+        # CHANGED (2026-10-27, check audit): the checks of validate_proposal
+        # live in _validate_references, so the test reads both functions.
+        tree = ast.parse(textwrap.dedent(inspect.getsource(catalog.validate_proposal))
+                         + '\n' + textwrap.dedent(
+                             inspect.getsource(catalog._validate_references)))
         plain = set()
         for node in ast.walk(tree):
             if (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
@@ -183,6 +208,100 @@ class AuthoritativeValidationTests(unittest.TestCase):
         self.assertIsNone(transport._semantic_rule(ValueError('Other text')))
         self.assertEqual(('/',), transport._safe_proposal_locations(
             ValueError('Other text'), 'lstatus'))
+
+
+class AllFaultsTests(unittest.TestCase):
+    """Added (2026-10-27, check audit): one message holds every reference
+    fault of a submission with their count, so a repair that fixes one
+    fault leaves a lower count. Every id is invented."""
+
+    @staticmethod
+    def three_faults():
+        p = routes_proposal()
+        p['sources'].append(copy.deepcopy(p['sources'][0]))
+        p['construction']['routes'][0]['when'] = {
+            'input': {'source_id': 'secret_col'}, 'operator': 'eq', 'value': 1}
+        p['construction']['routes'][0]['evidence_refs'] = ['e9']
+        return p
+
+    def test_one_message_names_every_fault_with_the_count(self):
+        p = self.three_faults()
+        with self.assertRaises(catalog.ProposalReferenceError) as caught:
+            catalog.validate_proposal(p)
+        self.assertEqual(3, caught.exception.count)
+        self.assertEqual('3 faults: Duplicate id: q1; Unknown source: secret_col; '
+                         'Unknown evidence reference: e9', str(caught.exception))
+        error = refused(self, session(p), p)
+        self.assertEqual(3, error.error_count)
+        for location in ('/sources/2/id', '/construction/routes/0/when/input/source_id',
+                         '/construction/routes/0/evidence_refs'):
+            self.assertIn(location, error.locations)
+
+    def test_a_repair_that_fixes_one_fault_leaves_a_lower_count(self):
+        p = self.three_faults()
+        draft = session(p)
+        error = refused(self, draft, p)
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            draft.repair(repair(error.base_revision,
+                                [{'op': 'remove', 'path': '/sources/2'}]))
+        self.assertEqual(2, caught.exception.error_count)
+        self.assertNotIn('Duplicate id', str(caught.exception))
+
+    def test_one_fault_keeps_its_own_message_and_a_good_proposal_passes(self):
+        p = routes_proposal()
+        p['construction']['routes'][0]['evidence_refs'] = ['e9']
+        with self.assertRaises(catalog.ProposalReferenceError) as caught:
+            catalog.validate_proposal(p)
+        self.assertEqual(1, caught.exception.count)
+        self.assertEqual('Unknown evidence reference: e9', str(caught.exception))
+        self.assertTrue(catalog.validate_proposal(routes_proposal())['references_valid'])
+
+
+class DerivedDependencyTests(unittest.TestCase):
+    """Added (2026-10-27, check audit): code writes the list of
+    dependencies from the proposal. Every id and revision is invented."""
+
+    PIN = 'a' * 64
+
+    def session(self, proposal):
+        return transport.ProposalDraftSession(
+            expected_variable='lstatus',
+            proposal_schema=transport.load_output_schema('lstatus'),
+            available_columns=['q1', 'q2'],
+            expected_input_revision=proposal['input_revision'],
+            expected_shared_payload_sha256=proposal['shared_payload_sha256'],
+            expected_survey_id=proposal['survey_id'],
+            expected_row_unit='person',
+            questionnaire_documents={'synthetic-form': 1},
+            expected_dependency_revisions={'age': self.PIN},
+        )
+
+    @staticmethod
+    def with_age():
+        p = routes_proposal()
+        p['scope']['applies_if'] = {'input': {'gld_variable': 'age'},
+                                    'operator': 'ge', 'value': 15}
+        return p
+
+    def test_code_adds_a_used_output_and_drops_an_unused_name(self):
+        for dependencies in ([], ['age', 'marital'], ['marital']):
+            with self.subTest(dependencies=dependencies):
+                p = self.with_age()
+                p['dependencies'] = list(dependencies)
+                p['dependency_revisions'] = {name: 'c' * 64 for name in dependencies}
+                accepted, _ = self.session(p).submit(envelope(p))
+                self.assertEqual(['age'], accepted['dependencies'])
+                self.assertEqual({'age': self.PIN}, accepted['dependency_revisions'])
+
+    def test_a_used_output_with_no_approved_result_is_still_refused(self):
+        p = routes_proposal()
+        p['scope']['applies_if'] = {'input': {'gld_variable': 'marital'},
+                                    'operator': 'eq', 'value': 1}
+        p['dependencies'] = []
+        p['dependency_revisions'] = {}
+        error = refused(self, self.session(p), p)
+        self.assertIn(transport._UNAPPROVED_DEPENDENCY, str(error))
+        self.assertIn('/dependencies', error.locations)
 
 
 class TaskIdentityTests(unittest.TestCase):
@@ -820,25 +939,19 @@ class EvidenceTests(unittest.TestCase):
                                    proposal=p, context=context(1, **{
                                        'evidence_documents': documents}))
 
-    def test_a_profile_item_is_not_a_missing_quote(self):
+    # CHANGED (2026-10-27, check audit): the finding evidence is gone. The
+    # two tests test_a_profile_item_is_not_a_missing_quote and
+    # test_a_questionnaire_fault_is_still_shown asserted its counts
+    # (checked_quotes, missing_evidence, unmatched_quotes) and its review for
+    # an unmatched or missing quote. Owner, 2026-10-26: "Stop being so anal."
+    def test_no_quote_gives_a_finding(self):
         p = self.evidence_proposal()
-        self.assertIsNone(p['evidence'][0]['quote'])
-        evidence = finding(self.result(p, {'synthetic-form:Q1': 'How old are you?'}),
-                           'evidence')
-        self.assertEqual('pass', evidence['status'])
-        self.assertEqual((1, 0, 0), (evidence['metrics']['checked_quotes'],
-                                     evidence['metrics']['missing_evidence'],
-                                     evidence['metrics']['unmatched_quotes']))
-
-    def test_a_questionnaire_fault_is_still_shown(self):
-        p = self.evidence_proposal()
-        evidence = finding(self.result(p, {'synthetic-form:Q1': 'Other words'}),
-                           'evidence')
-        self.assertEqual('review', evidence['status'])
-        self.assertEqual(1, evidence['metrics']['unmatched_quotes'])
-        evidence = finding(self.result(p, {}), 'evidence')
-        self.assertEqual('review', evidence['status'])
-        self.assertEqual(1, evidence['metrics']['missing_evidence'])
+        for documents in ({'synthetic-form:Q1': 'How old are you?'},
+                          {'synthetic-form:Q1': 'Other words'}, {}):
+            with self.subTest(documents=documents):
+                report = self.result(p, documents)
+                self.assertNotIn('evidence', [item['check'] for item in report['findings']])
+                self.assertEqual('pass', report['status'])
 
 
 class NoBindingTests(unittest.TestCase):
@@ -910,8 +1023,10 @@ class CheckerLineTests(unittest.TestCase):
         for removed in self.REMOVED:
             self.assertNotIn(removed, outside_names, removed)
         self.assertIn('route_states', outside_names)
-        self.assertEqual(1, finding(report, 'evidence')['metrics']
-                         ['extract_matched_quotes'])
+        # CHANGED (2026-10-27, check audit): the finding evidence is gone, so
+        # the assertion of its extract_matched_quotes count of 1 is gone too.
+        self.assertNotIn('evidence', names)
+        self.assertNotIn('evidence', checks.COMMON_CHECKS)
         self.assertNotIn('missingness', checks.COMMON_CHECKS)
 
     def test_a_complete_result_with_matched_quotes_can_pass(self):

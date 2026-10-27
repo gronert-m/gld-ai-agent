@@ -980,13 +980,43 @@ class SectionRunTests(unittest.TestCase):
                       entry.call_args.kwargs["after_confirmation"])
         self.assertTrue(entry.call_args.kwargs["whole_run"])
 
-    def test_section_and_plan_only_are_refused(self):
-        with mock.patch.object(harmonize, "run", return_value=0) as entry, \
-                mock.patch("sys.stderr"):
+    # CHANGED (2026-10-27, check audit): the pair was refused with exit 2
+    # (test_section_and_plan_only_are_refused). The command now passes both
+    # to the page, and no run stage follows the yes. Owner, 2026-10-26:
+    # "Stop being so anal."
+    def test_section_and_plan_only_go_together(self):
+        with mock.patch.object(harmonize, "run", return_value=0) as entry:
             with self.assertRaises(SystemExit) as stopped:
                 harmonize.main(["/survey", "--section", "GEO", "--plan-only"])
-        self.assertEqual(2, stopped.exception.code)
-        entry.assert_not_called()
+        self.assertEqual(0, stopped.exception.code)
+        self.assertEqual("GEO", entry.call_args.kwargs["section"])
+        self.assertTrue(entry.call_args.kwargs["confirmation_only"])
+        self.assertIsNone(entry.call_args.kwargs["after_confirmation"])
+        self.assertFalse(entry.call_args.kwargs["whole_run"])
+
+    def test_the_section_page_of_plan_only_confirms_and_stops(self):
+        ask, lines = self.answers("yes")
+        with mock.patch.object(section_session.readiness_chat, "build_runner",
+                               side_effect=refuse):
+            code = harmonize.run(
+                self.survey, gld_schema=plan_page.DEFAULT_SCHEMA, ask=ask,
+                say=lines.append, after_confirmation=None, proposal_only=True,
+                confirmation_only=True, section="GEO")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn(plan_page.PLAN_ONLY_LINE, text)
+        self.assertIn("find the GEO sources", text)
+        self.assertIn(plan_page.PLAN_ONLY_PROMPT.format(name=self.survey.name)
+                      + "yes", lines)
+        # The yes saves the dataset and builds no payload.
+        self.assertTrue((self.work / "plan.json").is_file())
+        self.assertFalse((self.work / "payloads").exists())
+        # A page of one section with no --plan-only keeps its own prompt.
+        tasks = plan_page.PlanTasks(self.survey, plan_page.DEFAULT_SCHEMA)
+        page = plan_page.PlanPage(plan_page.Screen(say=[].append), tasks,
+                                  self.survey.name, proposal_only=True,
+                                  section="GEO")
+        self.assertIn("Type yes to build the GEO payload", page.prompt())
 
     def test_section_variables_of_geo(self):
         self.assertEqual(GEO, schema_catalog.section_variables("GEO"))

@@ -135,7 +135,10 @@ TOOL_NAME = "submit_questionnaire_extract"
 # the plan page can read it with no model module.
 MAX_READ_REQUESTS = session_limits.MAX_READ_REQUESTS
 FOLDER = "questionnaire-extracts"
-MAX_LOCATIONS = 40
+# CHANGED (2026-10-27, check audit): MAX_LOCATIONS (40) is gone. The checks
+# cut the error list to 40, so a find with more than 40 errors never showed
+# progress. Each error is a short location with no value. Owner,
+# 2026-10-26: "Stop being so anal."
 # The find session of a section (2026-09-30, GEO section run).
 FIND_AGENT = "section-find"
 FIND_PROMPT = HERE / "prompts" / "section-find.md"
@@ -462,7 +465,7 @@ def validate_extract(
         if text not in found:
             found.append(text)
     if found:
-        return found[:MAX_LOCATIONS]
+        return found
     found = _question_errors(extract["questions"], page_counts)
     if extract["labor_universe"] is not None:
         found += _place_errors("/labor_universe", extract["labor_universe"],
@@ -470,7 +473,7 @@ def validate_extract(
     if "layout_variables" in extract:
         found += _layout_errors(extract["layout_variables"], page_counts,
                                 sheets)
-    return found[:MAX_LOCATIONS]
+    return found
 
 
 def _place_errors(prefix: str, item: Mapping[str, Any],
@@ -603,8 +606,9 @@ class QuestionnaireReadSession:
     The full questionnaire PDFs are attached once. A listed file that is not
     a PDF is read with read_questionnaire_file. There is no search tool and
     no page tool, because the PDFs are attached whole. A bad extract gets a
-    repair reply, and the model sends the full extract again under the
-    MAX_REPAIRS rule of the variable sessions.
+    repair reply, and the model sends the full extract again. CHANGED
+    (2026-10-27, check audit): under the progress rule of the variable
+    sessions (_failure_progress). It was the MAX_REPAIRS rule.
 
     CHANGED (2026-10-02, document access): with ``documents`` (a
     document_access.DocumentSet) that holds a new document, the session
@@ -634,7 +638,6 @@ class QuestionnaireReadSession:
         "no_submission": "No extract submission is left.",
         "checking": "checking the questionnaire extract",
         "repair": "Send the complete corrected extract again with {tool}.",
-        "repair_failed": "The allowed extract repairs did not pass the check.",
         "accepted": ("A valid questionnaire extract is already accepted. Do not "
                      "call any tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
@@ -732,6 +735,11 @@ class QuestionnaireReadSession:
         self.extract: dict[str, Any] | None = None
         self.submissions = 0
         self._error_counts: list[int] = []
+        # CHANGED (2026-10-27, check audit): the lowest error count and the
+        # error lists of the failed submissions, for the progress rule
+        # (_failure_progress).
+        self._lowest_errors: int | None = None
+        self._error_sets: set[tuple[str, ...]] = set()
         self._last_codes: list[str] = []
         self.last_check_message: str | None = None
         self.observed_requests = 0
@@ -825,7 +833,7 @@ class QuestionnaireReadSession:
                                  sheets=self._sheets(arguments))
         if not found:
             found = self._seen_errors(arguments)
-        return found[:MAX_LOCATIONS]
+        return found
 
     def _sheets(self, arguments: Any) -> dict[str, tuple[str, ...]] | None:
         """The sheets of each listed workbook, for a submission that holds
@@ -954,19 +962,35 @@ class QuestionnaireReadSession:
             pass
 
     def _submit_allowed(self) -> bool:
-        """The submission, the first repair, or a second repair that follows
-        a repair with fewer errors."""
-        if self.extract is not None:
-            return False
-        if self.submissions < 2:
-            return True
-        return (self.submissions - 1 < section_session.MAX_REPAIRS
-                and len(self._error_counts) >= 2
-                and self._error_counts[-1] < self._error_counts[-2])
+        """A submission is allowed while no result is accepted.
+
+        CHANGED (2026-10-27, check audit): the budget of one submission and
+        two repairs is gone. It allowed the submission, the first repair,
+        and a second repair only after a repair with fewer errors, so a
+        find whose repair fixed real faults could end as failed. The
+        progress rule (_failure_progress), the stop after three requests
+        with no progress and the request limit end a stuck loop. Owner,
+        2026-10-26: "Stop being so anal." """
+        return self.extract is None
+
+    def _failure_progress(self, errors: Sequence[str]) -> bool:
+        """The progress rule of the variable sessions
+        (section_session.VariableAgentSession._failure_progress) for one
+        failed submission: the first failure, a lower error count, or the
+        same count with a new error list is progress. Added (2026-10-27,
+        check audit)."""
+        count = len(errors)
+        found = tuple(sorted(errors))
+        lowest = self._lowest_errors
+        progress = (lowest is None or count < lowest
+                    or (count == lowest and found not in self._error_sets))
+        if lowest is None or count < lowest:
+            self._lowest_errors = count
+        self._error_sets.add(found)
+        return progress
 
     def should_stop(self) -> bool:
         return (self.extract is not None
-                or (self.submissions > 0 and not self._submit_allowed())
                 or self.request_audit_failed
                 or self._stall_stop()
                 or self.observed_requests >= self.MAX_REQUESTS)
@@ -1215,21 +1239,22 @@ class QuestionnaireReadSession:
             + ", ".join(errors[:5]))
         self._tell(action=f"repairing {len(errors):,} "
                           f"error{'' if len(errors) == 1 else 's'}")
-        if self._submit_allowed():
+        # CHANGED (2026-10-27, check audit): every failed submission gets the
+        # repair reply with all its errors, and the progress rule counts it.
+        # Before, the failure after the last allowed repair got
+        # "repair_failed", and an allowed failure always counted as
+        # progress.
+        if self._failure_progress(errors):
             self._progress = True
-            detail = self.TEXTS["repair"].format(tool=self.TOOL)
-            if any(error.endswith("not read)") for error in errors):
-                detail += " " + self.TEXTS["seen"]
-            return section_session._canonical_json({
-                "status": "repair_required",
-                "detail": detail,
-                "error_count": len(errors),
-                "locations": errors,
-            })
-        self._stalled = True
+        else:
+            self._stalled = True
+        detail = self.TEXTS["repair"].format(tool=self.TOOL)
+        if any(error.endswith("not read)") for error in errors):
+            detail += " " + self.TEXTS["seen"]
         return section_session._canonical_json({
-            "status": "repair_failed",
-            "reason": self.TEXTS["repair_failed"],
+            "status": "repair_required",
+            "detail": detail,
+            "error_count": len(errors),
             "locations": errors,
         })
 
@@ -1537,7 +1562,7 @@ def validate_find(
             if text not in found:
                 found.append(text)
     if found:
-        return found[:MAX_LOCATIONS]
+        return found
     found = _question_errors(find["questions"], page_counts)
     if find.get("labor_universe") is not None:
         found += _place_errors("/labor_universe", find["labor_universe"],
@@ -1559,7 +1584,7 @@ def validate_find(
             if question_id not in ids:
                 found.append(f"/shortlist/{variable}/question_ids/{index} "
                              "(unknown question id)")
-    return found[:MAX_LOCATIONS]
+    return found
 
 
 def _column_names(shared_payload: Mapping[str, Any]) -> list[str]:
@@ -1658,7 +1683,6 @@ class SectionFindSession(QuestionnaireReadSession):
         "no_submission": "No find submission is left.",
         "checking": "checking the find result",
         "repair": "Send the complete corrected find result again with {tool}.",
-        "repair_failed": "The allowed find repairs did not pass the check.",
         "accepted": ("A valid find result is already accepted. Do not call any "
                      "tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
@@ -1801,7 +1825,7 @@ class SectionFindSession(QuestionnaireReadSession):
         # CHANGED (2026-10-02, document access): the seen check.
         if not found:
             found = self._seen_errors(arguments)
-        return found[:MAX_LOCATIONS]
+        return found
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
                  survey_id: Any) -> str:

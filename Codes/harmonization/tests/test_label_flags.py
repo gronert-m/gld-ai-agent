@@ -195,6 +195,26 @@ class TheTransportTests(unittest.TestCase):
         self.assertEqual([], flags(revised))
         self.assertNotIn("source_label_override", validation)
 
+    def test_a_partial_revision_with_no_limitation_left_becomes_proposed(self):
+        # Added (2026-10-27, check audit): the revision makes the label flag
+        # go away, and the partial proposal has no other limitation. Code
+        # sets the status to proposed and accepts it. Before, the transport
+        # refused it and asked the agent to set the status.
+        accepted, _ = self.submit(self.proposal())
+        accepted["status"] = "partial"
+        revised, _ = self.submit(label_tests.with_source(copy.deepcopy(accepted)))
+        self.assertEqual("proposed", revised["status"])
+        self.assertEqual([], revised["limitations"])
+        # The other direction: a partial proposal with a limitation of its
+        # own stays partial.
+        accepted["limitations"].append({
+            "affected_refs": ["re_ed"], "issue": "An invented open point.",
+            "needed_evidence": "An invented document."})
+        revised, _ = self.submit(label_tests.with_source(copy.deepcopy(accepted)))
+        self.assertEqual("partial", revised["status"])
+        self.assertEqual(["An invented open point."],
+                         [item["issue"] for item in revised["limitations"]])
+
 
 class TheZeroFlagTests(unittest.TestCase):
     """Added (2026-10-20, no quote rule): an industry_orig zero that is a
@@ -258,13 +278,22 @@ class TheZeroFlagTests(unittest.TestCase):
         revised, _ = self.submit(flagged)
         self.assertEqual([], flags(revised))
 
-    def test_a_treatment_that_disagrees_with_the_missing_codes_is_still_refused(self):
+    # CHANGED (2026-10-27, check audit): the refusal "Zero missing-code
+    # treatment and selected source disagree" is gone. The test
+    # test_a_treatment_that_disagrees_with_the_missing_codes_is_still_refused
+    # asserted it. The checker counts a lost zero with a review instead
+    # (original_industry_zero). Owner, 2026-10-26: "Stop being so anal."
+    def test_a_treatment_that_disagrees_with_the_missing_codes_is_accepted(self):
         proposal = self.proposal()
         proposal["sources"][0]["missing_codes"] = []
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
+        accepted, _ = self.submit(proposal)
+        self.assertEqual("documented_missing_code",
+                         accepted["domain"]["zero_handling"]["treatment"])
+        self.assertEqual([self.FLAG], flags(accepted))
+        # A schema fault of the same proposal still refuses it.
+        proposal["domain"]["zero_handling"]["treatment"] = "invented_treatment"
+        with self.assertRaises(proposal_transport.ProposalRepairRequired):
             self.submit(proposal)
-        self.assertIn("Zero missing-code treatment and selected source disagree",
-                      str(error.exception))
 
 
 class TheCardLineTests(unittest.TestCase):

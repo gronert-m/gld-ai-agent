@@ -21,14 +21,12 @@ The parts of this module:
 * ``lines`` gives the stored part of the COMPARE block: one table for each
   source and year, the source line, the year flag when the year is not the
   survey year, and one line for each series with no value.
-* ``gate`` runs before a comparison request of [s] sends anything. When the
-  stored comparison covers the message (``covers``), one line says so and
-  nothing is sent. Otherwise the token question comes, and only a yes sends
-  the request. CHANGED (2026-10-08, no word triggers): [s] no longer calls
-  ``gate``, because ``covers`` reads the words of the message. [s] asks
-  ``call_question`` at the first comparison tool that the agent calls in a
-  message. ``gate`` stays for benchmark_compare.compare_card, a direct call
-  that no [s] path reaches.
+* ``call_question`` is the token question that [s] asks at the first
+  comparison tool that the agent calls in a message. CHANGED (2026-10-27,
+  check audit): ``gate`` and ``covers`` are gone. They read the words of a
+  message against word lists (a word rule) for
+  benchmark_compare.compare_card, a direct call that no [s] path reached
+  since 2026-10-08. That module and its prompt card-compare.md are gone too.
 * ``last_input_tokens``, ``opening_tokens`` and the dry runner give the
   estimate of the token question: the input tokens of the conversation's
   last request in the request log, or the size of its opening when it has
@@ -85,8 +83,7 @@ FAILED = ("{source} {id}: the request failed; the next run asks the fetch "
 NO_OURS = "no ours: {reason}"
 OURS = "ours: the result of this card with the approved weight, {universe}"
 # The words of [s] (the mockup).
-COVERED = ("The stored comparison for {variable} is on the card above ({what}). "
-           "No tokens are needed.")
+# CHANGED (2026-10-27, check audit): COVERED is gone with gate.
 NOT_STORED = "The information requested is not part of the stored series."
 TOKENS = ("Looking it up uses the agent: about {each:,} tokens a request, "
           "{low} to {high} requests (about {low_total:,} to {high_total:,} tokens).")
@@ -151,39 +148,11 @@ TOTAL_LIMIT = 1000
 # point gap equal to the limit (60.3 - 60.0) does not flag.
 LIMIT_EPSILON = 1e-9
 
-# The words that a covered message may hold (an allow-list). A message is
-# covered only when each of its words is a request word, a stored source, a
-# stored id or year, a word of the variable, or a word of a stored measure
-# (its label, the base of its table and the words of its source line). Any
-# other word, for example informality, literacy, growth, official or women,
-# gives the token question. CHANGED (2026-10-04, code compare, check round
-# 1): a fixed list of refused words let a series that is not stored through
-# ("Compare the informality rate with ILOSTAT."). Owner, 2026-10-04:
-# "sometimes we will ask for variables outside the series, we need to ask
-# that first".
-_REQUEST_WORDS = (
-    "a an the and or of for with to in on at from about against versus vs "
-    "compare compares compared comparing comparison comparisons benchmark "
-    "benchmarks benchmarked benchmarking our ours we us my me i you your it "
-    "its this that these those they them is are was were be been do does did "
-    "can could would will should please show give see look check tell what how "
-    "which here there now again also just all both card variable estimate "
-    "estimates number numbers figure figures value values result results data "
-    "stored series source sources published gap gaps difference differences "
-    "rate rates ratio share shares percent percentage proportion")
-# The words of the variable itself: on the card of male a sex word is the
-# variable, and on the card of urban urban and rural are.
-_VARIABLE_WORDS = {
-    "male": "male males female females sex gender women woman men man",
-    "urban": "urban rural",
-}
-_WORD = re.compile(r"[^\W_]+")
-_POSSESSIVE = re.compile(r"['’]s\b", re.IGNORECASE)
-_SOURCES = {"WDI": re.compile(r"\b(?:wdi|world\s+bank)\b", re.IGNORECASE),
-            "ILOSTAT": re.compile(r"\b(?:ilostat|ilo)\b", re.IGNORECASE)}
-_IDS = re.compile(r"\b(?:[A-Z0-9]{2,12}(?:_[A-Z0-9]{1,12}){1,8}_A"
-                  r"|[A-Z][A-Z0-9]{0,11}(?:\.[A-Z0-9]{1,12}){1,7})\b")
-
+# CHANGED (2026-10-27, check audit): the word lists of covers are gone
+# (_REQUEST_WORDS, _VARIABLE_WORDS and the patterns _WORD, _POSSESSIVE,
+# _SOURCES and _IDS). They served the word rule of covers and gate, which
+# no live path called since 2026-10-08. Owner, 2026-10-08: "please no
+# word triggers".
 
 # ---------------------------------------------------------------------------
 # the computation
@@ -845,97 +814,13 @@ def _fold(text: str, mark: int = 0) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# [s]: a covered request, or the token question
+# [s]: the token question
 # ---------------------------------------------------------------------------
 
 
-def _valued(stored: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The groups with at least one published value."""
-    return [group for group in stored.get("groups") or []
-            if isinstance(group, Mapping)
-            and any(isinstance(row, Mapping) and isinstance(row.get("published"),
-                                                            (int, float))
-                    for row in group.get("rows") or [])]
-
-
-def _words(text: Any) -> set[str]:
-    """The words of a text, folded: lower case, and the s of a plural of
-    more than 3 letters dropped ("rates" is "rate")."""
-    found = set()
-    for word in _WORD.findall(str(text or "").casefold()):
-        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]
-        found.add(word)
-    return found
-
-
-_REQUEST = frozenset(_words(_REQUEST_WORDS))
-
-
-def covers(stored: Mapping[str, Any] | None, message: Any) -> str | None:
-    """The words in the brackets of COVERED ("ILOSTAT 2025, 10 groups"), or
-    None when the stored comparison does not cover the message.
-
-    The stored comparison covers a message when it holds a published value,
-    every source that the message names (WDI or ILOSTAT) has one, every id
-    and year that it names is stored, and each other word of the message is
-    on the allow-list: a request word (_REQUEST_WORDS), the variable and its
-    words (_VARIABLE_WORDS), or a word of a stored measure with a published
-    value of the named sources (its label, the base of its table and the
-    words of its source line). Any other word gives None, so the message
-    gets the token question. CHANGED (2026-10-04, code compare, check round
-    1): an allow-list; it was a list of refused words."""
-    if not isinstance(stored, Mapping) or not stored.get("held"):
-        return None
-    groups = _valued(stored)
-    if not groups:
-        return None
-    text = _POSSESSIVE.sub("", str(message or ""))
-    variable = str(stored.get("variable"))
-    named = {source for source, pattern in _SOURCES.items() if pattern.search(text)}
-    sources = {str(group.get("source")) for group in groups}
-    if named - sources:
-        return None
-    ids = {str(item) for group in groups for item in group.get("ids") or []}
-    if any(found not in ids for found in _IDS.findall(text)):
-        return None
-    # A year is a word too: a stored year is on the allow-list, and another
-    # year is not.
-    years = {str(group.get("year")) for group in groups}
-    picked =[group for group in groups if not named or group.get("source") in named]
-    valued = [row for group in picked for row in group.get("rows") or []
-              if isinstance(row, Mapping) and isinstance(row.get("published"),
-                                                         (int, float))]
-    allowed = set(_REQUEST) | _words(variable) | _words(_VARIABLE_WORDS.get(variable))
-    allowed |= years | _words((shortlist.MEASURES.get(variable) or {}).get("base"))
-    for row in valued:
-        allowed |= _words(row.get("label"))
-    for group in picked:
-        allowed |= _words(" ".join(str(item) for item in group.get("words") or []))
-    # CHANGED (2026-10-25, benchmark counts): the words of the count table.
-    counts = stored.get("counts")
-    if isinstance(counts, Mapping) and (not named or counts.get("source") in named):
-        allowed |= _words("count number people total " + " ".join(
-            str(item) for item in [counts.get("head"), counts.get("total_label"),
-                                   *(row.get("label") for row in counts.get("rows") or []
-                                     if isinstance(row, Mapping)),
-                                   *(row.get("label") for row in counts.get("shares") or []
-                                     if isinstance(row, Mapping))]))
-    rest = _IDS.sub(" ", text)
-    for pattern in _SOURCES.values():
-        rest = pattern.sub(" ", rest)
-    if _words(rest) - allowed:
-        return None
-    count = len(valued)
-    unit = (shortlist.MEASURES.get(variable) or {}).get("unit") or "row"
-    # One source with two years reads "ILOSTAT 2024 and 2023".
-    years_of: dict[str, list[str]] = {}
-    for group in picked:
-        held = years_of.setdefault(str(group.get("source")), [])
-        if str(group.get("year")) not in held:
-            held.append(str(group.get("year")))
-    said = [f"{source} {' and '.join(years)}" for source, years in years_of.items()]
-    return ", ".join(said) + f", {count} {unit}{'' if count == 1 else 's'}"
+# CHANGED (2026-10-27, check audit): _valued, _words, _REQUEST and covers
+# are gone. covers read the words of a message against the word lists
+# above.
 
 
 def question(screen: Any, tokens: int | None, *, lead: str = NOT_STORED,
@@ -974,21 +859,10 @@ def call_question(screen: Any, tokens: int | None) -> bool:
     return question(screen, tokens, lead=CALL_LEAD, skipped=CALL_SKIPPED)
 
 
-def gate(screen: Any, root: Path | str, variable: str, message: Any,
-         estimate: Callable[[], int | None]) -> bool:
-    """True when the comparison request may be sent.
-
-    A message that the stored comparison of the card covers gets one line,
-    and False: nothing is sent. Another message gets the token question,
-    with ``estimate()`` tokens a request; only a yes gives True."""
-    record = benchmark_tools.read_record(root)
-    stored = (record.get(STORED) if isinstance(record, Mapping)
-              and record.get("variable") == variable else None)
-    what = covers(stored, message)
-    if what is not None:
-        screen.line(COVERED.format(variable=variable, what=what))
-        return False
-    return question(screen, estimate())
+# CHANGED (2026-10-27, check audit): gate is gone. It ran the word rule
+# (covers) before a comparison request of benchmark_compare.compare_card,
+# which is gone too. [s] asks call_question at the first comparison tool
+# of a message.
 
 
 # ---------------------------------------------------------------------------
@@ -1061,7 +935,7 @@ def dry_tokens(session: Any) -> int:
     return opening_tokens(runner.system, runner.tools, session._initial_text)
 
 
-__all__ = ["CALL_LEAD", "CALL_SKIPPED", "COVERED", "NOT_STORED", "QUESTION",
-           "REQUESTS", "TOKENS", "call_question", "compute", "count_lines", "covers",
-           "dry_factory", "dry_tokens", "gate", "last_input_tokens", "lines",
+__all__ = ["CALL_LEAD", "CALL_SKIPPED", "NOT_STORED", "QUESTION",
+           "REQUESTS", "TOKENS", "call_question", "compute", "count_lines",
+           "dry_factory", "dry_tokens", "last_input_tokens", "lines",
            "opening_tokens", "question", "refresh"]

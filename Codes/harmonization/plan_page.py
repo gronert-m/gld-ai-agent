@@ -238,6 +238,14 @@ FRESH_HINT = ('Type "start fresh" to set the saved run aside and start from '
 # these finds again (billable). Plan-only mode asks nothing."
 PLAN_ONLY_RETRY = ("After the yes of a run, these finds run again with no "
                    "question (billable).")
+# CHANGED (2026-10-27, check audit): the plan-only line and prompt in one
+# place, because the page of one section with --plan-only uses them too.
+# Before, --section with --plan-only was refused.
+PLAN_ONLY_LINE = ("Plan-only mode: yes confirms the assembled dataset and stops. "
+                  "No payload or model session starts.")
+PLAN_ONLY_PROMPT = ("Type yes to confirm the assembled dataset and stop "
+                    "before the harmonization run starts for {name}; any "
+                    "other response spawns an agent. ")
 # Added (2026-10-27, from the comparison to the run): the same line on the
 # page of a saved run, under the failed finds.
 RESUME_RETRY = ("After yes, these finds run again with no question "
@@ -909,8 +917,7 @@ class PlanPage:
         s.rule("planned harmonization run" if self.confirmation_only
                else "what this run does")
         if self.confirmation_only:
-            s.dim("Plan-only mode: yes confirms the assembled dataset and stops. "
-                  "No payload or model session starts.")
+            s.dim(PLAN_ONLY_LINE)
         agents = schema_catalog.AGENTS
         width = 33
         self.row(1, "use approved assembly", s.c("dim", "free"), width=width)
@@ -1348,7 +1355,12 @@ class PlanPage:
         # CHANGED (2026-10-01, B4b item 13): [s] on a card opens a
         # conversation with the agent. Owner, 2026-10-01: "lets just do A...
         # then that convesatoin agent can also revise the proposal".
-        s.rule("what this run does")
+        # CHANGED (2026-10-27, check audit): with --plan-only the section
+        # page has the rule and the line of the plan-only page of the run.
+        s.rule("planned harmonization run" if self.confirmation_only
+               else "what this run does")
+        if self.confirmation_only:
+            s.dim(PLAN_ONLY_LINE)
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, f"find the {name} sources", s.c("y", "billable"))
@@ -1758,14 +1770,16 @@ class PlanPage:
                                                 survey=self.survey_name)
                 return REPLAY_PROMPT.format(survey=self.survey_name)
             if self.confirmation_only:
-                return ("Type yes to confirm the assembled dataset and stop "
-                        "before the harmonization run starts for "
-                        f"{self.survey_name}; any other response spawns an "
-                        "agent. ")
+                return PLAN_ONLY_PROMPT.format(name=self.survey_name)
             return (f"Type yes to run the {len(schema_catalog.AGENTS)} agents "
                     "in order, start their billable sessions when needed, and "
                     f"show one card per variable for {self.survey_name}; any "
                     "other response spawns an agent. ")
+        # CHANGED (2026-10-27, check audit): the page of one section with
+        # --plan-only gets the plan-only prompt. Before, the command refused
+        # the pair.
+        if self.section and self.confirmation_only:
+            return PLAN_ONLY_PROMPT.format(name=self.survey_name)
         # CHANGED (2026-10-05, option B): one LS payload, and the find of LS
         # is its questionnaire read. It said "the labor-status payloads" and
         # "fill and lstatus session".

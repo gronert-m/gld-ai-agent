@@ -163,21 +163,35 @@ class StoppedFillTests(fill_tests.SectionFillCase):
         self.assertTrue(self.failure("urban")["looked_at"])
         self.assertFalse(self.failure("subnatid1")["looked_at"])
 
-    def test_a_closed_variable_is_not_stopped(self):
-        # A malformed submission closes its slot, so urban is not "not looked
-        # at", while the open subnatid1 is.
-        closed = [(fill_tests.SUBMIT, {"variable": "urban",
-                                       "proposal": "not an object"})]
+    # CHANGED (2026-10-27, check audit): a malformed submission no longer
+    # closes its slot, because the fill has no budget of one submission. The
+    # test was test_a_closed_variable_is_not_stopped, and it asserted that
+    # urban is not in the stopped variables and has a failure with no stop.
+    # Now urban stays open, so the limit stops it as "not finished" (it has
+    # a submission), while subnatid1 is "not looked at". Owner, 2026-10-26:
+    # "Stop being so anal."
+    def test_a_malformed_submission_leaves_its_variable_not_finished(self):
+        malformed = [(fill_tests.SUBMIT, {"variable": "urban",
+                                          "proposal": "not an object"})]
         # CHANGED (2026-10-01, B4b item 26): the script of 4 requests is
         # padded with progress reads to LIMIT; the assertions do not change.
         # Owner, 2026-10-01: "I think request calls limits are problematic,
         # we should limit it all to 10."
-        result, _runners = self.fill([closed, *progress_reads(LIMIT - 1)],
+        result, _runners = self.fill([malformed, *progress_reads(LIMIT - 1)],
+                                     variables=["urban", "subnatid1"])
+        self.assertEqual("request_limit", result.stop)
+        self.assertEqual(NOT_FINISHED_LIMIT, result.stopped["urban"])
+        self.assertEqual(NOT_LOOKED_LIMIT, result.stopped["subnatid1"])
+
+    def test_an_accepted_variable_is_not_stopped(self):
+        # Added (2026-10-27, check audit): an accepted variable is closed, so
+        # the limit does not stop it.
+        accepted = [geo.call("urban", geo.urban_recode())]
+        result, _runners = self.fill([accepted, *progress_reads(LIMIT - 1)],
                                      variables=["urban", "subnatid1"])
         self.assertEqual("request_limit", result.stop)
         self.assertNotIn("urban", result.stopped)
-        self.assertIn("urban", result.failed)
-        self.assertNotIn("stop", self.failure("urban"))
+        self.assertIn("urban", result.accepted)
         self.assertEqual(NOT_LOOKED_LIMIT, result.stopped["subnatid1"])
 
     def test_an_early_end_of_the_turn_has_no_stop(self):

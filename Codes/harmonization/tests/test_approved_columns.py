@@ -1209,14 +1209,31 @@ class TheTransportPinTests(unittest.TestCase):
             _expected_shared_payload_sha256=SHA, _expected_survey_id="TST",
             _expected_row_unit="person", _expected_dependency_revisions=expected)
 
+    # CHANGED (2026-10-27, check audit): code writes the list of
+    # dependencies from the proposal and drops a name that nothing uses. So
+    # each invented proposal of these two tests uses its name in the scope.
+    # The proposals had an empty scope.
+    @staticmethod
+    def scope(name):
+        return {"applies_if": {"input": {"gld_variable": name},
+                               "operator": "eq", "value": 1}}
+
     def test_an_approved_name_gets_the_trusted_pin(self):
-        proposal = {"scope": {}, "dependencies": ["lstatus"],
+        proposal = {"scope": self.scope("lstatus"), "dependencies": ["lstatus"],
                     "dependency_revisions": {"lstatus": "0" * 64}}
         proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
         self.assertEqual({"lstatus": SHA}, proposal["dependency_revisions"])
 
+    def test_an_unused_name_goes_with_its_pin(self):
+        # Added (2026-10-27, check audit).
+        proposal = {"scope": {}, "dependencies": ["lstatus"],
+                    "dependency_revisions": {"lstatus": "0" * 64}}
+        proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
+        self.assertEqual(([], {}), (proposal["dependencies"],
+                                    proposal["dependency_revisions"]))
+
     def test_an_unapproved_name_keeps_the_model_pins_and_is_refused(self):
-        proposal = {"scope": {}, "dependencies": ["empstat"],
+        proposal = {"scope": self.scope("empstat"), "dependencies": ["empstat"],
                     "dependency_revisions": {"empstat": "0" * 64}}
         proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
         self.assertEqual({"empstat": "0" * 64}, proposal["dependency_revisions"])

@@ -419,30 +419,51 @@ class SectionFillTests(SectionFillCase):
         self.assertIn("One call is one variable", text)
         self.assertNotIn("\u2014", text)
 
-    def test_a_malformed_submission_closes_its_variable_at_once(self):
+    # CHANGED (2026-10-27, check audit): the budget of one submission is
+    # gone. The test was test_a_malformed_submission_closes_its_variable_at_once,
+    # and it asserted that a malformed submission ends urban after 1 request
+    # with "The agent sent no valid proposal for this variable." Now the
+    # variable stays open, and the next submission is accepted. Owner,
+    # 2026-10-26: "Stop being so anal."
+    def test_a_malformed_submission_leaves_its_variable_open(self):
         result, runners = self.fill([
             [(SUBMIT, {"variable": "urban", "proposal": "not an object"}),
              geo.call("subnatid1", geo.subnatid1_recode()),
              geo.call("survey", geo.survey_unresolved())],
             [geo.call("urban", geo.urban_recode())],
         ])
-        self.assertEqual(1, runners[0].requests)
+        self.assertEqual(2, runners[0].requests)
         self.assertEqual("failed", runners[0].replies[0][0]["status"])
-        self.assertEqual(["subnatid1", "survey"], sorted(result.accepted))
-        self.assertEqual("The agent sent no valid proposal for this variable.",
-                         result.failed["urban"])
+        self.assertEqual(["subnatid1", "survey", "urban"], sorted(result.accepted))
+        self.assertNotIn("urban", result.failed)
 
+    # CHANGED (2026-10-27, check audit): a variable is closed now only when
+    # it is accepted or stopped. The test was
+    # test_a_call_for_a_closed_variable_counts_as_no_progress with a
+    # malformed submission that closed urban and the refusal "This variable
+    # has no submission or repair left." The case is now a call for an
+    # accepted variable, and the assertions keep their form.
     def test_a_call_for_a_closed_variable_counts_as_no_progress(self):
-        closed = [(SUBMIT, {"variable": "urban", "proposal": "not an object"})]
+        closed = [geo.call("urban", geo.urban_recode())]
         again = [geo.call("urban", geo.urban_recode())]
         result, runners = self.fill([closed, again, again, again],
                                     variables=["urban", "subnatid1"])
-        self.assertEqual(3, runners[0].requests)
+        self.assertEqual(4, runners[0].requests)
         self.assertEqual({"status": "refused",
-                          "reason": "This variable has no submission or "
-                                    "repair left."},
+                          "reason": "This variable is already accepted."},
                          runners[0].replies[1][0])
-        self.assertEqual(sorted(["urban", "subnatid1"]), sorted(result.failed))
+        self.assertEqual(["urban"], sorted(result.accepted))
+        self.assertEqual(["subnatid1"], sorted(result.failed))
+
+    def test_three_malformed_submissions_stop_the_fill(self):
+        # Added (2026-10-27, check audit): the guard of a stuck loop holds.
+        # The same malformed submission three times in a row is no progress.
+        bad = [(SUBMIT, {"variable": "urban", "proposal": "not an object"})]
+        result, runners = self.fill([bad, bad, bad, bad, bad],
+                                    variables=["urban"])
+        self.assertEqual(3, runners[0].requests)
+        self.assertEqual(["urban"], sorted(result.failed))
+        self.assertEqual([], sorted(result.accepted))
 
     def test_review_feedback_needs_one_variable_and_reaches_the_opening(self):
         with self.assertRaisesRegex(section_session.SectionSessionError,

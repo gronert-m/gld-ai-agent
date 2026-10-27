@@ -199,9 +199,9 @@ the input preservation check.
 The shared payload lists the approved results of earlier variables in
 `approved_dependencies`. A proposal may use one of them in a condition, for
 example the scope `{"input": {"gld_variable": "lstatus"}, "operator": "eq",
-"value": 1}` for a job variable. List the name in `dependencies`. The runtime
-fills `dependency_revisions`. Use `gld_variable` for a GLD result, not a
-`derived_source`.
+"value": 1}` for a job variable. The runtime fills `dependencies` and
+`dependency_revisions` from the GLD results that the proposal uses. Use
+`gld_variable` for a GLD result, not a `derived_source`.
 
 For a Tier 1 batch, `runtime.deferred_dependencies` also lists assigned
 variables that have no approved result yet. You may refer to another listed
@@ -394,7 +394,7 @@ List each band code with the lower and the upper bound that the
 questionnaire prints; the open top band has the upper bound null. Code
 gives the midpoint of each closed band, the lower bound of the open top
 band, and 0 to a non-paid worker (approved empstat 2). Code reads the
-approved empstat itself, so leave empstat out of `dependencies`. List it
+approved empstat itself, and the runtime lists empstat in `dependencies`
 only when a condition of the proposal uses it. unitwage then takes the
 period of the band question: a fixed value, with that question as
 evidence.
@@ -554,15 +554,17 @@ Follow each task's contract knowledge and its complete output schema.
 Express transformations only through that schema; do not write Python or
 Stata. Submit one complete proposal for each variable with
 `submit_variable_proposal`. One call is one variable, and one reply may hold
-several calls. Each variable gets one submission. The runtime fills
-`variable`, `survey_id`, `input_revision`, `shared_payload_sha256` and
-`scope.row_unit` from the task. It checks the complete local schema and
-every source-column and questionnaire reference. If it returns repair
-locations for a variable, use `repair_variable_proposal` with that variable,
-the stated base revision and only the small JSON Patch needed to correct
-those locations. Do not repeat the full proposal or the payload in a repair.
-Each variable may get up to two repairs. The runtime allows the second repair
-only when the first one left fewer errors.
+several calls. The runtime fills `variable`, `survey_id`, `input_revision`,
+`shared_payload_sha256`, `scope.row_unit` and `dependencies` from the task
+and the proposal. It checks the complete local schema and every
+source-column and questionnaire reference, and it names every fault in one
+reply with their count. If it returns repair locations for a variable, use
+`repair_variable_proposal` with that variable, the stated base revision and
+only the small JSON Patch needed to correct those locations. Do not repeat
+the full proposal or the payload in a repair. Submit or repair as often as
+you need inside the request limit. A failed submission or repair is progress
+only when it leaves fewer errors, or errors at other places. Three requests
+in a row with no progress stop the fill.
 
 If the first message has `human_review_feedback`, it holds the note of the
 person who reviewed the earlier card of the variable. Send one complete new

@@ -195,6 +195,62 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn('lstatus', result.included)
         self.assertEqual('draft', result.status)
 
+    def stale_pair(self):
+        """A record of a proposal and an earlier included variable: the
+        approval of the record gets an invented old pin of that variable."""
+        records = [r for r in self.result.records if r.proposal is not None]
+        parent = self.result.included[0]
+        record = next(r for r in records if r.variable != parent)
+        real = proposal_review.approved_inputs
+
+        def pinned(attempt):
+            found = dict(real(attempt))
+            if Path(attempt) == record.attempt:
+                found[parent] = "f" * 64
+            return found
+        return record.variable, parent, pinned
+
+    def test_a_stale_approval_goes_in_the_do_file_and_the_report_names_it(self):
+        # Added (2026-10-27, check audit): the export kept a stale approval
+        # out on its pin test, and the do-file stayed a draft. Now the result
+        # test decides, and report.md lists the stale approval.
+        variable, parent, pinned = self.stale_pair()
+        with mock.patch.object(export_do.proposal_review, "approved_inputs",
+                               side_effect=pinned):
+            exported = export_do.export_survey(self.fixture.survey)
+            self.assertIn(variable, export_do.replay_export(exported))
+        self.assertIn(variable, exported.included, exported.pending)
+        self.assertNotIn(variable, exported.pending)
+        self.assertEqual({variable: (parent,)}, dict(exported.stale))
+        report = exported.report_path.read_text()
+        self.assertIn("## " + export_do.STALE_HEAD, report)
+        self.assertIn(f"- {variable}: the approval used an earlier result of {parent}. "
+                      "The replay gives the approved result", report)
+        manifest = json.loads(exported.manifest_path.read_text())
+        self.assertEqual({variable: [parent]}, manifest["stale"])
+        # An export with no stale approval has no such key or section.
+        self.assertNotIn("stale", json.loads(self.result.manifest_path.read_text()))
+        self.assertNotIn(export_do.STALE_HEAD, self.result.report_path.read_text())
+
+    def test_a_stale_approval_with_another_result_stays_out(self):
+        # Added (2026-10-27, check audit): the result test stays. A replay
+        # that gives another result keeps the block out of the do-file.
+        variable, _parent, pinned = self.stale_pair()
+        real = export_do._replay_record
+
+        def other(survey, record, store, columns):
+            values, revision = real(survey, record, store, columns)
+            return values, ("0" * 64 if record.variable == variable else revision)
+
+        with mock.patch.object(export_do.proposal_review, "approved_inputs",
+                               side_effect=pinned), \
+                mock.patch.object(export_do, "_replay_record", side_effect=other):
+            exported = export_do.export_survey(self.fixture.survey)
+        self.assertNotIn(variable, exported.included)
+        self.assertIn("The approved result changed on replay.", exported.pending[variable])
+        self.assertEqual("draft", exported.status)
+        self.assertNotIn(variable, exported.stale)
+
     def test_preserved_aliases_survive_final_keep_and_order(self):
         template = template_adapter.Template.from_path()
         record = next(r for r in self.result.records if r.variable == 'age')

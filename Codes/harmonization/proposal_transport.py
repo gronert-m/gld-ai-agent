@@ -673,14 +673,13 @@ def _record_label_override(session: ProposalDraftSession,
             })
     if candidate == session._draft:
         return
+    # CHANGED (2026-10-27, check audit): a revision can make the generated
+    # label flag go away. When the proposal is then partial with no other
+    # limitation, code sets the status to proposed and accepts it. Before,
+    # the transport refused it and asked the agent to set the status, which
+    # spent a repair. Owner, 2026-10-26: "Stop being so anal."
     if candidate.get("status") == "partial" and not candidate["limitations"]:
-        session._draft = candidate
-        raise _CandidateValidationError(
-            "The source-label evidence is now verified. Set status to proposed "
-            "if the proposal is complete, or describe the remaining limitation "
-            "for a partial proposal.",
-            locations=("/status", "/limitations"),
-        )
+        candidate["status"] = "proposed"
     # The fixed warning uses the existing proposal shape and checker. It
     # survives restarts and rebuilt-input carry, and makes the card yellow.
     schema_catalog.validate_proposal(
@@ -742,6 +741,12 @@ def _fill_task_identity(proposal: dict[str, Any],
     # CHANGED (2026-10-01, B4b simulation fix F1): an approved output that
     # only the operation reads leaves dependencies before the pins are set.
     _drop_operation_inputs(proposal)
+    # CHANGED (2026-10-27, check audit): code writes the list of
+    # dependencies from the proposal (_derive_dependencies), so the agent
+    # spends no repair on it. A used GLD output with no approved result
+    # keeps the handling of before: the pins below stop, and the dependency
+    # check refuses it.
+    _derive_dependencies(proposal)
     # CHANGED (2026-09-30, B1 run loop): the pins of the declared
     # dependencies come from the trusted approvals of the payload, so the
     # model does not copy them. Spec R5: "The transport fills
@@ -930,6 +935,40 @@ def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
     revisions = proposal.get("dependency_revisions")
     if isinstance(revisions, dict):
         for name in dropped:
+            revisions.pop(name, None)
+
+
+def _derive_dependencies(proposal: dict[str, Any]) -> None:
+    """Write ``dependencies`` from the GLD outputs that the proposal uses.
+
+    Added (2026-10-27, check audit). The list holds each GLD output that a
+    condition, an expression or a derived_source names
+    (schema_catalog.named_gld_outputs): first the declared names that the
+    proposal uses, in their order, then each used GLD variable of the
+    catalog that the list left out, in name order. A declared name that
+    nothing uses goes, with its
+    revision. Before, validate_proposal refused both faults, and the agent
+    spent a repair on the list. An approved output that only the operation
+    reads is not named (_drop_operation_inputs). A proposal with no list of
+    names keeps its fields, and the schema check refuses it."""
+    dependencies = proposal.get("dependencies")
+    if not isinstance(dependencies, list) \
+            or not all(isinstance(name, str) for name in dependencies):
+        return
+    used = schema_catalog.named_gld_outputs(proposal)
+    # Code adds only a name of the GLD catalog. A derived_source id that is
+    # no GLD variable is a source of the wrong kind, and the reference check
+    # then names its kind and the repair.
+    known = set().union(*(set(values) for values in
+                          schema_catalog.catalog_scopes().values()))
+    derived = [name for name in dict.fromkeys(dependencies) if name in used]
+    derived += sorted(name for name in used if name not in derived and name in known)
+    if derived == dependencies:
+        return
+    proposal["dependencies"] = derived
+    revisions = proposal.get("dependency_revisions")
+    if isinstance(revisions, dict):
+        for name in [name for name in revisions if name not in derived]:
             revisions.pop(name, None)
 
 
@@ -1543,6 +1582,18 @@ def _validate_candidate(
             locations=locations,
             error_count=len(schema_errors),
         )
+    # CHANGED (2026-09-29, check cleanup): a dependency without an approved
+    # result is a repairable error, not the end of the attempt.
+    # CHANGED (2026-10-27, check audit): the dependency check runs before the
+    # reference checks, so one message holds its fault and every reference
+    # fault (PC-26). The check reads only dependencies and
+    # dependency_revisions, and it gives None for a malformed list.
+    problem = _dependency_problem(
+        proposal,
+        expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+    )
     try:
         result = schema_catalog.validate_proposal(
             proposal, available_columns=available_columns,
@@ -1558,25 +1609,32 @@ def _validate_candidate(
         # can fix it.
         # CHANGED (2026-09-30, fix 4): the rule text also names the ids of
         # the items at fault, in their safe short form.
+        # CHANGED (2026-10-27, check audit): the error count is the number of
+        # reference faults (ProposalReferenceError.count), plus one for a
+        # dependency fault. Before, the count was always 1, so a repair that
+        # fixed one fault of several showed no progress.
         code = _safe_error_code(error)
         rule = _semantic_rule(error)
         locations = _safe_proposal_locations(error, proposal.get("variable"))
+        count = 1
+        if rule:
+            messages = list(getattr(error, "messages", None) or (rule,))
+            if problem is not None:
+                message, pointer = problem
+                messages.append(message)
+                if pointer not in locations:
+                    locations = (*locations, pointer)
+            rule = schema_catalog.ProposalReferenceError.joined(messages)
+            count = len(messages)
         shown = (" at proposal:" + ",".join(locations)) if locations else ""
         raise _CandidateValidationError(
             "The submitted proposal failed its authoritative local schema or "
             "reference checks" + (f": {rule}" if rule else "")
             + f" ({code}{shown})",
             locations=locations,
+            error_count=count,
         )
 
-    # CHANGED (2026-09-29, check cleanup): a dependency without an approved
-    # result is a repairable error, not the end of the attempt.
-    problem = _dependency_problem(
-        proposal,
-        expected_dependency_revisions,
-        allowed_batch_variables=allowed_batch_variables,
-        deferred_dependencies=deferred_dependencies,
-    )
     if problem is not None:
         message, pointer = problem
         raise _CandidateValidationError(

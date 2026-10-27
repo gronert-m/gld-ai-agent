@@ -171,8 +171,7 @@ proposal with the rules above. The runtime checks it as it checks a
 fill. When the runtime accepts it, end your turn; the person then sees
 the new card. Submit or repair as often as you need inside the request
 limit of the message. Three requests in a row with no progress stop the
-message. The budget lines of the fill rules ("one submission", "up to two
-repairs") do not hold in this session.
+message.
 
 `reason_for_change` of `submit_variable_proposal`: one sentence that says why the proposal changes, from what the person said and the documents; no respondent value.
 

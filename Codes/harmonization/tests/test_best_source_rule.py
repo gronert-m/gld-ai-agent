@@ -215,8 +215,14 @@ class ThePromptTests(unittest.TestCase):
                       "month that a cited document states, and write a "
                       "limitation.", text)
         self.assertNotIn("With no interview date the variable stays missing", text)
-        # The fill keeps its budget of one submission and two repairs.
-        self.assertIn("Each variable gets one submission.", text)
+        # CHANGED (2026-10-27, check audit): the fill has no budget of one
+        # submission and two repairs now. The assertion was that the prompt
+        # holds "Each variable gets one submission." Now it holds the
+        # progress rule, and no budget line.
+        self.assertNotIn("Each variable gets one submission.", text)
+        self.assertNotIn("up to two repairs", text)
+        self.assertIn("A failed submission or repair is progress only when it "
+                      "leaves fewer errors, or errors at other places.", text)
 
     def test_the_talk_prompt_puts_the_person_first(self):
         text = flat(card_conversation.TALK_PROMPT.read_text(encoding="utf-8"))

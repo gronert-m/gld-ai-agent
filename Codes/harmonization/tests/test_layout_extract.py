@@ -40,7 +40,7 @@ import section_session  # noqa: E402
 import test_file_reads as files  # noqa: E402
 import test_questionnaire_extract as extract_tests  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
-from test_checker_layer import finding, proposal, result  # noqa: E402
+from test_checker_layer import proposal, result  # noqa: E402
 
 PROMPTS = HERE.parent / "prompts"
 # Invented words that must never reach an error location.
@@ -460,14 +460,18 @@ class QuoteTests(LayoutCase):
         p = proposal()
         p["evidence"][0]["kind"] = "questionnaire"
         reference = p["evidence"][0]["reference"]
-        for quote, matched in (("Beta region", 1), ("Words found nowhere", 0)):
+        # CHANGED (2026-10-27, check audit): the finding evidence of the
+        # checker is gone, with its counts checked_quotes and
+        # extract_matched_quotes. The test keeps the page texts of the code
+        # labels and checks that no quote gives a finding. Owner,
+        # 2026-10-26: "Stop being so anal."
+        self.assertTrue(any("Beta region" in text for text in texts), texts)
+        for quote in ("Beta region", "Words found nowhere"):
             with self.subTest(quote=quote):
                 p["evidence"][0]["quote"] = quote
                 r = result("age", [20], p=p, ctx={"evidence_documents": {
                     reference: ["Page words here.", *texts]}})
-                metrics = finding(r, "evidence")["metrics"]
-                self.assertEqual(matched, metrics["checked_quotes"])
-                self.assertEqual(matched, metrics["extract_matched_quotes"])
+                self.assertNotIn("evidence", {item["check"] for item in r["findings"]})
 
 
 class PromptTests(unittest.TestCase):

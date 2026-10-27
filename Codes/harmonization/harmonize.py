@@ -103,8 +103,9 @@ again? (billable)' at the start, so a failed find can be retried without
 CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
 after the same plan page and the same yes: the GEO payload, one find
 session, the trim, one fill session, then one card per GEO variable in
-catalog order (section_run.py). ``--section`` cannot be combined with
-``--plan-only``.
+catalog order (section_run.py). CHANGED (2026-10-27, check audit):
+``--section`` with ``--plan-only`` shows the page of the section with the
+plan-only prompt.
 
 CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
 the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
@@ -1015,8 +1016,11 @@ def main(argv: list[str] | None = None) -> None:
             "uses the repository's pinned GLD contracts and output schemas"
         )
 
-    if args.section and args.plan_only:
-        parser.error("--section cannot be combined with --plan-only")
+    # CHANGED (2026-10-27, check audit): --section and --plan-only go
+    # together. The page of the section shows with the plan-only prompt, and
+    # a yes confirms the dataset and stops. Before, the pair was refused, so
+    # the person could not preview one agent before its paid run. Owner,
+    # 2026-10-26: "Stop being so anal."
 
     global _SIGN_IN_FLAG
     _SIGN_IN_FLAG = args.sign_in

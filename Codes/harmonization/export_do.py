@@ -79,6 +79,9 @@ class ExportResult:
     # other notes than their decision keeps. The do-file has the notes of the
     # decision, and report.md flags each one.
     notes_changed: tuple[str, ...] = ()
+    # Added (2026-10-27, check audit): each stale approval of the do-file
+    # with the inputs whose result changed after it. report.md lists them.
+    stale: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _read(path: Path) -> dict:
@@ -289,13 +292,27 @@ def _replay_record(survey: Path, record: ExportRecord,
     missing = store.missing(record.variable, record.proposal)
     if missing:
         raise ExportError("Missing approved inputs: " + ", ".join(missing))
-    pins = proposal_review.approved_inputs(record.attempt)
-    if any((store.identity(name) or {}).get("result_revision") != revision
-           for name, revision in pins.items()):
-        raise ExportError("An approved input changed after this approval.")
+    # CHANGED (2026-10-27, check audit): the pin test is gone. It refused an
+    # approval that used an earlier result of a parent (a stale approval,
+    # decision D4) before any replay, so the do-file stayed a draft, also
+    # when the replay gives the approved result. The callers keep the result
+    # test, and the report lists each stale approval (_stale_inputs). Owner,
+    # 2026-10-26: "Stop being so anal."
     return approved_columns.replay(survey, record.payload, record.attempt,
                                    store=store, section=record.section,
                                    column_loader=lambda: columns)
+
+
+def _stale_inputs(record: ExportRecord,
+                  store: approved_columns.ApprovedColumns) -> list[str]:
+    """The approved inputs of ``record`` whose current result differs from
+    the result that its approval used, in name order. An empty list means
+    that the approval is not stale. Added (2026-10-27, check audit)."""
+    if record.proposal is None:
+        return []
+    pins = proposal_review.approved_inputs(record.attempt)
+    return sorted(name for name, revision in pins.items()
+                  if (store.identity(name) or {}).get("result_revision") != revision)
 
 
 def replay_export(result: ExportResult) -> dict[str, list]:
@@ -370,6 +387,12 @@ NOTES_CHANGED_HEAD = "Do-file notes"
 NOTES_CHANGED = ("the do-file notes changed after its decision. The do-file has the "
                  "notes of the decision. Open the card again and decide to use the "
                  "new notes.")
+# Added (2026-10-27, check audit): the report.md section of the stale
+# approvals. A stale approval used an earlier result of an input. Its replay
+# gives the approved result, so its block is in the do-file.
+STALE_HEAD = "Stale approvals"
+STALE_LINE = ("the approval used an earlier result of {inputs}. The replay gives "
+              "the approved result, so the do-file has its block.")
 
 
 def _notes(survey: Path, variable: str) -> list[str]:
@@ -820,6 +843,7 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
     columns = run_common._load_columns(first.payload) if first else {}
     store = approved_columns.ApprovedColumns()
     selected = {}
+    stale: dict[str, list[str]] = {}
     row_key = ()
     visiting = set()
     finished = set()
@@ -855,6 +879,12 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
             values, revision = _replay_record(survey, record, store, columns)
             if revision != record.result_revision:
                 raise ExportError("The approved result changed on replay.")
+            # CHANGED (2026-10-27, check audit): a stale approval whose replay
+            # gives the approved result goes in the do-file, and the report
+            # names it with its changed inputs.
+            changed = _stale_inputs(record, store)
+            if changed:
+                stale[variable] = changed
             if record.proposal is not None:
                 chosen = store.inputs_for(variable, record.proposal)
                 record = ExportRecord(**{**record.__dict__, "inputs": tuple(chosen.pins)})
@@ -976,6 +1006,12 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
     # there are any, so a manifest with none keeps its keys.
     if notes_changed:
         manifest["notes_changed"] = list(notes_changed)
+    # CHANGED (2026-10-27, check audit): the stale approvals of the do-file
+    # with their changed inputs, when there are any, so a manifest with none
+    # keeps its keys.
+    stale = {name: stale[name] for name in selected if name in stale}
+    if stale:
+        manifest["stale"] = stale
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     report = [f"# {survey.name} do-file export", "", f"Status: **{status}**.", "",
               f"Candidate: `{name}`. Stata verification has not run.", "",
@@ -985,9 +1021,14 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
               *([f"## {NOTES_CHANGED_HEAD}", "",
                  *[f"- {name}: {NOTES_CHANGED}" for name in notes_changed], ""]
                 if notes_changed else []),
+              *([f"## {STALE_HEAD}", "",
+                 *[f"- {name}: " + STALE_LINE.format(inputs=", ".join(inputs))
+                   for name, inputs in stale.items()], ""]
+                if stale else []),
               "The survey setup and compact assembly precede the approved blocks. The pinned template's final cleanup and save follow them."]
     report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
     return ExportResult(path, report_path, manifest_path, tuple(selected), pending, status,
                         survey, inputs.dataset, programs_path, records, raw_names, aliases,
                         row_key, inputs.plan, control_paths, output_dirs,
-                        tuple(notes_changed))
+                        tuple(notes_changed),
+                        {name: tuple(inputs) for name, inputs in stale.items()})

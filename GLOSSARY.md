@@ -2501,7 +2501,9 @@ reason keeps its words, so the decision files of before still export. The
 that the result used (`approved_inputs`). When a later run has another
 approval of that parent, the approval is stale. The **summary line**
 counts it as "(N stale)" after the approved count, and the run does not
-reopen it.
+reopen it. Since 2026-10-27 the export keeps a stale approval when its
+replay gives the approved result, and report.md lists it under "Stale
+approvals" with the inputs that changed.
 
 **Fixed template line.** A line of the GLD template block after the slot of
 a variable, for example `replace empstat = . if lstatus != 1`. The Python
@@ -2835,9 +2837,10 @@ without it. The estimate is the size of the session that calls the tool,
 so a change session names its own size. Before 2026-10-08, the words of the
 message brought the question before the message was sent: a message that
 the **stored comparison** covered (each of its words on a fixed list) got
-one line ("No tokens are needed.") and sent nothing. That word check
-(`stored_compare.covers`) stays only in the direct call
-`benchmark_compare.compare_card`, which no `[s]` path reaches.
+one line ("No tokens are needed.") and sent nothing. Since 2026-10-27 that
+word check (`stored_compare.covers` and `gate`) is gone, with the direct
+call `benchmark_compare.compare_card` and its prompt `card-compare.md`. No
+`[s]` path reached them.
 
 **Earlier year.** Another year of the same survey of the same country, with
 its own GLD folder, for example GEO 2022 when today's survey is GEO 2024

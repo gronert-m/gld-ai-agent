@@ -387,9 +387,11 @@ class GeoConversationTests(unittest.TestCase):
         # no session. The owner removed the cap: "Don't add a check on what
         # I'm saying." Now the message goes to the agent in full, and the
         # line never comes. test_card_agent.py sends 5,000 characters.
+        # CHANGED (2026-10-27, check audit): the number of the old cap is a
+        # literal, because card_conversation.MAX_MESSAGE_CHARS is gone.
         script = run_tests.Script()
         script.talk_with = lambda opening, first: []
-        long = "x" * (card_conversation.MAX_MESSAGE_CHARS + 1)
+        long = "x" * (4000 + 1)
         code, lines, text = self.run_geo(script, "yes", "s", long, "", "a", "a")
         self.assertEqual(0, code, text)
         self.assertNotIn("A message holds at most", text)
@@ -401,7 +403,7 @@ class GeoConversationTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         script = run_tests.Script()
         script.talk_with = lambda opening, first: []
-        exact = "y" * card_conversation.MAX_MESSAGE_CHARS
+        exact = "y" * 4000
         code, lines = case.front_door(script, "yes", "s", exact, "", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         talks = [item for item in script.sessions if item.get("kind") == TALK]

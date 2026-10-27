@@ -288,6 +288,53 @@ class RecordTests(_Planted):
         self.assertTrue(self.plan_json.is_file())
 
 
+class TemporaryNameTests(_Planted):
+    """Added (2026-10-27, check audit): the yes writes plan.json through a
+    unique temporary name. A file that a crash left does not stop the yes,
+    and a link at the temporary name still stops it."""
+
+    def test_a_leftover_temporary_file_does_not_stop_the_yes(self):
+        leftover = self.plan_json.with_name("." + plan_choices.FILE_NAME + ".tmp")
+        leftover.write_text("left by a crash\n", encoding="utf-8")
+        token, _change = plan_choices.save_current_dataset(self.survey)
+        held = json.loads(self.plan_json.read_text(encoding="utf-8"))
+        self.assertEqual(token.sha256, held["dataset"]["sha256"])
+        # The leftover file stays as it was, and the yes leaves no file of
+        # its own.
+        self.assertEqual("left by a crash\n", leftover.read_text(encoding="utf-8"))
+        temporary = [path.name for path in self.plan_json.parent.iterdir()
+                     if path.name.endswith(".tmp")]
+        self.assertEqual([leftover.name], temporary)
+
+    def test_two_yeses_use_two_names(self):
+        names = []
+        real = plan_choices.file_retry.replace
+
+        def keep(source, target):
+            names.append(Path(source).name)
+            return real(source, target)
+
+        with mock.patch.object(plan_choices.file_retry, "replace", side_effect=keep):
+            plan_choices.save_current_dataset(self.survey)
+            plan_choices.save_current_dataset(self.survey)
+        self.assertEqual(2, len(set(names)), names)
+        self.assertTrue(all(name.startswith("." + plan_choices.FILE_NAME + ".")
+                            for name in names))
+
+    def test_a_link_at_the_temporary_name_stops_the_yes(self):
+        old = self.plan_json.read_bytes()
+        target = self.survey / "elsewhere.txt"
+        target.write_text("other file\n", encoding="utf-8")
+        name = f".{plan_choices.FILE_NAME}.{os.getpid()}.{'0' * 16}.tmp"
+        (self.plan_json.parent / name).symlink_to(target)
+        with mock.patch.object(plan_choices.secrets, "token_hex",
+                               return_value="0" * 16):
+            with self.assertRaisesRegex(plan_choices.DatasetError, "is a link"):
+                plan_choices.save_current_dataset(self.survey)
+        self.assertEqual(old, self.plan_json.read_bytes())
+        self.assertEqual("other file\n", target.read_text(encoding="utf-8"))
+
+
 class ResumeTests(resume_fixtures.ResumeCase):
     """The front door: the flag line, the resume yes on the new data and the
     record in the start log."""

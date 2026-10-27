@@ -87,14 +87,16 @@ _COMPUTE = re.compile(r"^(?:gen(?:erate)?|replace|recode|clonevar|rename|drop|"
                       r"destring|tostring|egen|sort|gsort|tempvar)\s+", re.I)
 
 
-_FUNCTIONS = set("abs ceil floor int round mod min max sum cond missing inlist inrange "
-                 "real string strofreal strlen length substr subinstr subinword strpos "
-                 "trim ltrim rtrim strtrim itrim lower upper regexm regexs regexr "
-                 "ustrlen usubstr ustrregexm ustrregexra ustrtrim ustrlower ustrupper "
-                 "date daily mdy dofc year month day ym yq qofd quarter td tm tq "
-                 "float double byte long log ln exp sqrt ceil".split())
-_EGEN = set("group concat rowtotal rowmean rowmax rowmin rowmiss rownonmiss "
-            "max min total count tag mean sum".split())
+# CHANGED (2026-10-27, check audit): the allow lists of expression functions
+# and egen functions are gone. Before, a repair that used a function outside
+# the two lists was refused, also when Stata and the value check would pass.
+# The command allow list (_COMPUTE), the ban on the file functions, the
+# macro and label rules, the Stata guard and the check of every value stay.
+# Owner, 2026-10-26: "Stop being so anal."
+# The file functions of Stata all start with "file" (fileread, filewrite,
+# fileexists, filereaderror). The ban covers the whole family, as the old
+# function allow list did.
+_FILE_FUNCTION = re.compile(r"\bfile\w*\s*\(", re.I)
 
 
 def _compute_lines(snippet):
@@ -102,7 +104,7 @@ def _compute_lines(snippet):
         raise ValueError("Each edit must contain 1 to 16000 characters of complete compute lines.")
     if any(token in snippet for token in ("/*", "*/", "//", "///", ";", "{", "}", "\r", "\x00")):
         raise ValueError("Edits cannot add comments, continuations, delimiters or control blocks.")
-    if re.search(r"\b(?:fileread|filewrite|filefilter|fileopen)\s*\(", snippet, re.I):
+    if _FILE_FUNCTION.search(snippet):
         raise ValueError("Compute repairs cannot access files.")
     for line in snippet.splitlines():
         if not line.strip() or not _COMPUTE.match(line.strip()):
@@ -112,22 +114,8 @@ def _compute_lines(snippet):
             raise ValueError("Macros cannot be spliced into identifiers or function names.")
         if re.search(r"\blabel\b", line, re.I):
             raise ValueError("Automatic repair cannot add or change labels.")
-        functions = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", line)) - {"if", "in"}
-        if line.lstrip().lower().startswith("egen "):
-            match = re.search(r"=\s*([A-Za-z_]\w*)\s*\(", line)
-            if not match or match[1] not in _EGEN:
-                raise ValueError("That egen function is not available for automatic repair.")
-            functions.discard(match[1])
-        # Recode's parenthesized mappings follow the source, not a function.
-        if line.lstrip().lower().startswith("recode "):
-            functions.discard(line.split()[1])
-            functions.discard("gen")
-            if '"' in line:
-                raise ValueError("Recode repairs cannot introduce inline value labels.")
-        if line.lstrip().lower().startswith(("tostring ", "destring ")):
-            functions -= {"format", "ignore", "generate", "gen"}
-        if functions - _FUNCTIONS:
-            raise ValueError("The edit uses an expression function outside the repair allowlist.")
+        if line.lstrip().lower().startswith("recode ") and '"' in line:
+            raise ValueError("Recode repairs cannot introduce inline value labels.")
     if export_verify.stata_exec.lint(snippet):
         raise ValueError("The replacement fails the Stata execution guard.")
 
@@ -332,8 +320,10 @@ class RepairSession:
                     "assembled_column_names": list(self.result.columns),
                     "repair_constraints": {"commands": ["gen", "replace", "recode", "clonevar",
                         "rename", "drop", "destring", "tostring", "egen", "sort", "gsort", "tempvar"],
-                        "expression_functions": sorted(_FUNCTIONS), "egen_functions": sorted(_EGEN),
-                        "patch_format": "Exact complete lines, without a trailing newline; no prefixes, comments, flow control, I/O or label changes."},
+                        # CHANGED (2026-10-27, check audit): the lists of
+                        # expression and egen functions are gone. The
+                        # format names the file functions that stay banned.
+                        "patch_format": "Exact complete lines, without a trailing newline; no prefixes, comments, flow control, I/O, file functions or label changes."},
                     "failure": _feedback(self.report)})
             self.runner.run_turn(opening(), retry_text=opening)
         except Exception as error:

@@ -80,7 +80,11 @@ class Patches(Fixture):
             'gen age = 1 /*', 'gen age = 1 // hide', 'gen age = 1\n#delimit ;',
             'gen age = filewrite("/tmp/out", "x")', 'gen age = fileread("/tmp/private")',
             "gen age = file`missing'write(\"/tmp/out\", \"x\")",
-            "gen age = `function'(1)", 'egen age = arbitrary_ado(raw_age)',
+            # CHANGED (2026-10-27, check audit): 'egen age =
+            # arbitrary_ado(raw_age)' left this list, because the egen
+            # allow list is gone (test_functions_outside_the_old_lists_pass).
+            'gen age = fileexists("/tmp/private")', 'gen age = FileRead("/tmp/private")',
+            "gen age = `function'(1)",
             'egen age = group(raw_age), label', 'recode age (1=1 "bad"), gen(other)',
             'label var age "changed"', 'gen age = $ANYTHING', 'local fn filewrite',
             'rename age male\nuse "elsewhere.dta"']
@@ -88,6 +92,20 @@ class Patches(Fixture):
             with self.subTest(after=after), self.assertRaises(ValueError):
                 repair.apply_edits(self.result, self.text,
                     [{**self.patch['edits'][0], 'after': after}])
+
+    def test_functions_outside_the_old_lists_pass(self):
+        # Added (2026-10-27, check audit): the allow lists of expression and
+        # egen functions are gone. The command list and the file ban stay.
+        for line in ('gen double age = runiform() * 0 + raw_age',
+                     'replace age = clip(raw_age, 0, 99)',
+                     'egen age = rowfirst(raw_age raw_age2)',
+                     'egen age = arbitrary_ado(raw_age)'):
+            with self.subTest(line=line):
+                repair._compute_lines(line)
+        for line in ('shell dir', 'gen age = filewrite("/tmp/out", "x")',
+                     'export delimited using "out.csv"'):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                repair._compute_lines(line)
 
     def test_rejects_skips_partial_lines_and_noops(self):
         for edits in ([{'block': 'male', 'before': 'gen byte male = .', 'after': 'gen byte male = 1'}],
