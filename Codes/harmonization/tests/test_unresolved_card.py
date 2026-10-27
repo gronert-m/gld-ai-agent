@@ -216,8 +216,11 @@ class UnresolvedCardRunTests(unittest.TestCase):
                 self.assertFalse(any(item.startswith("SOURCE") for item in lines))
                 self.assertNotIn("NUMBERS", text)
                 self.assertNotIn("CHECKER", text)
-                self.assertIn("needed: " + section_run._NEEDED[origin], text)
-                self.assertIn("limit: Invented reason.", text)
+                # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+                # short tag stands in its column with no colon (the approved NOTES
+                # mockup).
+                self.assertIn("* needed  " + section_run._NEEDED[origin], text)
+                self.assertIn("* limit   Invented reason.", text)
                 self.assertIn(review.UNRESOLVED_FLAG, text)
                 self.assertIn("[s] spawn agent (billable)   [k] skip", text)
                 self.assertNotIn("[a]", text)
@@ -272,7 +275,10 @@ class UnresolvedCardRunTests(unittest.TestCase):
         flat = " ".join(text.split())
         self.assertIn("needs a calculation outside the closed operations (a later "
                       "version of the app)", flat)
-        self.assertIn("limit: The proposal needs a calculation outside the closed "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit The proposal needs a calculation outside the closed "
                       "operations, which a later version of the app runs.", flat)
         self.assertNotIn("build D", flat)
         attempt = self.case.current("subnatid1")
@@ -513,7 +519,9 @@ class SameNameUnresolvedTests(SameNameCase):
                 text = "\n".join(lines)
                 self.assertEqual(0, code, text)
                 self.assert_short_card(lines, "weight", line)
-                self.assertIn("limit: Invented reason.", text)
+                # CHANGED (2026-10-26, screen layout): each note is a bullet,
+                # and a short tag stands in its column with no colon.
+                self.assertIn("* limit   Invented reason.", text)
                 self.assertIn(SUR_LINE, text)
 
     def test_a_model_unresolved_proposal_with_a_raw_weight_gets_the_short_card(self):

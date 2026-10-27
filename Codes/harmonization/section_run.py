@@ -187,6 +187,20 @@ agents (deferred_dependencies), so a fill can name such a parent with the
 pin DRAFT, as fill 2 of tier 1 does. Each card
 executes and checks with the approved columns of the moment it shows.
 A --section run and a tier 1 run keep one call (phase None).
+
+CHANGED (2026-10-26, set to missing and the end of the run). Owner,
+2026-10-26: "a s k c and m for missing", "all skipped will be reviewed
+again in the end" and "Can't I go back to it?". A card that the person set
+to missing ([m], proposal_review.save_missing) is decided: its all-missing
+column goes in the store of the run (adopt_missing), as an approved column
+does, so a later card that reads it runs with blank values. The card pass
+of each agent gives a CardReview for each card (state.reviews).
+end_review uses them after the last card of the whole run: the skipped
+cards again (skipped_review), the BENCHMARKS table (benchmark_table) and
+the question of a review (review_question). A new decision replaces the
+old one in a copy of the attempt (reopen), and the later cards that read
+the variable run again (recalculate). The end of input at such a card
+names the attempt of before again, so its decision stays.
 """
 from __future__ import annotations
 
@@ -200,6 +214,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import textwrap
 from typing import Any, Callable, Mapping, Sequence
 import uuid
 
@@ -477,6 +492,34 @@ class EarlierCard:
         return line
 
 
+@dataclass
+class CardReview:
+    """The review of one card at the end of the whole run (Added
+    2026-10-26, the end of the run).
+
+    The card pass of each agent gives one for each variable of its cards
+    and for each automatic variable after its parent, in run order.
+    ``outcome`` is the class of the counts, ``reason`` the short reason of
+    a skipped card, ``has_card`` tells whether the variable has a card or a
+    decision, ``again`` shows the card again with its keys, ``reads`` tells
+    whether the card reads one of the names, and ``recheck`` runs the card
+    again after a parent changed. ``earlier`` is True for a card that an
+    earlier run decided (earlier_review lists it)."""
+
+    variable: str
+    outcome: Callable[[], str]
+    reason: Callable[[], str]
+    has_card: Callable[[], bool]
+    again: Callable[[], str]
+    reads: Callable[[set], bool]
+    recheck: Callable[[], str]
+    identity: Callable[[], Any]
+    group: tuple[str, ...] = ()
+    again_group: Callable[[], tuple[str, tuple[str, ...]]] | None = None
+    attempt: Callable[[], Path | None] | None = None
+    earlier: bool = False
+
+
 def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
     """The list of the cards that an earlier run decided, at the end of a
     run, and the reopen of one card by its number (Added 2026-10-20, the
@@ -516,6 +559,281 @@ def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
         state.earlier.remove(entry)
         if entry.reopen() == "paused":
             return "paused"
+    return "done"
+
+
+# CHANGED (2026-10-26, the end of the run): the words of the review after
+# the last card. Owner, 2026-10-26: "So it should separate those that were
+# skipped. It should only show skipped.", "all skipped will be reviewed
+# again in the end", "Then it should ask would you like to review other
+# variables approved or set to missing? Understand?" and "if I approve the
+# harmonization, then I realize I made a mistake. Can't I go back to it?".
+SKIPPED_ONE = "1 card was {skipped}. It shows again now, with all its keys:"
+SKIPPED_MANY = ("{count} cards were {skipped}. They show again now, in run order, "
+                "with all their keys:")
+REVIEW_QUESTION = ("Would you like to review other variables, approved or set to "
+                   "missing? Type a name, or press Enter to make the do-file: ")
+REVIEW_NAMES = "Type one of these names: "
+NO_CARD = "{variable} has no card in this run."
+KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
+BENCHMARK_INPUTS = ("The approved {names} {verb} missing, so the column ours has no "
+                    "value.")
+BENCHMARK_HEAD = ("variable", "measure", "ours", "published", "source", "gap")
+_VERDICT_WORDS = {"pass": "ready for your decision", "review": "ready for your decision",
+                  "fail": "approval is unavailable for this result",
+                  "blocked": "approval is unavailable for this result"}
+
+
+def verdict_words(status: Any) -> str:
+    """The short reason of a skipped card: the words of its verdict."""
+    return _VERDICT_WORDS.get(str(status), "no checked result")
+
+
+def _point_current(survey: Path, payload: Any, variable: str, attempt: Path) -> None:
+    """Name ``attempt`` in current.json of the variable again (Added
+    2026-10-26, the end of the run). The attempt is one that the pointer
+    named before, under the same payload."""
+    root = run_common._harmonization_root(survey)
+    task = run_common._read_json(attempt / "task.json", "attempt task")
+    section_session._atomic_json(root / "variables" / variable / "current.json", {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": attempt.name,
+        "attempt_ref": attempt.relative_to(root).as_posix(),
+        "payload_revision": payload.revision,
+        "task": {
+            "ref": (attempt / "task.json").relative_to(root).as_posix(),
+            "sha256": section_session._sha256(attempt / "task.json"),
+        },
+        "started_at_utc": task.get("started_at_utc")
+        or datetime.now(timezone.utc).isoformat(),
+    }, root=root)
+
+
+def _hanging(screen: plan_page.Screen, head: str, words: Sequence[str], *,
+             color: str = "dim") -> None:
+    """One line of ``head`` and words joined with ", ". A wrapped line starts
+    under the first word. No word is cut."""
+    pad = 2 if screen.styled else 0
+    room = max(20, survey_width() - pad - len(head))
+    pieces = textwrap.wrap(", ".join(words) + ".", room, break_on_hyphens=False,
+                           break_long_words=False) or [""]
+    screen.line(screen.c(color, head + pieces[0]))
+    for piece in pieces[1:]:
+        screen.line(screen.c(color, " " * len(head) + piece))
+
+
+def survey_width() -> int:
+    """The widest line of the screens of the run, in columns."""
+    return proposal_review.LINE_LIMIT
+
+
+def _bullet_rows(screen: plan_page.Screen,
+                 rows: Sequence[tuple[str, str]]) -> None:
+    """One bullet for each (name, words) row: the name in bold, the words
+    in the normal color, the words of every row in one column. A wrapped
+    line starts under the words of its row."""
+    pad = 2 if screen.styled else 0
+    width = max(len(name) for name, _words in rows) + 2
+    lead = len(screen.marks["bullet"]) + 1
+    room = max(20, survey_width() - pad - lead - width)
+    for name, words in rows:
+        pieces = textwrap.wrap(words, room, break_on_hyphens=False) or [""]
+        screen.line(screen.marks["bullet"] + " " + screen.c("b", f"{name:<{width}}")
+                    + pieces[0])
+        for piece in pieces[1:]:
+            screen.line(" " * (lead + width) + piece)
+
+
+def recalculate(state: RunState, name: str, before: Any) -> str:
+    """Run again the later cards that read ``name`` after its new decision,
+    in run order, as the card pass does. A card whose new result is the
+    same keeps its decision and changes nothing after it. "end" at the end
+    of input, else "done"."""
+    reviews = state.reviews
+    if name not in reviews or reviews[name].identity() == before:
+        return "done"
+    changed = {name}
+    order = list(reviews)
+    for other in order[order.index(name) + 1:]:
+        review = reviews[other]
+        try:
+            if not review.reads(changed):
+                continue
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            continue
+        prior = review.identity()
+        result = review.recheck()
+        if result in {"end", "paused"}:
+            return "end"
+        if result != "kept" or review.identity() != prior:
+            changed.add(other)
+    return "done"
+
+
+def skipped_review(screen: plan_page.Screen, state: RunState) -> str:
+    """The first part of the end of the run: the skipped cards of this run.
+
+    One header line with the count, one bullet for each skipped variable
+    with its short reason, then each skipped card again, in run order, with
+    all its keys. A card that the person skips again stays skipped. A new
+    decision runs the later cards that read the variable again
+    (recalculate). A card that an earlier run decided is on the list of
+    earlier_review instead. With no skipped card nothing prints. "end" at
+    the end of input: every skip that is left stays."""
+    entries = [item for item in state.reviews.values()
+               if not item.earlier and item.outcome() == "skipped"]
+    if not entries:
+        return "done"
+    screen.blank()
+    skipped = screen.c("y", "skipped")
+    screen.line(SKIPPED_ONE.format(skipped=skipped) if len(entries) == 1
+                else SKIPPED_MANY.format(count=len(entries), skipped=skipped))
+    _bullet_rows(screen, [(item.variable, item.reason()) for item in entries])
+    groups: set[tuple[str, ...]] = set()
+    shown: set[str] = set()
+    for item in entries:
+        if item.variable in shown or item.outcome() != "skipped":
+            continue
+        if item.group and item.again_group is not None and item.group not in groups:
+            groups.add(item.group)
+            members = [state.reviews[name] for name in item.group if name in state.reviews]
+            before = {member.variable: member.identity() for member in members}
+            result, names = item.again_group()
+            shown |= set(names)
+            if result == "end":
+                return "end"
+            for member in members:
+                if member.variable in names and recalculate(
+                        state, member.variable, before[member.variable]) == "end":
+                    return "end"
+            # A member that code did not build shows its own card below.
+            if item.variable in shown:
+                continue
+        before = item.identity()
+        if item.again() == "end":
+            return "end"
+        if recalculate(state, item.variable, before) == "end":
+            return "end"
+    return "done"
+
+
+def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
+    """The second part of the end of the run: one BENCHMARKS table of the
+    approved variables that have a stored published figure.
+
+    The rows come from the stored comparison of each card (stored_compare,
+    the part "stored" of comparison.json), which code computed with no
+    lookup and no network call. One row for each measure with a published
+    figure. A gap of more than benchmark_tools.GAP_FLAG_POINTS is yellow.
+    When the approved weight or the approved age is missing, one line says
+    so. With no stored figure nothing prints."""
+    rows: list[tuple[str, ...]] = []
+    for name, item in state.reviews.items():
+        if item.outcome() != "approved":
+            continue
+        attempt = item.attempt() if item.attempt is not None else None
+        record = benchmark_tools.read_record(attempt) if attempt is not None else None
+        stored = record.get(stored_compare.STORED) if isinstance(record, Mapping) else None
+        if not isinstance(stored, Mapping) or stored.get("variable") != name:
+            continue
+        for group in stored.get("groups") or []:
+            if not isinstance(group, Mapping):
+                continue
+            for row in group.get("rows") or []:
+                if not isinstance(row, Mapping) \
+                        or not isinstance(row.get("published"), (int, float)) \
+                        or isinstance(row.get("published"), bool):
+                    continue
+                rows.append((name, proposal_review._terminal_text(row.get("label")).strip(),
+                             stored_compare._cell(row.get("ours")),
+                             stored_compare._cell(row.get("published")),
+                             f"{group.get('source')} {group.get('year')}",
+                             stored_compare._cell(row.get("gap"))))
+    if not rows:
+        return
+    widths = [max(len(BENCHMARK_HEAD[index]), *(len(row[index]) for row in rows)) + 2
+              for index in range(len(BENCHMARK_HEAD))]
+
+    def line(cells: Sequence[str], *, head: bool = False) -> str:
+        parts = []
+        for index, (cell, width) in enumerate(zip(cells, widths)):
+            text = f"{cell:>{width - 2}}  " if index in (2, 3, 5) else f"{cell:<{width}}"
+            if head:
+                text = screen.c("dim", text)
+            elif index == 0:
+                text = screen.c("b", text)
+            elif index == 5:
+                try:
+                    flagged = abs(float(cell)) > benchmark_tools.GAP_FLAG_POINTS
+                except ValueError:
+                    flagged = False
+                text = screen.c("y", text) if flagged else text
+            parts.append(text)
+        return "".join(parts).rstrip()
+
+    lines = [line(BENCHMARK_HEAD, head=True), *(line(row) for row in rows)]
+    missing = [name for name in benchmark_tools.SHARE_INPUTS
+               if not any(value is not None for value in state.approved.column(name) or [])]
+    if missing:
+        text = BENCHMARK_INPUTS.format(names=approved_columns.names_text(missing),
+                                       verb="is" if len(missing) == 1 else "are")
+        lines += [""] + [screen.c("y", screen.marks["flag"]) + " " + piece if number == 0
+                         else "  " + piece for number, piece in enumerate(
+                             textwrap.wrap(text, proposal_review.LINE_LIMIT
+                                           - proposal_review.CARD_LABEL - 6))]
+    # The block starts with one blank line and the thin rule (_block).
+    proposal_review._block(screen, "BENCHMARKS", lines)
+
+
+def review_question(screen: plan_page.Screen, state: RunState) -> str:
+    """The third part of the end of the run: the question of a review.
+
+    A name opens the card of that variable with its keys. The new decision
+    replaces the old one, and the later cards that read the variable run
+    again (recalculate). Then the question comes again. An unknown name
+    gives one line with the names that can be reviewed. Enter, an empty
+    line and the end of input go on to the do-file step. "end" after the
+    end of input at a card, else "done"."""
+    while True:
+        names = [name for name, item in state.reviews.items() if item.has_card()]
+        if not names:
+            return "done"
+        screen.blank()
+        answer = screen.ask(REVIEW_QUESTION, color=plan_page.theme.QUESTION_COLOR)
+        if answer is None:
+            screen.end_prompt_line()
+            return "done"
+        typed = proposal_review._terminal_text(answer).strip()
+        if not typed:
+            return "done"
+        match = next((name for name in names if name.casefold() == typed.casefold()),
+                     None)
+        if match is None:
+            _hanging(screen, REVIEW_NAMES, names)
+            continue
+        item = state.reviews[match]
+        before = item.identity()
+        if item.again() == "end":
+            return "end"
+        if recalculate(state, match, before) == "end":
+            return "end"
+
+
+def end_review(screen: plan_page.Screen, state: RunState) -> str:
+    """The end of the whole run, after the last card (Added 2026-10-26,
+    the end of the run): the skipped cards, the list of the cards of an
+    earlier run (earlier_review), the BENCHMARKS table and the question of
+    a review. "paused" when a card of earlier_review waits for a decision,
+    else "done". The end of input at a card keeps the decision of before,
+    and the run goes on to the do-file step."""
+    ended = skipped_review(screen, state) == "end"
+    if earlier_review(screen, state) == "paused":
+        return "paused"
+    benchmark_table(screen, state)
+    if not ended:
+        review_question(screen, state)
     return "done"
 
 
@@ -709,6 +1027,9 @@ class RunState:
         # attempt names of the Escape stops of each agent, from its phase
         # FILLS to its phase CARDS.
         self.filled: dict[str, tuple[Any, dict[str, Any], set[str]]] = {}
+        # CHANGED (2026-10-26, the end of the run): the review of each card
+        # of the run, in run order (CardReview). end_review reads them.
+        self.reviews: dict[str, CardReview] = {}
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -2105,6 +2426,35 @@ def _failure_record(attempt: Path) -> dict[str, Any] | None:
     return run_common._read_json(path, "attempt failure receipt")
 
 
+def adopt_missing(store: approved_columns.ApprovedColumns,
+                  attempt: Path | None) -> bool:
+    """Put the all-missing column of a card that the person set to missing
+    in the store of the run. True when the store holds that column now.
+
+    Added (2026-10-26, set to missing). The brief: "treat [m] like the
+    approval of an all-missing result: a later card that reads this variable
+    recalculates". Another attempt, and a record that does not load, give
+    False and change nothing. No model call and no write."""
+    if attempt is None:
+        return False
+    try:
+        found = proposal_review.missing_values(attempt)
+    except (proposal_review.ProposalReviewError, run_common.RunError,
+            OSError, ValueError, KeyError, TypeError):
+        return False
+    if found is None:
+        return False
+    values, identity = found
+    variable = Path(attempt).parent.parent.name
+    if store.identity(variable) == identity:
+        return True
+    try:
+        store.add(variable, values, identity)
+    except approved_columns.ApprovedColumnsError:
+        return False
+    return True
+
+
 def parent_state(survey: Path, state: RunState,
                  parent: str) -> code_cards.ParentState | None:
     """The decision of the parent of an automatic variable, or None while
@@ -2158,7 +2508,9 @@ def count_outcomes(survey: Path, state: RunState,
     card with a result is skipped, a skip of a "waits for" card is
     unresolved, and no decision is open (B2 plan, section 3.4).
     """
-    counts = {"approved": 0, "skipped": 0, "unresolved": 0, "open": 0}
+    # CHANGED (2026-10-26, set to missing): the count of the cards that the
+    # person set to missing.
+    counts = {"approved": 0, "missing": 0, "skipped": 0, "unresolved": 0, "open": 0}
     for variable in variables:
         parent = constructions.AUTOMATIC_PARENT.get(variable)
         if parent is not None:
@@ -2196,6 +2548,11 @@ def counts_text(counts: Mapping[str, int], stale: int = 0) -> str:
     approved = f"{counts['approved']} approved"
     if stale > 0:
         approved += f" ({stale} stale)"
+    # CHANGED (2026-10-26, set to missing): "N set to missing" follows the
+    # approved count when N is above 0. A run with no such card keeps its
+    # words.
+    if counts.get("missing", 0) > 0:
+        approved += f", {counts['missing']} set to missing"
     return (f"{approved}, {counts['skipped']} skipped, "
             f"{counts['unresolved']} unresolved, {counts['open']} open")
 
@@ -2526,6 +2883,11 @@ def run_agent(
         if state_record.decision == "approve" \
                 and state_record.next_action == "complete":
             return "approve"
+        # CHANGED (2026-10-26, set to missing): a card that the person set
+        # to missing is decided, as an approved card is.
+        if state_record.decision == "missing" \
+                and state_record.next_action == "complete":
+            return "missing"
         if state_record.decision == "skip":
             return "skip"
         # CHANGED (2026-10-06, Escape stops one variable): the card of a
@@ -3021,7 +3383,12 @@ def run_agent(
     def adopt(variable: str, attempt: Path) -> str:
         """Put the approved column of one attempt in the store, or write the
         unresolved card of a changed result or of a parent with no
-        approval."""
+        approval.
+
+        CHANGED (2026-10-26, set to missing): a card that the person set to
+        missing puts its all-missing column in the store, with no replay."""
+        if adopt_missing(store, attempt):
+            return approved_columns.ADDED
         kind, names = approved_columns.adopt(
             survey, payload_of(variable), attempt, store=store,
             section=section_of(variable), column_loader=loader_of(variable))
@@ -3653,6 +4020,13 @@ def run_agent(
                 continue
             if kind == "skip":
                 return "done"
+            # CHANGED (2026-10-26, set to missing): the all-missing column of
+            # a card set to missing goes in the store, as an approved column
+            # does, so a later card that reads the variable runs with it.
+            if kind == "missing":
+                if variable not in store:
+                    adopt_missing(store, attempt)
+                return "done"
             # S7 (B2): a version with no attempt gets its code attempt, or
             # the card that waits for its partner.
             if variable in schema_catalog.CODE_DERIVED and attempt is None:
@@ -3797,7 +4171,8 @@ def run_agent(
             # of a variable that an agent fills (conversation_for). The
             # branch that gave it the line of waits_converse is gone.
             decision = show_card(variable, attempt, state_record, converse)
-            if decision.decision in {"approve", "skip", "revised"}:
+            # CHANGED (2026-10-26, set to missing): "missing" is a decision.
+            if decision.decision in {"approve", "skip", "revised", "missing"}:
                 if decision.decision == "revised" and section == "TIER1":
                     return "reordered"
                 continue
@@ -4520,6 +4895,22 @@ def run_agent(
             return False
         return True
 
+    def keep_missing(new: Path) -> bool:
+        """Execute the copy of a card set to missing (free) and save its
+        decision again (Added 2026-10-26, set to missing)."""
+        if not (new / "proposal.json").is_file():
+            return False
+        try:
+            check(survey, payload, new)
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError) as error:
+            persist_failed_attempt(new, stage="execution", error=error)
+        try:
+            proposal_review.save_missing(new)
+        except proposal_review.ProposalReviewError:
+            return False
+        return True
+
     def carry_saved() -> None:
         """Keep the saved work of this agent for the rebuilt payload (Added
         2026-10-16, resume change). Free: no model call.
@@ -4599,6 +4990,15 @@ def run_agent(
                     noted += marked
                 else:
                     again += 1
+            elif kind == "missing":
+                # CHANGED (2026-10-26, set to missing): the copy of a card
+                # set to missing runs again (free) and keeps the decision.
+                if keep_missing(new):
+                    kept += 1
+                    noted += marked
+                    adopt_missing(store, new)
+                else:
+                    again += 1
         # The "waits for" skips name the parent attempt (code_cards.waits_id).
         for variable, (old, new) in copies.items():
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
@@ -4649,6 +5049,9 @@ def run_agent(
         names: list[str] = []
         if kind == "approve":
             words = "approved"
+        elif kind == "missing":
+            # CHANGED (2026-10-26, set to missing): the words of the list.
+            words = "set to missing"
         elif state_record.decision != "skip":
             words = "stopped with Esc (counts as skipped)"
         elif _origin(attempt) == WAITS_FOR:
@@ -4663,7 +5066,7 @@ def run_agent(
                            lambda name: name in store,
                            functools.partial(reopen, variable, attempt.name))
 
-    def reopen(variable: str, kept: str) -> str:
+    def reopen(variable: str, kept: str | None, *, restore: bool = False) -> str:
         """Show again one card that an earlier run decided (Added
         2026-10-20, the earlier decisions). Free: no model call.
 
@@ -4674,10 +5077,16 @@ def run_agent(
         that proposal. An approved variable leaves the store until its new
         decision. The new decision goes in the copy, and current.json names
         the copy; the old attempt keeps its record. It returns "paused" at
-        the end of input, else "done"."""
+        the end of input, else "done".
+
+        CHANGED (2026-10-26, the end of the run): ``kept`` None takes the
+        current attempt, whatever its name. With ``restore``, the end of
+        input names the attempt of before again (keep_before), so its
+        decision stays, and the result is "end"."""
         attempt, state_record = state_of(variable)
         kind = decided(state_record)
-        if attempt is None or attempt.name != kept or kind is None:
+        if attempt is None or (kept is not None and attempt.name != kept) \
+                or kind is None:
             screen.dim(EARLIER_GONE.format(variable=variable))
             return "done"
         source = attempt
@@ -4709,14 +5118,281 @@ def run_agent(
             while outcome == "reordered":
                 outcome = the_card(variable)
             if outcome == "paused":
+                if restore:
+                    keep_before(variable, attempt, kind)
+                    return "end"
                 return "paused"
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
                 if automatic(child, variable) == "paused":
-                    return "paused"
+                    return "end" if restore else "paused"
             return "done"
         finally:
             state.attempt = None
             live.close()
+
+    # CHANGED (2026-10-26, the end of the run): the review of the cards
+    # after the last card (end_review). Owner, 2026-10-26: "all skipped will
+    # be reviewed again in the end", "Then it should ask would you like to
+    # review other variables approved or set to missing? Understand?" and
+    # "if I approve the harmonization, then I realize I made a mistake.
+    # Can't I go back to it?". No model call, except an [s] that the person
+    # types on a card.
+
+    def keep_before(variable: str, old: Path, kind: str | None) -> None:
+        """The end of input on a card that the review opened again:
+        current.json names the attempt of before again, so its decision
+        stays, and the store gets its column back. Nothing else is
+        written."""
+        _point_current(survey, payload_of(variable), variable, old)
+        store.discard(variable)
+        try:
+            if kind == "missing":
+                adopt_missing(store, old)
+            elif kind == "approve":
+                approved_columns.adopt(
+                    survey, payload_of(variable), old, store=store,
+                    section=section_of(variable), column_loader=loader_of(variable))
+        except (approved_columns.ApprovedColumnsError, run_common.RunError,
+                proposal_review.ProposalReviewError, OSError, ValueError):
+            pass
+
+    def card_loop(variable: str) -> str:
+        """The card loop of one variable and the automatic cards after it:
+        "done" or "paused"."""
+        outcome = the_card(variable)
+        while outcome == "reordered":
+            outcome = the_card(variable)
+        if outcome == "paused":
+            return "paused"
+        for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+            if automatic(child, variable) == "paused":
+                return "paused"
+        return "done"
+
+    def review_again(variable: str) -> str:
+        """Show the card of one variable again, with all its keys. A decided
+        card gets a copy (reopen), so its new decision replaces the old one.
+        "end" at the end of input: the decision of before stays."""
+        attempt, state_record = state_of(variable)
+        if attempt is None:
+            screen.dim(NO_CARD.format(variable=variable))
+            return "done"
+        if decided(state_record) is None:
+            try:
+                return "end" if card_loop(variable) == "paused" else "done"
+            finally:
+                state.attempt = None
+                live.close()
+        return reopen(variable, None, restore=True)
+
+    def recheck(variable: str) -> str:
+        """Run the card of one variable again after a card that it reads got
+        a new decision, as the card pass does. An approval whose new result
+        is the same stays ("kept", one dim line). Another approval and a
+        skipped "waits for" card whose parents are approved now show the
+        card again. Any other card does not change ("kept"). "end" at the
+        end of input."""
+        attempt, state_record = state_of(variable)
+        kind = decided(state_record)
+        if attempt is None:
+            return "kept"
+        if kind == "skip" and state_record.decision == "skip" \
+                and _origin(attempt) == WAITS_FOR:
+            if waited_names(variable, attempt):
+                return "kept"
+            if variable in schema_catalog.CODE_COUNTED \
+                    or variable in schema_catalog.CODE_DERIVED:
+                # Code makes the variable from its parent at its card.
+                if variable in schema_catalog.CODE_COUNTED:
+                    count_step(variable, attempt)
+                else:
+                    version_step(variable, attempt)
+                try:
+                    if card_loop(variable) == "paused":
+                        keep_before(variable, attempt, kind)
+                        return "end"
+                    return "done"
+                finally:
+                    state.attempt = None
+                    live.close()
+            return reopen(variable, None, restore=True)
+        if kind != "approve":
+            return "kept"
+        try:
+            copy_root = _carried_attempt(survey, payload_of(variable), attempt,
+                                         section=section_of(variable),
+                                         variable=variable, marker=REOPENED_FROM)
+        except (proposal_runtime.ProposalRuntimeError,
+                proposal_transport.ProposalTransportError,
+                run_common.RunError, section_session.SectionSessionError,
+                payload_builder.PayloadBuildError, KeyError, TypeError, ValueError):
+            copy_root = None
+        store.discard(variable)
+        try:
+            if copy_root is not None and (copy_root / "proposal.json").is_file() \
+                    and keep_approval(variable, attempt, copy_root, state_record):
+                live.close()
+                screen.dim(KEPT_SAME.format(variable=variable))
+                return "kept"
+            if card_loop(variable) == "paused":
+                keep_before(variable, attempt, kind)
+                return "end"
+            return "done"
+        finally:
+            state.attempt = None
+            live.close()
+
+    def reads(variable: str, names: set) -> bool:
+        """True when the card of the variable reads one of the names: a
+        parent, an approved input of its result, or a name that it waits
+        for."""
+        attempt = state_of(variable)[0]
+        if attempt is None:
+            return False
+        found = set(store.parents(variable, proposal_of(model_attempt_of(attempt))))
+        try:
+            found |= set(proposal_review.approved_inputs(attempt))
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            pass
+        text = proposal_review._task_record(attempt).get(WAITS_FOR)
+        if isinstance(text, str):
+            found |= {name for name in re.split(r", | and ", text.strip()) if name}
+        partner = schema_catalog.VERSION_PARTNERS.get(variable)
+        if partner:
+            found.add(partner)
+        return bool(found & set(names))
+
+    def outcome_of(variable: str) -> str:
+        attempt = state_of(variable)[0]
+        if attempt is None:
+            return "open"
+        try:
+            return proposal_review.outcome(attempt)
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            return "open"
+
+    def reason_of(variable: str) -> str:
+        """The short reason of a skipped card: the words of its verdict."""
+        attempt = state_of(variable)[0]
+        try:
+            checker = proposal_review._read_checker(attempt) if attempt else None
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            checker = None
+        return verdict_words(checker.get("status") if isinstance(checker, Mapping)
+                             else None)
+
+    def group_again(members: Sequence[str]) -> tuple[str, tuple[str, ...]]:
+        """Show the group card of the skipped members of a group again, and
+        give the result with the names of the members on that card. A member
+        that code did not build is not on the group card; it shows its own
+        card. The skip of each member stays at the end of input."""
+        roots: list[Path] = []
+        names: list[str] = []
+        for name in members:
+            attempt, record = state_of(name)
+            if attempt is not None and record is not None \
+                    and record.decision == "skip" and record.next_action == "review" \
+                    and _origin(attempt) == code_built.CODE_BUILT:
+                roots.append(attempt)
+                names.append(name)
+        if not roots:
+            return "done", ()
+        try:
+            if code_cards.review_group(roots, screen=screen) == "paused":
+                return "end", tuple(names)
+            for name in members:
+                if name in variables and card_loop(name) == "paused":
+                    return "end", tuple(names)
+            return "done", tuple(names)
+        finally:
+            state.attempt = None
+            live.close()
+
+    def automatic_review(child: str, parent: str) -> CardReview:
+        """The review of one automatic card.
+
+        CHANGED (2026-10-27, the review of an automatic card): its card
+        shows again with all its keys, whatever its decision, and a new
+        decision replaces the old one (code_cards.automatic_step with
+        ``again``). Before, an approval or a missing.json showed one line
+        that sent the person to the parent, and the parent review kept the
+        approval when its numbers did not change. Owner, 2026-10-26: "if I
+        approve the harmonization, then I realize I made a mistake. Can't I
+        go back to it?"."""
+
+        def found() -> code_cards.ParentState | None:
+            try:
+                return parent_state(survey, state, parent)
+            except (run_common.RunError, proposal_review.ProposalReviewError,
+                    OSError, ValueError):
+                return None
+
+        def outcome() -> str:
+            held = found()
+            try:
+                return code_cards.automatic_outcome(survey, child, held) \
+                    if held is not None else "open"
+            except (code_cards.CodeCardsError, OSError, ValueError):
+                return "open"
+
+        def again() -> str:
+            held = found()
+            if held is None:
+                screen.dim(NO_CARD.format(variable=child))
+                return "done"
+            live.done()
+            state.attempt = None
+            return "end" if code_cards.automatic_step(
+                survey, child, held, inputs=automatic_inputs(), screen=screen,
+                again=True) == "paused" else "done"
+
+        def recheck_child() -> str:
+            if found() is None:
+                return "kept"
+            live.done()
+            state.attempt = None
+            return "end" if automatic(child, parent) == "paused" else "done"
+
+        def reason() -> str:
+            held = found()
+            if held is None or held.decision != "approved":
+                return verdict_words(None)
+            folder = code_cards.record_folder(survey, child, held)
+            try:
+                status = json.loads((folder / code_cards.CHECKER).read_text(
+                    encoding="utf-8")).get("status")
+            except (OSError, ValueError):
+                status = None
+            return verdict_words(status)
+
+        def identity() -> Any:
+            held = found()
+            return None if held is None else (held.decision, held.attempt, outcome())
+
+        return CardReview(child, outcome, reason, lambda: found() is not None, again,
+                          lambda names: parent in names, recheck_child, identity)
+
+    def register_reviews() -> None:
+        """One CardReview for each variable of the agent and each automatic
+        variable after it, in card order (Added 2026-10-26, the end of the
+        run)."""
+        for name in variables:
+            group = next((tuple(members) for members in (code_built.CONSTANTS,
+                                                         code_built.KEYS)
+                          if name in members), ())
+            state.reviews[name] = CardReview(
+                name, functools.partial(outcome_of, name),
+                functools.partial(reason_of, name),
+                functools.partial(lambda item: state_of(item)[0] is not None, name),
+                functools.partial(review_again, name),
+                functools.partial(reads, name),
+                functools.partial(recheck, name),
+                functools.partial(store.identity, name),
+                group=group,
+                again_group=functools.partial(group_again, group) if group else None,
+                attempt=functools.partial(lambda item: state_of(item)[0], name))
+            for child in schema_catalog.AUTOMATIC_AFTER.get(name, ()):
+                state.reviews[child] = automatic_review(child, name)
 
     # CHANGED (2026-10-05, option B): the_route_step is gone. It ran the
     # lstatus session of the pilot loop (lstatus_pilot.run) between the
@@ -4735,6 +5411,9 @@ def run_agent(
         remaining = set(variables)
         card_order = variables
         reorder = section == "TIER1"
+        # CHANGED (2026-10-26, the end of the run): the review of each card,
+        # for the review at the end of the whole run.
+        register_reviews()
         # CHANGED (2026-10-20, the earlier decisions): the decided attempt
         # of each variable before its card, so a card that an earlier run
         # decided, and that shows no card now, goes on the list of
@@ -4770,6 +5449,8 @@ def run_agent(
                 if found is not None and found.name == before[variable] \
                         and kind is not None:
                     state.earlier.append(earlier_card(variable, found, record, kind))
+                    if variable in state.reviews:
+                        state.reviews[variable].earlier = True
             # Step 8 (B2): the automatic cards after their parent.
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
                 if automatic(child, variable) == "paused":
@@ -4853,12 +5534,22 @@ def run_agent(
         # The approvals of an earlier pass, in card order (free).
         # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
         # approved card, "<variable>, approved card <i> of <n>".
+        # CHANGED (2026-10-26, set to missing): a card set to missing puts its
+        # all-missing column in the store at its place in card order (free),
+        # so a later approval that read it replays with it.
         replayed = [variable for variable in variables
                     if variable not in store
                     and decided(state_of(variable)[1]) == "approve"]
-        for number, variable in enumerate(replayed, 1):
+        number = 0
+        for variable in variables:
+            if variable in store:
+                continue
             attempt, state_record = state_of(variable)
-            if variable not in store and decided(state_record) == "approve":
+            kind = decided(state_record)
+            if kind == "missing":
+                adopt_missing(store, attempt)
+            elif kind == "approve" and variable in replayed:
+                number += 1
                 live.step("replaying, free", f"{variable}, approved card "
                           f"{number} of {len(replayed)}")
                 adopt(variable, attempt)
@@ -5072,9 +5763,12 @@ def replay_earlier(
                                                       variable=variable)
                 if attempt is None:
                     continue
-                approved_columns.adopt(
-                    survey, payload, attempt, store=store,
-                    section=agent.code, column_loader=loader)
+                # CHANGED (2026-10-26, set to missing): a card set to
+                # missing gives its all-missing column.
+                if not adopt_missing(store, attempt):
+                    approved_columns.adopt(
+                        survey, payload, attempt, store=store,
+                        section=agent.code, column_loader=loader)
                 if variable in store:
                     state.payloads[variable] = payload
                     state.payload_sections[variable] = agent.code
@@ -5120,6 +5814,13 @@ def replay_saved(
                     attempt = run_common._current_attempt(survey, payload, variable=variable)
                     if attempt is None:
                         continue
+                    # CHANGED (2026-10-26, set to missing): a card set to
+                    # missing gives its all-missing column at once; it reads
+                    # no parent.
+                    if adopt_missing(state.approved, attempt):
+                        state.payloads[variable] = payload
+                        state.payload_sections[variable] = code
+                        break
                     if approved_columns.approval_identity(attempt) is not None:
                         proposal = run_common._read_json(attempt / "proposal.json",
                                                          "approved proposal")

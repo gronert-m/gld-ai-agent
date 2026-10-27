@@ -71,22 +71,15 @@ Q3 = {"id": "Q3", "printed_id": "Q3", "page": 2,
       "text_en": "Did you look for work in the last four weeks?",
       "options": [{"code": 1, "text_en": "Yes"}, {"code": 2, "text_en": "No"}],
       "applies_if": {"input": {"question_id": "Q1"}, "operator": "eq", "value": 2}}
-HEADER = "   questionnaire" + " " * 32 + "conclusion"
 
 
 def eq(question, value):
     return {"input": {"question_id": question}, "operator": "eq", "value": value}
 
 
-def chains(lines):
-    """The chain of each route as one text, with its spaces joined."""
-    rows: list[list[str]] = []
-    for line in lines[1:]:
-        if line[:1].isdigit():
-            rows.append([])
-        if rows and line.strip() and not line.startswith("   otherwise"):
-            rows[-1].append(line[3:48])
-    return [" ".join(" ".join(row).split()) for row in rows]
+# CHANGED (2026-10-26, screen layout): HEADER and chains() are gone. They
+# read the table of the questionnaire part, which the LOGIC layout of the
+# approved mockup replaced. The tests compare the lines of the new layout.
 
 
 class ChainTests(unittest.TestCase):
@@ -105,15 +98,28 @@ class ChainTests(unittest.TestCase):
                                       self.proposal)
 
     def test_the_geo_route_2_gives_one_short_chain(self):
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result comes first, in bold, on the line of
+        # the route number; "then" takes the place of the arrow; a wrapped
+        # line starts under the text of its bullet; and the first mention of
+        # a question keeps its whole wording, with no "..." (the screen rule
+        # S6). It was a table with the column "conclusion" and the wording
+        # cut at 40 characters. Owner, 2026-10-26: "use bullet points or
+        # whatever ... and add white space".
         self.proposal["questions"] += [A5, G1, G10]
         lines = self.lines({"all": [eq("G1", 1), eq("G10", 1)]}, value=2)
         self.assertEqual([
-            HEADER,
-            '1  G1 "Did you try to find any paid job or..."  unemployed (2)',
-            '     = Yes  ->  G10 "If it depends on you, can',
-            '     you start..." = Yes',
+            "questionnaire",
             "",
-            "   otherwise" + " " * 36 + "no labor status",
+            "1   unemployed (2)",
+            '      * G1 "Did you try to find any paid job or start your own business '
+            'during the',
+            '        last 4 weeks? For Interviewer! Read all answers." = Yes, then G10 '
+            '"If it',
+            '        depends on you, can you start working within the next two weeks?" '
+            '= Yes',
+            "",
+            "otherwise   no labor status",
         ], lines)
 
     def test_no_chain_repeats_a_question_rule(self):
@@ -133,13 +139,22 @@ class ChainTests(unittest.TestCase):
             {"any": [{"all": [eq("Q2", 1), {"any": [eq("Q1", 1), eq("Q3", 1)]}]},
                      eq("Q3", 2)]},
             {"all": [{"all": [eq("Q2", 2)]}, {"any": [eq("Q1", 1), eq("Q1", 2)]}]})
+        # CHANGED (2026-10-26, screen layout): each "or" alternative at the
+        # top is its own bullet, and "then" takes the place of the arrow, so
+        # the outer parentheses go. The words do not change. It was one
+        # chain text for each route.
         self.assertEqual([
-            '((Q1 "Did you work on your farm for at..." = Yes or Q3 "Did you '
-            'look for work in the last..." = Yes) -> Q2 "Was production '
-            'mainly for sale?" = Yes) or Q3 = No',
+            "questionnaire", "", "1   employed (1)",
+            '      * (Q1 "Did you work on your farm for at least one hour?" = Yes or '
+            'Q3 "Did you',
+            '        look for work in the last four weeks?" = Yes), then Q2 "Was '
+            'production',
+            '        mainly for sale?" = Yes',
+            "      * or Q3 = No", "", "2   employed (1)",
             # An all inside an all joins its parent. One question with two
             # answers is one group: "Q1 = Yes or No".
-            "(Q1 = Yes or No) -> Q2 = No"], chains(lines))
+            "      * (Q1 = Yes or No), then Q2 = No", "",
+            "otherwise   no labor status"], lines)
 
     def test_a_long_chain_shows_whole(self):
         # CHANGED (2026-10-01, B4b item 24): the test asserted that the row
@@ -156,17 +171,21 @@ class ChainTests(unittest.TestCase):
             eq("Q1", 1), eq("Q2", 1),
             {"input": {"question_id": "Q3"}, "operator": "in",
              "value": list(range(1, 9))}]}, eq("Q1", 2))
-        row = lines[1:lines.index("")]
+        # CHANGED (2026-10-26, screen layout): the route has its own lines
+        # after a blank line, the result first, and each answer of the last
+        # question is one sub bullet. The card adds 13 columns before a line
+        # of LOGIC, so a line has at most 84 columns: 97 in all. It was a
+        # table row of 75 columns at most.
+        start = lines.index("1   employed (1)")
+        row = lines[start:lines.index("", start)]
         self.assertGreater(len(row), 4)
         self.assertFalse(any(line.endswith("...") for line in row), row)
-        joined = " ".join(" ".join(line[3:48].split()) for line in row)
         for code in range(1, 9):
-            self.assertIn(f"A long printed answer number {code}", joined)
-        self.assertTrue(row[0].endswith("employed (1)"), row[0])
+            self.assertIn(f"          - A long printed answer number {code}", row)
         self.assertFalse(any("employed" in line for line in row[1:]))
-        # The card adds 13 columns before a table line: 88 in all.
-        self.assertTrue(all(len(line) <= 75 for line in lines))
-        self.assertIn("2  Q1 = No", "\n".join(lines))
+        self.assertTrue(all(len(line) <= review.LOGIC_WIDTH for line in lines))
+        self.assertEqual(["2   employed (1)", "      * Q1 = No"],
+                         lines[lines.index("2   employed (1)"):][:2])
 
     def test_an_unresolved_logic_is_not_stated(self):
         unresolved = {"unresolved": True, "reason": "The form is unreadable."}
@@ -175,7 +194,10 @@ class ChainTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(2, text.count("flag not stated"))
         # A route that is not stated does not use the first mention of Q1.
-        self.assertIn('3  Q1 "Did you work on your farm', text)
+        # CHANGED (2026-10-26, screen layout): the condition is a bullet
+        # under the line of its route number (the LOGIC mockup). It was
+        # "3  Q1 ..." on the line of the number.
+        self.assertIn('3   employed (1)\n      * Q1 "Did you work on your farm', text)
 
 
 class SeparatorTests(CardFixture, unittest.TestCase):

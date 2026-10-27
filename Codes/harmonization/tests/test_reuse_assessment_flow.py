@@ -258,9 +258,12 @@ class AssessmentFlowTests(ReuseCase):
         self.assertIn("urban: Find will check its source", text)
         self.assertIsNone(self.record("urban"))
         self.assertNotIn("URB_NEW", text.split("Geography (GEO) 2/2 - urban")[1])
-        self.assertEqual(1, text.count("REUSE      recommendation"))
+        # CHANGED (2026-10-26, screen layout): each point of REUSE is a
+        # bullet, and its tag word stands in a column of 16 with no colon.
+        self.assertEqual(1, text.count("REUSE      * recommendation"))
         self.assertEqual(reuse_cards.RUN_LINES["fill"], self.record("subnatid1")["run"])
-        self.assertEqual(1, text.count("run: Fill got the assessed sources, and Find did not run."))
+        self.assertEqual(1, text.count("* run             Fill got the assessed sources, "
+                                       "and Find did not run."))
 
     def test_a_reused_code_card_says_that_code_built_it(self):
         self.write_assessed(self.assessed(SUBNATID1, "reuse", execution="code"),
@@ -268,8 +271,11 @@ class AssessmentFlowTests(ReuseCase):
         code, lines, _ = self.run_geo(None, "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn("run: Code built this card from the previous construction.", text)
-        self.assertIn("run: No Find and no Fill ran for this variable.", text)
+        # CHANGED (2026-10-26, screen layout): each point of REUSE is a
+        # bullet, and its tag word stands in a column of 16 with no colon.
+        self.assertIn("* run             Code built this card from the previous "
+                      "construction.", text)
+        self.assertIn("* run             No Find and no Fill ran for this variable.", text)
 
     def test_a_find_fill_card_says_that_find_chose_the_sources(self):
         self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN, "find_fill"))
@@ -277,7 +283,10 @@ class AssessmentFlowTests(ReuseCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(reuse_cards.RUN_LINES["find"], self.record("urban")["run"])
-        self.assertIn("run: Find chose the sources, as the assessment recommends.", text)
+        # CHANGED (2026-10-26, screen layout): each point of REUSE is a
+        # bullet, and its tag word stands in a column of 16 with no colon.
+        self.assertIn("* run             Find chose the sources, as the assessment "
+                      "recommends.", text)
 
     def test_a_find_fill_card_with_no_source_says_that_find_found_none(self):
         self.write_assessed(self.assessed(SUBNATID1), self.assessed(URBAN, "find_fill"))
@@ -325,7 +334,10 @@ class AssessmentFlowTests(ReuseCase):
         self.assertEqual("SettlementType",
                          context["recommendation"]["new_sources"][0]["source"]["variable"])
         self.assertEqual("assembly", context["recommendation"]["shared_setup"][0]["kind"])
-        self.assertIn("new source: SettlementType (better source): It records the", text)
+        # CHANGED (2026-10-26, screen layout): each point of REUSE is a
+        # bullet, and its tag word stands in a column of 16 with no colon.
+        self.assertIn("* new source      SettlementType (better source): It records "
+                      "the", text)
         self.assertIn("shared setup (assembly): The person file now holds the area.", text)
         self.assertNotIn("new_sources", script.sessions[0]["opening"]["evidence"]["shortlist"]
                          ["subnatid1"]["reuse_context"]["recommendation"])

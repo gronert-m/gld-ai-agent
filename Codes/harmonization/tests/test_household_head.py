@@ -606,8 +606,12 @@ class TheCardTests(unittest.TestCase):
                          lines[at + 7].strip())
         self.assertEqual("universe       everyone", lines[at + 8].strip())
         self.assertTrue(lines[at + 9].lstrip().startswith("people asked "))
-        notes = [line for line in lines if "head rule:" in line]
-        self.assertEqual(["NOTES      " + review.HEAD_RULE_NOTE], notes)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        tag, rest = review.HEAD_RULE_NOTE.split(": ", 1)
+        notes = [line for line in lines if line.startswith("NOTES")]
+        self.assertEqual([f"NOTES      * {tag}  {rest}"], notes)
         self.assertLessEqual(len(review.HEAD_RULE_NOTE),
                              review.LINE_LIMIT - review.CARD_LABEL - 4)
         saved = json.loads((root / review.RESULT_RECORD).read_text())

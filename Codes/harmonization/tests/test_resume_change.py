@@ -384,7 +384,13 @@ class TheYesTests(ResumeCase):
                       "new inputs gave another result.", lines)
         self.assertIn("GEO: 1 decided card kept and checked again for free.", lines)
         # The NOTES of the urban card flag the other numbers.
-        self.assertIn(f"NOTES      flag {proposal_review.CARRIED_CHANGED}", lines)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        # The note wraps under its first letter, so the words are read with
+        # the line breaks joined.
+        self.assertIn(f"NOTES * flag {proposal_review.CARRIED_CHANGED}",
+                      " ".join(" ".join(lines).split()))
         self.assertEqual("approve", decision_of(self.work, "subnatid1"))
         self.assertIsNone(decision_of(self.work, "urban"))
         self.assertEqual("approve", decision_of(self.work, "age"))

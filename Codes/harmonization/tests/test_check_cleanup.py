@@ -597,7 +597,9 @@ class RenderNoteTests(unittest.TestCase):
         shown, lines = screen()
         review.render_review(shown, root)
         text = ' '.join(' '.join(lines).split())
-        self.assertEqual(1, text.count('Stata: The Stata template cannot write'))
+        # CHANGED (2026-10-26, screen layout): the note is a bullet, and its
+        # tag stands in its column with no colon (the NOTES mockup).
+        self.assertEqual(1, text.count('Stata The Stata template cannot write'))
         self.assertIn('NOTES', text)
 
     def test_a_writable_proposal_has_no_note(self):

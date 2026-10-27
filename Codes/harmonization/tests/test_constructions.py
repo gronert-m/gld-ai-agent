@@ -805,8 +805,12 @@ class CodeBuiltCardTests(unittest.TestCase):
         code, lines = self.case.front_door(self.run_tests.Script(), "yes", "a", None)
         self.assertEqual(2, code)
         # The model card of urban shows [s].
+        # CHANGED (2026-10-26, set to missing): [m] follows [k], and the row
+        # of five keys breaks before [c]. Owner, 2026-10-26: "a s k c and m
+        # for missing".
         self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
-                      "[c] show the harmonization code", "\n".join(lines))
+                      "[m] set to missing\n[c] show the harmonization code",
+                      "\n".join(lines))
         attempt = self.code_urban()
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual(("code_built", "from the invented value labels of Urban_Rural"),
@@ -819,8 +823,12 @@ class CodeBuiltCardTests(unittest.TestCase):
         # options in screen report".
         self.assertRegex(text, r"(?m)^ {11}computed by code$")
         self.assertNotIn("proposal: proposed", text)
-        self.assertIn("basis: from the invented value labels of Urban_Rural", text)
-        self.assertIn("[a] approve   [k] skip   [c] show the harmonization code", text)
+        # CHANGED (2026-10-26, screen layout and set to missing): the note
+        # is a bullet with its tag in its column (the NOTES mockup), and [m]
+        # follows [k]. It was "basis: from ..." and "[k] skip   [c] ...".
+        self.assertIn("* basis   from the invented value labels of Urban_Rural", text)
+        self.assertIn("[a] approve   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", text)
         self.assertNotIn("spawn agent", text)
         self.assertEqual(2, text.count(review.CODE_BUILT_NO_SPAWN))
         self.assertIn("urban approved", text)

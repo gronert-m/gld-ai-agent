@@ -20,6 +20,71 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The card screen: the key [m], the end of the run and a clearer layout (hash: pending)
+
+What changed: five things on the screen of a harmonization run.
+
+- Every card that shows [k] now shows [m] "set to missing" after it. The
+  keys come in the order [a] approve, [s] spawn agent, [k] skip, [m] set to
+  missing, [c] show the harmonization code. [m] means that the variable is
+  missing in this survey. It makes no model call and asks no other
+  question. The decision is **set to missing**: it is final like an
+  approval, and the counts, the resume and the card log treat it as
+  decided. A later card that reads the variable runs with a blank column.
+  The do-file writes the variable as missing, with the comment "set to
+  missing by the reviewer".
+- After the last card, each card with a result that you skipped in this
+  run shows again, in run order, with all its keys. One line gives the
+  count, and one bullet names each skipped variable with its short reason.
+  A card that you skip again stays skipped, and the do-file leaves it
+  empty. An unresolved card that you skipped counts as unresolved, as
+  before, so it does not show again. Type its name at the question to
+  open it.
+- Then a BENCHMARKS table lists the stored published figures of the
+  approved variables, beside ours and the gap. It uses only stored
+  figures: no lookup and no network call. One line says so when the
+  approved weight or age is missing.
+- Then the run asks: "Would you like to review other variables, approved
+  or set to missing? Type a name, or press Enter to make the do-file:". A
+  name opens the card of that variable with its keys, and the new decision
+  replaces the old one. A later card that reads the variable runs again:
+  an approval with the same numbers stays, and another card shows again
+  for your decision. Enter goes on to the do-file, as before. A run with
+  no keyboard answers with Enter.
+- The question also opens the card of a variable that code computes from
+  its parent (educat5, educat4, industrycat4 and occup_skill), when it is
+  approved or set to missing. Before, the name gave one line that sent you
+  to the parent, so an approval of such a card could not change. The old
+  decision record moves to the folder `replaced` beside the new one, and
+  the card log still shows it.
+
+The layout of the cards changed too. NOTES gives one bullet for each
+note, with its tag word (needed, limit, basis) in blue and one blank line
+between two notes. LOGIC gives each route a block: the number and the
+result first, in bold, then one bullet for each "or" alternative, "then"
+for a follow-up question, and one sub bullet for each answer of a list. A
+long line wraps under its first letter, and a blank line comes before the
+thin rule of each block. The plain screen has the same layout with no
+color.
+
+No card text ends with "..." now. A long card title wraps inside its box,
+under the first variable name. A long code label, column name, value or
+basis wraps inside its column of the table, and the next line starts under
+the label after the code. This covers the recode tables, the MAP rows, the
+NUMBERS labels, the constants card and the keys card.
+
+Why: the owner asked for it on 2026-10-26: "a s k c and m for missing",
+"all skipped will be reviewed again in the end", "if I approve the
+harmonization, then I realize I made a mistake. Can't I go back to it?",
+and "I want the outputs in the screen to have some white space ... use
+bullet points or whatever". The rule of no "..." is his from 2026-10-08:
+"we don't like trunctation.... dont put ...".
+
+What you see differently: a fifth key on every card, the review of the
+skipped cards, the table and the question after the last card, the count
+"N set to missing" in the summary line when N is above 0, the new NOTES
+and LOGIC layout, and whole text in place of "..." on the cards.
+
 ## The whole run fills every agent first and shows all cards at the end (hash: pending)
 
 What changed: the whole run (`harmonization "<survey>"` with no

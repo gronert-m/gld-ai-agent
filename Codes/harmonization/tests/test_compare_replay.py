@@ -295,6 +295,10 @@ class TheReplayTests(rf.RunCase):
                 # part of the stored series, do you want to use tokens to
                 # read?".
                 answer = "yes"
+            # CHANGED (2026-10-26, the end of the run): Enter at the question
+            # of a review after the last card, so the run goes on to its end.
+            elif prompt.startswith(survey_run.section_run.REVIEW_QUESTION):
+                answer = ""
             else:
                 name = prompt.rstrip().rsplit(" ", 1)[0]
                 if name in ("educat7", "lstatus") and name not in asked:

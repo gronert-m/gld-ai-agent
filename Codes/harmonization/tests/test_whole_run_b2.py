@@ -179,6 +179,11 @@ class WholeRunB2Tests(rf.RunCase):
             # goes away."
             if prompt.startswith("Type reviewed"):
                 raise AssertionError("The Type reviewed prompt is gone (B4b item 15).")
+            # CHANGED (2026-10-26, the end of the run): Enter at the question
+            # of a review after the last card, so the run goes on to its end.
+            # A skipped card that shows again gets [k] again.
+            elif prompt.startswith(survey_run.section_run.REVIEW_QUESTION):
+                answer = ""
             else:
                 name = prompt.rstrip().rsplit(" ", 1)[0]
                 answer = "a" if name in APPROVE and name not in asked else "k"
@@ -296,7 +301,10 @@ class WholeRunB2Tests(rf.RunCase):
         # CHANGED (2026-10-04, build D2b): the basis of the version is on the
         # pair card ("version basis: ..."); the test read the card of
         # isic_version. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
-        self.assertIn("version basis: the 2 distinct codes fully match isic_4", card)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("* version basis  the 2 distinct codes fully match isic_4",
+                      card)
         self.assertIn("isic_version approved", text)
         card = " ".join(self.card(text, "industrycat10").split())
         self.assertIn("industrycat10 from industrycat_isic (isic_4)", card)
@@ -304,7 +312,9 @@ class WholeRunB2Tests(rf.RunCase):
                       "another group, 0 not in the map", card)
         # CHANGED (2026-10-04, build D2b): the basis of isco_version is on the
         # pair card of occup_isco. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
-        self.assertIn("version basis: the 2 distinct codes fully match isco_2008",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("* version basis  the 2 distinct codes fully match isco_2008",
                       self.card(text, "occup_isco"))
         self.assertIn("isco_version approved", text)
         self.assertIn("occup from the first digit of occup_isco (isco_2008)",

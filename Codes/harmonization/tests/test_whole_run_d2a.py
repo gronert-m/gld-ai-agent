@@ -115,7 +115,9 @@ class WholeRunD2aTests(unittest.TestCase):
                       "hhid", card)
         self.assertRegex(card, r"\n +1 +1 +8\.3%\n +2 +4 +33\.3%\n +3 +3 +25\.0%\n"
                                r" +4 +4 +33\.3%\n")
-        self.assertIn("basis: counted by code from the approved hhid, with no model "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("* basis   counted by code from the approved hhid, with no model "
                       "call", card)
         self.assertRegex(card, r"\n +1 +1 +1\n +2 +2 +4\n +3 +1 +3\n +4 +1 +4\n")
         self.assertRegex(card, r"\n +households +5\n")
@@ -159,7 +161,10 @@ class WholeRunD2aTests(unittest.TestCase):
                 card = self.card(text, variable)
                 self.assertIn(BUILT_FROM[variable], card)
                 self.assertNotIn("the proposal uses", card)
-                self.assertIn("routes: ", card)
+                # CHANGED (2026-10-26, screen layout): the note is a bullet, and its tag
+                # stands in its column with no colon (the NOTES mockup), so both
+                # directions look for "* routes  ". It was "routes: ".
+                self.assertIn("* routes  ", card)
                 self.assertEqual(
                     "several questions",
                     self.result(variable)["diagnostics"]["classification"]["kind"])
@@ -204,6 +209,10 @@ class WholeRunD2aTests(unittest.TestCase):
         card = self.card(text, "underemployment")
         self.assertIn("recode more_hours to underemployment", card)
         self.assertNotIn("built from", card)
+        # CHANGED (2026-10-26, screen layout): the note is a bullet, and its tag
+        # stands in its column with no colon (the NOTES mockup), so both
+        # directions look for "* routes  ". It was "routes: ".
+        self.assertNotIn("* routes  ", card)
         self.assertNotIn("routes: ", card)
         self.assertIn("availability is not needed", " ".join(card.split()))
         self.assertIn("template line: underemployment is blank where lstatus is "

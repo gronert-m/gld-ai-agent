@@ -513,6 +513,11 @@ def named_answers(answers):
     asked: list[str] = []
 
     def ask(prompt):
+        # CHANGED (2026-10-26, the end of the run): Enter at the question of
+        # a review after the last card, so the run goes on to its end.
+        if prompt.startswith(section_run.REVIEW_QUESTION):
+            lines.append(prompt)
+            return ""
         name = prompt.split(" ")[0]
         asked.append(name)
         if len(asked) > 100:

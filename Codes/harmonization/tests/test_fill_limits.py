@@ -252,9 +252,11 @@ class StoppedCardTests(unittest.TestCase):
             card = "\n".join(card_tests.card_of(lines, variable))
             self.assertIn(NOT_LOOKED_LIMIT, card_tests.logic(
                 card_tests.card_of(lines, variable)))
-            self.assertIn("needed: A fill that reaches this variable ([s] on the "
+            # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+            # short tag stands in its column with no colon (the NOTES mockup).
+            self.assertIn("* needed  A fill that reaches this variable ([s] on the "
                           "card).", card)
-            self.assertIn(f"limit: Not looked at: the fill reached its {LIMIT}-request "
+            self.assertIn(f"* limit   Not looked at: the fill reached its {LIMIT}-request "
                           "limit.", card)
             self.assertIn(review.UNRESOLVED_FLAG, card)
             task = self.task(variable)

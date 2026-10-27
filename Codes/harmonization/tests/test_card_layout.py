@@ -328,21 +328,33 @@ class TheWholeLogicTests(unittest.TestCase):
         route["explanation"] = explanation
         route["substitutes"] = [{"kind": "provided", "source_ids": ["q1"]}]
         lines = review._logic_lines(self.shown, proposal["construction"], proposal)
-        start = next(index for index, line in enumerate(lines)
-                     if line.startswith("1  q1 == 1"))
-        end = lines.index("", start)
-        cells = [line[30:60].strip() for line in lines[start:end]]
-        self.assertEqual("provided: q1. " + explanation, " ".join(cells))
+        # CHANGED (2026-10-26, screen layout): the data part has the layout
+        # of the LOGIC mockup: the GLD value first, then the words of the
+        # agent under it, wrapped under their first letter, then the
+        # condition as a bullet. It was a table with the column
+        # "interpretation" of 30 columns. A line has at most 84 columns now.
+        start = lines.index("1   lstatus = 1")
+        end = lines.index("      * q1 == 1 & q2 == 1", start)
+        words = [line.strip() for line in lines[start + 1:end]]
+        self.assertTrue(all(line.startswith(" " * review.ROUTE_TEXT)
+                            for line in lines[start + 1:end]))
+        self.assertEqual("provided: q1. " + explanation, " ".join(words))
         self.assertFalse(any(line.rstrip().endswith("...") for line in lines))
-        self.assertTrue(all(len(line) <= 75 for line in lines))
+        self.assertTrue(all(len(line) <= review.LOGIC_WIDTH for line in lines))
 
     def test_a_short_interpretation_keeps_its_lines(self):
         # The other direction: the fixture's short explanation gives the
         # same line as before B4b.
         proposal = self.case.proposal
         lines = review._logic_lines(self.shown, proposal["construction"], proposal)
-        self.assertIn("1  q1 == 1 & q2 == 1          One synthetic employment"
-                      "      lstatus == 1", lines)
+        # CHANGED (2026-10-26, screen layout): the route of the data part in
+        # the layout of the LOGIC mockup. It was the table row "1  q1 == 1 &
+        # q2 == 1   One synthetic employment   lstatus == 1".
+        start = lines.index("1   lstatus = 1")
+        self.assertEqual(["1   lstatus = 1",
+                          "    One synthetic employment path requiring work and "
+                          "market orientation.",
+                          "      * q1 == 1 & q2 == 1"], lines[start:start + 3])
 
     def test_a_long_chain_shows_whole(self):
         chain = chain_tests.ChainTests(methodName="test_a_long_chain_shows_whole")
@@ -356,12 +368,15 @@ class TheWholeLogicTests(unittest.TestCase):
             chain_tests.eq("Q1", 1), chain_tests.eq("Q2", 1),
             {"input": {"question_id": "Q3"}, "operator": "in",
              "value": list(range(1, 9))}]})
-        row = lines[1:lines.index("")]
+        # CHANGED (2026-10-26, screen layout): the route has its own lines
+        # after a blank line, and each answer of the last question is one sub
+        # bullet (the LOGIC mockup). It was one table row.
+        start = lines.index("1   employed (1)")
+        row = lines[start:lines.index("", start)]
         self.assertGreater(len(row), 4)
         self.assertFalse(any(line.endswith("...") for line in row))
-        joined = " ".join(" ".join(line[3:48].split()) for line in row)
         for code in range(1, 9):
-            self.assertIn(f"A long printed answer number {code}", joined)
+            self.assertIn(f"          - A long printed answer number {code}", row)
         self.assertFalse(hasattr(review, "CHAIN_LINE_LIMIT"))
 
 

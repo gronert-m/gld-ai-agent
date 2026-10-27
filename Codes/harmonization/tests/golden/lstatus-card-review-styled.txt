@@ -10,26 +10,31 @@
 
   [36mWHAT       [0mLabor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
   [36m           [0mproposal: partial
+
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mSOURCE     [0msource variable kind            question                            page
   [36m           [0mq1              raw answer      Q1 "Did you work on your farm for   1
   [36m           [0m                                at least one hour?"
   [36m           [0mq2              raw answer      Q2 "Was production mainly for       1
   [36m           [0m                                sale?"
+
   [2m──────────────────────────────────────────────────────────────────[0m
-  [36mLOGIC      [0m   questionnaire                                conclusion
-  [36m           [0m1  Q1 "Did you work on your farm for at..." =   employed (1)
-  [36m           [0m     Yes  →  Q2 "Was production mainly for
-  [36m           [0m     sale?" = Yes
+  [36mLOGIC      [0mquestionnaire
   [36m           [0m
-  [36m           [0m   otherwise                                    no labor status
+  [36m           [0m1   [1memployed (1)[0m
+  [36m           [0m      • Q1 "Did you work on your farm for at least one hour?" = Yes, then Q2 "Was
+  [36m           [0m        production mainly for sale?" = Yes
   [36m           [0m
-  [36m           [0m   data                       interpretation                GLD map
-  [36m           [0m1  q1 == 1 & q2 == 1          One synthetic employment      lstatus == 1
-  [36m           [0m                                path requiring work and
-  [36m           [0m                                market orientation.
+  [36m           [0motherwise   [1mno labor status[0m
   [36m           [0m
-  [36m           [0m   otherwise                  No route fits                 lstatus == .
+  [36m           [0mdata
+  [36m           [0m
+  [36m           [0m1   [1mlstatus = 1[0m
+  [36m           [0m    One synthetic employment path requiring work and market orientation.
+  [36m           [0m      • q1 == 1 & q2 == 1
+  [36m           [0m
+  [36m           [0motherwise   [1mlstatus = .[0m
+  [36m           [0m    No route fits
   [36m           [0m
   [36m           [0mcodes used
   [36m           [0m[36mq1[0m
@@ -37,8 +42,10 @@
   [36m           [0m
   [36m           [0m[36mq2[0m
   [36m           [0m  1 = Yes (questionnaire)
+
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mMAP        [0mThe dataset labels could not be read. The full map is in proposal.json.
+
   [2m──────────────────────────────────────────────────────────────────[0m
   [36mNUMBERS    [0muniverse       everyone
   [36m           [0mpeople asked   5
@@ -55,14 +62,17 @@
   [36m           [0m-      no route fits  . missing         0
   [36m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports them
   [36m           [0mA person must review a partial result. It is never approved automatically.
+
   [2m──────────────────────────────────────────────────────────────────[0m
-  [36mNOTES      [0mlimit: Other employment and unemployment paths omitted from this example.
-  [36m           [0mOwn-use production: Own-use work alone does not establish this employment path.
+  [36mNOTES      [0m• [36mlimit[0m   Other employment and unemployment paths omitted from this example.
+  [36m           [0m
+  [36m           [0m• [36mOwn-use production[0m  Own-use work alone does not establish this employment path.
 
 [36m────────────────────────────────────────────────────────────────────[0m
   [32m✓ Ready for your decision[0m
 
-  [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
+  [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[m][0m set to missing
+  [1m[c][0m show the harmonization code
 [36mlstatus ▶ [0ma
   [32m✓ Labor-status routing approved; the labor-age rule remains pending[0m
 == decision ==

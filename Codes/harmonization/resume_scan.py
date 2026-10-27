@@ -369,7 +369,10 @@ def decided(survey: Path | str, variable: str, revision: str | None) -> str | No
 
     CHANGED (2026-10-06, Escape stops one variable): the card of a variable
     that the person stopped during the fill, with no decision, is "skip": a
-    rerun treats it as a skipped card (proposal_review.stopped_by_person)."""
+    rerun treats it as a skipped card (proposal_review.stopped_by_person).
+
+    CHANGED (2026-10-26, set to missing): "missing" for a card that the
+    person set to missing ([m])."""
     if not revision:
         return None
     try:
@@ -381,6 +384,10 @@ def decided(survey: Path | str, variable: str, revision: str | None) -> str | No
         return None
     if state.decision == "approve" and state.next_action == "complete":
         return "approve"
+    # CHANGED (2026-10-26, set to missing): a card that the person set to
+    # missing is decided, as an approved card is.
+    if state.decision == "missing" and state.next_action == "complete":
+        return "missing"
     if state.decision == "skip":
         return "skip"
     if state.decision is None and proposal_review.stopped_by_person(attempt):

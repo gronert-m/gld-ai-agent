@@ -546,7 +546,9 @@ class CodeKeyTests(CardFixture, unittest.TestCase):
         self.assertIn('\x1b[36mreplace\x1b[0m', text)
         self.assertIn('\x1b[1minlist\x1b[0m(', text)
         self.assertIn('\x1b[32m2\x1b[0m)', text)
-        keys = [index for index, line in enumerate(lines) if '[k]' in line and '[c]' in line]
+        # CHANGED (2026-10-26, set to missing): the row of five keys breaks
+        # before [c], so the first line of a key row holds [k] and [m].
+        keys = [index for index, line in enumerate(lines) if '[k]' in line and '[m]' in line]
         code = max(index for index, line in enumerate(lines) if 'inlist' in line)
         self.assertEqual(2, len(keys))
         self.assertLess(keys[0], code)
@@ -563,7 +565,9 @@ class CodeKeyTests(CardFixture, unittest.TestCase):
         # The screen shows a tab as one space, as before.
         self.assertIn(' gen byte lstatus = .', lines)
         self.assertIn(' replace lstatus = 1 if lstatus == . & inlist(q1, 1, 2)', lines)
-        keys = [index for index, line in enumerate(lines) if '[k]' in line and '[c]' in line]
+        # CHANGED (2026-10-26, set to missing): the row of five keys breaks
+        # before [c], so the first line of a key row holds [k] and [m].
+        keys = [index for index, line in enumerate(lines) if '[k]' in line and '[m]' in line]
         self.assertEqual(2, len(keys))
 
     def test_gld_plain_and_no_vt_print_no_color_codes(self):

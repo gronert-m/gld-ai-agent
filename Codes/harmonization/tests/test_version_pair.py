@@ -56,7 +56,10 @@ class TheIndustryPairTests(tc.ClassificationRunCase):
         card = pair_card(text)
         self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the codes',
                       card)
-        self.assertIn("version basis: the 2 distinct codes fully match isic_4",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis the 2 distinct codes fully match isic_4",
                       " ".join(card.split()))
         self.assertIn("isic_version approved", text)
         self.assertNotIn(f"\n{rf.plain_title(['isic_version'])}\n", text)
@@ -210,7 +213,10 @@ class TheOccupationPairTests(tc.ClassificationRunCase):
         self.assertEqual(["occup_orig", "occup_isco", "occup", "occup_skill"], asked)
         card = pair_card(text, OCC_PAIR)
         self.assertIn('version: "isco_2008"', card)
-        self.assertIn("version basis: the 2 distinct codes fully match isco_2008",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis the 2 distinct codes fully match isco_2008",
                       " ".join(card.split()))
         self.assertEqual([1, None, 5, None], self.state.approved.column("occup"))
 
@@ -243,7 +249,10 @@ class TheCrosswalkRunTests(tc.ClassificationRunCase):
         self.assertNotIn("not in table", flat)
         self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the '
                       "crosswalk table", flat)
-        self.assertIn("version basis: the crosswalk table nace2_isic4 gives isic_4 codes",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis the crosswalk table nace2_isic4 gives isic_4 codes",
                       flat)
         self.assertEqual(["0111", None, "4711", None],
                          self.state.approved.column("industrycat_isic"))

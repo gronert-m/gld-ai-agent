@@ -37,7 +37,9 @@ import section_run  # noqa: E402
 # After the constants card: the keys_unclear cards of hhid and pid (the
 # fixture writes no unique-id-findings.json) and the six no_source cards.
 AFTER = ("k",) * 8
-KEYS = "[a] approve all   [k] skip   [c] show the harmonization code"
+# CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner, 2026-10-26:
+# "a s k c and m for missing".
+KEYS = "[a] approve all   [k] skip   [m] set to missing   [c] show the harmonization code"
 
 
 class ConstantsCase(rf.RunCase):
@@ -97,8 +99,12 @@ class ConstantsCase(rf.RunCase):
         # CHANGED (2026-10-02, card titles): the card starts at its own title,
         # "Survey & ID (SUR) <places>/14 - <members>", in place of
         # "GLD HARMONIZATION - ARM_2024_LFS - survey constants".
-        start = next(index for index, line in enumerate(lines)
-                     if rf.shown_cards([line]) == [rf.CONSTANTS_CARD])
+        # CHANGED (2026-10-27, card no cuts): the title takes two lines, so
+        # the card starts at the first line of its title (rf.title_starts).
+        first = next(line for line, card in zip(rf.title_starts(lines),
+                                                 rf.shown_cards(lines))
+                     if card == rf.CONSTANTS_CARD)
+        start = lines.index(first)
         end = next(index for index, line in enumerate(lines)
                    if line.startswith("survey constants >"))
         return "\n".join(lines[start:end])
@@ -116,12 +122,17 @@ class TheConstantsCardTests(ConstantsCase):
         # Added (2026-10-02, card titles): the survey box shows once, before
         # the constants card. The card title holds the places 1 to 6 of SUR
         # and the names, cut to the box width with "...".
-        title = "Survey & ID (SUR) 1-6/14 - harmonization, countrycode, year..."
+        # CHANGED (2026-10-27, card no cuts): the title is whole in two
+        # lines; the second starts under the first name. The assertions were
+        # the one line "... year..." of TITLE_WIDTH characters.
+        title = "Survey & ID (SUR) 1-6/14 - harmonization, countrycode, year,"
         self.assertEqual(1, lines.count("GLD HARMONIZATION - ARM_2024_LFS"))
         # The plain box is one line after a blank line.
         self.assertEqual(lines.index("GLD HARMONIZATION - ARM_2024_LFS") + 2,
                          lines.index(title))
-        self.assertEqual(review.TITLE_WIDTH, len(title))
+        self.assertEqual(" " * 27 + "survname, vermast, veralt",
+                         lines[lines.index(title) + 1])
+        self.assertLessEqual(len(title), review.TITLE_WIDTH)
         self.assertFalse(any(line.startswith("GLD HARMONIZATION - ARM_2024_LFS - ")
                              for line in lines))
         card = self.card(lines)
@@ -225,7 +236,9 @@ class TheConstantsCardTests(ConstantsCase):
         self.assertNotIn("year fail", card)
         self.assertTrue(any(line.startswith("FAIL year: metadata value")
                             for line in card.splitlines()), card)
-        self.assertIn("[k] skip   [c] show the harmonization code", text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k].
+        self.assertIn("[k] skip   [m] set to missing   [c] show the harmonization code",
+                      text)
         self.assertNotIn("[a] approve all", text)
         self.assertIn("A fail result cannot be approved.", text)
         for name in code_built.CONSTANTS:

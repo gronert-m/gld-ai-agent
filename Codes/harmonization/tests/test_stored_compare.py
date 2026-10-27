@@ -410,6 +410,12 @@ class TheBlockTests(unittest.TestCase):
     def block_lines(self, root, variable):
         lines: list[str] = []
         proposal_review._compare_block(screen(lines), root, variable)
+        # CHANGED (2026-10-26, screen layout): one blank line comes before
+        # the rule of each block. The helper checks it and gives the lines
+        # from the rule on, so the indexes of the tests do not change.
+        if lines:
+            self.assertEqual("", lines[0])
+            return lines[1:]
         return lines
 
     def test_the_block_of_the_mockup_with_no_request(self):

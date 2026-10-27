@@ -1,6 +1,7 @@
 Labour (LS) 2/3 - lstatus
 
 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
+
 ------------------------------------------------------------------
 SOURCE     source variable kind            question                            page
            q_work          raw answer      Q1 "Did you work for pay or profit  1
@@ -12,31 +13,38 @@ SOURCE     source variable kind            question                            p
            age             raw answer      -                                   -
            nso_status      provided        (not asked: NSO-derived)            -
                            classification
+
 ------------------------------------------------------------------
-LOGIC         questionnaire                                conclusion
-           1  Q1 "Did you work for pay or profit last..."  employed (1)
-                = Yes
+LOGIC      questionnaire
            
-           2  Q1 = No  ->  Q2 "Did you look for work in    unemployed (2)
-                the last..." = Yes  ->  Q3 "Could you
-                start work within two weeks?" = Yes
+           1   employed (1)
+                 * Q1 "Did you work for pay or profit last week?" = Yes
            
-           3  Q1 = No  ->  Q2 = No                         outside the labor force (3)
+           2   unemployed (2)
+                 * Q1 = No, then Q2 "Did you look for work in the last four weeks?" = Yes, then
+                   Q3 "Could you start work within two weeks?" = Yes
            
-              otherwise                                    no labor status
+           3   outside the labor force (3)
+                 * Q1 = No, then Q2 = No
            
-              data                       interpretation                GLD map
-           1  q_work == 1                A yes to the work question    lstatus == 1
-                                           is employment.
+           otherwise   no labor status
            
-           2  q_work == 2 & q_search ==  No work, a job search and     lstatus == 2
-                1 & q_avail == 1           availability is
-                                           unemployment.
+           data
            
-           3  q_work == 2 & q_search ==  No work and no job search is  lstatus == 3
-                2                          outside the labor force.
+           1   lstatus = 1
+               A yes to the work question is employment.
+                 * q_work == 1
            
-              otherwise                  No route fits                 lstatus == .
+           2   lstatus = 2
+               No work, a job search and availability is unemployment.
+                 * q_work == 2 & q_search == 1 & q_avail == 1
+           
+           3   lstatus = 3
+               No work and no job search is outside the labor force.
+                 * q_work == 2 & q_search == 2
+           
+           otherwise   lstatus = .
+               No route fits
            
            codes used
            q_work (Worked for pay or profit last week)
@@ -49,8 +57,10 @@ LOGIC         questionnaire                                conclusion
            
            q_avail (Could start work within two weeks)
              1 = Yes (questionnaire)
+
 ------------------------------------------------------------------
 MAP        Every stored label agrees with the questionnaire.
+
 ------------------------------------------------------------------
 NUMBERS    universe       column age >= 10
            people asked   3
@@ -78,10 +88,11 @@ NUMBERS    universe       column age >= 10
              unemployed   0
              outside      0
              missing      1
+
 ------------------------------------------------------------------
-NOTES      Own-use production: The invented survey asks no own-use question.
+NOTES      * Own-use production  The invented survey asks no own-use question.
 
 --------------------------------------------------------------------
 ok    Ready for your decision
 
-[a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
+[a] approve   [s] spawn agent (billable)   [k] skip   [m] set to missing

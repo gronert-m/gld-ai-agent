@@ -90,7 +90,10 @@ class TheFillFlagTests(unittest.TestCase):
         self.assertEqual("label_check", override["basis"])
         self.assertEqual({"Urban_Rural": URBAN_FLAG}, override["flags"])
         # The card shows the flag in NOTES, whole.
-        self.assertIn("limit: " + URBAN_FLAG, joined(lines))
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit " + URBAN_FLAG, joined(lines))
         self.assertFalse(any("..." in line for line in lines
                              if "Urban_Rural" in line or "Rural." in line))
         result = read(attempt / "result.json")
@@ -102,7 +105,7 @@ class TheFillFlagTests(unittest.TestCase):
         proposal_before = (attempt / "proposal.json").read_bytes()
         code, resumed = self.case.run_section(None, "a")
         self.assertEqual(0, code, "\n".join(resumed))
-        self.assertIn("limit: " + URBAN_FLAG, joined(resumed))
+        self.assertIn("limit " + URBAN_FLAG, joined(resumed))
         approval = read(attempt / "approval.json")
         self.assertTrue(approval["review_acknowledged"])
         self.assertEqual("review", approval["checker_status"])
@@ -136,7 +139,10 @@ class TheRevisionFlagTests(override_tests.CardLabelOverrideTests):
         flag = ("Applied at your request. Source labels could not be verified "
                 "automatically. " + URBAN_FLAG)
         self.assertEqual([flag], flags(read(attempt / "proposal.json")))
-        self.assertIn("limit: " + flag, joined(lines))
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit " + flag, joined(lines))
 
     # The two inherited tests run in test_card_label_override.py.
     test_requested_recode_executes_warns_and_resumes_to_explicit_approval = None
@@ -286,7 +292,10 @@ class TheCardLineTests(unittest.TestCase):
             "affected_refs": ["Region"], "issue": text,
             "needed_evidence": source_labels.FLAG_EVIDENCE}]
         card = self.card(self.case.attempt(proposal, name="f-1"))
-        self.assertIn("limit: The labels of codes 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit The labels of codes 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "
                       "11 and 12 of Region come from page 7 of labor.pdf. Code "
                       "did not find the quote on that page.", joined([card]))
         self.assertNotIn("...", card)

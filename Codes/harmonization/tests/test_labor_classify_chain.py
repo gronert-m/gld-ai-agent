@@ -168,8 +168,13 @@ class DataChainTests(LaborCase):
         lines = self.card(root)
         text = "\n".join(lines)
         words = " ".join(text.split())
-        self.assertRegex(text, r"LOGIC         chain inferred from the data "
-                               r"\(no questionnaire\)\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      chain inferred from the data "
+                               r"\(no questionnaire\)\n")
         self.assertIn("P2 is asked if look in (1, 2) (from the data; routes 1, 2, 3, 4)",
                       text)
         self.assertIn("look = 1: 5 of 5 answered (100.0%); look = 2: 5 of 6 answered "
@@ -192,7 +197,12 @@ class DataChainTests(LaborCase):
     def test_a_questionnaire_survey_shows_no_data_chain(self):
         root = self.labor_attempt(lf.potential_lf_routes(), lf.potential_lf_chain_rows())
         text = "\n".join(self.card(root))
-        self.assertRegex(text, r"LOGIC         questionnaire\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      questionnaire\n")
         self.assertNotIn("Check the chain", text)
         self.assertNotIn("from the data", text)
 

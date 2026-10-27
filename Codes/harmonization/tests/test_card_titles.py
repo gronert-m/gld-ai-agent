@@ -98,24 +98,35 @@ class TheTitleTests(unittest.TestCase):
     def test_a_card_of_several_variables_shows_the_range_and_the_names(self):
         self.assertEqual("Survey & ID (SUR) 7-8/14 · hhid, pid",
                          review.card_title(["hhid", "pid"]))
-        # The six constants: the range 1-6, then the names, cut to the box
-        # width with "...".
+        # The six constants: the range 1-6, then the names.
+        # CHANGED (2026-10-27, card no cuts): the title is whole, and the box
+        # wraps it in two lines (review.title_lines). The assertions were
+        # the title "... year..." cut with "..." and of TITLE_WIDTH
+        # characters. The screen rule S6: "Never cut text with "...".".
         title = review.card_title(["harmonization", "countrycode", "year",
                                    "survname", "vermast", "veralt"])
         self.assertEqual("Survey & ID (SUR) 1-6/14 · harmonization, countrycode, "
-                         "year...", title)
-        self.assertEqual(review.TITLE_WIDTH, len(title))
+                         "year, survname, vermast, veralt", title)
+        self.assertEqual(["Survey & ID (SUR) 1-6/14 · harmonization, countrycode, year,",
+                          " " * 27 + "survname, vermast, veralt"],
+                         review.title_lines(title))
+        self.assertTrue(all(len(line) <= review.TITLE_WIDTH
+                            for line in review.title_lines(title)))
         # A gap in the members gives two runs, and the names keep the order
         # of the agent.
         self.assertEqual("Survey & ID (SUR) 1,3/14 · harmonization, year",
                          review.card_title(["year", "harmonization"]))
 
     def test_the_box_of_a_cut_title_keeps_the_width(self):
+        # CHANGED (2026-10-27, card no cuts): the box gets the wrapped lines
+        # of the title (review.title_lines), in place of the title cut with
+        # "...". The box keeps the width, and it has two title rows.
         title = review.card_title(["harmonization", "countrycode", "year",
                                    "survname", "vermast", "veralt"])
-        widths = {len(line) for line in theme.box(title).replace(
-            "\x1b[36m", "").replace("\x1b[0m", "").splitlines()}
-        self.assertEqual({theme.WIDTH}, widths)
+        rows = theme.box("\n".join(review.title_lines(title))).replace(
+            "\x1b[36m", "").replace("\x1b[0m", "").splitlines()
+        self.assertEqual({theme.WIDTH}, {len(line) for line in rows})
+        self.assertEqual(4, len(rows))
         # The other direction: an uncut title of 63 characters widens the box.
         self.assertEqual({theme.WIDTH + 1}, {len(line) for line in theme.box(
             "x" * (review.TITLE_WIDTH + 1)).replace("\x1b[36m", "").replace(

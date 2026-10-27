@@ -319,7 +319,12 @@ class ResumeTests(resume_fixtures.ResumeCase):
         self.assertIn("harmonization-prep ran again on 2026-10-14.", text)
         # The resume yes replays the decided cards on the new data.
         self.assertEqual(["urban"], rf.shown_cards(lines))
-        self.assertIn(f"NOTES      flag {proposal_review.CARRIED_CHANGED}", lines)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        # The note wraps under its first letter, so the words are read with
+        # the line breaks joined.
+        self.assertIn(f"NOTES * flag {proposal_review.CARRIED_CHANGED}",
+                      " ".join(" ".join(lines).split()))
         self.assertEqual("approve", resume_fixtures.decision_of(self.work, "subnatid1"))
         self.assertEqual("approve", resume_fixtures.decision_of(self.work, "age"))
         # The record follows the new file.

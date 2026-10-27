@@ -216,7 +216,10 @@ class TheFillNoticeTests(fill_tests.SectionFillCase):
         review.render_review(plan_page.Screen(say=lines.append),
                              self.attempt("urban"))
         notes = next(line for line in lines if line.startswith("NOTES"))
-        self.assertEqual("NOTES      " + NOTE_LINE, notes)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertEqual("NOTES      * " + NOTE_LINE, notes)
 
     def test_a_runner_with_no_hook_gets_no_notice(self):
         # Test 7: the other direction.
@@ -250,7 +253,10 @@ class TheCardNoteTests(unittest.TestCase):
 
     def test_the_note_is_the_first_notes_line(self):
         lines = self.card(True)
-        self.assertIn("NOTES      " + NOTE_LINE, lines)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("NOTES      * " + NOTE_LINE, lines)
 
     def test_no_key_gives_no_line(self):
         lines = self.card(False)

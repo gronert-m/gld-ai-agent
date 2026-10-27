@@ -323,8 +323,10 @@ class TheKeysCardTests(KeysRunCase):
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")
         self.assertRegex(card, r"blank hhid +0")
         self.assertIn("pid is unique", card)
-        self.assertIn("[a] approve all   [k] skip   [c] show the harmonization code",
-                      text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
+        # 2026-10-26: "a s k c and m for missing".
+        self.assertIn("[a] approve all   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", text)
         self.assertNotIn("spawn", card)
         # Added (2026-10-02, card cuts): "computed by code" on a line of its
         # own, with no "proposal: proposed". Owner, 2026-10-02: "Yes to the
@@ -373,7 +375,10 @@ class TheKeysCardTests(KeysRunCase):
                                      .get("origin") == "code_built" for path in attempts))
         self.assertIn("LOGIC      prep found no household part in the confirmed key",
                       text)
-        self.assertIn("limit: Prep found no household part in the confirmed key.", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and the
+        # tag word stands in its column with no colon (the approved NOTES
+        # mockup). It was "limit: Prep found ...".
+        self.assertIn("* limit   Prep found no household part in the confirmed key.", text)
 
     def test_the_keys_of_the_context(self):
         # B2 plan, R5 and B2-D32: hhid, pid, weight and weight_q take the

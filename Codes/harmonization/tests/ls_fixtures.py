@@ -42,8 +42,13 @@ EXTRA_VALUE_LABELS = {
 }
 # The title line of the lstatus card, and the first line after the card.
 CARD_TITLE = "Labour (LS) 2/3 - lstatus"
+# CHANGED (2026-10-26, set to missing): the first line of the keys, with
+# [m]. The row of five keys is wider than the screen, so [c] is on the next
+# line. It was "[a] approve   [s] spawn agent (billable)   [k] skip   [c]
+# show the harmonization code". Owner, 2026-10-26: "a s k c and m for
+# missing".
 CARD_KEYS = ("[a] approve   [s] spawn agent (billable)   [k] skip   "
-             "[c] show the harmonization code")
+             "[m] set to missing")
 
 
 class ParityCase(rf.RunCase):

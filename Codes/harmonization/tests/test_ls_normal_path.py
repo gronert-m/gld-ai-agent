@@ -207,7 +207,10 @@ class NoDocumentTests(lf.ParityCase):
         self.assertNotIn("Unresolved: approval is unavailable", card)
         self.assertIn("from the data: every row gets the youngest approved age with "
                       "an answer to q_work", " ".join(card.split()))
-        self.assertIn("limit: no document states a minimum age", card)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("* limit   no document states a minimum age", card)
         self.assertIn("youngest age with an answer to q_work: 8", card)
         self.assertIn("three youngest ages: 8 (1 person), 12 (1 person), "
                       "35 (1 person)", card)

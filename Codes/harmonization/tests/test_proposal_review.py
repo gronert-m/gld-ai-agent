@@ -418,15 +418,14 @@ class ProposalReviewTests(unittest.TestCase):
         lines = review._logic_lines(screen, self.proposal["construction"],
                                     self.proposal)
         self.assertNotIn("SECRET REASON TEXT", "\n".join(lines))
-        self.assertTrue(all(len(line) <= 75 for line in lines))
-        # The interpretation column of the data table: after the route
-        # number (3) and the data column (27), 30 wide.
-        start = next(index for index, line in enumerate(lines)
-                     if line.split()[:1] == ["data"])
-        column = " ".join(" ".join(line[30:60] for line in lines[start:]).split())
-        self.assertTrue(column.startswith(
-            "interpretation proxy for Q2: q2. provided: emp. One synthetic"),
-            column)
+        # CHANGED (2026-10-26, screen layout): the words of the agent stand
+        # under the GLD value of the route (the LOGIC mockup), and a line has
+        # at most 84 columns. It was the column "interpretation" of the data
+        # table, 30 wide, and a line of 75 columns at most.
+        self.assertTrue(all(len(line) <= review.LOGIC_WIDTH for line in lines))
+        start = lines.index("1   lstatus = 1")
+        self.assertTrue(lines[start + 1].startswith(
+            "    proxy for Q2: q2. provided: emp. One synthetic"), lines[start + 1])
 
     def comparison_checker(self, employed=0):
         metrics = {
@@ -788,18 +787,24 @@ class ProposalReviewTests(unittest.TestCase):
         # fixture has no saved labels.
         # The route number matches in the two tables, and one blank line
         # separates two rows.
-        self.assertIn("LOGIC         questionnaire" + " " * 32 + "conclusion", text)
-        self.assertIn('1  Q1 "Did you work on your farm for at..." =   '
-                      "employed (1)\n" + " " * 16 + 'Yes  ->  Q2 "Was production',
-                      text)
-        self.assertIn("\n" + " " * 11 + "\n" + " " * 14 + "otherwise" + " " * 36
-                      + "no labor status", text)
-        self.assertIn("   data" + " " * 23 + "interpretation" + " " * 16
-                      + "GLD map", text)
-        self.assertIn("1  q1 == 1 & q2 == 1          One synthetic employment"
-                      "      lstatus == 1", text)
-        self.assertIn("   otherwise                  No route fits"
-                      "                 lstatus == .", text)
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. Each route starts after a blank line with its
+        # number and its result in bold; the condition is a bullet under it,
+        # with "then" in place of the arrow and the whole wording of the
+        # first mention of a question (no "..."). The data part has the same
+        # layout: the GLD value, the words of the agent under it, and the
+        # condition as a bullet. The tables with the columns "conclusion",
+        # "interpretation" and "GLD map" are gone. Owner, 2026-10-26: "use
+        # bullet points or whatever ... and add white space".
+        pad = " " * 11
+        self.assertIn(f"LOGIC      questionnaire\n{pad}\n{pad}1   employed (1)\n"
+                      f'{pad}      * Q1 "Did you work on your farm for at least one '
+                      f'hour?" = Yes, then Q2 "Was\n', text)
+        self.assertIn(f"\n{pad}\n{pad}otherwise   no labor status\n", text)
+        self.assertIn(f"\n{pad}data\n{pad}\n{pad}1   lstatus = 1\n{pad}    One synthetic "
+                      f"employment path requiring work and market orientation.\n"
+                      f"{pad}      * q1 == 1 & q2 == 1\n", text)
+        self.assertIn(f"{pad}otherwise   lstatus = .\n{pad}    No route fits\n", text)
         # CHANGED (2026-09-29, card keys): the legend has one block per
         # source variable: its name, then its codes two spaces in, and one
         # blank line between two variables. This fixture has no saved
@@ -832,7 +837,10 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertIn("The dataset labels could not be read. The full map is in "
                       "proposal.json.", text)
         self.assertIn("Other employment and unemployment paths omitted", text)
-        self.assertIn("Own-use production:", text)
+        # CHANGED (2026-10-26, screen layout): the note is a bullet, and its
+        # tag of two words is followed by two spaces with no colon (the
+        # NOTES mockup). It was "Own-use production:".
+        self.assertIn("* Own-use production  Own-use work alone", text)
         self.assertIn("approval applies to routing logic only", text)
         for internal in ("gen byte lstatus = .", "Proposal:", "Saved:",
                          "Employment is evaluated before unemployment",
@@ -909,8 +917,10 @@ class ProposalReviewTests(unittest.TestCase):
         retry = json.loads((self.root / "retry.json").read_text())
         self.assertEqual(decision.instructions, retry["instructions"])
         self.assertTrue(any("cannot be approved" in line for line in lines))
-        self.assertIn("[s] spawn agent (billable)   [k] skip   [c] show the "
-                      "harmonization code", lines)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
+        # 2026-10-26: "a s k c and m for missing".
+        self.assertIn("[s] spawn agent (billable)   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", lines)
         self.assertFalse(any("[a]" in line for line in lines))
         self.assertIn("gen byte lstatus = .", lines)
         self.assertEqual(6, sum(line.startswith("lstatus > ") for line in lines))
