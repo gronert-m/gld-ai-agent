@@ -600,6 +600,11 @@ REVIEW_QUESTION = ("Would you like to review other variables, approved or set to
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
+# Added (2026-10-27, do-file notes): the dim line of keep_before when the
+# talk of the card changed the do-file notes and the person decided
+# nothing. The decision of before keeps its notes.
+NOTES_KEPT = ("{variable} keeps the do-file notes of its earlier decision. Decide "
+              "on the card to change them.")
 BENCHMARK_INPUTS = ("The approved {names} {verb} missing, so the column ours has no "
                     "value.")
 BENCHMARK_HEAD = ("variable", "measure", "ours", "published", "source", "gap")
@@ -5315,12 +5320,41 @@ def run_agent(
     # Can't I go back to it?". No model call, except an [s] that the person
     # types on a card.
 
+    def restore_notes(variable: str, old: Path) -> None:
+        """Give the variable the do-file notes that the decision of ``old``
+        keeps, when the notes file holds other notes, and print NOTES_KEPT
+        (Added 2026-10-27, do-file notes). A decision or a file that cannot
+        be read, or a failed write, changes nothing: the export then writes
+        the notes of the decision and flags the difference."""
+        try:
+            kept = proposal_review.decision_notes(old)
+            if kept is None:
+                return
+            try:
+                now = proposal_review.do_file_notes(old)
+            except proposal_review.ProposalReviewError:
+                now = None
+            if now == kept:
+                return
+            proposal_review.save_do_file_notes(old, kept)
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            return
+        live.close()
+        screen.dim(NOTES_KEPT.format(variable=variable))
+
     def keep_before(variable: str, old: Path, kind: str | None) -> None:
         """The end of input on a card that the review opened again:
         current.json names the attempt of before again, so its decision
-        stays, and the store gets its column back. Nothing else is
-        written."""
+        stays, and the store gets its column back.
+
+        CHANGED (2026-10-27, do-file notes, check round 1): the do-file
+        notes of the variable go back to the notes that the decision of
+        before keeps (proposal_review.decision_notes), with one dim line
+        (NOTES_KEPT) when the talk changed them. Before, a note of the card
+        stayed with no decision, and the next export wrote it into the old
+        approved block. Nothing else is written."""
         _point_current(survey, payload_of(variable), variable, old)
+        restore_notes(variable, old)
         store.discard(variable)
         try:
             if kind == "missing":

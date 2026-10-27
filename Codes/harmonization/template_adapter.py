@@ -2030,11 +2030,21 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
 # with no mark and no limitation gets no note line, so its block keeps its
 # bytes. A block that an earlier run saved keeps its bytes too, because the
 # export reads the saved block.
+#
+# CHANGED (2026-10-27, do-file notes): the line "Coded by the reviewer
+# (<reference>): <parts>." is gone, with REVIEWER_NOTE and the helpers that
+# wrote the words of the parts. A part that the person directed gets no
+# line in the do-file. The checks still skip it, and the card still shows
+# "set by you" in LOGIC. Owner, 2026-10-27: "don't do that coded by the
+# reviewer instructions on a card, please... Not say or log that it was
+# done by me." The caveats that the person asks for in the talk are the
+# do-file notes of the variable (proposal_review.do_file_notes). The export
+# writes them with note_lines, the writer of the "Note:" lines here.
 
 NOTE_WIDTH = 80
 NOTE_FIRST = "* "
 NOTE_NEXT = "*   "
-REVIEWER_NOTE = "Coded by the reviewer ({reference}): {parts}."
+NOTE_WORD = "Note: "
 # The texts that a note never holds: each one could end the comment, join
 # the next line, expand a macro or look like a block tag.
 _UNSAFE_NOTE = ("/*", "*/", "//", "*<_", "_>", "`", "$")
@@ -2066,97 +2076,57 @@ def _fold_note(text: str) -> list[str]:
         or [NOTE_FIRST.rstrip()]
 
 
-def _codes_words(codes: list[Any]) -> str:
-    shown = [_note_value(code) for code in codes]
-    if len(shown) < 2:
-        return "".join(shown)
-    return ", ".join(shown[:-1]) + " and " + shown[-1]
+# CHANGED (2026-10-27, do-file notes): _codes_words, _note_value and
+# _part_words are gone with the line "Coded by the reviewer". They wrote the
+# words of the parts that the person directed.
 
 
-def _note_value(value: Any) -> str:
-    """A code or a target in the words of a note: a text in quotes, a number
-    as it is, null as a dot."""
-    if value is None:
-        return "."
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, str):
-        return f'"{value}"'
-    return str(value)
+def note_lines(texts: Iterable[Any]) -> list[str]:
+    """The "Note:" comment lines of ``texts``, in order: the safe text of
+    each one (safe_note), folded at NOTE_WIDTH columns with NOTE_NEXT on a
+    folded line, and no text cut. A text that is empty after safe_note gets
+    no line. Added (2026-10-27, do-file notes): the one writer of the
+    limitations of a proposal and of the do-file notes of the person."""
+    lines: list[str] = []
+    for text in texts:
+        safe = safe_note(text)
+        if safe:
+            lines += _fold_note(NOTE_WORD + safe)
+    return lines
 
 
-def _part_words(proposal: Mapping[str, Any], pointer: str,
-                pointers: Iterable[str]) -> str | None:
-    """The words of one directed part in a reviewer note, or None."""
-    try:
-        from . import source_labels  # noqa: PLC0415
-    except ImportError:
-        import source_labels  # noqa: PLC0415
-    construction = proposal.get("construction")
-    construction = construction if isinstance(construction, Mapping) else {}
-    if pointer == "/construction":
-        return "the construction"
-    found = re.fullmatch(r"/construction/(mapping|routes)/(\d+)", pointer)
-    if found is not None:
-        rows = construction.get(found.group(1))
-        index = int(found.group(2))
-        row = rows[index] if isinstance(rows, list) and index < len(rows) else None
-        if not isinstance(row, Mapping):
-            return None
-        if found.group(1) == "routes":
-            label = row.get("label")
-            return f"route {index + 1}" + (f" ({label})" if isinstance(label, str)
-                                            and label.strip() else "")
-        codes = list(row.get("source_codes") or [])
-        column = construction.get("source_id")
-        label = None
-        if len(codes) == 1 and isinstance(column, str):
-            held = source_labels.label_source(
-                proposal, column, source_labels.stored_key(codes[0]))
-            label = held.label if held is not None else None
-        words = (f"{column} code{'s' if len(codes) > 1 else ''} "
-                 f"{_codes_words(codes)}")
-        if label:
-            words += f' "{label}"'
-        return f"{words} to {_note_value(row.get('target'))}"
-    found = re.fullmatch(r"/(bindings|questions)/(\d+)", pointer)
-    if found is None:
-        return None
-    records = proposal.get(found.group(1))
-    index = int(found.group(2))
-    record = records[index] if isinstance(records, list) and index < len(records) else None
-    qid = record.get("question_id" if found.group(1) == "bindings" else "id") \
-        if isinstance(record, Mapping) else None
-    if not isinstance(qid, str):
-        return None
-    if found.group(1) == "bindings":
-        return f"the binding of {qid}"
-    # A question record whose binding the note names already gives no
-    # second part.
-    bound = {item.get("question_id") for position, item in enumerate(
-        proposal.get("bindings") or []) if isinstance(item, Mapping)
-        and f"/bindings/{position}" in pointers}
-    return None if qid in bound else f"the question {qid}"
+# CHANGED (2026-10-27, do-file notes): the first sentence of the label flag
+# of a card revision that the person asked for
+# (proposal_transport.SOURCE_LABEL_PERSON_NOTE, and the older
+# SOURCE_LABEL_OVERRIDE_NOTE). The card keeps it, because it speaks to the
+# person. A do-file note drops it, so the do-file names no person. Owner,
+# 2026-10-27: "Not say or log that it was done by me."
+PERSON_REQUEST = "Applied at your request."
+
+
+def do_file_issue(issue: Any) -> Any:
+    """The issue of one limitation in the words of a do-file note: the
+    issue with no PERSON_REQUEST at its start. Another issue keeps its
+    words (Added 2026-10-27, do-file notes)."""
+    if isinstance(issue, str) and issue.lstrip().startswith(PERSON_REQUEST):
+        return issue.lstrip()[len(PERSON_REQUEST):]
+    return issue
 
 
 def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
-    """The note lines of one block, before its code: one reviewer note for
-    each person_instruction item that a part cites, then one note for each
-    limitation, in the order of the proposal. [] for a proposal with no mark
-    and no limitation."""
-    lines: list[str] = []
-    for item, pointers in schema_catalog.person_marks(dict(proposal)):
-        parts = [words for pointer in pointers
-                 if (words := _part_words(proposal, pointer, pointers))]
-        if parts:
-            lines += _fold_note(safe_note(REVIEWER_NOTE.format(
-                reference=item.get("reference"), parts="; ".join(parts))))
-    for limitation in proposal.get("limitations") or []:
-        issue = limitation.get("issue") if isinstance(limitation, Mapping) else None
-        text = safe_note(issue)
-        if text:
-            lines += _fold_note("Note: " + text)
-    return lines
+    """The note lines of one block, before its code: one note for each
+    limitation, in the order of the proposal. [] for a proposal with no
+    limitation.
+
+    CHANGED (2026-10-27, do-file notes): no line for a part that the person
+    directed. It wrote "Coded by the reviewer (<reference>): <parts>." first.
+    Owner, 2026-10-27: "Not say or log that it was done by me." So a
+    proposal with a mark and no limitation keeps the bytes of a proposal
+    with no mark. The words "Applied at your request." of a label flag do
+    not go into the note (do_file_issue)."""
+    return note_lines(do_file_issue(limitation.get("issue"))
+                      if isinstance(limitation, Mapping) else None
+                      for limitation in proposal.get("limitations") or [])
 
 
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
@@ -2207,8 +2177,9 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     if group is not None:
         body.append(group)
     # CHANGED (2026-10-27, the card agent marks): the code notes come before
-    # the code of the block (_note_lines). A proposal with no mark and no
-    # limitation gets none, so its block keeps its bytes.
+    # the code of the block (_note_lines). A proposal with no limitation gets
+    # none, so its block keeps its bytes. CHANGED (2026-10-27, do-file
+    # notes): a mark of the person gives no note line.
     body = [*_note_lines(proposal), *body]
     return "\n".join(body) + "\n"
 

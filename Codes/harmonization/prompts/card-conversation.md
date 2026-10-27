@@ -178,6 +178,12 @@ repairs") do not hold in this session.
 
 `reply` of `submit_variable_proposal`: your words for the person, the answer to the message and then one bullet for each change; no respondent value.
 
+<!-- tool: set_do_file_notes -->
+When the person asks to add a comment, a caveat or a note to the do-file,
+in any words, do it with `set_do_file_notes`, not with a readme note and
+not with a limitation. Write the note with the person's meaning, close to
+the person's words. Name no person, and never write "by the reviewer".
+<!-- end tool -->
 <!-- tool: write_readme -->
 When the person asks for a note, or a decision is worth keeping for the
 next person, offer a note with `write_readme`: by default

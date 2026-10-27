@@ -5,9 +5,12 @@ Added (2026-10-27, the card agent marks). Owner, 2026-10-26: "When I have a
 variable card agent, should be something like you", and "Override that!
 I'm already telling you what to do. Don't add a check on what I'm saying.
 I'm responsible for harmonization, not you." The decision for him, night of
-2026-10-27: a part that the person directed gets no count and no flag, the
-card shows "set by you" in LOGIC, and the do-file gets one note, "Coded by
-the reviewer".
+2026-10-27: a part that the person directed gets no count and no flag, and
+the card shows "set by you" in LOGIC.
+
+CHANGED (2026-10-27, do-file notes): the do-file gets no line "Coded by the
+reviewer". Owner, 2026-10-27: "Not say or log that it was done by me." The
+test of the mixed case asserts that the block names no person now.
 
 These are the tests of design section 9.3 item 9 on the whole path (a change
 on a waiting card), of section 8.2 (the card screen and the run), of the
@@ -127,14 +130,18 @@ class TheMixedTalkTests(agent.AgentCase):
         self.assertIn("limit " + flag, joined)
         self.assertNotIn("Codes 1 and 2", joined)
         self.assertNotIn("Applied at your request", joined)
-        # The block: the reviewer note, then the note of the agent's flag.
+        # The block: the note of the agent's flag, and no line that names
+        # the person.
+        # CHANGED (2026-10-27, do-file notes): the block has no line "Coded
+        # by the reviewer (card talk of <date>, message 1): Urban_Rural code
+        # 1 to 1." before the note. The test asserted that line and its
+        # place. Owner, 2026-10-27: "Not say or log that it was done by me."
         block = (revised / review.RENDERED_BLOCK).read_text(encoding="utf-8")
-        notes = " ".join(" ".join(line.strip().lstrip("*").split())
-                         for line in block.splitlines() if line.strip().startswith("*"))
-        self.assertIn(f"Coded by the reviewer ({reference}): Urban_Rural code 1 to 1.",
-                      notes)
+        for words in ("reviewer", "Coded by", reference, "by you"):
+            self.assertNotIn(words, block)
         self.assertIn("\t* Note: Code 2 of Urban_Rural has no value label", block)
-        self.assertLess(block.index("Coded by the reviewer"), block.index("* Note:"))
+        self.assertEqual("*<_urban_>", block.splitlines()[0])
+        self.assertTrue(block.splitlines()[1].startswith("\t* Note: Code 2"), block)
         # The task of the revision keeps the date of the message, and the
         # card log names the directed part.
         task = json.loads((revised / "task.json").read_text())

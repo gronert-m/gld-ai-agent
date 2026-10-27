@@ -81,6 +81,15 @@ RESULT_RECORD = "result.json"
 # conversation in task.json, and the NOTES line of its message.
 CONVERSATION_AGENT = "card-conversation"
 SET_BY_YOU = "set by you in the conversation: "
+# CHANGED (2026-10-27, do-file notes): the NOTES tag of a do-file note of
+# the person (do_file_note_lines).
+DO_FILE_TAG = "do-file note"
+# CHANGED (2026-10-27, do-file notes): the key of the do-file notes in a
+# decision record (approval.json, skip.json, missing.json). The decision
+# keeps the notes that the card showed, and the export writes those notes
+# (decision_notes). A decision with no note has no such key, so its record
+# keeps the bytes of before.
+DECISION_NOTES = "do_file_notes"
 CHECKER_RECORD = "checker.json"
 LOCAL_FAILURE_RECORD = "local-failure.json"
 APPROVAL_RECORD = "approval.json"
@@ -92,6 +101,10 @@ SKIP_RECORD = "skip.json"
 # Owner, 2026-10-26: "Please add the set to missing option for every card…
 # a s k c and m for missing… is what i mean".
 MISSING_RECORD = "missing.json"
+# CHANGED (2026-10-27, do-file notes): the saved reason keeps these words, so
+# the decision files of before, the card log and the export summary keep
+# working. The do-file placeholder names no person: it says "set to
+# missing" (export_do.MISSING_WORDS).
 MISSING_REASON = "set to missing by the reviewer"
 DECISION_RECORDS = (APPROVAL_RECORD, RETRY_RECORD, SKIP_RECORD, MISSING_RECORD)
 LINE_LIMIT = 99
@@ -1869,6 +1882,9 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 or not isinstance(record.get("decided_at_utc"), str)
                 or not record["decided_at_utc"]):
             raise ProposalReviewError(f"{name} has the wrong decision")
+        # CHANGED (2026-10-27, do-file notes): the do-file notes that the
+        # decision keeps, when it has notes (DECISION_NOTES).
+        notes = _pinned_notes(name, record)
         _verify_pointer(root, record.get("proposal"), "proposal.json")
         if failure is not None:
             if decision == "approve":
@@ -1886,6 +1902,8 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 expected_keys.update({"instructions", "automatic_feedback"})
             if decision == "missing":
                 expected_keys.update(_MISSING_KEYS)
+            if notes is not None:
+                expected_keys.add(DECISION_NOTES)
             if set(record) != expected_keys:
                 raise ProposalReviewError(
                     f"{name} is not a stage-aware local failure decision"
@@ -1899,6 +1917,7 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 root,
                 review_acknowledged=record.get("review_acknowledged") is True,
                 decided_at_utc=record["decided_at_utc"],
+                do_file_notes=notes,
             )
             if record != expected:
                 raise ProposalReviewError(
@@ -2877,7 +2896,7 @@ class FlagNote(str):
 # ("needed  ", "limit   "). A longer tag is followed by two spaces.
 NOTE_TAGS = ("needed", "limit", "basis", "version basis", "Stata", "routes",
              "rename", "head rule", "Own-use production",
-             SET_BY_YOU.rstrip(": "))
+             SET_BY_YOU.rstrip(": "), DO_FILE_TAG)
 SHORT_TAG = 6
 TAG_COLUMN = 8
 LONG_TAG = 20
@@ -8354,6 +8373,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # CHANGED (2026-10-04, build D2b): the basis of the version of the pair.
     if pair is not None:
         notes = notes + version_notes(screen, pair)
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
+    # come last, so the person sees what the do-file will say before the
+    # decision.
+    notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-16, resume change): a card that the resume kept for
     # the rebuilt inputs flags the old rules and a changed number.
     notes = carried_notes(screen, root, task) + notes
@@ -8773,6 +8796,10 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
         issue = _terminal_text(item.get("issue")).strip()
         if issue:
             notes.append("limit: " + issue)
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
+    # come last. A variable that the person sets to missing keeps them in its
+    # placeholder block.
+    notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -8875,6 +8902,9 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
         notes = [SET_BY_YOU + asked] + notes
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of lstatus come
+    # last, as on every card.
+    notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -9017,6 +9047,15 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         failure = None
     if isinstance(failure, Mapping) and isinstance(failure.get("safe_explanation"), str):
         facts["local_failure"] = failure["safe_explanation"]
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable,
+    # when it has notes, so the agent keeps them when it sets the notes. A
+    # file that cannot be read gives none here; the card flags it.
+    try:
+        notes = do_file_notes(root)
+    except ProposalReviewError:
+        notes = []
+    if notes:
+        facts["do_file_notes"] = notes
     return facts
 
 
@@ -9091,7 +9130,11 @@ def _failure_decision_pointers(
 
 
 def _approval_record(root: Path, *, review_acknowledged: bool,
-                     decided_at_utc: str) -> dict[str, Any]:
+                     decided_at_utc: str,
+                     do_file_notes: Sequence[str] | None = None) -> dict[str, Any]:
+    """CHANGED (2026-10-27, do-file notes): ``do_file_notes`` are the notes
+    that the approval keeps (DECISION_NOTES). With no note, the record has
+    no such key and keeps the bytes of before."""
     proposal, result, checker = _display_records(root)
     status = str(checker["status"])
     prepared = proposal_runtime.PreparedProposal(
@@ -9149,7 +9192,7 @@ def _approval_record(root: Path, *, review_acknowledged: bool,
         **promoted,
     }
     record.update(_decision_pointers(root))
-    return record
+    return _with_notes(record, do_file_notes)
 
 
 def save_approval(
@@ -9158,7 +9201,11 @@ def save_approval(
     review_acknowledged: bool = False,
     decided_at_utc: str | None = None,
 ) -> Path:
-    """Save an approval after verifying all persisted proposal-stage artifacts."""
+    """Save an approval after verifying all persisted proposal-stage artifacts.
+
+    CHANGED (2026-10-27, do-file notes): the approval keeps the do-file
+    notes of the variable (_notes_at_decision), so a note that changes later
+    needs a new decision before it reaches the approved block."""
     root = _attempt_root(attempt_root)
     if _read_local_failure(root) is not None:
         raise ProposalReviewError("A failed local attempt cannot be approved")
@@ -9171,6 +9218,7 @@ def save_approval(
         root,
         review_acknowledged=review_acknowledged,
         decided_at_utc=decided_at_utc or _utc_now(),
+        do_file_notes=_notes_at_decision(root),
     )
     path = _artifact_path(root, APPROVAL_RECORD)
     _write_json_immutable(path, record)
@@ -9239,7 +9287,10 @@ def save_skip(
     *,
     decided_at_utc: str | None = None,
 ) -> Path:
-    """Save the person's decision to leave this accepted result unapproved."""
+    """Save the person's decision to leave this accepted result unapproved.
+
+    CHANGED (2026-10-27, do-file notes): the skip keeps the do-file notes
+    of the variable, as an approval does."""
     root = _attempt_root(attempt_root)
     existing = _read_decision(root)
     if existing is not None:
@@ -9252,13 +9303,13 @@ def save_skip(
         context = _decision_pointers(root)
     else:
         context = _failure_decision_pointers(root, failure)
-    record = {
+    record = _with_notes({
         "schema_version": "1.0",
         "decision": "skip",
         "decided_at_utc": decided_at_utc or _utc_now(),
         "variable": _attempt_variable(root),
         **context,
-    }
+    }, _notes_at_decision(root))
     path = _artifact_path(root, SKIP_RECORD)
     _write_json_immutable(path, record)
     return path
@@ -9362,7 +9413,10 @@ def save_missing(
     skip, the reason MISSING_REASON, the row count and the identity of the
     all-missing result. A card with a skip can get it. A card with an
     approval or a retry cannot: its new decision goes in a copy (the review
-    at the end of the run). It makes no model call."""
+    at the end of the run). It makes no model call.
+
+    CHANGED (2026-10-27, do-file notes): the decision keeps the do-file
+    notes of the variable, as an approval does."""
     root = _attempt_root(attempt_root)
     existing = _read_decision(root)
     if existing is not None and existing[0] != "skip":
@@ -9376,7 +9430,7 @@ def save_missing(
     else:
         context = _failure_decision_pointers(root, failure)
     rows = _missing_rows(root)
-    record = {
+    record = _with_notes({
         "schema_version": "1.0",
         "decision": "missing",
         "decided_at_utc": decided_at_utc or _utc_now(),
@@ -9385,14 +9439,205 @@ def save_missing(
         "reason": MISSING_REASON,
         "rows": rows,
         "identity": _missing_identity(root, rows),
-    }
+    }, _notes_at_decision(root))
     path = _artifact_path(root, MISSING_RECORD)
     _write_json_immutable(path, record)
     return path
 
 
+# ---------------------------------------------------------------------------
+# the do-file notes of a variable (2026-10-27, do-file notes)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent, I
+# should be able to say, hey, add this comment on the do file. Not say or log
+# that it was done by me... I just want to put all the caveats in that
+# coding. Let's say we have a missing variable. I want to add it a caveat in
+# the do file as a note." The talk of [s] saves the caveats of the person in
+# one file of the variable (DO_FILE_NOTES, beside current.json). The card
+# shows each caveat in NOTES ("do-file note: <caveat>"). The export writes
+# each one as "* Note: <caveat>" in the block of the variable: an approved
+# block of a model or of code, and the placeholder of a variable that is set
+# to missing, skipped or has no approval. The file holds the safe text of
+# each note (template_adapter.safe_note) and no name of a person.
+#
+# One file for every kind of card is the simplest path: a new attempt, a
+# reopened card and a carried card keep the notes with no copy step, and a
+# variable with no proposal block has them too. A note never changes a saved
+# block, and the candidate shows each note as its own comment line.
+#
+# CHANGED (2026-10-27, do-file notes, check round 1): the decision keeps the
+# notes. An approval, a skip and a decision to set to missing copy the notes
+# that the card showed into their record (DECISION_NOTES), and the export
+# writes the notes of the decision (decision_notes). So a note that changes
+# after a decision reaches the block only with a new decision on a new
+# attempt, and export.json pins the decision record. The notes file of the
+# variable holds the notes for the next decision, and the export writes it
+# only for a variable with no decision. The end of input on a reopened card
+# gives back the notes of the decision of before (section_run keep_before).
+# Before, the export read the notes file, so a note of a reopened card that
+# the person left with no decision went into the old approved block.
+
+DO_FILE_NOTES = "do-file-notes.json"
+DO_FILE_NOTE = DO_FILE_TAG + ": "
+NOTES_UNREADABLE = "The do-file notes of this variable cannot be read."
+NOTES_INVALID = "{name} has invalid do-file notes"
+
+
+def notes_path(attempt_root: Path | str) -> Path | None:
+    """The do-file notes file of the variable of a card attempt, or None for
+    a folder that is no attempt of a variable folder
+    (<harmonization>/variables/<variable>/attempts/<attempt>)."""
+    root = Path(attempt_root)
+    if root.parent.name != "attempts" or not root.parent.parent.name:
+        return None
+    return root.parent.parent / DO_FILE_NOTES
+
+
+def variable_notes_path(harmonization_root: Path | str, variable: str) -> Path:
+    """The do-file notes file of ``variable`` under the harmonization
+    folder of a survey."""
+    return Path(harmonization_root) / "variables" / str(variable) / DO_FILE_NOTES
+
+
+def clean_note(text: Any) -> str:
+    """The note as the do-file writes it: one line, no control character, a
+    space in place of each text that could end or open a Stata comment, and
+    no text cut (template_adapter.safe_note)."""
+    try:
+        from . import template_adapter  # noqa: PLC0415
+    except ImportError:
+        import template_adapter  # noqa: PLC0415
+    return template_adapter.safe_note(text)
+
+
+def read_notes(path: Path | str) -> list[str]:
+    """The do-file notes of one notes file, in order. [] when the file does
+    not exist. A file that is no notes record raises ProposalReviewError."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    if _link_like(path) or not path.is_file():
+        raise ProposalReviewError(NOTES_UNREADABLE)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ProposalReviewError(NOTES_UNREADABLE) from error
+    notes = record.get("notes") if isinstance(record, dict) else None
+    if not isinstance(record, dict) or record.get("schema_version") != "1.0" \
+            or not isinstance(notes, list) \
+            or not all(isinstance(note, str) for note in notes):
+        raise ProposalReviewError(NOTES_UNREADABLE)
+    return [text for note in notes if (text := clean_note(note))]
+
+
+def do_file_notes(attempt_root: Path | str) -> list[str]:
+    """The do-file notes of the variable of a card attempt ([] for a folder
+    that is no attempt of a variable folder)."""
+    path = notes_path(attempt_root)
+    return [] if path is None else read_notes(path)
+
+
+def save_do_file_notes(attempt_root: Path | str, notes: Sequence[Any]) -> Path:
+    """Save the whole list of the do-file notes of the variable of a card
+    attempt: the safe text of each note, each once, in order. An empty list
+    keeps a file with no note. It makes no model call."""
+    path = notes_path(attempt_root)
+    if path is None or not path.parent.is_dir():
+        raise ProposalReviewError("This card has no variable folder for do-file notes.")
+    if path.exists() and (_link_like(path) or not path.is_file()):
+        raise ProposalReviewError(NOTES_UNREADABLE)
+    cleaned = list(dict.fromkeys(text for note in notes if (text := clean_note(note))))
+    content = _canonical_json({"schema_version": "1.0", "variable": path.parent.name,
+                               "notes": cleaned})
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        file_retry.replace(temporary, path)
+    finally:
+        file_retry.remove(temporary)
+    return path
+
+
+def _notes_at_decision(root: Path) -> list[str]:
+    """The do-file notes that a decision keeps: the notes of the variable,
+    which the card showed. A notes file that cannot be read gives [] here,
+    so the decision is saved; the card flagged the file, and the export
+    flags the difference (Added 2026-10-27, do-file notes). Each note comes
+    once, as _pinned_notes reads it."""
+    try:
+        return list(dict.fromkeys(do_file_notes(root)))
+    except ProposalReviewError:
+        return []
+
+
+def _with_notes(record: dict[str, Any], notes: Sequence[str] | None) -> dict[str, Any]:
+    """``record`` with the do-file notes of the decision (DECISION_NOTES)
+    when there are notes. With no note it adds nothing, so the record keeps
+    the bytes of before (Added 2026-10-27, do-file notes)."""
+    if notes:
+        record[DECISION_NOTES] = list(notes)
+    return record
+
+
+def _pinned_notes(name: str, record: Mapping[str, Any]) -> list[str] | None:
+    """The do-file notes that one decision record keeps, or None for a
+    record with none (also every record of before 2026-10-27). A value that
+    is no list of safe note texts, each once, raises ProposalReviewError
+    (Added 2026-10-27, do-file notes)."""
+    if DECISION_NOTES not in record:
+        return None
+    notes = record[DECISION_NOTES]
+    if not isinstance(notes, list) or not notes \
+            or not all(isinstance(note, str) and note and clean_note(note) == note
+                       for note in notes) \
+            or len(set(notes)) != len(notes):
+        raise ProposalReviewError(NOTES_INVALID.format(name=name))
+    return list(notes)
+
+
+def decision_notes(attempt_root: Path | str) -> list[str] | None:
+    """The do-file notes that the decision of an attempt keeps: an
+    approval, a decision to set to missing, or a skip. [] for a decision
+    with no note, also a decision of before 2026-10-27. None for an attempt
+    with no such decision. A decision that cannot be read raises
+    ProposalReviewError (Added 2026-10-27, do-file notes)."""
+    found = _read_decision(_attempt_root(attempt_root))
+    if found is None or found[0] == "retry":
+        return None
+    return list(found[2].get(DECISION_NOTES) or [])
+
+
+def notes_stamp(attempt_root: Path | str) -> str | None:
+    """The sha256 of the do-file notes file of the card, or None when it
+    does not exist, so a card can show again after a talk that changed the
+    notes."""
+    path = notes_path(attempt_root)
+    try:
+        return _sha256(path) if path is not None and path.is_file() else None
+    except (OSError, ProposalReviewError):
+        return None
+
+
+def do_file_note_lines(attempt_root: Path | str) -> list[str]:
+    """The NOTES lines of the do-file notes of a card: "do-file note:
+    <caveat>" for each note, or one flag when the file cannot be read."""
+    try:
+        return [DO_FILE_NOTE + note for note in do_file_notes(attempt_root)]
+    except ProposalReviewError:
+        return [FlagNote(NOTES_UNREADABLE)]
+
+
 def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
-    """Print the safe, value-free facts for one failed local attempt."""
+    """Print the safe, value-free facts for one failed local attempt.
+
+    CHANGED (2026-10-27, do-file notes): a NOTES block with the do-file
+    notes of the variable comes before the failure, when it has notes."""
     root = _attempt_root(attempt_root)
     proposal = _accepted_proposal(root)
     failure = _read_local_failure(root)
@@ -9405,6 +9650,9 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
     # CHANGED (2026-10-02, card titles): the short title of the variable.
     card_box(screen, proposal.get("survey_id") or "survey", [variable])
     _reuse_assessment_block(screen, root)
+    notes = do_file_note_lines(root)
+    if notes:
+        _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("local failure")
     screen.mark(
         "fail",
@@ -9469,8 +9717,13 @@ def review_failed_attempt(
         answer = screen.ask(prompt, color=QUESTION_COLOR)
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
+            # CHANGED (2026-10-27, do-file notes): the card shows again after
+            # a talk that changed the do-file notes.
+            notes = notes_stamp(root)
             if converse(root):
                 return ReviewDecision("revised", None, failed_attempt=True)
+            if notes_stamp(root) != notes:
+                render_failed_review(screen, root)
             continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
@@ -9667,9 +9920,13 @@ def review_attempt(
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
             stamp = _compare_stamp(root)
+            # CHANGED (2026-10-27, do-file notes): the card shows again after
+            # a talk that changed the do-file notes, so NOTES shows them
+            # before the decision.
+            notes = notes_stamp(root)
             if converse(root):
                 return ReviewDecision("revised", None)
-            if _compare_stamp(root) != stamp:
+            if _compare_stamp(root) != stamp or notes_stamp(root) != notes:
                 render_review(screen, root, pair)
             continue
         if answer is not None and answer.strip().casefold() == "s":

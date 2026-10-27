@@ -2222,15 +2222,36 @@ part, and n must be a message of the talk. Code reads no word of the
 message. A binding is directed when the question record that it binds is
 directed. CHANGED (2026-10-27, the card agent marks): the checks skip such
 a part, and only a value of the wrong type for the do-file stops it. The
-card shows "set by you" in LOGIC for it, with no flag and no count, and the
-do-file gets a **reviewer note**.
+card shows "set by you" in LOGIC for it, with no flag and no count.
+CHANGED (2026-10-27, do-file notes): the do-file gets no line for such a
+part. The term "Reviewer note" is gone with the line "Coded by the
+reviewer". Owner, 2026-10-27: "Not say or log that it was done by me."
 
-**Reviewer note.** The comment line "Coded by the reviewer (<reference>):
-<parts>." that the do-file gets before the code of a block, one for each
-message that directed a **person-directed part** (2026-10-27). It names the
-parts with the codes and the labels of the proposal, never a value of a
-person. The limitations of the proposal follow it, one "Note:" line each.
-Each line folds at 80 columns, and no text is cut.
+**Do-file note.** A caveat that the person asks for in the **card
+conversation**, in any words, for the block of one variable in the do-file
+(2026-10-27). The agent writes it with the person's meaning and close to
+the person's words, with the tool `set_do_file_notes`. The talk saves the
+notes of the variable in `do-file-notes.json` of the variable folder, and
+it confirms each change in one line. The card shows each note in NOTES as
+"do-file note: <note>". The export writes each one as the comment line
+"* Note: <note>": after the open tag of an approved block, and after the
+placeholder line of a variable that is set to missing, skipped or has no
+approval. The line folds at 80 columns, the text is made safe for Stata,
+and no text is cut. A note names no person. The file is outside the
+attempts, so a new attempt and a reopened card keep the notes. A saved
+block never changes: the export pins the notes file, so a note that
+changes after an export fails the replay. A limitation of a proposal (a
+**judgment call**) gets the same "Note:" line in the block, before the
+code, with no words "Applied at your request.". Owner, 2026-10-27: "Let's
+say we have a missing variable. I want to add it a caveat in the do file
+as a note." CHANGED (2026-10-27, do-file notes, check round 1): a decision
+(an approval, a skip, a decision to set to missing) keeps the notes that
+the card showed, in the key `do_file_notes` of its record, and the export
+writes the notes of the decision. The notes file gives the notes only to a
+variable with no decision. So a note that changes after a decision reaches
+the block only with a new decision. The end of input on a reopened card
+gives back the notes of the decision of before. report.md lists a variable
+whose notes file differs from its decision.
 
 **Best-source rule.** The rule of the fill and of the **card
 conversation** for a variable whose only source differs from the GLD
@@ -2470,7 +2491,10 @@ replace it with a new decision, as it can replace an approval. The run keeps the
 column**, so a later card that reads the variable runs with it. The
 do-file writes the variable as missing, in the placeholder form of a
 variable with no approval. Added on 2026-10-26 (owner: "a s k c and m for
-missing").
+missing"). CHANGED (2026-10-27, do-file notes): the placeholder line says
+"* Export placeholder: set to missing." and names no person. The saved
+reason keeps its words, so the decision files of before still export. The
+**do-file notes** of the variable follow the placeholder line.
 
 **Stale approval.** An approval whose result used an earlier result of a
 **parent**. result.json records the revision of each **approved column**

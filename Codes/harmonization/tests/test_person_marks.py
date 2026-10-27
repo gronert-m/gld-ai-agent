@@ -4,8 +4,13 @@ Added (2026-10-27, the card agent marks). Owner, 2026-10-26: "Override that!
 I'm already telling you what to do. Don't add a check on what I'm saying.
 I'm responsible for harmonization, not you." The decision for him, night of
 2026-10-27, by his instruction "use your best judgment": a directed part
-gets no count and no flag, and the do-file gets one note, "Coded by the
-reviewer".
+gets no count and no flag.
+
+CHANGED (2026-10-27, do-file notes): the do-file gets no line "Coded by the
+reviewer" for a directed part. Owner, 2026-10-27: "Not say or log that it
+was done by me." Three tests of this file changed their assertions for it:
+the owner's case, the fold of the notes and the words of each kind of part.
+The do-file notes that the person asks for are in test_dofile_notes.py.
 
 These are the tests of design section 9.1 items 1 to 6 and section 9.2
 items 1, 2, 5, 6, 7, 8 and 9 (gld-designs/card-agent/DESIGN.md), at the
@@ -791,7 +796,12 @@ class TheOwnersCaseTests(AttemptCase):
     def test_the_card_and_the_block_of_the_owners_case(self):
         # 9.1 item 1: LOGIC shows "set by you" on the row of code 1, NOTES
         # has no flag, the checker has no limitations review, and the block
-        # holds the reviewer note.
+        # names no person.
+        # CHANGED (2026-10-27, do-file notes): the block holds no line
+        # "Coded by the reviewer". The test asserted that line before the
+        # code. Owner, 2026-10-27: "don't do that coded by the reviewer
+        # instructions on a card, please... Not say or log that it was done
+        # by me."
         root = self.attempt(the_tur_proposal(), self.BEFORE)
         lines = self.card(root)
         text = "\n".join(lines)
@@ -804,9 +814,10 @@ class TheOwnersCaseTests(AttemptCase):
         self.assertNotIn("limitations", [item["check"] for item in
                                          checker["report"]["findings"]])
         block = (root / review.RENDERED_BLOCK).read_text(encoding="utf-8")
-        self.assertIn("\t* Coded by the reviewer (card talk of 2026-10-27, message 1): "
-                      "OKUL_BITEN_K code\n\t*   1 to 1.\n", block)
-        self.assertLess(block.index("Coded by the reviewer"), block.index("tempvar"))
+        for words in ("reviewer", "Coded by", "card talk", "by you", "person"):
+            self.assertNotIn(words, block)
+        self.assertNotIn("* Note:", block)
+        self.assertTrue(block.splitlines()[1].startswith("\ttempvar"), block)
 
     def test_the_same_card_with_no_mark_has_no_words_and_no_note(self):
         # The other direction: an agent proposal of the same mapping.
@@ -1036,6 +1047,11 @@ class TheNoteTests(unittest.TestCase):
               "and *</_educat7_> in one note.")
 
     def test_the_notes_come_first_and_fold_at_80_columns(self):
+        # CHANGED (2026-10-27, do-file notes): a marked proposal gets only
+        # the "Note:" lines of its limitations. The test asserted the line
+        # "Coded by the reviewer (card talk of 2026-10-27, message 1):
+        # OKUL_BITEN_K code 1 to 1." first, and the indexes of the block
+        # follow. Owner, 2026-10-27: "Not say or log that it was done by me."
         proposal = mark(educat7(), ROW0)
         proposal["limitations"] = [{
             "affected_refs": [COLUMN],
@@ -1044,15 +1060,14 @@ class TheNoteTests(unittest.TestCase):
             "needed_evidence": "A code list."}]
         lines = adapter._note_lines(proposal)
         self.assertEqual([
-            "* Coded by the reviewer (card talk of 2026-10-27, message 1): OKUL_BITEN_K code",
-            "*   1 to 1.",
             "* Note: Code 7 of OKUL_BITEN_K joins two-year higher school and university, so",
             "*   GLD code 6 is empty for this survey."], lines)
         self.assertTrue(all(len(line) <= adapter.NOTE_WIDTH for line in lines))
         block = adapter_tests.render(proposal, column_types={COLUMN: "numeric"})
         body = block.splitlines()
         self.assertEqual("\t" + lines[0], body[1])
-        self.assertEqual("\t" + lines[-1], body[4])
+        self.assertEqual("\t" + lines[-1], body[2])
+        self.assertNotIn("reviewer", block)
 
     def test_an_unsafe_limitation_becomes_a_safe_comment(self):
         # 9.2 item 9.
@@ -1082,20 +1097,31 @@ class TheNoteTests(unittest.TestCase):
                          "".join(line[len("* " if index == 0 else "*   "):]
                                  for index, line in enumerate(lines)))
 
-    def test_each_kind_of_part_has_its_words(self):
-        proposal = mark(catalog_tests.lstatus_routing(), WHOLE,
+    def test_each_kind_of_part_gives_no_line_of_its_own(self):
+        # CHANGED (2026-10-27, do-file notes): the test was
+        # test_each_kind_of_part_has_its_words. It asserted the words "the
+        # construction; route 1 (employed); the binding of Q1." of the line
+        # "Coded by the reviewer". That line is gone, so a mark of each kind
+        # of part (the construction, a route, a question and its binding)
+        # gives the same note lines as the proposal with no mark: the notes
+        # of its limitations only. Owner, 2026-10-27: "Not say or log that
+        # it was done by me."
+        plain = catalog_tests.lstatus_routing()
+        plain["construction"]["routes"][0]["label"] = "employed"
+        proposal = mark(copy.deepcopy(plain), WHOLE,
                         ("construction", "routes", 0), ("questions", 0))
-        proposal["construction"]["routes"][0]["label"] = "employed"
-        line = " ".join(" ".join(adapter._note_lines(proposal)).replace("*   ", " ").split())
-        self.assertIn("the construction; route 1 (employed); the binding of Q1.", line)
-        self.assertNotIn("the question Q1", line)
+        self.assertEqual(adapter._note_lines(plain), adapter._note_lines(proposal))
+        line = " ".join(adapter._note_lines(proposal))
+        for words in ("reviewer", "the construction", "route 1", "the binding of Q1"):
+            self.assertNotIn(words, line)
 
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class TheStataNoteTests(unittest.TestCase):
-    """9.2 item 9: the block with the reviewer note and a planted unsafe
+    """9.2 item 9: the block of a marked proposal with a planted unsafe
     limitation runs in Stata, as test_template_adapter_stata.py runs the
-    other blocks. It runs only when GLD_STATA_EXE names Stata."""
+    other blocks. It runs only when GLD_STATA_EXE names Stata. CHANGED
+    (2026-10-27, do-file notes): the block has no reviewer note now."""
 
     def test_a_block_with_unsafe_notes_runs_in_stata(self):
         proposal = mark(educat7(9), ROW0)

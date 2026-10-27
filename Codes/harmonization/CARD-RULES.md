@@ -930,9 +930,36 @@ unless the rule names a card.
      asked. The row "Other values (not a GLD code)" and the line
      "Unexpected <variable> values" count only the other values outside
      the codes. A table with the "before" column of the head rule keeps
-     one row for all of them. The do-file gets the
-     note "Coded by the reviewer" before the code of the block. Owner,
-     2026-10-26: "Don't add a check on what I'm saying."
+     one row for all of them. Owner, 2026-10-26: "Don't add a check on
+     what I'm saying."
+   - CHANGED (2026-10-27, do-file notes): the do-file gets no line "Coded
+     by the reviewer" for a directed part, and no line of the do-file
+     names the person. The placeholder of a variable that the person set
+     to missing says "set to missing". The "Note:" line of a label flag
+     has no words "Applied at your request."; the card keeps them. Owner,
+     2026-10-27: "Not say or log that it was done by me."
+   - CHANGED (2026-10-27, do-file notes): in the talk the person can ask in
+     any words to add, change or remove a comment, a caveat or a note in
+     the do-file. The agent sets the **do-file notes** of the variable with
+     `set_do_file_notes`, in the person's meaning and close to the person's
+     words. The talk confirms each change in one green line, "The do-file
+     gets this note: <note>" or "The do-file no longer gets this note:
+     <note>". The card shows again with each note in NOTES as "do-file
+     note: <note>", after the other notes, so the person sees what the
+     do-file will say before the decision. This works on every card with
+     a talk: a model card, a card that code computed, an unresolved card,
+     a local-failure card and a reopened card. The resolve turn cannot set
+     a note, because no person has typed yet. The group cards of the survey
+     constants and the keys, and the automatic cards, have no talk, so they
+     get no note. Owner, 2026-10-27: "Let's say we have a missing
+     variable. I want to add it a caveat in the do file as a note."
+   - CHANGED (2026-10-27, do-file notes): the decision keeps the do-file
+     notes that the card shows (`a`, `k` and `m`), and the do-file gets the
+     notes of the decision. A note that changes after a decision needs a
+     new decision on the card. The end of input on a reopened card keeps
+     the decision of before with its notes, and one dim line says "<variable>
+     keeps the do-file notes of its earlier decision. Decide on the card to
+     change them." when the talk changed them.
    - CHANGED (2026-10-27, the card agent marks): `s` opens the talk on a
      card that code computed (also a version and the count of hsize), and
      on the local-failure card, where the agent starts at once with the
