@@ -238,9 +238,13 @@ class TheNoDatasetTests(PairCase):
         text = "\n".join(self.lines)
         self.assertEqual(0, code, text)
         flat = " ".join(text.split())
-        point = ("For each variable that needs a label, the model gets the name "
-                 "and the label. With no questionnaire or codebook to read, it "
-                 "also gets up to 40 observed values of the variable from the data.")
+        # CHANGED (2026-10-27, prep consent): the point named one condition
+        # for the values. Prep also sends them when its label fill is not
+        # ready, so the point copies the facts of PROPOSALS_SEND with no
+        # condition.
+        point = ("For each variable that needs a label, the model gets the name, "
+                 "the current label and up to 40 distinct observed values of the "
+                 "variable from the data.")
         self.assertIn(point, flat)
         self.assertEqual(point, hc.PREP_POINTS[2])
         self.assertLess(flat.index(point), flat.index(hc.PREP_QUESTION))
@@ -394,8 +398,14 @@ class TheNoDatasetTests(PairCase):
         self.assertTrue(plain_lines[at + 4].startswith("  * Each step is billable."))
         self.assertEqual("", plain_lines[at + 5])
         self.assertEqual(at + 6, start)
-        self.assertEqual("", plain_lines[start + 3])
-        self.assertTrue(plain_lines[start + 4].startswith("  * Prep can still ask"))
+        # CHANGED (2026-10-27, prep consent): the point is shorter, so it
+        # wraps on fewer lines. The blank line now comes after its last
+        # wrapped line, wherever that is, and not at a fixed line.
+        end = plain_lines.index("", start)
+        self.assertGreater(end, start + 1)
+        for line in plain_lines[start + 1:end]:
+            self.assertTrue(line.startswith("    ") and line[4] != " ", line)
+        self.assertTrue(plain_lines[end + 1].startswith("  * Prep can still ask"))
         for form in (plain, bare):
             self.assertNotIn("\n\n\n", form)
         if SCRATCH:

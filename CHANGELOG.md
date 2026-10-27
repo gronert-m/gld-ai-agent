@@ -78,9 +78,8 @@ new survey, with one question at each step.
   classification, the duplicates, the ID key and the assembly. The one
   question of the paid comparison covers the prep and the assessment.
   Before that question, one point says what the label step sends: the
-  name and the label of each variable that needs a label, and up to 40
-  observed values of the variable from the data when the label step has no
-  questionnaire or codebook to read. Prep says the same in its own consent
+  name, the current label and up to 40 distinct observed values of each
+  variable that needs a label. Prep says the same in its own consent
   text. Prep can still ask its own questions about the data. The
   comparison goes on only when the assembled dataset exists. With --local,
   no prep runs, and one line names the prep command.

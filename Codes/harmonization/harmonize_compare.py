@@ -1214,17 +1214,19 @@ PREP_FLAGS = ("--profile", "--apply-proposed-labels", "--classify-live",
 NO_DATASET = "{label} has no assembled dataset, so harmonization-prep runs first."
 # The third point says what the label step sends, before the one yes. The
 # flag --profile is the consent of prep to its label proposals, and the
-# earlier proposer sends observed data values when the label step reads no
-# questionnaire or codebook. The consent text of prep (PROPOSALS_SEND) says
-# the same, and the owner keeps that disclosure ("These items stay").
+# label step can send observed data values. The point copies the facts of
+# the consent text of prep (PROPOSALS_SEND), and the owner keeps that
+# disclosure ("These items stay"). CHANGED (2026-10-27, prep consent): the
+# point named one condition for the values, but prep also sends them when
+# its label fill is not ready, so the point now names no condition.
 PREP_VALUES_SENT = 40
 PREP_POINTS = (
     "Prep runs in one go: the profile with the variable labels, the "
     "classification, the duplicates, the ID key and the assembly.",
     "Each step is billable. The model proposes no category label.",
-    "For each variable that needs a label, the model gets the name and the "
-    "label. With no questionnaire or codebook to read, it also gets up to "
-    f"{PREP_VALUES_SENT} observed values of the variable from the data.",
+    "For each variable that needs a label, the model gets the name, the "
+    f"current label and up to {PREP_VALUES_SENT} distinct observed values of "
+    "the variable from the data.",
     "Prep can still ask its own questions about the data, for example which "
     "rows a merge keeps.",
 )
