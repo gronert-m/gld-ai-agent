@@ -40,7 +40,11 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RULE = re.compile(r"^-- (?P<number>\d)\. .* (?P<count>\d+) variables?$")
 # The glyphs of the styled box and rules, and the separator of the styled
 # title, which the plain form writes as dashes.
-CHROME = str.maketrans("─═║╔╗╚╝·", "------- ")
+# CHANGED (2026-10-26, compare layout): the styled bullet "•" (and "∙" of
+# the older Windows console) reads as the plain bullet "*", so the styled
+# page and the plain page still have the same words. Before, the page had no
+# bullet. Owner, 2026-10-26: "use bullet points or whatever".
+CHROME = str.maketrans("─═║╔╗╚╝·•∙", "------- **")
 
 
 def _refuse(*args, **kwargs):

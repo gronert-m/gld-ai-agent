@@ -180,10 +180,16 @@ class HelperChangeTests(Case):
                   if line.startswith("-- shared input changed"))
         self.assertLess(at, next(index for index, line in enumerate(lines)
                                  if line.startswith("-- 1.")))
+        # CHANGED (2026-10-26, compare layout): the change is a bullet ("* "
+        # in the plain form) beside the name, and the helper sentence is a
+        # point under it with the dash ("- "). Before, the two lines had no
+        # mark. The words do not change. Owner, 2026-10-26: "use bullet
+        # points ... and, you know, dashes or whatever".
         self.assertRegex(lines[at + 1],
-                         r"^ {9}Age \(age\) +the mean moved from [\d.]+ to [\d.]+ \(SMD [\d.]+\)\.$")
+                         r"^ {9}Age \(age\) +\* the mean moved from [\d.]+ to [\d.]+ "
+                         r"\(SMD [\d.]+\)\.$")
         under = " ".join(line.strip() for line in lines[at + 2:at + 4])
-        self.assertRegex(under, r"^(whours and industry_orig|industry_orig and whours) use "
+        self.assertRegex(under, r"^- (whours and industry_orig|industry_orig and whours) use "
                                 r"it only as a helper \(a universe, such as an age limit, or a key\)\.")
         # The age row of group 2 says the change with no repeat of the name.
         changed = self.group_rows(lines, 2)
@@ -531,12 +537,19 @@ class AssessedLabelTests(Case):
     def test_the_page_shows_the_label_the_outcome_and_the_flag(self):
         at = next(index for index, line in enumerate(self.lines)
                   if "New source variables in XYZ 2031 (reviewed by the agent)" in line)
-        rows = [line.strip() for line in self.lines[at + 1:at + 5]]
+        # CHANGED (2026-10-26, compare layout): a blank line goes between two
+        # columns, and an outcome with no flag gets the dash ("- "). The rows
+        # are the same four lines, so the test skips the blank line. Before,
+        # it read the four lines after the label line, and the last one had
+        # no dash.
+        rows = [line.strip() for line in self.lines[at + 1:at + 6] if line.strip()]
+        self.assertEqual(4, len(rows), rows)
+        self.assertEqual("", self.lines[at + 3])
         self.assertRegex(rows[0], r'^New_q +"Do you attend school now\?"$')
         self.assertEqual("⚑ new opportunity: may code school, which XYZ 2030 left missing",
                          rows[1])
         self.assertRegex(rows[2], r'^Birth_year +"Year of birth"$')
-        self.assertEqual("no GLD use: age comes from Age.", rows[3])
+        self.assertEqual("- no GLD use: age comes from Age.", rows[3])
 
     def test_the_new_opportunity_goes_to_find_and_fill(self):
         plan = json.loads((self.pair.reuse / "plan.json").read_text())

@@ -92,6 +92,27 @@ TUR 2020 to TUR 2021 page.
   agent. Owner, 2026-10-26: "we want to probably run a label and try to
   see whether this new source variable could code a new variable ... And
   then kind of flag that".
+
+CHANGED (2026-10-26, compare layout): the page keeps its words, its order
+and its numbers, and it gets white space, bullets and colors. Owner,
+2026-10-26: "I want the outputs in the screen to have some white space.
+And, you know, if possible, try to add some colors so that we can
+distinguish. Easier for us to distinguish and use bullet points or
+whatever. ... and add white space and, you know, dashes or whatever."
+
+* A blank line goes between two blocks, and between two items of a list
+  when one of the two takes more than one line. The rows of a table of
+  one-line rows stay together. The page never prints two blank lines in a
+  row.
+* Each separate point is a bullet (screen.marks["bullet"]). A point under a
+  point, such as the reason under a table row, gets the dash
+  (screen.marks["sub"]). The second and later sentences of a check flag are
+  points under the flag.
+* A wrapped line starts under the first letter of its text.
+* The lead word of a line gets the color of its kind: "changed" and "check"
+  yellow, "kept" green, "Next" blue. A source column at the start of an
+  item is bold, and its secondary detail is dim.
+* The plain form has the same lines, with the plain bullet "*".
 """
 from __future__ import annotations
 
@@ -410,7 +431,14 @@ def _unused(result: compare_plan.Result) -> str | None:
 
 def check_flags(result: compare_plan.Result) -> list[list[str]]:
     """The flags of the section "check before you run", each as its
-    paragraphs, from the facts of this run."""
+    paragraphs, from the facts of this run. The first paragraph is the
+    flag. Each other paragraph is a point under it.
+
+    CHANGED (2026-10-26, compare layout): the second sentence of a flag is
+    its own paragraph, so the page shows it as a point under the flag. The
+    words and the order do not change. Owner, 2026-10-26: "use bullet
+    points or whatever ... just to make distinctions across different
+    points"."""
     ref, new = result.reference, result.new
     flags: list[list[str]] = []
     for note in result.assembly:
@@ -423,16 +451,16 @@ def check_flags(result: compare_plan.Result) -> list[list[str]]:
         years = typology._code_list(held["same_as"])
         if held.get("files", 0) == 1:
             flags.append([f"{new.label} holds the same questionnaire file as "
-                          f"{years}. It may be an old copy, so the command "
+                          f"{years}.", "It may be an old copy, so the command "
                           "does not use it as evidence."])
         else:
             flags.append([f"{new.label} holds the same questionnaire files as "
-                          f"{years}. They may be old copies, so the command "
+                          f"{years}.", "They may be old copies, so the command "
                           "does not use them as evidence."])
     gate = result.gate or {}
     if gate.get("problem"):
-        flags.append([f"The fidelity gate cannot run: {gate['problem']} Each "
-                      "reusable variable goes to its agent."])
+        flags.append([f"The fidelity gate cannot run: {gate['problem']}",
+                      "Each reusable variable goes to its agent."])
     elif gate.get("older"):
         checked = [entry["card"]["gate"] for entry in result.variables
                    if entry["card"]["source"] == "code"
@@ -442,18 +470,18 @@ def check_flags(result: compare_plan.Result) -> list[list[str]]:
             low = min(checked, key=lambda item: (item.get("share", 0.0),
                                                  item.get("agree", 0)))
             whole = all(item.get("agree") == item.get("rows") for item in checked)
-            text += (f" The code cards still matched "
+            point = (f"The code cards still matched "
                      f"{'' if whole else 'at least '}{low.get('agree', 0):,} of "
                      f"{low.get('rows', 0):,} rows.")
         else:
-            text += " The gate still decides."
-        flags.append([text])
+            point = "The gate still decides."
+        flags.append([text, point])
     refused = list(gate.get("refused") or [])
     if refused:
         many = len(refused) != 1
         flags.append([f"The fidelity gate refused the code card"
                       f"{'s' if many else ''} of {typology._code_list(refused)}, "
-                      f"so {'their agents write them' if many else 'its agent writes it'}. "
+                      f"so {'their agents write them' if many else 'its agent writes it'}.",
                       f"The report gives the reason{'s' if many else ''}."])
     labels = [record.name for record in result.comparison.records
               if record.label_changed()]
@@ -485,6 +513,16 @@ NAME_WIDTH = max(18, max(len(variable) for variable, _
 SOURCE_WIDTH = 41
 PLAIN_MARKS = {"done": "ok", "flag": "flag"}
 MARK_COLORS = {"done": "g", "flag": "y"}
+# Added (2026-10-26, compare layout): the colors of the lead word of a line
+# (theme.py roles). "changed" and "check" are yellow (a changed item, a
+# flag), "kept" is green (a reused input), and "Next" is blue (structure).
+# The bullet is blue and the dash is dim. The outcome of a new source column
+# is a blue tag word, but a new opportunity and an unresolved column are
+# yellow, because they ask the person to look.
+TAG_COLORS = {"changed": "y", "check": "y", "kept": "g", "Next": "c"}
+OUTCOME_COLORS = {"new opportunity": "y", "unresolved": "y"}
+BULLET_COLOR = "c"
+SUB_COLOR = "dim"
 
 Segment = tuple[str, "str | None"]
 
@@ -502,31 +540,97 @@ def _wrap(text: str, width: int, hard: int) -> list[str]:
                          break_on_hyphens=False) or [""]
 
 
-def _row(cells: Sequence[tuple[str, str | None]], starts: Sequence[int],
+def _wrap_segments(segments: Sequence[Segment], width: int,
+                   hard: int) -> list[list[Segment]]:
+    """Wrap colored text at words, as _wrap does, and keep the color of
+    each character (Added 2026-10-26, compare layout). Each line is a list
+    of segments. An empty text gives one empty line ([])."""
+    text = "".join(str(piece) for piece, _ in segments)
+    tints: list[str | None] = []
+    for piece, color in segments:
+        tints.extend([color] * len(str(piece)))
+    spans: list[tuple[int, int]] = []
+    for match in re.finditer(r"\S+", text):
+        start, end = match.span()
+        while end - start > hard > 0:
+            spans.append((start, start + hard))
+            start += hard
+        spans.append((start, end))
+    flat = " ".join(text[start:end] for start, end in spans)
+    # The space between two words keeps the color of the space that it
+    # stands for, so "code card" in green stays one colored run.
+    flat_tints: list[str | None] = []
+    for index, (start, end) in enumerate(spans):
+        if index:
+            before = spans[index - 1][1]
+            flat_tints.append(tints[before] if before < start else tints[before - 1])
+        flat_tints.extend(tints[start:end])
+    lines: list[list[Segment]] = []
+    at = 0
+    for piece in _wrap(flat, width, hard):
+        if not piece:
+            lines.append([])
+            continue
+        start = flat.index(piece, at)
+        lines.append(_runs(piece, flat_tints[start:start + len(piece)]))
+        at = start + len(piece)
+    return lines or [[]]
+
+
+def _runs(text: str, tints: Sequence[str | None]) -> list[Segment]:
+    """The characters of one line as segments of one color each."""
+    runs: list[Segment] = []
+    for char, tint in zip(text, tints):
+        if runs and runs[-1][1] == tint:
+            runs[-1] = (runs[-1][0] + char, tint)
+        else:
+            runs.append((char, tint))
+    return runs
+
+
+def _width(segments: Sequence[Segment]) -> int:
+    return sum(len(piece) for piece, _ in segments)
+
+
+def _cell_segments(text: Any, color: str | None) -> list[Segment]:
+    """The segments of one cell: a list of segments as it is, or a text in
+    one color."""
+    if isinstance(text, list):
+        return list(text)
+    return _painted(str(text), color)
+
+
+def _row(cells: Sequence[tuple[Any, str | None]], starts: Sequence[int],
          widths: Sequence[int]) -> list[list[Segment]]:
     """The lines of one table row. Each cell wraps at words under its
     column. When a line of a cell is too long for its column, the next
-    cells start on the line after that cell."""
-    pieces = [_wrap(text, widths[i], LINE_LIMIT - starts[i])
-              for i, (text, _) in enumerate(cells)]
+    cells start on the line after that cell.
+
+    CHANGED (2026-10-26, compare layout): a cell can be a list of segments
+    in place of a text, so one cell can hold two colors (a bold name and a
+    dim note). The wrap is the same."""
+    pieces = [_wrap_segments(_cell_segments(text, color), widths[i],
+                             LINE_LIMIT - starts[i])
+              for i, (text, color) in enumerate(cells)]
+    lengths = [[_width(line) for line in held] for held in pieces]
     offsets = [0]
     for i in range(1, len(cells)):
         room = starts[i] - starts[i - 1] - 1
-        over = any(len(piece) > room for piece in pieces[i - 1])
+        over = any(length > room for length in lengths[i - 1])
         offsets.append(offsets[-1] + (len(pieces[i - 1]) if over else 0))
     total = max(offset + len(held) for offset, held in zip(offsets, pieces))
     lines: list[list[Segment]] = []
     for k in range(total):
         segments: list[Segment] = []
         column = 0
-        for i, (_, color) in enumerate(cells):
+        for i in range(len(cells)):
             j = k - offsets[i]
             if not 0 <= j < len(pieces[i]) or not pieces[i][j]:
                 continue
             segments.append((" " * max(starts[i] - column, 1 if column else 0),
                              None))
-            segments.extend(_painted(pieces[i][j], color))
-            column = max(starts[i], column) + len(pieces[i][j])
+            segments.extend(pieces[i][j])
+            column = max(starts[i], column) + lengths[i][j]
         lines.append(segments)
     return lines
 
@@ -537,6 +641,46 @@ def _painted(text: str, color: str | None) -> list[Segment]:
     if color and color.startswith("mark "):
         return [(text[:1], color[5:]), (text[1:], None)]
     return [(text, color)]
+
+
+def _tagged(text: str) -> list[Segment]:
+    """A line with a lead word, such as "changed: ..." or "Next: ...": the
+    lead word gets its color (TAG_COLORS), and the rest stays plain (Added
+    2026-10-26, compare layout)."""
+    word, colon, rest = text.partition(":")
+    if colon and word in TAG_COLORS:
+        return [(word, TAG_COLORS[word]), (colon + rest, None)]
+    return [(text, None)]
+
+
+def _label_segments(text: str) -> list[Segment]:
+    """A label cell: the quoted label, and its source in parentheses in
+    dim (Added 2026-10-26, compare layout)."""
+    if text.startswith('"') and text.endswith(")") and '" (' in text:
+        cut = text.rindex('" (') + 1
+        return [(text[:cut], None), (text[cut:], "dim")]
+    return [(text, None)]
+
+
+def _outcome_segments(text: str) -> list[Segment]:
+    """The outcome line of a new source column: the outcome word gets its
+    color, a blue tag word by default (Added 2026-10-26, compare layout)."""
+    for word in OUTCOMES.values():
+        if text.startswith(word):
+            return [(word, OUTCOME_COLORS.get(word, "c")), (text[len(word):], None)]
+    return [(text, None)]
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+
+
+def _sentences(text: str) -> list[str]:
+    """The sentences of a text of the model, each once: a split after ".",
+    "!" or "?" before a capital letter (Added 2026-10-26, compare layout).
+    The words do not change. An empty text has no sentence, so the page
+    prints no empty bullet."""
+    return [part for part in _SENTENCE_END.split(" ".join(str(text).split()))
+            if part]
 
 
 class _Page:
@@ -562,6 +706,13 @@ class _Page:
         # Added (2026-10-26, compare readable page): the flag of a new
         # opportunity among the new source columns.
         self.flag = screen.marks["flag"] if self.styled else "⚑"
+        # Added (2026-10-26, compare layout): the bullet of a point and the
+        # dash of a point under a point, from the glyph set of the screen
+        # ("*" and "-" in the plain form).
+        self.bullet = screen.marks["bullet"]
+        self.sub = screen.marks["sub"]
+        # True after a blank line, so the page never prints two in a row.
+        self._blank = False
 
     def put(self, segments: Sequence[Segment] = (), *, stamp: bool = False) -> None:
         if self.styled:
@@ -574,6 +725,7 @@ class _Page:
             moment = clock() if clock else ""
             body = text[INDENT:] if text.startswith(" " * INDENT) else text
             text = f"{moment} {body}" if moment else text
+        self._blank = not text.strip()
         self.screen.emit(self._encodable(text))
 
     def _encodable(self, text: str) -> str:
@@ -593,17 +745,24 @@ class _Page:
         return text
 
     def blank(self) -> None:
+        """One blank line. CHANGED (2026-10-26, compare layout): a blank
+        line after a blank line is not printed."""
+        if self._blank:
+            return
+        self._blank = True
         self.screen.emit("")
 
     def title(self, title: str) -> None:
         self.blank()
         if self.styled:
+            self._blank = False
             self.screen.emit(theme.box(title))
         else:
             self.put([(theme.plain_box(title), None)], stamp=True)
 
     def rule(self, title: str) -> None:
         self.blank()
+        self._blank = False
         self.screen.emit(theme.rule(title) if self.styled
                          else theme.plain_rule(title))
 
@@ -619,44 +778,96 @@ class _Page:
         else:
             self.put([(f"-- {head} " + "-" * dashes + f" {tail}", None)])
 
-    def prose(self, text: str, *, indent: int = INDENT, stamp: bool = False,
+    def lines(self, held: Sequence[Sequence[Segment]], *,
+              stamp: bool = False) -> None:
+        for index, segments in enumerate(held):
+            self.put(segments, stamp=stamp and index == 0)
+
+    def items(self, items: Sequence[Sequence[Sequence[Segment]]], *,
+              stamp: bool = False) -> None:
+        """The items of one list, each as its lines (Added 2026-10-26,
+        compare layout). One blank line goes between two items when one of
+        the two takes more than one line. The rows of a table of one-line
+        rows stay together. ``stamp`` stamps the first line."""
+        previous = None
+        for item in items:
+            if previous is not None and (len(previous) > 1 or len(item) > 1):
+                self.blank()
+            self.lines(item, stamp=stamp and previous is None)
+            previous = item
+
+    def text_lines(self, segments: Sequence[Segment], column: int, *,
+                   right: int = PROSE) -> list[list[Segment]]:
+        """A text that starts at ``column``. A wrapped line starts there
+        too, and no line passes ``right``."""
+        return [[(" " * column, None)] + line
+                for line in _wrap_segments(segments, right - column,
+                                           LINE_LIMIT - column)]
+
+    def point_lines(self, segments: Sequence[Segment], column: int, *,
+                    glyph: str | None = None, color: str | None = None,
+                    right: int = PROSE) -> list[list[Segment]]:
+        """One point: the glyph at ``column`` (the bullet by default), then
+        the text. A wrapped line starts under the first letter of the text,
+        never at the left edge (Added 2026-10-26, compare layout)."""
+        glyph = self.bullet if glyph is None else glyph
+        color = BULLET_COLOR if color is None else color
+        start = column + len(glyph) + 1
+        lines = []
+        for index, line in enumerate(_wrap_segments(segments, right - start,
+                                                    LINE_LIMIT - start)):
+            head = ([(" " * column, None), (glyph, color), (" ", None)]
+                    if index == 0 else [(" " * start, None)])
+            lines.append(head + line)
+        return lines
+
+    def sub_lines(self, segments: Sequence[Segment], column: int, *,
+                  right: int = LINE_LIMIT) -> list[list[Segment]]:
+        """A point under a point: the dash at ``column``, then the text."""
+        return self.point_lines(segments, column, glyph=self.sub,
+                                color=SUB_COLOR, right=right)
+
+    def flag_lines(self, segments: Sequence[Segment], column: int
+                   ) -> list[list[Segment]]:
+        """A point under a row with the flag mark in place of the dash, in
+        yellow (Added 2026-10-26, compare readable page)."""
+        return self.point_lines(segments, column, glyph=self.flag, color="y",
+                                right=LINE_LIMIT)
+
+    def prose(self, text: Any, *, indent: int = INDENT, stamp: bool = False,
               color: str | None = None) -> None:
-        for index, piece in enumerate(_wrap(text, PROSE - indent,
-                                            LINE_LIMIT - indent)):
-            self.put([(" " * indent, None), (piece, color)],
-                     stamp=stamp and index == 0)
+        """A paragraph at ``indent``. CHANGED (2026-10-26, compare layout):
+        ``text`` can be a list of segments, so one word can take a color."""
+        segments = list(text) if isinstance(text, list) else [(text, color)]
+        self.lines(self.text_lines(segments, indent), stamp=stamp)
 
-    def mark(self, kind: str, paragraphs: Sequence[str]) -> None:
+    def mark_lines(self, kind: str, head: Sequence[Sequence[Segment]],
+                   points: Sequence[Sequence[Segment]] = ()
+                   ) -> list[list[Segment]]:
+        """One status item: the mark word (ok, flag) in the first column,
+        then its text. Each part of ``head`` starts a new line under the
+        text. Each part of ``points`` is a point under it, with the dash
+        (CHANGED 2026-10-26, compare layout: this was ``mark``, which gave
+        each paragraph its own line and no dash)."""
         word = PLAIN_MARKS[kind]
-        first = True
-        for paragraph in paragraphs:
-            for piece in _wrap(paragraph, PROSE - MARK, LINE_LIMIT - MARK):
-                head = ([(word, MARK_COLORS[kind]),
-                         (" " * (MARK - len(word)), None)] if first
-                        else [(" " * MARK, None)])
-                self.put(head + [(piece, None)])
-                first = False
+        lines: list[list[Segment]] = []
+        for part in head:
+            lines.extend(self.text_lines(part, MARK))
+        for part in points:
+            lines.extend(self.sub_lines(part, MARK, right=PROSE))
+        lines[0] = ([(word, MARK_COLORS[kind]), (" " * (MARK - len(word)), None)]
+                    + lines[0][1:])
+        return lines
 
-    def table(self, cells: Sequence[tuple[str, str | None]],
-              starts: Sequence[int]) -> None:
+    def row_lines(self, cells: Sequence[tuple[Any, str | None]],
+                  starts: Sequence[int]) -> list[list[Segment]]:
         widths = [(starts[i + 1] - starts[i] - 2) if i + 1 < len(starts)
                   else LINE_LIMIT - starts[i] for i in range(len(starts))]
-        for segments in _row(cells, starts, widths):
-            self.put(segments)
+        return _row(cells, starts, widths)
 
-    def under(self, text: str, column: int, *, flag: bool = False) -> None:
-        """A line under the second column: a reason, the kept inputs.
-        ``flag`` puts the flag mark in front, in yellow (Added 2026-10-26,
-        compare readable page)."""
-        if flag:
-            text = f"{self.flag} {text}"
-        for index, piece in enumerate(_wrap(text, LINE_LIMIT - column,
-                                            LINE_LIMIT - column)):
-            if flag and index == 0 and piece.startswith(self.flag):
-                self.put([(" " * column, None), (self.flag, "y"),
-                          (piece[len(self.flag):], None)])
-            else:
-                self.put([(" " * column, None), (piece, None)])
+    def table(self, cells: Sequence[tuple[Any, str | None]],
+              starts: Sequence[int]) -> None:
+        self.lines(self.row_lines(cells, starts))
 
 
 def _starts(*widths: int) -> list[int]:
@@ -679,17 +890,29 @@ def _next_cell(entry: dict[str, Any]) -> tuple[str, str | None]:
     return step, NEXT_COLORS.get(step)
 
 
+def _under(page: _Page, item: list[list[Segment]], text: str | None,
+           column: int) -> list[list[Segment]]:
+    """The lines of one row with its reason or its kept inputs under the
+    second column, as a point with the dash (Added 2026-10-26, compare
+    layout)."""
+    if text:
+        item = item + page.sub_lines(_tagged(text), column)
+    return item
+
+
 def _same_or_changed(page: _Page, rows: list[dict[str, Any]], group: int) -> None:
+    """CHANGED (2026-10-26, compare layout): the reason of a row is a point
+    under it, with the dash, and a row of more than one line has a blank
+    line before and after it."""
     starts = _starts(NAME_WIDTH, SOURCE_WIDTH)
     _header(page, ("GLD variable", "source variable", "next"), starts)
     if not rows:
         page.prose("none")
-    for entry in rows:
-        page.table([_name_cell(entry), (source_text(entry), None),
-                    _next_cell(entry)], starts)
-        line = reason_line(entry, group)
-        if line:
-            page.under(line, starts[1])
+    page.items([_under(page, page.row_lines([_name_cell(entry),
+                                             (source_text(entry), None),
+                                             _next_cell(entry)], starts),
+                       reason_line(entry, group), starts[1])
+                for entry in rows])
 
 
 def _renamed(page: _Page, rows: list[dict[str, Any]],
@@ -700,22 +923,23 @@ def _renamed(page: _Page, rows: list[dict[str, Any]],
     _header(page, ("GLD variable", one, two, "next"), starts)
     if not rows:
         page.prose("none")
+    items = []
     for entry in rows:
         pairs: list[tuple[str, str]] = []
         for item in entry.get("renames") or []:
             pair = (item["from"], item["to"])
             if pair not in pairs:
                 pairs.append(pair)
+        held: list[list[Segment]] = []
         for index, (before, after) in enumerate(pairs or [("", "")]):
             if index == 0:
-                page.table([_name_cell(entry), (before, None), (after, None),
-                            _next_cell(entry)], starts)
+                held += page.row_lines([_name_cell(entry), (before, None),
+                                        (after, None), _next_cell(entry)], starts)
             else:
-                page.table([("", None), (before, None), (after, None),
-                            ("", None)], starts)
-        line = reason_line(entry, RENAMED)
-        if line:
-            page.under(line, starts[1])
+                held += page.row_lines([("", None), (before, None), (after, None),
+                                        ("", None)], starts)
+        items.append(_under(page, held, reason_line(entry, RENAMED), starts[1]))
+    page.items(items)
 
 
 def _quoted(text: str, note: str = "") -> str:
@@ -737,22 +961,28 @@ def _no_source(page: _Page, rows: list[dict[str, Any]],
     _header(page, ("GLD variable", one, two, "next"), starts)
     if not rows:
         page.prose("none")
+    items = []
     for entry in rows:
         done, text = coded(entry)
-        page.table([_name_cell(entry),
-                    (f"{page.yes if done else page.no} {text}",
-                     "mark g" if done else "mark r"),
-                    ("-", None), _next_cell(entry)], starts)
-        line = reason_line(entry, NO_SOURCE)
-        if line:
-            page.under(line, starts[1])
+        items.append(_under(page, page.row_lines(
+            [_name_cell(entry), (f"{page.yes if done else page.no} {text}",
+                                 "mark g" if done else "mark r"),
+             ("-", None), _next_cell(entry)], starts),
+            reason_line(entry, NO_SOURCE), starts[1]))
+    page.items(items)
     added = [record for record in result.comparison.records
              if record.match == "NN" and record.new is not None]
+    # CHANGED (2026-10-26, compare layout): the list of new source variables
+    # is its own block, after a blank line, with its label line in blue. The
+    # name of a new column is bold, and the source of its label is dim. The
+    # note after the list follows a blank line.
+    page.blank()
+    label_line = (f"New source variables in {new}:", "c")
     if not added:
-        page.prose(f"New source variables in {new}: none. A new one shows here "
-                   "with its label, and the agents read it in the find.")
+        page.prose([label_line, (" none. A new one shows here with its label, "
+                                 "and the agents read it in the find.", None)])
         return
-    page.prose(f"New source variables in {new}:")
+    page.prose([label_line])
     longest = max(len(record.new.name) for record in added)
     width = max(NAME_WIDTH, min(longest + 2, 34))
     # CHANGED (2026-10-26, compare readable page): the free label of the
@@ -761,10 +991,11 @@ def _no_source(page: _Page, rows: list[dict[str, Any]],
     # one. This page is the page of --local, which runs no agent, so the
     # last line says that the pairing needs the agent.
     labels = compare_plan.new_labels(result)
-    for record in added:
-        label = labels.get((record.new.file(), record.new.name))
-        page.table([(record.new.name, None), (_label_text(label), None)],
-                   _starts(width))
+    page.items([page.row_lines(
+        [([(record.new.name, "b")], None),
+         (_label_segments(_label_text(labels.get((record.new.file(), record.new.name)))),
+          None)], _starts(width)) for record in added])
+    page.blank()
     page.prose("Pairing a new column with a GLD variable needs the reuse agent, "
                "and --local does not run it. The find still reads every new column.")
 
@@ -794,14 +1025,37 @@ def _shared(page: _Page, result: compare_plan.Result) -> None:
     if not items:
         return
     page.rule("shared input changed")
+    # CHANGED (2026-10-26, compare layout): the name of the column is bold,
+    # and the variables whose main source it is are dim, in parentheses. The
+    # change is a bullet beside the name, and the helper sentence is a dim
+    # point under it. A blank line goes between two columns. The owner asked
+    # for this layout of the block on 2026-10-26.
     starts = _starts(NAME_WIDTH)
+    held = []
     for item in items:
-        name = compare_plan.short(item["name"])
+        name: list[Segment] = [(compare_plan.short(item["name"]), "b")]
         if item["main"]:
-            name += f" ({name_list(item['main'])})"
+            name.append((f" ({name_list(item['main'])})", "dim"))
         text = item["text"]
-        page.table([(name, "c"), (text[:1].lower() + text[1:], None)], starts)
-        page.under(helper_sentence(item), starts[1])
+        point = page.point_lines([(text[:1].lower() + text[1:], None)], starts[1],
+                                 right=LINE_LIMIT)
+        helper = page.sub_lines([(helper_sentence(item), "dim")],
+                                starts[1] + len(page.bullet) + 1)
+        held.append(_beside(page, name, starts[1], point) + helper)
+    page.items(held)
+
+
+def _beside(page: _Page, name: list[Segment], column: int,
+            lines: list[list[Segment]]) -> list[list[Segment]]:
+    """The name at the indent of the page and ``lines`` from ``column``.
+    The name shares the first line when it fits before ``column``. A longer
+    name takes its own lines first (Added 2026-10-26, compare layout)."""
+    head = page.text_lines(name, INDENT, right=LINE_LIMIT)
+    width = _width(head[0]) - INDENT
+    if len(head) > 1 or width > column - INDENT - 1:
+        return head + lines
+    first = lines[0][1:]
+    return [head[0] + [(" " * (column - INDENT - width), None)] + first] + lines[1:]
 
 
 def _lost(page: _Page, rows: list[dict[str, Any]],
@@ -812,6 +1066,7 @@ def _lost(page: _Page, rows: list[dict[str, Any]],
     _header(page, ("GLD variable", one, "next"), starts)
     if not rows:
         page.prose("none")
+    items = []
     for entry in rows:
         inputs = entry.get("inputs") or []
         dropped = [item["name"] for item in inputs if item.get("match") == "DR"]
@@ -822,11 +1077,12 @@ def _lost(page: _Page, rows: list[dict[str, Any]],
         text = ", ".join(part for part in (
             name_list(dropped, sort=True),
             ", ".join(f"{name} ({NEW_QUESTION})" for name in reused)) if part)
-        page.table([_name_cell(entry), (text, None), _next_cell(entry)], starts)
         kept = [item["name"] for item in inputs
                 if item.get("match") not in ("DR", "NS")]
-        if kept:
-            page.under("kept: " + name_list(kept), starts[1])
+        items.append(_under(page, page.row_lines(
+            [_name_cell(entry), (text, None), _next_cell(entry)], starts),
+            "kept: " + name_list(kept) if kept else None, starts[1]))
+    page.items(items)
 
 
 GROUP_TITLES = {
@@ -839,6 +1095,14 @@ GROUP_TITLES = {
 
 def show(screen: plan_page.Screen, result: compare_plan.Result,
          folder: Path, kept: str | None = None) -> None:
+    """The page of --local.
+
+    CHANGED (2026-10-26, compare layout): each answer line is a bullet, the
+    first sentence of group 1 has a blank line after it, the second and
+    later sentences of a check flag are points under the flag, the folder
+    of the files is dim, and the next step follows a blank line with its
+    lead word "Next" in blue. The words, the order and the numbers do not
+    change."""
     ref, new = result.reference, result.new
     version = inventory.gld_version(result.gld)
     page = _Page(screen)
@@ -849,8 +1113,8 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
     if ref.year > new.year:
         lines.insert(0, f"The reference year {ref.year} is later than the new "
                         f"year {new.year}.")
-    for index, line in enumerate(lines):
-        page.prose(line, stamp=index == 0)
+    page.items([page.point_lines([(line, None)], INDENT) for line in lines],
+               stamp=True)
     _shared(page, result)
     held = groups(result)
     for number in GROUP_ORDER:
@@ -864,6 +1128,7 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
                 page.prose(f"{count} GLD variable{'s read' if count != 1 else ' reads'} "
                            "source variables with the same name and the same "
                            f"content in {ref.label} and {new.label}.")
+                page.blank()
             _same_or_changed(page, rows, SAME)
         elif number == CHANGED:
             _same_or_changed(page, rows, CHANGED)
@@ -881,15 +1146,18 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
                    f"variable{'s' if len(built) != 1 else ''} in every run: "
                    + ", ".join(built) + ".")
     page.rule("check before you run")
-    for flag in check_flags(result):
-        page.mark("flag", flag)
+    page.items([page.mark_lines("flag", [[(flag[0], None)]],
+                                [[(point, None)] for point in flag[1:]])
+                for flag in check_flags(result)])
     page.rule("the files")
     try:
         shown = folder.relative_to(new.container).as_posix()
     except ValueError:
         shown = str(folder)
     if kept is not None:
-        page.mark("done", ["Wrote comparison.json and report.md in", shown, kept])
+        page.items([page.mark_lines("done", [[("Wrote comparison.json and report.md in",
+                                               None)], [(shown, "dim")]]),
+                    page.text_lines([(kept, None)], MARK)])
         return
     by_code = result.counts()["card_by_code"]
     after = (f'Next: harmonization "<{new.label} folder>" builds the {by_code} '
@@ -897,8 +1165,9 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
              if by_code else
              f'Next: harmonization "<{new.label} folder>" sends each agent '
              "variable to its agent.")
-    page.mark("done", ["Wrote plan.json, comparison.json and report.md in",
-                       shown, after])
+    page.items([page.mark_lines("done", [[("Wrote plan.json, comparison.json and "
+                                           "report.md in", None)], [(shown, "dim")]]),
+                page.text_lines(_tagged(after), MARK)])
 
 
 # CHANGED (2026-10-22, reuse review fix): --local keeps the plan that the
@@ -992,13 +1261,24 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
 
     CHANGED (2026-10-22, reuse review fix): each text of the model passes
     the cleaner of the cards (proposal_review._terminal_text), so a control
-    character from a document never reaches the terminal."""
+    character from a document never reaches the terminal.
+
+    CHANGED (2026-10-26, compare layout): each sentence of the
+    recommendation is a bullet, and the fixed note after it follows a blank
+    line. Each shared setup finding is a bullet with its kind in blue. The
+    outcome of a new source column is a point under its row, with the dash
+    or the flag mark. A note, the key line and the next step each follow a
+    blank line. The words, the order and the numbers do not change. Owner,
+    2026-10-26: "I want the outputs in the screen to have some white
+    space"."""
     from proposal_review import _terminal_text as clean
 
     page = _Page(screen)
     page.title(f"HARMONIZE-COMPARE · {result.reference.label} to {result.new.label}")
     page.rule("the recommendation")
-    page.prose(clean(assessment["recommendation"]))
+    page.items([page.point_lines([(sentence, None)], INDENT)
+                for sentence in _sentences(clean(assessment["recommendation"]))])
+    page.blank()
     page.prose("This is a reuse recommendation. Current-year results are calculated "
                "and checked during harmonization, before you approve each card.")
     entries = {entry["variable"]: entry for entry in result.variables}
@@ -1009,6 +1289,7 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
         page.rule(f"{title} · {len(rows)}")
         starts = _starts(NAME_WIDTH, 44)
         _header(page, ("GLD variable", "source mapping", "next"), starts)
+        items = []
         for row in rows:
             mappings = []
             for alignment in row["source_alignments"]:
@@ -1028,14 +1309,19 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
                            "investigate / skip" if route in ("unresolved", "unavailable") else
                            "Fill only")
             color = "g" if route.startswith("reuse") else "y"
-            page.table([(clean(row["variable"]), "c"), (shown or "see assessment", None),
-                        (next_action, color)], starts)
+            items.append(page.row_lines([(clean(row["variable"]), "c"),
+                                         (shown or "see assessment", None),
+                                         (next_action, color)], starts))
+        page.items(items)
+    page.blank()
     page.prose("Full source names, reasons and proposed edits are in report.md "
                "and appear on each variable card.")
     if assessment["shared_setup"]:
         page.rule("shared setup and assembly")
-        for finding in assessment["shared_setup"]:
-            page.prose(f"{clean(finding['kind'])}: {clean(finding['description'])}")
+        page.items([page.point_lines([(clean(finding["kind"]), "c"),
+                                      (": " + clean(finding["description"]), None)],
+                                     INDENT)
+                    for finding in assessment["shared_setup"]])
     if assessment["new_source_review"]:
         # CHANGED (2026-10-26, compare readable page): one row for each new
         # column, with its label, the outcome in plain words and the GLD
@@ -1043,13 +1329,21 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
         # Before, the section gave one count line for each outcome. The
         # owner approved the mockup ("Yes, I approve this mock-up").
         page.rule("new source columns")
-        page.prose(f"New source variables in {result.new.label} (reviewed by the agent)")
+        page.prose([(f"New source variables in {result.new.label}", "c"),
+                    (" (reviewed by the agent)", "dim")])
         rows = new_source_rows(result, assessment["new_source_review"], clean)
         longest = max(len(name) for name, _label, _outcome, _flag in rows)
         starts = _starts(max(NAME_WIDTH, min(longest + 2, 34)))
+        items = []
         for name, label, outcome, flagged in rows:
-            page.table([(name, None), (label, None)], starts)
-            page.under(outcome, starts[1], flag=flagged)
+            held = page.row_lines([([(name, "b")], None),
+                                   (_label_segments(label), None)], starts)
+            segments = _outcome_segments(outcome)
+            held += (page.flag_lines(segments, starts[1]) if flagged
+                     else page.sub_lines(segments, starts[1]))
+            items.append(held)
+        page.items(items)
+        page.blank()
         page.prose("The report lists every new column and the reason for its assessment.")
     built = [entry["variable"] for entry in result.variables
              if entry["class"] == "built_by_code"]
@@ -1059,9 +1353,19 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
     page.rule("review one variable at a time")
     page.prose("Each card shows the approach, source mapping, changes and "
                "current-year results. Approve accepts the mapping and result together.")
-    page.prose("[a] approve   [s] ask agent   [k] skip   [c] show code")
-    page.prose(f'Next: harmonization "{result.new.container}"')
-    page.prose(f"Assessment and reuse plan saved in {folder}.")
+    page.blank()
+    # The key line keeps its three spaces between two keys. The keys are blue,
+    # as a question to the person is.
+    keys: list[Segment] = [(" " * INDENT, None)]
+    for index, (key, word) in enumerate((("[a]", "approve"), ("[s]", "ask agent"),
+                                         ("[k]", "skip"), ("[c]", "show code"))):
+        keys += [("   " if index else "", None), (key, "c"), (" " + word, None)]
+    page.put(keys)
+    page.blank()
+    page.items([page.text_lines(_tagged(f'Next: harmonization "{result.new.container}"'),
+                                INDENT),
+                page.text_lines([("Assessment and reuse plan saved in ", None),
+                                 (str(folder), "dim"), (".", None)], INDENT)])
 
 
 def run(argv: list[str], *, say: Callable[[str], Any] | None = None,

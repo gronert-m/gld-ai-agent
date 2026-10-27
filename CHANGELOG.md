@@ -20,6 +20,44 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The harmonize-compare page has white space, bullets and colors (hash: pending)
+
+What changed: the page of `harmonize-compare`, with or without `--local`,
+keeps its words, its order and its numbers. Only the layout changed.
+
+- One blank line goes between two blocks, and between two items of a list
+  when one of the two takes more than one line. A table of one-line rows
+  stays together. The page never prints two blank lines in a row.
+- Each line of the answer, each sentence of the recommendation and each
+  shared setup finding is a bullet ("•" on a modern console, "∙" on the
+  older Windows console, "*" in the plain form).
+- A point under a point gets a dash. The reason under a table row, the
+  kept inputs of a lost source, the outcome of a new source column and the
+  second sentence of a check flag are such points. A new opportunity keeps
+  its flag mark in place of the dash.
+- In the block "shared input changed", the column name is bold, the change
+  is a bullet beside it, and the sentence about the helper users is a dim
+  point under it.
+- A wrapped line starts under the first letter of its text, never at the
+  left edge.
+- The first word of a line shows its kind in color: "changed" and "check"
+  are yellow, "kept" is green, and "Next" is blue. A new source column is
+  bold, and the source of its label and the saved folder are dim. The page
+  adds no new color.
+- The plain form (a pipe, a log, `GLD_PLAIN=1`, `GLD_THEME=plain`) has the
+  same lines and the same blank lines, with "*" for the bullet and no
+  color code.
+
+Why: the owner asked for it on 2026-10-26: "I want the outputs in the
+screen to have some white space. And, you know, if possible, try to add
+some colors so that we can distinguish. Easier for us to distinguish and
+use bullet points or whatever."
+
+What you see differently: the same facts, with more space between them.
+Each fact of a row or a flag is on its own line with a bullet or a dash, so
+a long page is easier to scan. The consent screen before the paid
+assessment did not change.
+
 ## The whole run fills every agent first and shows all cards at the end (hash: pending)
 
 What changed: the whole run (`harmonization "<survey>"` with no
