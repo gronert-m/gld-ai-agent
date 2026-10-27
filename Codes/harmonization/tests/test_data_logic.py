@@ -253,7 +253,13 @@ class QuestionnaireWhenTests(unittest.TestCase):
         self.assertNotIn('Keep unresolved cases missing unless', path.read_text())
         sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())
         _metadata, sections, _provenance = catalog.load_guidance('lstatus', sources)
-        self.assertEqual(sections, contract['x-gld']['guidance'])
+        # CHANGED (2026-10-27, the card agent): the contract guidance is the
+        # page sections with no line of GENERIC_GUIDANCE_LINES
+        # (catalog.contract_guidance). It was the page sections. The page
+        # keeps the two lines. Owner, 2026-10-26: "Yes please".
+        self.assertEqual(catalog.contract_guidance(sections),
+                         contract['x-gld']['guidance'])
+        self.assertNotEqual(sections, contract['x-gld']['guidance'])
         self.assertNotIn('guidance_text_overrides', contract['x-gld'])
 
 

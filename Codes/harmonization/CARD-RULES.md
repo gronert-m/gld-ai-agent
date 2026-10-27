@@ -905,7 +905,18 @@ unless the rule names a card.
    - An empty line ends the conversation, and the key row of the same card
      comes back. A line with no printable character (an Escape and Enter)
      ends it too (2026-10-04, lstatus fix A1); before, it went to the agent
-     as a paid message. A message holds at most 4,000 characters.
+     as a paid message. CHANGED (2026-10-27, the card agent): a message has
+     no length limit. It held at most 4,000 characters. Owner, 2026-10-26:
+     "Don't add a check on what I'm saying."
+   - CHANGED (2026-10-27, the card agent): the talk is one session with no
+     modes. The agent reads, answers and changes the card in the same turn,
+     and one dim status line under the label "agent" names each step. After
+     an accepted change the talk shows the words of the agent, then
+     "Applying the change...", and the card comes back. On an unresolved
+     card `s` starts at once with no typed message. A part that the person
+     directed carries an evidence item of kind `person_instruction`; the
+     card shows "set by you" for it when the change that reads the mark
+     lands. Owner, 2026-10-26: "Yes please".
    - A message that asks about an **earlier year** (a year in reach, or a
      word of do-file, do file, dofile, earlier year, previous year, earlier
      GLD, previous GLD) offers the read-only tool `earlier_harmonization`.

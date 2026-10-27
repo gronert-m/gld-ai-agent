@@ -33,10 +33,13 @@ HEAD = "THE FORM OF A REPLY."
 PROMPTS = HERE.parent / "prompts"
 
 
-def conversation(mode: str, variables: list[str], section: str):
-    """A CardConversation with only the fields that _prompt_text reads."""
+def conversation(variables: list[str], section: str):
+    """A CardConversation with only the fields that _prompt_text reads.
+
+    CHANGED (2026-10-27, the card agent): the session has no mode, so the
+    helper takes none. It took the mode first. Owner, 2026-10-26: "Yes
+    please" (one session)."""
     talk = object.__new__(cc.CardConversation)
-    talk.mode = mode
     talk.variables = variables
     talk.section = section
     return talk
@@ -45,18 +48,17 @@ def conversation(mode: str, variables: list[str], section: str):
 class TheCardPromptTests(unittest.TestCase):
 
     def test_both_modes_and_the_lstatus_card_end_with_the_block(self):
-        for mode, variables, section in (
-                (cc.QUESTION_MODE, ["urban"], "GEO"),
-                (cc.CHANGE_MODE, ["urban"], "GEO"),
-                (cc.QUESTION_MODE, ["lstatus"], "LS"),
-                (cc.CHANGE_MODE, ["lstatus"], "LS")):
-            with self.subTest(mode=mode, variables=variables):
-                text = conversation(mode, variables, section)._prompt_text()
+        # CHANGED (2026-10-27, the card agent): one prompt for every
+        # message, so the loop has one case for each card. It had a case
+        # for each mode. Owner, 2026-10-26: "Yes please" (one session).
+        for variables, section in ((["urban"], "GEO"), (["lstatus"], "LS")):
+            with self.subTest(variables=variables):
+                text = conversation(variables, section)._prompt_text()
                 self.assertTrue(text.endswith(BLOCK + "\n"))
                 self.assertEqual(1, text.count(HEAD))
 
     def test_the_change_mode_keeps_its_parts_before_the_block(self):
-        text = conversation(cc.CHANGE_MODE, ["lstatus"], "LS")._prompt_text()
+        text = conversation(["lstatus"], "LS")._prompt_text()
         talk = cc.TALK_PROMPT.read_text(encoding="utf-8").strip()
         lstatus = cc.LSTATUS_TALK_PROMPT.read_text(encoding="utf-8").strip()
         self.assertLess(text.index(talk), text.index(lstatus))
@@ -74,12 +76,11 @@ class TheCardPromptTests(unittest.TestCase):
             self.assertNotIn(HEAD, (PROMPTS / name).read_text(encoding="utf-8"))
 
     def test_plain_text_is_gone_and_the_neighbour_rules_stay(self):
+        # CHANGED (2026-10-27, the card agent): card-question.md is gone,
+        # so its entry is gone from the list. Owner, 2026-10-26: "Yes
+        # please" (one session).
+        self.assertFalse((PROMPTS / "card-question.md").exists())
         kept = {
-            "card-question.md": (
-                "Name the questions, columns, codes, labels and counts that "
-                "you used.",
-                "Never write a respondent value; give counts, codes, labels "
-                "and names only."),
             "card-conversation.md": (
                 "When you answer a question, name the questions, columns, "
                 "codes, labels and counts that you used.",

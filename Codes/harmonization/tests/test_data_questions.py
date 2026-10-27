@@ -135,16 +135,26 @@ class TheMinlaborageQuestionTests(unittest.TestCase):
         # facts and holds no tasks. The assertion read the variable of the
         # tasks (["minlaborage"]). Owner, 2026-10-06: "yes, we need to fix
         # that [s] code".
-        self.assertEqual("question", talk["opening"]["mode"])
+        # CHANGED (2026-10-27, the card agent): one session with the full
+        # context, so the opening has no mode and holds the tasks. The test
+        # asserted the mode "question" and no tasks. Owner, 2026-10-26: "Yes
+        # please" (one session).
+        self.assertNotIn("mode", talk["opening"])
         self.assertEqual("minlaborage", talk["opening"]["card"]["variable"])
-        self.assertNotIn("tasks", talk["opening"])
+        self.assertEqual(["minlaborage"], [task["variable"] for task
+                                           in talk["opening"]["tasks"]["variables"]])
         # The prompt holds the rule of a data question.
         system = " ".join(talk["system"].split())
         for rule in (
             "A question about the data asks for a number of the data, for "
             "example \"what is the minimum value of age who responded to "
             "s4aq1\".",
-            "A question is not a change request: keep the proposal as it is.",
+            # CHANGED (2026-10-27, the card agent): the one session revises
+            # a proposal that its findings show is wrong, so the rule reads
+            # so. It was "A question is not a change request: keep the
+            # proposal as it is."
+            "A question alone asks for no change: answer it, and keep the "
+            "proposal unless your findings show that it is wrong.",
             "Never answer that the card does not report a number when a tool "
             "can compute it.",
             "use age as the column and s4aq1 as `by`, and give the minimum of "

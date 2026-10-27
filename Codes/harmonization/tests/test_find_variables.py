@@ -282,12 +282,20 @@ class TheSurFindTests(FindCase):
         # The other direction: the find still does not cover hhid, and no
         # fill and no second find runs.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
-        self.assertEqual(["section_find_task", "card_conversation_task",
-                          "card_conversation_task"], script.kinds())
+        # CHANGED (2026-10-27, the card agent): one session, so one
+        # conversation. The cannot_run card is an unresolved card, so its
+        # opening holds ``resolve`` (the resolve turn starts at once), and
+        # NOTE is its second message. The test asserted two conversations
+        # and NOTE as the person_message of the opening. Owner,
+        # 2026-10-26: "Yes please".
+        self.assertEqual(["section_find_task", "card_conversation_task"],
+                         script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
-        talk = rf.change_talks(script)[0]["opening"]
-        self.assertEqual(NOTE, talk["person_message"])
+        record = rf.change_talks(script)[0]
+        talk = record["opening"]
+        self.assertIn("resolve", talk)
+        self.assertEqual(NOTE, record["openings"][1]["text"])
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
         self.assertEqual({"hhid": {"columns": columns, "question_ids": []}},
@@ -355,8 +363,10 @@ class TheSurFindTests(FindCase):
         self.assertEqual(1, len(changed))
         self.assertEqual("result_changed", self.origins("hhid")[-1])
         # No second find runs, and no fill runs.
-        self.assertEqual(["section_find_task", "card_conversation_task",
-                          "card_conversation_task"], script.kinds())
+        # CHANGED (2026-10-27, the card agent): one session, so one
+        # conversation. It was two. Owner, 2026-10-26: "Yes please".
+        self.assertEqual(["section_find_task", "card_conversation_task"],
+                         script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
         talk = rf.change_talks(script)[0]["opening"]
@@ -396,18 +406,25 @@ class TheSurFindTests(FindCase):
         # The other direction: the find still does not cover hhid, and no
         # second find runs.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
+        # CHANGED (2026-10-27, the card agent): one session, so one
+        # conversation. The fill_failed card is an unresolved card, so its
+        # opening holds ``resolve`` (the resolve turn starts at once), and
+        # NOTE is its second message. The test asserted two conversations
+        # and NOTE as the person_message of the opening. Owner,
+        # 2026-10-26: "Yes please".
         self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task", "card_conversation_task"],
+                          "card_conversation_task"],
                          script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
         entry = {"hhid": {"columns": columns, "question_ids": []}}
-        fill, talk = (script.sessions[1]["opening"],
-                      rf.change_talks(script)[0]["opening"])
+        record = rf.change_talks(script)[0]
+        fill, talk = (script.sessions[1]["opening"], record["opening"])
         self.assertEqual(entry, fill["evidence"]["shortlist"])
-        self.assertEqual(NOTE, talk["person_message"])
+        self.assertIn("resolve", talk)
+        self.assertEqual(NOTE, record["openings"][1]["text"])
         self.assertEqual(entry, talk["evidence"]["shortlist"])
 
     def test_the_rerun_of_an_interrupted_s_fill_keeps_the_code_columns(self):

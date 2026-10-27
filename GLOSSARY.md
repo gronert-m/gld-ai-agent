@@ -2189,6 +2189,52 @@ message in NOTES. Since 2026-10-07 a conversation has a **question mode**,
 a small first message with no fill evidence, and a **change mode**, the
 full context. Since 2026-10-08 every talk starts in question mode, and the
 agent makes a **change request** when the message asks for a change.
+Since 2026-10-27 the talk is one session with no modes: the first message
+holds the full context, and the agent reads, answers and changes the card
+in the same turn, with a **status line** for each step. A message has no
+length limit, and the agent can submit and repair as often as it needs
+inside the 10 requests of the message. On an unresolved card the talk
+starts with a **resolve turn** (owner, 2026-10-26: "Yes please").
+
+**Status line.** One dim line under the label "agent" for each step of the
+agent in a **card conversation**, for example "Reading Labor Form.pdf, page
+1" or "Running a cross-tab of Region by Urban_Rural" (2026-10-27). It names
+columns, documents and pages only, never a value. When the agent writes its
+own short line before its tool calls, that line shows in place of the lines
+of code. A status line goes to no file.
+
+**Resolve turn.** The first turn of a **card conversation** on an
+unresolved card (2026-10-27). It starts at `s`, with no typed message. The
+first message holds `resolve`, the issues that the card shows, in place of
+the message of the person. The agent settles each issue and submits a
+proposal that runs, or says in one line why no source measures the
+concept. The turn has no person, so no part of its proposal can be a
+**person-directed part**.
+
+**Person-directed part.** A part of a proposal that a message of the
+person directed: a mapping row, a route, a binding, a question record or
+the whole construction (2026-10-27). The agent marks it with an evidence
+item of kind `person_instruction`, with the reference "message n", and code
+writes the reference as "card talk of <date>, message n", or "note of
+<date>" for the note of a fill. Code checks the structure only: a session
+with no person (a fill with no note, a **resolve turn**) cannot mark a
+part, and n must be a message of the talk. Code reads no word of the
+message. A later change makes the checks skip such a part.
+
+**Best-source rule.** The rule of the fill and of the **card
+conversation** for a variable whose only source differs from the GLD
+definition (2026-10-27): code the variable from that source, and write the
+difference as a limitation, which the card shows as a flag. A variable
+stays missing only when no source in the data or the documents measures
+the concept. Each contract holds the rule as the requirement `best_source`
+with the heading User decision, and a User decision of the contract comes
+first. Owner, 2026-10-26: "Let's just have a flag saying that includes
+bonuses in the proposal rather than having no proposal at all."
+
+**Judgment call.** A choice of an agent that departs from a GLD rule or a
+line of the knowledge page (2026-10-27). The agent writes it as one
+limitation: its choice, the rule that it departs from and the reason. The
+card shows it as a flag.
 
 **Look-up request.** Until 2026-10-08, a message of a **card
 conversation** that held a look-up word (look up, search, questionnaire,
@@ -2256,7 +2302,8 @@ evidence, so it cannot change the proposal. Since 2026-10-08 every talk
 starts in question mode, and code reads no word of the message to pick the
 mode (owner: "please no word triggers..."). Before, code picked the mode
 from the words of the message (a change verb such as set or use opened
-change mode).
+change mode). Since 2026-10-27 question mode is gone, with
+`prompts/card-question.md`: the **card conversation** is one session.
 
 **Change mode.** The full form of a **card conversation**, for a message
 that asks to change the proposal, for example "set code 9 to missing" or
@@ -2265,14 +2312,17 @@ request** of the agent in **question mode**. The first message holds the full co
 fill, as before: the payload, the output schemas, the contracts, the
 evidence, the card facts and the message, and the earlier messages of a
 **question mode** session when one came first. A change session stays in
-change mode until the talk ends.
+change mode until the talk ends. Since 2026-10-27 every talk has this full
+context from its first message, because the **card conversation** is one
+session with no modes.
 
 **Change request.** The call `request_change` of the agent in **question
 mode**: the message asks to change the proposal, and the session cannot
 (2026-10-07). The screen shows one dim line, "The message asks for a change:
 the agent now works with the full card.", and the same message goes into a
 **change mode** session at once (CHANGED 2026-10-08: no typed yes and no
-token estimate; owner: "just send it!!!").
+token estimate; owner: "just send it!!!"). Since 2026-10-27 the change
+request is gone: the one session of the talk changes the card itself.
 
 **Waiting card.** The **unresolved card** of a variable whose **parent**
 has no approved result, for example "waits for lstatus". Since 2026-10-20,
@@ -2286,7 +2336,10 @@ until it has an approved result.", and the card does not change. When every
 parent is approved now, the talk is the normal talk. On a waiting card of a
 variable that code makes (a version, `hsize`, or `industrycat10` and
 `occup` after their approved detailed variable), `s` shows one line and
-makes no request. Owner, 2026-10-20, issue 4: "Yes do this".
+makes no request. Owner, 2026-10-20, issue 4: "Yes do this". Since
+2026-10-27 the talk on a waiting card can change the card: the first
+message keeps the wait, the submit runs, and the check of the parent
+decides. The plain line of a change request is gone.
 
 **Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
 Since 2026-10-20 it shows only when `s` can make a model call: a **card

@@ -409,7 +409,10 @@
               "minItems": 1
             },
             "unmapped": {
-              "const": "missing_and_flag"
+              "enum": [
+                "missing_and_flag",
+                "preserve_nonmissing_source"
+              ]
             },
             "evidence_refs": {
               "type": "array",
@@ -1022,7 +1025,8 @@
             "codebook",
             "survey_document",
             "gld_rule",
-            "metadata"
+            "metadata",
+            "person_instruction"
           ]
         },
         "reference": {

@@ -795,7 +795,8 @@
             "codebook",
             "survey_document",
             "gld_rule",
-            "metadata"
+            "metadata",
+            "person_instruction"
           ]
         },
         "reference": {

@@ -195,7 +195,10 @@ class TheTalkTests(log_tests.GeoTalkCase):
         opening, = self.openings(script)
         self.assertIn(THREE_LINES, texts(opening["person_message"]))
         message, = self.of("person_message")
-        self.assertEqual({"mode": "question", "text": THREE_LINES},
+        # CHANGED (2026-10-27, the card agent): the mode of every message
+        # in the log is "change". It was "question". Owner, 2026-10-26: "Yes
+        # please" (one session).
+        self.assertEqual({"mode": "change", "text": THREE_LINES},
                          message["payload"])
         self.assertEqual(1, len(self.of("agent_reply")))
         # CHANGED (2026-10-22, chat box): the talk prints no hint line; the

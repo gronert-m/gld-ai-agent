@@ -468,7 +468,15 @@ class TheWageRunTests(WageRunCase):
         # two wage_no_compen cards (the note wrote the same card again). Now
         # one question request follows the fill, and the card shows once.
         # Owner, 2026-10-20, issue 4 option A: "Yes do this".
+        # CHANGED (2026-10-27, the card agent): the scripted agent answers
+        # NOTE in text, because a change can run on a waiting card now. The
+        # line WAITS_NO_CHANGE and question mode are gone, so the test
+        # asserts the wait in the opening and no revision line. It asserted
+        # WAITS_NO_CHANGE, the mode "question" and no change session. The
+        # card shows once and keeps its origin, as before. Owner,
+        # 2026-10-26: "Yes please" (one session).
         script = self.wage_script()
+        script.talk_with = lambda opening, first: []
         answers = tac.run_answers(empstat=["k"],
                                   wage_no_compen=["s", tac.NOTE, "", "k"],
                                   unitwage=["k"])
@@ -480,16 +488,15 @@ class TheWageRunTests(WageRunCase):
         self.assertEqual(("waits_for", "empstat"), (task["origin"], task["waits_for"]))
         self.assertIn("waits for empstat", text)
         self.assertNotIn(proposal_review._NOTE_PROMPT, text)
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="wage_no_compen", names="empstat", them="it has"), text)
+        self.assertNotIn(card_conversation.REVISED, text)
         # The WAGE find, one WAGE fill, then one question of the talk.
         wage = [item for item in script.sessions if item.get("section") == "WAGE"]
         self.assertEqual(["section_find_task", "section_fill_task",
                           "card_conversation_task"],
                          [item["kind"] for item in wage])
         self.assertEqual(1, wage[1]["requests"])
-        self.assertEqual("question", wage[2]["opening"]["mode"])
-        self.assertEqual([], rf.change_talks(script))
+        self.assertNotIn("mode", wage[2]["opening"])
+        self.assertEqual(["empstat"], wage[2]["opening"]["waits_for"]["parents"])
         self.assertIs(wage[2], script.sessions[-1])
         self.assertEqual(1, tac.boxes(lines).count("wage_no_compen"))
 

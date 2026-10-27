@@ -128,7 +128,7 @@
       "source_heading": "Official GLD template and dictionary",
       "reason": "The official template labels exactly January=1 through December=12, and the dictionary specifies numeric 1-12."
     },
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing verified interview-start month.",
       "direct_copy": "Copy a source field that records interview-start month.",
@@ -151,14 +151,19 @@
         "id": "calendar_month_domain",
         "statement": "Use calendar month numbers 1 through 12 only.",
         "source_heading": "Official GLD template and dictionary"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`int_month` is the GLD variable for month of interview start.\n\nFor HH and Individual interviews in that HH earliest possible date",
       "Construction notes": "Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.",
       "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
-      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+      "Escalation triggers": "- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods."
     },
     "cautions": [
       "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."

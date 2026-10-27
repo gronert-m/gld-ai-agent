@@ -280,6 +280,11 @@ class TheSkippedParentTests(JobRunCase):
 
     def test_a_skipped_lstatus_makes_every_later_card_wait(self):
         script = self.script()
+        # CHANGED (2026-10-27, the card agent): the scripted agent of the
+        # whours talk answers NOTE in text. A change can run on a waiting
+        # card now, so the default agent (a submit) would revise the card.
+        # This is an input change. Owner, 2026-10-26: "Yes please".
+        script.talk_with = lambda opening, first: []
         # CHANGED (2026-10-20, the waiting cards): [s] on the whours card
         # that waits opens the talk, so an empty line ends the talk before
         # [k]. The answers were "s", NOTE, "k": [s] asked for a note and
@@ -332,13 +337,15 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual(1, boxes(lines).count("whours"))
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(["question"], [item["opening"].get("mode") for item in talks])
+        # CHANGED (2026-10-27, the card agent): one talk with no mode, and
+        # no line WAITS_NO_CHANGE (gone). The test asserted the mode
+        # "question", no change session and the line. Owner, 2026-10-26:
+        # "Yes please" (one session).
+        self.assertEqual([None], [item["opening"].get("mode") for item in talks])
         self.assertEqual({"parents": ["lstatus"]},
                          {"parents": talks[0]["opening"]["waits_for"]["parents"]})
         self.assertIn("--section LS", talks[0]["opening"]["waits_for"]["route"])
-        self.assertEqual([], rf.change_talks(script))
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="whours", names="lstatus", them="it has"), text)
+        self.assertNotIn(card_conversation.REVISED, text)
         self.assertNotIn(proposal_review._NOTE_PROMPT, text)
         # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
         # and the summary counts the 4 automatic variables (B2 plan, R7). The
@@ -398,6 +405,11 @@ class TheSkippedParentTests(JobRunCase):
         # start. The test asserted the line WAITS_NO_AGENT and no talk.
         # The rest of C6 stays: no new fill, and the same card. Owner,
         # 2026-10-20, issue 4 option A: "Yes do this".
+        # CHANGED (2026-10-27, the card agent): the scripted agent answers
+        # the question in text, and the line WAITS_NO_CHANGE is gone. The
+        # test asserted that line and no change session. The card does not
+        # change, as before. Owner, 2026-10-26: "Yes please".
+        script.talk_with = lambda opening, first: []
         ask, lines, held = self.answers("a", "s", "why does it wait?", "", "k", "k")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
@@ -406,11 +418,9 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual([], held)
         self.assertEqual(["questionnaire_read_task", "section_fill_task",
                           "card_conversation_task"], script.kinds())
-        self.assertEqual([], rf.change_talks(script))
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
         self.assertEqual(1, boxes(lines).count("lstatus"))
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="lstatus", names="age", them="it has"), text)
+        self.assertNotIn(card_conversation.REVISED, text)
         self.assertNotIn(section_run.WAITS_NO_AGENT.format(
             variable="lstatus", names="age", them="it has"), text)
         self.assertNotIn(proposal_review._NOTE_PROMPT, text)
@@ -433,22 +443,24 @@ class TheSkippedParentTests(JobRunCase):
         self.addCleanup(case.doCleanups)
         script = run_tests.Script()
         script.proposals["subnatid1"] = calculation
-        code, lines = case.front_door(script, "yes", "s", NOTE, "k", "a")
+        # CHANGED (2026-10-27, the card agent): the cannot_run card is an
+        # unresolved card, so [s] starts the resolve turn at once with no
+        # typed message: one conversation whose opening holds ``resolve``.
+        # The scripted agent sends the calculation again, so the card
+        # cannot run again, and [k] and [a] decide the two cards. The test
+        # typed NOTE and asserted two conversations and NOTE as the
+        # person_message. Owner, 2026-10-26: "Yes please" (on an unresolved
+        # card [s] resolves it).
+        code, lines = case.front_door(script, "yes", "s", "k", "a")
         self.assertEqual(0, code, "\n".join(lines))
         kinds = [item.get("opening", {}).get("message_type")
                  for item in script.sessions]
         self.assertEqual(1, kinds.count("section_fill_task"))
-        # CHANGED (2026-10-08, no word triggers): the talk starts in question
-        # mode, and the scripted agent calls request_change, so a question
-        # session comes before the change session. The test asserted one
-        # conversation; it asserts two, and the change session keeps the
-        # assertions.
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(2, len(talks))
-        talks = run_tests.change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertNotIn("person_message", talks[0]["opening"])
+        self.assertTrue(talks[0]["opening"]["resolve"]["issues"])
         self.assertEqual("cannot_run", talks[0]["opening"]["card"]["origin"])
 
 

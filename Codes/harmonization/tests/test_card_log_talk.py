@@ -151,8 +151,12 @@ class TheQuestionTalkTests(GeoTalkCase):
                           "person_message", "agent_reply"],
                          [event["event"] for event in events])
         first, reply, second, reply2 = events
-        self.assertEqual({"mode": "question", "text": QUESTION}, first["payload"])
-        self.assertEqual({"mode": "question", "text": SECOND}, second["payload"])
+        # CHANGED (2026-10-27, the card agent): the talk has one session, so
+        # the mode of every message in the log is "change"
+        # (card_conversation.LOG_MODE). It was "question". The readers of
+        # the log keep the field. Owner, 2026-10-26: "Yes please".
+        self.assertEqual({"mode": "change", "text": QUESTION}, first["payload"])
+        self.assertEqual({"mode": "change", "text": SECOND}, second["payload"])
         card, = self.attempts("subnatid1")
         rows = self.talk_rows()
         self.assertEqual(2, len(rows))
@@ -163,7 +167,7 @@ class TheQuestionTalkTests(GeoTalkCase):
             self.assertEqual(card_log.run_id(), event["run_id"])
         for event in (reply, reply2):
             self.assertEqual("model", event["actor"])
-            self.assertEqual("question", event["payload"]["mode"])
+            self.assertEqual("change", event["payload"]["mode"])
             self.assertEqual(REPLY, event["payload"]["text"])
             self.assertEqual([], event["payload"]["tools"])
             # The question mode has no attempt folder, so the cost comes
@@ -207,15 +211,18 @@ class TheChangeTalkTests(GeoTalkCase):
         script, (code, lines, text) = self.change_run(
             [submit(urban_revised(), REASON)])
         self.assertEqual(0, code, text)
-        self.assertIn("Revised urban proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         card, revised = self.attempts("urban")
         events = [event for event in self.events() if event["variable"] == "urban"]
-        self.assertEqual(["person_message", "agent_reply", "revision_submitted",
+        # CHANGED (2026-10-27, the card agent): one session, so the reply of
+        # the question session (its tool request_change) is gone from the
+        # list, and the message has the mode "change". Owner, 2026-10-26:
+        # "Yes please" (one session).
+        self.assertEqual(["person_message", "revision_submitted",
                           "agent_reply", "revision_accepted"],
                          [event["event"] for event in events])
-        message, question_reply, submitted, change_reply, accepted = events
-        self.assertEqual({"mode": "question", "text": MESSAGE}, message["payload"])
-        self.assertEqual(["request_change"], question_reply["payload"]["tools"])
+        message, submitted, change_reply, accepted = events
+        self.assertEqual({"mode": "change", "text": MESSAGE}, message["payload"])
         self.assertEqual("change", change_reply["payload"]["mode"])
         self.assertEqual([SUBMIT], change_reply["payload"]["tools"])
         for event in (submitted, accepted):
@@ -507,9 +514,11 @@ class TheHistoryTests(GeoTalkCase):
         body = "\n".join(shown)
         # The revision comes at the time of its acceptance, so before the
         # reply of the request that submitted it.
+        # CHANGED (2026-10-27, the card agent): one session, so the first
+        # reply (of the question session) is gone from the order, and the
+        # talk costs one request. Owner, 2026-10-26: "Yes please".
         order = ["The agent proposed recode or standardize of Urban_Rural with",
                  f"You said: {MESSAGE}",
-                 "The agent replied: I changed the proposal as you asked.",
                  "The agent revised the proposal.",
                  "Reason for change: The person says that code 2 of",
                  "Changed: LOGIC row 2, Urban_Rural == 2, from 0 Rural to 1 Urban.",
@@ -524,9 +533,11 @@ class TheHistoryTests(GeoTalkCase):
         self.assertNotIn(-1, places, body)
         self.assertEqual(sorted(places), places, body)
         # The fill (2 requests of the batch... one request) and the two
-        # requests of the talk.
+        # requests of the talk. CHANGED (2026-10-27, the card agent): the
+        # one session of the talk makes one request, so 2 requests. It was
+        # 3 with the request of the question session.
         self.assertTrue(shown[-1].startswith("Cost: "), shown[-1])
-        self.assertIn("3 requests", shown[-1])
+        self.assertIn("2 requests", shown[-1])
         # Read only: no history file, and the live log is the same.
         self.assertEqual(before, self.log.read_bytes())
         self.assertFalse((self.work / card_log.HISTORY_NAME).exists())
@@ -572,7 +583,10 @@ class TheLstatusTalkTests(unittest.TestCase):
         events = [event for event in self.events()
                   if event["variable"] == "lstatus"]
         kinds = [event["event"] for event in events]
-        self.assertEqual(["person_message", "agent_reply", "revision_submitted",
+        # CHANGED (2026-10-27, the card agent): one session, so the reply of
+        # the question session is gone from the list. Owner, 2026-10-26:
+        # "Yes please" (one session).
+        self.assertEqual(["person_message", "revision_submitted",
                           "agent_reply", "revision_accepted"], kinds)
         self.assertEqual(ls.CHANGE, events[0]["payload"]["text"])
         self.assertEqual("LS", events[0]["agent"])
@@ -631,12 +645,19 @@ class TheToolTests(unittest.TestCase):
     def test_change_mode_adds_the_reason_to_the_submit_tool_only(self):
         tools = [section_session.proposal_transport.section_tool_schema(["urban"]),
                  section_session.proposal_transport.repair_tool_schema(["urban"])]
-        fake = mock.Mock(mode=card_conversation.CHANGE_MODE)
+        # CHANGED (2026-10-27, the card agent): the session has no mode, so
+        # the fake has none. The submit tool also gets the optional reply.
+        # The test also asserted that question mode kept request_change
+        # only; question mode is gone. Owner, 2026-10-26: "Yes please".
+        fake = mock.Mock()
         changed = card_conversation.CardConversation._session_tools(fake, tools)
         submit_tool, repair_tool = changed
         self.assertEqual(card_conversation.REASON_SCHEMA,
                          submit_tool["input_schema"]["properties"][
                              card_conversation.REASON_FIELD])
+        self.assertEqual(card_conversation.REPLY_SCHEMA,
+                         submit_tool["input_schema"]["properties"][
+                             card_conversation.REPLY_FIELD])
         self.assertEqual(["variable", "proposal"],
                          submit_tool["input_schema"]["required"])
         # The other direction: the repair tool and the tool of the fill keep
@@ -644,10 +665,7 @@ class TheToolTests(unittest.TestCase):
         self.assertEqual(tools[1], repair_tool)
         self.assertNotIn(card_conversation.REASON_FIELD,
                          tools[0]["input_schema"]["properties"])
-        fake.mode = card_conversation.QUESTION_MODE
-        names = [tool["name"] for tool in
-                 card_conversation.CardConversation._session_tools(fake, tools)]
-        self.assertEqual([card_conversation.CHANGE_TOOL], names)
+        self.assertFalse(hasattr(card_conversation, "CHANGE_TOOL"))
 
     def test_the_prompt_of_change_mode_names_the_reason(self):
         text = card_conversation.TALK_PROMPT.read_text(encoding="utf-8")
@@ -655,8 +673,10 @@ class TheToolTests(unittest.TestCase):
                       "sentence that says why the proposal changes, from what "
                       "the person said and the documents; no respondent value.",
                       text)
-        question = card_conversation.QUESTION_PROMPT.read_text(encoding="utf-8")
-        self.assertNotIn("reason_for_change", question)
+        # CHANGED (2026-10-27, the card agent): card-question.md is gone. The
+        # test asserted that it did not name reason_for_change.
+        self.assertFalse((card_conversation.HERE / "prompts"
+                          / "card-question.md").exists())
 
 
 def recode(rows, *, source="q31", unmapped="missing_and_flag", strategy=None,

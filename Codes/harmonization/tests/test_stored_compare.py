@@ -884,8 +884,11 @@ class TheConversationTests(unittest.TestCase):
         seen: list[tuple[str, int]] = []
         real = card_conversation.conversation_tokens
 
+        # CHANGED (2026-10-27, the card agent): the session has no mode, so
+        # the spy keeps the label "talk" for every estimate. It kept the
+        # mode of the session. Owner, 2026-10-26: "Yes please".
         def spy(session):
-            seen.append((session.mode, real(session)))
+            seen.append(("talk", real(session)))
             return seen[-1][1]
 
         patch = mock.patch.object(card_conversation, "conversation_tokens", spy)
@@ -949,7 +952,7 @@ class TheConversationTests(unittest.TestCase):
         # The first estimate, with no request in the log yet, is the size of
         # the opening of this session. No dry session is built.
         self.assertEqual([], self.dry)
-        self.assertEqual(card_conversation.QUESTION_MODE, seen[0][0])
+        self.assertEqual("talk", seen[0][0])
         each = max(1000, round(seen[0][1] / 1000) * 1000)
         self.assertIn(f"about {each:,} tokens a request, 3 to 6 requests",
                       " ".join(lines[questions[0] - 3:questions[0]]))
@@ -981,7 +984,7 @@ class TheConversationTests(unittest.TestCase):
         self.assertEqual(3, len(self.talk_rows()))
         self.assertIn("urban approved", text)
 
-    def test_a_change_after_a_question_names_the_size_of_its_change_session(self):
+    def test_a_change_after_a_question_names_the_size_of_the_one_session(self):
         # Added (2026-10-07, cost). A question opens a question session, and
         # its request logs 31,234 input tokens. A change then starts a
         # change session, so its token question names the size of a change
@@ -993,17 +996,18 @@ class TheConversationTests(unittest.TestCase):
         # (dry_modes [change]). Now the agent of question mode calls
         # request_change, and the question comes at the first comparison
         # tool of the change session, with the size of its own opening.
+        # CHANGED (2026-10-27, the card agent): one session holds the
+        # question and the change, so the estimate of the change is the
+        # logged request of that session (about 31,000), as for every later
+        # message. The test asserted a second (change) session, CHANGE_SENT
+        # and an estimate of the opening of the change session, not 31,000.
+        # Owner, 2026-10-26: "Yes please" (one session).
         seen = self.estimates()
         search = (bt.SEARCH_WDI_TOOL, {"words": "urban population"})
 
         def turns(opening, first):
             message = opening.get("person_message") or opening.get("text")
-            if first.get("mode") == "question":
-                if message == CHANGE_WITH_SOURCE:
-                    return [(card_conversation.CHANGE_TOOL,
-                             {"reason": "use the WDI definition"})]
-                return []
-            return [search]
+            return [] if message == QUESTION_FIRST else [search]
 
         code, lines, kinds = self.run_geo(
             QUESTION_FIRST, CHANGE_WITH_SOURCE, "", REPORT_MESSAGE, "",
@@ -1013,19 +1017,12 @@ class TheConversationTests(unittest.TestCase):
         questions = [index for index, line in enumerate(lines)
                      if line.startswith(sc.QUESTION)]
         self.assertEqual(2, len(questions))
-        self.assertEqual(2, kinds.count("card_conversation_task"))
-        self.assertIn(card_conversation.CHANGE_SENT, text)
-        # (C) The change: the estimate is the opening of the change session.
-        self.assertEqual(card_conversation.CHANGE_MODE, seen[0][0])
-        each = max(1000, round(seen[0][1] / 1000) * 1000)
-        self.assertNotEqual(31_000, each)
-        self.assertIn(f"about {each:,} tokens a request, 3 to 6 requests",
-                      " ".join(lines[questions[0] - 3:questions[0]]))
-        # (W) The next message stays in the change session, so its estimate
-        # is its logged request: about 31,000.
-        self.assertEqual(card_conversation.CHANGE_MODE, seen[1][0])
-        self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
-                      " ".join(lines[questions[1] - 3:questions[1]]))
+        self.assertEqual(1, kinds.count("card_conversation_task"))
+        self.assertFalse(hasattr(card_conversation, "CHANGE_SENT"))
+        for index in questions:
+            self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
+                          " ".join(lines[index - 3:index]))
+        self.assertEqual(["talk", "talk"], [label for label, _tokens in seen])
         self.assertEqual([], self.dry)
         self.assertIn("urban approved", text)
 

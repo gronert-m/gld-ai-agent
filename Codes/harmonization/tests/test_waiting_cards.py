@@ -14,6 +14,12 @@ says "(billable)" only when [s] can make a model call.
 Every column, code, label and value in here is invented. One scripted
 runner answers every session (run_fixtures.py), so no model call and no
 network call happen. Each rule is tested in both directions.
+
+CHANGED (2026-10-27, the card agent). Owner, 2026-10-26: "Yes please" to
+the list of the design. The talk on a waiting card keeps the wait in its
+opening, and a change runs: the dependency check of the transport refuses a
+change that keeps the parent, and the card still waits. The plain line of a
+change request is gone.
 """
 from __future__ import annotations
 
@@ -72,19 +78,25 @@ class TheWaitingTalkTests(JobRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         # One talk in question mode, with the wait and the route to LS.
+        # CHANGED (2026-10-27, the card agent): the talk has no mode, so the
+        # opening has none. The test asserted the mode "question". Owner,
+        # 2026-10-26: "Yes please" (one session).
         found = talks(script)
         self.assertEqual(1, len(found))
         opening = found[0]["opening"]
-        self.assertEqual(("question", "whours"),
+        self.assertEqual((None, "whours"),
                          (opening.get("mode"), opening["card"]["variable"]))
         self.assertEqual(["lstatus"], opening["waits_for"]["parents"])
         self.assertIn('run harmonization "<survey folder>" --section LS, approve '
                       "lstatus on its card", opening["waits_for"]["route"])
         self.assertEqual(QUESTION, opening["person_message"])
         # The answer shows, and no change line: the agent asked for none.
+        # CHANGED (2026-10-27, the card agent): the change line
+        # WAITS_NO_CHANGE is gone, so the test asserts that no revision
+        # line shows. It asserted that WAITS_NO_CHANGE did not show.
         self.assertIn(ANSWER, text)
-        self.assertNotIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="whours", names="lstatus", them="it has"), text)
+        self.assertFalse(hasattr(card_conversation, "WAITS_NO_CHANGE"))
+        self.assertNotIn(card_conversation.REVISED, text)
         # The card does not change: the same waits card, now skipped.
         task = self.record("whours", "task.json")
         self.assertEqual(("waits_for", "lstatus"), (task["origin"], task["waits_for"]))
@@ -104,8 +116,18 @@ class TheWaitingTalkTests(JobRunCase):
         self.assertEqual(["whours"], [item["opening"]["card"]["variable"]
                                       for item in talks(script)])
 
-    def test_a_change_request_gets_the_plain_line_and_no_change(self):
-        # The scripted agent of question mode calls request_change.
+    def test_a_change_that_keeps_the_parent_still_waits(self):
+        # CHANGED (2026-10-27, the card agent): this test was
+        # test_a_change_request_gets_the_plain_line_and_no_change. The agent
+        # of question mode called request_change, and the talk refused it
+        # with WAITS_CHANGE_RULE and printed WAITS_NO_CHANGE. The owner's
+        # list ("Yes please") lets a talk on a waiting card change the card:
+        # the submit runs, and the dependency check of the transport
+        # decides. The scripted agent submits the whours proposal, whose
+        # scope reads lstatus, which has no approval. In the whole run
+        # lstatus is a deferred dependency, so the transport accepts the
+        # draft pin, and the parent check of the card loop decides: the
+        # card shows again, and it still waits for lstatus.
         script = self.script()
         answers = run_answers(**self.ANSWERS, whours=["s", "Use hours.", "", "k"])
         code, lines, held = self.run_all(script, *answers)
@@ -114,13 +136,12 @@ class TheWaitingTalkTests(JobRunCase):
         self.assertEqual([], held)
         found = talks(script)
         self.assertEqual(1, len(found))
-        self.assertIn({"status": "refused", "rule": card_conversation.WAITS_CHANGE_RULE
-                       .format(names="lstatus", them="it has")}, found[0]["replies"])
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="whours", names="lstatus", them="it has"), text)
-        # No change session and no fill of whours started.
-        self.assertEqual([], rf.change_talks(script))
-        self.assertNotIn(card_conversation.CHANGE_SENT, text)
+        self.assertEqual(["accepted"],
+                         [reply["status"] for reply in found[0]["replies"]])
+        self.assertIn(card_conversation.REVISED, text)
+        self.assertFalse(hasattr(card_conversation, "WAITS_CHANGE_RULE"))
+        after = text[text.index(card_conversation.REVISED):]
+        self.assertIn("waits for lstatus", after[:after.index("whours > ")])
         # CHANGED (2026-10-26, cards at the end): the JOB fill of the first
         # pass runs before the lstatus card, so the fills end with JOB. The
         # assertion was ["DEM", "GEO", "LS"]. The rule stays: no fill starts
@@ -164,12 +185,14 @@ class TheParentApprovedTests(rf.RunCase):
         code, lines, _held = self.run_ls(script, "s", "Make the proposal now.")
         text = "\n".join(lines)
         found = talks(script)
-        self.assertEqual(2, len(found), text)
+        # CHANGED (2026-10-27, the card agent): one session, so one talk. It
+        # was two (the question session, then the change session), and the
+        # test asserted that WAITS_NO_CHANGE did not show; that line is
+        # gone. Owner, 2026-10-26: "Yes please" (one session).
+        self.assertEqual(1, len(found), text)
         self.assertNotIn("waits_for", found[0]["opening"])
         self.assertEqual(1, len(rf.change_talks(script)))
-        self.assertIn(card_conversation.REVISED.format(variable="lstatus"), text)
-        self.assertNotIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="lstatus", names="age", them="it has"), text)
+        self.assertIn(card_conversation.REVISED, text)
         task = json.loads((self.current() / "task.json").read_text())
         self.assertEqual(proposal_review.CONVERSATION_AGENT, task["agent"])
         self.assertNotEqual(waits.name, self.current().name)

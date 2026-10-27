@@ -296,18 +296,27 @@ class StoppedCardTests(unittest.TestCase):
         # with its own line, and, as before, that urban keeps its card
         # fill_stopped with the same LOGIC. An empty line ends the talk, so
         # the answers have one more "".
+        # CHANGED (2026-10-27, the card agent): the fill_stopped card is an
+        # unresolved card, so [s] starts the resolve turn at once, with no
+        # typed message. The reading agent stops it at the request limit,
+        # the talk prints RESOLVE_KEPT, and the empty line ends the talk. The
+        # test typed NOTE and asserted it as the person_message. The limit,
+        # its line and the card are as before. Owner, 2026-10-26: "Yes
+        # please" (on an unresolved card [s] resolves it).
         runner = ReadingRunner()
-        code, lines = self.case.run_section(runner, "k", "s", run_tests.NOTE, "", "k")
+        code, lines = self.case.run_section(runner, "k", "s", "", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(runner.fills))
         talk = json.loads(runner.fills[1].texts[0])
         self.assertEqual("card_conversation_task", talk["message_type"])
-        self.assertEqual(run_tests.NOTE, talk["person_message"])
+        self.assertNotIn("person_message", talk)
+        self.assertIn("resolve", talk)
         self.assertEqual(card_conversation.MAX_TALK_REQUESTS, runner.fills[1].requests)
         self.assertIn("flag  The agent used the "
                       f"{card_conversation.MAX_TALK_REQUESTS} requests of this "
                       "message.", lines)
+        self.assertIn("flag  " + card_conversation.RESOLVE_KEPT, lines)
         self.assertEqual(("fill_stopped", NOT_LOOKED_LIMIT),
                          (self.task("urban")["origin"], self.task("urban")["logic"]))
 
