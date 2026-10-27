@@ -1096,12 +1096,21 @@ class _Compiler:
             f"sort {order}",
         ])
 
-    def mapping(self, target: str, source: str, rows: list[dict], guard: str) -> None:
+    def mapping(self, target: str, source: str, rows: list[dict], guard: str,
+                directed: Iterable[int] = ()) -> None:
+        """The replace lines of a recode, a crosswalk or an interval table.
+
+        CHANGED (2026-10-27, the card agent marks): ``directed`` holds the
+        indexes of the rows that the person directed. Their target skips the
+        check against the contract value. _literal still writes it in its
+        Stata form, so a value that Stata cannot store still stops."""
         from jsonschema import Draft7Validator
         value = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{self.variable}.json").read_text())["$defs"]["value"]
+        skipped = frozenset(directed)
         seen: dict[tuple[str, str], Any] = {}
-        for row in rows:
-            Draft7Validator(value).validate(row["target"])
+        for index, row in enumerate(rows):
+            if index not in skipped:
+                Draft7Validator(value).validate(row["target"])
             codes = row["source_codes"]
             if not codes:
                 raise UnsupportedConstruction("Empty crosswalk/recode source codes")
@@ -1156,7 +1165,13 @@ class _Compiler:
         elif strategy == "recode_or_standardize":
             if c["unmapped"] == "preserve_nonmissing_source":
                 self.copy(target, c["source_id"], "lossless_string" if self.kind == "string" else "identity", guard)
-            self.mapping(target, c["source_id"], c["mapping"], guard)
+            # CHANGED (2026-10-27, the card agent marks): the rows that the
+            # person directed skip the value check of the contract.
+            parts = schema_catalog.person_parts(p)
+            self.mapping(target, c["source_id"], c["mapping"], guard,
+                         directed=[index for index in range(len(c["mapping"]))
+                                   if schema_catalog.directed(
+                                       parts, f"/construction/mapping/{index}")])
         elif strategy == "classification_crosswalk":
             rows = self.crosswalks.get(c["crosswalk_reference"])
             if not rows:
@@ -2002,6 +2017,148 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
         return None
 
 
+# ---------------------------------------------------------------------------
+# the code notes of a block (2026-10-27, the card agent marks)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-27, the card agent marks). Owner, 2026-10-26: "A departure
+# from a GLD rule is a flag on the card plus a note in the do-file." The
+# decision for him of the night of 2026-10-27: a part that the person
+# directed gets one note, "Coded by the reviewer", and no flag. Each
+# limitation of the proposal (a judgment call of an agent) gets one note
+# "Note: <issue>". The notes come before the code of the block. A proposal
+# with no mark and no limitation gets no note line, so its block keeps its
+# bytes. A block that an earlier run saved keeps its bytes too, because the
+# export reads the saved block.
+
+NOTE_WIDTH = 80
+NOTE_FIRST = "* "
+NOTE_NEXT = "*   "
+REVIEWER_NOTE = "Coded by the reviewer ({reference}): {parts}."
+# The texts that a note never holds: each one could end the comment, join
+# the next line, expand a macro or look like a block tag.
+_UNSAFE_NOTE = ("/*", "*/", "//", "*<_", "_>", "`", "$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def safe_note(text: Any) -> str:
+    """One note text that is safe in a Stata comment line: no control
+    character, and a space in place of each text of _UNSAFE_NOTE."""
+    text = _CONTROL.sub(" ", str(text if text is not None else ""))
+    changed = True
+    while changed:
+        changed = False
+        for token in _UNSAFE_NOTE:
+            if token in text:
+                text = text.replace(token, " ")
+                changed = True
+    return " ".join(text.split())
+
+
+def _fold_note(text: str) -> list[str]:
+    """One note on comment lines of at most NOTE_WIDTH columns. The first
+    line starts with NOTE_FIRST and a folded line with NOTE_NEXT. No text is
+    cut: a word longer than a line breaks over two lines."""
+    import textwrap  # noqa: PLC0415
+
+    return textwrap.wrap(text, width=NOTE_WIDTH, initial_indent=NOTE_FIRST,
+                         subsequent_indent=NOTE_NEXT, break_on_hyphens=False) \
+        or [NOTE_FIRST.rstrip()]
+
+
+def _codes_words(codes: list[Any]) -> str:
+    shown = [_note_value(code) for code in codes]
+    if len(shown) < 2:
+        return "".join(shown)
+    return ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def _note_value(value: Any) -> str:
+    """A code or a target in the words of a note: a text in quotes, a number
+    as it is, null as a dot."""
+    if value is None:
+        return "."
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, str):
+        return f'"{value}"'
+    return str(value)
+
+
+def _part_words(proposal: Mapping[str, Any], pointer: str,
+                pointers: Iterable[str]) -> str | None:
+    """The words of one directed part in a reviewer note, or None."""
+    try:
+        from . import source_labels  # noqa: PLC0415
+    except ImportError:
+        import source_labels  # noqa: PLC0415
+    construction = proposal.get("construction")
+    construction = construction if isinstance(construction, Mapping) else {}
+    if pointer == "/construction":
+        return "the construction"
+    found = re.fullmatch(r"/construction/(mapping|routes)/(\d+)", pointer)
+    if found is not None:
+        rows = construction.get(found.group(1))
+        index = int(found.group(2))
+        row = rows[index] if isinstance(rows, list) and index < len(rows) else None
+        if not isinstance(row, Mapping):
+            return None
+        if found.group(1) == "routes":
+            label = row.get("label")
+            return f"route {index + 1}" + (f" ({label})" if isinstance(label, str)
+                                            and label.strip() else "")
+        codes = list(row.get("source_codes") or [])
+        column = construction.get("source_id")
+        label = None
+        if len(codes) == 1 and isinstance(column, str):
+            held = source_labels.label_source(
+                proposal, column, source_labels.stored_key(codes[0]))
+            label = held.label if held is not None else None
+        words = (f"{column} code{'s' if len(codes) > 1 else ''} "
+                 f"{_codes_words(codes)}")
+        if label:
+            words += f' "{label}"'
+        return f"{words} to {_note_value(row.get('target'))}"
+    found = re.fullmatch(r"/(bindings|questions)/(\d+)", pointer)
+    if found is None:
+        return None
+    records = proposal.get(found.group(1))
+    index = int(found.group(2))
+    record = records[index] if isinstance(records, list) and index < len(records) else None
+    qid = record.get("question_id" if found.group(1) == "bindings" else "id") \
+        if isinstance(record, Mapping) else None
+    if not isinstance(qid, str):
+        return None
+    if found.group(1) == "bindings":
+        return f"the binding of {qid}"
+    # A question record whose binding the note names already gives no
+    # second part.
+    bound = {item.get("question_id") for position, item in enumerate(
+        proposal.get("bindings") or []) if isinstance(item, Mapping)
+        and f"/bindings/{position}" in pointers}
+    return None if qid in bound else f"the question {qid}"
+
+
+def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
+    """The note lines of one block, before its code: one reviewer note for
+    each person_instruction item that a part cites, then one note for each
+    limitation, in the order of the proposal. [] for a proposal with no mark
+    and no limitation."""
+    lines: list[str] = []
+    for item, pointers in schema_catalog.person_marks(dict(proposal)):
+        parts = [words for pointer in pointers
+                 if (words := _part_words(proposal, pointer, pointers))]
+        if parts:
+            lines += _fold_note(safe_note(REVIEWER_NOTE.format(
+                reference=item.get("reference"), parts="; ".join(parts))))
+    for limitation in proposal.get("limitations") or []:
+        issue = limitation.get("issue") if isinstance(limitation, Mapping) else None
+        text = safe_note(issue)
+        if text:
+            lines += _fold_note("Note: " + text)
+    return lines
+
+
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           proposal_schema: Mapping[str, Any],
                           official_template: Template,
@@ -2049,6 +2206,10 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     group = group_line(compiler.variable, compiler.kind)
     if group is not None:
         body.append(group)
+    # CHANGED (2026-10-27, the card agent marks): the code notes come before
+    # the code of the block (_note_lines). A proposal with no mark and no
+    # limitation gets none, so its block keeps its bytes.
+    body = [*_note_lines(proposal), *body]
     return "\n".join(body) + "\n"
 
 

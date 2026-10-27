@@ -8,6 +8,7 @@ review/blocked finding. Reports contain counts and column names, never row value
 from __future__ import annotations
 
 from collections import Counter
+import contextlib
 from functools import lru_cache
 import hashlib
 import json
@@ -1235,6 +1236,77 @@ class Run:
         self.folded = []
         # The route walk of the mapping replay for an outside executor.
         self._route_trace = None
+        # CHANGED (2026-10-27, the card agent marks): the parts that the
+        # person directed (schema_catalog.person_parts) and, when they are
+        # first read, the flag of each row that a directed part made
+        # (directed_rows). Owner, 2026-10-26: "Don't add a check on what I'm
+        # saying."
+        self.parts = schema_catalog.person_parts(dict(self.proposal)) \
+            if self.proposal else ()
+        self.whole = schema_catalog.directed(self.parts, '/construction')
+        self._directed_rows = None
+
+    @property
+    def directed_rows(self):
+        """One flag for each row: True when a part that the person directed
+        made the value of the row. A row is directed when a directed mapping
+        row holds its source code, when its first true route is a directed
+        route, or when the person directed the whole construction and the
+        row is in the scope. Only the rows in the scope count. Added
+        (2026-10-27, the card agent marks)."""
+        if self._directed_rows is None:
+            self._directed_rows = self._directed()
+        return self._directed_rows
+
+    def _directed(self):
+        flags = [False] * self.n
+        construction = self.proposal.get('construction')
+        if not self.parts or not isinstance(construction, Mapping):
+            return flags
+        states = (self.scope_states if self.scope_states is not None
+                  else [self.condition(self.scope, row) for row in range(self.n)])
+        if self.whole:
+            return [state is True for state in states]
+        rows = construction.get('mapping')
+        codes = [code for index, row in enumerate(rows if isinstance(rows, list) else [])
+                 if isinstance(row, Mapping) and schema_catalog.directed(
+                     self.parts, f'/construction/mapping/{index}')
+                 for code in row.get('source_codes') or []]
+        source = construction.get('source_id')
+        if codes and isinstance(source, str):
+            for row in range(self.n):
+                if states[row] is True:
+                    value = self.source_value(source, row)
+                    flags[row] = not missing(value) and _has(value, codes)
+        routes = construction.get('routes')
+        routes = [route for route in routes if isinstance(route, Mapping)] \
+            if isinstance(routes, list) else []
+        chosen = {index for index in range(len(routes))
+                  if schema_catalog.directed(self.parts, f'/construction/routes/{index}')}
+        if chosen:
+            # A walk of its own, so the route counts of the checker stay.
+            walk = RouteDiagnostics(routes, self.proposal.get('questions') or [])
+            for row in range(self.n):
+                if states[row] is True:
+                    index, outcome = walk.walk(self, row)
+                    flags[row] = flags[row] or (outcome == 'assigned' and index in chosen)
+        return flags
+
+    @contextlib.contextmanager
+    def content_view(self):
+        """The view of the result for the content checks: each row that a
+        directed part made holds a blank. The integrity checks run outside
+        the view, on every row. _content_checks runs the content checks in
+        the view and keeps no finding that is worse than the finding of the
+        real values. Added (2026-10-27, the card agent marks)."""
+        held = self.values
+        if self.parts and any(self.directed_rows):
+            self.values = [None if mark else value
+                           for value, mark in zip(held, self.directed_rows)]
+        try:
+            yield self
+        finally:
+            self.values = held
 
     def add(self, check, status, message, **metrics):
         self.findings.append({'check': check, 'status': status, 'message': message, 'metrics': metrics})
@@ -1492,7 +1564,13 @@ def _type_domain(run: Run, value_schema: Mapping[str, Any]) -> None:
     True or False, a non-finite number) is a type fault: 'fail'. A value of
     the right kind outside the contract (the range, the codes, a whole
     number, a text pattern) is outside the domain: 'review' with its count.
-    The card shows the count and the person decides."""
+    The card shows the count and the person decides.
+
+    CHANGED (2026-10-27, the card agent marks): the type rows count on
+    every row, and the domain rows only on the rows that no directed part
+    made (Run.directed_rows). So a value that the person directed gets no
+    count and no flag. Owner, 2026-10-26: "Don't add a check on what I'm
+    saying." """
     from jsonschema import Draft7Validator
     validator = Draft7Validator(value_schema)
     kind = _storage_kind(value_schema)
@@ -1501,7 +1579,8 @@ def _type_domain(run: Run, value_schema: Mapping[str, Any]) -> None:
     high = bounds.get('max') if bounds else None
     counts = dict.fromkeys(('type_rows', 'range_rows', 'codes_rows',
                             'whole_rows', 'format_rows'), 0)
-    for value in run.values:
+    marks = run.directed_rows if run.parts else [False] * len(run.values)
+    for value, mark in zip(run.values, marks):
         if missing(value):
             continue
         value = _python_scalar(value)
@@ -1510,7 +1589,7 @@ def _type_domain(run: Run, value_schema: Mapping[str, Any]) -> None:
                 or kind == 'number' and not numeric(value) \
                 or kind == 'string' and not isinstance(value, str):
             counts['type_rows'] += 1
-        elif validator.is_valid(value):
+        elif mark or validator.is_valid(value):
             continue
         elif isinstance(value_schema.get('enum'), list):
             counts['codes_rows'] += 1
@@ -1856,8 +1935,11 @@ def _unmapped_stored_codes(run, states):
     multiple-choice column can hold a code for "not chosen" that a correct
     map does not list, and the executor reads that code as blank, which is
     correct.
+
+    CHANGED (2026-10-27, the card agent marks): a construction that the
+    person directed gets no such review.
     """
-    if states is None:
+    if states is None or run.whole:
         return
     p = run.proposal
     bindings = {b.get('question_id'): b for b in p.get('bindings') or [] if isinstance(b, Mapping)}
@@ -1969,8 +2051,11 @@ def _mapping(run, states):
         return
     run.add('mapping', 'pass', MAPPING_BY_EXECUTOR,
             **({'operation': operation} if operation is not None else {}))
+    # CHANGED (2026-10-27, the card agent marks): a construction that the
+    # person directed gets no unmapped_codes review.
     if operation is not None or strategy != 'recode_or_standardize' \
-            or construction.get('unmapped') == 'preserve_nonmissing_source':
+            or construction.get('unmapped') == 'preserve_nonmissing_source' \
+            or run.whole:
         return
     source = construction.get('source_id')
     if source not in run.before and source not in run.after:
@@ -2030,6 +2115,8 @@ def _replayed_mapping(run, states):
             return
     errors = unmapped = 0
     trace = None
+    record = contract(run.variable) or {}
+    numeric_target = _storage_kind(((record.get('$defs') or {}).get('value')) or {}) == 'number'
     if strategy == 'multi_question_construction':
         trace, outcomes = run.route_trace()
         routes = trace.routes
@@ -2083,7 +2170,9 @@ def _replayed_mapping(run, states):
                 if len(matches) > 1: errors += 1; continue
                 if matches: value = matches[0]
                 elif construction.get('unmapped') == 'preserve_nonmissing_source':
-                    value = _lossless_string(value)
+                    # CHANGED (2026-10-27, the card agent marks): a numeric
+                    # variable keeps the number, as the executor does.
+                    value = value if numeric_target else _lossless_string(value)
                 else: value = None; unmapped += 1
             elif construction.get('conversion') == 'lossless_numeric':
                 try: value = float(value)
@@ -2103,7 +2192,9 @@ def _replayed_mapping(run, states):
         run.add('route_states', 'pass',
                 'This counts the question states and the route outcomes for the in-scope rows.',
                 **trace.counts)
-    if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+    # CHANGED (2026-10-27, the card agent marks): no review for a
+    # construction that the person directed.
+    if unmapped and not run.whole: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
 
 
 
@@ -2525,8 +2616,86 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
         from .specialized_checks import check_specialized
     except ImportError:
         from specialized_checks import check_specialized
-    check_specialized(run)
+    # CHANGED (2026-10-27, the card agent marks): the content checks read the
+    # content view, in which each row that a directed part made is blank. So
+    # a value that the person directed gives no content finding. The
+    # integrity checks above ran on every row. A mark never makes a content
+    # finding worse than the same values with no mark (_content_checks).
+    _content_checks(run, check_specialized)
     return _report(run)
+
+
+# The order of the statuses of a content finding, from the best to the worst.
+_CONTENT_RANK = {'pass': 0, 'review': 1, 'blocked': 2, 'fail': 3}
+
+
+def _content_weight(findings):
+    """The weight of the findings of one content check: the worst status, and
+    then the sum of the counts of the rows or the households that they name
+    (the metrics affected_* and unclassified_*). A larger weight is worse.
+    Added (2026-10-27, the card agent marks)."""
+    rank = max((_CONTENT_RANK.get(item.get('status'), 3) for item in findings),
+               default=0)
+    count = 0
+    for item in findings:
+        metrics = item.get('metrics')
+        for name, value in (metrics.items() if isinstance(metrics, Mapping) else ()):
+            if (name.startswith(('affected_', 'unclassified_'))
+                    and isinstance(value, int) and not isinstance(value, bool)):
+                count += value
+    return rank, count
+
+
+def _never_worse(viewed, plain):
+    """The content findings of a run with a directed part.
+
+    ``viewed`` are the findings of the content view, and ``plain`` are the
+    findings of the same values with no mark. For each check, the findings
+    of the view stay only when they are better than the plain findings. Else
+    the plain findings stay. A check that the view does not give is better
+    in the view when its plain findings do not pass, so it is dropped. A
+    check that only the view gives is dropped. The checks keep the order of
+    the plain findings. Some content checks count a blank as a fault, for
+    example the head check, the blank identifier and the eligible coverage.
+    In the view, a directed row is blank, so these checks keep the plain
+    findings. Added (2026-10-27, the card agent marks)."""
+    views = {}
+    for item in viewed:
+        views.setdefault(item['check'], []).append(item)
+    groups = {}
+    for item in plain:
+        groups.setdefault(item['check'], []).append(item)
+    kept = []
+    for check, base in groups.items():
+        items = views.get(check)
+        if items is None:
+            if _content_weight(base)[0] == 0:
+                kept.extend(base)
+            continue
+        kept.extend(items if _content_weight(items) < _content_weight(base) else base)
+    return kept
+
+
+def _content_checks(run, check):
+    """Run the content checks ``check`` on the content view of ``run``.
+
+    With no directed row, the checks run one time on the real values, as
+    before. With a directed row, they also run on the real values, and
+    _never_worse keeps the better findings of each check. So a mark never
+    makes a content finding worse than the same values with no mark. Added
+    (2026-10-27, the card agent marks). Owner, 2026-10-26: "Don't add a
+    check on what I'm saying."""
+    start = len(run.findings)
+    with run.content_view():
+        check(run)
+    if not (run.parts and any(run.directed_rows)):
+        return
+    viewed = run.findings[start:]
+    del run.findings[start:]
+    check(run)
+    plain = run.findings[start:]
+    del run.findings[start:]
+    run.findings.extend(_never_worse(viewed, plain))
 
 
 def _report(run):

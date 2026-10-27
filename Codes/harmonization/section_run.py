@@ -2466,7 +2466,11 @@ def _cannot_run(
         known = schema_catalog.OPERATIONS.get(operation)
         if known is None:
             return str(strategy), sources, None
-        if known.code_only and _origin(attempt) != "code_built":
+        # CHANGED (2026-10-27, the card agent marks): a model proposal with a
+        # code-only operation runs when the person directed the whole
+        # construction (schema_catalog.person_parts holds /construction).
+        if known.code_only and _origin(attempt) != "code_built" \
+                and "/construction" not in schema_catalog.person_parts(dict(proposal)):
             return str(strategy), sources, constructions.code_only_reason(operation)
         if operation in constructions.DATE_OPERATIONS:
             source = construction.get("source_id")
@@ -2882,6 +2886,9 @@ def run_agent(
     # take it keeps the key row of before.
     review_billable = _takes(review_attempt, "billable")
     failure_billable = _takes(review_failed_attempt, "billable")
+    # CHANGED (2026-10-27, the card agent marks): the local-failure reviews
+    # that take the talk (proposal_review does).
+    failure_converse = _takes(review_failed_attempt, "converse")
 
     def check(survey: Path, payload: Any, root: Path,
               pins: Mapping[str, str] | None = None) -> Any:
@@ -3909,17 +3916,38 @@ def run_agent(
         # CHANGED (2026-10-20, the derivation fallback): the card of the
         # derivation fallback talks, also when the detailed variable is
         # approved.
-        if code_rule(variable) and not fallback_card(attempt):
+        # CHANGED (2026-10-27, the card agent marks): a card that code
+        # computed opens the talk (below), also a version and the count of
+        # hsize. A card that waits keeps the line of waits_converse, and a
+        # broad variable whose detailed variable is approved keeps no talk,
+        # because derive_step builds it again from the detailed variable on
+        # the next pass, so a change of the talk would not stay.
+        if code_rule(variable) and not fallback_card(attempt) \
+                and (waiting or variable in schema_catalog.CODE_INPUTS):
             return waits_converse(variable, waiting) if waiting else None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
         # so the person can give a documented age. A documented age wins.
+        # CHANGED (2026-10-27, the card agent marks): every card that code
+        # computed (code_built) opens the talk, so the value or the rule of
+        # the person wins over the result of code. Before, [s] said "Code
+        # computed this result, so no agent can be spawned."
         if origin not in _TALK_FROM and origin != WAITS_FOR \
-                and not from_data(attempt):
+                and origin != code_built.CODE_BUILT and not from_data(attempt):
             return None
-        if origin != WAITS_FOR \
-                and store.missing(variable, proposal_of(model_attempt_of(attempt))):
-            return None
+        # CHANGED (2026-10-27, the card agent marks): a card whose model
+        # proposal has a parent with no approval opens the talk with the
+        # wait (card_conversation.waits_facts). A change that removes the
+        # parent runs, and the dependency check decides. Before, [s] kept
+        # the note on such a card.
+        # A card with no model proposal (for example a failed find) whose
+        # variable needs a parent with no approval keeps the note, as
+        # before: no proposal of the agent can run while the parent waits.
+        if origin != WAITS_FOR:
+            model = proposal_of(model_attempt_of(attempt))
+            waiting = list(store.missing(variable, model))
+            if waiting and model is None:
+                return None
         wait: dict[str, Any] = {}
         if waiting:
             wait["waits_for"] = card_conversation.waits_facts(
@@ -4020,9 +4048,20 @@ def run_agent(
             options["billable"] = spawn_billable(variable, attempt, converse)
         review = (functools.partial(review_card, **options)
                   if options else review_card)
-        failure = (functools.partial(review_failure,
-                                     billable=spawn_billable(variable, attempt, None))
-                   if failure_billable else review_failure)
+        # CHANGED (2026-10-27, the card agent marks): the local-failure card
+        # gets the talk too, when the review takes it (design section 5.3).
+        # [s] then starts the resolve turn with the safe failure text. A
+        # failed attempt of code keeps the note: its [s] fill gets the source
+        # columns of the code proposal (the find check of 2026-10-04).
+        failure_options: dict[str, Any] = {}
+        if converse is not None and failure_converse \
+                and _origin(attempt) != code_built.CODE_BUILT:
+            failure_options["converse"] = converse
+        if failure_billable:
+            failure_options["billable"] = spawn_billable(
+                variable, attempt, failure_options.get("converse"))
+        failure = (functools.partial(review_failure, **failure_options)
+                   if failure_options else review_failure)
         if variable in code_built.VERSION_OF and pair_review:
             review = with_pair(variable, review)
         action = state_record.next_action
@@ -4340,11 +4379,19 @@ def run_agent(
         if reuse_cards.code_reason(attempt, plan, variable, copies=copies) is not None:
             return None
         try:
-            reuse_cards.save_code_approval(attempt, plan, variable)
+            record = reuse_cards.save_code_approval(attempt, plan, variable)
             proposal_review.save_approval(attempt)
         except (proposal_review.ProposalReviewError, run_common.RunError,
                 OSError, ValueError):
             return None
+        # CHANGED (2026-10-27, the card agent marks): the card log records the
+        # approval as an approval of code (the event code_approval). The
+        # rebuild of the log gave it the actor person, which was wrong. A
+        # failed write gives one dim line, and the run goes on.
+        if not card_log.record_code_approval(survey, attempt, record,
+                                             section=section_of(variable)):
+            live.close()
+            screen.dim(card_log.FAILED_LINE)
         # The line closes with no done line, so the run lists no code
         # approval one by one. The end of the run counts them (code_line).
         live.checked = False

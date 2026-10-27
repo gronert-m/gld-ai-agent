@@ -1906,8 +1906,10 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 )
         elif decision == "retry":
             instructions = record.get("instructions")
-            if (not isinstance(instructions, str) or not instructions.strip()
-                    or len(instructions) > 4000):
+            # CHANGED (2026-10-27, the card agent marks): no length cap on
+            # the note. Owner, 2026-10-26: "Don't add a check on what I'm
+            # saying." It refused a note of more than 4,000 characters.
+            if not isinstance(instructions, str) or not instructions.strip():
                 raise ProposalReviewError("retry.json has invalid agent instructions")
             if failure is not None \
                     and record.get("automatic_feedback") != failure["safe_explanation"]:
@@ -3509,7 +3511,13 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     if strategy in {"verified_gld_variable_retained", "direct_copy"}:
         source = _terminal_text(construction.get("source_id") or "unknown")
         conversion = _words(construction.get("conversion") or "identity")
-        return [f"copy {source} to lstatus ({conversion})"]
+        line = [f"copy {source} to lstatus ({conversion})"]
+        # CHANGED (2026-10-27, the card agent marks): "set by you" on a copy
+        # that the person directed.
+        if schema_catalog.directed(schema_catalog.person_parts(dict(proposal)),
+                                   "/construction"):
+            return _set_by_you(screen, line)
+        return line
     codes, columns = _stata_codes(proposal)
     title = chain_title(proposal)
     lines = (_question_lines(screen, construction, proposal, heading=title)
@@ -3528,13 +3536,18 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         return f"{VARIABLE} = {'.' if value is None else _scalar_text(value)}"
 
     lines += ([""] if lines else []) + ["data"]
+    # CHANGED (2026-10-27, the card agent marks): a row or a route that the
+    # person directed ends with the dim words "set by you".
+    parts = schema_catalog.person_parts(dict(proposal))
     for number, item in enumerate(construction.get("mapping") or [], start=1):
         if isinstance(item, Mapping):
             test = {"input": {"source_id": construction.get("source_id")},
                     "operator": "in", "value": list(item.get("source_codes") or [])}
             lines += _data_route(screen, str(number), gld(item.get("target")),
                                  _data_alternatives(test, codes, columns, used),
-                                 _LABELS.get(item.get("target"), ""))
+                                 _LABELS.get(item.get("target"), ""),
+                                 directed=schema_catalog.directed(
+                                     parts, f"/construction/mapping/{number - 1}"))
     for number, route in enumerate(construction.get("routes") or [], start=1):
         if not isinstance(route, Mapping):
             continue
@@ -3552,7 +3565,9 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         meaning = [explanation] if explanation else []
         lines += _data_route(screen, str(number), gld(assignment.get("value")),
                              _data_alternatives(route.get("when"), codes, columns, used),
-                             " ".join([*(label + "." for label in labels), *meaning]))
+                             " ".join([*(label + "." for label in labels), *meaning]),
+                             directed=schema_catalog.directed(
+                                 parts, f"/construction/routes/{number - 1}"))
     fallback = ("No route fits" if construction.get("routes")
                 else "No mapping fits")
     lines += ["", _route_head(screen, "otherwise", gld(None))]
@@ -4037,13 +4052,19 @@ def _balanced(text: str) -> bool:
 
 
 def _data_route(screen: plan_page.Screen, number: str, target: str,
-                alternatives: Sequence[str], meaning: str = "") -> list[str]:
+                alternatives: Sequence[str], meaning: str = "", *,
+                directed: bool = False) -> list[str]:
     """One route of the data part: the GLD value first, in bold, the words
-    of the agent under it, then one bullet for each "|" alternative."""
+    of the agent under it, then one bullet for each "|" alternative.
+
+    CHANGED (2026-10-27, the card agent marks): ``directed`` adds the dim
+    words "set by you" after the GLD value of a route or a mapping row that
+    the person directed (_set_by_you)."""
     bullet = screen.marks["bullet"]
     head = " " * ROUTE_BULLET + screen.c("c", bullet) + " "
     text_at = ROUTE_BULLET + len(bullet) + 1
-    lines = ["", _route_head(screen, number, target)]
+    first = [_route_head(screen, number, target)]
+    lines = ["", *(_set_by_you(screen, first, LOGIC_WIDTH) if directed else first)]
     if meaning:
         lines += _wrap_at(meaning, ROUTE_TEXT, " " * ROUTE_TEXT)
     for index, text in enumerate(alternatives):
@@ -4175,18 +4196,23 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # names its input as the scope line of every card does ("column Age >=
     # 15", "approved age >= 15"), and the labor-age rule follows the people
     # asked. They were the UNIVERSE block.
+    # CHANGED (2026-10-27, the card agent marks): the values outside the
+    # codes that a directed part made get their own row with no flag, and
+    # the flag line counts only the other values (directed_other_rows).
+    directed = directed_other_rows(proposal, summary, checker)
+    other = _count(summary["unexpected_rows"]) - directed
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=categories, other=_count(summary["unexpected_rows"]),
+        categories=categories, other=other, directed=directed,
         missing=missing, blank_label=blank_label,
         between=_arithmetic_number_lines(screen, proposal, diagnostics),
         head=_labor_age_lines(screen, proposal,
                               gate if isinstance(gate, Mapping) else {}),
         universe=_scope_words(proposal))
-    if summary["unexpected_rows"]:
+    if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected labor-status values: "
-                              f"{_rows(summary['unexpected_rows'])}"))
+                              f"{_rows(other)}"))
     # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
     # result and people table". The route table replaces the line of the
     # route rows.
@@ -4290,6 +4316,11 @@ def _flag_fold(screen: plan_page.Screen, text: str) -> list[str]:
 _UNIVERSE_WIDTH = 26
 _UNIVERSE_WIDEST = 46
 _OTHER_VALUES = "Other values (not a GLD code)"
+# CHANGED (2026-10-27, the card agent marks): the row of the values outside
+# the GLD codes that a part directed by the person made (directed_other_rows).
+# The row has no flag, and no flag line counts these rows. Owner,
+# 2026-10-26: "Don't add a check on what I'm saying."
+_DIRECTED_VALUES = "Other values (set by you)"
 _NOT_ASKED = "not asked (outside the universe)"
 _ANSWERED_WORDS = "of which answered anyway"
 # CHANGED (2026-10-03, household list): the label of the header line of a
@@ -4410,6 +4441,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       universe: str | None = None,
                       pending: bool = False,
                       group_answers: bool = True,
+                      directed: int = 0,
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
@@ -4448,7 +4480,18 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     ``group_answers`` False (the card of an automatic variable, which
     copies the diagnostics of its parent) the part of the group does not
     show.
+
+    CHANGED (2026-10-27, the card agent marks): ``directed`` counts the
+    values outside the GLD codes that a part directed by the person made
+    (directed_other_rows). They get the row _DIRECTED_VALUES after the row
+    of ``other``, with no flag, and ``other`` holds only the other values
+    outside the codes. A table with the "before" column has no count of
+    the directed rows before the head rule, so it keeps one row for all of
+    them, as before. Owner, 2026-10-26: "Don't add a check on what I'm
+    saying."
     """
+    if before is not None and directed:
+        other, directed = other + directed, 0
     held = diagnostics.get(_TEMPLATE_UNIVERSE) if group_answers else None
     rule = held.get("rule") if isinstance(held, Mapping) else None
     group_code = rule[2] if isinstance(rule, list) and len(rule) == 3 else None
@@ -4470,6 +4513,8 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         rows.append((_OTHER_VALUES, _count(other)))
         if earlier is not None:
             earlier.append(_count(before[1]))
+    if directed:
+        rows.append((_DIRECTED_VALUES, _count(directed)))
     rows.append((blank_label, blank))
     if earlier is not None:
         earlier.append(max(earlier_blank, 0))
@@ -5786,6 +5831,50 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     construction = proposal.get("construction")
     if not isinstance(construction, Mapping):
         return lines + ["no construction (the proposal is unresolved)"]
+    # CHANGED (2026-10-27, the card agent marks): the construction line of a
+    # construction that the person directed ends with the dim words "set by
+    # you" (_set_by_you), with no flag color and no count.
+    if schema_catalog.directed(schema_catalog.person_parts(dict(proposal)),
+                               "/construction"):
+        head = len(lines)
+        found = _construction_body(screen, proposal, root, list(lines), construction,
+                                   variable, result=result, checker=checker)
+        body = found[head:]
+        return lines + _set_by_you(screen, body[:1]) + body[1:]
+    return _construction_body(screen, proposal, root, lines, construction,
+                              variable, result=result, checker=checker)
+
+
+# CHANGED (2026-10-27, the card agent marks): the dim words of a LOGIC row, a
+# route or a construction line that the person directed. They are no flag:
+# no flag color and no count. Owner, 2026-10-26: "Don't add a check on what
+# I'm saying."
+DIRECTED_WORDS = "set by you"
+
+
+def _set_by_you(screen: plan_page.Screen | None, lines: Sequence[str],
+                width: int = LINE_LIMIT - CARD_LABEL - 2) -> list[str]:
+    """The lines with the dim words DIRECTED_WORDS at the end of the last line,
+    two spaces after it, or on a new line under its text when the line is
+    too long. No text is cut."""
+    words = screen.c("dim", DIRECTED_WORDS) if screen is not None else DIRECTED_WORDS
+    lines = list(lines)
+    if not lines:
+        return [words]
+    last = lines[-1]
+    if visible(last) + 2 + len(DIRECTED_WORDS) <= width:
+        return [*lines[:-1], last + "  " + words]
+    plain = _ESCAPE.sub("", last)
+    return [*lines, " " * (len(plain) - len(plain.lstrip())) + words]
+
+
+def _construction_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                       root: Path, lines: list[str],
+                       construction: Mapping[str, Any], variable: str, *,
+                       result: Mapping[str, Any] | None = None,
+                       checker: Mapping[str, Any] | None = None) -> list[str]:
+    """The construction lines of _construction_lines after the scope lines
+    (Added 2026-10-27, the card agent marks: the body of before, moved)."""
     strategy = construction.get("strategy")
     source = construction.get("source_id")
     shown = _terminal_text(source or "unknown")
@@ -5839,7 +5928,8 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         words = _STRATEGIES.get(strategy) or _words(strategy) or "unknown"
         return lines + [f"{words} (the local runtime does not run it)"]
     return lines + [f"recode {shown} to {variable}",
-                    *_recode_rows(proposal, root, variable, construction),
+                    *_recode_rows(proposal, root, variable, construction,
+                                  screen=screen),
                     *_fill_logic_lines(proposal)]
 
 
@@ -5871,7 +5961,8 @@ def _observed_codes(root: Path, source: str) -> dict[str, int | None] | None:
 
 
 def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
-                 construction: Mapping[str, Any]) -> list[str]:
+                 construction: Mapping[str, Any], *,
+                 screen: plan_page.Screen | None = None) -> list[str]:
     """The rows of the recode table of LOGIC.
 
     CHANGED (2026-10-02, every category in LOGIC): the table lists every
@@ -5895,7 +5986,12 @@ def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
     CHANGED (2026-10-27, card no cuts): the stored cell and the GLD value
     are whole, and each wraps inside its column (_recode_row). They were
     cut with "...". The stored column is at most as wide as leaves
-    TARGET_ROOM columns for the GLD value."""
+    TARGET_ROOM columns for the GLD value.
+    CHANGED (2026-10-27, the card agent marks): each code of a mapping row
+    that the person directed ends with the dim words "set by you"
+    (DIRECTED_WORDS), with no flag color and no count."""
+    parts = schema_catalog.person_parts(dict(proposal))
+    directed_keys: set[str] = set()
     source = construction.get("source_id")
     labels = (_dataset_labels(root) or {}).get(str(source), {})
     kind = _column_kinds(root).get(str(source))
@@ -5919,11 +6015,14 @@ def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
         return f"{_terminal_text(key).strip()} (no label)"
 
     pairs: list[tuple[str, str, str]] = []
-    for item in construction.get("mapping") or []:
+    for index, item in enumerate(construction.get("mapping") or []):
         if not isinstance(item, Mapping):
             continue
+        marked = schema_catalog.directed(parts, f"/construction/mapping/{index}")
         for code in item.get("source_codes") or []:
             key = _stored_key(code, kind)
+            if marked:
+                directed_keys.add(key)
             pairs.append((key, stored_cell(key), "missing" if key in declared
                           else _gld_value(variable, item.get("target"))))
     observed = _observed_codes(root, str(source))
@@ -5947,7 +6046,8 @@ def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
     room = LINE_LIMIT - CARD_LABEL - 2 - width - count_width - 4
     rows = [_recode_row(stored, width, target, room,
                         f"{observed.get(key, 0):>{digits},}" if counted else None,
-                        count_width)
+                        count_width, screen=screen,
+                        directed=key in directed_keys)
             for key, stored, target in pairs]
     if len(rows) > LOGIC_ROW_LIMIT:
         place = "in proposal.json" if observed is None \
@@ -5965,17 +6065,25 @@ TARGET_ROOM = 20
 
 
 def _recode_row(stored: str, width: int, target: str, room: int,
-                count: str | None = None, count_width: int = 0) -> list[str]:
+                count: str | None = None, count_width: int = 0, *,
+                screen: plan_page.Screen | None = None,
+                directed: bool = False) -> list[str]:
     """One recode row: the stored cell, the count when the table has a
     count column, "->" and the GLD value. The stored cell and the GLD value
     wrap inside their columns, and a wrapped line starts under the first
     letter of its column (Added 2026-10-27, card no cuts). A wrapped
-    stored cell starts under its label, after the code (_key_hang)."""
+    stored cell starts under its label, after the code (_key_hang).
+
+    CHANGED (2026-10-27, the card agent marks): ``directed`` adds the dim
+    words "set by you" after the GLD value (_set_by_you)."""
     cells: list[tuple[Sequence[str], int | None]] = [
         ([""], 2), (_cell(stored, width - 2, _key_hang(stored)), width)]
     if count is not None:
         cells.append(([count], count_width))
-    cells += [(["-> "], 3), (_cell(target, room), None)]
+    shown = _cell(target, room)
+    if directed:
+        shown = _set_by_you(screen, shown, room)
+    cells += [(["-> "], 3), (shown, None)]
     return _cell_row(cells)
 
 
@@ -6777,7 +6885,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # the line of the people outside the scope. "Blank" is a row inside the
     # universe. The household fill lines sit before the line.
     head: list[str] = []
-    other = 0
+    other = directed = 0
     before = None
     if form == "counts" and isinstance(summary.get("values"), list):
         # CHANGED (2026-10-02, short text table): a short text result
@@ -6811,6 +6919,13 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
                       _count(was["unexpected_rows"]),
                       sum(item["rows"] for item in was["distribution"]
                           if item["code"] is None))
+        # CHANGED (2026-10-27, the card agent marks): the values outside the
+        # codes that a directed part made get their own row with no flag,
+        # and the flag line below counts only the other values. A table
+        # with the "before" column keeps one row (_universe_numbers).
+        if before is None:
+            directed = directed_other_rows(proposal, summary, checker)
+            other -= directed
     else:
         categories = [(_terminal_text(item["value"]), item["rows"])
                       for item in summary["distribution"]]
@@ -6821,13 +6936,14 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         blank_label="Blank", between=(_fill_number_lines(screen, diagnostics)
                                       + _arithmetic_number_lines(
                                           screen, proposal, diagnostics)),
-        head=head, before=before, universe=universe, pending=pending)
+        head=head, before=before, universe=universe, pending=pending,
+        directed=directed)
     lines = _head_number_lines(screen, diagnostics, root=root,
                                result=result) + lines
-    if form == "codes" and summary["unexpected_rows"]:
+    if form == "codes" and other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "
-                              f"{_rows(summary['unexpected_rows'])}"))
+                              f"{_rows(other)}"))
     # CHANGED (2026-10-02, domain flag): the codes form has its line above.
     lines += domain_flag_lines(screen, proposal, checker,
                                skip=("codes_rows",) if form == "codes" else ())
@@ -6937,7 +7053,46 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         elif check in _PLAUSIBILITY_WORDS:
             lines.append(_flagged(screen, "flag", f"{_PLAUSIBILITY_WORDS[check]}: "
                                                   f"{_people(count, proposal)}"))
+        elif check == UNMAPPED_STORED:
+            # CHANGED (2026-10-27, the card agent marks): the stored codes
+            # that a code map does not list. The checker message holds the
+            # count, the column and the question id, never a value. The card
+            # did not show it, but the talk got it.
+            lines += flag_fold(screen, "flag",
+                               _terminal_text(finding.get("message")).strip(),
+                               LINE_LIMIT - CARD_LABEL - 8)
     return lines
+
+
+# CHANGED (2026-10-27, the card agent marks): the review findings that the
+# card shows by their check name (check_flag_lines, domain_flag_lines, the
+# NUMBERS, LOGIC and NOTES lines). card_findings gives the talk only the
+# findings that the card shows. A finding with fail or blocked always shows
+# (blocking_lines).
+UNMAPPED_STORED = "unmapped_stored_codes"
+CARD_REVIEW_CHECKS = frozenset({
+    "universe", "type_domain", "provided_comparison", "eligible_coverage",
+    "labor_route_coverage", "classification_matches", "weight_rule",
+    "paired_interval", "household_size_consistency", "wage_unit_pair",
+    "route_reach", "labor_rule", "scope_printed", "limitations",
+    "unmapped_codes", UNMAPPED_STORED,
+})
+
+
+def card_findings(checker: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    """The findings that the card shows, in the order of the report: each
+    finding with fail or blocked, and each review finding of a check that
+    the card shows (CARD_REVIEW_CHECKS, the plausibility checks and the
+    checks of an lstatus group). A pass finding is no flag, so it is none.
+    Added (2026-10-27, the card agent marks)."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    shown = CARD_REVIEW_CHECKS | set(_PLAUSIBILITY_WORDS) \
+        | set(checker_layer.LSTATUS_GROUP_CODES)
+    return [finding for finding in (report if isinstance(report, Mapping) else {}).get(
+                "findings") or []
+            if isinstance(finding, Mapping) and finding.get("status") != "pass"
+            and (finding.get("status") in BLOCKING_STATUSES
+                 or finding.get("check") in shown)]
 
 
 def domain_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -6956,6 +7111,30 @@ def domain_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             lines.append(_flagged(screen, "flag",
                                   f"{shown}: {_people(count, proposal)}"))
     return lines
+
+
+def directed_other_rows(proposal: Mapping[str, Any], summary: Mapping[str, Any],
+                        checker: Mapping[str, Any] | None) -> int:
+    """The rows of a codes summary outside the GLD codes that a part directed
+    by the person made, or 0.
+
+    Added (2026-10-27, the card agent marks): type_domain counts its domain
+    rows only on the rows that no directed part made, and it counts every
+    type fault (checker_layer._type_domain). For a variable with codes, the
+    codes of the contract are the codes of the summary, so the unexpected
+    rows of the summary minus the affected rows of type_domain are the rows
+    that a directed part made. The card shows them in their own row with no
+    flag, and the flag line counts only the other rows. A proposal with no
+    directed part, or a checker record with no type_domain finding, gives 0,
+    so the card shows the rows as before. Owner, 2026-10-26: "Don't add a
+    check on what I'm saying." """
+    if not schema_catalog.person_parts(dict(proposal)):
+        return 0
+    metrics = _finding_metrics(checker, "type_domain")
+    if metrics is None or not _summary_count(metrics.get("affected_rows")):
+        return 0
+    return max(_count(summary.get("unexpected_rows"))
+               - _count(metrics.get("affected_rows")), 0)
 
 
 def unexpected_mark(checker: Mapping[str, Any] | None) -> str:
@@ -7453,6 +7632,9 @@ def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return f"{variable} = {'.' if value is None else _scalar_text(value)}"
 
     lines += ["", "data"]
+    # CHANGED (2026-10-27, the card agent marks): a route that the person
+    # directed ends with the dim words "set by you".
+    parts = schema_catalog.person_parts(dict(proposal))
     for number, route in enumerate(construction.get("routes") or [], start=1):
         if not isinstance(route, Mapping):
             continue
@@ -7462,7 +7644,8 @@ def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         if isinstance(assignment.get("source_id"), str):
             target = f"{variable} = {_terminal_text(assignment['source_id']).strip()}"
         lines += _data_route(screen, str(number), target, _data_alternatives(
-            route.get("when"), codes, columns, used))
+            route.get("when"), codes, columns, used),
+            directed=schema_catalog.directed(parts, f"/construction/routes/{number - 1}"))
     lines += ["", _route_head(screen, "otherwise", gld(None))]
     legend = _compact_codes_lines(proposal, used, root)
     return lines + ([""] + legend if legend else [])
@@ -7792,18 +7975,23 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     applies = scope.get("applies_if") if isinstance(scope, Mapping) else None
     words = "everyone" if _everyone(proposal) else _condition_text(applies)
     status, group, shown = lstatus_universe(proposal, result)
+    # CHANGED (2026-10-27, the card agent marks): the values outside the
+    # codes that a directed route made get their own row with no flag, and
+    # the flag line counts only the other values (directed_other_rows).
+    directed = directed_other_rows(proposal, summary, checker)
+    other = _count(summary["unexpected_rows"]) - directed
     lines = _universe_numbers(
         screen, shown, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=categories, other=_count(summary["unexpected_rows"]),
+        categories=categories, other=other, directed=directed,
         missing=missing, blank_label=blank_label,
         universe=group if status == "applied" else words)
     lines += _route_table(shown, diagnostics, describe=lambda route, value:
                           _route_result_words(variable, route, value))
     lines += _miss_lines(screen, proposal, diagnostics)
-    if summary["unexpected_rows"]:
+    if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "
-                              f"{_rows(summary['unexpected_rows'])}"))
+                              f"{_rows(other)}"))
     lines += _reach_lines(screen, proposal, checker)
     lines += domain_flag_lines(screen, proposal, checker, skip=("codes_rows",))
     lines += check_flag_lines(screen, proposal, checker)
@@ -8796,6 +8984,9 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
             result = checker = None
     findings = None
     if checker is not None:
+        # CHANGED (2026-10-27, the card agent marks): only the findings that
+        # the card shows (card_findings). Before, the talk got every
+        # finding that did not pass, also the findings that the card hides.
         findings = [
             {
                 "check": finding.get("check"),
@@ -8803,10 +8994,9 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
                 "message": finding.get("message") or finding.get("explanation"),
                 "metrics": finding.get("metrics"),
             }
-            for finding in checker["report"].get("findings") or []
-            if isinstance(finding, Mapping) and finding.get("status") != "pass"
+            for finding in card_findings(checker)
         ]
-    return {
+    facts = {
         "variable": variable,
         "origin": origin,
         "reason": reason,
@@ -8818,6 +9008,16 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         "checker_status": checker["status"] if checker is not None else None,
         "checker_findings": findings,
     }
+    # CHANGED (2026-10-27, the card agent marks): the safe text of a local
+    # failure, which the local-failure card shows. The talk starts its
+    # resolve turn with it (card_conversation.resolve_facts).
+    try:
+        failure = _read_local_failure(root)
+    except (ProposalReviewError, OSError, ValueError):
+        failure = None
+    if isinstance(failure, Mapping) and isinstance(failure.get("safe_explanation"), str):
+        facts["local_failure"] = failure["safe_explanation"]
+    return facts
 
 
 # CHANGED (2026-09-29, card): the owner asked for the code "color code like
@@ -8988,8 +9188,9 @@ def save_retry(
     instructions = str(instructions).strip()
     if not instructions:
         raise ProposalReviewError("Agent instructions cannot be blank")
-    if len(instructions) > 4000:
-        raise ProposalReviewError("Agent instructions must be 4,000 characters or fewer")
+    # CHANGED (2026-10-27, the card agent marks): no length cap. Owner,
+    # 2026-10-26: "Don't add a check on what I'm saying." It refused a note
+    # of more than 4,000 characters.
     existing = _read_decision(root)
     if existing is not None and existing[0] != "skip":
         if existing[0] == "retry" and existing[2].get("instructions") == instructions:
@@ -9021,16 +9222,15 @@ def save_retry(
 def _failure_retry_feedback(
     failure: Mapping[str, Any], instructions: str
 ) -> str:
-    """Build the bounded feedback sent to the replacement model attempt."""
+    """Build the feedback sent to the replacement model attempt.
+
+    CHANGED (2026-10-27, the card agent marks): no length cap. Owner,
+    2026-10-26: "Don't add a check on what I'm saying." It refused a
+    feedback of more than 4,000 characters."""
     feedback = (
         f"Local validation feedback: {failure['safe_explanation']} "
         f"Human review: {instructions}"
     )
-    if len(feedback) > 4000:
-        raise ProposalReviewError(
-            "Agent instructions plus automatic local feedback must be "
-            "4,000 characters or fewer"
-        )
     return feedback
 
 
@@ -9223,12 +9423,19 @@ def review_failed_attempt(
     *,
     screen: plan_page.Screen,
     billable: bool = True,
+    converse: Callable[[Path], bool] | None = None,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because the retry of this card makes no model
-    call (section_run, spawn_billable)."""
+    call (section_run, spawn_billable).
+
+    CHANGED (2026-10-27, the card agent marks): ``converse`` is the card
+    talk that the run gives, or None. With a talk, [s] opens it, and the
+    talk starts the resolve turn at once with the safe failure text as its
+    issue (design section 5.3). A revised proposal returns "revised". With
+    None, [s] keeps the note and the retry of before."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -9260,6 +9467,11 @@ def review_failed_attempt(
         # CHANGED (2026-10-15, reply style): the key question and the
         # note question have the question color of theme.py (cyan).
         answer = screen.ask(prompt, color=QUESTION_COLOR)
+        if converse is not None and answer is not None \
+                and answer.strip().casefold() == "s":
+            if converse(root):
+                return ReviewDecision("revised", None, failed_attempt=True)
+            continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
             # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
@@ -9433,7 +9645,11 @@ def review_attempt(
     # the run gives it a conversation, so the person can give a documented
     # age. A documented age wins. Every other card from code keeps no [s],
     # also when a callback is given (decision B2-D14).
-    talks = converse is not None and (not by_code or _from_data(root))
+    # CHANGED (2026-10-27, the card agent marks): every card from code
+    # opens the talk when the run gives one, so the value or the rule of the
+    # person wins over the result of code. A card from code with no talk
+    # keeps CODE_BUILT_NO_SPAWN.
+    talks = converse is not None
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,

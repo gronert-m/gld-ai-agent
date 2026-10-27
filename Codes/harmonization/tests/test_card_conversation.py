@@ -768,17 +768,34 @@ class ReviewCallbackTests(unittest.TestCase):
                       lines)
 
     def test_a_card_built_by_code_never_calls_the_callback(self):
+        # CHANGED (2026-10-27, the card agent marks): a card from code calls
+        # the talk that the run gives it, so the value or the rule of the
+        # person wins over the result of code. The test
+        # asserted that the callback never ran and that CODE_BUILT_NO_SPAWN
+        # showed. With no callback the line still shows (the other
+        # direction below, and test_card_agent_marks.TheReviewKeyTests).
+        # Owner, 2026-10-26: "I'm responsible for harmonization, not you."
         proposal_review.persist_checked_attempt(self.root, self.case.checked("pass"))
         task = json.loads((self.root / "task.json").read_text())
         task["origin"] = proposal_review.CODE_BUILT
         review_tests.write_json(self.root / "task.json", task)
+        calls = []
 
-        def converse(_root):
-            raise AssertionError("the callback ran on a card from code")
+        def converse(root):
+            calls.append(root)
+            return False
 
         screen, lines = self.case.screen("s", "k")
         decision = proposal_review.review_attempt(self.root, screen=screen,
                                                   converse=converse)
+        self.assertEqual("skip", decision.decision)
+        self.assertEqual([self.root], calls)
+        self.assertNotIn(proposal_review.CODE_BUILT_NO_SPAWN, " ".join(lines))
+        screen, lines = self.case.screen("s", "k")
+        root = self.root
+        # The other direction: no callback, so the line of before.
+        (root / proposal_review.SKIP_RECORD).unlink()
+        decision = proposal_review.review_attempt(root, screen=screen)
         self.assertEqual("skip", decision.decision)
         self.assertIn(proposal_review.CODE_BUILT_NO_SPAWN, " ".join(lines))
 

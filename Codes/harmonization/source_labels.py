@@ -45,9 +45,10 @@ import json
 from typing import Any, Callable, Mapping, Sequence
 
 try:
-    from . import checker_layer
+    from . import checker_layer, schema_catalog
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
+    import schema_catalog
 
 
 GATED_STRATEGY = "recode_or_standardize"
@@ -356,8 +357,14 @@ def problems(proposal: Mapping[str, Any],
     sources: dict[str, tuple[LabelSource, list[str]]] = {}
     # The target of the first mapping row of each code (2026-10-17).
     targets: dict[str, Any] = {}
+    # CHANGED (2026-10-27, the card agent marks): the codes of a mapping row
+    # that the person directed get no fault, so the card shows no flag for
+    # them. Every other code keeps its fault. Owner, 2026-10-26: "Don't add a
+    # check on what I'm saying."
+    parts = schema_catalog.person_parts(dict(proposal))
     for index, item in enumerate(construction.get("mapping") or []):
-        if not isinstance(item, Mapping):
+        if not isinstance(item, Mapping) \
+                or schema_catalog.directed(parts, f"/construction/mapping/{index}"):
             continue
         for code in item.get("source_codes") or []:
             key = stored_key(code, kind)

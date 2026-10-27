@@ -504,8 +504,13 @@ def resolve_facts(facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
     origin = facts.get("origin")
     proposal = facts.get("proposal")
     status = proposal.get("status") if isinstance(proposal, Mapping) else None
+    # CHANGED (2026-10-27, the card agent marks): a card whose proposal
+    # failed its local run (the local-failure card) is unresolved too. Its
+    # safe failure text is the first issue (design section 5.3).
+    failure = facts.get("local_failure")
     if origin not in UNRESOLVED_ORIGINS and not (origin is None
-                                                  and status == "unresolved"):
+                                                  and status == "unresolved") \
+            and not failure:
         return None
     issues: list[str] = []
 
@@ -514,6 +519,7 @@ def resolve_facts(facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if said and said not in issues:
             issues.append(said)
 
+    add(failure)
     add(facts.get("reason"))
     if status == "unresolved":
         for item in proposal.get("limitations") or []:
@@ -546,6 +552,10 @@ class CardConversation(section_session.SectionFillSession):
     # CHANGED (2026-10-08): [s] keeps run_calculation; the find and the fill
     # do not (section_session.SectionFillSession.CALC_MOUNTED).
     CALC_MOUNTED = True
+    # CHANGED (2026-10-27, the card agent marks): the output schema of the
+    # talk keeps the code-only operation shapes, with the line "use it only
+    # when the person asks for it" (section_session.talk_schema).
+    CODE_ONLY_SHAPES = True
 
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
@@ -1006,9 +1016,17 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-27, the card agent): each call that runs prints
         its status line first. Every tool is offered in every message, and
         request_change is gone. A submit or repair call goes to the slot
-        with the card events (_revision_call), also on a card that waits."""
+        with the card events (_revision_call), also on a card that waits.
+
+        CHANGED (2026-10-27, the card agent marks): the status line of a
+        comparison tool comes after the yes to the token question, and a no
+        prints no status line. Before, a declined comparison still showed
+        its line, for example "Searching the ILOSTAT series"."""
+        offered = name in COMPARE_TOOLS \
+            and any(tool.get("name") == name for tool in self.tools)
         with self._lock:
-            if not (self._fenced or self.should_stop()):
+            if not (self._fenced or self.should_stop()) \
+                    and not (offered and self._compare_allowed is not True):
                 self._status(name, arguments)
         if name == README_TOOL and self._readme is not None:
             with self._lock:
@@ -1045,8 +1063,7 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-08, no word triggers): the token question of a
         # comparison comes at the first comparison tool that the session
         # offers in a message.
-        if name in COMPARE_TOOLS and self._compare_allowed is None \
-                and any(tool.get("name") == name for tool in self.tools):
+        if offered and self._compare_allowed is None:
             with self._lock:
                 if self._fenced or self.should_stop():
                     return self._stopped_reply()
@@ -1056,6 +1073,8 @@ class CardConversation(section_session.SectionFillSession):
                 if self._fenced:
                     return self._stopped_reply()
                 self._compare_allowed = allowed
+                if allowed and not self.should_stop():
+                    self._status(name, arguments)
         with self._lock:
             if self._fenced:
                 return self._stopped_reply()
@@ -1322,6 +1341,11 @@ class CardConversation(section_session.SectionFillSession):
             new()
         self._compare_allowed = None
         self.change_reply = None
+        # CHANGED (2026-10-27, the card agent marks): the reason of the last
+        # submit call starts again too. Before, the reason of a refused
+        # submission of an earlier message showed with a later accepted
+        # change and went into its revision_accepted.
+        self.reason_for_change = None
         self._interim_request = None
         self.status_shown = False
 
@@ -2058,7 +2082,6 @@ def talk(
     # this card, then each turn of this talk (_RECENT).
     key = _recent_key(survey, variable)
     turns: list[dict[str, Any]] = [dict(turn) for turn in _RECENT.get(key, [])]
-    earlier = [dict(turn) for turn in turns]
     resolve = _card_resolve(card_root, waits_for)
     # True until the resolve turn of an unresolved card starts.
     resolve_due = resolve is not None
@@ -2069,6 +2092,12 @@ def talk(
 
     def start(text: str | None, factory: Callable[..., Any] | None,
               **extra: Any) -> CardConversation:
+        # CHANGED (2026-10-27, the card agent marks): a fresh copy of the
+        # turns at each start, so a session that follows a cut which the
+        # runner cannot rewind (chain_lost) gets the turns of this talk too,
+        # and its message numbers go on. Before, every start passed the copy
+        # of the turns that the talk had at its first message.
+        earlier = [dict(turn) for turn in turns]
         return _start(survey, payload, variable=variable, card_root=card_root,
                       section=section, find=find, message=text,
                       column_loader=column_loader, runner_factory=factory,
@@ -2216,6 +2245,12 @@ def talk(
             fields: dict[str, Any] = {"conversation_of": card_root.name}
             if message is not None:
                 fields["human_review_feedback"] = message
+                # CHANGED (2026-10-27, the card agent marks): the UTC date of
+                # the message, so a later note fill names the date of the
+                # note (section_session.NOTE_DATE_FIELD).
+                numbered = getattr(session, "person_messages", None) or []
+                if numbered and numbered[-1].get("at"):
+                    fields[section_session.NOTE_DATE_FIELD] = numbered[-1]["at"]
             section_session.write_fill_task(
                 held["attempt_root"], held["root"], payload, variable=variable,
                 section=section, batch=session.batch_id,

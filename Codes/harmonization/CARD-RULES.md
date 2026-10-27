@@ -914,9 +914,30 @@ unless the rule names a card.
      an accepted change the talk shows the words of the agent, then
      "Applying the change...", and the card comes back. On an unresolved
      card `s` starts at once with no typed message. A part that the person
-     directed carries an evidence item of kind `person_instruction`; the
-     card shows "set by you" for it when the change that reads the mark
-     lands. Owner, 2026-10-26: "Yes please".
+     directed carries an evidence item of kind `person_instruction`.
+     Owner, 2026-10-26: "Yes please".
+   - CHANGED (2026-10-27, the card agent marks): LOGIC shows the dim words
+     "set by you" at the end of each mapping row, route and construction
+     line that the person directed. The words are no flag: they have no
+     flag color and no count. No check refuses or flags such a part; only a
+     value of the wrong type for the do-file stops it. The content checks
+     leave out the rows of such a part. A content check that counts a blank
+     row as a fault (the household heads, a blank identifier, the eligible
+     coverage) keeps the result of the same values with no mark, so a mark
+     never makes a check result worse. In NUMBERS, the values outside the
+     GLD codes that a directed part made have their own row, "Other values
+     (set by you)", with no flag, so the table still adds up to the people
+     asked. The row "Other values (not a GLD code)" and the line
+     "Unexpected <variable> values" count only the other values outside
+     the codes. A table with the "before" column of the head rule keeps
+     one row for all of them. The do-file gets the
+     note "Coded by the reviewer" before the code of the block. Owner,
+     2026-10-26: "Don't add a check on what I'm saying."
+   - CHANGED (2026-10-27, the card agent marks): `s` opens the talk on a
+     card that code computed (also a version and the count of hsize), and
+     on the local-failure card, where the agent starts at once with the
+     failure text as its issue. A broad variable that code derives from an
+     approved detailed variable keeps no talk, because code builds it again.
    - A message that asks about an **earlier year** (a year in reach, or a
      word of do-file, do file, dofile, earlier year, previous year, earlier
      GLD, previous GLD) offers the read-only tool `earlier_harmonization`.

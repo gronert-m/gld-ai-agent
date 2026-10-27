@@ -2219,7 +2219,18 @@ writes the reference as "card talk of <date>, message n", or "note of
 <date>" for the note of a fill. Code checks the structure only: a session
 with no person (a fill with no note, a **resolve turn**) cannot mark a
 part, and n must be a message of the talk. Code reads no word of the
-message. A later change makes the checks skip such a part.
+message. A binding is directed when the question record that it binds is
+directed. CHANGED (2026-10-27, the card agent marks): the checks skip such
+a part, and only a value of the wrong type for the do-file stops it. The
+card shows "set by you" in LOGIC for it, with no flag and no count, and the
+do-file gets a **reviewer note**.
+
+**Reviewer note.** The comment line "Coded by the reviewer (<reference>):
+<parts>." that the do-file gets before the code of a block, one for each
+message that directed a **person-directed part** (2026-10-27). It names the
+parts with the codes and the labels of the proposal, never a value of a
+person. The limitations of the proposal follow it, one "Note:" line each.
+Each line folds at 80 columns, and no text is cut.
 
 **Best-source rule.** The rule of the fill and of the **card
 conversation** for a variable whose only source differs from the GLD
@@ -4519,7 +4530,10 @@ names the reference survey and the gate. The do-file, the resume and the
 counts treat it as an approval. One green line at the end of the run counts
 the code approvals, and the review question opens such a card again. A
 decision of the person replaces it. Added on 2026-10-27 (owner, 2026-10-26:
-"approved in the end").
+"approved in the end"). CHANGED (2026-10-27, the card agent marks): the
+card log records it as the event `code_approval` of the actor code, with
+the reference survey, the gate counts and the hash of the plan entry. It
+was an `approved` event of the person.
 
 **Run page.** The page that harmonize-compare shows after the paid
 comparison: the plan page of the whole run of the new survey with the
