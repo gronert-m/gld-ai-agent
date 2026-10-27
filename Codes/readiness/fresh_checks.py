@@ -43,10 +43,15 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import gld_settings  # noqa: E402
 import readiness_rule  # noqa: E402
 import runlog  # noqa: E402
 
 DATA_CHECK = HERE.parent / "datacheck" / "data_check.py"
+# The committed prompt of the classifier, which every live doc check sends.
+CLASSIFIER_PROMPT = HERE.parent / "docreview" / "classifier_prompt.txt"
+# The answer cache of the doc check, in the docs folder.
+CACHE_FILENAME = "classifier_answers.json"
 # The agent's own actor word in the logs (survey_tools._record_change).
 AGENT_ACTOR = "person via chat"
 # The kinds of a log entry that change the survey or its waivers. A run, a
@@ -270,6 +275,40 @@ def rerun_data_check(survey: Path | str,
     except OSError:
         code = -2
     return code, readiness_rule.last_check_state(metadata_dir, "data")
+
+
+def live_config_text(docs_dir: Path | str) -> str:
+    """The live config of the doc check, from the classifier defaults.
+
+    The text is the config that harmonization-readiness writes on a live
+    doc-review run (run_readiness.main): live mode, the committed prompt,
+    the answer cache in ``docs_dir`` and the gateway model of the
+    settings. The other values are the defaults of
+    classifier_config.load_classifier_config. A JSON string is a valid
+    YAML double-quoted scalar, so a Windows path keeps its backslashes.
+
+    Added 2026-10-27 (check audit): the courtesy check and each doc check
+    rerun needed live_config.yaml, and only a live doc-review run wrote
+    it. Without the file the rerun did not happen. The owner: "checks
+    flag, never block". The answer cache is keyed by the file hash, the
+    model and the prompt, so the same values read the same cached answers.
+    A paid call still asks for its typed yes first.
+    """
+    prompt_path = CLASSIFIER_PROMPT.resolve()
+    cache_path = Path(docs_dir) / CACHE_FILENAME
+    model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
+    lines = [
+        "mode: live",
+        "prompt:",
+        f"  path: {json.dumps(str(prompt_path))}",
+        "cache:",
+        "  enabled: true",
+        f"  responses_path: {json.dumps(str(cache_path))}",
+        "model:",
+        "  provider: wb_gateway",
+        f"  id: {json.dumps(model)}",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 @dataclass

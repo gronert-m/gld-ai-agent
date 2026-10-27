@@ -380,13 +380,43 @@ class TestEachOpenItemStops(Case):
         self.assert_stops(s2, "not_ready",
                           "data-check's last recorded run found no .dta")
 
+    # CHANGED (2026-10-27, check audit): the survey had no document at the
+    # top of Doc. prep's courtesy check could not run the doc check again,
+    # because no live_config.yaml was in the docs folder, so the old NOT
+    # RUN record stopped prep. The rerun now builds the config from the
+    # classifier defaults (the owner: "checks flag, never block"), and on
+    # this survey it runs free and clears the old record. So the test puts
+    # one unread document at the top of Doc: its rerun needs a paid call,
+    # this run has no model route and offers no paid run, and the old
+    # record still stops prep with the same words. The next test shows the
+    # clear direction.
     def test_a_doc_check_that_did_not_run_the_classifier(self):
         s = self.make()
+        s.put("notes.pdf")
         write_records(s.meta, data={"state": "OK"},
                       doc={"state": "NOT RUN",
                            "why": ["the classifier did not run"]})
         self.assert_stops(s, "not_ready", "NOT RUN, not clean "
                                           "(the classifier did not run)")
+
+    # Added 2026-10-27 (check audit): with no live_config.yaml, the
+    # courtesy check of prep runs the doc check again from the classifier
+    # defaults. With nothing to classify, the rerun is free, and prep goes
+    # on with the fresh record.
+    def test_a_stale_not_run_record_clears_with_no_live_config(self):
+        s = self.make()
+        self.assertFalse((s.docs / "live_config.yaml").exists())
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "NOT RUN",
+                           "why": ["the classifier did not run"]})
+        self.assertEqual("not_ready", s.decide().verdict)
+        code, screen = s.prep()
+        self.assertEqual(0, code, screen)
+        self.assertIn("the doc check NOT RUN -> PROCEED", " ".join(
+            screen.split()))
+        self.assertTrue((s.docs / "live_config.yaml").is_file())
+        self.assertEqual("PROCEED",
+                         readiness_rule.last_check_state(s.meta, "doc"))
 
     def test_a_revoked_waiver_that_the_doc_run_used(self):
         s = self.make()
@@ -424,7 +454,16 @@ class TestEachOpenItemStops(Case):
     # only if BLOCKED/Review". prep runs data-check again on the REVIEW
     # record, so the disk must hold the group. The assertions are as
     # before.
-    def test_data_review_from_a_variant_group_with_both_files_waived(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_data_review_from_a_variant_group_with_both_files_waived. Both
+    # waivers on the files in Data/Stata were refused, and the group still
+    # stopped prep. A waiver on a file in Data/Stata now moves it into
+    # Data/Stata/Archive (the owner: "Override that! I'm already telling you
+    # what to do."). So the stop is asserted before any waiver, as before.
+    # Then the person waives the alternate copy: it moves to the archive,
+    # the verdict names it, and data-check again finds no group.
+    def test_data_review_from_a_variant_group_and_a_waiver_on_the_alternate(
+            self):
         s = self.make()
         datacheck_tests = str(CODES / "datacheck" / "tests")
         if datacheck_tests not in sys.path:
@@ -437,22 +476,24 @@ class TestEachOpenItemStops(Case):
                       data={"state": "REVIEW",
                             "stops": {"possible_variant_groups": 1}},
                       doc={"state": "PROCEED"})
-        # CHANGED (2026-10-15, data waiver): both waivers were recorded and
-        # listed as not counted. A waiver on a data file now applies only
-        # to a file in Data/Original (the owner, 2026-10-15: "the waived
-        # data file is only in Original"), so a waiver on a file in
-        # Data/Stata is not done: each answer is the plain line, and
-        # nothing is recorded. The stop is asserted as before.
-        for name in ("hh.dta", "hh_text.dta"):
-            self.assertEqual(
-                survey_tools.WAIVER_DATA_ONLY.format(name=name),
-                s.waive(f"{SID}_V01_M/Data/Stata/{name}"))
-        self.assert_stops(s, "needs_human",
-                          "1 group(s) of possible alternate representations")
         result = s.decide()
-        self.assertEqual([], result.waivers_not_counted)
+        self.assertEqual("needs_human", result.verdict)
         self.assertIn(readiness_rule.STEP_BY_STOP["possible_variant_groups"],
                       result.next_steps)
+        self.assert_stops(s, "needs_human",
+                          "1 group(s) of possible alternate representations")
+        out = s.waive(f"{SID}_V01_M/Data/Stata/hh_text.dta")
+        self.assertTrue(out.startswith("waived and moved: "), out)
+        self.assertFalse((s.stata / "hh_text.dta").exists())
+        self.assertTrue((s.stata / "Archive" / "hh_text.dta").is_file())
+        self.assertEqual("OK", s.data_check())
+        result = s.decide()
+        self.assertEqual("ready", result.verdict, result.reasons)
+        self.assertEqual([], result.waivers_not_counted)
+        self.assertEqual(["Data/Stata/Archive/hh_text.dta"],
+                         result.waivers_used)
+        self.assertEqual(1, len(result.caveats))
+        self.assertIn("moved to Data/Stata/Archive", result.caveats[0])
 
     def test_doc_blocked_by_a_missing_readme_with_every_row_auto_file(self):
         s = self.make(readme=False)
@@ -530,6 +571,84 @@ class TestUnfiledDocuments(Case):
         self.assertEqual(0, code)
 
 
+class TestWaiversInDocSubfolders(Case):
+    """Added 2026-10-27 (check audit). The intake takes in a file from
+    Doc/Technical whose name does not follow the naming convention. The
+    chat said "waiver recorded" for such a file, and the verdict did not
+    count the waiver. The owner: "Override that! I'm already telling you
+    what to do." Both directions: the waiver counts on a file of the
+    intake, and it counts on no other file."""
+
+    NAME = "raw notes.pdf"
+
+    def test_a_waiver_on_a_technical_file_of_the_intake_counts(self):
+        s = self.make()
+        s.put(self.NAME, folder=s.doc / "Technical")
+        s.data_check()
+        unread = answer(self.NAME, "unknown", None, None, certainty="review")
+        # With no waiver, the file needs a person and stops prep.
+        self.assertEqual("REVIEW", s.doc_check({self.NAME: unread}))
+        self.assertEqual("needs_human", s.decide().verdict)
+        out = s.waive(f"{SID}_V01_M/Doc/Technical/{self.NAME}")
+        self.assertIn("waiver recorded", out)
+        self.assertEqual("PROCEED", s.doc_check({self.NAME: unread}))
+        self.assertEqual([self.NAME],
+                         readiness_rule.last_run(s.meta, "doc")["waived_files"])
+        result = s.decide()
+        self.assertEqual("ready", result.verdict, result.reasons)
+        self.assertEqual([f"Doc/Technical/{self.NAME}"], result.waivers_used)
+        self.assertEqual([], result.waivers_not_counted)
+        self.assertEqual("ready", s.assess()["verdict"])
+        code, screen = s.prep()
+        self.assertEqual(0, code, screen)
+
+    def test_a_waiver_on_a_file_outside_the_intake_does_not_count(self):
+        s = self.make()
+        archive = s.doc / "Technical" / "Archive"
+        archive.mkdir()
+        s.put("old.pdf", folder=archive)
+        s.put("twin.pdf")
+        s.put("twin.pdf", folder=s.doc / "Technical")
+        s.waive(f"{SID}_V01_M/Doc/Technical/Archive/old.pdf")
+        s.waive(f"{SID}_V01_M/Doc/Technical/twin.pdf")
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "PROCEED"})
+        result = s.decide()
+        self.assertEqual([], result.waivers_used)
+        self.assertIn({"target": "Doc/Technical/Archive/old.pdf",
+                       "why": readiness_rule.WHY_SUBFOLDER},
+                      result.waivers_not_counted)
+        self.assertIn({"target": "Doc/Technical/twin.pdf",
+                       "why": readiness_rule.WHY_SHADOWED},
+                      result.waivers_not_counted)
+
+    def test_a_changed_waiver_names_the_file_that_the_intake_reads(self):
+        # One name with a waiver at the top of Doc and a shadowed waiver in
+        # Doc/Technical: the reason names the top of Doc, whatever the
+        # order of the store.
+        s = self.make()
+        s.put("twin.pdf", folder=s.doc / "Technical")
+        s.put("twin.pdf")
+        s.waive(f"{SID}_V01_M/Doc/twin.pdf")
+        s.waive(f"{SID}_V01_M/Doc/Technical/twin.pdf")
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "PROCEED"})
+        result = s.decide()
+        self.assertIn("the waivers changed after the last doc check: "
+                      "Doc/twin.pdf", result.reasons)
+
+    def test_a_changed_waiver_in_technical_names_its_real_place(self):
+        s = self.make()
+        s.put(self.NAME, folder=s.doc / "Technical")
+        s.waive(f"{SID}_V01_M/Doc/Technical/{self.NAME}")
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "PROCEED"})
+        result = s.decide()
+        self.assertEqual("needs_human", result.verdict)
+        self.assertIn("the waivers changed after the last doc check: "
+                      f"Doc/Technical/{self.NAME}", result.reasons)
+
+
 class TestTheClosingFollowsTheRule(unittest.TestCase):
     """Both: the closing of harmonization-readiness agrees with prep."""
 
@@ -588,11 +707,20 @@ class TestTheChatIsToldTheRule(unittest.TestCase):
         # "the waived data file is only in Original... and the waived data
         # file goes to Archive". The prompt now says what a data waiver
         # does, and move_file stays the offer for any other data file.
+        # CHANGED (2026-10-27, check audit): the sentence said "in
+        # Data/Original only" and "to Data/Original/Archive". waive now
+        # moves a file in Data/Stata too (the owner: "Override that! I'm
+        # already telling you what to do."), and a waiver on a document in
+        # a Doc subfolder counts.
         self.assertIn("A waiver on a data file applies to a file in "
-                      "Data/Original only: waive moves the file to "
-                      "Data/Original/Archive with the person's reason, and no "
-                      "check reads it there. For any other data file, offer "
-                      "move_file.", text)
+                      "Data/Original or Data/Stata: waive moves the file to "
+                      "the Archive of its own folder with the person's "
+                      "reason, and no check reads it there. For any other "
+                      "data file, offer move_file.", text)
+        self.assertIn("for a file in Doc, Doc/Questionnaires or "
+                      "Doc/Technical.", text)
+        self.assertNotIn("Data/Original only", text)
+        self.assertNotIn("only for a file directly in Doc", text)
         self.assertIn("After a change in Data, and after a waiver on a data "
                       "file, call rerun_check.", text)
         self.assertNotIn("does not let harmonization-prep start", text)

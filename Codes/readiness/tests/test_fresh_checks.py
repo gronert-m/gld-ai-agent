@@ -301,16 +301,68 @@ class TestTheDocCheckAgain(Case):
         self.assertEqual(1, s.runs("doc"))
         self.assertEqual([], self.panels)
 
-    def test_no_live_config_says_so_and_runs_nothing(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_no_live_config_says_so_and_runs_nothing. With no live_config.yaml
+    # the rerun refused, said so and ran nothing. The rerun now writes the
+    # config from the classifier defaults and runs (the owner: "checks flag,
+    # never block"). Here the cache holds the answer of the one document,
+    # so the rerun runs free with no question, for real.
+    def test_no_live_config_is_built_from_the_defaults_and_the_check_runs(self):
+        # The model of the built config comes from the settings. The
+        # environment wins there, so the cache of this test always matches.
+        os.environ["MAIFACTORY_MODEL"] = "gpt-5.6-sol"
         s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / f"{SID}_AR-Main.pdf")
+        s.seed({f"{SID}_AR-Main.pdf": answer(f"{SID}_AR-Main.pdf")})
         (s.docs / "live_config.yaml").unlink()
+        result = self.rerun(s)
+        self.assertTrue(result.ran, result.said)
+        self.assertEqual("PROCEED", result.state)
+        self.assertIn("free from the answer cache", result.said)
+        self.assertEqual([], self.panels)
+        self.assertEqual(fresh_checks.live_config_text(s.docs),
+                         (s.docs / "live_config.yaml").read_text())
+
+    # Added 2026-10-27 (check audit): the guard of a paid call stays. With
+    # the built config, a document with no cached answer still asks first,
+    # and a no runs nothing.
+    def test_a_built_config_still_asks_before_a_paid_call(self):
+        s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / "new report.pdf")
+        (s.docs / "live_config.yaml").unlink()
+        asked = []
         with mock.patch("subprocess.Popen", FakePopen):
-            result = self.rerun(s)
+            result = self.rerun(s, confirm=lambda p: asked.append(p) or "no")
         self.assertFalse(result.ran)
-        self.assertIn("live_config.yaml is not in the docs folder",
-                      result.said)
-        self.assertIn("The old doc check record stands.", result.said)
+        self.assertEqual(["  Type yes to spend the model calls: "], asked)
+        self.assertIn("1 file(s) need billable model calls",
+                      "\n".join(self.panels[0]))
         self.assertEqual([], FakePopen.calls)
+        self.assertTrue((s.docs / "live_config.yaml").is_file())
+
+    def test_the_built_config_is_the_live_config_of_the_pipeline(self):
+        import classifier_config  # noqa: PLC0415
+
+        os.environ["MAIFACTORY_MODEL"] = "gpt-5.6-sol"
+        s = self.make()
+        path = s.docs / "built.yaml"
+        path.write_text(fresh_checks.live_config_text(s.docs))
+        config = classifier_config.load_classifier_config(path)
+        self.assertTrue(config.is_live)
+        self.assertEqual("wb_gateway", config.model.provider)
+        self.assertEqual(
+            (CODES / "docreview" / "classifier_prompt.txt").resolve(),
+            Path(config.prompt_path).resolve())
+        # The same values as the live config that the pipeline writes. Only
+        # the hash of the file bytes may differ.
+        pipeline = classifier_config.load_classifier_config(
+            s.docs / "live_config.yaml").attribution()
+        built = config.attribution()
+        pipeline.pop("config_sha256")
+        built.pop("config_sha256")
+        self.assertEqual(pipeline, built)
 
     def test_no_doc_folder_says_so(self):
         s = self.make()
@@ -470,20 +522,37 @@ class TestTheCourtesyCheck(Case):
         self.assertFalse(decision.ready)
         self.assertIn("duplicate file group", " ".join(decision.reasons))
 
+    # CHANGED (2026-10-27, check audit): the doc check could not run
+    # because live_config.yaml was missing. The rerun now builds that file
+    # (the owner: "checks flag, never block"), so the test names a Doc
+    # folder that is not there, a cause that is still real. The one line
+    # and the old record are asserted as before.
     def test_a_doc_check_that_cannot_run_says_so_in_one_line(self):
+        s = self.make()
+        s.record(data={"state": "OK"},
+                 doc={"state": "BLOCKED", "why": ["readme missing"]})
+        result = self.courtesy(s, doc_dir=s.master / "no such Doc")
+        self.assertTrue(result.ran)
+        self.assertEqual(2, len(result.lines))
+        self.assertIn("the doc check stays BLOCKED", result.lines[0])
+        self.assertIn("no Doc folder was found", result.lines[1])
+        self.assertIn("Prep decides on the old doc check record",
+                      result.lines[1])
+        self.assertEqual("BLOCKED", s.state("doc"))
+
+    # Added 2026-10-27 (check audit): with no live_config.yaml, the
+    # courtesy check runs the doc check again from the classifier defaults.
+    # The cause of the old BLOCKED record is gone, so the record clears.
+    def test_a_missing_live_config_no_longer_stops_the_courtesy_check(self):
         s = self.make()
         (s.docs / "live_config.yaml").unlink()
         s.record(data={"state": "OK"},
                  doc={"state": "BLOCKED", "why": ["readme missing"]})
         result = self.courtesy(s)
         self.assertTrue(result.ran)
-        self.assertEqual(2, len(result.lines))
-        self.assertIn("the doc check stays BLOCKED", result.lines[0])
-        self.assertIn("live_config.yaml is not in the docs folder",
-                      result.lines[1])
-        self.assertIn("Prep decides on the old doc check record",
-                      result.lines[1])
-        self.assertEqual("BLOCKED", s.state("doc"))
+        self.assertEqual(1, len(result.lines), result.lines)
+        self.assertIn("the doc check BLOCKED -> PROCEED", result.lines[0])
+        self.assertEqual("PROCEED", s.state("doc"))
 
     def test_a_not_run_doc_state_is_not_clean(self):
         s = self.make()

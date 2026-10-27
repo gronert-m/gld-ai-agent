@@ -132,13 +132,31 @@ class TestCacheWiring(unittest.TestCase):
 
     # -- the copy of the config stays honest -------------------------------
 
+    # CHANGED (2026-10-27, check audit): the lines of the config moved from
+    # run_readiness.main into fresh_checks.live_config_text, which the doc
+    # check rerun also uses when no live_config.yaml is there (the owner:
+    # "checks flag, never block"). The three source lines are asserted in
+    # the new place, run_readiness must call that function, and the text of
+    # the function must equal the copy above.
     def test_the_keys_match_run_readiness(self) -> None:
         """The config above is a copy. A copy that drifts is worse than no
         test: it passes while the pipeline pays twice."""
-        source = (MODULE_DIR.parent / "readiness" / "run_readiness.py").read_text()
+        readiness = MODULE_DIR.parent / "readiness"
+        source = (readiness / "fresh_checks.py").read_text()
         self.assertIn('"cache:",', source)
         self.assertIn('"  enabled: true",', source)
         self.assertIn("responses_path: {json.dumps(str(cache_path))}", source)
+        pipeline = (readiness / "run_readiness.py").read_text()
+        self.assertIn("fresh_checks.live_config_text(docreview_dir)", pipeline)
+        if str(readiness) not in sys.path:
+            sys.path.insert(0, str(readiness))
+        import fresh_checks  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        with mock.patch.object(fresh_checks.gld_settings, "get",
+                               side_effect=lambda name, default="": default):
+            text = fresh_checks.live_config_text(self.cache_path.parent)
+        self.assertEqual(readiness_config(self.cache_path), text)
 
 
 class TestPaidAnswersSurvive(TestCacheWiring):

@@ -263,21 +263,35 @@ ASSESSMENT_FILENAME = "readiness_assessment.json"
 # data file goes to Archive, that should be ensured... so tahat it doesnt
 # affect harmonization-prep". The waiver now moves the file into the
 # archive, which no check reads.
-DATA_WAIVER_NOTE = (
-    "The waiver moves the file to Data/Original/Archive. data-check, "
+# CHANGED (2026-10-27, check audit): a waiver on a data file in Data/Stata
+# moves it into Data/Stata/Archive, the same as a file in Data/Original.
+# Before, waive answered "Nothing was waived" for such a file and asked no
+# question. The owner: "Override that! I'm already telling you what to
+# do." DATA_WAIVER_NOTE_OF names the archive of the file, and
+# DATA_WAIVER_NOTE keeps the words of a file in Data/Original.
+DATA_WAIVER_NOTE_OF = (
+    "The waiver moves the file to {archive}. data-check, "
     "harmonization-readiness and harmonization-prep do not read a file in "
     "an archive. The readiness verdict names the file with your reason.")
-# What waive says about any other data file. Nothing is asked and nothing
-# changes. Added 2026-10-15 (data waiver).
+DATA_WAIVER_NOTE = DATA_WAIVER_NOTE_OF.format(archive="Data/Original/Archive")
+# What waive says about a data file in any other place. Nothing is asked
+# and nothing changes. Added 2026-10-15 (data waiver). CHANGED
+# (2026-10-27, check audit): the line started with "Nothing was waived" and
+# said "Data/Original only". It now says first where waive works and then
+# where the file is. {where} is, for example, "Data/Harmonized of the
+# harmonized folder".
 WAIVER_DATA_ONLY = (
-    "Nothing was waived: a waiver applies to a data file in Data/Original "
-    "only. To take {name} out of the checks, move it to the Archive of its "
-    "own folder, Data/Original/Archive or Data/Stata/Archive, with "
-    "move_file.")
+    "The waive tool works on a data file in Data/Original or Data/Stata of "
+    "the master folder, and on a document in Doc. {name} is in {where}, so "
+    "nothing was waived and nothing moved. To set {name} aside, move it "
+    "with move_file.")
 WAIVER_ARCHIVED = (
-    "Nothing was waived: {name} is already in an archive, and no check "
-    "reads a file there. A waiver applies to a data file in Data/Original "
-    "only.")
+    "{name} is already in an archive, and no check reads a file there, so "
+    "nothing was waived and nothing moved. The waive tool works on a data "
+    "file in Data/Original or Data/Stata of the master folder.")
+# The data folders of a master folder whose files waive moves into their
+# own Archive, by the casefolded name of the folder under Data.
+WAIVER_DATA_FOLDERS = ("original", "stata")
 HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
@@ -1613,12 +1627,26 @@ def count_doc_check(doc_dir: Path,
     guard runs here too, so a typed yes is never spent on a run that the
     child would refuse. provider.misses is the one counting authority, so
     a file whose answer an earlier run paid for is never counted again.
+
+    CHANGED (2026-10-27, check audit): with no live_config.yaml in the
+    docs folder, the pre-count refused, and the courtesy check and every
+    doc check rerun did not happen. The pre-count now writes the config
+    from the classifier defaults (fresh_checks.live_config_text), the same
+    config a live doc-review run writes. A paid call still needs the typed
+    yes of the caller. The owner: "checks flag, never block".
     """
     config_path = Path(docs_dir) / LIVE_CONFIG_FILENAME
     if not config_path.is_file():
-        return None, (f"{LIVE_CONFIG_FILENAME} is not in the docs folder. "
-                      "The pipeline writes it on a live doc-review run; run "
-                      "the pipeline once with documents approved.")
+        import fresh_checks  # noqa: PLC0415 - fresh_checks imports this module late
+
+        try:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            config_path.write_text(fresh_checks.live_config_text(docs_dir),
+                                   encoding="utf-8")
+        except OSError as exc:
+            return None, (f"{LIVE_CONFIG_FILENAME} could not be written in "
+                          f"the docs folder, so nothing ran: "
+                          f"{type(exc).__name__}: {exc.strerror or exc}")
     mods = _load_docreview()
     if mods is None:
         return None, "the document tools could not be loaded; nothing ran."
@@ -2093,6 +2121,8 @@ class SurveyTools:
         # be ensured". A file under Data goes to _waive_data_file, which
         # moves a file in Data/Original into Data/Original/Archive and
         # waives no other data file. A file in Doc keeps this waiver.
+        # CHANGED (2026-10-27, check audit): _waive_data_file also moves a
+        # file in Data/Stata into Data/Stata/Archive.
         under = self._under_survey(rel)
         if under.split("/", 1)[0].casefold() == "data":
             return self._waive_data_file(resolved, rel, under, reason,
@@ -2137,7 +2167,8 @@ class SurveyTools:
 
     def _waive_data_file(self, source: Path, rel: str, under: str,
                          reason: str, confirm) -> str:
-        """Waive one data file in Data/Original and move it to the archive.
+        """Waive one data file in Data/Original or Data/Stata and move it
+        to the Archive of its own folder.
 
         Added 2026-10-15 (data waiver). The owner: "the waived data file
         is only in Original... and the waived data file goes to Archive,
@@ -2145,17 +2176,24 @@ class SurveyTools:
         harmonization-prep". ``under`` is the path below the master
         folder, such as Data/Original/LFS_2019.sav.
 
-        The file must be in Data/Original of a master folder, directly or
-        in a subfolder that is not an archive. Any other data file gets
-        one plain line, and nothing is asked. The move goes to the Archive
-        of Data/Original, with the numbered name of move_file on a name
-        clash, after one typed yes. The move is the one rename of
-        _rename_only. A refused rename waives nothing and moves nothing.
-        The waiver is recorded only after the move: in waivers.json (the
-        target is the new path, with moved_from and moved_to), in
-        chat_changes.json and in the data log. No check reads an archive
-        (survey_paths.is_archived), so data-check, readiness and
-        harmonization-prep need no list of waived files.
+        The file must be in Data/Original or Data/Stata of a master
+        folder, directly or in a subfolder that is not an archive. Any
+        other data file gets one plain line that says where waive works,
+        and nothing is asked. The move goes to the Archive of that folder,
+        with the numbered name of move_file on a name clash, after one
+        typed yes. The move is the one rename of _rename_only. A refused
+        rename waives nothing and moves nothing. The file is never
+        deleted. The waiver is recorded only after the move: in
+        waivers.json (the target is the new path, with moved_from and
+        moved_to), in chat_changes.json and in the data log. No check
+        reads an archive (survey_paths.is_archived), so data-check,
+        readiness and harmonization-prep need no list of waived files.
+
+        CHANGED (2026-10-27, check audit): a file in Data/Stata got
+        "Nothing was waived" and no question. It now moves into
+        Data/Stata/Archive with the reason, the same as a file in
+        Data/Original. The owner: "Override that! I'm already telling you
+        what to do."
         """
         parts = under.split("/")
         name = source.name
@@ -2165,17 +2203,30 @@ class SurveyTools:
         original = (source.parents[len(parts) - 3] if len(parts) >= 3
                     else None)
         master = original.parent.parent if original is not None else None
-        if (original is None or parts[1].casefold() != "original"
+        if (original is None
+                or parts[1].casefold() not in WAIVER_DATA_FOLDERS
                 or master is None
                 or master.name.casefold().endswith("_a_gld")):
-            return WAIVER_DATA_ONLY.format(name=shown)
+            folder = "/".join(parts[:-1]) or "the survey folder"
+            where = folder
+            if master is not None and master.name.casefold().endswith(
+                    "_a_gld"):
+                where = f"{folder} of the harmonized folder"
+            return WAIVER_DATA_ONLY.format(
+                name=shown, where="".join(ch for ch in where
+                                          if ch.isprintable()))
         if name == PROTECTED_FILENAME:
             return README_REFUSAL
         path = self._waivers_path()
         _, store_error = self._load_waivers_or_error()
         if store_error:
             return f"refusing to write: {store_error}."
+        # ``original`` is the Data/Original or the Data/Stata folder of the
+        # file, and its Archive takes the file.
         archive = _existing_archive_folder(original) or original / "Archive"
+        archive_words = ("Data/Original/Archive"
+                         if parts[1].casefold() == "original"
+                         else "Data/Stata/Archive")
         subject = source.relative_to(self.root).as_posix()
         refusal = self._archive_refusal(subject, archive,
                                         creates=not archive.is_dir())
@@ -2210,7 +2261,7 @@ class SurveyTools:
             f"  reason: {reason}",
             *("".join(ch for ch in note if ch.isprintable())
               for note in notes),
-            DATA_WAIVER_NOTE,
+            DATA_WAIVER_NOTE_OF.format(archive=archive_words),
         ])
         answer = confirm("  Type yes to waive and move this file: "
                          ).strip().lower()
@@ -5964,10 +6015,13 @@ def tool_schemas() -> list[dict]:
                            "it is not relevant to the GLD. Asks the person at "
                            "the keyboard to confirm before writing, and the "
                            "waiver voids itself if the file later changes. A "
-                           "waiver on a data file applies only to a file in "
-                           "Data/Original, and it moves the file to "
-                           "Data/Original/Archive, which no check reads. Use "
-                           "only when the user explicitly asks to waive.",
+                           "waiver on a data file applies to a file in "
+                           "Data/Original or Data/Stata, and it moves the "
+                           "file to the Archive of its own folder, which no "
+                           "check reads. A waiver on a document applies to a "
+                           "file in Doc, Doc/Questionnaires or "
+                           "Doc/Technical. Use only when the user explicitly "
+                           "asks to waive.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -6508,10 +6562,12 @@ def tool_schemas() -> list[dict]:
                            "(ready, needs_human or not_ready), from the same "
                            "rule that harmonization-prep uses: the last "
                            "recorded data-check and doc-check runs. A waiver "
-                           "counts only on a file directly in Doc that the "
-                           "doc check applied. A data waiver moved its file "
-                           "to Data/Original/Archive, and the answer names "
-                           "it in caveats. Writes readiness_assessment.json.",
+                           "on a document counts on a file in Doc, "
+                           "Doc/Questionnaires or Doc/Technical that the doc "
+                           "check applied. A data waiver moved its file to "
+                           "the Archive of its own folder, and the answer "
+                           "names it in caveats. Writes "
+                           "readiness_assessment.json.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
         },
         {

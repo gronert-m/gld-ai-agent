@@ -934,28 +934,22 @@ def active_waiver_names(metadata_dir: Path, doc_dir: Path) -> set[str]:
     with the content it described. Read here too, so the board and the
     doc-check screen printed in the same run cannot disagree about who
     still needs a person.
+
+    CHANGED (2026-10-27, check audit): this function had its own copy of
+    the rule, and the copy counted a waiver only on a file directly in
+    Doc. It now calls doc_check.load_waivers, so a waiver on a file that
+    the intake took from Doc/Questionnaires or Doc/Technical counts on the
+    board too. The owner: "Override that! I'm already telling you what to
+    do."
     """
-    import hashlib  # noqa: PLC0415
+    import readiness_rule  # noqa: PLC0415
 
     try:
-        blob = json.loads((Path(metadata_dir) / "waivers.json")
-                          .read_text(encoding="utf-8"))
-        entries = blob.get("waivers") if isinstance(blob, dict) else blob
-        names: set[str] = set()
-        root = Path(doc_dir).parent
-        for entry in entries or []:
-            if not isinstance(entry, dict):
-                continue
-            target = root / str(entry.get("target") or "")
-            if target.parent != Path(doc_dir) or not target.is_file():
-                continue
-            digest = hashlib.sha256()
-            with target.open("rb") as handle:
-                for block in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(block)
-            if digest.hexdigest() == entry.get("sha256"):
-                names.add(target.name)
-        return names
+        tools = readiness_rule._load_doc_check()
+        if tools is None:
+            return set()
+        return set(tools.load_waivers(Path(metadata_dir) / "waivers.json",
+                                      Path(doc_dir)))
     except Exception:
         return set()
 
@@ -964,33 +958,24 @@ def voided_waiver_names(metadata_dir: Path, doc_dir: Path) -> dict[str, str]:
     """{file name: the dead waiver's reason} for waivers the file outgrew.
 
     The same sha256 rule as active_waiver_names, read the other way: an
-    entry whose target still sits at the top of Doc with different bytes
+    entry whose target still sits at its place in Doc with different bytes
     is a decision that no longer covers the file. A target that is gone
     is not voided, because filing and archiving remove files
     legitimately. The closing summary lists these, so a finding that
     returned does not look like a false alarm.
+
+    CHANGED (2026-10-27, check audit): the function calls
+    doc_check.voided_waivers in place of its own copy of the rule, as
+    active_waiver_names does.
     """
-    import hashlib  # noqa: PLC0415
+    import readiness_rule  # noqa: PLC0415
 
     try:
-        blob = json.loads((Path(metadata_dir) / "waivers.json")
-                          .read_text(encoding="utf-8"))
-        entries = blob.get("waivers") if isinstance(blob, dict) else blob
-        voided: dict[str, str] = {}
-        root = Path(doc_dir).parent
-        for entry in entries or []:
-            if not isinstance(entry, dict):
-                continue
-            target = root / str(entry.get("target") or "")
-            if target.parent != Path(doc_dir) or not target.is_file():
-                continue
-            digest = hashlib.sha256()
-            with target.open("rb") as handle:
-                for block in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(block)
-            if digest.hexdigest() != entry.get("sha256"):
-                voided[target.name] = str(entry.get("reason") or "waived")
-        return voided
+        tools = readiness_rule._load_doc_check()
+        if tools is None:
+            return {}
+        return dict(tools.voided_waivers(
+            Path(metadata_dir) / "waivers.json", Path(doc_dir)))
     except Exception:
         return {}
 
@@ -1839,7 +1824,6 @@ def main() -> None:
         # and the file paths on the screen were stale before it printed.
         # unfile.py itself is untouched and still runs as its own script.
         live_config = docreview_dir / "live_config.yaml"
-        prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
         # json.dumps, not bare f-string quoting: a JSON string is a valid
         # YAML double-quoted scalar WITH the backslashes escaped. A raw
         # Windows path inside YAML double quotes is an escape-sequence error
@@ -1848,24 +1832,12 @@ def main() -> None:
         # document that has not changed is never paid for twice. Without a
         # path here the cache is off, and every run of the one command re-pays
         # for the whole folder.
-        cache_path = docreview_dir / "classifier_answers.json"
-        lines = [
-            "mode: live",
-            "prompt:",
-            f"  path: {json.dumps(str(prompt_path))}",
-            "cache:",
-            "  enabled: true",
-            f"  responses_path: {json.dumps(str(cache_path))}",
-        ]
         # The gateway is the only backend this step can reach here:
         # model_steps_plan skipped it when there was none.
-        gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
-        lines += [
-            "model:",
-            "  provider: wb_gateway",
-            f"  id: {json.dumps(gateway_model)}",
-        ]
-        live_config.write_text("\n".join(lines) + "\n")
+        # CHANGED (2026-10-27, check audit): the lines are built by
+        # fresh_checks.live_config_text, which the doc check rerun also uses
+        # when no live doc-review run wrote the file. The text is the same.
+        live_config.write_text(fresh_checks.live_config_text(docreview_dir))
         # run_full, not the read path: it prints the doc-check screen,
         # offers the doc-check agent, and asks one typed yes per proposed
         # action before anything moves. The question above bought the

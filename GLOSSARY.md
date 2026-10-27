@@ -832,20 +832,26 @@ by itself. A person can also revoke a waiver in the chat, behind a
 typed yes: the entry is removed from the store, the removal is
 recorded in the run log with the original reason, and the finding
 returns on the next run. A waiver counts for the **readiness rule** only
-where a check applies it: the doc check applies a waiver to a file
-directly in `Doc` that needs a person. A waiver on a data file applies to
-a file in `Data/Original` only, and it moves the file to the archive: see
-**Waived data file**. The chat refuses a waiver on any other data file in
-one line and offers `move_file` to the Archive of its folder,
-`Data/Original/Archive` or `Data/Stata/Archive`. Until 2026-10-15 a
-waiver on a data file was recorded and settled nothing.
+where a check applies it: the doc check applies a waiver to each file that
+its intake takes in and that needs a person. These are the files at the
+top of `Doc`, and the files in `Doc/Questionnaires` or `Doc/Technical`
+whose names do not follow the naming convention (since 2026-10-27; before,
+only a file directly in `Doc` counted). A waiver on a data file applies to
+a file in `Data/Original` or `Data/Stata`, and it moves the file to the
+Archive of its own folder: see **Waived data file**. The chat refuses a
+waiver on any other data file in one line that says where the waive tool
+works, and it offers `move_file`. Until 2026-10-15 a waiver on a data file
+was recorded and settled nothing.
 
-**Waived data file.** A data file in `Data/Original` (directly in it, or
-in a subfolder that is not an archive) that a person waived in the
-readiness chat with a reason and one typed yes. The waiver moves the file
-to `Data/Original/Archive` with one rename, under a numbered name when the
-name is taken. No check reads an archive, so data-check, the converter of
-harmonization-readiness and harmonization-prep do not see the file. The
+**Waived data file.** A data file in `Data/Original` or `Data/Stata`
+(directly in it, or in a subfolder that is not an archive) that a person
+waived in the readiness chat with a reason and one typed yes. The waiver
+moves the file to the Archive of its own folder, `Data/Original/Archive` or
+`Data/Stata/Archive`, with one rename, under a numbered name when the
+name is taken. The file is never deleted. A file in `Data/Stata` can be a
+waived data file since 2026-10-27. No check reads an archive, so
+data-check, the converter of harmonization-readiness and
+harmonization-prep do not see the file. The
 record in `waivers.json` holds the file name, its sha256, the reason, the
 date and the old and the new path. The move is also in
 `chat_changes.json` and the data log. The readiness verdict and the
@@ -900,6 +906,8 @@ from the answer cache, or after a typed yes for paid calls), and the
 changed. A state that was never recorded runs nothing: prep says to run
 harmonization-readiness first. A doc check that cannot run is said in one
 line, and the rule decides on the old record. `--force` still overrides.
+When no live doc-review run wrote `live_config.yaml`, the doc check writes
+that file from the classifier defaults and runs (since 2026-10-27).
 
 **`copy_file`.** The chat's gated copy. It copies one file, data files
 included, into an existing folder of the survey, after a typed yes. The

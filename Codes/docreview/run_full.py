@@ -1700,11 +1700,16 @@ def year_mismatch_rows(rows: list[dict[str, Any]],
                        doc_dir: Path | str) -> list[dict[str, Any]]:
     """The rows the year conversation still owes a question.
 
-    Only un-waived rows whose file sits at the top of Doc: a waived
-    finding is settled, and a subfolder row (the stray ReadMe) is not
-    this conversation's to move.
+    Only un-waived rows whose file is the file that the intake takes in
+    (doc_check.intake_file): a waived finding is settled, and a row whose
+    file moved is not asked.
+
+    CHANGED (2026-10-27, check audit): only a row whose file sits at the
+    top of Doc was asked. A file that the intake took from
+    Doc/Questionnaires or Doc/Technical had no question and no way to be
+    waived on the screen. The owner: "Override that! I'm already telling
+    you what to do."
     """
-    doc_top = Path(doc_dir).resolve()
     out = []
     for row in rows:
         if row.get("recommended_action") != "needs_human":
@@ -1714,8 +1719,11 @@ def year_mismatch_rows(rows: list[dict[str, Any]],
         name = str(row.get("original_filename") or "")
         if not name or name in waivers:
             continue
-        parent = Path(str(row.get("original_path") or "")).resolve().parent
-        if parent != doc_top:
+        found = doc_check.intake_file(doc_dir, name)
+        if found is None:
+            continue
+        here = Path(str(row.get("original_path") or "")).resolve()
+        if found.resolve() != here:
             continue
         out.append(row)
     return out
@@ -1731,12 +1739,19 @@ def record_screen_waiver(waivers_path: Path | str, doc_dir: Path | str,
     waiver minutes ago, and rewriting from an older read would silently
     drop that decision. A corrupt waivers.json refuses the write rather
     than reading as empty.
+
+    CHANGED (2026-10-27, check audit): the file had to sit at the top of
+    Doc. It is now the file of that name that the intake takes in, also in
+    Doc/Questionnaires or Doc/Technical (doc_check.intake_file), and the
+    target names its real place.
     """
     from vendored import sha256_file  # noqa: PLC0415
 
-    target = Path(doc_dir) / name
-    if not target.is_file():
-        return f"{name} is not at the top of Doc any more"
+    target = doc_check.intake_file(doc_dir, name)
+    if target is None:
+        return f"{name} is not in Doc any more"
+    shown = (f"{Path(doc_dir).name}/"
+             f"{target.relative_to(Path(doc_dir)).as_posix()}")
     reason = " ".join(str(reason).split())
     reason = "".join(ch for ch in reason if ch.isprintable())[:500] \
         or DEFAULT_YEAR_REASON
@@ -1756,7 +1771,7 @@ def record_screen_waiver(waivers_path: Path | str, doc_dir: Path | str,
     except OSError as exc:
         return str(exc)
     entries.append({
-        "target": f"{Path(doc_dir).name}/{name}",
+        "target": shown,
         "sha256": digest,
         "reason": reason,
         "recorded_via": "doc-check screen",
@@ -1766,8 +1781,7 @@ def record_screen_waiver(waivers_path: Path | str, doc_dir: Path | str,
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(path, {"waivers": entries})
     if log is not None:
-        log.record("waived", actor="person",
-                   file=f"{Path(doc_dir).name}/{name}", why=reason,
+        log.record("waived", actor="person", file=shown, why=reason,
                    sha256=digest)
     return ""
 
@@ -1838,17 +1852,29 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
         return True
 
     def archive(name: str) -> bool:
-        # The file sits at the top of Doc, so its folder is not known, and
-        # it goes to the default archive, Doc/Technical/Archive (the owner
-        # chose "Doc/Technical/Archive", 2026-10-04).
-        step = {"kind": "archive_file", "file": name,
-                "archive_folder": doc_check.DEFAULT_ARCHIVE_HOME,
-                "why": ("the document's year does not match the survey; "
-                        "a person chose to archive it"),
-                "sentence": (f"{name} moves to "
-                             f"{doc_check.archive_shown()}: the "
-                             "document's year does not match the "
-                             "survey.")}
+        # A file at the top of Doc has no known folder, so it goes to the
+        # default archive, Doc/Technical/Archive (the owner chose
+        # "Doc/Technical/Archive", 2026-10-04). CHANGED (2026-10-27, check
+        # audit): a file that the intake took from Doc/Questionnaires or
+        # Doc/Technical goes to the Archive of its own folder, and the step
+        # names its place.
+        found = doc_check.intake_file(doc_dir, name)
+        step: dict[str, Any] = {"kind": "archive_file", "file": name}
+        home = doc_check.DEFAULT_ARCHIVE_HOME
+        shown = name
+        if found is not None and found.parent != doc_dir:
+            home = found.parent.name
+            step["location"] = next(
+                rel for rel in (doc_check.QUESTIONNAIRES, doc_check.TECHNICAL)
+                if Path(rel).name == home)
+            shown = f"{home}/{name}"
+        step.update({
+            "archive_folder": home,
+            "why": ("the document's year does not match the survey; "
+                    "a person chose to archive it"),
+            "sentence": (f"{shown} moves to "
+                         f"{doc_check.archive_shown(home)}: the "
+                         "document's year does not match the survey.")})
         if not doc_check.ask_action(step, 1, 1, confirm):
             decline(name)
             return False
@@ -1879,7 +1905,8 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
                 still = {str(r.get("original_filename"))
                          for r in year_mismatch_rows(rows_of(), fresh,
                                                      doc_dir)}
-                if name not in still or not (doc_dir / name).is_file():
+                if (name not in still
+                        or doc_check.intake_file(doc_dir, name) is None):
                     doc_check.say_skipped(f"{name} is settled; no "
                                           "closing question.")
                     return False
@@ -1911,9 +1938,9 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
         row = pending[0]
         name = str(row.get("original_filename") or "")
         asked.add(name)
-        if not (doc_dir / name).is_file():
-            doc_check.say_skipped(f"{name} is not at the top of Doc any "
-                                  "more; not asked.")
+        if doc_check.intake_file(doc_dir, name) is None:
+            doc_check.say_skipped(f"{name} is not in Doc any more; not "
+                                  "asked.")
             continue
         note = str(row.get("evidence_summary") or "").strip()
         line = f"{name}: document year mismatch."

@@ -12,8 +12,8 @@ READINESS   REVIEW
 NOT READY for harmonization-prep
   Nothing ran.
 
-  1  documents   Settle each open document: file it, fix it, or waive a file directly in Doc that
-                 needs a person.
+  1  documents   Settle each open document: file it, fix it, or waive a document that needs a
+                 person.
   2  documents   Run the doc check again: run_doc_check in the readiness chat, or run
                  harmonization-readiness on the survey.
 

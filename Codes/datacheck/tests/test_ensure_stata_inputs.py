@@ -71,6 +71,87 @@ class TestPlanJson(unittest.TestCase):
         self.assertEqual(plan["status_if_run"], "already_stata_available")
 
 
+class TestAHelperTableIsPlannedLikeAnySource(unittest.TestCase):
+    """Added 2026-10-27 (check audit). A source whose name held crosswalk,
+    lookup, codelist, code_list or helper was left out of the plan, and only
+    --force passed the readiness gate. The owner's rule of 2026-10-08 is
+    against word rules. The file names here are invented."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+    def test_a_lookup_table_is_planned_for_conversion(self):
+        names = ["region_lookup.csv", "isco_crosswalk.csv",
+                 "codelist_2024.csv", "code_list.csv", "helper.csv"]
+        survey = build_survey(self.tmp, sources=names, dtas=[])
+        plan_path = self.tmp / "plan.json"
+        run_main([str(survey), "--dry-run", "--plan-json", str(plan_path)])
+        plan = json.loads(plan_path.read_text())
+        self.assertEqual(sorted(names),
+                         sorted(Path(p).name for p in plan["to_convert"]))
+        self.assertFalse(hasattr(ensure_stata_inputs, "HELPER_TOKENS"))
+        self.assertFalse(hasattr(ensure_stata_inputs, "is_helper"))
+
+    def test_a_lookup_table_with_its_dta_is_not_converted_again(self):
+        survey = build_survey(self.tmp, sources=["region_lookup.csv"],
+                              dtas=["region_lookup.dta"])
+        plan_path = self.tmp / "plan.json"
+        run_main([str(survey), "--dry-run", "--plan-json", str(plan_path)])
+        plan = json.loads(plan_path.read_text())
+        self.assertEqual([], plan["to_convert"])
+        self.assertEqual(1, len(plan["already_present"]))
+
+    def test_the_household_list_stays_out_of_the_plan(self):
+        # The guard of rule 4 (respondent data) next to the removed rule.
+        survey = build_survey(self.tmp, sources=["household-heads.csv",
+                                                 "region_lookup.csv"], dtas=[])
+        plan_path = self.tmp / "plan.json"
+        run_main([str(survey), "--dry-run", "--plan-json", str(plan_path)])
+        plan = json.loads(plan_path.read_text())
+        self.assertEqual(["region_lookup.csv"],
+                         [Path(p).name for p in plan["to_convert"]])
+
+
+class TestNoHarmonizedFolder(unittest.TestCase):
+    """Added 2026-10-27 (check audit). The converter stopped when the
+    survey had no *_A_GLD folder, also with --metadata-dir. It reads only
+    the _M folder, so the folder is optional when --metadata-dir names the
+    place of the reports."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.survey = build_survey(self.tmp, sources=["hh.sav"], dtas=[])
+        (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD").rmdir()
+
+    def test_metadata_dir_makes_the_folder_optional(self):
+        plan_path = self.tmp / "plan.json"
+        meta = self.survey / "Work" / "metadata"
+        run_main([str(self.survey), "--dry-run", "--plan-json",
+                  str(plan_path), "--metadata-dir", str(meta)])
+        plan = json.loads(plan_path.read_text())
+        self.assertEqual(["hh.sav"], [Path(p).name for p in plan["to_convert"]])
+        raw, harmonized = ensure_stata_inputs.infer_folders(
+            self.survey, need_harmonized=False)
+        self.assertEqual("GEO_2024_LFS_V01_M", raw.name)
+        self.assertIsNone(harmonized)
+
+    def test_with_no_metadata_dir_the_converter_still_stops(self):
+        # No place for the reports is known, so the run stops and says so.
+        with self.assertRaises(SystemExit) as stop:
+            run_main([str(self.survey), "--dry-run"])
+        self.assertIn("No harmonized *_A_GLD folder found", str(stop.exception))
+        self.assertIn("--metadata-dir", str(stop.exception))
+
+    def test_no_master_folder_still_stops(self):
+        with self.assertRaises(SystemExit) as stop:
+            ensure_stata_inputs.infer_folders(self.tmp, need_harmonized=False)
+        self.assertIn("No raw *_M folder found", str(stop.exception))
+
+
 class TestConversionHistory(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

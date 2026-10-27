@@ -102,6 +102,65 @@ variables, because their output schemas changed (a formula has no cap of
 terms now). A formula of more than 8 terms passes, and a formula that Stata
 cannot run gets a repair that names the bound of Stata.
 
+## Five gates before harmonization stop less (hash: pending)
+
+What changed: five rules of harmonization-readiness, data-check, the doc
+check and harmonization-prep stopped correct work and protected nothing.
+They are gone or changed.
+
+- A waiver on a document counts at every place where the doc check reads
+  the document. The doc check also reads a file in `Doc/Questionnaires` or
+  `Doc/Technical` whose name does not follow the naming convention. A
+  waiver on such a file now counts in the doc check, the readiness verdict,
+  the board of harmonization-readiness and the year question of the doc
+  screen. The year question now asks about such a file too, and its archive
+  answer moves the file to the Archive of its own folder. A waiver on a
+  file that the doc check does not read changes nothing, as before, and
+  the verdict says why. One file of each name is read: the top of `Doc`
+  first, then `Doc/Questionnaires`, then `Doc/Technical`.
+- The doc check runs again also when no `live_config.yaml` is in the docs
+  folder. Only a live doc-review run wrote that file, so prep's courtesy
+  check, `run_doc_check` in the chat and the checks again after an agent
+  did not run. They now write the file from the classifier defaults: live
+  mode, the committed prompt, the answer cache of the docs folder and the
+  gateway model of your settings. Cached answers stay free. A paid call
+  still asks for your typed yes first.
+- A source whose name holds crosswalk, lookup, codelist, code_list or
+  helper is converted like any other source. The converter left such a
+  file out, data-check still counted it as a conversion needed, and only
+  `--force` passed prep. The likely_helper field of `data_check.json` is
+  gone too, because it came from the same list of words.
+- data-check and the converter run on a survey with no `*_A_GLD` folder
+  when `--metadata-dir` names the place of the reports. Both read only the
+  `_M` folder. harmonization-readiness always gives `--metadata-dir`.
+  Without it, the run still stops, and the line now says to give
+  `--metadata-dir`.
+- `waive` on a data file in `Data/Stata` moves the file to
+  `Data/Stata/Archive` with your reason, after one typed yes, the same as a
+  file in `Data/Original`. The file is never deleted, a name that is taken
+  gets a number, and the verdict and the data-check report name the file
+  with your reason. A data file in another place, for example in the
+  harmonized folder, gets one line that says where the waive tool works.
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rules: "checks flag, never block" and "Override
+that! I'm already telling you what to do." None of these five rules
+protected the execution, the respondent data, the consent to a paid step
+or the security. The rule of the helper words was also against your rule
+of 2026-10-08 against word rules.
+
+What you see differently: the chat no longer says "waiver recorded" for a
+document in `Doc/Technical` while the verdict ignores it. The line "The doc
+check could not run again: live_config.yaml is not in the docs folder"
+never comes, and prep decides on a fresh doc record. A lookup table gets
+the convert question, and the step "A helper table that the converter
+skips passes only with --force for now." is gone. A survey with no
+harmonized folder gets a data-check report. `waive` on a file in
+`Data/Stata` asks the yes and moves the file, where it answered "Nothing
+was waived". The steps of the readiness verdict and the chat say
+`Data/Original or Data/Stata`, and the document step says "waive a
+document that needs a person".
+
 ## The checks skip the parts that you directed, and your caveats go in the do-file (hash: pending)
 
 What changed: when you tell the card agent how to code a part, code now

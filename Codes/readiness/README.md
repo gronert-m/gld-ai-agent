@@ -163,16 +163,21 @@ not ready. Its reason names the file and the error, and it says what to do
 in OneDrive when OneDrive keeps the file online only.
 
 A waiver counts only where a check applies it. The doc check applies a
-waiver to a file directly in `Doc` that needs a person. To settle a data
-finding, convert the file, or move a file the survey does not need to the
-Archive of its own folder, `Data/Original/Archive` or `Data/Stata/Archive`.
-A waiver on a data file applies to a file in `Data/Original` only
-(2026-10-15). After the reason and one typed yes, the waiver moves the file
-to `Data/Original/Archive`, which no check reads, and records the move. This
-file is a **waived data file**. The verdict and the data-check report name
-it, for example `LFS_2019.sav: waived by you on 2026-10-15 and moved to
-Data/Original/Archive: unreadable copy of the Stata file.` A waiver on a
-data file in another folder is not done, and the chat offers `move_file`.
+waiver to each file that its intake takes in and that needs a person: a
+file at the top of `Doc`, and a file in `Doc/Questionnaires` or
+`Doc/Technical` whose name does not follow the naming convention
+(2026-10-27). To settle a data finding, convert the file, or move a file
+the survey does not need to the Archive of its own folder,
+`Data/Original/Archive` or `Data/Stata/Archive`. A waiver on a data file
+applies to a file in `Data/Original` (2026-10-15) or `Data/Stata`
+(2026-10-27). After the reason and one typed yes, the waiver moves the file
+to the Archive of its own folder, which no check reads, and records the
+move. This file is a **waived data file**. The verdict and the data-check
+report name it, for example `LFS_2019.sav: waived by you on 2026-10-15 and
+moved to Data/Original/Archive: unreadable copy of the Stata file.` A
+waiver on a data file in another folder, for example in the harmonized
+folder, is not done. One line says where the waive tool works, and the
+chat offers `move_file`.
 When another program holds the file, nothing is waived and nothing moves. A
 missing
 questionnaire, a scanned questionnaire and a waived questionnaire are flags
@@ -184,8 +189,8 @@ When the rule says no, prep gives the reasons and the next steps:
 ```
 $ harmonization-prep GHA_2025_QLFS
 not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
-  - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive. A helper table that the converter skips passes only with --force for now.
-  - A waiver applies to a data file in Data/Original only. It moves the file to Data/Original/Archive, which no check reads, and the verdict names the file with your reason.
+  - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive.
+  - A waiver on a data file in Data/Original or Data/Stata moves the file to the Archive of its own folder, which no check reads, and the verdict names the file with your reason.
   - Rerun data-check (rerun_check in the chat).
   - Fix the block. For a duplicate, archive it (apply_proposed_action in the chat). A waiver never clears a block.
   - Run the doc check again: run_doc_check in the readiness chat, or run harmonization-readiness on the survey.

@@ -126,7 +126,12 @@ UNSUPPORTED_NOTES = {
     ".nesstar": ("the Nesstar converter is not installed; run: pip install "
                  "\"nesstar-converter>=1.0.7,<2\", then run this step again"),
 }
-HELPER_TOKENS = ("crosswalk", "lookup", "codelist", "code_list", "helper")
+# CHANGED (2026-10-27, check audit): HELPER_TOKENS ("crosswalk", "lookup",
+# "codelist", "code_list", "helper") is gone. A source whose name held one
+# of these words was left out of the plan, data-check still counted it as
+# a conversion needed, and only --force passed. A helper table is planned
+# like any other source now. The owner's rule of 2026-10-08 is against
+# word rules, and his words of 2026-10-26 are "checks flag, never block".
 JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 
 # Which source format carries the most information, best first. A .sav carries
@@ -185,18 +190,30 @@ class Decision:
     note: str = ""                # why, in words, naming the file it matched
 
 
-def infer_folders(survey_dir: Path) -> tuple[Path, Path]:
+def infer_folders(survey_dir: Path, *, need_harmonized: bool = True
+                  ) -> tuple[Path, Path | None]:
+    """(the raw *_M folder, the harmonized *_A_GLD folder or None).
+
+    The checks read only the *_M folder. The *_A_GLD folder only gives the
+    default place of the reports, <_A_GLD>/Work/ai_run/metadata. So a
+    caller that names its own report folder (--metadata-dir) passes
+    ``need_harmonized`` False, and a survey with no *_A_GLD folder gets
+    None in its place.
+
+    CHANGED (2026-10-27, check audit): a survey with no *_A_GLD folder
+    stopped data-check and the converter, also when --metadata-dir named
+    the report folder. The owner: "checks flag, never block".
+    """
     raw_folders = sorted(p for p in survey_dir.iterdir() if p.is_dir() and p.name.endswith("_M"))
     harm_folders = sorted(p for p in survey_dir.iterdir() if p.is_dir() and p.name.endswith("_A_GLD"))
     if not raw_folders:
         raise SystemExit(f"No raw *_M folder found in {survey_dir}")
     if not harm_folders:
-        raise SystemExit(f"No harmonized *_A_GLD folder found in {survey_dir}")
+        if not need_harmonized:
+            return raw_folders[-1], None
+        raise SystemExit(f"No harmonized *_A_GLD folder found in {survey_dir}. "
+                         "Give the report folder with --metadata-dir.")
     return raw_folders[-1], harm_folders[-1]
-
-
-def is_helper(path: Path) -> bool:
-    return any(token in path.name.lower() for token in HELPER_TOKENS)
 
 
 def list_data_files(folder: Path, extensions: set[str]) -> list[Path]:
@@ -208,7 +225,12 @@ def list_data_files(folder: Path, extensions: set[str]) -> list[Path]:
     in Data/Original (household-heads.csv, or data.csv with the header line)
     was planned and converted to a .dta, and the read tools of the readiness
     chat then returned its ids. Owner, 2026-10-03: "the household id should
-    he stored somewhere but not in the output"."""
+    he stored somewhere but not in the output".
+
+    CHANGED (2026-10-27, check audit): a file whose name held a helper word
+    (crosswalk, lookup, codelist, code_list or helper) was left out. Such a
+    file is listed now, like any other data file. The household guard
+    stays."""
     if not folder.exists():
         return []
     return sorted(
@@ -218,7 +240,6 @@ def list_data_files(folder: Path, extensions: set[str]) -> list[Path]:
         and path.name not in JUNK_NAMES
         and not path.name.startswith("._")
         and path.suffix.lower() in extensions
-        and not is_helper(path)
         and not household_guard.refused(path, path.absolute())
     )
 
@@ -1432,7 +1453,10 @@ def main() -> None:
     args = parser.parse_args()
 
     survey_dir = args.survey_dir.resolve()
-    raw_folder, harm_folder = infer_folders(survey_dir)
+    # CHANGED (2026-10-27, check audit): with --metadata-dir, a survey with
+    # no *_A_GLD folder is converted too. The step reads only the _M folder.
+    raw_folder, harm_folder = infer_folders(
+        survey_dir, need_harmonized=args.metadata_dir is None)
     original_dir = raw_folder / "Data" / "Original"
     stata_dir = raw_folder / "Data" / "Stata"
     metadata_dir = (args.metadata_dir.resolve() if args.metadata_dir
@@ -1650,7 +1674,8 @@ def main() -> None:
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": status,
         "raw_folder": str(raw_folder),
-        "harmonized_folder": str(harm_folder),
+        # None when the survey has no *_A_GLD folder (added 2026-10-27).
+        "harmonized_folder": str(harm_folder) if harm_folder else None,
         "stata_files_before": len(stata_before),
         "stata_files_after": len(stata_after),
         "supported_source_count": len(supported_sources),
