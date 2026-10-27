@@ -211,12 +211,10 @@ def _household_groups(run):
         # the hsize card.
         run.add('household_size_consistency', 'fail' if inconsistent else 'pass', 'Household size must be constant within household-period.', affected_households=inconsistent,
                 sizes=household_size_bands(run.values, groups))
-        if run.context.get('complete_roster') is True:
-            bad = sum(not missing(run.values[i]) and not equal(run.values[i], len(rows))
-                      for rows in groups.values() for i in rows)
-            run.count('household_roster_size', bad, 'Size compared with the explicitly confirmed complete roster.')
-        else:
-            run.add('household_roster_size', 'review', 'Roster completeness is unconfirmed; a filtered sample cannot establish household size.')
+        # CHANGED (2026-10-27, check audit): household_roster_size is gone.
+        # It compared the size only with the context key complete_roster,
+        # which no caller supplies, so it gave one fixed review line on
+        # every card. Owner, 2026-10-26: "Stop being so anal."
     # CHANGED (2026-10-02, build D head rule): the relationharm branch is
     # gone. It kept two reported heads, and the owner's rule replaces it
     # (_household_heads). Owner, 2026-10-02: "So there should be one
@@ -620,15 +618,11 @@ def _labor_rule(run, lstatus):
 
 
 def _marital(run):
-    cols = run.columns('age', check='marital_age')
-    if not cols: return
-    threshold = run.context.get('marital_review_age')
-    if not numeric(threshold):
-        run.add('marital_age', 'review', 'No reviewed age threshold was supplied; this checker does not invent a legal marriage age.')
-        return
-    run.count('marital_age', sum(numeric(age) and age < threshold and _is(status, 1, 3, 4, 5)
-                                for age, status in zip(cols[0], run.values)),
-              'Marriage/cohabitation/former-marriage below the supplied review age needs source review.', review=True)
+    """CHANGED (2026-10-27, check audit): the check marital_age is gone. It
+    needed the context key marital_review_age, which no caller supplies, so
+    it gave one fixed review line (or a blocked line with no age column) on
+    every marital card. The common checks still run. The group keeps its
+    handler (check_registry)."""
 
 
 def _education(run):
@@ -639,19 +633,12 @@ def _education(run):
         # the coding proposal." type_domain still fails a value that is not
         # a number.
         _range(run, 'education_module_age', 0, review=True)
-    minimums = run.context.get('attainment_minimum_ages')
-    if minimums is not None:
-        cols = run.columns('age', check='education_age')
-        if cols:
-            bad = 0
-            for code, age in zip(run.values, cols[0]):
-                bound = minimums.get(code)
-                if numeric(bound) and numeric(age) and age < bound: bad += 1
-            run.count('education_age', bad, 'Attainment compared with supplied country-specific age guidance.', review=True)
-    else:
-        run.add('education_age', 'review', 'Country-specific completion and participation universes still require evidence review.')
-    if run.variable in ('educat7', 'educat_orig'):
-        run.add('education_completion', 'review', 'Verify completed attainment versus attendance and local education categories; numeric agreement cannot prove equivalence.')
+    # CHANGED (2026-10-27, check audit): education_age and
+    # education_completion are gone. education_age needed the context key
+    # attainment_minimum_ages, which no caller supplies, so it gave one fixed
+    # review line on every education card. education_completion gave one
+    # fixed sentence with no count on every educat7 and educat_orig card.
+    # Neither line compared a value. Owner, 2026-10-26: "Stop being so anal."
 
 
 def _labor(run):
@@ -833,11 +820,9 @@ def _hours(run):
     if run.variable.startswith('t_hours_'):
         # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
         _range(run, 'annual_hours_nonnegative', 0, review=True)
-        days = run.context.get('hours_reference_days')
-        if numeric(days) and days > 0:
-            _range(run, 'annual_hours_reference_bound', 0, 24 * days, review=True)
-        else:
-            run.add('annual_hours_reference_bound', 'review', 'Supply the documented annualization period; weekly 168-hour limits do not apply to annual totals.')
+        # CHANGED (2026-10-27, check audit): annual_hours_reference_bound is
+        # gone. It needed the context key hours_reference_days, which no
+        # caller supplies, so it gave one fixed review line.
         if run.variable == 't_hours_others':
             run.add('other_jobs_definition', 'review', 'Verify jobs beyond the primary and secondary job; second-job hours alone do not establish this variable.')
         run.add('annual_hours_universe', 'review', 'Annual job coverage may differ from current employment; verify the documented universe and avoid double counting jobs.')
@@ -877,9 +862,9 @@ def _wage(run):
     if run.variable == 'wage_no_compen':
         # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
         _range(run, 'wage_nonnegative', 0, review=True)
-        exact = run.context.get('valid_exact_wages')
-        if exact is not None and len(exact) == run.n:
-            run.count('exact_wage_preservation', sum(not missing(a) and not equal(a, b) for a, b in zip(exact, run.values)), 'Valid exact amounts must survive bracket/donor fallback unchanged.')
+        # CHANGED (2026-10-27, check audit): exact_wage_preservation is gone.
+        # It needed the context key valid_exact_wages, which no caller
+        # supplies, so it never ran.
         construction = run.proposal.get('construction') or {}
         # CHANGED (2026-10-01, B4b item 17): band_midpoint has no donor, so
         # the review of the donors runs only for an imputation with no
@@ -920,13 +905,33 @@ def _classification(run):
         source = construction.get('source_id')
         if source in run.before:
             bad = 0
+
+            def zero(value):
+                return (numeric(value) and value == 0 or isinstance(value, str)
+                        and value.strip().isdigit() and int(value) == 0)
+
+            documented = domain.get('zero_handling', {}).get('treatment') == 'documented_missing_code'
             for i, (raw, output) in enumerate(zip(run.before[source], run.values)):
                 if (run.condition(run.scope, i) is False or
                         ('lstatus' in run.after and not equal(run.after['lstatus'][i], 1))):
                     continue
-                is_zero = numeric(raw) and raw == 0 or isinstance(raw, str) and raw.strip().isdigit() and int(raw) == 0
-                if is_zero and missing(output) and domain.get('zero_handling', {}).get('treatment') != 'documented_missing_code': bad += 1
-            run.count('original_industry_zero', bad, 'Observed zero remains an original code unless documented as missing.')
+                if not zero(raw):
+                    continue
+                # CHANGED (2026-10-27, check audit): a zero that becomes
+                # another code counts too, for example 0 to 9999. The
+                # refusal "Observed zero must be mapped to a preserved zero
+                # code" of the proposal check stopped such a mapping, and the
+                # audit removed it. The owner's rule of 2026-09-27: "Zero is
+                # preserved unless cited source documentation identifies it
+                # as missing".
+                if (missing(output) and not documented) or (not missing(output) and not zero(output)):
+                    bad += 1
+            # CHANGED (2026-10-27, check audit): a review with the count. It
+            # was a fail, which refused [a]. The count shows the lost or
+            # changed zero codes. Owner, 2026-10-17: "checks flag, never
+            # block".
+            run.count('original_industry_zero', bad, 'Observed zero remains an original code unless documented as missing.',
+                      review=True)
     if var.startswith(('industrycat_isic', 'occup_isco')):
         reference = run.context.get('classification_reference')
         if reference is None:
@@ -961,11 +966,16 @@ def _classification(run):
         selected = domain.get('source_selection', {})
         listed = {c['source_id'] for c in selected.get('candidates', [])}
         candidates = run.context.get('classification_candidate_columns')
-        if candidates is None:
-            run.add('classification_inventory', 'blocked', 'A profile-derived classification candidate inventory is needed to detect omitted detailed sources.')
-        else:
+        # CHANGED (2026-10-27, check audit): a column of the find that the
+        # candidates leave out gives review with the names of the columns.
+        # It gave fail, which refused [a]. With no saved find the card gets
+        # no line. It was blocked. Owner, 2026-10-17: "checks flag, never
+        # block".
+        if candidates is not None:
             absent = sorted(set(candidates) - listed)
-            run.add('classification_inventory', 'fail' if absent else 'pass', 'Candidate coverage compared with independent inventory.', missing_candidates=absent)
+            run.add('classification_inventory', 'review' if absent else 'pass',
+                    'Candidate coverage compared with independent inventory.',
+                    missing_candidates=absent)
         construction = run.proposal.get('construction') or {}
         if construction.get('operation') == 'crosswalk':
             # CHANGED (2026-10-04, build D2b): the crosswalk step. The
@@ -1259,11 +1269,10 @@ def _geography(run):
     _geography_code_coverage(run)
     # CHANGED (2026-09-30, B1 run loop): the owner removed the two review
     # lines "geography codes" and "geography representativeness", which
-    # showed on every GEO card: "Yes, remove that its useless". The count
-    # against a trusted lookup stays for the day a context supplies one.
-    lookup = run.context.get('geography_codes')
-    if lookup is not None:
-        run.count('geography_codes', sum(not missing(v) and v not in lookup for v in run.values), 'Geography codes checked against the documented survey-level lookup.')
+    # showed on every GEO card: "Yes, remove that its useless".
+    # CHANGED (2026-10-27, check audit): the count against a trusted lookup
+    # (the context key geography_codes) is gone too. No caller supplies the
+    # key, so the count never ran. Owner, 2026-10-26: "Stop being so anal."
 
 
 def _metadata(run):
@@ -1353,17 +1362,10 @@ def _job_count(run):
             'job_count_documented_maximum', 'review',
             'No documented maximum was supplied; only nonnegativity and integrality were checked.',
         )
-    cols = run.columns('lstatus', check='job_count_employment')
-    if cols:
-        if run.context.get('job_count_current_reference') is True:
-            bad = sum((equal(s, 1) and (not numeric(v) or v < 1)) or
-                      (not equal(s, 1) and not missing(v))
-                      for v, s in zip(run.values, cols[0]))
-            run.count('job_count_employment', bad,
-                      'Current job counts require at least one job for employed people and missing values outside confirmed employment.')
-        else:
-            run.add('job_count_employment', 'review',
-                    'Historical or undocumented job-count periods require a separately documented universe.')
+    # CHANGED (2026-10-27, check audit): job_count_employment is gone. It
+    # needed the context key job_count_current_reference, which no caller
+    # supplies, so it gave one fixed review line (or a blocked line with no
+    # lstatus column).
     run.add('job_count_source', 'review', 'Job count needs a survey-specific source or construction; a nonmissing secondary-job field alone is not a universal formula.')
 
 

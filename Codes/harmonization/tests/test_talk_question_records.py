@@ -173,12 +173,19 @@ class TheCheckTests(unittest.TestCase):
         self.assertEqual("Questionnaire condition names an unknown question: "
                          "Q33", str(caught.exception))
         # A binding of an id with no record is refused first.
+        # CHANGED (2026-10-27, check audit): one error now names every
+        # reference fault with their count, so the condition on Q33 comes
+        # after the binding. The assertion was the one message "Unknown bound
+        # question: Q33".
         p["bindings"].append({"question_id": "Q33", "status": "matched",
                               "source_ids": ["q33"], "code_map": [],
                               "explanation": "Invented binding."})
         with self.assertRaises(catalog.ProposalReferenceError) as caught:
             catalog.validate_proposal(p)
-        self.assertEqual("Unknown bound question: Q33", str(caught.exception))
+        self.assertEqual("2 faults: Unknown bound question: Q33; Questionnaire "
+                         "condition names an unknown question: Q33",
+                         str(caught.exception))
+        self.assertEqual(2, caught.exception.count)
 
     def test_a_complete_record_of_a_page_read_in_the_talk_passes(self):
         p = with_record(without_record())

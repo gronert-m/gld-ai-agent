@@ -152,8 +152,10 @@ class AutomaticCheckTests(unittest.TestCase):
                                      context={"row_ids_before": [0], "row_ids_after": [0]})
         domain = next(item for item in report["findings"] if item["check"] == "type_domain")
         self.assertEqual("review", domain["status"])
-        evidence = next(item for item in report["findings"] if item["check"] == "evidence")
-        self.assertEqual("pass", evidence["status"])
+        # CHANGED (2026-10-27, check audit): the finding evidence is gone, so
+        # an automatic result has no evidence pass line. The assertion was
+        # that its status is "pass".
+        self.assertNotIn("evidence", [item["check"] for item in report["findings"]])
 
     def test_a_value_outside_the_parent_universe_fails(self):
         record = template_adapter.automatic_derivatives()["educat5"]

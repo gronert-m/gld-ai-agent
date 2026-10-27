@@ -1,5 +1,5 @@
 {
- "checker_status": "review",
+ "checker_status": "pass",
  "diagnostics": {
   "answered_anyway_rows": 1,
   "applicable_missing_rows": 0,
@@ -69,10 +69,6 @@
   [
    "employment_priority",
    "pass"
-  ],
-  [
-   "evidence",
-   "review"
   ],
   [
    "input_preservation",

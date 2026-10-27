@@ -117,9 +117,15 @@ class DependencyErrorTests(unittest.TestCase):
         error = self.refused(p, available_columns={'q1', 'q2'})
         self.assertEqual(GEO_MESSAGE.replace(': Age.', ': age.'), str(error))
         self.assertEqual(('/sources/0/kind',), error.locations)
+        # CHANGED (2026-10-27, check audit): the transport adds the GLD
+        # variable age to dependencies (PC-12). With no approved age the
+        # submission is still refused, now as a dependency with no approved
+        # result. The assertion was the one location /sources/0/kind.
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             pilot_session(p, columns=('q1', 'q2')).submit(envelope(p))
-        self.assertEqual(('/sources/0/kind',), caught.exception.locations)
+        self.assertEqual(('/dependency_revisions', '/dependencies'),
+                         caught.exception.locations)
+        self.assertIn(transport._UNAPPROVED_DEPENDENCY, str(caught.exception))
 
     def test_an_unused_dependency_names_its_place_in_the_list(self):
         p = routes_proposal()
@@ -208,10 +214,9 @@ class OtherRuleErrorTests(unittest.TestCase):
         p['domain']['source_selection']['selected_candidate_id'] = 'zz'
         cases['candidate'] = (p, {}, 'Unknown selected classification candidate: zz',
                               ('/domain/source_selection/selected_candidate_id',))
-        cases['industry zero'] = (
-            industry_original(zero='documented_missing_code'), {},
-            'Zero missing-code treatment and selected source disagree: raw_value',
-            ('/domain/zero_handling/treatment', '/sources/0/missing_codes'))
+        # CHANGED (2026-10-27, check audit): the case 'industry zero' is
+        # gone, because the refusal "Zero missing-code treatment and selected
+        # source disagree" is gone (test_the_industry_zero_case_is_accepted).
         p = with_flags(routes_proposal())
         p['preserve_and_compare']['preserved_names'][0]['name'] = 'q1'
         cases['alias'] = (p, {}, 'Provided source alias collides with output or input: q1',
@@ -228,6 +233,12 @@ class OtherRuleErrorTests(unittest.TestCase):
                 self.assertNotIn('98765', str(caught.exception))
                 for location in locations:
                     resolve(p, location)
+
+    def test_the_industry_zero_case_is_accepted(self):
+        # Added (2026-10-27, check audit): the zero agreement refusal is
+        # gone. The checker counts a lost zero instead.
+        result = catalog.validate_proposal(industry_original(zero='documented_missing_code'))
+        self.assertTrue(result['references_valid'])
 
     def test_the_correct_forms_still_validate(self):
         p = with_flags(routes_proposal())

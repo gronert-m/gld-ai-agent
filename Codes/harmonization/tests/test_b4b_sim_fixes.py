@@ -156,10 +156,16 @@ class TheTransportTests(unittest.TestCase):
         self.assertEqual(["empstat"], proposal["dependencies"])
         self.assertEqual({"empstat": PIN}, proposal["dependency_revisions"])
         # Without an approval that proposal is still refused for repair.
+        # CHANGED (2026-10-27, check audit): one message now names every
+        # fault, so the refusal also names the dependency with no approved
+        # result at /dependencies. The assertion was the one location
+        # /dependency_revisions.
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             self.session(approved=()).submit(
                 self.envelope(empstat_scope(bands.band_proposal())))
-        self.assertEqual(("/dependency_revisions",), caught.exception.locations)
+        self.assertEqual(("/dependency_revisions", "/dependencies"),
+                         caught.exception.locations)
+        self.assertIn(transport._UNAPPROVED_DEPENDENCY, str(caught.exception))
 
     def test_a_listed_empstat_without_an_approval_is_accepted(self):
         # A skipped empstat: the proposal is accepted with no repair, and the
@@ -168,13 +174,18 @@ class TheTransportTests(unittest.TestCase):
             self.envelope(listed(bands.band_proposal())))
         self.assertEqual([], proposal["dependencies"])
 
-    def test_another_unused_dependency_is_refused(self):
+    # CHANGED (2026-10-27, check audit): code writes the list of
+    # dependencies from the proposal, so an unused name goes with no
+    # refusal. The test was test_another_unused_dependency_is_refused, and it
+    # asserted the refusal UNUSED + ": lstatus.". Owner, 2026-10-26: "Stop
+    # being so anal."
+    def test_another_unused_dependency_is_dropped(self):
         proposal = bands.band_proposal()
         proposal["dependencies"] = ["empstat", "lstatus"]
-        with self.assertRaises(transport.ProposalRepairRequired) as caught:
-            self.session(approved=("empstat", "lstatus")).submit(
-                self.envelope(proposal))
-        self.assertIn(UNUSED + ": lstatus.", str(caught.exception))
+        accepted, _ = self.session(approved=("empstat", "lstatus")).submit(
+            self.envelope(proposal))
+        self.assertEqual(([], {}), (accepted["dependencies"],
+                                    accepted["dependency_revisions"]))
 
 
 class TheExecutorTests(unittest.TestCase):
@@ -211,8 +222,12 @@ class ThePromptTests(unittest.TestCase):
 
     def test_the_prompt_says_what_to_do_with_empstat(self):
         text = " ".join(section_session.FILL_PROMPT.read_text(encoding="utf-8").split())
-        self.assertIn("Code reads the approved empstat itself, so leave empstat out "
-                      "of `dependencies`. List it only when a condition of the "
+        # CHANGED (2026-10-27, check audit): the runtime writes the list of
+        # dependencies now, so the prompt says so. The assertion was "so
+        # leave empstat out of `dependencies`. List it only when a condition
+        # of the proposal uses it."
+        self.assertIn("Code reads the approved empstat itself, and the runtime lists "
+                      "empstat in `dependencies` only when a condition of the "
                       "proposal uses it.", text)
 
 

@@ -259,16 +259,24 @@ class ThePromptRuleTests(unittest.TestCase):
         self.assertLess(flat(text).index(DIGIT_RULE),
                         flat(text).index("industrycat10 and occup: propose"))
 
-    def test_the_runtime_refuses_a_list_without_every_digit_level(self):
+    # CHANGED (2026-10-27, check audit): the refusal "Request numeric
+    # classification matches at each digit level" is gone. The test was
+    # test_the_runtime_refuses_a_list_without_every_digit_level. A short
+    # list is a description; the card shows the digit matches of the levels
+    # that the list names. Owner, 2026-10-26: "Stop being so anal."
+    def test_the_runtime_accepts_a_list_without_every_digit_level(self):
         proposal = classification("occup_isco")
         self.assertEqual([1, 2, 3, 4],
                          proposal["domain"]["inspection_request"]["digit_levels"])
         catalog.validate_proposal(proposal)
-        refused = copy.deepcopy(proposal)
-        refused["domain"]["inspection_request"]["digit_levels"] = [2, 4]
-        with self.assertRaisesRegex(
-                ValueError, "Request numeric classification matches at each digit level"):
-            catalog.validate_proposal(refused)
+        short = copy.deepcopy(proposal)
+        short["domain"]["inspection_request"]["digit_levels"] = [2, 4]
+        self.assertTrue(catalog.validate_proposal(short)["references_valid"])
+        # The schema still refuses a digit level outside 1 to 4.
+        wrong = copy.deepcopy(proposal)
+        wrong["domain"]["inspection_request"]["digit_levels"] = [5]
+        with self.assertRaises(Exception):
+            catalog.validate_proposal(wrong)
 
     def test_a_fixed_value_needs_a_question_when_the_task_requires_it(self):
         schema = transport.load_output_schema("ed_mod_age")

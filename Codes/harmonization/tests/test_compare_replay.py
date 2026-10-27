@@ -51,7 +51,9 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import pandas as pd  # noqa: E402
 
-import benchmark_compare  # noqa: E402
+# CHANGED (2026-10-27, check audit): benchmark_compare is gone, so the test
+# names the message type of its session as text.
+COMPARE_TASK = "card_compare_task"
 import benchmark_tools as bt  # noqa: E402
 import card_conversation  # noqa: E402
 import plan_page  # noqa: E402
@@ -147,7 +149,7 @@ class Runner(rf.ScriptedRunner):
 
     def run_turn(self, text, *, retry_text=None):
         opening = json.loads(text)
-        if opening["message_type"] != benchmark_compare.COMPARE_TASK:
+        if opening["message_type"] != COMPARE_TASK:
             return super().run_turn(text, retry_text=retry_text)
         self.record["openings"].append(opening)
         self.record.update(opening=opening, kind=opening["message_type"])
@@ -341,7 +343,7 @@ class TheReplayTests(rf.RunCase):
         self.assertEqual((4, 0), (said["talk"], said["note"]))
         # The other direction: the one-message comparison session of the
         # note is gone.
-        self.assertNotIn(benchmark_compare.COMPARE_TASK, self.script.kinds())
+        self.assertNotIn(COMPARE_TASK, self.script.kinds())
         # The educat7 card: first with no COMPARE block, then again with it.
         # The fill keeps its automatic educat7 comparison (one line here).
         first, again = self.cards(text, "educat7")

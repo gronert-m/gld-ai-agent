@@ -224,18 +224,19 @@ harmonization, not you." So:
   request_change, card-question.md, QUESTION_ONLY, CHANGE_SENT and
   CHANGE_NOTED are gone. The opening is the opening of the change session
   of before, with three changes in the talk only: the task instructions
-  start with PERSON_LINE, the runtime rule of one submission and two
-  repairs is TALK_RULE, and ``person_message_number`` follows
-  ``person_message``. A later message is {"message_type":
+  start with PERSON_LINE, the runtime rule of the fill about submissions
+  and repairs (FILL_RULE) is TALK_RULE, and ``person_message_number``
+  follows ``person_message``. A later message is {"message_type":
   "person_message", "number": n, "text": ...}.
 - Each message allows MAX_TALK_REQUESTS requests, and the stop after 3
   requests with no progress holds. The slots have no budget of one
-  submission and two repairs (``talk_budget``), and their progress rule is
-  section_session.VariableAgentSession._talk_progress. Each message starts
-  the slots, the lookup and report budgets of the comparison tools and the
-  token question again.
-- A message has no length cap. MAX_MESSAGE_CHARS stays only for
-  benchmark_compare, a direct call that no [s] path reaches.
+  submission and two repairs, and their progress rule is
+  section_session.VariableAgentSession._failure_progress. Each message
+  starts the slots, the lookup and report budgets of the comparison tools
+  and the token question again. CHANGED (2026-10-27, check audit): the fill
+  has no such budget either, so the flag talk_budget is gone.
+- A message has no length cap. CHANGED (2026-10-27, check audit): the
+  number MAX_MESSAGE_CHARS is gone with benchmark_compare.
 - Each tool call prints one dim status line under the label "agent"
   (status_words), through the live line. When a reply of the agent holds
   its own line before its calls (the interim hook of the runner), that line
@@ -309,10 +310,10 @@ LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
                       "recode_or_standardize", "multi_question_construction")
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
-# CHANGED (2026-10-27, the card agent): the talk has no length cap. This
-# number stays for benchmark_compare.CompareSession only, a direct call that
-# no [s] path reaches.
-MAX_MESSAGE_CHARS = 4000
+# CHANGED (2026-10-27, the card agent): the talk has no length cap.
+# CHANGED (2026-10-27, check audit): MAX_MESSAGE_CHARS (4,000) is gone. It
+# stayed only for benchmark_compare.CompareSession, which is gone with
+# compare_card.
 TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
                  "ends the talk): ")
 # The grey text of the empty chat box of the talk (ui.ask_message). Added
@@ -342,7 +343,10 @@ TALK_RULE = ("Each message of the person allows the requests in "
              "request_limit. Submit or repair as often as you need inside "
              "that limit. Three requests in a row with no progress stop the "
              "message.")
-FILL_RULE = "Each variable gets one submission and up to two repairs."
+# CHANGED (2026-10-27, check audit): the rule of the fill that TALK_RULE
+# replaces. It was "Each variable gets one submission and up to two
+# repairs."
+FILL_RULE = section_session.FILL_BUDGET_RULE
 TALK_REFERENCE = "card talk of {date}, message {number}"
 # The origins of an unresolved card (section_run._TALK_FROM and
 # _NO_PROPOSAL). A model proposal with the status unresolved is one too. A
@@ -357,6 +361,10 @@ LOG_MODE = "change"
 # The transport text of a turn that the session stopped. It is not shown.
 FINISHED = "(the session has finished)"
 README_TOOL = "write_readme"
+# Added (2026-10-27, check audit): the folder under Work that keeps the
+# change records of write_readme when the survey has no readiness metadata
+# folder (readme_tool).
+HARMONIZATION_RECORDS = "harmonization"
 # CHANGED (2026-10-02, the [s] conversation screen): the question is cyan,
 # and the reply comes under the dim label AGENT_LABEL. The plain reply
 # lines start with REPLY_BAR.
@@ -592,7 +600,7 @@ class CardConversation(section_session.SectionFillSession):
 
     CHANGED (2026-10-27, the card agent): one session serves the whole talk,
     with no modes. The slots have no budget of one submission and two
-    repairs (``talk_budget``). Each typed message gets a number and its UTC
+    repairs. Each typed message gets a number and its UTC
     date. ``resolve`` (resolve_facts) starts the resolve turn of an
     unresolved card with no typed message (``message`` None). ``earlier``
     holds the turns of the last talk of the card (_RECENT)."""
@@ -740,8 +748,8 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-27, the card agent): the slots of the talk have
         # no budget of one submission and two repairs, and they have a
         # person only after a typed message (_update_slots).
-        for slot in self.slots.values():
-            slot.talk_budget = True
+        # CHANGED (2026-10-27, check audit): no slot has that budget now,
+        # also in the fill, so the flag talk_budget is gone.
         self._update_slots()
         # CHANGED (2026-10-02, stop one message): True after a cut that the
         # runner cannot rewind; talk() then starts a new conversation.
@@ -1811,19 +1819,27 @@ def readme_tool(survey: Path | str, screen: Any, *,
                 ) -> Callable[[Mapping[str, Any]], str] | None:
     """The gated write_readme of the conversation, or None.
 
-    None when the survey has no readiness metadata folder: the change
-    records live there, and a write with no record is refused. ``pause``
+    The change records live in the readiness metadata folder. ``pause``
     stops the live line before the panel and the question, and
     ``resume`` starts it again after the answer.
+
+    CHANGED (2026-10-27, check audit): a survey with no readiness metadata
+    folder keeps the change records in Work/harmonization (HARMONIZATION_
+    RECORDS), so the talk has the note tool on every survey. Before, the
+    function gave None, and the agent could only say that the note tool was
+    missing. None stays only for a survey path that is not a folder. Owner,
+    2026-10-26: "Stop being so anal."
     """
     import prep_paths  # noqa: PLC0415 - Codes/readiness
     import survey_tools  # noqa: PLC0415
 
     survey = Path(survey)
-    metadata = (prep_paths.prep_folder(survey).parent
-                / "harmonization-readiness" / "metadata")
-    if not survey.is_dir() or not metadata.is_dir():
+    if not survey.is_dir():
         return None
+    work = prep_paths.prep_folder(survey).parent
+    metadata = work / "harmonization-readiness" / "metadata"
+    if not metadata.is_dir():
+        metadata = work / HARMONIZATION_RECORDS
     tools = survey_tools.SurveyTools(survey, metadata_dir=metadata)
 
     def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
@@ -1842,6 +1858,9 @@ def readme_tool(survey: Path | str, screen: Any, *,
         if pause is not None:
             pause()
         try:
+            # The folder of the records exists before the first record. A
+            # survey with a harmonization run has it already.
+            metadata.mkdir(parents=True, exist_ok=True)
             return tools.write_readme(
                 str(arguments.get("text") or ""),
                 str(arguments.get("mode") or "add"),

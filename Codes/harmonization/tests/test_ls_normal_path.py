@@ -88,6 +88,10 @@ LS = ["minlaborage", "lstatus", "icls_v"]
 
 
 def golden_counts() -> dict:
+    # CHANGED (2026-10-27, check audit): the golden file lost the finding
+    # ["evidence", "review"], and its checker_status is "pass" (it was
+    # "review"), because the checker has no evidence finding now. The card,
+    # the block, the diagnostics and the result revision did not change.
     return json.loads((GOLDEN / "lstatus-parity-counts.json").read_text(
         encoding="utf-8"))
 

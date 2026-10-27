@@ -170,9 +170,22 @@ def note_date(note: Any) -> str | None:
 # CHANGED (2026-09-30, B1 run loop): the two request ceilings live in
 # session_limits, so the plan page can read them with no model module.
 MAX_MODEL_REQUESTS_PER_ATTEMPT = session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT
-# CHANGED (2026-09-29, lstatus MVP): up to two repairs. The second repair is
-# allowed only when the first repair left fewer errors than the submission.
-MAX_REPAIRS = 2
+# CHANGED (2026-10-27, check audit): MAX_REPAIRS is gone with the budget of
+# one submission and two repairs. A slot of the fill and of the talk can
+# submit and repair while it has no accepted proposal. A failed submission or
+# repair is progress only when it leaves fewer errors, or the same number of
+# errors at other places (VariableAgentSession._failure_progress). The stop
+# after MAX_CONSECUTIVE_NO_PROGRESS requests with no progress and the
+# request limits end a stuck loop. Before, a variable whose first repair did
+# not lower the error count had no path left. Owner, 2026-10-26: "Stop being
+# so anal."
+# The runtime rule of the fill about submissions and repairs. The talk puts
+# its own rule in its place (card_conversation.TALK_RULE).
+FILL_BUDGET_RULE = (
+    "Submit or repair a variable as often as you need inside request_limit. "
+    "A failed submission or repair is progress only when it leaves fewer "
+    "errors, or errors at other places. Three requests in a row with no "
+    "progress stop the fill.")
 ACCEPTANCE_RECEIPT = "acceptance.json"
 # The fill session of a section (2026-09-30, GEO section run).
 FILL_PROMPT = HERE / "prompts" / "section-fill.md"
@@ -3610,16 +3623,16 @@ class VariableAgentSession:
         # The last safe check message, for a plain failure reason.
         self.last_check_message: str | None = None
         self.submission_attempted = False
-        # CHANGED (2026-10-27, the card agent): True in a slot of the card
-        # talk. The talk has no budget of one submission and two repairs:
-        # a new submission is allowed while the slot has no accepted
-        # proposal, and a repair while a draft waits. The progress rule of
-        # the talk (_talk_progress) and the stop after three requests with
-        # no progress hold. A fill keeps False. Owner, 2026-10-26, to the
-        # one-session list: "Yes please".
-        self.talk_budget = False
+        # CHANGED (2026-10-27, check audit): the flag talk_budget is gone. It
+        # was True in a slot of the card talk, which had no budget of one
+        # submission and two repairs. Now no slot has that budget: a new
+        # submission is allowed while the slot has no accepted proposal, and
+        # a repair while a draft waits. The progress rule (_failure_progress)
+        # and the stop after three requests with no progress hold for the
+        # fill and for the talk. Owner, 2026-10-26: "Stop being so anal."
         # The lowest error count and the fault locations of the failed
-        # submissions and repairs of the current message of the talk.
+        # submissions and repairs: of the fill, or of the current message of
+        # the talk (new_message starts them again).
         self._talk_lowest: int | None = None
         self._talk_faults: set[tuple[str, ...]] = set()
         self.consecutive_no_progress = 0
@@ -3808,8 +3821,9 @@ class VariableAgentSession:
         variable session. The runner and the prompt get this list.
 
         Added (2026-10-03, compare). A variable session keeps every tool.
-        The comparison of one card (benchmark_compare.CompareSession) keeps
-        the comparison tools only."""
+        A subclass can keep fewer tools. CHANGED (2026-10-27, check audit):
+        benchmark_compare.CompareSession, which kept the comparison tools
+        only, is gone."""
         return tools
 
     def _label_problems(self, proposal: Mapping[str, Any]) -> list:
@@ -3911,18 +3925,14 @@ class VariableAgentSession:
         return _canonical_json(response)
 
     def _repair_allowed(self) -> bool:
-        """The first repair, or a second one after a repair that helped.
+        """A repair is allowed while a draft waits that did not pass.
 
-        CHANGED (2026-10-27, the card agent): in the talk (``talk_budget``)
-        a repair is allowed while a draft waits."""
-        if self.talk_budget:
-            return bool(getattr(self.draft, "has_draft", False)) and not bool(
-                getattr(self.draft, "is_valid", False))
-        if self.repair_attempts == 0:
-            return True
-        return (self.repair_attempts < MAX_REPAIRS
-                and len(self._error_counts) >= 2
-                and self._error_counts[-1] < self._error_counts[-2])
+        CHANGED (2026-10-27, the card agent): in the talk a repair is
+        allowed while a draft waits. CHANGED (2026-10-27, check audit): in
+        the fill too. It allowed the first repair, and a second one only
+        after a repair that left fewer errors (MAX_REPAIRS)."""
+        return bool(getattr(self.draft, "has_draft", False)) and not bool(
+            getattr(self.draft, "is_valid", False))
 
     def _note_check_failure(self, error: BaseException) -> None:
         count = getattr(error, "error_count", 1)
@@ -3932,15 +3942,21 @@ class VariableAgentSession:
         errors = self._error_counts[-1]
         self._tell(action=f"repairing {errors:,} error{'' if errors == 1 else 's'}")
 
-    def _talk_progress(self, error: BaseException) -> bool:
-        """The progress rule of the talk for one failed submission or repair.
+    def _failure_progress(self, error: BaseException) -> bool:
+        """The progress rule for one failed submission or repair.
 
-        Added (2026-10-27, the card agent). The failure is progress in two
-        cases: its error count is below the lowest count of the message, or
-        its count is the same and its set of fault locations is new in the
-        message. Every other failure is no progress. Code reads no word for
-        this rule. So the same fault three times in a row stops the message
-        (MAX_CONSECUTIVE_NO_PROGRESS)."""
+        Added (2026-10-27, the card agent) as _talk_progress. The failure is
+        progress in two cases: its error count is below the lowest count of
+        the message, or its count is the same and its set of fault locations
+        is new in the message. Every other failure is no progress. Code
+        reads no word for this rule. So the same fault three times in a row
+        stops the message (MAX_CONSECUTIVE_NO_PROGRESS).
+
+        CHANGED (2026-10-27, check audit): the fill uses the same rule, and
+        its counts cover the whole fill. Before, a failed submission and an
+        allowed failed repair of the fill counted as progress. The error
+        count of a reference fault is the number of faults
+        (schema_catalog.ProposalReferenceError.count), with no cap."""
         count = self._error_counts[-1] if self._error_counts else 1
         faults = tuple(sorted(str(item) for item in
                               (getattr(error, "locations", None) or ())))
@@ -4061,20 +4077,10 @@ class VariableAgentSession:
         return str(name) in self.profiles.names or (
             crosstab is not None and str(name) in crosstab.temporary)
 
-    @staticmethod
-    def _repair_failed_reply(error: BaseException) -> str:
-        response = {
-            "status": "repair_failed",
-            "reason": (
-                "The allowed proposal repairs did not pass local validation; "
-                "this attempt cannot save a proposal."
-            ),
-            "detail": str(error),
-        }
-        locations = getattr(error, "locations", None)
-        if locations is not None:
-            response["locations"] = locations
-        return _canonical_json(response)
+    # CHANGED (2026-10-27, check audit): _repair_failed_reply is gone. Its
+    # reply "The allowed proposal repairs did not pass local validation"
+    # ended a slot after the last allowed repair. A failed repair now gets
+    # the repair reply, and the progress rule counts it.
 
     def _made_progress(self) -> None:
         self._request_made_progress = True
@@ -4290,13 +4296,13 @@ class VariableAgentSession:
         if self.accepted_persisted:
             self.no_valid_path_remaining = True
             return
-        has_draft = bool(getattr(self.draft, "has_draft", False))
-        is_valid = bool(getattr(self.draft, "is_valid", False))
         # CHANGED (2026-10-27, the card agent): the talk allows a new
         # submission while the slot has no accepted proposal.
-        can_submit = not self.submission_attempted or self.talk_budget
-        can_repair = has_draft and not is_valid and self._repair_allowed()
-        self.no_valid_path_remaining = not (can_submit or can_repair)
+        # CHANGED (2026-10-27, check audit): the fill allows it too, so a
+        # slot with no accepted proposal always has a path. The stop after
+        # three requests with no progress and the request limit end it. A
+        # failed request audit keeps the slot closed.
+        self.no_valid_path_remaining = bool(getattr(self, "request_audit_failed", False))
 
     def should_stop(self) -> bool:
         """Stop at acceptance, exhaustion, three stalls, or the hard cap."""
@@ -4381,9 +4387,8 @@ class VariableAgentSession:
             return
 
     def _open_variables(self) -> list[str]:
-        """The variable of the session when it has no saved proposal and a
-        submission or a repair is left, else []. Added (2026-10-01, B4b
-        item 28)."""
+        """The variable of the session when it has no saved proposal and is
+        not closed, else []. Added (2026-10-01, B4b item 28)."""
         if self.proposal_persisted or self.no_valid_path_remaining:
             return []
         return [self.variable]
@@ -4531,17 +4536,9 @@ class VariableAgentSession:
             # variable of this call.
             self._note_request_variable(self.variable)
             # CHANGED (2026-10-27, the card agent): the talk allows a new
-            # submission (talk_budget); the fill keeps one.
-            if self.submission_attempted and not self.talk_budget:
-                self._made_no_progress()
-                self._refresh_valid_path()
-                return _canonical_json({
-                    "status": "refused",
-                    "reason": (
-                        "This attempt already used its one complete proposal "
-                        "submission. Use the repair tool only when requested."
-                    ),
-                })
+            # submission. CHANGED (2026-10-27, check audit): the fill too.
+            # It refused a second submission with "This attempt already used
+            # its one complete proposal submission."
             self.submission_attempted = True
             # CHANGED (2026-10-08, category thesaurus): a slot of a fill that
             # offered thesaurus_changes takes the argument out before the
@@ -4558,7 +4555,10 @@ class VariableAgentSession:
                     self._note_check_failure(error)
                     # CHANGED (2026-10-27, the card agent): the talk counts
                     # a failed submission by its progress rule.
-                    if not self.talk_budget or self._talk_progress(error):
+                    # CHANGED (2026-10-27, check audit): the fill too. A
+                    # failed submission of the fill always counted as
+                    # progress.
+                    if self._failure_progress(error):
                         self._made_progress()
                     else:
                         self._made_no_progress()
@@ -4583,17 +4583,10 @@ class VariableAgentSession:
             self._note_request_variable(self.variable)
             # CHANGED (2026-10-27, the card agent): the talk has no repair
             # budget. The two checks below still refuse a repair with no
-            # draft that waits.
-            if not self.talk_budget and not self._repair_allowed():
-                self._made_no_progress()
-                self._refresh_valid_path()
-                return _canonical_json({
-                    "status": "refused",
-                    "reason": (
-                        "No proposal repair is left. A second repair is allowed "
-                        "only when the first one left fewer errors."
-                    ),
-                })
+            # draft that waits. CHANGED (2026-10-27, check audit): the fill
+            # has none too. It refused with "No proposal repair is left. A
+            # second repair is allowed only when the first one left fewer
+            # errors."
             if not self.submission_attempted or not bool(
                     getattr(self.draft, "has_draft", False)):
                 self._made_no_progress()
@@ -4618,21 +4611,15 @@ class VariableAgentSession:
                     # CHANGED (2026-10-27, the card agent): in the talk the
                     # draft waits for the next repair, and the progress rule
                     # of the talk counts the failure.
-                    if self.talk_budget:
-                        if self._talk_progress(error):
-                            self._made_progress()
-                        else:
-                            self._made_no_progress()
-                        self._refresh_valid_path()
-                        return self._repair_reply(error)
-                    if self._repair_allowed():
-                        # The repair left fewer errors, so one more is allowed.
+                    # CHANGED (2026-10-27, check audit): the fill too. The
+                    # fill ended the slot after the last allowed repair
+                    # ("repair_failed").
+                    if self._failure_progress(error):
                         self._made_progress()
-                        self._refresh_valid_path()
-                        return self._repair_reply(error)
-                    self._made_no_progress()
+                    else:
+                        self._made_no_progress()
                     self._refresh_valid_path()
-                    return self._repair_failed_reply(error)
+                    return self._repair_reply(error)
                 self._refresh_valid_path()
                 raise
             try:
@@ -5426,7 +5413,9 @@ class SectionFillSession(VariableAgentSession):
                 "rules": [
                     "One submit call is one variable. A reply may hold "
                     "several calls.",
-                    "Each variable gets one submission and up to two repairs.",
+                    # CHANGED (2026-10-27, check audit): it was "Each
+                    # variable gets one submission and up to two repairs."
+                    FILL_BUDGET_RULE,
                     "The profile and cross-tab tools accept every column name "
                     "of the assembled dataset.",
                 ],
@@ -5643,9 +5632,11 @@ class SectionFillSession(VariableAgentSession):
             return self._stop_refusal(variable)
         if slot.accepted_persisted or slot.proposal_persisted:
             return self._refused("This variable is already accepted.")
+        # CHANGED (2026-10-27, check audit): a slot with no accepted proposal
+        # is closed only after a failed request audit now. The text said
+        # "This variable has no submission or repair left."
         if slot.no_valid_path_remaining:
-            return self._refused(
-                "This variable has no submission or repair left.")
+            return self._refused("This variable is closed.")
         # CHANGED (2026-10-06, check round 2): the person answered a stop
         # of this open variable, and the stop waits for the lock.
         if variable in self._stop_pending:
@@ -5776,9 +5767,10 @@ class SectionFillSession(VariableAgentSession):
                     "kept. Start the fill again."
                 )
         if not any(self._slot_open(slot) for slot in self.slots.values()):
+            # CHANGED (2026-10-27, check audit): "or is closed". It said "or
+            # no submission left", which the budget of before gave.
             return ("Every variable of this batch has an accepted proposal or "
-                    "no submission left. Do not call any tool again; end this "
-                    "turn now.")
+                    "is closed. Do not call any tool again; end this turn now.")
         # CHANGED (2026-10-02, document access): the lost chain took its
         # reads with it, so the reads and the progress keys start again.
         # CHANGED (2026-10-06, check round 1): the lost chain also took the

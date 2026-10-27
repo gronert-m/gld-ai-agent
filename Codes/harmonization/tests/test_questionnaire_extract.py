@@ -21,7 +21,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
 import questionnaire_extract as qx  # noqa: E402
 import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
-from test_checker_layer import finding, proposal, result  # noqa: E402
+from test_checker_layer import proposal, result  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
 from transport_control import RequestControl  # noqa: E402
 
@@ -208,19 +208,20 @@ class QuestionnaireExtractTests(unittest.TestCase):
         p = proposal()
         p["evidence"][0]["kind"] = "questionnaire"
         ref = p["evidence"][0]["reference"]
-        cases = [("Page words here", 1, 0), ("Did you work for pay", 1, 1),
-                 ("Words found nowhere", 0, 0)]
-        for quote, checked, only in cases:
+        # CHANGED (2026-10-27, check audit): the finding evidence of the
+        # checker is gone, so its counts checked_quotes and
+        # extract_matched_quotes are gone too. The page texts of the extract
+        # above stay, and no quote gives a finding now. Owner, 2026-10-26:
+        # "Stop being so anal."
+        for quote in ("Page words here", "Did you work for pay", "Words found nowhere"):
             with self.subTest(quote=quote):
                 p["evidence"][0]["quote"] = quote
                 documents = {ref: ["Page words here.", *texts]}
                 r = result("age", [20], p=p,
                            ctx={"evidence_documents": documents})
-                metrics = finding(r, "evidence")["metrics"]
-                self.assertEqual(checked, metrics["checked_quotes"])
-                self.assertEqual(only, metrics["extract_matched_quotes"])
-                self.assertNotIn("evidence_extract",
-                                 {item["check"] for item in r["findings"]})
+                checks = {item["check"] for item in r["findings"]}
+                self.assertNotIn("evidence", checks)
+                self.assertNotIn("evidence_extract", checks)
 
     # CHANGED (2026-10-05, option B): the test
     # test_a_failed_read_shows_one_flag_and_the_session_gets_the_full_pdfs is

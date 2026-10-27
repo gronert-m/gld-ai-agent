@@ -1,6 +1,5 @@
 """Tests of the stored comparison of a card and of the token question
-(stored_compare.py, and its use in section_run, card_conversation and
-benchmark_compare).
+(stored_compare.py, and its use in section_run and card_conversation).
 
 Added (2026-10-04, code compare). Owner, 2026-10-04: "so it shoudl shortlist
 the relevant indicators already in our series rather than looking up the
@@ -24,8 +23,11 @@ no longer reads the words of a message before it sends it: the stored
 comparison check (covers) and the token question left talk(). The token
 question now comes at the first comparison tool that the agent calls in a
 message (stored_compare.call_question). The tests of TheConversationTests
-say what they asserted before. covers, gate and the note of
-benchmark_compare.compare_card (a direct call) did not change.
+say what they asserted before.
+
+CHANGED (2026-10-27, check audit): covers, gate, their word lists and
+benchmark_compare.compare_card are gone, because no live path called them.
+Their tests are gone too, and each place names them.
 """
 from __future__ import annotations
 
@@ -46,7 +48,6 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import benchmark_compare  # noqa: E402
 import benchmark_tools as bt  # noqa: E402
 import benchmarks  # noqa: E402
 import card_conversation  # noqa: E402
@@ -58,7 +59,6 @@ import shortlist  # noqa: E402
 import stored_compare as sc  # noqa: E402
 import test_compare_requests as compare_tests  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
-import test_section_session as session_tests  # noqa: E402
 
 _HELD_SOCKET = None
 
@@ -487,10 +487,10 @@ class TheBlockTests(unittest.TestCase):
                          lines[start + 5])
         # (C) No row for the status that ILOSTAT does not publish.
         self.assertFalse(any("3 Employer" in line for line in lines))
-        # (W) [s] reads the rows: the self-employed share is covered.
+        # CHANGED (2026-10-27, check audit): the assertion that covers reads
+        # the rows ("ILOSTAT 2024, 4 rows") is gone with covers.
         record = bt.read_record(root)
-        self.assertEqual("ILOSTAT 2024, 4 rows", sc.covers(
-            record[sc.STORED], "Compare the self-employed share with ILOSTAT."))
+        self.assertEqual("empstat", record["variable"])
 
     def test_the_tables_of_one_card_line_up(self):
         root = self.card("lstatus", LSTATUS, block(**{
@@ -594,113 +594,31 @@ LS_STORED = {
                           "published": None, "gap": None}]}]}
 
 
-class TheCoverTests(unittest.TestCase):
-    def test_a_request_that_the_stored_series_cover(self):
-        # (W) The person names a stored source, or no source.
-        self.assertEqual("ILOSTAT 2023, 1 row",
-                         sc.covers(LS_STORED, "Compare the unemployment rate with ILOSTAT."))
-        self.assertEqual("WDI 2024, ILOSTAT 2023, 3 rows",
-                         sc.covers(LS_STORED, "Can you compare our estimates?"))
-        self.assertEqual("WDI 2024, 2 rows",
-                         sc.covers(LS_STORED, "compare with WDI 2024"))
-        self.assertEqual("ILOSTAT 2023, 1 row",
-                         sc.covers(LS_STORED, "Benchmark it against the ILO."))
-        # One source with two years names both years once.
-        two = {**LS_STORED, "groups": [*LS_STORED["groups"], {
-            **LS_STORED["groups"][1], "year": 2022, "rows": [
-                {"key": "labor_force_participation", "label": "labor force participation",
-                 "ours": 86.8, "published": 85.0, "gap": 1.8}]}]}
-        self.assertEqual("ILOSTAT 2023 and 2022, 2 rows",
-                         sc.covers(two, "Compare with ILOSTAT."))
-        # The male card may name a sex, and the urban card urban and rural.
-        male = {**LS_STORED, "variable": "male"}
-        self.assertIsNotNone(sc.covers(male, "Compare the female share with WDI."))
-        urban = {**LS_STORED, "variable": "urban"}
-        self.assertIsNotNone(sc.covers(urban, "Compare the urban and rural shares."))
+# CHANGED (2026-10-27, check audit): TheCoverTests is gone with covers
+# and its word lists. Its tests were
+# test_a_request_that_the_stored_series_cover,
+# test_a_request_outside_the_stored_series and
+# test_each_word_of_a_covered_request_is_on_the_allow_list.
+class TheGoneWordRuleTests(unittest.TestCase):
+    """Added (2026-10-27, check audit): the word rule of the stored
+    comparison is gone, and the token question of [s] stays."""
 
-    def test_a_request_outside_the_stored_series(self):
-        for message in ("Compare with the official report.",
-                        "Compare the unemployment rate of women with ILOSTAT.",
-                        "Compare the youth unemployment rate with ILOSTAT.",
-                        "Compare the 15 to 24 rate with WDI.",
-                        "Compare the unemployment rate by region.",
-                        "Compare the urban unemployment rate with ILOSTAT.",
-                        "Compare the quarterly rates with ILOSTAT.",
-                        "Compare with ILOSTAT 2019.",
-                        "Compare with UNE_2EAP_SEX_AGE_RT_A.",
-                        "Compare with the census.",
-                        # A series that is not stored, with no refused word.
-                        "Compare the informality rate with ILOSTAT.",
-                        "Compare the NEET rate.",
-                        "Compare the time-related underemployment rate with ILOSTAT.",
-                        "Compare with the ILO modelled estimates.",
-                        "What does the official report give?",
-                        # A stored measure with no published value of ILOSTAT.
-                        "Compare the labor force participation with ILOSTAT."):
-            with self.subTest(message=message):
-                # (C) Each one asks for more than the stored series hold.
-                self.assertIsNone(sc.covers(LS_STORED, message))
-        occup = {**LS_STORED, "groups": LS_STORED["groups"][1:]}
-        # (C) A source with no stored value.
-        self.assertIsNone(sc.covers(occup, "Compare with WDI."))
-        # (C) No stored series, or no published value.
-        self.assertIsNone(sc.covers({"variable": "lstatus", "held": False}, "Compare."))
-        self.assertIsNone(sc.covers(None, "Compare."))
-        empty = {**LS_STORED, "groups": [{**LS_STORED["groups"][1], "rows": [
-            LS_STORED["groups"][1]["rows"][1]]}]}
-        self.assertIsNone(sc.covers(empty, "Compare."))
+    def test_the_word_rule_and_its_session_are_gone(self):
+        for name in ("covers", "gate", "COVERED", "_REQUEST_WORDS", "_VARIABLE_WORDS",
+                     "_REQUEST", "_words", "_valued"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(sc, name))
+        self.assertFalse(hasattr(bt, "asks_report"))
+        here = Path(__file__).resolve().parents[1]
+        self.assertFalse((here / "benchmark_compare.py").exists())
+        self.assertFalse((here / "prompts" / "card-compare.md").exists())
 
-    def test_each_word_of_a_covered_request_is_on_the_allow_list(self):
-        # The labels, bases and source words of shortlist.py, with invented
-        # published values of 2024.
-        def stored(variable, *groups):
-            labels = {key: label for key, label, _spec in shortlist.measure_rows(variable)}
-            return {"variable": variable, "held": True, "survey_year": 2024, "groups": [
-                {"source": source, "year": 2024, "ids": [ident], "words": words,
-                 "rows": [{"key": key, "label": labels[key], "ours": 10.0,
-                           "published": 11.0, "gap": -1.0} for key in keys]}
-                for source, ident, words, keys in groups]}
-
-        edu = stored("educat7", ("WDI", "SE.PRM.CUAT.ZS", [], ["at_least_3", "at_least_5"]))
-        emp = stored("empstat", ("WDI", "SL.EMP.WORK.ZS", [], ["wage"]),
-                     ("ILOSTAT", "EMP_TEMP_SEX_STE_NB_A", ["employees over the total"],
-                      ["wage"]))
-        urban = stored("urban", ("WDI", URBAN_WDI, [], ["urban"]))
-        occup = stored("occup", ("ILOSTAT", "EMP_TEMP_SEX_OCU_NB_A",
-                                 ["ISCO-08 major groups"],
-                                 [f"occup_{code}" for code in range(1, 11)]))
-        for record, message in (
-                (edu, "Compare the literacy rate with WDI."),
-                (edu, "Compare mean years of schooling."),
-                (edu, "Compare the literacy rate with ILOSTAT."),
-                (emp, "Compare the share of own-account workers with ILOSTAT."),
-                (emp, "Compare the informal employment share."),
-                (urban, "Compare the urban population growth rate with WDI."),
-                (urban, "What does the official report give for the urban share?"),
-                (urban, "Compare the unemployment rate with WDI."),
-                # world is a word of a source name, but not a source alone.
-                (urban, "Compare the urban share with the world."),
-                (occup, "Compare the skill level shares with ILOSTAT.")):
-            with self.subTest(variable=record["variable"], message=message):
-                # (C) A word that is not a request word, a stored source, id or
-                # year, the variable or a word of a stored measure.
-                self.assertIsNone(sc.covers(record, message))
-        for record, message, what in (
-                (edu, "Compare educat7 with WDI.", "WDI 2024, 2 rows"),
-                (edu, "Compare the primary complete share.", "WDI 2024, 2 rows"),
-                (emp, "Compare the paid employee share with ILOSTAT.",
-                 "ILOSTAT 2024, 1 row"),
-                (emp, "Compare the employees over the total with ILOSTAT's figure.",
-                 "ILOSTAT 2024, 1 row"),
-                (urban, "Compare the urban share with WDI.", "WDI 2024, 1 row"),
-                (urban, "What does the World Bank give for the urban share?",
-                 "WDI 2024, 1 row"),
-                (occup, "Compare the ISCO-08 major groups with ILOSTAT.",
-                 "ILOSTAT 2024, 10 groups"),
-                (occup, "Compare the share of managers.", "ILOSTAT 2024, 10 groups")):
-            with self.subTest(variable=record["variable"], message=message):
-                # (W) Each word is on the allow-list.
-                self.assertEqual(what, sc.covers(record, message))
+    def test_the_token_question_of_a_call_still_asks(self):
+        for answer, sent in (("yes", True), ("", False)):
+            with self.subTest(answer=answer):
+                held = Asked(answer)
+                self.assertEqual(sent, sc.call_question(held.screen, 12_000))
+                self.assertEqual(sc.CALL_LEAD, held.lines[0])
 
 
 class Asked:
@@ -742,27 +660,8 @@ class TheQuestionTests(unittest.TestCase):
                 self.assertEqual(sent, sc.question(held.screen, 12_000))
                 self.assertEqual(not sent, "No request was sent." in held.lines)
 
-    def test_a_covered_request_makes_no_estimate(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / bt.COMPARISON_FILE).write_text(json.dumps(
-                {"variable": "lstatus", "stored": LS_STORED}), encoding="utf-8")
-            held = Asked()
-
-            def estimate():
-                raise AssertionError("a covered request made an estimate")
-
-            # (C) Covered: one line, and nothing is sent or asked.
-            self.assertFalse(sc.gate(held.screen, root, "lstatus",
-                                     "Compare the unemployment rate with ILOSTAT.",
-                                     estimate))
-            self.assertEqual(["The stored comparison for lstatus is on the card above "
-                              "(ILOSTAT 2023, 1 row). No tokens are needed."], held.lines)
-            # (W) Not covered: the question, with the estimate.
-            held = Asked("yes")
-            self.assertTrue(sc.gate(held.screen, root, "lstatus",
-                                    "Compare with the official report.", lambda: 41_200))
-            self.assertIn("about 41,000 tokens a request", " ".join(held.lines))
+    # CHANGED (2026-10-27, check audit): the test
+    # test_a_covered_request_makes_no_estimate is gone with gate.
 
     def test_the_estimate_comes_from_the_last_request_of_the_conversation(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1040,75 +939,10 @@ CHANGE_WITH_SOURCE = "Use the WDI definition of urban."
 # ---------------------------------------------------------------------------
 
 
-class TheNoteTests(unittest.TestCase):
-    """compare_card on the lstatus fixture of test_section_session.py."""
-
-    def setUp(self):
-        session_tests.SectionSessionCase.setUp(self)
-        bt.clear()
-        self.addCleanup(bt.clear)
-        self.folder = self.root / "Work" / "harmonization"
-        self.card = self.folder / "variables" / "lstatus" / "attempts" / "a1"
-        self.card.mkdir(parents=True)
-        (self.card / "proposal.json").write_text('{"variable": "lstatus"}',
-                                                 encoding="utf-8")
-        (self.card / bt.COMPARISON_FILE).write_text(json.dumps(
-            {"variable": "lstatus", "stored": LS_STORED}), encoding="utf-8")
-        bt.register(bt.RunContext(survey=self.root, folder=self.folder,
-                                  country="TST", year=2024, lookups=True,
-                                  opener=no_web,
-                                  store=compare_tests.Store(weight=compare_tests.WEIGHT,
-                                                            age=compare_tests.AGE)))
-
-    def compare(self, note, *answers, runner_factory=no_runner):
-        held = Asked(*answers)
-        started: list[str] = []
-        changed = benchmark_compare.compare_card(
-            self.root, compare_tests.Payload(self), self.card, note,
-            section="LS_POINTER", column_loader=None, runner_factory=runner_factory,
-            screen=held.screen, after_turn=lambda: started.append("closed"),
-            before_turn=lambda: started.append("started"))
-        return changed, held.lines, started
-
-    def test_a_covered_note_sends_nothing(self):
-        changed, lines, started = self.compare(
-            "Compare the unemployment rate with ILOSTAT.")
-        # (C) One line, no question, no runner and no live line.
-        self.assertFalse(changed)
-        self.assertEqual(["The stored comparison for lstatus is on the card above "
-                          "(ILOSTAT 2023, 1 row). No tokens are needed."], lines)
-        self.assertNotIn("started", started)
-
-    def test_another_note_asks_the_token_question(self):
-        changed, lines, started = self.compare(
-            "Compare the youth unemployment rate with ILOSTAT.", "")
-        # (C) Enter: no runner is built (no_runner raises), nothing is sent.
-        self.assertFalse(changed)
-        self.assertEqual(sc.NOT_STORED, lines[0])
-        self.assertRegex(" ".join(lines), r"about [0-9,]+ tokens a request, 3 to 6 "
-                                          r"requests")
-        self.assertEqual("No request was sent.", lines[-1])
-        self.assertNotIn("started", started)
-        # (W) A yes builds the session, which sends its request.
-        built: list = []
-
-        def factory(_provider, system, tools, dispatch, *, observer=None):
-            built.append(compare_tests.CallsRunner(dispatch, observer, [[]],
-                                                   "ILOSTAT has no youth rate here."))
-            return built[-1]
-
-        changed, lines, started = self.compare(
-            "Compare the youth unemployment rate with ILOSTAT.", "yes",
-            runner_factory=factory)
-        self.assertEqual(1, len(built))
-        self.assertEqual(1, built[0].requests)
-        self.assertEqual(["closed", "started", "closed"], started)
-        self.assertIn("ILOSTAT has no youth rate here.", " ".join(lines))
-
-
-# ---------------------------------------------------------------------------
-# the search of the agent and the fetch question
-# ---------------------------------------------------------------------------
+# CHANGED (2026-10-27, check audit): TheNoteTests is gone with
+# benchmark_compare.compare_card. Its tests were
+# test_a_covered_note_sends_nothing and
+# test_another_note_asks_the_token_question.
 
 
 class TheSearchTests(compare_tests.CardCase):

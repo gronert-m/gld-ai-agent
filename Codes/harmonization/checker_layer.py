@@ -51,9 +51,11 @@ DERIVATIVES = CATALOG_SCOPES['automatic']
 DEFERRED = CATALOG_SCOPES['deferred']
 # CHANGED (2026-09-29, check cleanup): the all-missing flag is gone. The
 # eligible-coverage count of labor status says the same.
+# CHANGED (2026-10-27, check audit): 'evidence' left the common checks with
+# its finding.
 COMMON_CHECKS = ('proposal', 'revision', 'sources', 'dependencies', 'row_stability',
                  'input_preservation', 'type_domain', 'mapping',
-                 'universe', 'evidence', 'provided_comparison')
+                 'universe', 'provided_comparison')
 REGISTRY = {v: {'scope': 'active', 'group': group, 'checks': COMMON_CHECKS + (group,)}
             for group, variables in GROUPS.items() for v in variables.split()}
 REGISTRY.update({v: {'scope': 'automatic', 'group': 'automatic',
@@ -1859,42 +1861,17 @@ def _common(run):
         # CHANGED (2026-10-01, B2 new constructions): an automatic variable
         # has no proposal and so no evidence. Its basis is the pinned
         # template formula, which the automatic check compares.
-        run.add('evidence', 'pass', 'An automatic variable has no proposal evidence; '
-                'its basis is the pinned template formula.')
         _compare(run)
         return True
-    documents = ctx.get('evidence_documents', {})
-    unsupported = mismatch = checked = extract_only = 0
-    unmatched_evidence = []
-    for e in p.get('evidence', []):
-        # CHANGED (2026-09-29, check cleanup): only a questionnaire item has
-        # page text, so only a questionnaire quote is counted.
-        if e.get('kind') != 'questionnaire':
-            continue
-        quote = e.get('quote')
-        reference = e.get('reference')
-        text = documents.get((reference, e.get('page')), documents.get(reference))
-        # CHANGED (2026-09-29, questionnaire read): a list holds the page
-        # text first, then the texts of the questionnaire extract for that
-        # page. A quote that matches only the extract counts separately.
-        texts = list(text) if isinstance(text, (list, tuple)) else [text]
-        if not quote or text is None: unsupported += 1
-        elif _normal(quote) in _normal(texts[0] or ''): checked += 1
-        elif any(_normal(quote) in _normal(item) for item in texts[1:] if item):
-            checked += 1
-            extract_only += 1
-        else:
-            mismatch += 1
-            unmatched_evidence.append({
-                'id': e.get('id'),
-                'reference': reference,
-                'page': e.get('page'),
-            })
-    run.add('evidence', 'review' if mismatch or unsupported or not p.get('evidence') else 'pass',
-            'Quotes checked against supplied source text; unmatched extraction text requires review, not a semantic failure.',
-            checked_quotes=checked, missing_evidence=unsupported,
-            unmatched_quotes=mismatch, unmatched_evidence=unmatched_evidence,
-            extract_matched_quotes=extract_only)
+    # CHANGED (2026-10-27, check audit): the finding evidence is gone. It
+    # counted the questionnaire items with no quote or no page text
+    # (missing_evidence) and the quotes that are not on the page
+    # (unmatched_quotes), and it gave review for any count or for a proposal
+    # with no evidence. The card showed no line for it, but the [s] agent
+    # read it. A citation changes no number, and the label rule already
+    # checks the quotes of the labels. The automatic variable lost its pass
+    # line "An automatic variable has no proposal evidence" too. Owner,
+    # 2026-10-26: "Stop being so anal."
     _compare(run)
     if p.get('status') in ('partial', 'unresolved') or p.get('limitations'):
         run.add('limitations', 'review', 'The proposal declares incomplete coverage or unresolved limitations.', count=len(p.get('limitations', [])))

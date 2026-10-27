@@ -103,19 +103,38 @@ class CardReadmeTests(unittest.TestCase):
                 if item.get("kind") == "card_conversation_task"][0]
         self.assertIn("did not confirm", talk["replies"][0]["result"])
 
-    def test_no_metadata_folder_offers_no_note_tool(self):
+    # CHANGED (2026-10-27, check audit): the folder gate of the note tool is
+    # gone. The test was test_no_metadata_folder_offers_no_note_tool, and it
+    # asserted that a survey with no readiness metadata folder gets a talk
+    # with no write_readme. Now the talk has the tool, and the change record
+    # goes to Work/harmonization. Owner, 2026-10-26: "Stop being so anal."
+    def test_no_metadata_folder_still_writes_a_note_with_its_record(self):
         self.assertFalse(self.meta.exists())
-        script = ToolSpy()
-        script.talk_with = lambda opening, first: []
-        script.talk_reply = "An invented reply."
+        script = self.talk_script()
         code, lines = self.case.front_door(script, "yes", "s", QUESTION,
-                                           "", "a", "a")
-        self.assertEqual(0, code, "\n".join(lines))
+                                           "yes", "", "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
         talks = [(names, system) for kind, names, system in script.mounts
                  if kind == "talk"]
         self.assertEqual(1, len(talks))
-        self.assertNotIn("write_readme", talks[0][0])
-        self.assertNotIn("write_readme", talks[0][1])
+        self.assertIn("write_readme", talks[0][0])
+        self.assertEqual(NOTE + "\n", (self.work / "readme.txt").read_text())
+        self.assertFalse(self.meta.exists())
+        records = self.work / card_conversation.HARMONIZATION_RECORDS
+        written = [e for e in runlog.History(records, "doc").entries
+                   if e.get("kind") == "readme_written"]
+        self.assertEqual(1, len(written))
+        # The typed yes stays: a no writes nothing.
+        import plan_page  # noqa: PLC0415
+
+        shown: list[str] = []
+        write = card_conversation.readme_tool(
+            self.survey, plan_page.Screen(say=shown.append, ask=lambda _prompt: "no"))
+        result = write({"text": "Another invented note.", "mode": "create",
+                        "name": "other.txt"})
+        self.assertFalse((self.work / "other.txt").exists())
+        self.assertIn("did not confirm", result)
 
     def test_a_fill_never_offers_the_note_tool(self):
         self.meta.mkdir(parents=True, exist_ok=True)
@@ -129,10 +148,14 @@ class CardReadmeTests(unittest.TestCase):
         self.assertEqual([], section_session.SectionFillSession._person_tools(
             object.__new__(section_session.SectionFillSession)))
 
-    def test_readme_tool_is_none_without_the_metadata_folder(self):
-        self.assertIsNone(card_conversation.readme_tool(self.survey, None))
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_readme_tool_is_none_without_the_metadata_folder. Now only a
+    # survey path that is not a folder gives None.
+    def test_readme_tool_is_none_only_without_a_survey_folder(self):
+        self.assertIsNotNone(card_conversation.readme_tool(self.survey, None))
         self.meta.mkdir(parents=True)
         self.assertIsNotNone(card_conversation.readme_tool(self.survey, None))
+        self.assertIsNone(card_conversation.readme_tool(self.survey / "missing", None))
 
     def test_the_schema_is_the_one_of_survey_tools(self):
         schema = card_conversation.readme_schema()

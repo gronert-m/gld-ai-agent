@@ -844,8 +844,28 @@ class TheOwnersCaseTests(AttemptCase):
         self.assertTrue(root.is_dir())
 
     def test_a_directed_result_with_a_content_finding_stays_approvable(self):
-        # 9.1 item 6: the check geography_codes reads the content view.
-        lookup = {"geography_codes": ["1 - Alpha", "2 - Beta", "3 - Gamma"]}
+        # 9.1 item 6: a content check reads the content view.
+        # CHANGED (2026-10-27, check audit): the content check of this test
+        # was geography_codes, which the check audit removed, because no
+        # caller supplies its context key. The test now adds an invented
+        # content check of the same form (lookup_codes) to the geography
+        # handler. The assertions do not change.
+        import specialized_checks  # noqa: PLC0415
+
+        known = ["1 - Alpha", "2 - Beta", "3 - Gamma"]
+        real = specialized_checks.HANDLERS["geography"]
+
+        def with_lookup(run):
+            real(run)
+            run.count("lookup_codes",
+                      sum(not checker_layer.missing(value) and value not in known
+                          for value in run.values),
+                      "An invented content check of the test.")
+
+        handlers = mock.patch.dict(specialized_checks.HANDLERS, {"geography": with_lookup})
+        handlers.start()
+        self.addCleanup(handlers.stop)
+        lookup = {}
         before = {"Region": [1.0, 2.0, 3.0, 99.0]}
         rows = geo.subnatid1_recode(("1 - Alpha", "2 - Beta", "3 - Gamma", "99 - Other"))
         rows["construction"]["mapping"][3]["source_codes"] = [99]
@@ -856,7 +876,7 @@ class TheOwnersCaseTests(AttemptCase):
         def finding(root):
             report = json.loads((root / review.CHECKER_RECORD).read_text())
             return next(item for item in report["report"]["findings"]
-                        if item["check"] == "geography_codes"), report["status"]
+                        if item["check"] == "lookup_codes"), report["status"]
 
         (found, status) = finding(plain)
         self.assertEqual(("fail", 1), (found["status"], found["metrics"]["affected_rows"]))

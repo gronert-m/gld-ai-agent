@@ -166,28 +166,25 @@ class QuestionnaireWhenTests(unittest.TestCase):
         self.assertEqual([], result['question_inputs_without_confirmed_bindings'])
         self.assertEqual([], result['unbound_question_locations'])
 
-    def test_substitutes_name_known_questions_and_sources(self):
+    # CHANGED (2026-10-27, check audit): the two refusals of a substitute
+    # are gone (PC-13). The test was
+    # test_substitutes_name_known_questions_and_sources, and it asserted the
+    # refusals "Substitution names an unknown question: Q9" and "A provided
+    # substitution needs a provided-classification source". Both cases are
+    # accepted now. A source id that is not in sources is still refused.
+    # Owner, 2026-10-26: "Stop being so anal."
+    def test_substitutes_need_only_known_sources(self):
         p = with_flags(with_unbound_question(lstatus_routing()))
         p['sources'].append(source('q3_proxy'))
         item = p['construction']['routes'][0]
-        cases = {
-            'unknown question': ({'questions': ['Q9'], 'kind': 'proxy',
-                                  'source_ids': ['q3_proxy'], 'reason': 'Proxy.'},
-                                 'Substitution names an unknown question: Q9',
-                                 '/questions'),
-            'no provided source': ({'questions': ['Q3'], 'kind': 'provided',
-                                    'source_ids': ['q3_proxy'], 'reason': 'Flag.'},
-                                   'A provided substitution needs a '
-                                   'provided-classification source', '/sources'),
-        }
-        for label, (substitute, message, other) in cases.items():
+        for label, substitute in {
+                'unknown question': {'questions': ['Q9'], 'kind': 'proxy',
+                                     'source_ids': ['q3_proxy'], 'reason': 'Proxy.'},
+                'no provided source': {'questions': ['Q3'], 'kind': 'provided',
+                                       'source_ids': ['q3_proxy'], 'reason': 'Flag.'}}.items():
             with self.subTest(case=label):
                 item['substitutes'] = [substitute]
-                with self.assertRaises(catalog.ProposalReferenceError) as caught:
-                    catalog.validate_proposal(p)
-                self.assertEqual(message, str(caught.exception))
-                self.assertEqual(('/construction/routes/0/substitutes/0', other),
-                                 caught.exception.locations)
+                self.assertTrue(catalog.validate_proposal(p)['references_valid'])
         item['substitutes'] = [{'questions': ['Q3'], 'kind': 'proxy',
                                 'source_ids': ['missing_column'], 'reason': 'Proxy.'}]
         with self.assertRaisesRegex(ValueError, 'Unknown source list'):
@@ -660,24 +657,24 @@ class ProvidedComparisonTests(unittest.TestCase):
                          metrics['alignment_origin'])
         self.assertEqual(4, metrics['disagreements_by_group']['employed'])
 
-    def test_a_bad_code_alignment_is_refused(self):
+    # CHANGED (2026-10-27, check audit): the two refusals of the code
+    # alignment are gone (PC-13). The test was
+    # test_a_bad_code_alignment_is_refused, and it asserted the refusals
+    # "Code alignment gives one stored code twice for one source: emp" and
+    # "Code alignment names a source outside". The alignment feeds only the
+    # count of the comparison. Owner, 2026-10-26: "Stop being so anal."
+    def test_a_code_alignment_is_a_description(self):
         p = self.proposal()
         p['preserve_and_compare']['code_alignment'].append(
             {'source_id': 'emp', 'source_codes': [1.0], 'target': 2})
-        with self.assertRaises(catalog.ProposalReferenceError) as caught:
-            catalog.validate_proposal(p)
-        # CHANGED (2026-09-30, fix 4): the location is the repeated code
-        # list, and the message names the source.
-        self.assertEqual(('/preserve_and_compare/code_alignment/3/source_codes',),
-                         caught.exception.locations)
-        self.assertIn('Code alignment gives one stored code twice for one source: emp',
-                      str(caught.exception))
+        self.assertTrue(catalog.validate_proposal(p)['references_valid'])
         p = self.proposal()
         p['preserve_and_compare']['code_alignment'].append(
             {'source_id': 'q1', 'source_codes': [1], 'target': 1})
-        with self.assertRaisesRegex(catalog.ProposalReferenceError,
-                                    'Code alignment names a source outside'):
-            catalog.validate_proposal(p)
+        self.assertTrue(catalog.validate_proposal(p)['references_valid'])
+        # The comparison still reads only the provided sources.
+        _run, report = checked(p, self.rows(11))
+        self.assertNotIn('q1', self.comparison(report)['metrics']['sources'])
 
     def test_the_metrics_hold_counts_and_names_only(self):
         _run, report = checked(self.proposal(), self.rows(11))

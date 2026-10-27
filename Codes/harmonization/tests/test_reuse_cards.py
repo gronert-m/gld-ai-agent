@@ -435,13 +435,47 @@ class IndustryReuseTests(classification.ClassificationRunCase):
         self.assertNotEqual("reused", self.task("industry_orig").get("origin"))
         self.assertIn("industry_orig", asked)
 
-    def test_a_chain_that_makes_zero_missing_goes_to_its_agent(self):
+    def test_a_chain_that_does_not_validate_still_goes_to_its_agent(self):
+        # Added (2026-10-27, check audit): the guard of a reused card holds.
+        # A blank target fails the schema, so code builds no card.
         self.check_refused(industry_chain(
-            {4510: "4510", 8530: "8530"}, missing=[0]))
+            {0: "", 4510: "4510", 8530: "8530"}, missing=[]))
 
-    def test_a_chain_that_gives_zero_another_code_goes_to_its_agent(self):
-        self.check_refused(industry_chain(
-            {0: "9999", 4510: "4510", 8530: "8530"}, missing=[]))
+    # CHANGED (2026-10-27, check audit): the zero agreement refusals of the
+    # proposal check are gone, so code builds these two reused cards. The
+    # tests were test_a_chain_that_makes_zero_missing_goes_to_its_agent and
+    # test_a_chain_that_gives_zero_another_code_goes_to_its_agent, and they
+    # asserted (check_refused) that the card goes to its agent because the
+    # proposal does not validate. Now the card shows the zero row in LOGIC,
+    # and the checker counts the lost or changed zero with a review
+    # (original_industry_zero), so code approves nothing by itself. Owner,
+    # 2026-10-26: "Stop being so anal." The owner's rule of 2026-09-27: "Zero
+    # is preserved unless cited source documentation identifies it as
+    # missing".
+    def check_flagged(self, entry, row):
+        self.write_plan(entry)
+        code, text, asked = self.run_ind()
+        self.assertEqual("done", code, text)
+        self.assertIn("IND: code built 1 reused card from the reuse plan: "
+                      "industry_orig.", text)
+        self.assertNotIn("industry_orig goes to its agent", text)
+        self.assertEqual("reused", self.task("industry_orig")["origin"])
+        self.assertRegex(text, row)
+        checker = json.loads((self.attempt("industry_orig") / "checker.json").read_text())
+        zero = next(item for item in checker["report"]["findings"]
+                    if item["check"] == "original_industry_zero")
+        self.assertEqual(("review", 1), (zero["status"], zero["metrics"]["affected_rows"]))
+        self.assertEqual("review", checker["status"])
+
+    def test_a_chain_that_makes_zero_missing_is_built_with_a_review(self):
+        self.check_flagged(industry_chain(
+            {4510: "4510", 8530: "8530"}, missing=[0]),
+            r"0 \(no label\) +1 +-> missing")
+
+    def test_a_chain_that_gives_zero_another_code_is_built_with_a_review(self):
+        self.check_flagged(industry_chain(
+            {0: "9999", 4510: "4510", 8530: "8530"}, missing=[]),
+            r'0 \(no label\) +1 +-> "9999"')
 
 
 class NoPlanTests(ReuseCase):

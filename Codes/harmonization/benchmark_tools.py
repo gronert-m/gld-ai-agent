@@ -99,7 +99,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import re
 import sys
 import textwrap
 from typing import Any, Callable, Mapping, Sequence
@@ -142,9 +141,9 @@ COMPARE_TOOLS = frozenset({SEARCH_ILOSTAT_TOOL, SEARCH_WDI_TOOL, SHARES_TOOL,
 # comparison, benchmark, official report, WDI, ILOSTAT), asks_compare and
 # compare_only are gone. They read the words of the person's message in
 # [s]. Owner, 2026-10-08: "Agree let th emodel judge by meaning not word
-# rules. please no word triggers...". _REPORT stays for the direct call
-# benchmark_compare.compare_card, which no [s] path reaches.
-_REPORT = re.compile(r"\breports?\b", re.IGNORECASE)
+# rules. please no word triggers...".
+# CHANGED (2026-10-27, check audit): _REPORT and asks_report are gone too,
+# with their only caller benchmark_compare.compare_card.
 SOURCES = ("report", "WDI", "ILOSTAT")
 COMPARISON_FILE = "comparison.json"
 # The budgets of one variable in one session (owner additions 6 and 7).
@@ -297,13 +296,6 @@ def _refused(reason: str) -> str:
 
 def _key(folder: Path | str) -> str:
     return str(Path(folder).resolve())
-
-
-def asks_report(message: Any) -> bool:
-    """True when a message names a report (Added 2026-10-03, compare).
-    CHANGED (2026-10-08, no word triggers): only the direct call
-    benchmark_compare.compare_card uses it; [s] does not."""
-    return bool(_REPORT.search(str(message or "")))
 
 
 def year_flag(used: Any, survey_year: Any) -> str | None:
@@ -2200,6 +2192,6 @@ __all__ = [
     "ALTERNATES", "COMPARISONS", "COMPARISON_FILE", "LOOKUP_BUDGET",
     "REPORT_BUDGET", "RunContext", "SessionBenchmarks", "bind_store", "card_lines",
     "clear", "context", "for_session", "needs_fetch", "register", "report_documents",
-    "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL", "asks_report",
+    "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL",
     "card_values", "record_stamp", "card_share", "card_count",
 ]

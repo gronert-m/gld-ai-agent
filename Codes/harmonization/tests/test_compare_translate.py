@@ -446,27 +446,26 @@ class IndustryOriginalTests(unittest.TestCase):
                     proposal, available_columns={"Industry"})
                 self.assertEqual("0", run(proposal, "Industry", [0])[0])
 
-    def test_a_draft_that_makes_zero_missing_or_changes_it_is_refused(self):
+    # CHANGED (2026-10-27, check audit): the agreement refusals of the zero
+    # treatment of industry_orig are gone. The test was
+    # test_a_draft_that_makes_zero_missing_or_changes_it_is_refused, and it
+    # asserted the refusals "Zero missing-code treatment and selected source
+    # disagree" and "Observed zero must be mapped to a preserved zero code",
+    # and a stop of the executor. Now the draft validates and runs as the
+    # reference do-file does. The checker counts a lost zero
+    # (original_industry_zero, review). Owner, 2026-10-26: "Stop being so
+    # anal."
+    def test_a_draft_that_makes_zero_missing_or_changes_it_runs_as_the_reference(self):
         cases = {
-            "zero missing": ({111: "111", 4711: "4711"},
-                             "Zero missing-code treatment and selected source "
-                             "disagree"),
-            "zero mapped": ({0: "9999", 111: "111", 4711: "4711"},
-                            "Observed zero must be mapped to a preserved zero "
-                            "code"),
+            "zero missing": ({111: "111", 4711: "4711"}, [None, "111"]),
+            "zero mapped": ({0: "9999", 111: "111", 4711: "4711"}, ["9999", "111"]),
         }
-        for name, (targets, words) in cases.items():
+        for name, (targets, values) in cases.items():
             with self.subTest(case=name):
                 _found, _parts, proposal = industry(chain_block(targets))
-                with self.assertRaises(Exception) as caught:
-                    schema_catalog.validate_proposal(
-                        proposal, available_columns={"Industry"})
-                self.assertIn(words, str(caught.exception))
-                with self.assertRaises(proposal_executor.ProposalExecutionError) \
-                        as stopped:
-                    run(proposal, "Industry", [0, 111])
-                self.assertIn("The industry_orig proposal failed local "
-                              "validation", str(stopped.exception))
+                schema_catalog.validate_proposal(
+                    proposal, available_columns={"Industry"})
+                self.assertEqual(values, run(proposal, "Industry", [0, 111]))
 
     def test_a_constant_industry_orig_gets_no_domain_and_no_new_refusal(self):
         """No source column gives no domain part. proposal_parts raises no
@@ -567,7 +566,17 @@ class IndustryOriginalGateTests(unittest.TestCase):
         for variable in ("male", "urban", "int_year"):
             self.assertEqual("code", cards[variable]["source"])
 
-    def test_a_reference_that_makes_zero_missing_or_changes_it_goes_to_its_agent(self):
+    # CHANGED (2026-10-27, check audit): the zero agreement refusals are
+    # gone, so the draft no longer fails its local validation in the
+    # fidelity gate. The test was
+    # test_a_reference_that_makes_zero_missing_or_changes_it_goes_to_its_agent,
+    # and it asserted the source "agent", the gate status fail with "The
+    # industry_orig proposal failed local validation", and 3 cards by code.
+    # Now the gate compares the rows, every row agrees with the reference,
+    # and code builds the card (4 cards by code). The card of the run then
+    # shows the review of a lost zero. Owner, 2026-10-26: "Stop being so
+    # anal."
+    def test_a_reference_that_makes_zero_missing_or_changes_it_goes_to_code(self):
         others = {code: str(code) for code in fx.INDUSTRY}
         cases = {"zero missing": others,
                  "zero mapped": {0: "9999", **others}}
@@ -575,13 +584,12 @@ class IndustryOriginalGateTests(unittest.TestCase):
             with self.subTest(case=name):
                 result, cards, seen = self.compare(chain_block(targets), targets)
                 card = cards["industry_orig"]
-                self.assertEqual("agent", card["source"], card)
+                self.assertEqual("code", card["source"], card)
                 self.assertEqual("chain", card["draft"]["form"])
-                self.assertEqual("fail", card["gate"]["status"])
-                self.assertIn("The industry_orig proposal failed local "
-                              "validation", card["gate"]["text"])
+                self.assertEqual("pass", card["gate"]["status"])
+                self.assertEqual(card["gate"]["rows"], card["gate"]["agree"])
                 self.assertEqual(1, len(seen))
-                self.assertEqual(3, result.counts()["card_by_code"])
+                self.assertEqual(4, result.counts()["card_by_code"])
                 # The plan is written, so harmonize-compare does not crash.
                 folder = self.root / f"out {name}"
                 compare_plan.write(result, folder)

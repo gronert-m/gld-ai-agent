@@ -16,14 +16,12 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import benchmark_compare  # noqa: E402
 import card_conversation as cc  # noqa: E402
 import reply_rules  # noqa: E402
 import section_session  # noqa: E402
@@ -86,11 +84,10 @@ class TheCardPromptTests(unittest.TestCase):
                 "codes, labels and counts that you used.",
                 "Never write a respondent value; give counts, codes, labels "
                 "and names only."),
-            "card-compare.md": (
-                "Reply with the numbers of each row: the source, the year, "
-                "the published value, ours and the gap.",
-                "Never type ours."),
         }
+        # CHANGED (2026-10-27, check audit): card-compare.md is gone with
+        # benchmark_compare, so its entry is gone from the list.
+        self.assertFalse((PROMPTS / "card-compare.md").exists())
         for name, phrases in kept.items():
             with self.subTest(prompt=name):
                 text = " ".join((PROMPTS / name).read_text(
@@ -100,23 +97,9 @@ class TheCardPromptTests(unittest.TestCase):
                     self.assertIn(phrase, text)
 
 
-class TheComparisonTests(unittest.TestCase):
-
-    def test_the_comparison_prompt_ends_with_the_block(self):
-        seen = {}
-
-        def fake_init(self, **kwargs):
-            seen.update(kwargs)
-
-        with mock.patch.object(section_session.VariableAgentSession,
-                               "__init__", fake_init):
-            benchmark_compare.CompareSession(card=None, message="compare it",
-                                             card_facts={})
-        prompt = seen["system_prompt"]
-        self.assertTrue(prompt.endswith(BLOCK + "\n"))
-        self.assertTrue(prompt.startswith(benchmark_compare.COMPARE_PROMPT.read_text(
-            encoding="utf-8").rstrip("\n")))
-        self.assertEqual(benchmark_compare.COMPARE_AGENT, seen["agent_name"])
+# CHANGED (2026-10-27, check audit): TheComparisonTests is gone with
+# benchmark_compare.CompareSession and card-compare.md. Its test was
+# test_the_comparison_prompt_ends_with_the_block.
 
 
 if __name__ == "__main__":

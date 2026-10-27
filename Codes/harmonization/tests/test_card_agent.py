@@ -261,24 +261,45 @@ class TheOneSessionTests(AgentCase):
                          [reply["status"] for reply in talk["replies"]])
         self.assertIn(card_conversation.REVISED, text)
 
-    def test_the_fill_keeps_its_budget_and_the_talk_has_none(self):
-        # 9.3 item 3, the rule of the slot in both directions. A slot whose
-        # submission and two repairs are used has no path left in a fill
-        # (talk_budget False), and it has one in the talk.
+    # CHANGED (2026-10-27, check audit): the fill has no budget of one
+    # submission and two repairs either. The test was
+    # test_the_fill_keeps_its_budget_and_the_talk_has_none, and it asserted
+    # that a fill slot (talk_budget False) whose submission and two repairs
+    # are used has no path left. Now every slot with a waiting draft has a
+    # path, and the progress rule decides. Owner, 2026-10-26: "Stop being so
+    # anal."
+    def test_no_slot_has_a_budget_and_the_progress_rule_counts_the_errors(self):
         slot = object.__new__(section_session.VariableAgentSession)
         slot.accepted_persisted = False
+        slot.request_audit_failed = False
         slot.submission_attempted = True
         slot.repair_attempts = 2
         slot._error_counts = [3, 3, 3]
+        slot._talk_lowest = None
+        slot._talk_faults = set()
         slot.draft = type("Draft", (), {"has_draft": True, "is_valid": False})()
-        slot.talk_budget = False
-        slot._refresh_valid_path()
-        self.assertTrue(slot.no_valid_path_remaining)
-        self.assertFalse(slot._repair_allowed())
-        slot.talk_budget = True
         slot._refresh_valid_path()
         self.assertFalse(slot.no_valid_path_remaining)
         self.assertTrue(slot._repair_allowed())
+        self.assertFalse(hasattr(slot, "talk_budget"))
+
+        def failure(count, *locations):
+            slot._error_counts.append(count)
+            return slot._failure_progress(type("Error", (), {"locations": locations})())
+
+        # The first failure, a lower count and the same count at a new place
+        # are progress. The same count at the same place, and a higher
+        # count, are no progress.
+        self.assertTrue(failure(40, "/a"))
+        self.assertTrue(failure(39, "/a"))
+        self.assertTrue(failure(39, "/b"))
+        self.assertFalse(failure(39, "/a"))
+        self.assertFalse(failure(41, "/c"))
+        self.assertTrue(failure(1, "/c"))
+        # A closed audit closes the slot.
+        slot.request_audit_failed = True
+        slot._refresh_valid_path()
+        self.assertTrue(slot.no_valid_path_remaining)
 
     def test_three_failed_repairs_with_the_same_fault_stop_the_message(self):
         # 9.3 item 4. (C) A submission with a fault, then repairs that keep

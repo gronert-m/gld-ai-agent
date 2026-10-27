@@ -20,6 +20,88 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Fewer checks of little value, and one progress rule in place of the repair budget (hash: pending)
+
+What changed: the harmonization run lost checks that changed no number, and
+the agents lost their budget of one submission and two repairs.
+
+- The fill, the talk of [s] and the find have no budget of submissions and
+  repairs. An agent can submit and repair as often as it needs inside the
+  request limit. A failed submission or repair counts as progress only when
+  it leaves fewer errors, or the same number of errors at other places.
+  Three requests in a row with no progress stop the session, as before, and
+  the request limits do not change. The find counts every error, also above
+  40. A submission that the transport refuses no longer closes its
+  variable.
+- One answer of the runtime names every reference fault of a submission,
+  with their count, for example "3 faults: ...". So a repair that fixes one
+  fault shows progress.
+- Code writes the list of dependencies from the proposal. It adds each GLD
+  variable that the proposal uses and drops each name that nothing uses. A
+  used result with no approval is refused as before, and a derived source
+  that is no GLD variable still gets the repair "change its kind to
+  raw_answer".
+- The runtime no longer refuses a proposal whose descriptive fields
+  disagree: the substitutes of a route, the classification candidates and
+  their digit levels, the zero treatment of industry_orig and the code
+  alignment of a comparison. These fields never reach the do-file. The
+  unknown ids that the executor or a kept rule needs are still refused.
+- A revision that clears the label flag and leaves a partial proposal with
+  no limitation gets the status proposed from code, and the runtime
+  accepts it.
+- A formula has no cap of 8 terms, 6 levels or 24 nodes. The bound of 1e15
+  on a number and the rules of a multiplication or a division by 0 stay.
+  The bounds of Stata itself take the place of the caps, because Stata
+  refuses a large expression with r(130) "expression too long". The
+  runtime refuses a formula, with a repair, when its Stata line costs more
+  than Stata runs, holds more than 300 distinct numbers, or has a minimum
+  or a maximum of more than 250 terms. The limits come from tests on Stata
+  19 MP. An add of 800 columns runs, and the runtime refuses an add of 801
+  columns. Stata writes each term of a minimum or a maximum two times. So 6
+  levels of a minimum inside a maximum run, and the runtime refuses 7
+  levels.
+- The checker lost the finding evidence (the counts of the quotes), the
+  fixed line education_completion, and seven checks that never ran because
+  no caller gave their context. classification_inventory and
+  original_industry_zero give review with the names or the count, and
+  [a] stays open. With no saved find, classification_inventory gives no line.
+  original_industry_zero also counts a zero that becomes another code, for
+  example 9999, because the proposal check no longer refuses that mapping.
+  A reused industry_orig card that loses or changes the zero is now built
+  by code and shows to you with this review. Before, it went to its agent.
+- The export keeps a stale approval when its replay gives the approved
+  result. report.md lists it under "Stale approvals" with the inputs that
+  changed. A replay that gives another result still keeps the block out.
+- The automatic repair of the export allows every expression and egen
+  function. The list of commands, the ban on the file functions and the
+  check of every value stay.
+- `--section` with `--plan-only` shows the page of the section with the
+  plan-only prompt. A yes confirms the dataset and stops.
+- The yes of the plan page writes plan.json through a new temporary name
+  each time. A file that a crash left no longer stops the yes. A link at the
+  temporary name is still refused.
+- The talk of [s] offers write_readme also when the survey has no
+  readiness metadata folder. The change record then goes to
+  Work/harmonization.
+- The dead word rule of the stored comparison is gone: compare_card, its
+  prompt and the word lists. Nothing called them. The token question of a
+  comparison in [s] stays.
+
+Why: the owner asked for this audit on 2026-10-26: "I really think we have
+a lot of checkers that don't make sense. And it just prevents us from being
+efficient... Stop being so anal." His rule is "checks flag, never block".
+The checks that protect the execution, the respondent data, the consent to
+a paid step and the security stay.
+
+What you see differently: fewer cards end as "not finished" after one bad
+repair. A card of industrycat_isic, occup_isco or industry_orig no longer
+refuses [a] for a missing candidate or a lost zero. The export publishes a
+do-file that has a stale approval. `--section GEO --plan-only` works. The
+next run asks the resume question once for the agents of the number
+variables, because their output schemas changed (a formula has no cap of
+terms now). A formula of more than 8 terms passes, and a formula that Stata
+cannot run gets a repair that names the bound of Stata.
+
 ## The checks skip the parts that you directed, and your caveats go in the do-file (hash: pending)
 
 What changed: when you tell the card agent how to code a part, code now
