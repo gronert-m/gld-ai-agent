@@ -922,9 +922,38 @@ def read_code(status: str | None) -> str:
     return READ_CODES.get(status or "", "??")
 
 
+def intake_file(doc_dir: Path | str, name: str) -> Path | None:
+    """The file of this name that the intake takes in, or None.
+
+    The intake reads the top of Doc first, then Doc/Questionnaires, then
+    Doc/Technical (intake.scan). A name in two of these places is a row of
+    the first place only, so a waiver binds to that one file. The intake
+    never reads a symlink in a subfolder, so this function skips it too.
+    Added 2026-10-27 (check audit).
+    """
+    doc_dir = Path(doc_dir)
+    top = doc_dir / name
+    if top.is_file():
+        return top
+    for rel in (QUESTIONNAIRES, TECHNICAL):
+        candidate = doc_dir / Path(rel).name / name
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    return None
+
+
+def _waiver_file(root: Path, doc_dir: Path, entry: dict[str, Any]
+                 ) -> Path | None:
+    """The file of one waiver entry, when the intake takes that file in."""
+    target = root / str(entry.get("target") or "")
+    if not target.is_file():
+        return None
+    return target if intake_file(doc_dir, target.name) == target else None
+
+
 def load_waivers(waivers_path: Path | str | None,
                  doc_dir: Path | str) -> dict[str, str]:
-    """{file name at the top of Doc: reason} for the ACTIVE waivers.
+    """{file name: reason} for the ACTIVE waivers.
 
     Waivers are the agent's waive tool's records in metadata/waivers.json:
     a person looked at a finding and set it aside, with a reason ("this is
@@ -934,6 +963,15 @@ def load_waivers(waivers_path: Path | str | None,
     a finding about content nobody has looked at. The rule mirrors
     survey_tools.waiver_status, and a test writes through the real waive
     tool so the two cannot drift apart.
+
+    CHANGED (2026-10-27, check audit): a waiver counted only for a file
+    directly in Doc. The intake also takes in a file from Doc/Questionnaires
+    or Doc/Technical whose name does not follow the convention, so the
+    waive tool said "waiver recorded" and the verdict did not count it. A
+    waiver now counts for every file that the intake takes in, at its own
+    place (intake_file). The rows are keyed by the file name, so the key
+    stays the file name. The owner: "Override that! I'm already telling you
+    what to do."
     """
     if not waivers_path:
         return {}
@@ -956,8 +994,8 @@ def load_waivers(waivers_path: Path | str | None,
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        target = root / str(entry.get("target") or "")
-        if target.parent != doc_dir or not target.is_file():
+        target = _waiver_file(root, doc_dir, entry)
+        if target is None:
             continue
         try:
             if sha256_file(target) != entry.get("sha256"):
@@ -978,9 +1016,11 @@ def voided_waivers(waivers_path: Path | str | None,
     with no word about the decision that used to cover it. This names
     those, so the run can log them and the screen can explain the return.
 
-    A waiver whose file is GONE from the top of Doc is not voided here:
+    A waiver whose file is GONE from its place is not voided here:
     filing and archiving both remove files legitimately, and calling a
     settled file's waiver "dead" would flag the pipeline's own work.
+    CHANGED (2026-10-27, check audit): the places are the places of
+    load_waivers, the top of Doc, Doc/Questionnaires and Doc/Technical.
     """
     if not waivers_path:
         return {}
@@ -1002,8 +1042,8 @@ def voided_waivers(waivers_path: Path | str | None,
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        target = root / str(entry.get("target") or "")
-        if target.parent != doc_dir or not target.is_file():
+        target = _waiver_file(root, doc_dir, entry)
+        if target is None:
             continue
         try:
             if sha256_file(target) != entry.get("sha256"):

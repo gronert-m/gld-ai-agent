@@ -34,6 +34,14 @@ import readiness_chat  # noqa: E402
 import survey_tools  # noqa: E402
 from survey_tools import SurveyTools  # noqa: E402
 
+# CHANGED (2026-10-27, check audit build): every temporary folder of this
+# file ends in "-test". A random temporary name can end in "_m", about one
+# name in 1,369, and survey_tools._names_survey_folder takes a folder whose
+# name ends in _m as a master folder. Then the root of a test is "inside"
+# one survey, and a test of a folder of many surveys failed now and then.
+# No assertion changed.
+TMP_SUFFIX = "-test"
+
 RULE = ("An Archive folder sits directly inside the folder of the files it "
         "holds: Data/Original/Archive, Data/Stata/Archive, "
         "Doc/Technical/Archive or Doc/Questionnaires/Archive.")
@@ -92,7 +100,7 @@ class ManyCase(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(suffix=TMP_SUFFIX)
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.many = self.base / "many"
@@ -363,7 +371,7 @@ class TestAFolderOfManySurveysWithAnInsideName(unittest.TestCase):
     NAMES = ("Data", "Work", "Archive", "Doc")
 
     def make(self, name: str) -> tuple[Path, Path, SurveyTools]:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(suffix=TMP_SUFFIX)
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         root = base / name
@@ -470,7 +478,7 @@ class TestCreateFolderInOneSurvey(unittest.TestCase):
     """A chat rooted at a survey folder knows its one survey."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(suffix=TMP_SUFFIX)
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         self.survey = base / "GEO_2024_LFS"

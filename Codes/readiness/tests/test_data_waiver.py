@@ -410,27 +410,97 @@ class TestAHeldFileIsNotWaived(Case):
         self.assertEqual([], s.store())
 
 
-class TestOnlyAFileInDataOriginal(Case):
+# CHANGED (2026-10-27, check audit): the class was TestOnlyAFileInDataOriginal.
+# A waiver on a file in Data/Stata gave "Nothing was waived" and asked
+# nothing. The owner: "Override that! I'm already telling you what to do."
+# The file now moves into Data/Stata/Archive, as a file in Data/Original
+# moves into Data/Original/Archive. The other places keep one plain line,
+# which now says first where waive works.
+class TestOnlyAFileInDataOriginalOrDataStata(Case):
 
     def no_question(self, prompt: str) -> str:
         raise AssertionError("no question may be asked")
 
-    def test_a_file_in_data_stata_is_not_waived(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_file_in_data_stata_is_not_waived. It asserted the refusal, no
+    # panel, no record and no move. The new behavior: one panel, one typed
+    # yes, the move into Data/Stata/Archive and the record of the reason.
+    def test_a_file_in_data_stata_moves_to_its_archive(self):
         s = self.make()
-        out = s.waive(f"{MASTER}/Data/Stata/LFS_2019.dta",
+        source = s.stata / "LFS_2019.dta"
+        before = sha(source)
+        shown_from = f"{MASTER}/Data/Stata/LFS_2019.dta"
+        shown_to = f"{MASTER}/Data/Stata/Archive/LFS_2019.dta"
+        asked: list[str] = []
+        out = s.waive(shown_from, "a second copy of the survey",
+                      confirm=lambda prompt: asked.append(prompt) or "yes")
+        self.assertEqual(["  Type yes to waive and move this file: "], asked)
+        self.assertTrue(out.startswith(
+            f"waived and moved: {shown_from} -> {shown_to}."), out)
+        self.assertFalse(source.exists())
+        self.assertEqual(before, sha(s.stata / "Archive" / "LFS_2019.dta"))
+        panel = s.panels[0]
+        self.assertIn(f"  to    : {shown_to}", panel)
+        self.assertEqual(survey_tools.DATA_WAIVER_NOTE_OF.format(
+            archive="Data/Stata/Archive"), panel[-1])
+        [entry] = s.store()
+        self.assertEqual("Data/Stata/Archive/LFS_2019.dta", entry["target"])
+        self.assertEqual("Data/Stata/LFS_2019.dta", entry["moved_from"])
+        self.assertEqual(before, entry["sha256"])
+        self.assertEqual("a second copy of the survey", entry["reason"])
+        self.assertEqual([("waive and move", shown_from, shown_to)],
+                         [(c["action"], c["from"], c["to"])
+                          for c in s.changes() if c["action"] != "create folder"])
+        # The verdict names the moved file with the reason.
+        self.assertIn(
+            f"LFS_2019.dta: waived by you on {today()} and moved to "
+            "Data/Stata/Archive: a second copy of the survey.",
+            s.decide().caveats)
+
+    def test_a_name_clash_in_the_stata_archive_takes_a_number(self):
+        s = self.make()
+        archive = s.stata / "Archive"
+        archive.mkdir()
+        (archive / "LFS_2019.dta").write_bytes(b"an older invented copy")
+        out = s.waive(f"{MASTER}/Data/Stata/LFS_2019.dta", "a spare copy")
+        self.assertTrue(out.startswith("waived and moved: "), out)
+        self.assertEqual(b"an older invented copy",
+                         (archive / "LFS_2019.dta").read_bytes())
+        names = sorted(p.name for p in archive.iterdir())
+        self.assertEqual(2, len(names), names)
+        [entry] = s.store()
+        self.assertNotEqual("Data/Stata/Archive/LFS_2019.dta", entry["target"])
+        self.assertTrue(entry["target"].startswith("Data/Stata/Archive/"))
+        self.assertTrue((s.master / entry["target"]).is_file())
+
+    def test_a_no_moves_nothing_in_data_stata(self):
+        s = self.make()
+        out = s.waive(f"{MASTER}/Data/Stata/LFS_2019.dta", answer="no")
+        self.assertIn("nothing was waived and nothing moved", out)
+        self.assertTrue((s.stata / "LFS_2019.dta").is_file())
+        self.assertFalse((s.stata / "Archive").exists())
+        self.assertEqual([], s.store())
+
+    def test_a_file_in_another_data_folder_is_not_waived(self):
+        s = self.make()
+        extra = s.master / "Data" / "Additional Data"
+        extra.mkdir()
+        (extra / "rates.csv").write_text("year,rate\n2019,5\n")
+        out = s.waive(f"{MASTER}/Data/Additional Data/rates.csv",
                       confirm=self.no_question)
         self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(
-            name="LFS_2019.dta"), out)
-        self.assertEqual(
-            "Nothing was waived: a waiver applies to a data file in "
-            "Data/Original only. To take LFS_2019.dta out of the checks, move "
-            "it to the Archive of its own folder, Data/Original/Archive or "
-            "Data/Stata/Archive, with move_file.", out)
+            name="rates.csv", where="Data/Additional Data"), out)
+        self.assertTrue(out.startswith("The waive tool works on a data file "
+                                       "in Data/Original or Data/Stata"), out)
         self.assertEqual([], s.panels)
-        self.assertTrue((s.stata / "LFS_2019.dta").is_file())
+        self.assertTrue((extra / "rates.csv").is_file())
         self.assertEqual([], s.store())
         self.assertEqual([], s.changes())
 
+    # CHANGED (2026-10-27, check audit): the answer was "Nothing was waived:
+    # old.sav is already in an archive, and no check reads a file there. A
+    # waiver applies to a data file in Data/Original only." The last
+    # sentence named Data/Original only. Nothing else changed.
     def test_a_file_already_in_an_archive_is_not_waived(self):
         s = self.make()
         s.archive.mkdir()
@@ -438,23 +508,37 @@ class TestOnlyAFileInDataOriginal(Case):
         old.write_bytes(b"invented")
         out = s.waive(f"{MASTER}/Data/Original/Archive/old.sav",
                       confirm=self.no_question)
-        self.assertEqual("Nothing was waived: old.sav is already in an "
-                         "archive, and no check reads a file there. A waiver "
-                         "applies to a data file in Data/Original only.", out)
+        self.assertEqual("old.sav is already in an archive, and no check "
+                         "reads a file there, so nothing was waived and "
+                         "nothing moved. The waive tool works on a data file "
+                         "in Data/Original or Data/Stata of the master "
+                         "folder.", out)
         self.assertTrue(old.is_file())
         self.assertEqual([], s.store())
 
+    # CHANGED (2026-10-27, check audit): the answer started with "Nothing
+    # was waived" and named Data/Original only. It now says first where the
+    # waive tool works and then where the file is. Nothing is asked, waived
+    # or moved, as before.
     def test_a_data_file_in_the_harmonized_folder_is_not_waived(self):
         s = self.make()
         # The GLD name of a harmonized folder: <master>_V01_A_GLD.
-        other = s.survey / f"{MASTER}_V01_A_GLD" / "Data" / "Original"
-        other.mkdir(parents=True)
-        (other / "x.sav").write_bytes(b"invented")
-        out = s.waive(f"{MASTER}_V01_A_GLD/Data/Original/x.sav",
-                      confirm=self.no_question)
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="x.sav"),
-                         out)
-        self.assertTrue((other / "x.sav").is_file())
+        for folder in ("Original", "Harmonized"):
+            with self.subTest(folder=folder):
+                other = s.survey / f"{MASTER}_V01_A_GLD" / "Data" / folder
+                other.mkdir(parents=True)
+                (other / "x.sav").write_bytes(b"invented")
+                out = s.waive(f"{MASTER}_V01_A_GLD/Data/{folder}/x.sav",
+                              confirm=self.no_question)
+                self.assertEqual(
+                    "The waive tool works on a data file in Data/Original or "
+                    "Data/Stata of the master folder, and on a document in "
+                    f"Doc. x.sav is in Data/{folder} of the harmonized "
+                    "folder, so nothing was waived and nothing moved. To set "
+                    "x.sav aside, move it with move_file.", out)
+                self.assertFalse(out.startswith("Nothing was waived"))
+                self.assertTrue((other / "x.sav").is_file())
+                self.assertEqual([], s.store())
 
     def test_a_document_keeps_its_waiver_and_does_not_move(self):
         s = self.make()

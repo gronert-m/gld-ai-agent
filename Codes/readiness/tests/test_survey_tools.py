@@ -396,16 +396,30 @@ class TestReviewLoopTools(unittest.TestCase):
         # "the waived data file is only in Original". A waiver on a file in
         # Data/Stata is not done: one plain line, and nothing is recorded.
         # The fault stays visible after it, as before.
+        # CHANGED (2026-10-27, check audit): the waiver on a.csv in
+        # Data/Stata was refused, and nothing was recorded. It now moves
+        # a.csv into Data/Stata/Archive with the reason (the owner:
+        # "Override that! I'm already telling you what to do."). The last
+        # data-check record still holds the finding, so the verdict stays
+        # needs_human and names the moved file. The fault stays visible and
+        # the answer copies no row text, as before.
         out = self.tools.waive("Data/Stata/a.csv", "known benign",
                                confirm=lambda _: "yes")
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="a.csv"),
-                         out)
-        self.assertEqual([], self.tools.load_waivers())
+        self.assertTrue(out.startswith(
+            "waived and moved: Data/Stata/a.csv -> Data/Stata/Archive/a.csv."),
+            out)
+        [entry] = self.tools.load_waivers()
+        self.assertEqual("Data/Stata/Archive/a.csv", entry["target"])
         second = json.loads(self.tools.assess_readiness())
         self.assertEqual(second["verdict"], "needs_human")
+        self.assertTrue(any("1 dataset name(s) disagreed between the copies"
+                            in u for u in second["unresolved"]))
         self.assertEqual([], second["waivers_not_counted"])
-        self.assertEqual([], second["waivers_used"])
-        self.assertEqual([], second["caveats"])
+        self.assertEqual(["Data/Stata/Archive/a.csv"], second["waivers_used"])
+        self.assertEqual(1, len(second["caveats"]))
+        self.assertIn("a.csv: waived by you on ", second["caveats"][0])
+        self.assertIn("moved to Data/Stata/Archive: known benign.",
+                      second["caveats"][0])
         self.assertFalse(any("wage mean" in u for u in second["unresolved"]))
         saved = (self.meta / "readiness_assessment.json").read_text()
         self.assertNotIn("wage mean", saved)
@@ -635,21 +649,35 @@ class TestReviewFixes(unittest.TestCase):
     # Original"), so a waiver on b.csv or a.csv in Data/Stata is not done:
     # each answer is the plain line, and nothing is recorded. Both assess
     # calls still say needs_human.
+    # CHANGED (2026-10-27, check audit): both waivers in Data/Stata were
+    # refused. A waiver on a file in Data/Stata now moves that file into
+    # Data/Stata/Archive (the owner: "Override that! I'm already telling you
+    # what to do."). The rule of the test holds in the new form: the
+    # waiver on b.csv moves b.csv only, a.csv stays, and the store names
+    # b.csv only. Both assess calls still say needs_human.
     def test_a_waiver_on_one_file_cannot_silence_another(self):
+        stata = self.survey / "Data" / "Stata"
         out = self.tools.waive("Data/Stata/b.csv", "b is fine",
                                confirm=lambda _: "yes")
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="b.csv"),
-                         out)
+        self.assertTrue(out.startswith("waived and moved: Data/Stata/b.csv"),
+                        out)
+        self.assertTrue((stata / "a.csv").is_file())
+        self.assertFalse((stata / "b.csv").exists())
+        self.assertEqual(["Data/Stata/Archive/b.csv"],
+                         [e["target"] for e in self.tools.load_waivers()])
         out = json.loads(self.tools.assess_readiness())
         self.assertEqual(out["verdict"], "needs_human")
+        self.assertEqual(["Data/Stata/Archive/b.csv"], out["waivers_used"])
         out = self.tools.waive("Data/Stata/a.csv", "a reviewed",
                                confirm=lambda _: "yes")
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="a.csv"),
-                         out)
+        self.assertTrue(out.startswith("waived and moved: Data/Stata/a.csv"),
+                        out)
         out = json.loads(self.tools.assess_readiness())
         self.assertEqual(out["verdict"], "needs_human")
         self.assertEqual([], out["waivers_not_counted"])
-        self.assertEqual([], self.tools.load_waivers())
+        self.assertEqual(["Data/Stata/Archive/a.csv",
+                          "Data/Stata/Archive/b.csv"],
+                         sorted(e["target"] for e in self.tools.load_waivers()))
 
     # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
     # a data file now applies only to a file in Data/Original, and it moves

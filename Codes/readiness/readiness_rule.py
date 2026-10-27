@@ -17,23 +17,28 @@ A survey is ready when three things are true:
   2. The last doc check left no classified document unfiled.
   3. The waivers that the last doc check applied are still the active
      waivers. A waiver counts only where a check applies it: the doc
-     check applies a waiver to a file directly in Doc.
+     check applies a waiver to each file that its intake takes in, at the
+     top of Doc, in Doc/Questionnaires or in Doc/Technical.
 
-A waiver on a data file applies only to a file in Data/Original, and it
-moves the file into Data/Original/Archive (survey_tools.waive). No check
-reads an archive (survey_paths.is_archived), so the rule needs no list of
-waived files: the next data-check run does not see the file. The verdict
-names each moved file in ``caveats`` with its reason. CHANGED
-(2026-10-15, data waiver): data-check read no waiver, and a waiver on a
-data file settled nothing. The owner, 2026-10-15: "the waived data file is
-only in Original... and the waived data file goes to Archive, that should
-be ensured... so tahat it doesnt affect harmonization-prep".
+A waiver on a data file applies to a file in Data/Original or Data/Stata,
+and it moves the file into the Archive of its own folder
+(survey_tools.waive). No check reads an archive (survey_paths.is_archived),
+so the rule needs no list of waived files: the next data-check run does
+not see the file. The verdict names each moved file in ``caveats`` with
+its reason. CHANGED (2026-10-15, data waiver): data-check read no waiver,
+and a waiver on a data file settled nothing. The owner, 2026-10-15: "the
+waived data file is only in Original... and the waived data file goes to
+Archive, that should be ensured... so tahat it doesnt affect
+harmonization-prep". CHANGED (2026-10-27, check audit): a waiver on a
+file in Data/Stata moves it into Data/Stata/Archive, and a waiver on a
+document in Doc/Questionnaires or Doc/Technical counts. The owner:
+"Override that! I'm already telling you what to do."
 
 The module writes nothing. It never reads readiness_assessment.json or
 any other saved verdict. It reads the two run logs, waivers.json, the
-names of the files directly in Doc and the names of the waived files in
-Data/Original/Archive. The doc check's own waiver functions
-hash the waived files directly in Doc, which is the only file content
+names of the waived files in Doc and its two subfolders and the names of
+the waived files in the data archives. The doc check's own waiver
+functions hash the waived files in Doc, which is the only file content
 that this module causes to be read.
 
 It never imports run_harmonization_prep or survey_tools: prep imports
@@ -68,6 +73,11 @@ DATA_STOP_WORDS = {
 }
 
 READY, NEEDS_HUMAN, NOT_READY = "ready", "needs_human", "not_ready"
+
+# The folders of the files that the intake of the doc check takes in, as a
+# waiver target names them. A waiver counts on a file in these folders
+# only. Added 2026-10-27 (check audit): before, only "Doc" counted.
+DOC_WAIVER_FOLDERS = ("Doc", "Doc/Questionnaires", "Doc/Technical")
 _STRENGTH = {READY: 0, NEEDS_HUMAN: 1, NOT_READY: 2}
 
 # The text of the chat's assess_readiness answer, field "rule".
@@ -85,17 +95,28 @@ RULE_TEXT = ("ready = the last data-check run says OK, the last doc check "
 # start. A waiver on a data file in Data/Original now moves the file to
 # Data/Original/Archive. WHY_DATA is for a recorded data waiver that moved
 # nothing, such as a waiver from before this change.
-WHY_DATA = ("this waiver moved nothing, so it changes nothing. A waiver "
-            "applies to a data file in Data/Original only, and it moves the "
-            "file to Data/Original/Archive. Or move the file to the Archive "
-            "of its own folder, Data/Original/Archive or Data/Stata/Archive.")
+# CHANGED (2026-10-27, check audit): WHY_DATA said that a waiver applies
+# to a data file in Data/Original only. A waiver on a file in Data/Stata
+# now moves it too. WHY_SUBFOLDER said that the doc check reads waivers
+# only for files directly in Doc, and WHY_SETTLED said "directly in Doc".
+# The doc check now counts a waiver on each file that its intake takes in.
+# WHY_SHADOWED is new: the intake reads one file of each name. The owner:
+# "Override that! I'm already telling you what to do."
+WHY_DATA = ("this waiver moved nothing, so it changes nothing. A waiver on "
+            "a data file in Data/Original or Data/Stata moves the file to "
+            "the Archive of its own folder, Data/Original/Archive or "
+            "Data/Stata/Archive.")
 # A waiver that moved a data file, whose file is not in the archive now.
 WHY_DATA_GONE = ("the waived file is no longer in the archive, so the "
                  "waiver changes nothing.")
-WHY_SUBFOLDER = "the doc check reads waivers only for files directly in Doc."
+WHY_SUBFOLDER = ("the doc check reads waivers only for the files in Doc, "
+                 "Doc/Questionnaires and Doc/Technical.")
+WHY_SHADOWED = ("the doc check reads another file of the same name, at the "
+                "top of Doc or in Doc/Questionnaires, so this waiver changes "
+                "nothing.")
 WHY_VOID = "void: the file changed after the waiver."
-WHY_SETTLED = ("settled: the file is no longer directly in Doc (filed or "
-               "archived).")
+WHY_SETTLED = ("settled: the file is no longer at the place of the waiver "
+               "(filed or archived).")
 WHY_NEWER = "newer than the last doc check. Run the doc check."
 WHY_NO_DOC = "no Doc folder was found."
 WHY_NO_TOOLS = "the check tools could not be loaded."
@@ -104,12 +125,16 @@ WHY_NO_TOOLS = "the check tools could not be loaded."
 STEP_RUN_READINESS = "Run harmonization-readiness on the survey."
 STEP_NO_DTA = ("Put a .dta in Data/Stata, or let harmonization-readiness "
                "convert the sources.")
+# CHANGED (2026-10-27, check audit): the conversion step ended with "A
+# helper table that the converter skips passes only with --force for now."
+# The converter plans a helper table like any other source now, so the
+# sentence is gone. The formats step said that a waiver works on a file in
+# Data/Original only. The owner: "checks flag, never block".
 STEP_BY_STOP = {
     "conversions_needed": (
         "Convert each file: harmonization-readiness converts with Stata. Or "
         "move a file the survey does not need to the Archive of its own "
-        "folder, Data/Original/Archive or Data/Stata/Archive. A helper "
-        "table that the converter skips passes only with --force for now."),
+        "folder, Data/Original/Archive or Data/Stata/Archive."),
     "names_disagreed": (
         "Read data_check.md for each name. Keep the right copy, and move the "
         "other copy to the Archive of its own folder, Data/Original/Archive "
@@ -119,11 +144,11 @@ STEP_BY_STOP = {
     # 2026-10-15: "the waived data file goes to Archive". A waiver with
     # the person's reason now moves the file out of the checks.
     "formats_not_read": (
-        "Waive each file in Data/Original that no reader opens and that "
-        "the survey does not need, with your reason (waive in the chat). "
-        "The waiver moves the file to Data/Original/Archive, which no "
-        "check reads. Move such a file in Data/Stata to "
-        "Data/Stata/Archive."),
+        "Waive each file in Data/Original or Data/Stata that no reader "
+        "opens and that the survey does not need, with your reason (waive "
+        "in the chat). The waiver moves the file to the Archive of its own "
+        "folder, Data/Original/Archive or Data/Stata/Archive, which no "
+        "check reads."),
     "duplicate_file_groups": (
         "Move the extra copy in each duplicate group to the Archive of its "
         "own folder, Data/Original/Archive or Data/Stata/Archive."),
@@ -137,16 +162,20 @@ _STEP_ORDER = ("conversions_needed", "names_disagreed", "names_not_checked",
                "possible_variant_groups")
 # CHANGED (2026-10-15, data waiver): the step said that data-check reads no
 # waiver, so a waiver on a data file does not let harmonization-prep start.
-STEP_DATA_WAIVERS = ("A waiver applies to a data file in Data/Original only. "
-                     "It moves the file to Data/Original/Archive, which no "
-                     "check reads, and the verdict names the file with your "
-                     "reason.")
+# CHANGED (2026-10-27, check audit): the step said "in Data/Original only".
+STEP_DATA_WAIVERS = ("A waiver on a data file in Data/Original or Data/Stata "
+                     "moves the file to the Archive of its own folder, which "
+                     "no check reads, and the verdict names the file with "
+                     "your reason.")
 STEP_RERUN_DATA = "Rerun data-check (rerun_check in the chat)."
 STEP_BLOCKED = ("Fix the block. For a duplicate, archive it "
                 "(apply_proposed_action in the chat). A waiver never clears "
                 "a block.")
-STEP_REVIEW = ("Settle each open document: file it, fix it, or waive a file "
-               "directly in Doc that needs a person.")
+# CHANGED (2026-10-27, check audit): the step said "waive a file directly
+# in Doc". A waiver on a document in Doc/Questionnaires or Doc/Technical
+# counts now.
+STEP_REVIEW = ("Settle each open document: file it, fix it, or waive a "
+               "document that needs a person.")
 STEP_FILE = ("File each document: apply_proposed_action in the chat, or "
              "answer yes to the filing in harmonization-readiness.")
 STEP_RERUN_DOC = ("Run the doc check again: run_doc_check in the readiness "
@@ -466,7 +495,7 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
         # which waivers that run applied.
         recorded = None
     needs_tools = doc_dir is not None and any(
-        isinstance(entry, dict) and _waiver_parent(entry) == "Doc"
+        isinstance(entry, dict) and _waiver_parent(entry) in DOC_WAIVER_FOLDERS
         for entry in entries)
     tools = _load_doc_check() if needs_tools else None
     active: dict[str, str] = {}
@@ -501,20 +530,27 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
                 continue
             else:
                 why = WHY_DATA_GONE
-        elif parent != "Doc":
+        # CHANGED (2026-10-27, check audit): a waiver counted only on a
+        # file directly in Doc. It now counts on each file that the intake
+        # of the doc check takes in (doc_check.intake_file). The owner:
+        # "Override that! I'm already telling you what to do."
+        elif parent not in DOC_WAIVER_FOLDERS:
             why = WHY_SUBFOLDER
         elif doc_dir is None:
             why = WHY_NO_DOC
-        elif not (doc_dir / name).is_file():
+        elif not _doc_file(doc_dir, target).is_file():
             why = WHY_SETTLED
+        elif (tools is not None
+              and tools.intake_file(doc_dir, name)
+              != _doc_file(doc_dir, target)):
+            why = WHY_SHADOWED
         elif name in voided:
             why = WHY_VOID
         elif tools is None or name not in active:
             why = WHY_NO_TOOLS
         elif recorded is None or name in recorded:
-            shown = f"Doc/{name}"
-            if shown not in result.waivers_used:
-                result.waivers_used.append(shown)
+            if target not in result.waivers_used:
+                result.waivers_used.append(target)
             continue
         else:
             why = WHY_NEWER
@@ -522,16 +558,33 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
         if item not in result.waivers_not_counted:
             result.waivers_not_counted.append(item)
     # The active set is known when the store reads, Doc is found, and the
-    # doc tools loaded or no waiver sits directly in Doc. With no waiver
-    # directly in Doc, the active set is empty.
+    # doc tools loaded or no waiver sits in Doc. With no waiver in Doc,
+    # the active set is empty.
     known = (not store_error and doc_dir is not None
              and (tools is not None or not needs_tools))
     if recorded is not None and doc_entry is not None and known:
         changed = sorted(set(active) ^ {str(name) for name in recorded})
         if changed:
+            # The place of each name, from the store. The entry of the file
+            # that the intake reads wins over a shadowed entry of the same
+            # name. A name with no entry (a revoked waiver) is shown at the
+            # top of Doc, as before.
+            places: dict[str, str] = {}
+            for entry in entries:
+                if (not isinstance(entry, dict)
+                        or _waiver_parent(entry) not in DOC_WAIVER_FOLDERS):
+                    continue
+                target = _waiver_target(entry)
+                name = PurePosixPath(target).name
+                if (tools is not None and tools.intake_file(doc_dir, name)
+                        == _doc_file(doc_dir, target)):
+                    places[name] = target
+                else:
+                    places.setdefault(name, target)
             result.other_reasons.append(
                 "the waivers changed after the last doc check: "
-                + ", ".join(f"Doc/{name}" for name in changed))
+                + ", ".join(places.get(name, f"Doc/{name}")
+                            for name in changed))
             result._raise(NEEDS_HUMAN)
             rerun = True
     if store_error:
@@ -617,6 +670,14 @@ def _waiver_target(entry: dict[str, Any]) -> str:
 def _waiver_parent(entry: dict[str, Any]) -> str:
     """The folder of a waiver target, relative to the folder that holds Doc."""
     return str(PurePosixPath(_waiver_target(entry)).parent)
+
+
+def _doc_file(doc_dir: Path, target: str) -> Path:
+    """The file of a doc waiver target such as Doc/Technical/x.csv.
+
+    The first part of the target names the Doc folder itself, so the rest
+    is joined under ``doc_dir``. Added 2026-10-27 (check audit)."""
+    return doc_dir.joinpath(*PurePosixPath(target).parts[1:])
 
 
 def decide_readiness(metadata_dir: Path | str, survey: Path | str,

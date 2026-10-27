@@ -159,10 +159,30 @@ class TestPreconditions(RunDocCheckBase):
         self.assertIn("no Doc folder", out)
         self.assertEqual(FakePopen.calls, [])
 
-    def test_refuses_without_the_live_config(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_refuses_without_the_live_config. The tool refused, named the
+    # file and ran no child. The pre-count now writes the config from the
+    # classifier defaults (the owner: "checks flag, never block"). The two
+    # documents have no cached answer, so the tool asks before any paid
+    # call, and a no runs no child. The guard of the paid call stays.
+    def test_builds_the_live_config_and_still_asks_before_a_paid_call(self):
         self.live_config.unlink()
-        out = self.run_tool()
-        self.assertIn("live_config.yaml", out)
+        asked = []
+        out = self.run_tool(confirm=lambda p: asked.append(p) or "no")
+        self.assertTrue(self.live_config.is_file())
+        self.assertEqual(["  Type yes to spend the model calls: "], asked)
+        self.assertIn("did not confirm", out)
+        self.assertEqual(FakePopen.calls, [])
+
+    # Added 2026-10-27 (check audit): a docs folder that cannot hold the
+    # config still refuses in one plain line, and nothing runs.
+    def test_a_docs_folder_that_cannot_take_the_config_refuses(self):
+        self.live_config.unlink()
+        with mock.patch.object(Path, "write_text",
+                               side_effect=PermissionError(13, "denied")):
+            out = self.run_tool()
+        self.assertIn("live_config.yaml could not be written in the docs "
+                      "folder, so nothing ran", out)
         self.assertEqual(FakePopen.calls, [])
 
 

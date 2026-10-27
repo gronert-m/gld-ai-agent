@@ -117,15 +117,14 @@ from dataset_profile import (  # noqa: E402
     variant_names_correspond,
 )
 
-# Reuse rather than redefine. If somebody adds a junk filename or a helper token
-# in ensure_stata_inputs.py, this check picks it up for free. Two copies of a
+# Reuse rather than redefine. If somebody adds a junk filename in
+# ensure_stata_inputs.py, this check picks it up for free. Two copies of a
 # filter list drift apart, and the drift is invisible until a run disagrees with
-# itself.
+# itself. CHANGED (2026-10-27, check audit): is_helper is gone, see below.
 from ensure_stata_inputs import (  # noqa: E402
     JUNK_NAMES,
     RICHNESS_ORDER,
     SUPPORTED_EXTENSIONS,
-    is_helper,
     infer_folders,
     stem_key,
 )
@@ -255,7 +254,11 @@ class FileRef:
     ext: str
     key: str  # hardened stem key, see stem_key()
     size: int
-    likely_helper: bool
+    # CHANGED (2026-10-27, check audit): the field likely_helper is gone. It
+    # came from a list of words in the file name (crosswalk, lookup,
+    # codelist, code_list, helper). The owner's rule of 2026-10-08 is
+    # against word rules, and the converter plans such a file like any
+    # other source now.
     readable: bool  # our readers can open this extension
     convertible: bool  # Stata can import this extension
 
@@ -626,10 +629,6 @@ def build_file_ref(path: Path, folder: str) -> FileRef:
         ext=ext,
         key=stem_key(path.name),
         size=path.stat().st_size,
-        # Helpers are flagged, never dropped. nace2_isic4_crosswalk.dta appears
-        # in eight of the ten Georgia folders and is a mapping table rather than
-        # survey data, but a reviewer has to be able to see it and overrule us.
-        likely_helper=is_helper(path),
         readable=ext in READABLE_EXTENSIONS,
         convertible=ext in CONVERTIBLE_EXTENSIONS,
     )
@@ -1928,7 +1927,6 @@ def name_summary(record: StemRecord) -> dict[str, Any]:
                 "folder": f.folder,
                 "extension": f.ext,
                 "size_bytes": f.size,
-                "likely_helper": "Yes" if f.likely_helper else "No",
             }
             for f in record.files
         ],
@@ -2032,11 +2030,20 @@ def dataset_profiles_payload(cache: ProfileCache) -> dict[str, Any]:
 
 
 def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) -> dict[str, Any]:
-    """The whole check. Returns the summary that gets written to JSON."""
-    raw_folder, harm_folder = infer_folders(survey_dir)
+    """The whole check. Returns the summary that gets written to JSON.
+
+    CHANGED (2026-10-27, check audit): with ``metadata_dir_override``, a
+    survey with no *_A_GLD folder is checked too. The check reads only the
+    _M folder, and the reports go to the override. The owner: "checks
+    flag, never block".
+    """
+    raw_folder, harm_folder = infer_folders(
+        survey_dir, need_harmonized=metadata_dir_override is None)
     original_dir = raw_folder / "Data" / "Original"
     stata_dir = raw_folder / "Data" / "Stata"
-    default_metadata_dir = harm_folder / "Work" / "ai_run" / "metadata"
+    default_metadata_dir = (harm_folder / "Work" / "ai_run" / "metadata"
+                            if harm_folder is not None
+                            else metadata_dir_override)
     metadata_dir = metadata_dir_override or default_metadata_dir
     # The only directory this script is allowed to create. Data/Stata is
     # deliberately not created here, because creating it would be a change to
@@ -2050,7 +2057,8 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "report_only": True,
         "raw_folder": str(raw_folder),
-        "harmonized_folder": str(harm_folder),
+        # None when the survey has no *_A_GLD folder (added 2026-10-27).
+        "harmonized_folder": str(harm_folder) if harm_folder else None,
         "original_dir": str(original_dir),
         "stata_dir": str(stata_dir),
         "skipped_subdirectories": skipped,
@@ -3223,8 +3231,11 @@ def main() -> None:
         survey_dir = survey_dir.parent
         print(f"The given folder is the {kind} folder; using its parent "
               f"{survey_dir.name} as the survey folder.")
-    _, harm_folder = infer_folders(survey_dir)
     override = args.metadata_dir.resolve() if args.metadata_dir else None
+    # CHANGED (2026-10-27, check audit): the *_A_GLD folder is needed only
+    # for the default report folder. With --metadata-dir it is optional.
+    _, harm_folder = infer_folders(survey_dir,
+                                   need_harmonized=override is None)
     metadata_dir = override or harm_folder / "Work" / "ai_run" / "metadata"
 
     try:
