@@ -82,6 +82,44 @@ after the other, with no stop; all cards come after the last agent". A
 later fill can spend requests on a variable whose parent you then skip:
 its card then waits for that parent.
 
+## The compare page shows a shared change once and labels each new column (hash: pending)
+
+What changed: three things on the harmonize-compare page.
+
+- A change of a raw variable shows once. When a GLD variable reads the
+  changed column only as a **helper input** (for example in an age limit),
+  the variable stays in its group and gets no review for that change. A
+  new block "shared input changed" at the top names the change once, with
+  the variable whose **main source** it is and the variables that use it
+  only as a helper. The answer line counts those variables as reusable.
+  `report.md` has the same list (section 2b), and the paid assessment gets
+  the change once. A test that leaves a row missing counts as a helper only
+  when no later line of the block can write a value into the missing rows.
+- Each new source column shows its label. A **free label** comes from the
+  data, the label review of prep or a codebook, with no model call. After
+  the paid assessment, each column also shows the question text that the
+  agent read, the outcome in plain words, the GLD variables that it may
+  code, and a flag for a new opportunity. A variable that a new opportunity
+  names goes to Find and Fill, also when the agent found no usable source
+  for it. With `--local`, the list says that the pairing needs the agent.
+- A do-file that this system wrote reads correctly. Its temporary names
+  (`gld_scope1`, `gld_result2`) no longer give the check "The block has
+  names that the reader cannot place".
+
+Why it changed: on the TUR 2020 to TUR 2021 page, the change of the age
+column put 24 variables under "changed content", and the answer said that
+only 1 of 38 variables could be reused. The owner: "age is just not the
+important variable here". The 21 new columns of TUR 2021 showed "no label",
+so nobody could see if one could code a GLD variable.
+
+What you will see differently: for example `YAS (age)  the mean moved
+from 43.69 to 35.48 (SMD 0.405)`, then `23 variables use it only as a
+helper ...`. Under age: `changed: the mean moved from 43.69 to 35.48 (SMD
+0.405)`, with no repeat of the column name. After the paid assessment:
+`CALISMA_ISTEK  "Do you want to work?" (questionnaire, page 9)` and
+`⚑ new opportunity: may code potential_lf, which TUR 2020 left missing`.
+These examples come from the approved mockup.
+
 ## The DATA block shows each dataset again, and a semicolon CSV reads (hash: pending)
 
 What changed: two things.

@@ -136,10 +136,12 @@ def build_packet(result: Any) -> dict[str, Any]:
     for item in result.variables:
         if item.get('class') == 'built_by_code':
             continue
+        # CHANGED (2026-10-26, compare readable page): each input says
+        # whether it is a main source ("main") or only a helper.
         entry = {'variable': item['variable'], 'section': item.get('agent'),
                  'depends_on': item.get('depends_on', []),
                  'inputs': [{key: value for key, value in source.items()
-                            if key in ('name', 'reference_name', 'role', 'record', 'literal_codes', 'literal_ranges', 'via')}
+                            if key in ('name', 'reference_name', 'role', 'main', 'record', 'literal_codes', 'literal_ranges', 'via')}
                            for source in item.get('inputs', [])], 'helpers': item.get('helpers', {}),
                  'lookups': item.get('lookups', []),
                  'previous_code': item.get('reference_logic', {})}
@@ -161,6 +163,29 @@ def build_packet(result: Any) -> dict[str, Any]:
             source = {'dataset': record.new.file(), 'variable': record.new.name}
             if source not in new_sources:
                 new_sources.append(source)
+    # CHANGED (2026-10-26, compare readable page): the free label of a new
+    # column (the data, the label review of prep or a codebook) goes in
+    # new_source_labels, so the agent does not search for it. The opening
+    # also names each
+    # changed helper input once (shared_input_changes), so the agent does
+    # not read one change under each variable that uses it as a helper.
+    # Owner, 2026-10-26: "age is just not the important variable here ...
+    # We should just show that for age, not for every GLD variable".
+    import compare_plan
+
+    # The labels have their own list: a new_sources entry is a source of the
+    # schema, which the agent copies into its answer.
+    labels = compare_plan.new_labels(result) if new_sources else {}
+    free = []
+    for source in new_sources:
+        label = labels.get((source['dataset'], source['variable']))
+        if label is not None:
+            free.append({**source, 'label': label.text,
+                         'label_source': label.note() or 'data'})
+    shared = [{'record': item['record'], 'variable': item['name'], 'codes': item['codes'],
+               'main_for': item['main'], 'helper_for': item['helper']}
+              for item in compare_plan.shared_changes(result)] \
+        if getattr(result, 'variables', None) else []
     documents, document_paths, document_notes = [], {}, []
     for side, master in (('reference', result.ref_master), ('target', result.new_master)):
         columns = [{'name': row['variable']} for row in profiles.values()
@@ -180,7 +205,9 @@ def build_packet(result: Any) -> dict[str, Any]:
                               'sha256': result.do_sha256, 'text': source_text},
         'requested_variables': [row['variable'] for row in variables],
         'variables': variables, 'profiles': profiles, 'observations': observations,
-        'new_sources': new_sources, 'documents': documents,
+        'new_sources': new_sources, 'new_source_labels': free,
+        'shared_input_changes': shared,
+        'documents': documents,
         'document_notes': document_notes,
         'shared_setup_observations': result.assembly,
         'unloaded_reference_files': result.unloaded,
