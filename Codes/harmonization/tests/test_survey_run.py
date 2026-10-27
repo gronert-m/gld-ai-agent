@@ -112,9 +112,12 @@ class WholeRunTests(rf.RunCase):
         # Added (2026-10-02, card titles): the survey box shows once, before
         # the first card, and no card title holds the survey name.
         self.assertEqual(1, lines.count(rf.SURVEY_BOX))
+        # CHANGED (2026-10-27, card no cuts): the constants title takes two
+        # lines, so the checks read the first line of each title
+        # (rf.title_starts). They read single lines with rf.shown_cards.
         self.assertLess(lines.index(rf.SURVEY_BOX),
-                        lines.index(rf.plain_title(rf.FIXTURE_CONSTANTS)))
-        titles = [line for line in lines if rf.shown_cards([line])]
+                        lines.index(rf.plain_title(rf.FIXTURE_CONSTANTS).split("\n")[0]))
+        titles = rf.title_starts(lines)
         self.assertEqual(len(card_order()), len(titles))
         self.assertFalse(any("TST_2024_LFS" in line for line in titles))
         # Each agent with no route makes one find; LS makes no model find.

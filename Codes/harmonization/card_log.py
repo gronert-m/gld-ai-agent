@@ -44,7 +44,8 @@ The records and the events that they give:
     local-failure.json            the same, with the stage of the failure
     approval.json, skip.json      approved, skipped
     retry.json                    retry_requested, and person_message (retry)
-    automatic/<id>/               approved and skipped of an automatic card
+    automatic/<id>/               approved and skipped of an automatic card,
+                                  also in its replaced/<n>/ folders
     request-log/<day>.jsonl       payload.cost of the attempt, summed by the
                                   attempt id of the lines
     full-test-run/<run>/<iteration>/export.json
@@ -153,8 +154,13 @@ _REVISION_LINKS = ("conversation_of", "revision_of", "retry")
 _SAME_KEYS = {"schema_version", "variable"}
 # The attempt records that the rebuild reads as JSON. result.json is only
 # hashed, never read.
+# CHANGED (2026-10-26, set to missing): and missing.json, the record of [m].
 _RECORDS = ("acceptance.json", "failure.json", "local-failure.json",
-            "checker.json", "approval.json", "skip.json", "retry.json")
+            "checker.json", "approval.json", "skip.json", "retry.json",
+            "missing.json")
+# The payload of the approved event of a missing.json: the decision is final
+# like an approval, and the reason names it (Added 2026-10-26).
+MISSING_REASON = "set to missing by the reviewer"
 # The export.json reason of a variable that is not a card.
 _NOT_A_CARD = "outside active scope"
 # CHANGED (2026-10-16, card log step 2): the optional argument of the submit
@@ -1436,7 +1442,11 @@ class _Builder:
                   common: Mapping[str, str]) -> None:
         records, folder = attempt.records, attempt.folder
         checks = _checks(records.get("checker.json")) or {}
+        # CHANGED (2026-10-26, set to missing): a missing.json gives the
+        # event approved with set_to_missing and its reason, so the history
+        # treats it as decided.
         for name, event, key in (("approval.json", "approved", "approval"),
+                                 ("missing.json", "approved", "missing"),
                                  ("skip.json", "skipped", "skip"),
                                  ("retry.json", "retry_requested", "retry")):
             record = records.get(name)
@@ -1446,7 +1456,9 @@ class _Builder:
             at = self.reader.when(path, record.get("decided_at_utc"))
             sha = self.reader.sha(path)
             payload: dict[str, Any] = {key: self.reader.pointer(path)}
-            if event == "approved":
+            if key == "missing":
+                payload.update(set_to_missing=True, reason=MISSING_REASON)
+            elif event == "approved":
                 for field in ("checker_status", "approval_scope"):
                     if _text(record.get(field)):
                         payload[field] = record[field]
@@ -1468,38 +1480,60 @@ class _Builder:
                       parent=parent, at=at, source_sha256=sha, payload=payload)
 
     def automatic(self, folder: Path, variable: str) -> None:
-        """The decisions of the cards of an automatic variable."""
+        """The decisions of the cards of an automatic variable.
+
+        CHANGED (2026-10-27, the review of an automatic card): also the
+        decisions that a later decision replaced, in the subfolders
+        replaced/<n> of a record folder (code_cards._replace). Each keeps
+        its own time, so the history shows the old decision before the new
+        one."""
         if not folder.is_dir():
             return
         for path in sorted(folder.iterdir(), key=lambda item: item.name):
             if not path.is_dir() or not _SAFE.fullmatch(path.name):
                 continue
             derivation = self.reader.json(path / "derivation.json") or {}
-            for name, event, key in (("approval.json", "approved", "approval"),
-                                     ("skip.json", "skipped", "skip")):
-                record = self.reader.json(path / name)
-                if record is None:
-                    continue
-                parent = _text(derivation.get("parent")) \
-                    or _text(record.get("parent")) or _text(record.get("waits_for"))
-                payload: dict[str, Any] = {"card": "automatic",
-                                           key: self.reader.pointer(path / name)}
-                if parent:
-                    payload["parent_variable"] = parent
-                if _text(record.get("waits_for")):
-                    payload["waits_for"] = record["waits_for"]
-                if event == "approved":
-                    if _text(record.get("checker_status")):
-                        payload["checker_status"] = record["checker_status"]
-                    payload["review_acknowledged"] = \
-                        record.get("review_acknowledged") is True
-                self.emit(event, "person", variable=variable,
-                          agent=_agent(variable, parent=parent),
-                          attempt_id=path.name, parent=None,
-                          at=self.reader.when(path / name,
-                                              record.get("decided_at_utc")),
-                          source_sha256=self.reader.sha(path / name),
-                          payload=payload)
+            replaced = path / "replaced"
+            places = [path] + ([item for item in sorted(
+                replaced.iterdir(), key=lambda item: item.name)
+                if item.is_dir() and _SAFE.fullmatch(item.name)]
+                if replaced.is_dir() else [])
+            for place in places:
+                self.automatic_records(place, variable, path.name, derivation)
+
+    def automatic_records(self, place: Path, variable: str, record_id: str,
+                          derivation: Mapping[str, Any]) -> None:
+        """The approved and skipped events of the decision records in one
+        folder of an automatic card: the record folder or one of its
+        replaced/<n> folders."""
+        for name, event, key in (("approval.json", "approved", "approval"),
+                                 ("missing.json", "approved", "missing"),
+                                 ("skip.json", "skipped", "skip")):
+            record = self.reader.json(place / name)
+            if record is None:
+                continue
+            parent = _text(derivation.get("parent")) \
+                or _text(record.get("parent")) or _text(record.get("waits_for"))
+            payload: dict[str, Any] = {"card": "automatic",
+                                       key: self.reader.pointer(place / name)}
+            if parent:
+                payload["parent_variable"] = parent
+            if _text(record.get("waits_for")):
+                payload["waits_for"] = record["waits_for"]
+            if key == "missing":
+                payload.update(set_to_missing=True, reason=MISSING_REASON)
+            elif event == "approved":
+                if _text(record.get("checker_status")):
+                    payload["checker_status"] = record["checker_status"]
+                payload["review_acknowledged"] = \
+                    record.get("review_acknowledged") is True
+            self.emit(event, "person", variable=variable,
+                      agent=_agent(variable, parent=parent),
+                      attempt_id=record_id, parent=None,
+                      at=self.reader.when(place / name,
+                                          record.get("decided_at_utc")),
+                      source_sha256=self.reader.sha(place / name),
+                      payload=payload)
 
     def exports(self) -> None:
         """One exported event for each variable of a card in each
@@ -1546,7 +1580,9 @@ class _Builder:
                 payload = {
                     "included": name in included,
                     "pending": None if name in included else (
-                        "skipped" if reason == "skipped" else "unresolved"),
+                        "skipped" if reason == "skipped"
+                        else "set to missing" if reason == MISSING_REASON
+                        else "unresolved"),
                     "status": _text(manifest.get("status")),
                     "do_file": do_file,
                     "export": self.reader.pointer(path),
@@ -1745,6 +1781,9 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
             if names:
                 lines.append("Other changed parts: " + ", ".join(names) + ".")
         return lines + _moved_lines(payload.get("moved"))
+    if kind == "approved" and payload.get("set_to_missing") is True:
+        # CHANGED (2026-10-26, set to missing): the words of a missing.json.
+        return ["You set it to missing."]
     if kind == "approved":
         lines = ["You approved it."]
         checks = [name for name in payload.get("acknowledged") or []

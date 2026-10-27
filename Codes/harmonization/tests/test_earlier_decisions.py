@@ -180,8 +180,11 @@ class TheSectionRunTests(rf.RunCase):
         code = self.run_ls(second, script=script)
         text = second.text()
         self.assertEqual(0, code, text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k], and the row
+        # of five keys breaks before [c]. Owner, 2026-10-26: "a s k c and m
+        # for missing".
         self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
-                      "[c] show the harmonization code", text)
+                      "[m] set to missing\n[c] show the harmonization code", text)
         self.assertIn("*<_icls_v_>", text)
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]

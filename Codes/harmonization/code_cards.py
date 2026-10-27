@@ -18,6 +18,11 @@ opens again. The decision files approval.json and skip.json are in the same
 folder. The "waits for" card writes its skip.json in
 variables/<v>/automatic/waits-<parent state id>/.
 
+CHANGED (2026-10-27, the review of an automatic card): the review at the
+end of the run can open an approved card, or a card set to missing, again.
+A new decision there moves the old decision records into the subfolder
+replaced/<n> of the same folder, and saves the new record (_replace).
+
 Stage 1 builds this library and its tests. The run loop calls
 automatic_step() from stage 2. No record holds a data value: names, labels,
 codes and counts only.
@@ -64,6 +69,16 @@ CHECKER = "checker.json"
 BLOCK = proposal_review.RENDERED_BLOCK
 APPROVAL = proposal_review.APPROVAL_RECORD
 SKIP = proposal_review.SKIP_RECORD
+# CHANGED (2026-10-26, set to missing): the record of [m] in a record
+# folder or a "waits for" folder. Owner, 2026-10-26: "a s k c and m for
+# missing".
+MISSING = proposal_review.MISSING_RECORD
+# CHANGED (2026-10-27, the review of an automatic card): the decision
+# records of a record folder, and the folder of the records that a later
+# decision replaced (_replace). Owner, 2026-10-26: "if I approve the
+# harmonization, then I realize I made a mistake. Can't I go back to it?".
+DECISIONS = (APPROVAL, MISSING, SKIP)
+REPLACED = "replaced"
 WAITS_PREFIX = "waits-"
 NEEDED = "An approved result of the parent variable."
 _LABEL_VAR = re.compile(r'\s*label\s+var(?:iable)?\s+\w+\s+"(?P<label>[^"]*)"')
@@ -349,9 +364,20 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def decision(folder: Path) -> str | None:
-    """"approve", "skip" or None for one record folder."""
+    """"approve", "missing", "skip" or None for one record folder.
+
+    CHANGED (2026-10-26, set to missing): "missing" for a missing.json. An
+    approval or a missing.json is final; a skip before it stays as its audit
+    record.
+
+    CHANGED (2026-10-27, the review of an automatic card): the review at the
+    end of the run can replace an approval or a missing.json. The old
+    records then go to replaced/<n> (_replace), so this function reads the
+    new decision only."""
     if (folder / APPROVAL).is_file():
         return "approve"
+    if (folder / MISSING).is_file():
+        return "missing"
     if (folder / SKIP).is_file():
         return "skip"
     return None
@@ -360,13 +386,17 @@ def decision(folder: Path) -> str | None:
 def automatic_outcome(survey: Path, variable: str, parent: ParentState) -> str:
     """The class of one automatic variable for the counts: approved,
     skipped, unresolved or open. A skip of a "waits for" card is
-    unresolved (decision B1-19 of the run counts)."""
+    unresolved (decision B1-19 of the run counts).
+
+    CHANGED (2026-10-26, set to missing): "missing" for a card that the
+    person set to missing, the "waits for" card included."""
     if parent.decision == "approved":
         found = decision(record_folder(survey, variable, parent))
-        return {"approve": "approved", "skip": "skipped"}.get(found or "", "open")
+        return {"approve": "approved", "missing": "missing",
+                "skip": "skipped"}.get(found or "", "open")
     if parent.decision in ("skipped", "unresolved"):
         found = decision(waits_folder(survey, variable, parent))
-        return "unresolved" if found == "skip" else "open"
+        return {"missing": "missing", "skip": "unresolved"}.get(found or "", "open")
     return "open"
 
 
@@ -378,9 +408,18 @@ def _what(variable: str, parent: str) -> list[str]:
         f"approved {parent}")
 
 
+# The widest stored column of the recode table of an automatic card: the
+# cut width of before, 34, and two spaces (Added 2026-10-27, card no cuts).
+STORED_WIDEST = 36
+
+
 def _logic(variable: str, parent: str) -> list[str]:
     """The recode table: each parent code with its contract label, to the
-    GLD code with its template label."""
+    GLD code with its template label.
+
+    CHANGED (2026-10-27, card no cuts): the code with its label and the GLD
+    value are whole, and each wraps inside its column
+    (proposal_review._recode_row). They were cut with "..."."""
     record = trusted_record(variable)
     labels = template_labels(variable)
     knowledge = proposal_review._knowledge(parent)
@@ -390,17 +429,17 @@ def _logic(variable: str, parent: str) -> list[str]:
             continue
         code = item.get("value")
         result = constructions.automatic_values(variable, [code], record["formula"])[0]
-        stored = proposal_review._cut(
-            f"{proposal_review._scalar_text(code)} "
-            f"{proposal_review._terminal_text(item.get('label')).strip()}", 34)
+        stored = (f"{proposal_review._scalar_text(code)} "
+                  f"{proposal_review._terminal_text(item.get('label')).strip()}").strip()
         target = ("missing" if result is None
                   else f"{result} ({labels.get(int(result), 'no label')})")
         rows.append((stored, target))
-    width = max([len("missing"), *(len(stored) for stored, _ in rows)]) + 2
+    width = min(max([len("missing"), *(len(stored) for stored, _ in rows)]) + 2,
+                STORED_WIDEST)
     room = proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 2 - width - 4
     lines = [f"recode {parent} to {variable} (the official template block)"]
-    lines += [f"  {stored:<{width}}-> {proposal_review._cut(target, room)}"
-              for stored, target in rows]
+    lines += [line for stored, target in rows
+              for line in proposal_review._recode_row(stored, width, target, room)]
     lines.append(f"  {'missing':<{width}}-> missing")
     return lines
 
@@ -473,8 +512,9 @@ def render_waits(screen: plan_page.Screen, survey_id: str, variable: str,
     proposal_review._block(screen, "WHAT", _what(variable, parent.name)
                            + ["proposal: unresolved"])
     proposal_review._block(screen, "LOGIC", [f"waits for {parent.name}"])
-    proposal_review._block(screen, "NOTES", [
-        "needed: " + NEEDED, f"limit: {parent.name} has no approved result."])
+    # CHANGED (2026-10-26, screen layout): the NOTES bullets of the mockup.
+    proposal_review._block(screen, "NOTES", proposal_review.notes_lines(screen, [
+        "needed: " + NEEDED, f"limit: {parent.name} has no approved result."]))
     screen.rule("")
     screen.mark("flag", proposal_review.UNRESOLVED_FLAG, whole=True)
 
@@ -486,8 +526,44 @@ def _save(folder: Path, name: str, record: Mapping[str, Any]) -> Path:
     return path
 
 
+def _replace(folder: Path) -> Path | None:
+    """Move the decision records of one record folder into a new folder
+    replaced/<n>, before a new decision replaces them. n counts from 1.
+    It returns the new folder, or None when the folder holds no decision.
+
+    Added (2026-10-27, the review of an automatic card). The review at the
+    end of the run opens an approved card, or a card set to missing, again.
+    Owner, 2026-10-26: "if I approve the harmonization, then I realize I
+    made a mistake. Can't I go back to it?". A new decision there replaces
+    the old one. The old records keep their bytes in replaced/<n>, so the
+    card log still reads them, and every other reader of the folder sees
+    the new decision only."""
+    found = [folder / name for name in DECISIONS if (folder / name).is_file()]
+    if not found:
+        return None
+    number = 1
+    while (folder / REPLACED / str(number)).exists():
+        number += 1
+    target = folder / REPLACED / str(number)
+    section_session._assert_confined_output(target, folder)
+    target.mkdir(parents=True)
+    for path in found:
+        path.replace(target / path.name)
+    return target
+
+
+def _save_missing(folder: Path, variable: str, fields: Mapping[str, Any]) -> Path:
+    """The missing.json of one automatic card or "waits for" card (Added
+    2026-10-26, set to missing)."""
+    return _save(folder, MISSING, {
+        "schema_version": "1.0", "decision": "missing",
+        "decided_at_utc": proposal_review._utc_now(), "variable": variable,
+        **fields, "reason": proposal_review.MISSING_REASON})
+
+
 def automatic_step(survey: Path, variable: str, parent: ParentState, *,
-                   inputs: AutomaticInputs, screen: plan_page.Screen) -> str:
+                   inputs: AutomaticInputs, screen: plan_page.Screen,
+                   again: bool = False) -> str:
     """Show the card of one automatic variable and save one decision.
 
     An approved parent gives the automatic card with the keys [a] [k] [c]
@@ -495,13 +571,30 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
     <parent>" card with the key [k] only. A decision of an earlier run
     counts only for the same parent result (the record id), so the step
     returns "done" with no card. End of input returns "paused". The parent
-    must have a decision; an open parent raises CodeCardsError."""
+    must have a decision; an open parent raises CodeCardsError.
+
+    CHANGED (2026-10-26, set to missing): [m] follows [k] on both cards and
+    saves missing.json in the folder of the card. ``again`` shows a card
+    with a skip again (the review at the end of the run); [k] then keeps
+    the skip.
+
+    CHANGED (2026-10-27, the review of an automatic card): ``again`` shows
+    the card whatever its decision, with all its keys. Before, a card with
+    an approval or a missing.json did not show again, so a typed name at
+    the review question opened no card. Owner, 2026-10-26: "if I approve
+    the harmonization, then I realize I made a mistake. Can't I go back to
+    it?". The same decision keeps its record. Another decision moves the
+    approval or the missing.json, with a skip before it, into replaced/<n>
+    (_replace) and saves the new record. A skip stays as the audit record
+    of a later approval or missing.json, as before. The end of input saves
+    nothing, so the decision of before stays."""
     if parent.name != constructions.AUTOMATIC_PARENT.get(variable):
         raise CodeCardsError(f"{parent.name} is not the parent of {variable}.")
     prompt = proposal_review._key_prompt(screen, variable)
     if parent.decision in ("skipped", "unresolved"):
         folder = waits_folder(survey, variable, parent)
-        if decision(folder) is not None:
+        found = decision(folder)
+        if found is not None and not again:
             return "done"
         render_waits(screen, inputs.survey_id, variable, parent)
         keys = proposal_review._key_row(screen, approvable=False, code=False,
@@ -520,17 +613,29 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                             whole=True)
                 continue
             if folded in {"k", "skip", "skip for now"}:
-                _save(folder, SKIP, {
-                    "schema_version": "1.0", "decision": "skip",
-                    "decided_at_utc": proposal_review._utc_now(),
-                    "variable": variable, "waits_for": parent.name,
-                    "parent_decision": parent.decision,
-                    "parent_attempt": parent.attempt})
+                if found == "missing":
+                    _replace(folder)
+                if not (folder / SKIP).is_file():
+                    _save(folder, SKIP, {
+                        "schema_version": "1.0", "decision": "skip",
+                        "decided_at_utc": proposal_review._utc_now(),
+                        "variable": variable, "waits_for": parent.name,
+                        "parent_decision": parent.decision,
+                        "parent_attempt": parent.attempt})
                 screen.mark("flag", f"{variable} skipped for now", whole=True)
+                return "done"
+            if folded in {"m", "missing", "set to missing"}:
+                if found != "missing":
+                    _save_missing(folder, variable, {
+                        "waits_for": parent.name, "parent_decision": parent.decision,
+                        "parent_attempt": parent.attempt})
+                screen.mark("done", proposal_review.MISSING_DONE.format(
+                    variable=variable), whole=True)
                 return "done"
     if parent.decision != "approved":
         raise CodeCardsError(f"{parent.name} has no decision yet.")
-    if decision(record_folder(survey, variable, parent)) is not None:
+    found = decision(record_folder(survey, variable, parent))
+    if found is not None and not again:
         return "done"
     folder = write_records(survey, variable, parent, inputs)
     status = render_automatic(screen, inputs.survey_id, variable, parent, folder)
@@ -553,13 +658,26 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
             continue
         if folded in {"k", "skip", "skip for now"}:
-            _save(folder, SKIP, {
-                "schema_version": "1.0", "decision": "skip",
-                "decided_at_utc": proposal_review._utc_now(),
-                "variable": variable,
-                "result": _pointer(folder / RESULT),
-                "checker": _pointer(folder / CHECKER)})
+            if found in {"approve", "missing"}:
+                _replace(folder)
+            if not (folder / SKIP).is_file():
+                _save(folder, SKIP, {
+                    "schema_version": "1.0", "decision": "skip",
+                    "decided_at_utc": proposal_review._utc_now(),
+                    "variable": variable,
+                    "result": _pointer(folder / RESULT),
+                    "checker": _pointer(folder / CHECKER)})
             screen.mark("flag", f"{variable} skipped for now", whole=True)
+            return "done"
+        if folded in {"m", "missing", "set to missing"}:
+            if found == "approve":
+                _replace(folder)
+            if found != "missing":
+                _save_missing(folder, variable, {
+                    "parent": parent.name, "result": _pointer(folder / RESULT),
+                    "checker": _pointer(folder / CHECKER)})
+            screen.mark("done", proposal_review.MISSING_DONE.format(variable=variable),
+                        whole=True)
             return "done"
         if folded in {"a", "approve"}:
             if status not in {"pass", "review"}:
@@ -571,17 +689,20 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             # "Type reviewed" prompt goes away."
             acknowledged = status == "review"
             result = _read(folder / RESULT)
-            _save(folder, APPROVAL, {
-                "schema_version": "1.0", "decision": "approve",
-                "decided_at_utc": proposal_review._utc_now(),
-                "variable": variable, "review_acknowledged": acknowledged,
-                "checker_status": status,
-                "result_revision": result["result_revision"],
-                "parent": parent.name,
-                "parent_result_revision": parent.identity["result_revision"],
-                "derivation": _pointer(folder / DERIVATION),
-                "result": _pointer(folder / RESULT),
-                "checker": _pointer(folder / CHECKER)})
+            if found == "missing":
+                _replace(folder)
+            if found != "approve":
+                _save(folder, APPROVAL, {
+                    "schema_version": "1.0", "decision": "approve",
+                    "decided_at_utc": proposal_review._utc_now(),
+                    "variable": variable, "review_acknowledged": acknowledged,
+                    "checker_status": status,
+                    "result_revision": result["result_revision"],
+                    "parent": parent.name,
+                    "parent_result_revision": parent.identity["result_revision"],
+                    "derivation": _pointer(folder / DERIVATION),
+                    "result": _pointer(folder / RESULT),
+                    "checker": _pointer(folder / CHECKER)})
             screen.mark("done", f"{variable} approved", whole=True)
             return "done"
 
@@ -670,6 +791,8 @@ def render_constants_card(screen: plan_page.Screen,
     # CHANGED (2026-10-02, card titles): the title holds the places and the
     # names of the members, for example "Survey & ID (SUR) 1-6/14 ·
     # harmonization, countrycode, ...", cut to the box width.
+    # CHANGED (2026-10-27, card no cuts): a long title wraps inside the box
+    # (proposal_review.title_lines).
     proposal_review.card_box(screen, records[0][2].get("survey_id") or "survey",
                              [name for name, *_rest in records])
     # CHANGED (2026-10-02, card cuts): WHAT says "computed by code", with
@@ -681,14 +804,19 @@ def render_constants_card(screen: plan_page.Screen,
     rows = []
     for name, _root, proposal, _result, _checker in records:
         construction = proposal.get("construction") or {}
-        rows.append((name, proposal_review._cut(
-            proposal_review._scalar_text(construction.get("value")), 12),
-            proposal_review._terminal_text(construction.get("context_basis")).strip()))
+        rows.append((name, proposal_review._scalar_text(construction.get("value")),
+                     proposal_review._terminal_text(
+                         construction.get("context_basis")).strip()))
     room = proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 4 - 16 - 14
+    # CHANGED (2026-10-27, card no cuts): a long value and a long basis wrap
+    # inside their columns (proposal_review._cell). They were cut with
+    # "..." at 12 columns and at the line end.
     proposal_review._block(screen, "LOGIC", [
         f"{'variable':<16}{'value':<14}basis",
-        *(f"{name:<16}{value:<14}{proposal_review._cut(basis, room)}"
-          for name, value, basis in rows)])
+        *(line for name, value, basis in rows
+          for line in proposal_review._cell_row([
+              ([name], 16), (proposal_review._cell(value, 12), 14),
+              (proposal_review._cell(basis, room), None)]))])
     # CHANGED (2026-10-01, B3 short fixes, F5): a count of one says "1 row".
     # Owner: "On the short-fix: yes do them".
     numbers = []
@@ -704,14 +832,14 @@ def render_constants_card(screen: plan_page.Screen,
         numbers = [f"{proposal_review._rows(total)}; each constant has one value and "
                    "no blank row"]
     proposal_review._block(screen, "NUMBERS", numbers)
-    notes = proposal_review._fold(CONSTANTS_NOTE)
+    # CHANGED (2026-10-26, screen layout): one bullet for each note.
+    notes = [CONSTANTS_NOTE]
     members = {name for name, *_rest in records}
     absent = [name for name in code_built.CONSTANTS if name not in members]
     if absent:
-        notes += proposal_review._fold(
-            f"Not on this card: {', '.join(absent)}. The folder name gives no "
-            "valid value, or the value has its own card.")
-    proposal_review._block(screen, "NOTES", notes)
+        notes.append(f"Not on this card: {', '.join(absent)}. The folder name gives no "
+                     "valid value, or the value has its own card.")
+    proposal_review._block(screen, "NOTES", proposal_review.notes_lines(screen, notes))
     screen.rule("")
     # CHANGED (2026-10-01, B4b item 15): no CHECKER block; the verdict prints
     # one check line for each failed or blocked check of a member.
@@ -763,11 +891,16 @@ def render_keys_card(screen: plan_page.Screen,
             entry["in"].append(name)
         joins.append(f"{name:<5}= {code_built.SEPARATOR.join(names)}")
     width = max([len("part"), *(len(column) for column in parts)]) + 2
+    # CHANGED (2026-10-27, card no cuts): a long prep role wraps inside its
+    # column (proposal_review._cell). It was cut with "..." at 15 columns.
+    # The part column is as wide as its longest name, so no part wraps.
     proposal_review._block(screen, "SOURCE", [
         f"{'part':<{width}}{'prep role':<16}{'width':>5}  in",
-        *(f"{proposal_review._cut(column, width - 1):<{width}}"
-          f"{proposal_review._cut(entry['role'], 15):<16}{entry['width']!s:>5}  "
-          f"{', '.join(entry['in'])}" for column, entry in parts.items())])
+        *(line for column, entry in parts.items()
+          for line in proposal_review._cell_row([
+              (proposal_review._cell(column, width - 1), width),
+              (proposal_review._cell(entry["role"], 15), 16),
+              ([f"{entry['width']!s:>5}  {', '.join(entry['in'])}"], None)]))])
     proposal_review._block(screen, "LOGIC", [
         *joins, f'each part padded on the left with 0 to its width, joined with '
         f'"{code_built.SEPARATOR}"'])
@@ -801,9 +934,10 @@ def render_keys_card(screen: plan_page.Screen,
         basis = proposal_review._terminal_text(
             proposal_review._task_record(root).get("basis")).strip()
         if basis:
-            notes += proposal_review._note("basis: " + basis)
+            notes.append("basis: " + basis)
+    # CHANGED (2026-10-26, screen layout): one bullet for each note.
     if notes:
-        proposal_review._block(screen, "NOTES", notes)
+        proposal_review._block(screen, "NOTES", proposal_review.notes_lines(screen, notes))
     screen.rule("")
     # CHANGED (2026-10-01, B4b item 15): no CHECKER block; the verdict prints
     # one check line for each failed or blocked check of a member.
@@ -816,8 +950,11 @@ def _group_key_row(screen: plan_page.Screen, *, approvable: bool) -> str:
     """[a] approve all (when every member can be approved), [k] skip and
     [c] show the harmonization code. No [s] (decision B2-D14)."""
     keys = [("a", "approve all")] if approvable else []
-    keys += [("k", "skip"), ("c", "show the harmonization code")]
-    return "   ".join(screen.c("b", f"[{key}]") + " " + words for key, words in keys)
+    # CHANGED (2026-10-26, set to missing): [m] follows [k], as on every card.
+    keys += [("k", "skip"), ("m", "set to missing"),
+             ("c", "show the harmonization code")]
+    return proposal_review.key_lines(
+        screen, [screen.c("b", f"[{key}]") + " " + words for key, words in keys])
 
 
 def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
@@ -864,6 +1001,14 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
             for name, root, *_rest in records:
                 proposal_review.save_skip(root)
                 screen.mark("flag", f"{name} skipped for now", whole=True)
+            return "done"
+        # CHANGED (2026-10-26, set to missing): [m] saves one missing.json in
+        # the attempt of each member.
+        if folded in {"m", "missing", "set to missing"}:
+            for name, root, *_rest in records:
+                proposal_review.save_missing(root)
+                screen.mark("done", proposal_review.MISSING_DONE.format(variable=name),
+                            whole=True)
             return "done"
         if folded in {"a", "approve"}:
             if not approvable:

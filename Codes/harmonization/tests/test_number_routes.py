@@ -440,11 +440,16 @@ class TheCardTests(NumberCardCase):
                                    {"lstatus": lstatus_of(rows)})
         text = self.text(root)
         self.assertIn("Labour (JOB) 4/11 - firmsize_l", text)
-        self.assertRegex(text, r"1  F1 = Yes\s+exact count \(value of f2\)")
-        self.assertRegex(text, r"3  F1 = No -> F3 = 5 to 9\s+5 to 9 workers \(5\)")
-        self.assertRegex(text, r"otherwise\s+no firm size")
-        self.assertRegex(text, r"1  f1 == 1\s+firmsize_l == f2")
-        self.assertRegex(text, r"4  f1 == 2 & f3 == 3\s+firmsize_l == 10")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"1   exact count \(value of f2\)\n +\* F1 = Yes\n")
+        self.assertRegex(text, r"3   5 to 9 workers \(5\)\n +\* F1 = No, then F3 = 5 to 9\n")
+        self.assertRegex(text, r"otherwise   no firm size")
+        self.assertRegex(text, r"1   firmsize_l = f2\n +\* f1 == 1\n")
+        self.assertRegex(text, r"4   firmsize_l = 10\n +\* f1 == 2 & f3 == 3\n")
         # CHANGED (2026-10-08, the GLD column of the route table): each row of
         # the route table shows the GLD value after the result: "value of f2"
         # for the route column and ". missing" for the rows with no value. The
@@ -475,7 +480,9 @@ class TheCardTests(NumberCardCase):
         self.assertIn("3 people said No to F1 but have no answer to F3", text)
         # A count below 0 is a flag with its count, never a fail.
         self.assertIn("flag below 0: 2 people", text)
-        self.assertIn("NOTES      routes: 5 from 2 questions (F1, F3)", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("NOTES      * routes  5 from 2 questions (F1, F3)", text)
         self.assertIn("Ready for your decision", text)
         # The route rows, the blank rows and the people whom no route fits
         # add up to the people asked.
@@ -519,10 +526,16 @@ class TheCardTests(NumberCardCase):
                                    {"lstatus": [1.0] * 40})
         text = self.text(root)
         self.assertIn("Labour (WAGE) 1/2 - wage_no_compen", text)
-        self.assertRegex(text, r"2  W1 = By the week\s+weekly amount \(value of w_week\)")
-        self.assertRegex(text, r"4  W1 = Cannot say -> W4 = 1,000 to 1,999\s+"
-                               r"band 1,000 to 1,999 \(1500\)")
-        self.assertRegex(text, r"1  w1 == 1\s+wage_no_compen == w_month")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"2   weekly amount \(value of w_week\)\n +\* W1 = By the "
+                               r"week\n")
+        self.assertRegex(text, r"4   band 1,000 to 1,999 \(1500\)\n +\* W1 = Cannot say, "
+                               r"then W4 = 1,000 to 1,999\n")
+        self.assertRegex(text, r"1   wage_no_compen = w_month\n +\* w1 == 1\n")
         # CHANGED (2026-10-08, the GLD column of the route table): each row of
         # the route table shows the GLD value after the result: ". missing" for
         # the rows with no value. The header names "GLD wage_no_compen". Owner,

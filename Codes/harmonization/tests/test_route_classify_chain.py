@@ -637,8 +637,13 @@ class DataChainCardTests(routes_tests.RouteCase):
         text = "\n".join(self.card(root))
         # The card folds long lines; the checks read the words in one line.
         words = " ".join(text.split())
-        self.assertRegex(text, r"LOGIC         chain inferred from the data "
-                               r"\(no questionnaire\)\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      chain inferred from the data "
+                               r"\(no questionnaire\)\n")
         self.assertIn("steps of the chain", text)
         self.assertIn("E2 is asked if e1 = 1 (from the data; routes 2, 3, 5, 6)", text)
         self.assertIn("E3 is asked if e1 = 1 (from the data; routes 2, 3, 4, 5, 6, 7, 8)",
@@ -651,8 +656,11 @@ class DataChainCardTests(routes_tests.RouteCase):
         self.assertIn("reason: E3 is blank when E1 is not Yes.", text)
         self.assertIn("Check the chain before you approve: 2 steps come from the "
                       "data, not from a printed filter.", words)
-        # The data table and the GLD map stay as in the mockup.
-        self.assertRegex(text, r"2  e1 == 1 & e2 == 2 & e3 == 1\s+educat7 == 2")
+        # The data part stays.
+        # CHANGED (2026-10-26, screen layout): the data part has the layout
+        # of the LOGIC mockup: the GLD value first, then the condition as a
+        # bullet. It was the table row with the column "GLD map".
+        self.assertRegex(text, r"2   educat7 = 2\n +\* e1 == 1 & e2 == 2 & e3 == 1\n")
         self.assertIn("Ready for your decision", text)
 
     def test_the_stata_block_does_not_change_with_the_chain_source(self):
@@ -692,7 +700,12 @@ class DataChainCardTests(routes_tests.RouteCase):
         saved = json.loads((root / "result.json").read_text())
         self.assertNotIn("chain_steps", saved["diagnostics"])
         text = "\n".join(self.card(root))
-        self.assertRegex(text, r"LOGIC         questionnaire\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      questionnaire\n")
         self.assertNotIn("steps of the chain", text)
         self.assertNotIn("Check the chain", text)
         self.assertNotIn("from the data", text)

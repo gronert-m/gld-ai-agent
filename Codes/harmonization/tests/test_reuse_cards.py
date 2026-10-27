@@ -161,7 +161,10 @@ class ReusedCardTests(ReuseCase):
             self.assertEqual("complete_result", approval["approval_scope"])
             self.assertIn(f"{variable} approved", text)
         self.assertIn("reused from TST 2023 V02, lines 10 to 14", text)
-        self.assertIn(f"basis: Reused from {LINES}.", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn(f"* basis   Reused from {LINES}.", text)
         # No find and no fill ran: the runner factory refuses any session.
         self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
                       "0 requests", text)
@@ -172,8 +175,12 @@ class ReusedCardTests(ReuseCase):
         self.assertEqual("metadata", proposal["evidence"][0]["kind"])
         self.assertEqual(LINES, proposal["evidence"][0]["reference"])
         # The card keeps all four keys: [s] is not removed as on code_built.
-        self.assertTrue(any("[s]" in line and "[a]" in line and "[c]" in line
-                            and "[k]" in line for line in lines), text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k], and the row
+        # of five keys breaks before [c], so [c] is on the next line.
+        rows = [index for index, line in enumerate(lines)
+                if "[s]" in line and "[a]" in line and "[k]" in line and "[m]" in line]
+        self.assertTrue(rows, text)
+        self.assertTrue(all(lines[index + 1].startswith("[c]") for index in rows), text)
 
     def test_a_reused_card_flags_each_rename_in_notes(self):
         """Added (2026-10-07, check round 1): design 3.3, "a NOTES line for

@@ -2396,6 +2396,18 @@ payload before the cards of the earlier agents, so the payload lists an
 open earlier variable as a **deferred dependency**. The card
 still reads the approved column of the moment it shows.
 
+**Set to missing.** The decision of the key [m] on a card: the person
+decides that the variable is missing in this survey. The attempt keeps the
+record `missing.json` with the reason "set to missing by the reviewer", the
+row count and the identity of a result where every row is blank. The
+decision is final, as an approval is: the counts, the resume and the card
+log treat it as decided. The review question at the end of the run can
+replace it with a new decision, as it can replace an approval. The run keeps the blank column as an **approved
+column**, so a later card that reads the variable runs with it. The
+do-file writes the variable as missing, in the placeholder form of a
+variable with no approval. Added on 2026-10-26 (owner: "a s k c and m for
+missing").
+
 **Stale approval.** An approval whose result used an earlier result of a
 **parent**. result.json records the revision of each **approved column**
 that the result used (`approved_inputs`). When a later run has another

@@ -117,6 +117,12 @@ def _current_record(survey: Path, variable: str, inputs: Any):
     state = proposal_review.inspect_attempt(attempt)
     if state.decision == "skip":
         return None, "skipped"
+    # CHANGED (2026-10-26, set to missing): a variable that the person set to
+    # missing gets the missing placeholder of a variable with no approval,
+    # with the reason of the decision. Owner, 2026-10-26: "a s k c and m for
+    # missing".
+    if state.decision == "missing" and state.next_action == "complete":
+        return None, proposal_review.MISSING_REASON
     identity = approved_columns.approval_identity(attempt)
     if identity is None:
         return None, "current attempt is not approved"
@@ -145,6 +151,44 @@ def _current_record(survey: Path, variable: str, inputs: Any):
                         identity, text, identity["result_revision"]), shared
 
 
+def _blank_record(survey: Path, variable: str, inputs: Any) -> ExportRecord | None:
+    """The record of a variable that the person set to missing, or None for
+    another variable (Added 2026-10-26, set to missing).
+
+    The record is never a block of the do-file: the variable keeps its
+    missing placeholder. It gives the all-missing column and its identity,
+    so an approval that read the variable replays with it, and the automatic
+    record of a child finds its folder. It holds no value of a person."""
+    root = run_common._harmonization_root(survey)
+    pointer = root / "variables" / variable / "current.json"
+    run_common._reject_link_components(pointer, root)
+    if not pointer.is_file():
+        return None
+    payload, shared, _task = _payload(survey, variable, _read(pointer), inputs)
+    attempt = run_common._current_attempt(survey, payload, variable=variable)
+    if attempt is None:
+        return None
+    found = proposal_review.missing_values(attempt)
+    if found is None:
+        return None
+    _values, identity = found
+    if identity.get("survey_id") != survey.name \
+            or identity.get("input_revision") != inputs.input_revision \
+            or identity.get("shared_payload_sha256") != run_common._sha256(payload.shared_path):
+        raise ExportError("The decision to set the variable to missing does not match "
+                          "its saved input context.")
+    return ExportRecord(variable, attempt, payload, shared["section"], None, identity,
+                        "", identity["result_revision"])
+
+
+def _blank_column(record: ExportRecord) -> list:
+    """The all-missing column of a record of _blank_record."""
+    found = proposal_review.missing_values(record.attempt)
+    if found is None or found[1] != record.identity:
+        raise ExportError(f"The decision to set {record.variable} to missing changed.")
+    return found[0]
+
+
 def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportRecord],
                       pending: Mapping[str, str] | None = None):
     rule = code_cards.trusted_record(variable)
@@ -161,6 +205,14 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
                                                 pointer["attempt_id"])
                 folder = code_cards.waits_folder(survey, variable, state)
                 run_common._reject_link_components(folder, run_common._harmonization_root(survey))
+                # CHANGED (2026-10-26, set to missing): [m] on the "waits for"
+                # card keeps the missing placeholder with its reason.
+                if (folder / code_cards.MISSING).is_file():
+                    marked = _read(folder / code_cards.MISSING)
+                    if (marked.get("decision"), marked.get("variable"),
+                            marked.get("waits_for"), marked.get("parent_attempt")) == (
+                                "missing", variable, parent_name, pointer["attempt_id"]):
+                        return None, proposal_review.MISSING_REASON
                 if not (folder / code_cards.SKIP).is_file():
                     continue
                 skip = _read(folder / code_cards.SKIP)
@@ -174,6 +226,10 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
                                     identity=parent.identity)
     folder = code_cards.record_folder(survey, variable, state)
     run_common._reject_link_components(folder, run_common._harmonization_root(survey))
+    # CHANGED (2026-10-26, set to missing): an automatic card set to missing
+    # keeps the missing placeholder, with the reason of the decision.
+    if code_cards.decision(folder) == "missing":
+        return None, proposal_review.MISSING_REASON
     if not (folder / code_cards.APPROVAL).is_file():
         if (folder / code_cards.SKIP).is_file():
             skip = _read(folder / code_cards.SKIP)
@@ -266,6 +322,18 @@ def _replay_export(result: ExportResult) -> dict[str, list]:
     if control_snapshot(result.control_paths) != manifest.get("control_sha256", {}):
         raise ExportError("A saved survey decision or input changed after export.")
     saved = {item["variable"]: item for item in manifest["records"]}
+    # CHANGED (2026-10-26, set to missing): the all-missing column of each
+    # variable that the person set to missing, before the approvals that
+    # read it.
+    for variable, reason in result.pending.items():
+        if reason != proposal_review.MISSING_REASON \
+                or variable in schema_catalog.catalog_scopes()["automatic"]:
+            continue
+        blank = _blank_record(result.survey, variable, inputs)
+        if blank is None:
+            raise ExportError(f"The decision to set {variable} to missing changed after export.")
+        store.add(variable, _blank_column(blank), blank.identity)
+        current_records[variable] = blank
     for record in result.records:
         if record.proposal is None:
             current, _ = _automatic_record(result.survey, record.variable, current_records)
@@ -472,9 +540,11 @@ def _selection_paths(survey, scopes, inputs, selected):
     root = run_common._harmonization_root(survey)
     paths = {root / "plan.json", inputs.plan_path, template_adapter.DEFAULT_TEMPLATE,
              template_adapter.TEMPLATES / "template-source.json"}
+    # CHANGED (2026-10-26, set to missing): and missing.json, so a new
+    # decision to set a variable to missing changes the snapshot.
     names = ("task.json", "proposal.json", "acceptance.json", "rendered-block.do",
              "result.json", "checker.json", "approval.json", "skip.json", "retry.json",
-             "local-failure.json", "household-heads.csv")
+             proposal_review.MISSING_RECORD, "local-failure.json", "household-heads.csv")
     current = {}
     for variable in scopes["active"]:
         pointer_path = root / "variables" / variable / "current.json"
@@ -509,8 +579,13 @@ def _selection_paths(survey, scopes, inputs, selected):
             attempt_id = current[parent].get("attempt_id", "")
             if isinstance(attempt_id, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id) \
                     and ".." not in attempt_id:
-                approval = root / "variables" / parent / "attempts" / attempt_id / "approval.json"
-                if approval.is_file():
+                # CHANGED (2026-10-26, set to missing): a parent set to
+                # missing has the identity of its all-missing result in
+                # missing.json.
+                for name in ("approval.json", proposal_review.MISSING_RECORD):
+                    approval = root / "variables" / parent / "attempts" / attempt_id / name
+                    if not approval.is_file():
+                        continue
                     identity = _read(approval).get("identity", {})
                     if isinstance(identity, dict) and isinstance(identity.get("result_revision"), str) \
                             and re.fullmatch(r"[0-9a-f]{64}", identity["result_revision"]):
@@ -522,7 +597,8 @@ def _selection_paths(survey, scopes, inputs, selected):
                 folders.append(code_cards.waits_folder(survey, variable, state))
         for folder in folders:
             paths.update(folder / name for name in ("derivation.json", "rendered-block.do",
-                         "result.json", "checker.json", "approval.json", "skip.json"))
+                         "result.json", "checker.json", "approval.json", "skip.json",
+                         code_cards.MISSING))
     for path in paths:
         if path.is_relative_to(root):
             run_common._reject_link_components(path, root)
@@ -608,6 +684,21 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
         except (ExportError, OSError, ValueError, KeyError, TypeError, run_common.RunError,
                 proposal_review.ProposalReviewError, proposal_runtime.ProposalRuntimeError) as error:
             pending[variable] = f"invalid or stale approval ({type(error).__name__}): {error}"
+    # CHANGED (2026-10-26, set to missing): the variables that the person set
+    # to missing. Each keeps its placeholder, and its all-missing column goes
+    # in the store when an approval reads it.
+    blanks = {}
+    for variable, reason in list(pending.items()):
+        if reason != proposal_review.MISSING_REASON:
+            continue
+        try:
+            blank = _blank_record(survey, variable, inputs)
+        except (ExportError, OSError, ValueError, KeyError, TypeError, run_common.RunError,
+                proposal_review.ProposalReviewError, proposal_runtime.ProposalRuntimeError) as error:
+            pending[variable] = f"invalid decision to set to missing ({type(error).__name__}): {error}"
+            continue
+        if blank is not None:
+            blanks[variable] = blank
     first = next(iter(candidates.values()), None)
     columns = run_common._load_columns(first.payload) if first else {}
     store = approved_columns.ApprovedColumns()
@@ -625,10 +716,14 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
         visiting.add(variable)
         record = candidates.get(variable)
         try:
+            if variable in blanks:
+                store.add(variable, _blank_column(blanks[variable]), blanks[variable].identity)
+                return
             if variable in scopes["automatic"]:
                 for parent in code_cards.trusted_record(variable)["parents"]:
                     select(parent)
-                record, reason = _automatic_record(survey, variable, selected, pending)
+                record, reason = _automatic_record(survey, variable,
+                                                   {**blanks, **selected}, pending)
                 if record is None:
                     pending[variable] = reason
                     return
@@ -696,8 +791,11 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
         preamble, flags=re.S)
     preamble = re.sub(r"\[[^\]\n]*\]", "Not populated by exporter", preamble)
     text = preamble + text[preamble_end:]
-    status = ("draft" if any(reason not in {"skipped", "outside active scope"}
-                             for reason in pending.values()) else "ready_for_verification")
+    # CHANGED (2026-10-26, set to missing): a variable set to missing is a
+    # decision, as a skip is, so it does not make the candidate a draft.
+    decided = {"skipped", "outside active scope", proposal_review.MISSING_REASON}
+    status = ("draft" if any(reason not in decided for reason in pending.values())
+              else "ready_for_verification")
     harmonization = run_common._harmonization_root(survey)
     _candidate_folder(survey, folder)
     if control_snapshot(initial_controls) != initial_snapshot:
@@ -719,8 +817,9 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
                 "pending": pending, "pending_counts": {
                     "skipped": sum(value == "skipped" for value in pending.values()),
                     "deferred": sum(value == "outside active scope" for value in pending.values()),
-                    "unresolved": sum(value not in {"skipped", "outside active scope"}
-                                      for value in pending.values())},
+                    "missing": sum(value == proposal_review.MISSING_REASON
+                                   for value in pending.values()),
+                    "unresolved": sum(value not in decided for value in pending.values())},
                 "preserved_names": aliases, "row_key": list(row_key),
                 "records": [{"variable": r.variable,
                              "attempt": str(r.attempt.relative_to(harmonization)),

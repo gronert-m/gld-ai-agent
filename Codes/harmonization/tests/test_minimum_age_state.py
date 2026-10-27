@@ -103,7 +103,10 @@ class OtherWordsRunTests(FromTheDataCase):
         card = self.card(text, self.TITLE, "minlaborage")
         flat = " ".join(card.split())
         self.assertIn("youngest age with an answer to q_work: 15", card)
-        self.assertIn("basis: the proposal gives no minimum age, so code took the "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("basis the proposal gives no minimum age, so code took the "
                       "youngest approved age with an answer to q_work", flat)
         self.assertEqual(1, len(self.code_attempts("minlaborage")))
         attempt = self.current("minlaborage")

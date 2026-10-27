@@ -367,13 +367,21 @@ class TheCardTests(LaborCase):
         root = self.labor_attempt(lf.potential_lf_routes(), lf.potential_lf_rows())
         text = "\n".join(self.card(root))
         self.assertIn("Labour (JOB) 10/11 - potential_lf", text)
-        self.assertRegex(text, r"1  P1 = Yes -> P2 = No\s+searched, not available \(1\)")
-        self.assertRegex(text, r"look == 1 & avail == 2\s+potential_lf == 1")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"1   searched, not available \(1\)\n +\* P1 = Yes, then "
+                               r"P2 = No\n")
+        self.assertRegex(text, r"potential_lf = 1\n +\* look == 1 & avail == 2\n")
         self.assertIn("rule: 1 = searched but not available, or available but did "
                       "not search;", text)
         self.assertIn("template line: potential_lf is blank where lstatus is not 3",
                       text)
-        self.assertIn("routes: 4 from 2 questions (P1, P2)", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("* routes  4 from 2 questions (P1, P2)", text)
         self.assertIn("Ready for your decision", text)
 
     def test_a_blank_part_blocks_the_card(self):
@@ -396,10 +404,15 @@ class TheCardTests(LaborCase):
         self.assertIn("Labour (JOB) 9/11 - nlfreason", text)
         # The availability reason comes first; a search-reason route tests
         # that R1 is blank.
-        self.assertRegex(text, r"1  R1 = In school or training\s+student \(not "
-                               r"available\) \(1\)")
-        self.assertRegex(text, r"6  R1 is blank -> R2 = Studying\s+student \(did not "
-                               r"search\) \(1\)")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"1   student \(not available\) \(1\)\n +\* R1 = In "
+                               r"school or training\n")
+        self.assertRegex(text, r"6   student \(did not search\) \(1\)\n +\* R1 is "
+                               r"blank, then R2 = Studying\n")
         # CHANGED (2026-10-04, the D2a check, round 1): the line states the
         # owner's rule of 2026-09-30, "if those people who are available to
         # work are not looking for work, then we go and see what their reason
@@ -433,6 +446,10 @@ class TheCardTests(LaborCase):
         template = next(index for index, line in enumerate(lines)
                         if "template line: nlfreason is blank where lstatus" in line)
         self.assertLess(rule, template)
+        # CHANGED (2026-10-26, screen layout): the note is a bullet, and its tag
+        # stands in its column with no colon (the NOTES mockup), so both
+        # directions look for "* routes  ". It was "routes: ".
+        self.assertNotIn("* routes  ", text)
         self.assertNotIn("routes:", text)
         self.assertIn("Ready for your decision", text)
 

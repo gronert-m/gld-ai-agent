@@ -334,7 +334,11 @@ class TheFullDetailRunTests(tc.ClassificationRunCase):
         self.assertEqual(["0110", None, "1111", None],
                          self.state.approved.column("occup_isco"))
         card = self.card(text, "isco_version")
-        self.assertIn("basis: the 2 distinct codes fully match isco_2008", card)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis  the 2 distinct codes fully match isco_2008",
+                      card)
         self.assertNotIn("the version rule gives", card)
         self.assertIsNone(self.task("isco_version").get("flag"))
         # 0110 is major group 0 (armed forces, 10) and 1111 is group 1.

@@ -734,7 +734,9 @@ class TheReadRuleTests(LsCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("LS proposals received: 2 of 3", text)
-        self.assertIn("limit: The submitted proposal failed its local schema check",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("* limit   The submitted proposal failed its local schema check",
                       text)
         failed = [item for item in self.attempts() if (item / "failure.json").is_file()]
         self.assertEqual(1, len(failed))

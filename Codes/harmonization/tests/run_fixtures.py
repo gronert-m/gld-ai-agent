@@ -100,8 +100,13 @@ _TITLE = re.compile(
 
 
 def plain_title(variables) -> str:
-    """The plain form of the card title of these variables."""
-    return theme.plain_box(proposal_review.card_title(list(variables)))
+    """The plain form of the card title of these variables.
+
+    CHANGED (2026-10-27, card no cuts): a long title wraps inside its box
+    (proposal_review.title_lines), so the text can hold line ends. It was
+    cut with "..." at proposal_review.TITLE_WIDTH."""
+    return theme.plain_box("\n".join(proposal_review.title_lines(
+        proposal_review.card_title(list(variables)))))
 
 
 def _places(text: str) -> list[int]:
@@ -118,9 +123,34 @@ def shown_cards(lines) -> list[str]:
     joined with ", " for another card of several variables (the keys card).
 
     A line counts when it has the form of a card title. It must then be the
-    exact plain title of its variables, or the call fails."""
+    exact plain title of its variables, or the call fails.
+
+    CHANGED (2026-10-27, card no cuts): a long title takes two or more
+    lines (plain_title), and the lines after the first must follow it."""
     shown = []
-    for line in lines:
+    for _index, variables in _titles(lines):
+        if len(variables) == 1:
+            shown.append(variables[0])
+        elif set(variables) <= set(code_built.CONSTANTS):
+            shown.append(CONSTANTS_CARD)
+        else:
+            shown.append(", ".join(variables))
+    return shown
+
+
+def title_starts(lines) -> list[str]:
+    """The first line of each card title that the plain lines show, in
+    order, with the checks of shown_cards (Added 2026-10-27, card no cuts:
+    a long title takes two or more lines)."""
+    lines = list(lines)
+    return [lines[index] for index, _variables in _titles(lines)]
+
+
+def _titles(lines) -> list[tuple[int, list[str]]]:
+    """(index, variables) of each card title of the plain lines."""
+    found = []
+    lines = list(lines)
+    for index, line in enumerate(lines):
         match = _TITLE.match(line)
         if match is None:
             continue
@@ -129,15 +159,11 @@ def shown_cards(lines) -> list[str]:
             variables = [members[number - 1] for number in _places(match["places"])]
         else:
             variables = match["names"].split(", ")
-        if line != plain_title(variables):
+        title = plain_title(variables).split("\n")
+        if lines[index:index + len(title)] != title:
             raise AssertionError(f"{line!r} is not the title of {variables}")
-        if len(variables) == 1:
-            shown.append(variables[0])
-        elif set(variables) <= set(code_built.CONSTANTS):
-            shown.append(CONSTANTS_CARD)
-        else:
-            shown.append(", ".join(variables))
-    return shown
+        found.append((index, variables))
+    return found
 
 
 def fixed_value(variable: str, value) -> dict:

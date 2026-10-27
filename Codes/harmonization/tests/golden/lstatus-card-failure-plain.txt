@@ -13,15 +13,15 @@
 11:23:45 stage before starting another model attempt.
 11:23:45 Approval is unavailable because there is no complete checked result.
 
-11:23:45 [s] spawn agent (billable)   [k] skip
+11:23:45 [s] spawn agent (billable)   [k] skip   [m] set to missing
 lstatus > a
 11:23:45 FAIL  A failed local attempt cannot be approved.
 
-11:23:45 [s] spawn agent (billable)   [k] skip
+11:23:45 [s] spawn agent (billable)   [k] skip   [m] set to missing
 lstatus > s
 What should the agent change? 
 
-11:23:45 [s] spawn agent (billable)   [k] skip
+11:23:45 [s] spawn agent (billable)   [k] skip   [m] set to missing
 lstatus > s
 What should the agent change? revise the routing
 11:23:45 flag  Agent revision requested

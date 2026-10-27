@@ -58,6 +58,17 @@ than stopping" and "all the proposals, all the variable cards would just
 happen in the end". To the risk that a later card shows the numbers of an
 old parent: "I think 2 is the relevant one. The stale benchmarks need to
 be updated".
+
+CHANGED (2026-10-26, the end of the run): after the last card,
+section_run.end_review shows the skipped cards of this run again, then the
+list of the cards of an earlier run, one BENCHMARKS table of the stored
+figures, and the question "Would you like to review other variables,
+approved or set to missing?". A name opens that card again, and a later
+card that reads it runs again. Enter goes on to the summary line and the
+do-file step, as before. The summary line counts the cards that the person
+set to missing ([m]). Owner, 2026-10-26: "all skipped will be reviewed
+again in the end" and "if I approve the harmonization, then I realize I
+made a mistake. Can't I go back to it?".
 """
 from __future__ import annotations
 
@@ -240,7 +251,13 @@ def run(
         # that an earlier run decided, before the summary line, so the
         # counts hold a decision of a reopened card. Owner, 2026-10-20,
         # issue 3, design B.
-        if section_run.earlier_review(screen, state) == "paused":
+        # CHANGED (2026-10-26, the end of the run): end_review shows the
+        # skipped cards of this run first, then that list, the BENCHMARKS
+        # table and the question of a review, before the summary line.
+        # Owner, 2026-10-26: "all skipped will be reviewed again in the end"
+        # and "Then it should ask would you like to review other variables
+        # approved or set to missing? Understand?".
+        if section_run.end_review(screen, state) == "paused":
             screen.dim(PAUSED_MESSAGE)
             summary_line(screen, survey, state)
             return REVIEW_PENDING

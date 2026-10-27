@@ -192,7 +192,10 @@ class AutomaticCardTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual("done", result, text)
         self.assertIn("computed by code from the approved educat7", " ".join(text.split()))
-        self.assertIn("[a] approve   [k] skip   [c] show the harmonization code", text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
+        # 2026-10-26: "a s k c and m for missing".
+        self.assertIn("[a] approve   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", text)
         self.assertNotIn("spawn agent", text)
         self.assertIn(review.CODE_BUILT_NO_SPAWN, text)
         # [c] shows the template block.
