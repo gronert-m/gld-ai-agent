@@ -55,6 +55,67 @@ The checks, the card and the do-file do not read the mark of a part yet. A
 later change makes the checks skip such a part and writes the do-file
 notes.
 
+## From harmonize-compare to the harmonization run (hash: pending)
+
+What changed: harmonize-compare now leads to the harmonization run of the
+new survey, with one question at each step.
+
+- After the paid comparison, the **run page** of the new survey shows. It
+  is the plan page of the whole run with a new block about the reuse plan:
+  how many variables code copies (with every name), how many go to Fill
+  only, to Find and Fill, to Fill with a new source column, or have no
+  source, and how many code builds. It gives the requests that the plan
+  expects and the ceiling of 300, and the questions that can still come
+  after your yes. Then it asks "Do you want to begin harmonization of
+  <survey>?". A yes starts the whole run at once. Other text opens the
+  planning agent. Enter stops, and one line says how to start later. No
+  run page shows after --local, after Enter at the assessment question or
+  after an error. A survey with a saved run shows the resume page as
+  before. The command `harmonization "<survey>"` shows the same reuse
+  block.
+- When the new survey has no assembled dataset, harmonization-prep runs
+  first, in one go: the profile with the variable labels, the
+  classification, the duplicates, the ID key and the assembly. The one
+  question of the paid comparison covers the prep and the assessment.
+  Before that question, one point says what the label step sends: the
+  name and the label of each variable that needs a label, and up to 40
+  observed values of the variable from the data when the label step has no
+  questionnaire or codebook to read. Prep says the same in its own consent
+  text. Prep can still ask its own questions about the data. The
+  comparison goes on only when the assembled dataset exists. With --local,
+  no prep runs, and one line names the prep command.
+- The sign-in question comes at most once in the whole flow. The prep, the
+  assessment, the planning agent and the run use the first answer.
+- A reused variable that passes every check gets a **code approval**: no
+  card shows for it, and code saves its approval at its place in the card
+  pass. The checks: the fidelity gate passed, the card has no flag, no new
+  source names it, the checker status is pass, and its stored benchmark
+  rows have no year flag and no gap over 10 points. Every other reused card
+  shows as a normal card. At the end of the run, one green line counts the
+  code approvals and names the reference survey. A name at the last
+  question opens such a card with all its keys, and your decision replaces
+  the code approval. When a parent changes, the card runs again: the same
+  numbers keep the approval, and other numbers show the card to you. A
+  --section run shows every card.
+- A new opportunity or a better source that the assessment finds for a
+  variable sends it to Fill with the new column among its sources. Such a
+  variable never gets a code copy. When prep did not assemble the column,
+  the run flags it and Find looks for the source.
+- A find that failed in an earlier run now runs again with no question.
+  The yes at the start of the run covers it, and one line says so.
+
+Why: the owner asked on 2026-10-26 that "running harmonized compare should
+give me like options to progress to create a harmonization code for the
+target survey". He decided that reused variables are "approved in the end"
+with "an option to just inspect", that a failed find runs again under the
+one yes, that prep runs first in one go with "no need to label the
+categories", and that --local shows no run page.
+
+What you see differently: one question at the end of harmonize-compare
+starts the run. The cards of the reused variables that passed every check
+do not show, and one count line names them at the end. No retry question
+comes at the start of a run.
+
 ## The card screen: the key [m], the end of the run and a clearer layout (hash: pending)
 
 What changed: five things on the screen of a harmonization run.

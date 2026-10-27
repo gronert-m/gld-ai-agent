@@ -779,16 +779,23 @@ class TheRefillFromASavedFindTests(unittest.TestCase):
         self.assertIsNone(self.origin("urban"))
         self.assertIn("GEO: 2 approved", text)
 
-    def test_no_saved_find_starts_no_request(self):
-        # The other direction: with no saved find the rerun sends nothing,
-        # and the cards stay find_failed.
+    def test_no_saved_find_runs_the_find_again_with_no_question(self):
+        # CHANGED (2026-10-27, from the comparison to the run): this test was
+        # test_no_saved_find_starts_no_request. It asserted that a rerun
+        # with no saved find sent nothing, because the answer "k" at the
+        # retry question skipped the retry. The retry asks no question now:
+        # the owner's answer of 2026-10-26 is that the one yes at the start
+        # of the run covers it. So the find runs again (billable), its fill
+        # follows, and the cards change.
         self.failed_first_run()
         second = geo_run.Script()
         code, lines = self.case.front_door(second, "yes", "k", "k")
-        self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual([], self.kinds(second))
-        self.assertEqual("find_failed", self.origin("subnatid1"))
-        self.assertEqual("find_failed", self.origin("urban"))
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(["section_find_task", "section_fill_task"], self.kinds(second))
+        self.assertNotIn("Type yes to run these finds again", text)
+        self.assertIsNone(self.origin("subnatid1"))
+        self.assertIsNone(self.origin("urban"))
 
     def test_a_skipped_find_failed_card_is_not_refilled(self):
         # A decided card is not refilled: [k] skips both cards.

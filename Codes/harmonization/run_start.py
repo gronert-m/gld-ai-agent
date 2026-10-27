@@ -67,6 +67,12 @@ agent runs its find (for LS, the questionnaire read) and fills the cards.
 Enter, any other answer and the end of input print one dim line; nothing
 runs, the cards stay, and the run goes on.
 
+CHANGED (2026-10-27, from the comparison to the run): the retry asks no
+question. The owner's answer of 2026-10-26: a failed find runs again with
+no second question, because the one yes at the start of the run covers it.
+confirm_retry shows the same lines with one dim line in place of the
+prompt (RETRY_COVERED), and every listed find runs again.
+
 CHANGED (2026-10-16, resume change): the rebuild question is the resume
 question. Owner, 2026-10-15: "when i stop the harmoization run... small
 things would stop it from resuming... It should not make that decision,
@@ -162,6 +168,14 @@ RETRY_COST = ("Billable: {sessions} of at most {limit} requests{each}, then "
               "the fill of {its} cards.")
 RETRY_PROMPT = "Type yes to run these finds again (Enter skips): "
 RETRY_SKIPPED = "No find runs again. The cards of the failed finds stay."
+# CHANGED (2026-10-27, from the comparison to the run): the retry asks no
+# question. The yes at the start of the run covers it, and this line says
+# so in place of RETRY_PROMPT. Owner, 2026-10-26, on the retry question: a
+# failed find runs again with no second question, because the one yes at
+# the start of the run covers it. RETRY_PROMPT and RETRY_SKIPPED stay for
+# the tests that check that the question no longer comes.
+RETRY_COVERED = ("{these} {verb} again now with no question. The yes at the "
+                 "start of the run covers {it}.")
 
 
 @dataclass(frozen=True)
@@ -434,13 +448,28 @@ def retry_cost(failed: Iterable[resume_scan.FailedFind]) -> str:
                              its="their" if len(codes) > 1 else "its")
 
 
+def retry_covered(failed: Iterable[resume_scan.FailedFind]) -> str:
+    """The line that says that the failed finds run again with no question
+    (Added 2026-10-27, from the comparison to the run)."""
+    many = len(list(failed)) != 1
+    return RETRY_COVERED.format(these="These finds" if many else "This find",
+                                verb="run" if many else "runs",
+                                it="them" if many else "it")
+
+
 def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
                   screen: plan_page.Screen) -> frozenset[str]:
-    """The retry question (Added 2026-10-03, retry question). The codes of
-    the agents whose find runs again: those of resume_scan.failed_finds
-    after a typed yes, else none. With no failed find, it asks nothing. An
-    empty line (Enter), any other answer and the end of input give none,
-    with one dim line, and the run goes on."""
+    """The failed finds that run again (Added 2026-10-03, retry question).
+    The codes of the agents of resume_scan.failed_finds. With no failed
+    find, it prints nothing.
+
+    CHANGED (2026-10-27, from the comparison to the run): it asks no
+    question. The flag line, one line per agent and the billable line show
+    as before, then one line that says that the yes at the start of the run
+    covers the retry (retry_covered). Every listed find runs again. Before,
+    the prompt RETRY_PROMPT asked, and an answer other than yes ran nothing.
+    Owner, 2026-10-26: a failed find runs again with no second question,
+    because the one yes at the start of the run covers it."""
     failed = resume_scan.failed_finds(survey, scan)
     if not failed:
         return frozenset()
@@ -449,14 +478,8 @@ def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
     for item in failed:
         screen.line(item.line, 4)
     screen.line(screen.c("y", retry_cost(failed)))
-    answer = screen.ask(RETRY_PROMPT, color=plan_page.theme.QUESTION_COLOR)
-    if answer is None:
-        screen.end_prompt_line()
-        screen.asking = False
-    elif ui.is_yes(answer):
-        return frozenset(item.code for item in failed)
-    screen.dim(RETRY_SKIPPED)
-    return frozenset()
+    screen.dim(retry_covered(failed))
+    return frozenset(item.code for item in failed)
 
 
 def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
@@ -537,6 +560,7 @@ __all__ = [
     "STOP",
     "YES",
     "RETRY_COST",
+    "RETRY_COVERED",
     "RETRY_PROMPT",
     "RETRY_SKIPPED",
     "STOPPED",
@@ -552,4 +576,5 @@ __all__ = [
     "record_answer",
     "record_dataset",
     "retry_cost",
+    "retry_covered",
 ]

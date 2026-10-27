@@ -793,7 +793,13 @@ class AssessedPlanTests(__import__("test_compare_plan").PlanCase):
         self.assertEqual(1, len(decision["flags"]))
         self.assertIn("names a better source for this variable: SettlementType",
                       decision["flags"][0])
-        self.assertEqual("code", self.urban(result)["card"]["source"])
+        # CHANGED (2026-10-27, from the comparison to the run): a better
+        # source sends the variable to Fill with the new column, so it gets
+        # no code card. The test asserted the card source "code".
+        self.assertEqual(("agent", "fill", True),
+                         (self.urban(result)["card"]["source"],
+                          self.urban(result)["execution_route"],
+                          self.urban(result)["new_source"]))
 
     def test_a_finding_of_another_variable_is_not_attached(self):
         result = self.gold_pair()
