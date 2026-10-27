@@ -551,30 +551,46 @@ class AssessedLabelTests(Case):
         self.assertRegex(rows[2], r'^Birth_year +"Year of birth"$')
         self.assertEqual("- no GLD use: age comes from Age.", rows[3])
 
-    def test_the_new_opportunity_goes_to_find_and_fill(self):
+    def test_the_new_opportunity_goes_to_fill_with_the_new_column(self):
+        # CHANGED (2026-10-27, from the comparison to the run): this test was
+        # test_the_new_opportunity_goes_to_find_and_fill. A new opportunity
+        # now sends school to Fill with New_q among its assessed sources
+        # (new_source true), with the class review. The test asserted the
+        # route find_fill, the class redo, the flag "so Find and Fill check
+        # it" and the page word "Find + Fill". When prep did not assemble
+        # New_q, the variable is refused, so the run flags it and Find runs.
         plan = json.loads((self.pair.reuse / "plan.json").read_text())
         rows = {row["variable"]: row for row in plan["variables"]}
-        self.assertEqual(("find_fill", "redo"),
+        self.assertEqual(("fill", "review"),
                          (rows["school"]["execution_route"], rows["school"]["class"]))
-        self.assertIn("The new source column New_q may code this variable, so Find and "
-                      "Fill check it.", rows["school"]["assessment"]["flags"])
+        self.assertIs(True, rows["school"]["new_source"])
+        self.assertEqual("agent", rows["school"]["card"]["source"])
+        self.assertIn("The new source column New_q may code this variable, so Fill "
+                      "gets it as a source.", rows["school"]["assessment"]["flags"])
         self.assertEqual("Do you attend school now?",
                          rows["school"]["assessment"]["new_sources"][0]["label"])
         page = {line.split()[0]: line for line in self.lines
                 if line.strip() and line.split()[0] in ("school", "survey")}
-        self.assertTrue(page["school"].rstrip().endswith("Find + Fill"), page["school"])
+        self.assertTrue(page["school"].rstrip().endswith("Fill + new source"), page["school"])
         self.assertTrue(page["survey"].rstrip().endswith("investigate / skip"), page["survey"])
         # The other direction: an unavailable variable that no finding names
         # keeps its route, so no Find runs for it.
         self.assertEqual("unavailable", rows["survey"]["execution_route"])
         self.assertNotIn("flags", rows["survey"]["assessment"])
+        self.assertNotIn("new_source", rows["survey"])
         import reuse_cards
         loaded, problem = reuse_cards.load_plan(self.pair.new)
         self.assertIsNotNone(loaded, problem)
-        found, _refused = reuse_cards.assessed_find(
+        found, refused = reuse_cards.assessed_find(
             self.pair.new, SimpleNamespace(available_columns=[]), loaded, ["school", "survey"])
         self.assertNotIn("school", found["shortlist"])
+        self.assertEqual(["school"], [name for name, _reason in refused])
         self.assertTrue(found["shortlist"]["survey"]["no_source"])
+        # With New_q in the assembled data, Fill gets it.
+        found, refused = reuse_cards.assessed_find(
+            self.pair.new, SimpleNamespace(available_columns=["New_q"]), loaded, ["school"])
+        self.assertEqual([], refused)
+        self.assertEqual(["New_q"], found["shortlist"]["school"]["columns"])
 
     def test_the_report_gives_the_label_of_each_new_column(self):
         report = (self.pair.reuse / "report.md").read_text()

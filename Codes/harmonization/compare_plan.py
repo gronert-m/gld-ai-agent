@@ -53,6 +53,15 @@ table holds. The literal-code tests L1 and L2 run as before, also on a
 helper input, because they test the logic of the block.
 Owner, 2026-10-26: "age is just not the important variable here ... We
 should just show that for age, not for every GLD variable".
+
+CHANGED (2026-10-27, from the comparison to the run): a new_opportunity or
+better_source finding of the assessment that names a GLD variable sends the
+variable to Fill with the new column among its assessed sources
+(apply_assessment, new_columns). The entry holds new_source true and never
+gets a code card. The same rule holds for the routes unavailable and
+unresolved, which went to Find and Fill. Owner, 2026-10-26: "running
+harmonized compare should give me like options to progress to create a
+harmonization code for the target survey".
 """
 from __future__ import annotations
 
@@ -407,7 +416,12 @@ def _opened_flags(route: str, found: Mapping[str, Any]) -> list[str]:
     Fill, and not to an unresolved card with no Find. Owner, 2026-10-26, on
     the new source columns of TUR 2021: "we want to probably run a label and
     try to see whether this new source variable could code a new variable
-    ... And then kind of flag that"."""
+    ... And then kind of flag that".
+
+    CHANGED (2026-10-27, from the comparison to the run): the variable goes
+    to Fill with the new column among its assessed sources (new_columns).
+    When prep did not assemble the column, the run flags it and Find runs.
+    The flag said "so Find and Fill check it"."""
     if route not in {"unavailable", "unresolved"}:
         return []
     names = []
@@ -419,8 +433,36 @@ def _opened_flags(route: str, found: Mapping[str, Any]) -> list[str]:
         return []
     many = len(names) != 1
     return [f"The new source column{'s' if many else ''} {', '.join(names)} "
-            f"may code this variable, so Find and Fill check "
-            f"{'them' if many else 'it'}."]
+            f"may code this variable, so Fill gets "
+            f"{'them' if many else 'it'} as a source."]
+
+
+# Added (2026-10-27, from the comparison to the run): the dispositions of a
+# finding that sends its variable to Fill with the new column.
+NEW_SOURCE_DISPOSITIONS = ("new_opportunity", "better_source")
+
+
+def new_columns(found: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The new source columns ({"dataset", "variable"}) of the new
+    opportunity and better source findings that name a variable, each once,
+    in the order of the findings. [] when none.
+
+    Added (2026-10-27, from the comparison to the run). Such a variable
+    goes to Fill with these columns among its assessed sources, and it never
+    gets a code card (apply_assessment, reuse_cards.assessed_find). Owner,
+    2026-10-26: "running harmonized compare should give me like options to
+    progress to create a harmonization code for the target survey"."""
+    held: list[dict[str, str]] = []
+    for row in found.get("new_sources") or []:
+        if not isinstance(row, Mapping) or row.get("disposition") not in NEW_SOURCE_DISPOSITIONS:
+            continue
+        source = row.get("source") if isinstance(row.get("source"), Mapping) else {}
+        if not source.get("variable") or not source.get("dataset"):
+            continue
+        item = {"dataset": str(source["dataset"]), "variable": str(source["variable"])}
+        if item not in held:
+            held.append(item)
+    return held
 
 
 def _added_source_flags(decision: Mapping[str, Any]) -> list[str]:
@@ -515,7 +557,14 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
         if flags:
             entry["assessment"]["flags"] = list(dict.fromkeys(
                 [*(decision.get("flags") or []), *flags]))
-        run_route = "find_fill" if opened else route
+        # CHANGED (2026-10-27, from the comparison to the run): a new
+        # opportunity or a better source that names the variable sends it to
+        # Fill with the new column among its assessed sources. It never gets
+        # a code card, and the entry holds new_source true. It went to Find
+        # and Fill (an unavailable or unresolved route), or it kept its code
+        # card with a flag (a reuse route).
+        added = new_columns(found)
+        run_route = "fill" if added else "find_fill" if opened else route
         entry["execution_route"] = "fill" if route.startswith("reuse") else run_route
         entry["reasons"] = [{"code": "assessment", "input": "",
                               "text": decision["reason"]}]
@@ -524,6 +573,9 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
                           "redo" if run_route == "find_fill" else "review")
         entry["card"] = {"source": "agent", "draft": None,
                          "why": decision["reason"]}
+        entry.pop("new_source", None)
+        if added:
+            entry["new_source"] = True
         entry["renames"] = []
         by_reference: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
         for alignment in decision.get("source_alignments", []):
@@ -552,10 +604,13 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
                                          "to": target["variable"], "by": "assessment"})
         # Only rename-only equivalence can go through the old translator.
         # Explicit code mappings are retained for Fill to express and check.
-        if moved or extra or route not in {"reuse", "reuse_renamed"} or not complete or any(
-                item.get("kind") not in {"rename"}
-                for item in decision.get("adjustments", [])):
+        if added or moved or extra or route not in {"reuse", "reuse_renamed"} \
+                or not complete or any(item.get("kind") not in {"rename"}
+                                       for item in decision.get("adjustments", [])):
+            names = ", ".join(item["variable"] for item in added)
             entry["card"]["why"] = (
+                f"Fill gets the new source column{'s' if len(added) != 1 else ''} "
+                f"{names} with the assessed sources." if added else
                 "Fill will use the assessed sources and reference construction."
                 if entry["execution_route"] == "fill" else
                 opened[0] if opened else decision["reason"])

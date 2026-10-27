@@ -113,6 +113,27 @@ whatever. ... and add white space and, you know, dashes or whatever."
   yellow, "kept" green, "Next" blue. A source column at the start of an
   item is bold, and its secondary detail is dim.
 * The plain form has the same lines, with the plain bullet "*".
+
+CHANGED (2026-10-27, from the comparison to the run): the command goes on
+to the harmonization run (run with to_run, which main() sets). Owner,
+2026-10-26: "running harmonized compare should give me like options to
+progress to create a harmonization code for the target survey". His answers
+of that day decide the steps:
+
+* After the paid page, the run page of the target shows
+  (harmonize.begin_from_compare) in place of the line "Next:". No page
+  shows after --local, after Enter at the question of the assessment, or
+  after an error.
+* A target with no assembled dataset gets harmonization-prep in one go
+  before the comparison, through its own entry point with PREP_FLAGS. The
+  one question of the paid mode covers the prep and the assessment. Before
+  it, PREP_POINTS say what the label step sends, as the consent text of
+  prep does, because --profile is the consent of prep to its label
+  proposals. The comparison goes on only when the assembled dataset exists
+  after the prep.
+  The --local mode runs no prep; one line names the prep command.
+* The sign-in question comes once, after that question. The prep (a child
+  process), the assessment and the run reuse the answer.
 """
 from __future__ import annotations
 
@@ -1181,6 +1202,43 @@ KEPT_OLDER = ("This older version writes no plan.json, so harmonization keeps th
               "plan of the current version.")
 
 
+# Added (2026-10-27, from the comparison to the run): a target with no
+# assembled dataset. In the paid mode, harmonization-prep runs first, in
+# one go, under the one question of the assessment. Owner, 2026-10-26:
+# harmonization-prep runs first "in one go", with no multiple approvals,
+# and "no need to label the categories". The flags are the flags of prep
+# that exist; the prep agent owns its files (PREP-HANDOFF.md).
+PREP_SCRIPT = HERE.parent / "readiness" / "run_harmonization_prep.py"
+PREP_FLAGS = ("--profile", "--apply-proposed-labels", "--classify-live",
+              "--assemble-live", "--duplicates-live", "--no-chat")
+NO_DATASET = "{label} has no assembled dataset, so harmonization-prep runs first."
+# The third point says what the label step sends, before the one yes. The
+# flag --profile is the consent of prep to its label proposals, and the
+# earlier proposer sends observed data values when the label step reads no
+# questionnaire or codebook. The consent text of prep (PROPOSALS_SEND) says
+# the same, and the owner keeps that disclosure ("These items stay").
+PREP_VALUES_SENT = 40
+PREP_POINTS = (
+    "Prep runs in one go: the profile with the variable labels, the "
+    "classification, the duplicates, the ID key and the assembly.",
+    "Each step is billable. The model proposes no category label.",
+    "For each variable that needs a label, the model gets the name and the "
+    "label. With no questionnaire or codebook to read, it also gets up to "
+    f"{PREP_VALUES_SENT} observed values of the variable from the data.",
+    "Prep can still ask its own questions about the data, for example which "
+    "rows a merge keeps.",
+)
+PREP_QUESTION = "Type yes to run prep and assess reuse (Enter stops): "
+PREP_NOT_STARTED = ("Prep and the reuse assessment did not start. Existing saved "
+                    "work was kept.")
+PREP_NO_DATASET = ("Prep made no assembled dataset, so the comparison did not "
+                   "start.")
+PREP_INTERRUPTED = ("harmonization-prep was interrupted. Its completed work was "
+                    "kept.")
+LOCAL_NO_DATASET = ('{label} has no assembled dataset. To make it, run '
+                    'harmonization-prep "{survey}".')
+
+
 def _assessed_plan(folder: Path) -> bool:
     try:
         plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
@@ -1256,7 +1314,8 @@ def new_source_rows(result: Any, review: list[dict[str, Any]],
 
 
 def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
-                    assessment: dict[str, Any], folder: Path) -> None:
+                    assessment: dict[str, Any], folder: Path, *,
+                    next_line: bool = True) -> None:
     """Account for every variable, with one later approval on its result card.
 
     CHANGED (2026-10-22, reuse review fix): each text of the model passes
@@ -1303,8 +1362,13 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
             card = entries.get(row["variable"], {}).get("card", {})
             # CHANGED (2026-10-26, compare readable page): a variable that a
             # new opportunity names runs Find and Fill (execution_route).
+            # CHANGED (2026-10-27, from the comparison to the run): such a
+            # variable goes to Fill with the new column (new_source), so its
+            # next step is "Fill + new source".
             run = entries.get(row["variable"], {}).get("execution_route")
+            added = entries.get(row["variable"], {}).get("new_source") is True
             next_action = ("calculate card" if card.get("source") == "code" else
+                           "Fill + new source" if added else
                            "Find + Fill" if route == "find_fill" or run == "find_fill" else
                            "investigate / skip" if route in ("unresolved", "unavailable") else
                            "Fill only")
@@ -1362,17 +1426,140 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
         keys += [("   " if index else "", None), (key, "c"), (" " + word, None)]
     page.put(keys)
     page.blank()
+    # CHANGED (2026-10-27, from the comparison to the run): with the run
+    # page after this page (``next_line`` False), the line "Next:" is gone,
+    # because the run page asks the next step.
+    saved = page.text_lines([("Assessment and reuse plan saved in ", None),
+                             (str(folder), "dim"), (".", None)], INDENT)
+    if not next_line:
+        page.items([saved])
+        return
     page.items([page.text_lines(_tagged(f'Next: harmonization "{result.new.container}"'),
-                                INDENT),
-                page.text_lines([("Assessment and reuse plan saved in ", None),
-                                 (str(folder), "dim"), (".", None)], INDENT)])
+                                INDENT), saved])
+
+
+def has_dataset(survey: Path) -> bool:
+    """True when prep assembled the dataset of the survey and its file is
+    there (plan_page.assembly_facts gives the state "assembled"). Added
+    (2026-10-27, from the comparison to the run)."""
+    try:
+        return plan_page.assembly_facts(survey).get("state") == "assembled"
+    except Exception:  # noqa: BLE001 - a record that does not read is no dataset
+        return False
+
+
+def prep_command(survey: Path) -> list[str]:
+    """The command line of harmonization-prep in one go (Added 2026-10-27,
+    from the comparison to the run): its own entry point with PREP_FLAGS."""
+    return [sys.executable, str(PREP_SCRIPT), str(survey), *PREP_FLAGS]
+
+
+def run_prep(survey: Path) -> int:
+    """Run harmonization-prep on the survey through its own entry point, as
+    a child process with this terminal, and give its exit code (Added
+    2026-10-27, from the comparison to the run). Prep shows its own screen
+    and asks its own data questions. The sign-in answer of this process
+    reaches it through GLD_GATEWAY_SIGN_IN, so it does not ask again."""
+    import subprocess  # noqa: PLC0415
+
+    return subprocess.run(prep_command(survey)).returncode
+
+
+def _consent(screen: plan_page.Screen, reference: inventory.Survey,
+             new: inventory.Survey, do_file: Any, drafted: int = 0) -> None:
+    """The lines before the billable assessment: what goes to the model,
+    the request limit and the stops. CHANGED (2026-10-27, from the
+    comparison to the run): one function for the question of the
+    assessment and for the one question of prep and the assessment."""
+    import compare_session  # noqa: PLC0415
+
+    limit = compare_session.MAX_NO_PROGRESS
+    screen.box(f"REUSE ASSESSMENT · {reference.label} to {new.label}")
+    screen.line(f"The reference do-file is {do_file}.")
+    screen.line("One agent compares the previous construction, both years' "
+                "column profiles and the survey documents it needs.")
+    screen.line("The model gets the aggregate column profiles, the value labels "
+                f"of columns with at most {inventory.MAX_SHOWN_CODES} codes, the "
+                "lines of the previous do-file and the document pages that the "
+                "agent reads.")
+    screen.line("It recommends what to reuse, what to change, and what needs "
+                "Find or Fill. You approve the resulting variable cards later.")
+    screen.line("The session is billable. It uses at most "
+                f"{compare_session.REQUEST_LIMIT} model requests.")
+    screen.line(f"It stops after {limit} requests in a row with no progress, or "
+                f"after {limit} refused requests in a row.")
+    if drafted:
+        many = drafted != 1
+        screen.line(f"{drafted} decision{'s' if many else ''} of an earlier "
+                    f"session {'are' if many else 'is'} saved. The agent "
+                    f"goes on from {'them' if many else 'it'}.")
+
+
+def _flag_wrapped(screen: plan_page.Screen, text: str) -> None:
+    """One yellow flag line, wrapped at words. A wrapped line starts under
+    the first letter of the text, and a path stays whole (Added 2026-10-27,
+    from the comparison to the run)."""
+    lead = len(screen.marks["flag"]) + 1 if screen.styled else 6
+    pad = 2 if screen.styled else 0
+    pieces = textwrap.wrap(text, max(20, plan_page.LINE_LIMIT - pad - lead),
+                           break_long_words=False, break_on_hyphens=False) or [""]
+    screen.mark("flag", pieces[0], whole=True)
+    for piece in pieces[1:]:
+        screen.line(screen.c("y", " " * lead + piece))
+
+
+def _prep_points(screen: plan_page.Screen, new: inventory.Survey) -> None:
+    """The lines of a target with no assembled dataset in the paid mode:
+    the flag line and the prep steps as points (Added 2026-10-27, from the
+    comparison to the run). A wrapped line starts under the first letter of
+    its text. One blank line goes between two points when one of the two
+    takes more than one line."""
+    screen.blank()
+    _flag_wrapped(screen, NO_DATASET.format(label=new.label))
+    bullet = screen.marks["bullet"]
+    room = max(20, plan_page.LINE_LIMIT - 4 - len(bullet) - 1)
+    previous: list[str] | None = None
+    for text in PREP_POINTS:
+        pieces = textwrap.wrap(text, room, break_long_words=False,
+                               break_on_hyphens=False) or [""]
+        if previous is not None and (len(previous) > 1 or len(pieces) > 1):
+            screen.blank()
+        screen.line(screen.c("c", bullet) + " " + pieces[0], 4)
+        for piece in pieces[1:]:
+            screen.line(" " * (len(bullet) + 1) + piece, 4)
+        previous = pieces
+
+
+def _run_page(screen: plan_page.Screen, new: inventory.Survey,
+              folder: Path) -> bool:
+    """True when the run page can follow: the plan.json that the comparison
+    just wrote is the plan that the harmonization run of the target reads
+    (Added 2026-10-27, from the comparison to the run)."""
+    try:
+        import reuse_cards  # noqa: PLC0415
+
+        wanted = reuse_cards.page_plan_path(new.container).resolve()
+        return (folder / "plan.json").resolve() == wanted and wanted.is_file()
+    except Exception:  # noqa: BLE001 - the line "Next:" shows instead
+        return False
 
 
 def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         stream: Any = None, plain: bool = False,
         ask: Callable[[str], str | None] | None = None,
-        runner_factory: Callable | None = None) -> int:
-    """The command. The return value is the exit code."""
+        runner_factory: Callable | None = None,
+        to_run: bool = False) -> int:
+    """The command. The return value is the exit code.
+
+    CHANGED (2026-10-27, from the comparison to the run): ``to_run`` turns
+    on the steps that lead from the comparison to the harmonization run.
+    main() sets it. A target with no assembled dataset gets the prep in one
+    go before the comparison, under the one question of the paid mode
+    (--local names the prep command only). The sign-in question comes once,
+    after that question, and every later step reuses the answer. After the
+    paid page, the run page of the target asks whether to begin the
+    harmonization (harmonize.begin_from_compare). A call with no
+    ``to_run`` (the tests of the comparison) keeps the comparison alone."""
     plain = plain or os.environ.get("GLD_PLAIN") == "1"
     screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain)
     local = "--local" in argv
@@ -1384,6 +1571,11 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         screen.line("One agent assesses reuse after your billable confirmation. "
                     "Matching saved assessments load without another model call.")
         screen.line("Add --local for the original local comparison without a model call.")
+        # CHANGED (2026-10-27, from the comparison to the run): two more lines.
+        screen.line("When the second survey has no assembled dataset, harmonization-prep "
+                    "runs first, after the same billable confirmation.")
+        screen.line("After the paid page, one question asks whether to begin the "
+                    "harmonization of the second survey.")
         return 0
     if len(argv) != 2 or any(item.startswith("-") for item in argv):
         screen.mark("fail", "Give two survey folders: " + USAGE, whole=True)
@@ -1403,6 +1595,40 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
                     "This target is an older version than the normal harmonization command uses. "
                     f'Use the current target container "{new.container}" for the reusable plan, '
                     "or add --local to inspect this older version without starting an agent.")
+        # CHANGED (2026-10-27, from the comparison to the run): a target with
+        # no assembled dataset. In the paid mode, one question covers prep
+        # and the assessment, and prep runs in one go before the comparison.
+        # The checks of the reference do-file and the raw data come first,
+        # so prep is not paid for a comparison that cannot run.
+        no_dataset = to_run and not has_dataset(new.container)
+        consented = False
+        if no_dataset and not local:
+            gld = inventory.newest_gld(reference)
+            do_file = inventory.reference_do_file(gld) if gld else None
+            if gld is None or do_file is None:
+                raise inventory.CompareError(
+                    f"{reference.label} has no GLD do-file. It cannot be a reference.")
+            raw = inventory.raw_files(inventory.newest_master(new))
+            if not (raw["Original"] or raw["Stata"]):
+                raise inventory.CompareError(
+                    f"{new.label} has no raw data in Data/Original or Data/Stata.")
+            _prep_points(screen, new)
+            _consent(screen, reference, new, do_file)
+            answer = screen.ask(PREP_QUESTION, color=theme.QUESTION_COLOR)
+            if (answer or "").strip().casefold() != "yes":
+                screen.line(PREP_NOT_STARTED)
+                return 0
+            consented = True
+            if not _sign_in(screen):
+                return 1
+            try:
+                code = run_prep(new.container)
+            except KeyboardInterrupt:
+                screen.mark("flag", PREP_INTERRUPTED, whole=True)
+                return 130
+            if not has_dataset(new.container):
+                screen.mark("fail", PREP_NO_DATASET, whole=True)
+                return code or 1
         if not local:
             screen.line("Comparing the raw columns and the previous construction...")
         result = compare_plan.run(reference, new)
@@ -1414,10 +1640,18 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         if kept is not None:
             compare_plan.write(result, folder / LOCAL_FOLDER, plan=False)
             show(screen, result, folder / LOCAL_FOLDER, kept)
-            return 0
-        compare_plan.write(result, folder)
-        show(screen, result, folder)
+        else:
+            compare_plan.write(result, folder)
+            show(screen, result, folder)
+        # CHANGED (2026-10-27, from the comparison to the run): --local runs
+        # no prep and shows no run page. One line names the prep command of
+        # a target with no assembled dataset.
+        if no_dataset:
+            screen.blank()
+            _flag_wrapped(screen, LOCAL_NO_DATASET.format(label=new.label,
+                                                          survey=new.container))
         return 0
+    begin = False
     # Import the model path only after local input checks have succeeded.
     import compare_assessment
     import compare_session
@@ -1434,34 +1668,20 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
             screen.mark("flag", saved.problem)
         if assessment is not None and changed:
             screen.mark("flag", compare_assessment.changes_line(changed))
-        if assessment is None or changed:
+        if (assessment is None or changed) and consented:
+            # CHANGED (2026-10-27, from the comparison to the run): the one
+            # question before prep covered the assessment, so no second
+            # question comes.
+            again = True
+        elif assessment is None or changed:
             # CHANGED (2026-10-22, reuse review fix): the screen says what
             # goes to the model, names both stops and counts the decisions
             # of an earlier session, in full sentences. Before, it named one
             # stop only, and "Billable: at most 50 model requests." had no
             # verb.
-            limit = compare_session.MAX_NO_PROGRESS
-            screen.box(f"REUSE ASSESSMENT · {reference.label} to {new.label}")
-            screen.line(f"The reference do-file is {result.do_file}.")
-            screen.line("One agent compares the previous construction, both years' "
-                        "column profiles and the survey documents it needs.")
-            screen.line("The model gets the aggregate column profiles, the value labels "
-                        f"of columns with at most {inventory.MAX_SHOWN_CODES} codes, the "
-                        "lines of the previous do-file and the document pages that the "
-                        "agent reads.")
-            screen.line("It recommends what to reuse, what to change, and what needs "
-                        "Find or Fill. You approve the resulting variable cards later.")
-            screen.line("The session is billable. It uses at most "
-                        f"{compare_session.REQUEST_LIMIT} model requests.")
-            screen.line(f"It stops after {limit} requests in a row with no progress, or "
-                        f"after {limit} refused requests in a row.")
             drafted = len(compare_session.read_draft(packet, folder)[0]) \
                 if assessment is None else 0
-            if drafted:
-                many = drafted != 1
-                screen.line(f"{drafted} decision{'s' if many else ''} of an earlier "
-                            f"session {'are' if many else 'is'} saved. The agent "
-                            f"goes on from {'them' if many else 'it'}.")
+            _consent(screen, reference, new, result.do_file, drafted)
             question = ("Type yes to assess reuse again (Enter keeps the saved assessment): "
                         if assessment is not None else
                         "Type yes to assess reuse (Enter stops): ")
@@ -1474,6 +1694,11 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
             again = False
         if assessment is None or again:
             changed = []
+            # CHANGED (2026-10-27, from the comparison to the run): the
+            # sign-in question comes once, before the first billable step.
+            # A later step of this process reuses the answer.
+            if to_run and not _sign_in(screen):
+                return 1
             screen.line("Assessing reuse. Accepted findings are saved as the agent works.")
 
             def observe(record: dict[str, Any]) -> None:
@@ -1495,8 +1720,13 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
             screen.mark("done", "Loaded the saved reuse assessment. No model call needed.")
         compare_plan.apply_assessment(result, assessment, packet=packet, changed=changed)
         compare_plan.write(result, folder)
-        show_assessment(screen, result, assessment, folder)
-        return 0
+        # CHANGED (2026-10-27, from the comparison to the run): the run page
+        # follows when the plan that was just written is the plan of the
+        # harmonization run. It replaces the line "Next:".
+        begin = to_run and _run_page(screen, new, folder)
+        show_assessment(screen, result, assessment, folder, next_line=not begin)
+        if not begin:
+            return 0
     except KeyboardInterrupt:
         screen.mark("flag", "Reuse assessment interrupted. Accepted findings remain "
                     "saved; run the same command to continue.")
@@ -1508,11 +1738,29 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
         screen.mark("fail", f"Reuse assessment stopped: {message}", whole=True)
         screen.line("Accepted findings remain saved. Run the same command to continue.")
         return 1
+    # CHANGED (2026-10-27, from the comparison to the run): the run page is
+    # outside the try of the assessment, so an error or a Ctrl-C of the run
+    # gives the lines and the exit code of the run.
+    import harmonize  # noqa: PLC0415
+
+    return harmonize.begin_from_compare(new.container, screen)
+
+
+def _sign_in(screen: plan_page.Screen) -> bool:
+    """The sign-in question of the gateway, once in this process
+    (harmonize.agent_sign_in): nothing is asked when this process has an
+    answer or when no model call can be made. False when the command must
+    stop. Added (2026-10-27, from the comparison to the run)."""
+    import harmonize  # noqa: PLC0415
+
+    return harmonize.agent_sign_in(screen)
 
 
 def main(argv: list[str] | None = None) -> None:
     try:
-        code = run(list(sys.argv[1:] if argv is None else argv))
+        # CHANGED (2026-10-27, from the comparison to the run): the command
+        # goes on to the harmonization run (to_run).
+        code = run(list(sys.argv[1:] if argv is None else argv), to_run=True)
     except KeyboardInterrupt:
         print("harmonize-compare was interrupted. Accepted saved work was kept.")
         code = 130

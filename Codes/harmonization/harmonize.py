@@ -177,6 +177,19 @@ once. The plan page names a paid map with its most calls, and the yes of the
 page covers it, so no other question comes. ``--plan-only`` shows the same
 line and runs nothing. main() gives the step (run's ``doc_map``); a direct
 call of run() with no step has no map step.
+
+CHANGED (2026-10-27, from the comparison to the run): harmonize-compare
+ends on the run page of the target (begin_from_compare). Owner, 2026-10-26:
+"running harmonized compare should give me like options to progress to
+create a harmonization code for the target survey". The page of the whole
+run shows the reuse block of plan_page and asks BEGIN_PROMPT. A yes starts
+the whole run in the same process, other text opens the planning agent and
+the page shows again, and Enter or the end of input prints NOT_STARTED (exit
+0). The sign-in question comes after the yes only when the comparison did
+not ask it, so the person answers it at most once. A survey with a saved
+run shows the resume page of today. The retry of a failed find asks no
+question now (run_start.confirm_retry): the yes of the page covers it, as
+the owner decided on 2026-10-26.
 """
 from __future__ import annotations
 
@@ -238,6 +251,17 @@ DATASET_RECORD_MADE = ("The record of the assembled dataset was missing. The "
                        "run made it again ({size}).")
 DATASET_MOVED = ("The record of the assembled dataset named another place. "
                  "The run uses {path} ({size}).")
+
+# Added (2026-10-27, from the comparison to the run): the question of the
+# run page at the end of the paid harmonize-compare (begin_from_compare),
+# and the line of Enter or the end of input. Owner, 2026-10-26: "running
+# harmonized compare should give me like options to progress to create a
+# harmonization code for the target survey".
+BEGIN_PROMPT = ("Do you want to begin harmonization of {survey}? Type yes to "
+                "start. Any other text opens the planning agent. Press Enter "
+                "to stop: ")
+NOT_STARTED = ('Harmonization did not start. To start it later, run '
+               'harmonization "{target}".')
 
 # The sign-in values of --sign-in (Codes/readiness/gateway_sign_in.CHOICES).
 # Written here, so the parser needs no import of the gateway modules.
@@ -731,6 +755,27 @@ def _after_yes(after_confirmation: Callable, survey: Path,
         _DOC_MAP = held
 
 
+def begin_from_compare(survey: Path | str, screen: plan_page.Screen) -> int:
+    """The run page at the end of the paid harmonize-compare.
+
+    Added (2026-10-27, from the comparison to the run). The page of the
+    whole run with the reuse block (plan_page.PlanPage.reuse_block), on the
+    screen of the comparison, and the question BEGIN_PROMPT. A yes saves
+    the assembled dataset, asks the sign-in once when this process has no
+    answer yet (agent_sign_in), and starts the whole run in the same
+    process (continue_with_run). Other text opens the planning agent, and
+    then the page shows again. Enter or the end of input prints NOT_STARTED,
+    and the exit code is 0. A survey with a saved run shows the resume page
+    of today and its prompt. Owner, 2026-10-26: "running harmonized compare
+    should give me like options to progress to create a harmonization code
+    for the target survey"."""
+    import doc_map_step  # noqa: PLC0415
+
+    return run(survey, screen=screen, after_confirmation=continue_with_run,
+               proposal_only=True, whole_run=True, doc_map=doc_map_step.Step(),
+               begin=True)
+
+
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         plain: bool = False, stream: Any = None,
@@ -743,7 +788,9 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         confirmation_only: bool = False,
         section: str | None = None,
         whole_run: bool = False,
-        doc_map: Any = None) -> int:
+        doc_map: Any = None,
+        screen: plan_page.Screen | None = None,
+        begin: bool = False) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
@@ -762,9 +809,18 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     map step of the command (doc_map_step.Step), or None. The page names
     the maps that the run makes, and the stage after the yes makes them
     before the first find.
+
+    CHANGED (2026-10-27, from the comparison to the run): ``screen`` is a
+    screen to use in place of a new one (the screen of harmonize-compare).
+    ``begin`` makes the page the run page of begin_from_compare: when the
+    page shows no saved run, the prompt is BEGIN_PROMPT, and Enter or the
+    end of input stops with NOT_STARTED (exit 0). After a yes, the sign-in
+    question comes once when this process has no answer (agent_sign_in),
+    because main() did not ask it.
     """
-    screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
-                              clock=clock)
+    if screen is None:
+        screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
+                                  clock=clock)
     survey_argument = str(survey_dir)
     confirmation_started = False
     planning_agent_started = False
@@ -802,7 +858,26 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
             )
             page.show()
             screen.blank()
-            answer = ask_until_answer(screen, page.prompt())
+            # CHANGED (2026-10-27, from the comparison to the run): the run
+            # page after harmonize-compare asks BEGIN_PROMPT, and Enter or
+            # the end of input stops. A page that shows a saved run keeps
+            # the resume prompt of before.
+            if begin and page.scan is None:
+                typed = screen.ask(BEGIN_PROMPT.format(survey=survey.name),
+                                   color=plan_page.theme.QUESTION_COLOR)
+                if typed is None or not typed.strip():
+                    if typed is None:
+                        screen.end_prompt_line()
+                    screen.asking = False
+                    # The line wraps at words, and the path stays whole.
+                    for piece in plan_page._wrapped(
+                            NOT_STARTED.format(target=survey_argument),
+                            plan_page.LINE_LIMIT - 2):
+                        screen.dim(piece)
+                    return 0
+                answer = typed.strip()
+            else:
+                answer = ask_until_answer(screen, page.prompt())
             if answer is None:
                 if planning_agent_started:
                     planning_only(screen, cut=True)
@@ -821,6 +896,11 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                     screen.line(
                         "The assembled dataset confirmation could not be retained."
                     )
+                    return 1
+                # CHANGED (2026-10-27, from the comparison to the run): the
+                # run page asks the sign-in after its yes, once, when the
+                # comparison did not ask it.
+                if begin and not agent_sign_in(screen):
                     return 1
                 return int(_after_yes(after_confirmation, survey, screen,
                                       confirmation, doc_map))

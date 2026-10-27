@@ -201,6 +201,20 @@ the question of a review (review_question). A new decision replaces the
 old one in a copy of the attempt (reopen), and the later cards that read
 the variable run again (recalculate). The end of input at such a card
 names the attempt of before again, so its decision stays.
+
+CHANGED (2026-10-27, from the comparison to the run). Owner, 2026-10-26:
+the reused variables are "approved in the end", with "an option to just
+inspect". In the card pass of the whole run, a reused card that passes
+every check of reuse_cards.code_reason gets its approval from code at its
+place in the pass (code_approves), so a later card that reads it runs with
+its column. No card shows. The attempt holds the record of reuse_cards
+(code-approval.json) beside the normal approval.json. Every other reused
+card shows as a normal card. end_review starts with one green count line
+(code_line), and the question of a review opens a code-approved card with
+all its keys; the new decision replaces the code approval. When a parent
+changes, a code-approved card runs again by the rule of recheck: the same
+numbers keep the approval (with its record), and other numbers show the
+card for the person. A --section run and a tier 1 run show every card.
 """
 from __future__ import annotations
 
@@ -412,6 +426,16 @@ NO_SAVED_FIND = ("No saved find for {agent}: the agent works from the card "
 # the run could not write. The record is for the card only.
 RECORD_NOT_SAVED = ("{variable}: the run could not save the reuse record of the "
                     "card. The run goes on, and the next run saves it.")
+# Added (2026-10-27, from the comparison to the run): the dim line of a code
+# approval whose record the run could not copy to the kept card, and the
+# green count line of the code approvals at the end of the whole run
+# (code_line). Owner, 2026-10-26: the reused variables are "approved in the
+# end", with "an option to just inspect".
+CODE_RECORD_NOT_SAVED = ("{variable}: the run could not copy the record of the "
+                         "code approval. The approval stays.")
+CODE_APPROVED_LINE = ("Code approved {count} reused variable{s} from the reuse "
+                      "plan of {reference}. Type a name at the last question "
+                      "to open one.")
 # CHANGED (2026-10-04, find variables): the dim line of a variable that goes
 # to the model when the find of its agent does not cover it. That happens
 # when prep or the folder names change after the find was saved, with the
@@ -824,13 +848,56 @@ def review_question(screen: plan_page.Screen, state: RunState) -> str:
             return "end"
 
 
+def code_line(screen: plan_page.Screen, state: RunState) -> None:
+    """The one count line of the code approvals of the reused cards, in
+    green, before the skipped cards (Added 2026-10-27, from the comparison
+    to the run). It counts the current approvals with a record of
+    reuse_cards.code_approval, and it names their reference surveys. With
+    none, nothing prints. A wrapped line starts under the first letter of
+    the text."""
+    names: list[str] = []
+    references: list[str] = []
+    for name, item in state.reviews.items():
+        try:
+            attempt = item.attempt() if item.attempt is not None else None
+            record = reuse_cards.code_approval(attempt)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            record = None
+        if record is None:
+            continue
+        names.append(name)
+        reference = proposal_review._terminal_text(record.get("reference") or "").strip()
+        if reference and reference not in references:
+            references.append(reference)
+    if not names:
+        return
+    count = len(names)
+    text = CODE_APPROVED_LINE.format(
+        count=count, s="s" if count != 1 else "",
+        reference=approved_columns.names_text(references) or "the reference survey")
+    glyph = screen.marks["done"]
+    pad = 2 if screen.styled else 0
+    lead = len(glyph) + 1 if screen.styled else 6
+    pieces = textwrap.wrap(text, max(20, survey_width() - pad - lead),
+                           break_long_words=False, break_on_hyphens=False) or [""]
+    screen.blank()
+    screen.mark("done", pieces[0], whole=True)
+    for piece in pieces[1:]:
+        screen.line(screen.c("g", " " * lead + piece))
+
+
 def end_review(screen: plan_page.Screen, state: RunState) -> str:
     """The end of the whole run, after the last card (Added 2026-10-26,
     the end of the run): the skipped cards, the list of the cards of an
     earlier run (earlier_review), the BENCHMARKS table and the question of
     a review. "paused" when a card of earlier_review waits for a decision,
     else "done". The end of input at a card keeps the decision of before,
-    and the run goes on to the do-file step."""
+    and the run goes on to the do-file step.
+
+    CHANGED (2026-10-27, from the comparison to the run): one green count
+    line of the code approvals comes first (code_line)."""
+    code_line(screen, state)
     ended = skipped_review(screen, state) == "end"
     if earlier_review(screen, state) == "paused":
         return "paused"
@@ -4165,6 +4232,12 @@ def run_agent(
                                 section=section_of(variable), variable=variable,
                                 origin=GROUP_RULE_COPY)
                 continue
+            # CHANGED (2026-10-27, from the comparison to the run): a reused
+            # card that passes every check of reuse_cards.code_reason gets
+            # its approval from code in the card pass of the whole run, and
+            # no card shows. Code checks the result first (free).
+            if code_approves(variable, attempt, state_record) is not None:
+                continue
             # CHANGED (2026-10-01, B4b item 13): [s] on a model card opens the
             # card conversation. A revised proposal ("revised") is the new
             # current attempt, so the loop shows its card.
@@ -4230,6 +4303,53 @@ def run_agent(
                 # card. Before, every variable was in the find.
                 given = covering(given, [variable])
             fill_and_mark([variable], decision.instructions, given)
+
+    def code_approves(variable: str, attempt: Path, state_record: Any) -> str | None:
+        """The approval of a reused card by code (Added 2026-10-27, from
+        the comparison to the run). Owner, 2026-10-26: the reused variables
+        are "approved in the end", with "an option to just inspect".
+
+        Only the card pass of the whole run (phase CARDS) approves by code;
+        a --section run and tier 1 show every card. "checked" when code ran
+        the free local stages of the card, so the loop reads its state
+        again. "approved" when code saved the record of reuse_cards and the
+        approval: the card does not show, and the loop adds the column to
+        the store before a later card reads it. None shows the card as
+        before. A copy that a review or a carry made (REOPENED_FROM,
+        CARRIED_FROM) always shows, so a person decides it."""
+        if phase != CARDS or state_record is None or state_record.decision is not None \
+                or _origin(attempt) != reuse_cards.REUSED:
+            return None
+        reuse_inputs()
+        plan = held.get("reuse_plan")
+        copies = (REOPENED_FROM, CARRIED_FROM)
+        if plan is None or reuse_cards.code_reason(
+                attempt, plan, variable, copies=copies, checked=False) is not None:
+            return None
+        action = state_record.next_action
+        if action in {"acceptance", "execution", "result", "checker"}:
+            try:
+                check(survey, payload_of(variable), attempt)
+            except (proposal_executor.ProposalExecutionError,
+                    proposal_runtime.ProposalConstructionError) as error:
+                persist_failed_attempt(attempt, stage="execution", error=error)
+            return "checked"
+        if action != "review" or state_record.failure_stage is not None:
+            return None
+        refresh_stored(attempt)
+        if reuse_cards.code_reason(attempt, plan, variable, copies=copies) is not None:
+            return None
+        try:
+            reuse_cards.save_code_approval(attempt, plan, variable)
+            proposal_review.save_approval(attempt)
+        except (proposal_review.ProposalReviewError, run_common.RunError,
+                OSError, ValueError):
+            return None
+        # The line closes with no done line, so the run lists no code
+        # approval one by one. The end of the run counts them (code_line).
+        live.checked = False
+        live.close()
+        return "approved"
 
     def code_unresolved(variable: str, problem: str,
                         attempt: Path | None = None) -> None:
@@ -4880,6 +5000,13 @@ def run_agent(
         except (proposal_review.ProposalReviewError, run_common.RunError,
                 OSError, ValueError):
             return False
+        # CHANGED (2026-10-27, from the comparison to the run): a kept code
+        # approval stays a code approval: its record goes to the copy. A
+        # copy that cannot be written gives one dim line, and the approval
+        # stays.
+        if not reuse_cards.keep_code_approval(old, new):
+            live.close()
+            screen.dim(CODE_RECORD_NOT_SAVED.format(variable=variable))
         adopt(variable, new)
         return True
 
@@ -5449,8 +5576,12 @@ def run_agent(
                     and all(item.variable != variable for item in state.earlier):
                 found, record = state_of(variable)
                 kind = decided(record)
+                # CHANGED (2026-10-27, from the comparison to the run): a
+                # code approval of an earlier run is not on the list, because
+                # the count line names the code approvals once (code_line).
                 if found is not None and found.name == before[variable] \
-                        and kind is not None:
+                        and kind is not None \
+                        and reuse_cards.code_approval(found) is None:
                     state.earlier.append(earlier_card(variable, found, record, kind))
                     if variable in state.reviews:
                         state.reviews[variable].earlier = True

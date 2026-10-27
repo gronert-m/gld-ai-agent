@@ -4456,6 +4456,30 @@ variable goes to its agent.
 card says "reused from GEO 2023 V03, lines ..." and has the keys [a], [s],
 [k] and [c].
 
+**Code approval.** The approval that code saves for a **reused card** in
+the card pass of the whole run, with no card on the screen. A card gets it
+when its fidelity gate passed, its REUSE block has no flag, no new-source
+finding names its variable, its checker status is pass, and its stored
+benchmark rows have no year flag and no gap over 10 points. The attempt
+holds the normal `approval.json` and the record `code-approval.json`, which
+names the reference survey and the gate. The do-file, the resume and the
+counts treat it as an approval. One green line at the end of the run counts
+the code approvals, and the review question opens such a card again. A
+decision of the person replaces it. Added on 2026-10-27 (owner, 2026-10-26:
+"approved in the end").
+
+**Run page.** The page that harmonize-compare shows after the paid
+comparison: the plan page of the whole run of the new survey with the
+reuse block, and the question "Do you want to begin harmonization of
+<survey>?". A yes starts the whole run in the same process. Added on
+2026-10-27.
+
+**New-source route.** The route of a variable that a new opportunity or a
+better source of the **reuse assessment** names: the variable goes to Fill
+with the new column among its assessed sources, and its plan entry holds
+`new_source: true`. It never gets a **reused card**. When prep did not
+assemble the column, Find looks for the source. Added on 2026-10-27.
+
 **Out-of-date plan.** A **reuse plan** with no **reuse assessment** (the
 free plan of `--local`) whose raw files of the new year or whose reference
 do-file changed after harmonize-compare wrote it. The run then builds no

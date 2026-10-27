@@ -61,6 +61,15 @@ does not read plan.json. The planning agent changes the assembly with
 the prep tools, and the page reads the records of prep again after it.
 
 No model call, no network call and no file write happens here.
+
+CHANGED (2026-10-27, from the comparison to the run): the page of the
+whole run shows the reuse plan of harmonize-compare when the survey has one
+(reuse_block): one bullet for each group of its variables, the names of the
+code copies, the requests that the plan expects with the ceiling, and the
+questions that can still come after the yes (ASKS LATER). A failed find runs
+again with no question, so the page says that in one line where it named
+the retry question before. The block reads files only and imports no model
+module.
 """
 from __future__ import annotations
 
@@ -222,8 +231,51 @@ FRESH_HINT = ('Type "start fresh" to set the saved run aside and start from '
 # CHANGED (2026-10-03, retry question): the dim line under the failed finds
 # of --plan-only. Owner, 2026-10-03, to the question "should a run ask 'The
 # DEM find failed. Run it again? (billable)' at the start?": "yes".
-PLAN_ONLY_RETRY = ("The run asks at the start whether to run these finds "
-                   "again (billable). Plan-only mode asks nothing.")
+# CHANGED (2026-10-27, from the comparison to the run): the run asks no
+# retry question. The owner's answer of 2026-10-26: a failed find runs
+# again with no second question, because the one yes at the start of the
+# run covers it. The line said "The run asks at the start whether to run
+# these finds again (billable). Plan-only mode asks nothing."
+PLAN_ONLY_RETRY = ("After the yes of a run, these finds run again with no "
+                   "question (billable).")
+# Added (2026-10-27, from the comparison to the run): the same line on the
+# page of a saved run, under the failed finds.
+RESUME_RETRY = ("After yes, these finds run again with no question "
+                "(billable). The yes covers them.")
+# Added (2026-10-27, from the comparison to the run): the reuse block of the
+# page of the whole run (reuse_block). Owner, 2026-10-26: "running
+# harmonized compare should give me like options to progress to create a
+# harmonization code for the target survey", and on the reused variables:
+# they are "approved in the end" with "an option to just inspect".
+REUSE_RULE = "the reuse plan from {reference}"
+REUSE_RULE_DAY = "the reuse plan from {reference} (harmonize-compare, {day})"
+REUSE_WORDS = {
+    "code copies": ("They make no request. Code approves them at the end of the "
+                    "run, and a name that you type at the last question opens one."),
+    "Fill only": "Fill gets the assessed sources, so no Find runs.",
+    "Find and Fill": "Find looks for the sources first, then Fill writes the code.",
+    "new source": "Fill gets a new source column for {names}.",
+    "no source": "Each one gets a card with no request. [s] on the card opens the agent.",
+    "code builds": "Code builds them at their cards, with no request.",
+}
+REUSE_NOT_USED = "The run uses no reuse plan: {why}"
+REQUESTS_LABEL = "REQUESTS"
+REQUESTS_TEXT = ("The plan expects at most {expected} requests. The ceiling is "
+                 "{ceiling}, because code can refuse a card or a source at run "
+                 "time.")
+REQUESTS_NONE = ("The plan expects no request. The ceiling is {ceiling}, because "
+                 "code can refuse a card or a source at run time.")
+ASKS_LABEL = "ASKS LATER"
+ASK_SIGN_IN = "The sign-in question of the gateway comes once."
+ASK_QUESTIONNAIRES = ("The questionnaire question comes, because {count} files go "
+                      "to every find.")
+ASK_FETCH = ("The benchmark fetch question comes, because benchmarks.json holds "
+             "no population. The fetch is free, and it uses the network.")
+ASK_EXPORTS = ("One question about the tables in Doc/Technical that look like "
+               "data exports comes when the run finds one.")
+ASK_NONE = "No question comes before the cards."
+ASK_RETRY = ("A find that fails runs again at the start of the next run, with "
+             "no question.")
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -716,6 +768,22 @@ def assembly_facts(survey: Path | str) -> dict[str, Any]:
     return facts
 
 
+def _wrapped(text: str, width: int) -> list[str]:
+    """The text in lines of at most ``width`` columns, at words. No word is
+    cut, so a long name or path stays whole (Added 2026-10-27, from the
+    comparison to the run)."""
+    return textwrap.wrap(str(text), max(width, 10), break_long_words=False,
+                         break_on_hyphens=False) or [""]
+
+
+def _and_list(names: list[str]) -> str:
+    """"a", "a and b" or "a, b and c"."""
+    names = [str(name) for name in names]
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
 # ---------------------------------------------------------------------------
 # the page
 # ---------------------------------------------------------------------------
@@ -908,6 +976,9 @@ class PlanPage:
                             if names)
         if waiting:
             s.dim(waiting)
+        # CHANGED (2026-10-27, from the comparison to the run): the reuse
+        # plan of harmonize-compare, when the survey has one.
+        self.reuse_block()
         if self.confirmation_only:
             self.failed_finds()
         else:
@@ -920,16 +991,21 @@ class PlanPage:
             for line in textwrap.wrap(paragraph, LINE_LIMIT - 2):
                 self.screen.dim(line)
 
-    def failed_finds(self) -> None:
+    def failed_finds(self, scan: Any = None, *, line: str = PLAN_ONLY_RETRY) -> None:
         """The failed finds of --plan-only (Added 2026-10-03, retry
         question): the lead line and one line per agent of
         resume_scan.failed_finds, the lines of the retry question of the
         run, then one dim line. Plan-only mode asks nothing. Any error of
-        the scan shows nothing."""
+        the scan shows nothing.
+
+        CHANGED (2026-10-27, from the comparison to the run): the dim line
+        says that the finds run again with no question. The page of a saved
+        run shows the same lines with RESUME_RETRY (``line``), with its own
+        ``scan``."""
         import resume_scan  # noqa: PLC0415
 
         try:
-            scan = resume_scan.scan(self.tasks.survey)
+            scan = scan if scan is not None else resume_scan.scan(self.tasks.survey)
             failed = resume_scan.failed_finds(self.tasks.survey, scan)
         except Exception:  # noqa: BLE001 - the page shows no list
             return
@@ -940,7 +1016,152 @@ class PlanPage:
         s.mark("flag", resume_scan.retry_lead(failed), whole=True)
         for item in failed:
             s.line(item.line, 4)
-        s.dim(PLAN_ONLY_RETRY)
+        s.dim(line)
+
+    # -- the reuse plan (Added 2026-10-27, from the comparison to the run) --
+
+    def reuse_block(self) -> None:
+        """The reuse plan of harmonize-compare on the page of the whole run:
+        one bullet for each group of reuse_cards.GROUPS that holds a
+        variable, the names of the code copies (wrapped, never cut), the
+        requests that the plan expects with the ceiling, and the questions
+        that can still come after the yes (ASKS LATER). A survey with no
+        plan file shows nothing. A plan that the run cannot use shows one
+        flag line with the reason. The block reads files only and imports
+        no model module (reuse_cards.summary)."""
+        import reuse_cards  # noqa: PLC0415
+
+        try:
+            summary, problem = reuse_cards.summary(self.tasks.survey)
+        except Exception:  # noqa: BLE001 - the page shows no block
+            return
+        s = self.screen
+        if summary is None:
+            if problem:
+                s.blank()
+                s.mark("flag", REUSE_NOT_USED.format(why=problem), whole=True)
+            return
+        day = _day(summary.made)
+        reference = summary.reference or "the reference survey"
+        s.rule(REUSE_RULE_DAY.format(reference=reference, day=day) if day
+               else REUSE_RULE.format(reference=reference))
+        groups = [(name, names) for name, names in summary.groups.items() if names]
+        width = max(len(f"{name} {len(names)}") for name, names in groups) + 3 \
+            if groups else 0
+        items: list[list[str]] = []
+        for name, names in groups:
+            words = REUSE_WORDS[name].format(
+                names=_and_list(names))
+            subs = [", ".join(names) + "."] if name == reuse_cards.CODE_COPIES else []
+            items.append(self._bullet(f"{name} {len(names)}", words, width, subs=subs))
+        self._items(items)
+        s.blank()
+        label = max(len(REQUESTS_LABEL), len(ASKS_LABEL)) + 2
+        text = (REQUESTS_TEXT if summary.expected else REQUESTS_NONE).format(
+            expected=summary.expected, ceiling=summary.ceiling)
+        self._labelled(REQUESTS_LABEL, [text], label, bullets=False)
+        if self.confirmation_only:
+            return
+        s.blank()
+        self._labelled(ASKS_LABEL, self.asks_later(), label, bullets=True)
+
+    def asks_later(self) -> list[str]:
+        """The questions that can still come after the yes of the page, in
+        the order of the run: the sign-in (when this launch did not answer
+        it), the questionnaire question, the benchmark fetch and the export
+        question of Doc/Technical. Then the line of the retry, which asks
+        nothing. Each check reads files and the environment only."""
+        import os  # noqa: PLC0415
+
+        survey = self.tasks.survey
+        held: list[str] = []
+        try:
+            import gld_settings  # noqa: PLC0415 - Codes/readiness, no model module
+
+            # The rule of gateway_sign_in.model_route and chosen, with no
+            # import of wb_auth: a team name, and no answer of this launch
+            # in GLD_GATEWAY_SIGN_IN.
+            team = gld_settings.get("WB_TEAM_NAME") or gld_settings.get("MAI_TEAM_NAME")
+            chosen = os.environ.get("GLD_GATEWAY_SIGN_IN", "").strip().casefold()
+            if team and chosen not in ("app", "desktop"):
+                held.append(ASK_SIGN_IN)
+        except Exception:  # noqa: BLE001 - no line for the sign-in
+            pass
+        try:
+            import questionnaire_set  # noqa: PLC0415
+
+            count = questionnaire_set.read_set(survey).count
+            if count >= 2:
+                held.append(ASK_QUESTIONNAIRES.format(count=count))
+        except Exception:  # noqa: BLE001 - no line for the questionnaires
+            pass
+        try:
+            import benchmark_tools  # noqa: PLC0415
+
+            if benchmark_tools.needs_fetch(survey):
+                held.append(ASK_FETCH)
+        except Exception:  # noqa: BLE001 - no line for the fetch
+            pass
+        try:
+            import document_access  # noqa: PLC0415
+
+            if document_access.technical_count(survey):
+                held.append(ASK_EXPORTS)
+        except Exception:  # noqa: BLE001 - no line for the exports
+            pass
+        return (held or [ASK_NONE]) + [ASK_RETRY]
+
+    def _bullet(self, head: str, text: str, width: int, *,
+                subs: list[str] | tuple[str, ...] = ()) -> list[str]:
+        """The lines of one point: the blue bullet, the head in its column,
+        then the text. A wrapped line starts under the first letter of the
+        text. Each of ``subs`` is a point under the point, with the dim
+        dash. No word is cut."""
+        s = self.screen
+        bullet, dash = s.marks["bullet"], s.marks["sub"]
+        lead = len(bullet) + 1 + width
+        room = max(20, LINE_LIMIT - 2 - lead)
+        pieces = _wrapped(text, room)
+        lines = [s.c("c", bullet) + " " + f"{head:<{width}}" + pieces[0]]
+        lines += [" " * lead + piece for piece in pieces[1:]]
+        for sub in subs:
+            parts = _wrapped(sub, room - len(dash) - 1)
+            lines.append(" " * lead + s.c("dim", dash) + " " + parts[0])
+            lines += [" " * (lead + len(dash) + 1) + part for part in parts[1:]]
+        return lines
+
+    def _labelled(self, label: str, texts: list[str], width: int, *,
+                  bullets: bool) -> None:
+        """A label in blue, then its texts in one column. With ``bullets``
+        each text is a point with the blue bullet. A wrapped line starts
+        under the first letter of its text, and one blank line goes between
+        two points when one of them takes more than one line."""
+        s = self.screen
+        bullet = s.marks["bullet"]
+        lead = width + (len(bullet) + 1 if bullets else 0)
+        room = max(20, LINE_LIMIT - 2 - lead)
+        items: list[list[str]] = []
+        for text in texts:
+            pieces = _wrapped(text, room)
+            head = (s.c("c", bullet) + " ") if bullets else ""
+            items.append([head + pieces[0]] + [" " * lead + piece for piece in pieces[1:]])
+        if not items:
+            return
+        items[0][0] = s.c("c", f"{label:<{width}}") + items[0][0]
+        for item in items[1:]:
+            item[0] = " " * width + item[0]
+        self._items(items)
+
+    def _items(self, items: list[list[str]]) -> None:
+        """The items of one list, each as its lines. One blank line goes
+        between two items when one of the two takes more than one line."""
+        previous: list[str] | None = None
+        for item in items:
+            if previous is not None and (len(previous) > 1 or len(item) > 1):
+                self.screen.blank()
+            for line in item:
+                self.screen.line(line)
+            previous = item
 
     def saved_run(self) -> None:
         """The saved run of the whole run: what the run reuses for free,
@@ -1015,6 +1236,9 @@ class PlanPage:
                 s.dim(piece)
         if scan.all_decided:
             s.line(ALL_DECIDED)
+        # CHANGED (2026-10-27, from the comparison to the run): the failed
+        # finds that run again after yes, because no retry question comes.
+        self.failed_finds(scan, line=RESUME_RETRY)
         # CHANGED (2026-10-26, cards at the end): an open card whose fill is
         # saved (resume_scan.filled) counts as a decided card here, so a
         # resume after the fills of the whole run counts no fill for it.
