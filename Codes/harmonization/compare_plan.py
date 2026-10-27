@@ -43,6 +43,16 @@ when all of these hold, and else ``agent`` with one sentence in ``why``:
 The draft of a code card holds the closed-language parts, the reference
 lines and the gate record. It holds codes and fixed values of the block, and
 no data row.
+
+CHANGED (2026-10-26, compare readable page): a change code (C1 to C5) of
+a helper input gives no review. A helper input is a column that the block
+reads only in a universe (such as an age limit) or as a key
+(compare_logic.Input.main). Its change shows once, in shared_changes. When
+the reader cannot tell, the input is a main source and the rule of the
+table holds. The literal-code tests L1 and L2 run as before, also on a
+helper input, because they test the logic of the block.
+Owner, 2026-10-26: "age is just not the important variable here ... We
+should just show that for age, not for every GLD variable".
 """
 from __future__ import annotations
 
@@ -156,6 +166,9 @@ class Result:
     # apply_assessment uses it, so an assessed reuse finds the same codes as
     # the comparison.
     codes_of: Any = field(default=None, repr=False, compare=False)
+    # Added (2026-10-26, compare readable page): the free labels of the new
+    # source columns, read once (new_labels).
+    free_labels: Any = field(default=None, repr=False, compare=False)
 
     def counts(self) -> dict[str, int]:
         held = {name: 0 for name in CLASSES}
@@ -354,8 +367,11 @@ def _findings_of(variable: str, assessment: Mapping[str, Any]) -> dict[str, Any]
     the reuse_context of Fill read them from the decision. Before, only the
     compare page and report.md showed them."""
     held: dict[str, Any] = {}
+    # CHANGED (2026-10-26, compare readable page): the question text that
+    # the agent read ("label") goes with the finding.
     sources = [{"source": copy.deepcopy(row.get("source")),
-                "disposition": row.get("disposition"), "reason": row.get("reason")}
+                "disposition": row.get("disposition"), "reason": row.get("reason"),
+                **({"label": row["label"]} if row.get("label") else {})}
                for row in assessment.get("new_source_review") or []
                if isinstance(row, Mapping) and variable in (row.get("affected_variables") or [])]
     setup = [{"kind": row.get("kind"), "description": row.get("description")}
@@ -382,6 +398,29 @@ def _better_source_flags(route: str, found: Mapping[str, Any]) -> list[str]:
                          f"{source.get('variable')} in {source.get('dataset')}. "
                          "Check it before you approve the reuse.")
     return flags
+
+
+def _opened_flags(route: str, found: Mapping[str, Any]) -> list[str]:
+    """The flag of a decision with no usable source (unavailable or
+    unresolved) that a new-opportunity finding names, or [] (Added
+    2026-10-26, compare readable page). Such a variable goes to Find and
+    Fill, and not to an unresolved card with no Find. Owner, 2026-10-26, on
+    the new source columns of TUR 2021: "we want to probably run a label and
+    try to see whether this new source variable could code a new variable
+    ... And then kind of flag that"."""
+    if route not in {"unavailable", "unresolved"}:
+        return []
+    names = []
+    for row in found.get("new_sources") or []:
+        source = row.get("source") if isinstance(row.get("source"), Mapping) else {}
+        if row.get("disposition") == "new_opportunity" and source.get("variable"):
+            names.append(str(source["variable"]))
+    if not names:
+        return []
+    many = len(names) != 1
+    return [f"The new source column{'s' if many else ''} {', '.join(names)} "
+            f"may code this variable, so Find and Fill check "
+            f"{'them' if many else 'it'}."]
 
 
 def _added_source_flags(decision: Mapping[str, Any]) -> list[str]:
@@ -471,16 +510,18 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
         found = _findings_of(entry["variable"], assessment)
         entry["assessment"].update(found)
         extra = _added_source_flags(decision)
-        flags = [*moved, *extra, *_better_source_flags(route, found)]
+        opened = _opened_flags(route, found)
+        flags = [*moved, *extra, *_better_source_flags(route, found), *opened]
         if flags:
             entry["assessment"]["flags"] = list(dict.fromkeys(
                 [*(decision.get("flags") or []), *flags]))
-        entry["execution_route"] = "fill" if route.startswith("reuse") else route
+        run_route = "find_fill" if opened else route
+        entry["execution_route"] = "fill" if route.startswith("reuse") else run_route
         entry["reasons"] = [{"code": "assessment", "input": "",
                               "text": decision["reason"]}]
         entry["class"] = ("reuse_renamed" if route == "reuse_renamed" else
                           "reuse" if route in {"reuse", "reuse_recoded"} else
-                          "redo" if route == "find_fill" else "review")
+                          "redo" if run_route == "find_fill" else "review")
         entry["card"] = {"source": "agent", "draft": None,
                          "why": decision["reason"]}
         entry["renames"] = []
@@ -516,7 +557,8 @@ def apply_assessment(result: Result, assessment: Mapping[str, Any], *,
                 for item in decision.get("adjustments", [])):
             entry["card"]["why"] = (
                 "Fill will use the assessed sources and reference construction."
-                if entry["execution_route"] == "fill" else decision["reason"])
+                if entry["execution_route"] == "fill" else
+                opened[0] if opened else decision["reason"])
             continue
         entry["_translate_assessment"] = True
 
@@ -658,6 +700,7 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
             source = mapped[1] if mapped else name
             held = {"name": source, "reference_name": name,
                     "new_name": None, "new_column": None, "role": item.role,
+                    "main": item.main,
                     "record": None, "match": None, "changes": [],
                     "severity": None,
                     "literal_codes": sorted(_code_key(code) for code in item.codes),
@@ -701,12 +744,18 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
                                 "text": rename_text([rename], new)})
             if item.role == "context":
                 continue
-            for finding in record.changes:
-                review.append({"code": finding.code, "input": source,
-                               "text": f"{short(source)}: {finding.text}"})
-            if record.label_changed():
-                review.append({"code": "C5", "input": source, "text": (
-                    f"The label of {short(source)} changed its words.")})
+            # CHANGED (2026-10-26, compare readable page): a change of the
+            # content of a helper input (a universe, such as an age limit, or
+            # a key) gives no review. The page and the report show it once,
+            # under "shared input changed" (shared_changes). The literal-code
+            # tests still run, because they test the logic of this block.
+            if item.main:
+                for finding in record.changes:
+                    review.append({"code": finding.code, "input": source,
+                                   "text": f"{short(source)}: {finding.text}"})
+                if record.label_changed():
+                    review.append({"code": "C5", "input": source, "text": (
+                        f"The label of {short(source)} changed its words.")})
             review.extend(_literal_tests(variable, item, record, limits, new,
                                          reference))
         if variable in BUILT_BY_CODE:
@@ -738,6 +787,122 @@ def _classes(logic: compare_logic.Logic, comparison: typology.Comparison,
         entry.pop("helper_blocks", None)
         entry["card"] = _card(entry)
     return entries
+
+
+def change_text(record: typology.Record | None, name: str) -> str:
+    """The first change of a record as a fixed sentence, for example "The
+    mean moved from 43.69 to 35.48 (SMD 0.405)." A record with only a
+    changed label gives the C5 sentence."""
+    if record is not None and record.changes:
+        return record.changes[0].text
+    return f"The label of {short(name)} changed its words."
+
+
+def shared_changes(result: Result) -> list[dict[str, Any]]:
+    """Each changed raw input that one or more agent variables use only as a
+    helper (a universe, such as an age limit, or a key), once.
+
+    Added (2026-10-26, compare readable page). Owner, 2026-10-26, on the
+    TUR 2021 page: "age is just not the important variable here ... We
+    should just show that for age, not for every GLD variable". Each item
+    holds the record id, the source name, the change codes, the text of the
+    first change, the variables whose main source the input is ("main")
+    and the variables that use it only as a helper ("helper"). The
+    variables that code builds in every run do not count."""
+    records = {record.id: record for record in result.comparison.records}
+    held: dict[str, dict[str, Any]] = {}
+    for entry in result.variables:
+        if entry["class"] == "built_by_code":
+            continue
+        for item in entry.get("inputs") or []:
+            if not item.get("changes") or item.get("record") is None \
+                    or item.get("match") not in ("SS", "SR"):
+                continue
+            slot = held.setdefault(item["record"], {
+                "record": item["record"], "name": item["name"],
+                "codes": list(item["changes"]), "main": [], "helper": []})
+            group = slot["main"] if item.get("main", True) else slot["helper"]
+            if entry["variable"] not in group:
+                group.append(entry["variable"])
+    shown = []
+    for slot in held.values():
+        if slot["helper"]:
+            slot["text"] = change_text(records.get(slot["record"]), slot["name"])
+            shown.append(slot)
+    return shown
+
+
+def new_labels(result: Any) -> dict[tuple[str, str], Any]:
+    """The free label of each new source column of the new year, by (file,
+    name): a column with no reference record (NN) or a new name (SR).
+
+    Added (2026-10-26, compare readable page). The page, the report and
+    the packet of the assessment read it; the labels are read once for one
+    result (compare_labels.free_labels). It makes no model call."""
+    held = getattr(result, "free_labels", None)
+    if held is not None:
+        return held
+    import compare_labels  # noqa: PLC0415
+
+    sides, columns = [], set()
+    for record in result.comparison.records:
+        if record.new is None:
+            continue
+        columns.add(record.new.name)
+        if record.reference is None or record.reference.name != record.new.name:
+            sides.append(record.new)
+    new = getattr(result, "new", None)
+    held = compare_labels.free_labels(
+        sides, master=getattr(result, "new_master", None),
+        survey=getattr(new, "container", None), columns=columns)
+    try:
+        result.free_labels = held
+    except AttributeError:
+        pass
+    return held
+
+
+QUOTE_LIMIT = 160
+
+
+def reviewed_label(result: Any, row: Mapping[str, Any]) -> tuple[str, str] | None:
+    """(label, note) of one new_source_review row of the assessment, or
+    None (Added 2026-10-26, compare readable page).
+
+    A free label comes first (new_labels), and the note names its source.
+    Else the label of the agent, then a quote of at most 160 characters
+    from the questionnaire evidence that it cites. The note of the agent's
+    label names the first cited page, for example "questionnaire, page 9"."""
+    source = row.get("source") if isinstance(row.get("source"), Mapping) else {}
+    name = str(source.get("variable") or "")
+    labels = new_labels(result)
+    free = next((label for (file, column), label in labels.items()
+                 if column == name and (file == source.get("dataset")
+                                        or Path(file).name == Path(str(source.get("dataset") or "")).name)),
+                None)
+    if free is not None:
+        return free.text, free.note()
+    import compare_assessment  # noqa: PLC0415
+
+    cited = [item for item in compare_assessment._walk_evidence(row)
+             if isinstance(item, Mapping) and item.get("kind") == "questionnaire"]
+    text = str(row.get("label") or "").strip()
+    if not text:
+        text = next((" ".join(str(item.get("quote")).split()) for item in cited
+                     if item.get("quote")
+                     and len(" ".join(str(item.get("quote")).split())) <= QUOTE_LIMIT), "")
+    if not text:
+        return None
+    documents = {item.get("id"): item for item in getattr(result, "assessment_documents", None) or []}
+    note = ""
+    for item in cited:
+        if item.get("page"):
+            ref = str((documents.get(item.get("ref")) or {}).get("ref") or "")
+            kind = ("questionnaire" if "/questionnaires/" in "/" + ref.casefold()
+                    else "document")
+            note = f"{kind}, page {item['page']}"
+            break
+    return text, note
 
 
 def _spread(holds: dict[str, dict[str, Any]]) -> None:
@@ -1146,14 +1311,21 @@ def assessment_report(result: Result, made: str) -> str:
         out.append(f"- {_cell(item.get('description', ''))}")
     if not assessment.get("shared_setup"):
         out.append("No shared change identified.")
+    # CHANGED (2026-10-26, compare readable page): the label of each new
+    # column (reviewed_label).
     out += ["", "## New source columns", "",
-            "| Source | Assessment | Affected GLD variables | Reason |", "|---|---|---|---|"]
+            "| Source | Label | Assessment | Affected GLD variables | Reason |",
+            "|---|---|---|---|---|"]
     for item in assessment.get("new_source_review", []):
         source = item.get("source") or {}
         reason = " ".join([str(item.get("reason", ""))]
                           + [f"Flag: {flag}" for flag in item.get("flags") or []])
+        label = reviewed_label(result, item)
+        shown = (f"\"{label[0]}\"" + (f" ({label[1]})" if label[1] else "")
+                 if label else "no label")
         out.append("| " + " | ".join(_cell(value) for value in (
-            f"{source.get('dataset')}: {source.get('variable')}", item.get("disposition", ""),
+            f"{source.get('dataset')}: {source.get('variable')}", shown,
+            item.get("disposition", ""),
             ", ".join(item.get("affected_variables", [])), reason)) + " |")
     out += ["", "## Evidence and required edits", ""]
     for entry in result.variables:
@@ -1233,6 +1405,25 @@ def report_text(result: Result, made: str) -> str:
     out.append("")
     out.extend(_card_rows(result))
     out.append("")
+    # CHANGED (2026-10-26, compare readable page): each changed helper
+    # input once, with the variables that read it.
+    out.append("## 2b. The shared input changes")
+    out.append("")
+    shared = shared_changes(result)
+    if shared:
+        out.append("These changes give no review, because the variables under "
+                   "\"Helper of\" use the source variable only in a universe, "
+                   "such as an age limit, or as a key.")
+        out.append("")
+        out.append("| Source variable | What changed | Main source of | Helper of |")
+        out.append("|---|---|---|---|")
+        for item in shared:
+            out.append(f"| {_cell(item['name'])} | {_cell(item['text'])} | "
+                       f"{', '.join(item['main']) or '-'} | "
+                       f"{len(item['helper'])}: {', '.join(item['helper'])} |")
+    else:
+        out.append("None.")
+    out.append("")
     out.append("## 3. The renames")
     out.append("")
     renames = [record for record in result.comparison.records
@@ -1283,10 +1474,15 @@ def report_text(result: Result, made: str) -> str:
     if added:
         out.append(f"Added ({len(added)}):")
         out.append("")
+        # CHANGED (2026-10-26, compare readable page): the free label of
+        # the data, the label review of prep or a codebook (new_labels).
+        labels = new_labels(result)
         for record in added:
-            label = str(record.new.label or "").strip()
+            label = labels.get((record.new.file(), record.new.name))
+            note = label.note() if label else ""
             out.append(f"- {record.new.name}: "
-                       + (f"\"{_cell(label)}\"" if label else "no label"))
+                       + (f"\"{_cell(label.text)}\"" + (f" ({note})" if note else "")
+                          if label else "no label"))
         out.append("")
         out.append("Each added variable is a flag. The agents read it in the "
                    "find. Code pairs it with no GLD variable.")

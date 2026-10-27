@@ -36,11 +36,9 @@ HARMONIZE-COMPARE - XYZ 2030 (V02 do-file) and XYZ 2031
 -- 2. same source name, changed content ---------------- 2 variables
          GLD variable      source variable                          next
          firmsize_l        Firm_size                                review
-                           changed: Firm_size: new code 6 with no value label: 5.00% of the
-                           answers.
+                           changed: new code 6 with no value label: 5.00% of the answers.
          firmsize_u        Firm_size                                review
-                           changed: Firm_size: new code 6 with no value label: 5.00% of the
-                           answers.
+                           changed: new code 6 with no value label: 5.00% of the answers.
 
 -- 3. changed source name ------------------------------ 3 variables
          GLD variable      name in XYZ 2030       name in XYZ 2031       next
@@ -60,7 +58,8 @@ HARMONIZE-COMPARE - XYZ 2030 (V02 do-file) and XYZ 2031
          school            ✗ left missing             -                    review
          New source variables in XYZ 2031:
          New_q             "Has a second job"
-         The agents read it in the find. Code pairs it with no GLD variable.
+         Pairing a new column with a GLD variable needs the reuse agent, and
+         --local does not run it. The find still reads every new column.
 
 -- 5. lost source -------------------------------------- 4 variables
          GLD variable      source in XYZ 2030 that XYZ 2031 does not have   next

@@ -69,6 +69,29 @@ The --local option keeps the earlier comparison for diagnostics, with no
 model request. Neither mode reads the target-year harmonized data or the
 target do-file. The reference-year fidelity check can read its completed
 output.
+
+CHANGED (2026-10-26, compare readable page): the owner approved two
+mockups ("Yes, that looks good. Yes, I approve this mock-up"), from the
+TUR 2020 to TUR 2021 page.
+
+* A change of a raw variable shows once. A variable that reads the
+  changed column only as a helper (a universe, such as an age limit, or
+  a key) stays in its group and gets no review for it. The block
+  "shared input changed" at the top names the change once, with the
+  variables that use it only as a helper. Owner, 2026-10-26: "age is just
+  not the important variable here ... We should just show that for age,
+  not for every GLD variable".
+* Each new source column shows its label. A free label (the data, the
+  label review of prep, a codebook) needs no model call
+  (compare_labels.py). For it, the command reads one more file of the new
+  year, Work/harmonization-prep/labels/reviewed-labels.json, and the
+  codebooks of its raw master. It changes neither. After the paid
+  assessment, the row also gives the outcome of the agent in plain words
+  and the GLD variables that the column may code, with the flag mark for a
+  new opportunity. The page of --local says that the pairing needs the
+  agent. Owner, 2026-10-26: "we want to probably run a label and try to
+  see whether this new source variable could code a new variable ... And
+  then kind of flag that".
 """
 from __future__ import annotations
 
@@ -161,14 +184,20 @@ def group_of(entry: dict[str, Any]) -> int:
 
     The plan gives no reason for a change code of a context input (a sort
     or group key), so the rule also reads the change codes of each input.
-    Such a variable keeps its class, but its source content changed."""
+    Such a variable keeps its class, but its source content changed.
+
+    CHANGED (2026-10-26, compare readable page): the change codes of a
+    helper input (main false: a universe, such as an age limit, or a
+    key) do not count. The block "shared input changed" shows that change
+    once (compare_plan.shared_changes). An input with no "main" is a main
+    source, as before."""
     inputs = entry.get("inputs") or []
     matches = {item.get("match") for item in inputs}
     if matches & {"DR", "NS"}:
         return LOST
     if "SR" in matches or entry.get("renames"):
         return RENAMED
-    if any(item.get("changes") for item in inputs) \
+    if any(item.get("changes") and item.get("main", True) for item in inputs) \
             or any(item["code"] in CHANGED_CODES
                    for item in entry.get("reasons") or []):
         return CHANGED
@@ -266,13 +295,22 @@ def name_list(names: Iterable[str], *, sort: bool = False,
 
 def source_text(entry: dict[str, Any]) -> str:
     """The source cell of groups 1 and 2: the inputs in plan order, then
-    the inputs that reach the block through a helper."""
+    the inputs that reach the block through a helper.
+
+    CHANGED (2026-10-26, compare readable page): an input that is only a
+    helper (main false) shows after "helpers" too. A row whose inputs are
+    all only helpers says "helpers" before them, so the cell does not look
+    like a main source."""
     inputs = entry.get("inputs") or []
-    main = [item["name"] for item in inputs if item.get("role") != "helper"]
-    helpers = [item["name"] for item in inputs if item.get("role") == "helper"]
+    kept = [item for item in inputs if item.get("main", True)]
+    only = [item["name"] for item in inputs if not item.get("main", True)]
+    main = [item["name"] for item in kept if item.get("role") != "helper"]
+    helpers = [item["name"] for item in kept if item.get("role") == "helper"] + only
     if main and helpers:
         return (name_list(main) + "; helpers "
                 + name_list(helpers, last_and=True))
+    if only and not main:
+        return "helpers " + name_list(helpers, last_and=True)
     return name_list(main or helpers)
 
 
@@ -296,9 +334,16 @@ def _plain_reason(item: dict[str, Any]) -> str:
 def reason_line(entry: dict[str, Any], group: int) -> str | None:
     """The one reason line of a review or redo row: "changed: ..." in group
     2 and "check: ..." elsewhere, from the first reason of the plan that the
-    row does not already say. Group 5 says its reason in its columns."""
+    row does not already say. Group 5 says its reason in its columns.
+
+    CHANGED (2026-10-26, compare readable page): when the source cell of
+    the row names one input only, and the reason is about that input, the
+    line leaves out the name ("changed: the mean moved from 43.69 to 35.48
+    (SMD 0.405)"), as the approved mockup shows. With two or more inputs
+    the name stays, so the reader knows which input changed."""
     if entry["class"] not in ("review", "redo") or group == LOST:
         return None
+    shown = {item["name"] for item in entry.get("inputs") or []}
     for item in entry.get("reasons") or []:
         code = item["code"]
         if group == CHANGED and code not in CHANGED_CODES:
@@ -308,7 +353,12 @@ def reason_line(entry: dict[str, Any], group: int) -> str | None:
         if group == NO_SOURCE and code in NO_SOURCE_CODES:
             continue
         word = "changed" if group == CHANGED else "check"
-        return f"{word}: {_plain_reason(item)}"
+        text = _plain_reason(item)
+        prefix = compare_plan.short(item.get("input") or "") + ": "
+        if group == CHANGED and item.get("input") and shown == {item["input"]} \
+                and text.startswith(prefix):
+            text = text[len(prefix):]
+        return f"{word}: {text}"
     return None
 
 
@@ -509,6 +559,9 @@ class _Page:
         # older Windows console gets its own two characters.
         self.yes = screen.marks["done"] if self.styled else "✓"
         self.no = screen.marks["fail"] if self.styled else "✗"
+        # Added (2026-10-26, compare readable page): the flag of a new
+        # opportunity among the new source columns.
+        self.flag = screen.marks["flag"] if self.styled else "⚑"
 
     def put(self, segments: Sequence[Segment] = (), *, stamp: bool = False) -> None:
         if self.styled:
@@ -591,10 +644,19 @@ class _Page:
         for segments in _row(cells, starts, widths):
             self.put(segments)
 
-    def under(self, text: str, column: int) -> None:
-        """A line under the second column: a reason, the kept inputs."""
-        for piece in _wrap(text, LINE_LIMIT - column, LINE_LIMIT - column):
-            self.put([(" " * column, None), (piece, None)])
+    def under(self, text: str, column: int, *, flag: bool = False) -> None:
+        """A line under the second column: a reason, the kept inputs.
+        ``flag`` puts the flag mark in front, in yellow (Added 2026-10-26,
+        compare readable page)."""
+        if flag:
+            text = f"{self.flag} {text}"
+        for index, piece in enumerate(_wrap(text, LINE_LIMIT - column,
+                                            LINE_LIMIT - column)):
+            if flag and index == 0 and piece.startswith(self.flag):
+                self.put([(" " * column, None), (self.flag, "y"),
+                          (piece[len(self.flag):], None)])
+            else:
+                self.put([(" " * column, None), (piece, None)])
 
 
 def _starts(*widths: int) -> list[int]:
@@ -656,6 +718,17 @@ def _renamed(page: _Page, rows: list[dict[str, Any]],
             page.under(line, starts[1])
 
 
+def _quoted(text: str, note: str = "") -> str:
+    """A label in quotes, with its source in parentheses when it has one."""
+    return f"\"{text}\"" + (f" ({note})" if note else "")
+
+
+def _label_text(label: Any) -> str:
+    """The label cell of a new source column: a compare_labels.Label, or
+    "no label"."""
+    return "no label" if label is None else _quoted(label.text, label.note())
+
+
 def _no_source(page: _Page, rows: list[dict[str, Any]],
                result: compare_plan.Result) -> None:
     ref, new = result.reference.label, result.new.label
@@ -682,15 +755,53 @@ def _no_source(page: _Page, rows: list[dict[str, Any]],
     page.prose(f"New source variables in {new}:")
     longest = max(len(record.new.name) for record in added)
     width = max(NAME_WIDTH, min(longest + 2, 34))
+    # CHANGED (2026-10-26, compare readable page): the free label of the
+    # data, of the label review of prep or of a codebook, with its source
+    # (compare_plan.new_labels). "no label" stays only when no source has
+    # one. This page is the page of --local, which runs no agent, so the
+    # last line says that the pairing needs the agent.
+    labels = compare_plan.new_labels(result)
     for record in added:
-        label = str(record.new.label or "").strip()
-        page.table([(record.new.name, None),
-                    (f"\"{label}\"" if label else "no label", None)],
+        label = labels.get((record.new.file(), record.new.name))
+        page.table([(record.new.name, None), (_label_text(label), None)],
                    _starts(width))
-    page.prose("The agents read them in the find. Code pairs none with a GLD "
-               "variable." if len(added) != 1 else
-               "The agents read it in the find. Code pairs it with no GLD "
-               "variable.")
+    page.prose("Pairing a new column with a GLD variable needs the reuse agent, "
+               "and --local does not run it. The find still reads every new column.")
+
+
+def helper_sentence(item: dict[str, Any]) -> str:
+    """The line under a shared input change: who uses the input only as a
+    helper. Up to three names show in full; more show as a count and three
+    examples."""
+    names = list(item["helper"])
+    role = "only as a helper (a universe, such as an age limit, or a key)"
+    if len(names) == 1:
+        return f"{names[0]} uses it {role}."
+    if len(names) <= 3:
+        return f"{name_list(names, last_and=True)} use it {role}."
+    return (f"{len(names)} variables use it {role}, for example "
+            f"{name_list(names[:3], last_and=True)}.")
+
+
+def _shared(page: _Page, result: compare_plan.Result) -> None:
+    """The block "shared input changed": each changed input that some
+    variables use only as a helper, once (Added 2026-10-26, compare
+    readable page). Owner, 2026-10-26: "age is just not the important
+    variable here ... We should just show that for age, not for every GLD
+    variable". The owner approved the mockup ("Yes, I approve this
+    mock-up"). A page with no such change has no block."""
+    items = compare_plan.shared_changes(result)
+    if not items:
+        return
+    page.rule("shared input changed")
+    starts = _starts(NAME_WIDTH)
+    for item in items:
+        name = compare_plan.short(item["name"])
+        if item["main"]:
+            name += f" ({name_list(item['main'])})"
+        text = item["text"]
+        page.table([(name, "c"), (text[:1].lower() + text[1:], None)], starts)
+        page.under(helper_sentence(item), starts[1])
 
 
 def _lost(page: _Page, rows: list[dict[str, Any]],
@@ -740,6 +851,7 @@ def show(screen: plan_page.Screen, result: compare_plan.Result,
                         f"year {new.year}.")
     for index, line in enumerate(lines):
         page.prose(line, stamp=index == 0)
+    _shared(page, result)
     held = groups(result)
     for number in GROUP_ORDER:
         rows = held[number]
@@ -808,6 +920,72 @@ def _assessed_plan(folder: Path) -> bool:
     return isinstance(plan, dict) and isinstance(plan.get("assessment"), dict)
 
 
+# Added (2026-10-26, compare readable page): the outcome of a new source
+# column in plain words, and the order of the rows (a new opportunity
+# first).
+OUTCOMES = {
+    "new_opportunity": "new opportunity", "better_source": "better source",
+    "renamed_source": "renamed source", "affects_existing": "affects an existing variable",
+    "unresolved": "unresolved", "no_action": "no GLD use",
+}
+
+
+def left_missing(result: Any, variable: str) -> bool:
+    """True when the reference do-file has no block for the variable or
+    leaves it missing (the reasons X1 and X3 of the local plan)."""
+    logic = getattr(result, "logic", None)
+    if logic is None:
+        return False
+    try:
+        held = logic.variable(variable)
+    except Exception:  # noqa: BLE001 - the page says nothing then
+        return False
+    return not held.has_block or held.missing_only
+
+
+def outcome_text(result: Any, row: dict[str, Any], clean: Callable[[Any], str]) -> str:
+    """The outcome line of one new source column, for example "new
+    opportunity: may code potential_lf, which TUR 2020 left missing"."""
+    disposition = row.get("disposition")
+    word = OUTCOMES.get(disposition, "unresolved")
+    names = [clean(name) for name in row.get("affected_variables") or []]
+    reason = clean(row.get("reason") or "")
+    if disposition in ("no_action", "unresolved") or not names:
+        return f"{word}: {reason}" if reason else word
+    shown = name_list(names, last_and=True)
+    if disposition == "new_opportunity":
+        missing = [name for name in names if left_missing(result, name)]
+        text = f"{word}: may code {shown}"
+        reference = result.reference.label
+        if missing and len(missing) == len(names):
+            return f"{text}, which {reference} left missing"
+        if missing:
+            return f"{text}. {reference} left {name_list(missing, last_and=True)} missing"
+        return text
+    if disposition == "affects_existing":
+        return f"{word}: {shown}"
+    return f"{word} for {shown}"
+
+
+def new_source_rows(result: Any, review: list[dict[str, Any]],
+                    clean: Callable[[Any], str]) -> list[tuple[str, str, str, bool]]:
+    """(column, label cell, outcome line, flag) of each reviewed new source
+    column, a new opportunity first. The label is free when the data, the
+    label review of prep or a codebook gives it, else the question text
+    that the agent read (compare_plan.reviewed_label)."""
+    order = list(OUTCOMES)
+    rows = []
+    for row in sorted(review, key=lambda item: order.index(item.get("disposition"))
+                      if item.get("disposition") in order else len(order)):
+        source = row.get("source") or {}
+        label = compare_plan.reviewed_label(result, row)
+        rows.append((clean(source.get("variable") or ""),
+                     _quoted(clean(label[0]), clean(label[1])) if label else "no label",
+                     outcome_text(result, row, clean),
+                     row.get("disposition") == "new_opportunity"))
+    return rows
+
+
 def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
                     assessment: dict[str, Any], folder: Path) -> None:
     """Account for every variable, with one later approval on its result card.
@@ -842,9 +1020,13 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
             if len(mappings) > 2:
                 shown += f"; +{len(mappings) - 2} inputs"
             card = entries.get(row["variable"], {}).get("card", {})
+            # CHANGED (2026-10-26, compare readable page): a variable that a
+            # new opportunity names runs Find and Fill (execution_route).
+            run = entries.get(row["variable"], {}).get("execution_route")
             next_action = ("calculate card" if card.get("source") == "code" else
+                           "Find + Fill" if route == "find_fill" or run == "find_fill" else
                            "investigate / skip" if route in ("unresolved", "unavailable") else
-                           "Find + Fill" if route == "find_fill" else "Fill only")
+                           "Fill only")
             color = "g" if route.startswith("reuse") else "y"
             page.table([(clean(row["variable"]), "c"), (shown or "see assessment", None),
                         (next_action, color)], starts)
@@ -855,20 +1037,19 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
         for finding in assessment["shared_setup"]:
             page.prose(f"{clean(finding['kind'])}: {clean(finding['description'])}")
     if assessment["new_source_review"]:
+        # CHANGED (2026-10-26, compare readable page): one row for each new
+        # column, with its label, the outcome in plain words and the GLD
+        # variables that it may code. A new opportunity has the flag mark.
+        # Before, the section gave one count line for each outcome. The
+        # owner approved the mockup ("Yes, I approve this mock-up").
         page.rule("new source columns")
-        dispositions = {
-            "renamed_source": "renamed inputs", "better_source": "better sources",
-            "new_opportunity": "new opportunities", "affects_existing": "changes to check",
-            "no_action": "no action needed", "unresolved": "unresolved",
-        }
-        for disposition, label in dispositions.items():
-            findings = [item for item in assessment["new_source_review"]
-                        if item["disposition"] == disposition]
-            if findings:
-                affected = sorted({clean(name) for item in findings
-                                   for name in item["affected_variables"]})
-                suffix = f" · affects {', '.join(affected)}" if affected else ""
-                page.prose(f"{len(findings)} {label}{suffix}")
+        page.prose(f"New source variables in {result.new.label} (reviewed by the agent)")
+        rows = new_source_rows(result, assessment["new_source_review"], clean)
+        longest = max(len(name) for name, _label, _outcome, _flag in rows)
+        starts = _starts(max(NAME_WIDTH, min(longest + 2, 34)))
+        for name, label, outcome, flagged in rows:
+            page.table([(name, None), (label, None)], starts)
+            page.under(outcome, starts[1], flag=flagged)
         page.prose("The report lists every new column and the reason for its assessment.")
     built = [entry["variable"] for entry in result.variables
              if entry["class"] == "built_by_code"]

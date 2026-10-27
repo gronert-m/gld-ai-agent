@@ -414,11 +414,17 @@ class GroupRuleTests(unittest.TestCase):
         self.assertEqual("redo", hc.next_step(entry(klass="redo")))
 
     def test_the_reason_line_leaves_out_the_codes(self):
+        # CHANGED (2026-10-26, compare readable page): this assertion was
+        # "changed: B26: new codes 7 and 8.". The row has one input, which
+        # its source cell already names, so the line leaves the name out, as
+        # the approved mockup shows ("changed: the mean moved from 43.69 to
+        # 35.48 (SMD 0.405)"). A row with two inputs keeps the name
+        # (test_compare_readable_page, the reason line tests).
         found = entry(inputs=[given("B26_Employed", "SS")], klass="review",
                       reasons=[why("X4", "The block reads _v1, a name."),
                                why("C1", "B26: New codes 7 and 8.",
                                    "B26_Employed")])
-        self.assertEqual("changed: B26: new codes 7 and 8.",
+        self.assertEqual("changed: new codes 7 and 8.",
                          hc.reason_line(found, hc.CHANGED))
         self.assertEqual("check: the block reads _v1, a name.",
                          hc.reason_line(found, hc.SAME))

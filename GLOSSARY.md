@@ -4309,6 +4309,26 @@ variable (a `replace` after the block, or a loop over a local list).
 `context` (a sort, group or merge key) or `helper` (it reaches the block
 through a helper that an earlier line makes).
 
+**Main source.** A **raw input** that reaches the value of the GLD
+variable: it is in the value, or in a test that decides the value (2026-10-26).
+When the reader cannot tell, an input is a main source.
+
+**Helper input.** A **raw input** that is not a **main source**: the block
+reads it only in a universe (a test that leaves the variable missing, such
+as an age limit), in the test of a line that copies a column, or as a sort
+or group key. The test of the scope of a block that this system compiled
+(`gld_scope1`) is a universe too. A test that leaves the variable missing,
+or the test of a copy, is a universe only when no later line writes a value
+that is not missing into the variable. A later line such as `replace
+lstatus = 3 if lstatus == .` fills the missing rows, so the test decides
+the value, and its columns are main sources. A change of a helper input
+gives no review (2026-10-26).
+
+**Shared input change.** A changed **raw input** that some GLD variables
+read only as a **helper input**. The harmonize-compare page names it once,
+in the block "shared input changed", with the variable whose **main
+source** it is and the variables that use it as a helper (2026-10-26).
+
 **Converter name.** The name `_v1`, `_v2` and so on that Stata's
 `import spss` gives to a name longer than 32 characters. The bridge maps it
 back to the source name by position.
@@ -4417,7 +4437,16 @@ name.
 **New source variable.** A raw variable of the new year with no partner in
 the reference year (match code NN). The page lists it with its label in
 **source group** 4, and the agents read it in the find. Code never pairs it
-with a GLD variable.
+with a GLD variable. Since 2026-10-26 the label is a **free label** when one
+exists. After the **reuse assessment**, the page also gives the outcome of
+the agent, the GLD variables that the column may code and a flag for a new
+opportunity. A variable that a new opportunity names goes to Find and Fill.
+
+**Free label.** A label of a new source column that needs no model call:
+the variable label of the data, a label of the label review of prep
+(`Work/harmonization-prep/labels/reviewed-labels.json`), or the label of a
+codebook of the raw master (a DDI file, a workbook or a CSV file). The
+first of these that has a label gives it.
 
 ## Industry and occupation codes
 
