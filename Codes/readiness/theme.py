@@ -81,22 +81,30 @@ QUESTION_STYLE = "cyan"
 # CHANGED (2026-10-02, screens build): three glyphs of the vertical
 # screens: "off" marks NOT RUN, "undo" marks a step that back undid, and
 # "heavy" draws the rule before the verdict.
+# CHANGED (2026-10-26, screen layout): "bullet" marks a point and "sub"
+# marks a point under a point. Owner, 2026-10-26: "use bullet points ...
+# and, you know, dashes or whatever ... just to make distinctions across
+# different points." The old Windows console cannot print "•", so its set
+# uses "∙".
 GLYPH_SETS: dict[str, dict[str, str]] = {
     "unicode": {"done": "✓", "fail": "✗", "flag": "⚑", "live": "▶",
                 "arrow": "→", "breach": "⚠", "sep": "·",
                 "corners": "╭╮╰╯", "hline": "─", "vline": "│",
                 "bar_full": "█", "bar_empty": "░",
-                "off": "○", "undo": "↩", "heavy": "━"},
+                "off": "○", "undo": "↩", "heavy": "━",
+                "bullet": "•", "sub": "-"},
     "cp437": {"done": "√", "fail": "x", "flag": "!", "live": "►",
               "arrow": "->", "breach": "!", "sep": "·",
               "corners": "┌┐└┘", "hline": "─", "vline": "│",
               "bar_full": "█", "bar_empty": "░",
-              "off": "o", "undo": "<", "heavy": "═"},
+              "off": "o", "undo": "<", "heavy": "═",
+              "bullet": "∙", "sub": "-"},
     "plain": {"done": "ok", "fail": "FAIL", "flag": "flag", "live": "",
               "arrow": "->", "breach": "⚠", "sep": ",",
               "corners": "", "hline": "-", "vline": "",
               "bar_full": "#", "bar_empty": ".",
-              "off": "-", "undo": "<-", "heavy": "="},
+              "off": "-", "undo": "<-", "heavy": "=",
+              "bullet": "*", "sub": "-"},
 }
 
 
