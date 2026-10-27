@@ -554,6 +554,10 @@ def _submit_draft(
     # CHANGED (2026-10-27, the card agent): the structure of the marks of
     # the person. The draft is kept, so the agent can repair a refused mark.
     refusal = _person_evidence(candidate, session)
+    # CHANGED (2026-10-27, the card agent marks): the alias of the assembled
+    # column with the GLD name, for a construction that the person directed.
+    if refusal is None:
+        _directed_alias(candidate, session)
     # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
@@ -602,6 +606,8 @@ def _repair_draft(
     # CHANGED (2026-10-27, the card agent): a patch may add or change a mark
     # of the person, so its structure is checked again.
     refusal = _person_evidence(candidate, session)
+    if refusal is None:
+        _directed_alias(candidate, session)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
     if refusal is not None:
@@ -650,8 +656,15 @@ def _record_label_override(session: ProposalDraftSession,
         if item["needed_evidence"] != SOURCE_LABEL_OVERRIDE_EVIDENCE
     ]
     if override:
+        # CHANGED (2026-10-27, the card agent marks): the codes of a mapping
+        # row that the person directed get no flag (source_labels.problems
+        # skips them). In a proposal with such a mark, every other code is a
+        # choice of the agent, so its flag has no SOURCE_LABEL_PERSON_NOTE
+        # and keeps "The agent mapped". A talk proposal with no mark keeps
+        # the note, as before.
         start = (SOURCE_LABEL_PERSON_NOTE
-                 if override.get("basis") == "person_instruction" else "")
+                 if override.get("basis") == "person_instruction"
+                 and not schema_catalog.person_parts(candidate) else "")
         for column, text in override["flags"].items():
             candidate["limitations"].append({
                 "affected_refs": [column],
@@ -764,6 +777,22 @@ PERSON_BAD_REFERENCE = ('The reference of a person_instruction item is '
                         '"message n", with n from 1 to {count}.')
 PERSON_NO_TEXT = "A person_instruction item has page null and quote null."
 _MESSAGE_REFERENCE = re.compile(r"message\s+([0-9]{1,6})", re.IGNORECASE)
+# CHANGED (2026-10-27, the card agent marks): the type refusal of a target
+# that the person directed (_validate_candidate). It is the only check that
+# stops such a part.
+DIRECTED_TYPE_RULE = ("A value that the person set has the wrong type for "
+                      "{variable}, so the do-file cannot store it. {variable} "
+                      "takes {kinds}. Ask the person how to write the value, "
+                      "and do not choose it yourself.")
+_KIND_WORDS = {"number": "a number", "string": "a text", "boolean": "true or false",
+               "null": "a blank"}
+
+
+def _kind_words(families: Iterable[str] | None) -> str:
+    """"a number", "a text" or "a number or a text" (Added 2026-10-27, the
+    card agent marks)."""
+    words = [_KIND_WORDS.get(name, name) for name in sorted(families or ())]
+    return " or ".join(words) if words else "a value of its contract"
 
 
 def _person_evidence(proposal: dict[str, Any],
@@ -827,6 +856,52 @@ def _person_evidence(proposal: dict[str, Any],
         + ",".join(pointers[:MAX_REPORTED_LOCATIONS]) + ")",
         locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
         error_count=len(problems))
+
+
+def _directed_alias(proposal: dict[str, Any], session: ProposalDraftSession) -> None:
+    """Keep the assembled column with the GLD name under the alias
+    <name>_src, for a construction that the person directed.
+
+    Added (2026-10-27, the card agent marks). The executor and the do-file
+    refuse a construction that replaces an assembled column of its own name
+    with no alias (the input preservation guard). The guard stays. When the
+    person directs the whole construction, code adds the alias, as
+    code_built.keep_assembled does for a card of code. The schema check
+    lets such an alias stay outside the provided sources. A proposal that
+    names the column already, a retained column, and a column whose alias
+    name exists, keep their proposal, so the guard decides as before."""
+    variable = proposal.get("variable")
+    try:
+        columns = set(session._available_columns or ())
+    except TypeError:
+        return
+    construction = proposal.get("construction")
+    compare = proposal.get("preserve_and_compare")
+    if not isinstance(variable, str) or variable not in columns \
+            or not isinstance(construction, dict) \
+            or construction.get("strategy") == "verified_gld_variable_retained" \
+            or not isinstance(compare, dict) \
+            or not isinstance(compare.get("preserved_names"), list) \
+            or not schema_catalog.directed(schema_catalog.person_parts(proposal),
+                                           "/construction"):
+        return
+    preserved = compare["preserved_names"]
+    if any(isinstance(item, Mapping) and item.get("source_id") == variable
+           for item in preserved):
+        return
+    alias = f"{variable}_src"
+    sources = proposal.get("sources")
+    if not isinstance(sources, list):
+        return
+    taken = columns | {item.get("id") for item in sources if isinstance(item, Mapping)} \
+        | {item.get("name") for item in preserved if isinstance(item, Mapping)}
+    if alias in taken:
+        return
+    # The column becomes a raw_answer source, so the alias names a source.
+    if not any(isinstance(item, Mapping) and item.get("id") == variable
+               for item in sources):
+        sources.append({"id": variable, "kind": "raw_answer", "missing_codes": []})
+    preserved.append({"source_id": variable, "name": alias})
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
@@ -1329,12 +1404,17 @@ MAX_REPORTED_LOCATIONS = 40
 def _schema_errors(
     proposal: Mapping[str, Any], proposal_schema: Mapping[str, Any]
 ) -> list[Any]:
-    """Every schema error of one proposal, in path order."""
+    """Every schema error of one proposal, in path order.
+
+    CHANGED (2026-10-27, the card agent marks): the check reads the masked
+    copy (schema_catalog.person_masked), so a target that the person
+    directed may lie outside the codes, the range or the pattern."""
     from jsonschema import Draft7Validator
 
     try:
         validator = Draft7Validator(dict(proposal_schema))
-        errors = list(validator.iter_errors(proposal))
+        errors = list(validator.iter_errors(
+            schema_catalog.person_masked(dict(proposal), dict(proposal_schema))))
     except Exception:
         # A broken schema is reported by the authoritative check below.
         return []
@@ -1368,9 +1448,13 @@ def _operation_errors(
     of arithmetic with the $defs of the output schema, and it takes the
     deepest error of the context of each error. The pointer holds trusted
     schema names and array indexes only. Only arithmetic gets the narrowed
-    check, so the repair locations of the other operations do not move."""
+    check, so the repair locations of the other operations do not move.
+
+    CHANGED (2026-10-27, the card agent marks): the check reads the masked
+    copy (schema_catalog.person_masked), as _schema_errors does."""
     from jsonschema import Draft7Validator
 
+    proposal = schema_catalog.person_masked(dict(proposal), dict(proposal_schema))
     construction = proposal.get("construction")
     if not isinstance(construction, Mapping) \
             or construction.get("operation") != "arithmetic":
@@ -1415,6 +1499,20 @@ def _validate_candidate(
         proposal_schema,
         allow_draft=bool(tuple(deferred_dependencies or ())),
     )
+    # CHANGED (2026-10-27, the card agent marks): a target that the person
+    # directed passes the schema check by its masked copy, but a target of
+    # the wrong JSON type keeps the type refusal, because the do-file cannot
+    # store it. The message tells the agent to ask the person how to write
+    # the value. It names the pointers and the type, never the value.
+    faults = schema_catalog.directed_type_faults(dict(proposal), local_schema)
+    if faults:
+        value_schema = (local_schema.get("$defs") or {}).get("value") or {}
+        raise _CandidateValidationError(
+            DIRECTED_TYPE_RULE.format(
+                variable=proposal.get("variable"),
+                kinds=_kind_words(schema_catalog.value_families(value_schema)))
+            + " (ValidationError at proposal:" + ",".join(faults) + ")",
+            locations=tuple(faults), error_count=len(faults))
     # CHANGED (2026-10-08, the arithmetic operation): a broken formula gets
     # the locations of the narrowed check (_operation_errors), in the same
     # message form as the schema check below.

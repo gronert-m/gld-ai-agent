@@ -45,8 +45,9 @@ import re
 from typing import Any, Mapping
 
 try:
-    from . import source_labels
+    from . import schema_catalog, source_labels
 except ImportError:  # Direct script/test execution from Codes/harmonization.
+    import schema_catalog
     import source_labels
 
 
@@ -158,10 +159,18 @@ def _row(proposal: Mapping[str, Any], column: str, row: Mapping[str, Any],
 
 
 def _applies(proposal: Mapping[str, Any]) -> bool:
+    """True when the rule holds for the proposal.
+
+    CHANGED (2026-10-27, the card agent marks): a construction that the
+    person directed keeps its own form, so code neither refuses its copy nor
+    writes its targets. Owner, 2026-10-26: "Don't add a check on what I'm
+    saying." """
     return (isinstance(proposal, Mapping)
             and proposal.get("variable") in VARIABLES
             and proposal.get("status") in ("proposed", "partial")
-            and isinstance(proposal.get("construction"), Mapping))
+            and isinstance(proposal.get("construction"), Mapping)
+            and not schema_catalog.directed(
+                schema_catalog.person_parts(dict(proposal)), "/construction"))
 
 
 def written_targets(proposal: Mapping[str, Any],
@@ -194,8 +203,12 @@ def written_targets(proposal: Mapping[str, Any],
                  and len(item[0]) > len(item[2])), default=0)
     written = copy.deepcopy(dict(proposal))
     changed = False
-    for row, item in zip(written["construction"]["mapping"], found):
-        if item is None:
+    # CHANGED (2026-10-27, the card agent marks): a mapping row that the
+    # person directed keeps its target.
+    parts = schema_catalog.person_parts(dict(proposal))
+    for index, (row, item) in enumerate(zip(written["construction"]["mapping"], found)):
+        if item is None or schema_catalog.directed(parts,
+                                                   f"/construction/mapping/{index}"):
             continue
         part, name, _stored = item
         if _DIGITS.fullmatch(part):

@@ -140,6 +140,33 @@ MAX_CONSECUTIVE_NO_PROGRESS = 3
 # CHANGED (2026-10-27, the card agent): the reference that code writes for
 # a mark of the note of a fill (person_instruction "message 1").
 NOTE_REFERENCE = "note of {date}"
+# CHANGED (2026-10-27, the card agent marks): the task.json field of the UTC
+# date of a note (human_review_feedback), and its form.
+NOTE_DATE_FIELD = "human_review_feedback_at"
+_NOTE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+class ReviewNote(str):
+    """The text of a saved note, with the UTC date of the note in
+    ``noted_at`` (None when the saved record has no date).
+
+    Added (2026-10-27, the card agent marks). The reference of a mark of the
+    note reads the date of the note, not the date of the fill. A plain text
+    note has no date, and the fill then uses its own date."""
+
+    noted_at: str | None = None
+
+    def __new__(cls, text: str, noted_at: str | None = None) -> "ReviewNote":
+        note = super().__new__(cls, text)
+        note.noted_at = noted_at if isinstance(noted_at, str) \
+            and _NOTE_DATE.fullmatch(noted_at) else None
+        return note
+
+
+def note_date(note: Any) -> str | None:
+    """The UTC date of a note (ReviewNote.noted_at), or None."""
+    found = getattr(note, "noted_at", None)
+    return found if isinstance(found, str) and _NOTE_DATE.fullmatch(found) else None
 # CHANGED (2026-09-30, B1 run loop): the two request ceilings live in
 # session_limits, so the plan page can read them with no model module.
 MAX_MODEL_REQUESTS_PER_ATTEMPT = session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT
@@ -259,6 +286,30 @@ def model_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
         construction["oneOf"] = [shape for shape in construction["oneOf"]
                                  if not (isinstance(shape, Mapping)
                                          and shape.get("x-code-only") is True)]
+    return result
+
+
+# CHANGED (2026-10-27, the card agent marks): the line of a code-only
+# operation shape in the schema of the card talk (talk_schema).
+CODE_ONLY_LINE = ("Code builds this operation. Use it only when the person "
+                  "asks for it, and cite the message of the person on the "
+                  "construction.")
+
+
+def talk_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The output schema that the card talk shows the model: the whole
+    schema, with the code-only operation shapes, and CODE_ONLY_LINE as the
+    description of each such shape.
+
+    Added (2026-10-27, the card agent marks). A model proposal with a
+    code-only operation runs when the person directed the whole
+    construction (section_run._cannot_run). The fill keeps model_schema."""
+    result = copy.deepcopy(dict(schema))
+    construction = (result.get("properties") or {}).get("construction")
+    if isinstance(construction, dict) and isinstance(construction.get("oneOf"), list):
+        for shape in construction["oneOf"]:
+            if isinstance(shape, dict) and shape.get("x-code-only") is True:
+                shape["description"] = CODE_ONLY_LINE
     return result
 
 
@@ -4926,6 +4977,10 @@ class SectionFillSession(VariableAgentSession):
     # 2026-10-08: "ok yes please remove that tool out of find and fill". The
     # card conversation of [s] keeps it (CardConversation.CALC_MOUNTED).
     CALC_MOUNTED = False
+    # CHANGED (2026-10-27, the card agent marks): True when the output schema
+    # of the opening keeps the code-only operation shapes (talk_schema). The
+    # card talk sets it; the fill keeps model_schema.
+    CODE_ONLY_SHAPES = False
 
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
     # name the limit read it. CHANGED (2026-10-08, JOB fill of 20): __init__
@@ -5015,10 +5070,17 @@ class SectionFillSession(VariableAgentSession):
         stop_question: Callable[[list[str], Callable[[str], bool]], None]
         | None = None,
         prep_started: float | None = None,
+        review_feedback_at: str | None = None,
     ) -> None:
         # CHANGED (2026-10-08, s-start-speed): ``prep_started`` is the start
         # of the session on readiness_chat.start_clock (the Enter of an [s]
         # message), or None for the start of this build.
+        # CHANGED (2026-10-27, the card agent marks): ``review_feedback_at``
+        # is the UTC date of the note, or None for the date of this fill.
+        self._review_feedback_at = (review_feedback_at
+                                    if isinstance(review_feedback_at, str)
+                                    and _NOTE_DATE.fullmatch(review_feedback_at)
+                                    else None)
         self._prep_started = (readiness_chat.start_clock()
                               if prep_started is None else float(prep_started))
         # CHANGED (2026-10-06, Escape stops one variable): the key source and
@@ -5104,9 +5166,13 @@ class SectionFillSession(VariableAgentSession):
         # with person_instruction "message 1", and code writes the reference
         # "note of <UTC date>" (proposal_transport._person_evidence). A fill
         # with no note has no person, so it can mark nothing.
+        # CHANGED (2026-10-27, the card agent marks): the date is the UTC date
+        # of the note when the saved note has one (review_feedback_at), else
+        # the date of this fill. It was always the date of the fill.
         if self.review_feedback is not None:
             noted = NOTE_REFERENCE.format(
-                date=datetime.now(timezone.utc).date().isoformat())
+                date=self._review_feedback_at
+                or datetime.now(timezone.utc).date().isoformat())
             for slot in self.slots.values():
                 slot.draft.person_basis = True
                 slot.draft.person_messages = (noted,)
@@ -5314,7 +5380,10 @@ class SectionFillSession(VariableAgentSession):
             schema = output.get("schema") if isinstance(output, Mapping) else None
             # CHANGED (2026-10-01, B2 new constructions): the model does not
             # see the code-only operation shapes.
-            schemas[name] = model_schema(schema) if isinstance(schema, Mapping) \
+            # CHANGED (2026-10-27, the card agent marks): the card talk
+            # (CODE_ONLY_SHAPES) sees them, with CODE_ONLY_LINE.
+            shown = talk_schema if self.CODE_ONLY_SHAPES else model_schema
+            schemas[name] = shown(schema) if isinstance(schema, Mapping) \
                 else schema
             contract = task.get("contract")
             tasks.append({
@@ -5956,7 +6025,10 @@ def load_review_feedback(
         raise SectionSessionError(
             "The variable attempt has invalid human review feedback"
         )
-    return feedback
+    # CHANGED (2026-10-27, the card agent marks): the note keeps the UTC date
+    # that its record names (NOTE_DATE_FIELD), so a mark of the note reads
+    # "note of <that date>".
+    return ReviewNote(feedback, task.get(NOTE_DATE_FIELD))
 
 
 def run_variable_agent(
@@ -6515,6 +6587,10 @@ def run_section_fill(
         raise SectionSessionError("The fill batch has no variable")
     for name in names:
         proposal_transport.tool_schema(name)
+    # CHANGED (2026-10-27, the card agent marks): the UTC date of a saved
+    # note (ReviewNote), else the date of this fill. task.json keeps it, so a
+    # later fill with the same note keeps the date of the note.
+    noted_at = note_date(review_feedback)
     if review_feedback is not None:
         review_feedback = str(review_feedback).strip()
         # CHANGED (2026-10-27, the card agent): no length cap. Owner,
@@ -6526,6 +6602,8 @@ def run_section_fill(
         if len(names) != 1:
             raise SectionSessionError(
                 "Review feedback belongs to exactly one variable")
+        if noted_at is None:
+            noted_at = datetime.now(timezone.utc).date().isoformat()
     shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
     if (not isinstance(shortlist, Mapping)
             or not isinstance(find.get("questions"), list)
@@ -6574,11 +6652,13 @@ def run_section_fill(
         write_fill_task(
             attempt_root, harmonization_root, payload_build, variable=name,
             section=section, batch=batch, started_at=started_at,
-            fields=({"human_review_feedback": review_feedback}
+            fields=({"human_review_feedback": review_feedback,
+                     NOTE_DATE_FIELD: noted_at}
                     if review_feedback is not None else None))
     session: SectionFillSession | None = None
     try:
         session = SectionFillSession(
+            review_feedback_at=noted_at,
             shared_payload=shared,
             task_payloads=tasks,
             questionnaire_paths=questionnaire_paths,

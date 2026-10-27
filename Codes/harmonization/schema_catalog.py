@@ -2464,6 +2464,203 @@ ZERO_NOT_QUOTED_FLAG = ('Code 0 of {column} is a documented missing code, but '
                         'no cited document quotes it.')
 
 
+# ---------------------------------------------------------------------------
+# the parts that the person directed (2026-10-27, the card agent marks)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-27, the card agent marks). Owner, 2026-10-26: "Override
+# that! I'm already telling you what to do. Don't add a check on what I'm
+# saying. I'm responsible for harmonization, not you." The agent marks each
+# part that the person directed with an evidence item of kind
+# person_instruction, and the part cites that item in its evidence_refs. A
+# part is a mapping row, a route, a question record or the whole
+# construction. A binding has no evidence_refs, so a binding is directed
+# when the question record that it binds is directed. These functions read
+# the proposal only, so the transport, the executor, the checker, the
+# renderer, the export and the card all see the same mark. Code reads no
+# word of a message.
+
+# The fixed stand-in of a text pattern for a directed target of the right
+# JSON type, by the start of the variable name (person_masked).
+_PATTERN_STAND_INS = (('industry_orig', 'x'), ('industrycat_isic', 'A'),
+                      ('occup_isco', '00'))
+
+
+def person_marks(proposal):
+    """One (evidence item, part pointers) pair for each person_instruction
+    item that a part cites, in the order of the evidence. An item that no
+    part cites is left out."""
+    if not isinstance(proposal, dict):
+        return []
+    items = [item for item in proposal.get('evidence') or []
+             if isinstance(item, dict) and item.get('kind') == PERSON_INSTRUCTION
+             and isinstance(item.get('id'), str)]
+    if not items:
+        return []
+    cited = {item['id']: [] for item in items}
+
+    def cite(pointer, node):
+        refs = node.get('evidence_refs') if isinstance(node, dict) else None
+        found = []
+        for ref in refs if isinstance(refs, list) else []:
+            if isinstance(ref, str) and ref in cited:
+                if pointer not in cited[ref]:
+                    cited[ref].append(pointer)
+                found.append(ref)
+        return found
+
+    construction = proposal.get('construction')
+    if isinstance(construction, dict):
+        cite('/construction', construction)
+        for key in ('mapping', 'routes'):
+            rows = construction.get(key)
+            for index, row in enumerate(rows if isinstance(rows, list) else []):
+                cite(f'/construction/{key}/{index}', row)
+    question_refs = {}
+    questions = proposal.get('questions')
+    for index, question in enumerate(questions if isinstance(questions, list) else []):
+        refs = cite(f'/questions/{index}', question)
+        if refs and isinstance(question, dict) and isinstance(question.get('id'), str):
+            question_refs.setdefault(question['id'], []).extend(refs)
+    bindings = proposal.get('bindings')
+    for index, binding in enumerate(bindings if isinstance(bindings, list) else []):
+        qid = binding.get('question_id') if isinstance(binding, dict) else None
+        for ref in question_refs.get(qid, []) if isinstance(qid, str) else []:
+            if f'/bindings/{index}' not in cited[ref]:
+                cited[ref].append(f'/bindings/{index}')
+    return [(item, cited[item['id']]) for item in items if cited[item['id']]]
+
+
+def person_parts(proposal):
+    """The JSON pointers of the parts that the person directed, each once,
+    in the order of person_marks. An empty tuple for a proposal with no
+    mark."""
+    parts = []
+    for _item, pointers in person_marks(proposal):
+        parts += [pointer for pointer in pointers if pointer not in parts]
+    return tuple(parts)
+
+
+def directed(parts, pointer):
+    """True when ``pointer`` is one of the directed ``parts`` or lies under
+    one."""
+    return any(pointer == part or pointer.startswith(part + '/') for part in parts or ())
+
+
+def directed_targets(proposal, parts=None):
+    """(pointer, path) of each target that a directed part sets: a mapping
+    row target, a route assign value and a fixed construction value."""
+    parts = person_parts(proposal) if parts is None else parts
+    construction = proposal.get('construction') if isinstance(proposal, dict) else None
+    if not parts or not isinstance(construction, dict):
+        return []
+    found = []
+    if 'value' in construction and directed(parts, '/construction/value'):
+        found.append(('/construction/value', ('construction', 'value')))
+    rows = construction.get('mapping')
+    for index, row in enumerate(rows if isinstance(rows, list) else []):
+        if isinstance(row, dict) and 'target' in row \
+                and directed(parts, f'/construction/mapping/{index}'):
+            found.append((f'/construction/mapping/{index}/target',
+                          ('construction', 'mapping', index, 'target')))
+    routes = construction.get('routes')
+    for index, route in enumerate(routes if isinstance(routes, list) else []):
+        assign = route.get('assign') if isinstance(route, dict) else None
+        if isinstance(assign, dict) and 'value' in assign \
+                and directed(parts, f'/construction/routes/{index}'):
+            found.append((f'/construction/routes/{index}/assign/value',
+                          ('construction', 'routes', index, 'assign', 'value')))
+    return found
+
+
+def _json_family(value):
+    """The JSON type of a value, with integer and number as one family."""
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'boolean'
+    if isinstance(value, (int, float)):
+        return 'number'
+    if isinstance(value, str):
+        return 'string'
+    return 'other'
+
+
+def value_families(value_schema):
+    """The JSON type families that a value schema accepts, or None when it
+    names no type and no code list (every type)."""
+    kinds = value_schema.get('type') if isinstance(value_schema, dict) else None
+    if isinstance(kinds, str):
+        kinds = [kinds]
+    if isinstance(kinds, list):
+        return {'number' if kind == 'integer' else str(kind) for kind in kinds}
+    codes = value_schema.get('enum') if isinstance(value_schema, dict) else None
+    if isinstance(codes, list) and codes:
+        return {_json_family(code) for code in codes}
+    return None
+
+
+def _stand_in(value, value_schema, variable):
+    """The value that the masked copy holds for one directed target: the
+    value itself when the value schema accepts it, else the first code of
+    the code list, the minimum or the maximum of the range, or a fixed
+    example of the text pattern, of the same JSON type. A value of another
+    JSON type keeps its value, so the schema still refuses it."""
+    from jsonschema import Draft7Validator
+    validator = Draft7Validator(value_schema)
+    if validator.is_valid(value):
+        return value
+    family = _json_family(value)
+    candidates = list(value_schema.get('enum') or [])
+    candidates += [value_schema[key] for key in ('minimum', 'maximum')
+                   if _json_family(value_schema.get(key)) == 'number']
+    candidates += [text for name, text in _PATTERN_STAND_INS
+                   if str(variable).startswith(name)]
+    candidates += ['x', 'A', '00', 0, 1]
+    for candidate in candidates:
+        if _json_family(candidate) == family and validator.is_valid(candidate):
+            return candidate
+    return value
+
+
+def person_masked(proposal, schema):
+    """A copy of the proposal for the schema check, in which each directed
+    target of the right JSON type holds a value that the value schema
+    ($defs.value) accepts (_stand_in). The proposal itself when it has no
+    directed target. A target of another JSON type keeps its value, so the
+    schema check still refuses it: that refusal is the type fault."""
+    targets = directed_targets(proposal)
+    value_schema = ((schema or {}).get('$defs') or {}).get('value') \
+        if isinstance(schema, dict) else None
+    if not targets or not isinstance(value_schema, dict):
+        return proposal
+    masked = copy.deepcopy(proposal)
+    for _pointer, path in targets:
+        node = masked
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = _stand_in(node[path[-1]], value_schema, proposal.get('variable'))
+    return masked
+
+
+def directed_type_faults(proposal, schema):
+    """The pointers of the directed targets whose JSON type the value schema
+    does not accept. These keep the type refusal."""
+    value_schema = ((schema or {}).get('$defs') or {}).get('value') \
+        if isinstance(schema, dict) else None
+    if not isinstance(value_schema, dict):
+        return []
+    families = value_families(value_schema)
+    faults = []
+    for pointer, path in directed_targets(proposal):
+        node = proposal
+        for key in path:
+            node = node[key]
+        if families is not None and _json_family(node) not in families:
+            faults.append(pointer)
+    return faults
+
+
 def validate_proposal(proposal, available_columns=None, output_schema=None):
     """Check schema and references against an optional assembly inventory.
 
@@ -2487,16 +2684,29 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     schema=(copy.deepcopy(output_schema) if output_schema is not None else
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
-    Draft7Validator(schema).validate(proposal)
+    # CHANGED (2026-10-27, the card agent marks): the schema checks the
+    # masked copy (person_masked), so a target that the person directed may
+    # lie outside the codes, the range or the pattern. A target of the wrong
+    # JSON type keeps the refusal. Every check below reads the real
+    # proposal, and it skips only the parts that the person directed
+    # (person_parts). Owner, 2026-10-26: "Don't add a check on what I'm
+    # saying."
+    parts=person_parts(proposal)
+    whole=directed(parts,'/construction')
+    Draft7Validator(schema).validate(person_masked(proposal,schema) if parts else proposal)
     # CHANGED (2026-10-27, the card agent): the output schema allows
     # KEEP_UNMAPPED for every recode (unmapped_schema). The rule of the
     # variable still decides here, as the schema decided before, and the
     # refusal is repairable.
+    # CHANGED (2026-10-27, the card agent marks): a construction that the
+    # person directed may keep a code with no mapping row, or leave it
+    # missing.
     construction=proposal.get('construction')
     if (isinstance(construction,dict)
             and construction.get('strategy')=='recode_or_standardize'
             and 'unmapped' in construction
-            and construction['unmapped']!=recode_unmapped_rule(variable)):
+            and construction['unmapped']!=recode_unmapped_rule(variable)
+            and not (whole and construction['unmapped'] in (KEEP_UNMAPPED,'missing_and_flag'))):
         _refuse('The recode keeps a code with no mapping row',[('construction','unmapped')],(),
                 'Set unmapped to '+recode_unmapped_rule(variable)
                 +': a code with no mapping row stays missing')
@@ -2566,12 +2776,17 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         if unknown:
             _refuse('Unknown binding source',[at+('source_ids',),('sources',)],unknown)
         options={_scalar_identity(o['code']) for o in questions[qid]['options']}
+        # CHANGED (2026-10-27, the card agent marks): the code map of a
+        # binding that the person directed may name a code that the
+        # question does not print. A code that the person names needs no
+        # printed option.
+        named=directed(parts,_json_pointer(at))
         for link_index,link in enumerate(binding['code_map']):
             link_at=at+('code_map',link_index)
             if link['source_id'] not in binding['source_ids']:
                 _refuse('Invalid response-code binding of question',[link_at+('source_id',)],
                         [qid],'The code map names a source outside source_ids')
-            if _scalar_identity(link['question_code']) not in options:
+            if not named and _scalar_identity(link['question_code']) not in options:
                 _refuse('Invalid response-code binding of question',
                         [link_at+('question_code',),('questions',question_index[qid],'options')],
                         [qid],'The code map names a code that the question does not print')
@@ -2606,7 +2821,13 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     # answer in in and not_in too, as in eq and ne.
                     if node['operator'] in ('eq','ne','in','not_in'):
                         tested=[code for code in tested if code is not None]
-                    if not all(code in allowed for code in tested):
+                    # CHANGED (2026-10-27, the card agent marks): a condition
+                    # of a directed route or question record, and the scope
+                    # of a directed construction, may test a code that the
+                    # question does not print.
+                    named=(directed(parts,_json_pointer(path))
+                           or (whole and path[:1]==('scope',)))
+                    if not named and not all(code in allowed for code in tested):
                         _refuse('Unknown questionnaire response code in a condition on question',
                                 [path+('value',),
                                  ('questions',question_index[operand['question_id']],'options')],
@@ -2805,6 +3026,11 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         if construction['strategy']=='recode_or_standardize':
             from decimal import Decimal, InvalidOperation
             for index,mapping in enumerate(construction['mapping']):
+                # CHANGED (2026-10-27, the card agent marks): a mapping row
+                # that the person directed may give another age, for example
+                # 96 to 99 to 95.
+                if directed(parts,f'/construction/mapping/{index}'):
+                    continue
                 for code in mapping['source_codes']:
                     try:
                         equal = not isinstance(code,bool) and Decimal(str(code)) == Decimal(str(mapping['target']))
@@ -2882,7 +3108,9 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                 return candidate['target_detail_digits']
             return 1
         best=max(detail_rank(candidate) for candidate in candidates.values())
-        if detail_rank(selected) != best:
+        # CHANGED (2026-10-27, the card agent marks): the person may direct a
+        # less detailed classification, for example 2 digits.
+        if detail_rank(selected) != best and not whole:
             better=[candidate_id for candidate_id,candidate in candidates.items()
                     if detail_rank(candidate)==best]
             _refuse('A more detailed supported classification candidate is available',
@@ -2894,6 +3122,13 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                    for index,item in enumerate(selection['higher_detail_reviews'])}
         required_levels=(set(range(selected['target_detail_digits']+1,5))
                          if selected['representation']=='numeric' else {2,3,4})
+        # CHANGED (2026-10-27, the card agent marks): the reviews of the more
+        # detailed levels hold the same rule as the refusal above (the most
+        # detailed supported candidate), so a construction that the person
+        # directed skips them too.
+        if whole:
+            reviews={}
+            required_levels=set()
         if set(reviews)!=required_levels:
             _refuse('Classification fallback lacks the required higher-detail reviews',
                     [reviews_at])
@@ -3003,8 +3238,13 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     preserved_at=('preserve_and_compare','preserved_names')
     preserved_list=comparison['preserved_names']
     preserved=unique(preserved_list,'source_id',preserved_at)
+    # CHANGED (2026-10-27, the card agent marks): a directed construction
+    # keeps the assembled column with the GLD name under its alias
+    # (proposal_transport adds <name>_src), and that column need not be a
+    # provided source.
     outside=[index for index,item in enumerate(preserved_list)
-             if item['source_id'] not in provided_ids]
+             if item['source_id'] not in provided_ids
+             and not (whole and item['source_id']==variable)]
     if outside:
         _refuse('Alias is outside provided-source list',
                 [preserved_at+(index,'source_id') for index in outside],

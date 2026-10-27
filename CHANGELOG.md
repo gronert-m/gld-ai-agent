@@ -20,6 +20,91 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The checks skip the parts that you directed, and your caveats go in the do-file (hash: pending)
+
+What changed: when you tell the card agent how to code a part, code now
+codes that part as you say, and no check stops it or flags it. Only a
+value that the do-file cannot store (for example a text in a number
+variable) stops it, and then the agent asks you how to write the value.
+
+- The checks skip such a part: a target outside the codes, the range or
+  the pattern, a code that the question does not print, the rule of exact
+  ages, the most detailed classification, the subnatid1 rule "code - name",
+  the limit of the people who answered a data step anyway, a recode that
+  keeps the codes with no row, the label flag, and the counts of the
+  values outside the GLD domain and of the unmapped codes. The other parts
+  keep every check. In a proposal with such a part, the label flag of
+  another code says "The agent mapped" and does not start with "Applied at
+  your request".
+- The content checks, for example the check of the household heads, do
+  not count the rows that a part of yours made. Some checks count a blank
+  row as a fault. Such a check keeps the result of the same values with
+  no part of yours. So a part that you directed never makes a check result
+  worse.
+- LOGIC shows the dim words "set by you" at the end of each row, route or
+  construction line that you directed. They are no flag and give no count.
+- In NUMBERS, the values outside the GLD codes that a part of yours made
+  have their own row, "Other values (set by you)", with no flag. The table
+  still adds up to the people asked. The line "Unexpected <variable>
+  values" counts only the other values outside the codes, and it does not
+  show when there are none.
+- The do-file names no person. A part that you directed gets no line in
+  the do-file. The placeholder of a variable that you set to missing says
+  "* Export placeholder: set to missing." and no longer says "by the
+  reviewer". The saved decisions keep their words, so the decisions of
+  before still export. The label flag of a change that you asked for
+  keeps "Applied at your request." on the card, but its "Note:" line in
+  the do-file does not have these words.
+- The agent writes the caveats that you ask for as notes in the do-file.
+  In the talk of [s], ask in any words to add, change or remove a comment,
+  a caveat or a note. The agent writes it with your meaning, close to your
+  words. One green line confirms it, for example "The do-file gets this
+  note: <note>". The card shows each note in NOTES as "do-file note:
+  <note>" before your decision. The do-file block of the variable gets one
+  "* Note: <note>" line for each note: after the open tag of an approved
+  block, also of a card that code computed, and after the placeholder line
+  of a variable that is set to missing, skipped or has no proposal. A
+  reopened card and a new attempt keep the notes of the variable.
+- Your decision keeps the notes that the card shows: an approval, a skip
+  and a decision to set to missing. The do-file gets the notes of the
+  decision. So a note that you change later reaches the do-file only when
+  you decide again on the card. If you end the input on a card that you
+  opened again, the decision of before stays with its notes, and one dim
+  line says so. If the notes of a variable differ from the notes of its
+  decision, report.md of the export lists the variable.
+- Each limitation of the agent still gets one "Note:" line before the code
+  of the block. Each line folds at 80 columns, the text is safe for Stata,
+  and no text is cut. A block with no limitation keeps its bytes, and the
+  saved blocks of approvals never change. The export pins the notes, so a
+  note that changes after an export fails the check of that export.
+- [s] opens the talk on a card that code computed, for example the count
+  of hsize, and on a card whose proposal reads a parent with no approval.
+  [s] on a local-failure card starts the agent at once on the failure.
+- The card log records an approval of a reused card by code as the event
+  code_approval of code. It was an approval of the person.
+- A note of a fill counts as your word: it gets no requirement of
+  questionnaire evidence and no route classification rule, and its label
+  flags read "Applied at your request". A mark of the note names the date
+  of the note.
+- Fixes of the talk and the notes: after a stop that the session cannot
+  undo, the new session keeps the earlier messages and their numbers; the
+  reason of an earlier message no longer shows with a later change; a
+  comparison that you decline shows no status line; and a retry note has
+  no length limit.
+
+Why: you said "Don't add a check on what I'm saying. I'm responsible for
+harmonization, not you." By your instruction "use your best judgment", a
+part that you directed gets no count and no flag. On the do-file you said
+"don't do that coded by the reviewer instructions on a card, please...
+Not say or log that it was done by me... Let's say we have a missing
+variable. I want to add it a caveat in the do file as a note."
+
+What you see differently: no flag and no flag count for the parts that you
+directed, "set by you" in LOGIC, the row "Other values (set by you)" in
+NUMBERS, your caveats as "* Note:" lines in the do-file and as "do-file
+note" lines in NOTES, no person named in the do-file, and [s] on more
+cards.
+
 ## The card agent works in one session and puts your word first (hash: pending)
 
 What changed: [s] on a card opens one session. The agent reads,
@@ -51,9 +136,9 @@ What you see differently: [s] has no question step before a change, and no
 "Revised ... proposal received" line. The line "A message holds at most
 4,000 characters." never comes. The next run asks the resume question
 once, because the GLD contracts changed, and yes keeps every decided card.
-The checks, the card and the do-file do not read the mark of a part yet. A
-later change makes the checks skip such a part and writes the do-file
-notes.
+This change did not make the checks, the card or the do-file read the mark
+of a part. The entry above makes the checks skip such a part and writes the
+do-file notes.
 
 ## From harmonize-compare to the harmonization run (hash: pending)
 

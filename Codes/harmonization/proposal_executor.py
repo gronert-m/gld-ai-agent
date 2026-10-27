@@ -2305,6 +2305,16 @@ def execute_variable(
         # unmapped rule of its output schema". industry_orig keeps a source
         # code with no mapping row.
         unmapped_rule = schema_catalog.recode_unmapped_rule(variable)
+        # CHANGED (2026-10-27, the card agent marks): a recode that the
+        # person directed may keep a code with no mapping row
+        # (preserve_nonmissing_source) or leave it missing. Every other
+        # recode keeps the rule of its output schema. Owner, 2026-10-26:
+        # "Don't add a check on what I'm saying."
+        if schema_catalog.directed(schema_catalog.person_parts(proposal_copy),
+                                   "/construction") \
+                and construction.get("unmapped") in (
+                    schema_catalog.KEEP_UNMAPPED, "missing_and_flag"):
+            unmapped_rule = construction.get("unmapped")
         if construction.get("unmapped") != unmapped_rule:
             if unmapped_rule == "missing_and_flag":
                 raise ProposalExecutionError(
@@ -2318,6 +2328,16 @@ def execute_variable(
                     # reads it as missing, so the two would differ.
                     raise ProposalExecutionError(
                         f"A {variable} recode row cannot map a blank text code")
+        # CHANGED (2026-10-27, the card agent marks): a numeric variable that
+        # keeps a code with no mapping row copies the source as a number, as
+        # the Stata block does (template_adapter: the identity copy). The
+        # source must then be a number column.
+        if construction.get("unmapped") == "preserve_nonmissing_source" \
+                and target_kind == "numeric" \
+                and _source_kind(column_types, source_id, variable) != "numeric":
+            raise ProposalExecutionError(
+                f"The {variable} recode keeps a source code, so it needs a "
+                "number source column")
     # CHANGED (2026-10-05, the minimum ages from the data): the operation
     # data_minimum has the strategy fixed_value_or_metadata and no value,
     # because code computes the value (constructions.row_function).
@@ -2503,8 +2523,13 @@ def execute_variable(
             elif construction.get("unmapped") == "preserve_nonmissing_source":
                 # The Stata block copies the source as text first, then the
                 # mapping rows replace the listed codes.
-                values[row] = (value if isinstance(value, str)
-                               else _whole_text(value, variable))
+                # CHANGED (2026-10-27, the card agent marks): a numeric
+                # variable keeps the number, as its Stata block copies it.
+                if target_kind == "numeric":
+                    values[row] = copy.deepcopy(value)
+                else:
+                    values[row] = (value if isinstance(value, str)
+                                   else _whole_text(value, variable))
             elif not outside:
                 # CHANGED (2026-10-09, the lstatus group): the people asked
                 # only, as for an operation above.

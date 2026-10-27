@@ -75,6 +75,10 @@ class ExportResult:
     plan: Mapping[str, Any] = field(default_factory=dict)
     control_paths: tuple[Path, ...] = ()
     output_dirs: tuple[Path, ...] = ()
+    # Added (2026-10-27, do-file notes): the variables whose notes file holds
+    # other notes than their decision keeps. The do-file has the notes of the
+    # decision, and report.md flags each one.
+    notes_changed: tuple[str, ...] = ()
 
 
 def _read(path: Path) -> dict:
@@ -354,7 +358,89 @@ def _replay_export(result: ExportResult) -> dict[str, list]:
     return values_by_name
 
 
-def _placeholder(template: template_adapter.Template, variable: str, reason: str) -> str:
+# CHANGED (2026-10-27, do-file notes): the words of the placeholder of a
+# variable that the person set to missing. The saved reason
+# (proposal_review.MISSING_REASON) keeps its words, so old decision files
+# still export, and only the do-file text changes. Owner, 2026-10-27: "Not
+# say or log that it was done by me."
+MISSING_WORDS = "set to missing"
+# Added (2026-10-27, do-file notes, check round 1): the report.md section of
+# the variables whose notes file holds other notes than their decision.
+NOTES_CHANGED_HEAD = "Do-file notes"
+NOTES_CHANGED = ("the do-file notes changed after its decision. The do-file has the "
+                 "notes of the decision. Open the card again and decide to use the "
+                 "new notes.")
+
+
+def _notes(survey: Path, variable: str) -> list[str]:
+    """The do-file notes of ``variable`` (proposal_review.read_notes), in
+    order. Added (2026-10-27, do-file notes). A notes file that cannot be
+    read stops the export, because a caveat must never drop silently.
+    CHANGED (2026-10-27, do-file notes, check round 1): the export writes
+    this file only for a variable with no decision. For a decided variable,
+    a file that cannot be read is a difference that report.md flags."""
+    path = proposal_review.variable_notes_path(run_common._harmonization_root(survey),
+                                               variable)
+    run_common._reject_link_components(path, run_common._harmonization_root(survey))
+    try:
+        return proposal_review.read_notes(path)
+    except proposal_review.ProposalReviewError as error:
+        raise ExportError(f"The do-file notes of {variable} cannot be read.") from error
+
+
+def _decided_notes(survey: Path, variable: str) -> list[str] | None:
+    """The do-file notes that the decision of the current attempt of
+    ``variable`` keeps (proposal_review.decision_notes), or None when the
+    current attempt has no decision that the export reads.
+
+    Added (2026-10-27, do-file notes, check round 1). The export writes the
+    notes of the decision into the block of a decided variable, so a note
+    that changes after the decision reaches the block only with a new
+    decision. A pointer or a decision that cannot be read gives None: the
+    variable then has no approved block, and its placeholder gets the notes
+    of the notes file."""
+    root = run_common._harmonization_root(survey)
+    try:
+        pointer = root / "variables" / variable / "current.json"
+        run_common._reject_link_components(pointer, root)
+        if not pointer.is_file():
+            return None
+        attempt_id = _read(pointer).get("attempt_id")
+        if not isinstance(attempt_id, str) or ".." in attempt_id \
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id):
+            return None
+        attempt = root / "variables" / variable / "attempts" / attempt_id
+        run_common._reject_link_components(attempt, root)
+        if not attempt.is_dir():
+            return None
+        return proposal_review.decision_notes(attempt)
+    except (proposal_review.ProposalReviewError, run_common.RunError, OSError,
+            ValueError):
+        return None
+
+
+def _with_notes(text: str, notes: list[str], indent: str, *, after: int = 1) -> str:
+    """``text`` with the "* Note:" lines of ``notes`` after its first
+    ``after`` lines (Added 2026-10-27, do-file notes). With no note the text
+    keeps its bytes. The lines come from template_adapter.note_lines, so
+    they have the fold, the safe text and the form of the limitation
+    notes."""
+    lines = template_adapter.note_lines(notes)
+    if not lines:
+        return text
+    rows = text.split("\n")
+    return "\n".join([*rows[:after], *(indent + line for line in lines),
+                      *rows[after:]])
+
+
+def _placeholder(template: template_adapter.Template, variable: str, reason: str,
+                 notes: list[str] | None = None) -> str:
+    """The typed missing block of a variable with no approved block.
+
+    CHANGED (2026-10-27, do-file notes): a variable that the person set to
+    missing reads "set to missing" (MISSING_WORDS). It read "set to missing
+    by the reviewer". The do-file notes of the variable follow the
+    placeholder line."""
     block = template.blocks[variable]
     original = template.block(variable)
     slot = template.text[block.slot_start:block.slot_end]
@@ -371,10 +457,12 @@ def _placeholder(template: template_adapter.Template, variable: str, reason: str
         if continuation or re.match(r"\s*(?:label|la)\s", line):
             labels.append(line)
             continuation = line.rstrip().endswith("///")
-    return "\n".join([f"*<_{variable}_>", f"\t* Export placeholder: {reason}.",
-                       f"\tcapture drop {variable}",
-                       f"\tgen {kind} {variable} = {missing}", *labels,
-                       f"*</_{variable}_>"])
+    words = MISSING_WORDS if reason == proposal_review.MISSING_REASON else reason
+    return _with_notes("\n".join([f"*<_{variable}_>", f"\t* Export placeholder: {words}.",
+                                  f"\tcapture drop {variable}",
+                                  f"\tgen {kind} {variable} = {missing}", *labels,
+                                  f"*</_{variable}_>"]),
+                       list(notes or []), "\t", after=2)
 
 
 def _preservations(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
@@ -415,7 +503,28 @@ def output_setup(directories: tuple[Path, ...]) -> str:
         OUTPUT_SETUP_END])
 
 
-def _compose(template, records, pending, columns, setup, assembly_body, aliases):
+def _tagged_notes(text: str, variable: str, notes: list[str], indent: str) -> str:
+    """The approved block ``text`` with the do-file notes after its open tag
+    (Added 2026-10-27, do-file notes). The saved block keeps its bytes:
+    export.json pins it. CHANGED (2026-10-27, do-file notes, check round
+    1): the notes are the notes that the approval keeps, and export.json
+    pins approval.json too."""
+    if not notes:
+        return text
+    tag = f"*<_{variable}_>"
+    rows = text.split("\n")
+    index = next((number for number, row in enumerate(rows) if row.strip() == tag), None)
+    if index is None:
+        raise ExportError(f"The saved {variable} block has no open tag for its notes.")
+    return _with_notes(text, notes, indent, after=index + 1)
+
+
+def _compose(template, records, pending, columns, setup, assembly_body, aliases,
+             notes=None):
+    """CHANGED (2026-10-27, do-file notes): ``notes`` maps a variable to its
+    do-file notes. Each block of the variable gets them: an approved block
+    after its open tag, and a placeholder after its placeholder line."""
+    notes = notes or {}
     selected = {record.variable: record for record in records}
     collisions = set(columns).intersection(template.blocks)
     raw_locals = {name: f"gld_export_raw_{i}" for i, name in enumerate(sorted(collisions))}
@@ -427,7 +536,7 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases)
     for name, block in template.blocks.items():
         record = selected.get(name)
         if record is None:
-            text = _placeholder(template, name, pending[name])
+            text = _placeholder(template, name, pending[name], notes.get(name))
         else:
             before, after = [], []
             if record.proposal is None:
@@ -449,7 +558,9 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases)
                     after += [f"drop {source}", f"rename `{saved}' {source}"]
                 if name in collisions:
                     before += [f"capture drop {name}", f"clonevar {name} = `{raw_locals[name]}'"]
-            text = "\n".join([*before, record.block.rstrip(), *after])
+            text = "\n".join([*before, _tagged_notes(record.block.rstrip(), name,
+                                                     list(notes.get(name) or []),
+                                                     block.indent or "\t"), *after])
         replacements.append((block.start, block.end, text.rstrip() + "\n"))
     text = template.text
     for start, end, value in reversed(replacements):
@@ -546,6 +657,12 @@ def _selection_paths(survey, scopes, inputs, selected):
              "result.json", "checker.json", "approval.json", "skip.json", "retry.json",
              proposal_review.MISSING_RECORD, "local-failure.json", "household-heads.csv")
     current = {}
+    # CHANGED (2026-10-27, do-file notes): and the do-file notes file of each
+    # variable, so a note that changes after the export fails the replay.
+    # CHANGED (2026-10-27, do-file notes, check round 1): only of an active
+    # variable. An automatic card has no talk, so it has no note.
+    paths.update(proposal_review.variable_notes_path(root, variable)
+                 for variable in scopes["active"])
     for variable in scopes["active"]:
         pointer_path = root / "variables" / variable / "current.json"
         paths.add(pointer_path)
@@ -773,7 +890,34 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
     output_home = Path(locals_["path_output"]).parent.parent
     programs_path = output_home / "Programs" / name
     body = assembly.compact_assembly(inputs.plan)
-    text = _compose(template, records, pending, raw_names, setup, body, aliases)
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of each
+    # variable go into its block. The control snapshot pins each notes file.
+    # CHANGED (2026-10-27, do-file notes, check round 1): a variable whose
+    # current attempt has a decision gets the notes that the decision keeps
+    # (_decided_notes), and only a variable with no decision gets the notes
+    # of its notes file. A notes file that holds other notes than the
+    # decision does not change the block: report.md flags it
+    # (notes_changed). Before, the export read the notes file for every
+    # variable, so a note of a reopened card that the person left with no
+    # decision went into the old approved block in silence. An automatic
+    # card has no talk, so it gets no note.
+    notes, notes_changed = {}, []
+    for name in template.blocks:
+        if name not in scopes["active"]:
+            continue
+        kept = _decided_notes(survey, name)
+        if kept is None:
+            found = _notes(survey, name)
+        else:
+            found = kept
+            try:
+                if _notes(survey, name) != kept:
+                    notes_changed.append(name)
+            except ExportError:
+                notes_changed.append(name)
+        if found:
+            notes[name] = found
+    text = _compose(template, records, pending, raw_names, setup, body, aliases, notes)
     output_dirs = (output_home, output_home / "Data", Path(locals_["path_output"]))
     text = text.replace(FINAL_SAVE_MARKER, output_setup(output_dirs) + "\n\n" + FINAL_SAVE_MARKER)
     preamble_end = text.index("/*%%", text.index("/*%%") + 4)
@@ -827,14 +971,23 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
                              "approval_sha256": run_common._sha256(r.attempt / "approval.json"),
                              "block_sha256": run_common._sha256(r.attempt / "rendered-block.do")}
                             for r in records]}
+    # CHANGED (2026-10-27, do-file notes, check round 1): the variables
+    # whose notes file holds other notes than their decision keeps, when
+    # there are any, so a manifest with none keeps its keys.
+    if notes_changed:
+        manifest["notes_changed"] = list(notes_changed)
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     report = [f"# {survey.name} do-file export", "", f"Status: **{status}**.", "",
               f"Candidate: `{name}`. Stata verification has not run.", "",
               f"Included {len(records)} current approved blocks. Pending variables receive typed missing placeholders.", "",
               "## Included", "", *[f"- {name}" for name in selected], "", "## Pending", "",
               *[f"- {name}: {reason}" for name, reason in pending.items()], "",
+              *([f"## {NOTES_CHANGED_HEAD}", "",
+                 *[f"- {name}: {NOTES_CHANGED}" for name in notes_changed], ""]
+                if notes_changed else []),
               "The survey setup and compact assembly precede the approved blocks. The pinned template's final cleanup and save follow them."]
     report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
     return ExportResult(path, report_path, manifest_path, tuple(selected), pending, status,
                         survey, inputs.dataset, programs_path, records, raw_names, aliases,
-                        row_key, inputs.plan, control_paths, output_dirs)
+                        row_key, inputs.plan, control_paths, output_dirs,
+                        tuple(notes_changed))

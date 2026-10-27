@@ -582,7 +582,12 @@ class TheRecordsTests(RunCase):
         self.assertEqual("skipped", result.pending["subnatid1"])
         text = result.path.read_text()
         block = re.search(r"\*<_icls_v_>.*?\*</_icls_v_>", text, flags=re.S).group(0)
-        self.assertIn("* Export placeholder: set to missing by the reviewer.", block)
+        # CHANGED (2026-10-27, do-file notes): the placeholder names no
+        # person. It read "set to missing by the reviewer.". The saved reason
+        # keeps its words (the pending reason above). Owner, 2026-10-27: "Not
+        # say or log that it was done by me."
+        self.assertIn("* Export placeholder: set to missing.", block)
+        self.assertNotIn("reviewer", block)
         self.assertIn('gen strL icls_v = ""', block)
         skipped = re.search(r"\*<_subnatid1_>.*?\*</_subnatid1_>", text, flags=re.S).group(0)
         self.assertIn("* Export placeholder: skipped.", skipped)

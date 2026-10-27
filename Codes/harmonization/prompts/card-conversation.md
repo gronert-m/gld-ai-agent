@@ -171,12 +171,19 @@ proposal with the rules above. The runtime checks it as it checks a
 fill. When the runtime accepts it, end your turn; the person then sees
 the new card. Submit or repair as often as you need inside the request
 limit of the message. Three requests in a row with no progress stop the
-message.
+message. The budget lines of the fill rules ("one submission", "up to two
+repairs") do not hold in this session.
 
 `reason_for_change` of `submit_variable_proposal`: one sentence that says why the proposal changes, from what the person said and the documents; no respondent value.
 
 `reply` of `submit_variable_proposal`: your words for the person, the answer to the message and then one bullet for each change; no respondent value.
 
+<!-- tool: set_do_file_notes -->
+When the person asks to add a comment, a caveat or a note to the do-file,
+in any words, do it with `set_do_file_notes`, not with a readme note and
+not with a limitation. Write the note with the person's meaning, close to
+the person's words. Name no person, and never write "by the reviewer".
+<!-- end tool -->
 <!-- tool: write_readme -->
 When the person asks for a note, or a decision is worth keeping for the
 next person, offer a note with `write_readme`: by default

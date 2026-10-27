@@ -66,6 +66,7 @@ for _folder in (HERE, HERE.parent / "readiness", HERE.parent / "varprofile"):
 
 import checker_layer  # noqa: E402
 import document_text  # noqa: E402
+import schema_catalog  # noqa: E402
 
 ONE = "one question"
 SEVERAL = "several questions"
@@ -397,9 +398,17 @@ def step_problems(proposal: Mapping[str, Any],
     """The refusals of the data steps: a step above the limit that is not
     marked no_skip, and a step with no column in the data."""
     found: list[tuple[str, str]] = []
+    # CHANGED (2026-10-27, the card agent marks): a route that the person
+    # directed has no limit of the people who answered anyway. A step with
+    # no column in the data still stops it, because code cannot count or run
+    # it. Owner, 2026-10-26: "Don't add a check on what I'm saying."
+    parts = schema_catalog.person_parts(dict(proposal))
     for record in step_counts(proposal, columns):
         pointer = _route_pointer(record["route"], "data_steps", record["step"] - 1)
         where = f"Data step {record['step']} of route {record['route']}"
+        if record["status"] == "above" and schema_catalog.directed(
+                parts, f"/construction/routes/{record['route'] - 1}"):
+            continue
         if record["status"] == "no_column":
             found.append((f"{where} names a question with no matched column in "
                           "the data. Bind both questions of the step.", pointer))

@@ -815,7 +815,20 @@ class CodeBuiltCardTests(unittest.TestCase):
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual(("code_built", "from the invented value labels of Urban_Rural"),
                          (task["origin"], task["basis"]))
-        code, lines = self.case.run_section(None, "s", "spawn", "a")
+        # CHANGED (2026-10-27, the card agent marks): [s] on a card that code
+        # computed opens the card talk, so the value or the rule of the
+        # person wins over the result of code. The test asserted that the
+        # code card has no [s], that "s" and "spawn" each print
+        # CODE_BUILT_NO_SPAWN, and the key row "[a] approve   [k] skip ...".
+        # It now asserts the key [s], one talk on the card and no such line.
+        # The other direction, a code card with no talk that keeps the line,
+        # is test_card_agent_marks.TheReviewKeyTests. Owner, 2026-10-26: "I'm
+        # responsible for harmonization, not you."
+        script = self.run_tests.Script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "Code mapped the two codes of Urban_Rural."
+        code, lines = self.case.run_section(script, "s", "Which labels did code use?",
+                                            "", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         # CHANGED (2026-10-02, card cuts): "computed by code" on its own line,
@@ -827,10 +840,12 @@ class CodeBuiltCardTests(unittest.TestCase):
         # is a bullet with its tag in its column (the NOTES mockup), and [m]
         # follows [k]. It was "basis: from ..." and "[k] skip   [c] ...".
         self.assertIn("* basis   from the invented value labels of Urban_Rural", text)
-        self.assertIn("[a] approve   [k] skip   [m] set to missing   "
-                      "[c] show the harmonization code", text)
-        self.assertNotIn("spawn agent", text)
-        self.assertEqual(2, text.count(review.CODE_BUILT_NO_SPAWN))
+        self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
+                      "[m] set to missing\n[c] show the harmonization code", text)
+        self.assertEqual(0, text.count(review.CODE_BUILT_NO_SPAWN))
+        self.assertEqual(["urban"], [item["opening"]["card"]["variable"]
+                                     for item in self.case.talks(script)])
+        self.assertIn("Code mapped the two codes of Urban_Rural.", text)
         self.assertIn("urban approved", text)
         self.assertEqual("approved", review.outcome(attempt))
         self.assertEqual(attempt, self.case.current("urban"))

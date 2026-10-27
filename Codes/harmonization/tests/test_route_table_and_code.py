@@ -250,7 +250,13 @@ class ReadableFormTests(unittest.TestCase):
         p = lstatus_routing()
         p['construction']['routes'][0]['label'] = 'worked on the farm'
         block = render(p, column_types=TYPES)
+        # CHANGED (2026-10-27, the card agent marks): the limitation of the
+        # fixture is a do-file note now, before the code of the block
+        # (template_adapter._note_lines). The list started with the universe
+        # line. Owner, 2026-10-26: "A departure from a GLD rule is a flag on
+        # the card plus a note in the do-file."
         self.assertEqual([
+            '* Note: Other employment and unemployment paths omitted from this example.',
             '* Universe: all rows', 'confirm new variable lstatus',
             'gen byte lstatus = .', '* Route 1: worked on the farm',
             'replace lstatus = 1 if lstatus == . & q1 == 1 & q2 == 1',

@@ -1096,12 +1096,21 @@ class _Compiler:
             f"sort {order}",
         ])
 
-    def mapping(self, target: str, source: str, rows: list[dict], guard: str) -> None:
+    def mapping(self, target: str, source: str, rows: list[dict], guard: str,
+                directed: Iterable[int] = ()) -> None:
+        """The replace lines of a recode, a crosswalk or an interval table.
+
+        CHANGED (2026-10-27, the card agent marks): ``directed`` holds the
+        indexes of the rows that the person directed. Their target skips the
+        check against the contract value. _literal still writes it in its
+        Stata form, so a value that Stata cannot store still stops."""
         from jsonschema import Draft7Validator
         value = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{self.variable}.json").read_text())["$defs"]["value"]
+        skipped = frozenset(directed)
         seen: dict[tuple[str, str], Any] = {}
-        for row in rows:
-            Draft7Validator(value).validate(row["target"])
+        for index, row in enumerate(rows):
+            if index not in skipped:
+                Draft7Validator(value).validate(row["target"])
             codes = row["source_codes"]
             if not codes:
                 raise UnsupportedConstruction("Empty crosswalk/recode source codes")
@@ -1156,7 +1165,13 @@ class _Compiler:
         elif strategy == "recode_or_standardize":
             if c["unmapped"] == "preserve_nonmissing_source":
                 self.copy(target, c["source_id"], "lossless_string" if self.kind == "string" else "identity", guard)
-            self.mapping(target, c["source_id"], c["mapping"], guard)
+            # CHANGED (2026-10-27, the card agent marks): the rows that the
+            # person directed skip the value check of the contract.
+            parts = schema_catalog.person_parts(p)
+            self.mapping(target, c["source_id"], c["mapping"], guard,
+                         directed=[index for index in range(len(c["mapping"]))
+                                   if schema_catalog.directed(
+                                       parts, f"/construction/mapping/{index}")])
         elif strategy == "classification_crosswalk":
             rows = self.crosswalks.get(c["crosswalk_reference"])
             if not rows:
@@ -2002,6 +2017,118 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
         return None
 
 
+# ---------------------------------------------------------------------------
+# the code notes of a block (2026-10-27, the card agent marks)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-27, the card agent marks). Owner, 2026-10-26: "A departure
+# from a GLD rule is a flag on the card plus a note in the do-file." The
+# decision for him of the night of 2026-10-27: a part that the person
+# directed gets one note, "Coded by the reviewer", and no flag. Each
+# limitation of the proposal (a judgment call of an agent) gets one note
+# "Note: <issue>". The notes come before the code of the block. A proposal
+# with no mark and no limitation gets no note line, so its block keeps its
+# bytes. A block that an earlier run saved keeps its bytes too, because the
+# export reads the saved block.
+#
+# CHANGED (2026-10-27, do-file notes): the line "Coded by the reviewer
+# (<reference>): <parts>." is gone, with REVIEWER_NOTE and the helpers that
+# wrote the words of the parts. A part that the person directed gets no
+# line in the do-file. The checks still skip it, and the card still shows
+# "set by you" in LOGIC. Owner, 2026-10-27: "don't do that coded by the
+# reviewer instructions on a card, please... Not say or log that it was
+# done by me." The caveats that the person asks for in the talk are the
+# do-file notes of the variable (proposal_review.do_file_notes). The export
+# writes them with note_lines, the writer of the "Note:" lines here.
+
+NOTE_WIDTH = 80
+NOTE_FIRST = "* "
+NOTE_NEXT = "*   "
+NOTE_WORD = "Note: "
+# The texts that a note never holds: each one could end the comment, join
+# the next line, expand a macro or look like a block tag.
+_UNSAFE_NOTE = ("/*", "*/", "//", "*<_", "_>", "`", "$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def safe_note(text: Any) -> str:
+    """One note text that is safe in a Stata comment line: no control
+    character, and a space in place of each text of _UNSAFE_NOTE."""
+    text = _CONTROL.sub(" ", str(text if text is not None else ""))
+    changed = True
+    while changed:
+        changed = False
+        for token in _UNSAFE_NOTE:
+            if token in text:
+                text = text.replace(token, " ")
+                changed = True
+    return " ".join(text.split())
+
+
+def _fold_note(text: str) -> list[str]:
+    """One note on comment lines of at most NOTE_WIDTH columns. The first
+    line starts with NOTE_FIRST and a folded line with NOTE_NEXT. No text is
+    cut: a word longer than a line breaks over two lines."""
+    import textwrap  # noqa: PLC0415
+
+    return textwrap.wrap(text, width=NOTE_WIDTH, initial_indent=NOTE_FIRST,
+                         subsequent_indent=NOTE_NEXT, break_on_hyphens=False) \
+        or [NOTE_FIRST.rstrip()]
+
+
+# CHANGED (2026-10-27, do-file notes): _codes_words, _note_value and
+# _part_words are gone with the line "Coded by the reviewer". They wrote the
+# words of the parts that the person directed.
+
+
+def note_lines(texts: Iterable[Any]) -> list[str]:
+    """The "Note:" comment lines of ``texts``, in order: the safe text of
+    each one (safe_note), folded at NOTE_WIDTH columns with NOTE_NEXT on a
+    folded line, and no text cut. A text that is empty after safe_note gets
+    no line. Added (2026-10-27, do-file notes): the one writer of the
+    limitations of a proposal and of the do-file notes of the person."""
+    lines: list[str] = []
+    for text in texts:
+        safe = safe_note(text)
+        if safe:
+            lines += _fold_note(NOTE_WORD + safe)
+    return lines
+
+
+# CHANGED (2026-10-27, do-file notes): the first sentence of the label flag
+# of a card revision that the person asked for
+# (proposal_transport.SOURCE_LABEL_PERSON_NOTE, and the older
+# SOURCE_LABEL_OVERRIDE_NOTE). The card keeps it, because it speaks to the
+# person. A do-file note drops it, so the do-file names no person. Owner,
+# 2026-10-27: "Not say or log that it was done by me."
+PERSON_REQUEST = "Applied at your request."
+
+
+def do_file_issue(issue: Any) -> Any:
+    """The issue of one limitation in the words of a do-file note: the
+    issue with no PERSON_REQUEST at its start. Another issue keeps its
+    words (Added 2026-10-27, do-file notes)."""
+    if isinstance(issue, str) and issue.lstrip().startswith(PERSON_REQUEST):
+        return issue.lstrip()[len(PERSON_REQUEST):]
+    return issue
+
+
+def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
+    """The note lines of one block, before its code: one note for each
+    limitation, in the order of the proposal. [] for a proposal with no
+    limitation.
+
+    CHANGED (2026-10-27, do-file notes): no line for a part that the person
+    directed. It wrote "Coded by the reviewer (<reference>): <parts>." first.
+    Owner, 2026-10-27: "Not say or log that it was done by me." So a
+    proposal with a mark and no limitation keeps the bytes of a proposal
+    with no mark. The words "Applied at your request." of a label flag do
+    not go into the note (do_file_issue)."""
+    return note_lines(do_file_issue(limitation.get("issue"))
+                      if isinstance(limitation, Mapping) else None
+                      for limitation in proposal.get("limitations") or [])
+
+
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           proposal_schema: Mapping[str, Any],
                           official_template: Template,
@@ -2049,6 +2176,11 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     group = group_line(compiler.variable, compiler.kind)
     if group is not None:
         body.append(group)
+    # CHANGED (2026-10-27, the card agent marks): the code notes come before
+    # the code of the block (_note_lines). A proposal with no limitation gets
+    # none, so its block keeps its bytes. CHANGED (2026-10-27, do-file
+    # notes): a mark of the person gives no note line.
+    body = [*_note_lines(proposal), *body]
     return "\n".join(body) + "\n"
 
 

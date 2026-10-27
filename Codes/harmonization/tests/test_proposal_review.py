@@ -629,18 +629,28 @@ class ProposalReviewTests(unittest.TestCase):
                           state.failure_stage))
 
     def test_failed_attempt_retry_feedback_must_fit_the_model_limit(self):
+        # CHANGED (2026-10-27, the card agent marks): the note and the
+        # feedback of a failed attempt have no length cap. The test asserted
+        # that a note of 4,000 characters plus the automatic feedback was
+        # refused and saved nothing. It now asserts that the note is saved
+        # whole and that the feedback holds it whole. A blank note is still
+        # refused. Owner, 2026-10-26: "Don't add a check on what I'm saying."
         review.persist_failed_attempt(
             self.root,
             stage="execution",
             error=RuntimeError("hidden runtime detail"),
         )
 
-        with self.assertRaisesRegex(
-            review.ProposalReviewError, "plus automatic local feedback"
-        ):
-            review.save_retry(self.root, "x" * 4000)
-
-        self.assertFalse((self.root / review.RETRY_RECORD).exists())
+        path = review.save_retry(self.root, "x" * 4000)
+        record = json.loads(path.read_text())
+        self.assertEqual("x" * 4000, record["instructions"])
+        state = review.inspect_attempt(self.root)
+        decision = review.review_failed_attempt(self.root, screen=self.screen()[0])
+        self.assertEqual("retry", state.decision)
+        self.assertTrue(decision.instructions.endswith("Human review: " + "x" * 4000))
+        self.assertNotIn("hidden runtime detail", decision.instructions)
+        with self.assertRaises(review.ProposalReviewError):
+            review.save_retry(self.root, "   ")
 
     def test_failed_attempt_skip_reopens_the_same_safe_screen(self):
         secret = "SECRET persistence detail"

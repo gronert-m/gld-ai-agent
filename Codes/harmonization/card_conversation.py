@@ -254,6 +254,15 @@ harmonization, not you." So:
 - A card that waits for a parent can change: the submit runs, and the
   dependency check decides. The opening keeps ``waits_for``.
 - The classification tool accepts every column of the assembled dataset.
+
+CHANGED (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent,
+I should be able to say, hey, add this comment on the do file. Not say or
+log that it was done by me." The talk offers set_do_file_notes (NOTES_TOOL)
+on every card with a variable folder. The agent writes each caveat of the
+person, and the talk saves the notes of the variable after the message and
+confirms each one in one line. The card shows them in NOTES, and the export
+writes them as "* Note:" lines in the block of the variable, also in the
+placeholder of a variable that is set to missing.
 """
 from __future__ import annotations
 
@@ -439,6 +448,45 @@ REPLY_SCHEMA = {
         "then one bullet for each change. The app shows them when the "
         "runtime accepts the proposal. No respondent value."),
 }
+# Added (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent,
+# I should be able to say, hey, add this comment on the do file. Not say or
+# log that it was done by me... Let's say we have a missing variable. I want
+# to add it a caveat in the do file as a note." The tool of the talk that
+# sets the do-file notes of the variable, on every card with a variable
+# folder. The notes take effect when the message ends, and a cut message
+# gives back the notes of before. The talk saves them
+# (proposal_review.save_do_file_notes) and confirms each change in one line.
+NOTES_TOOL = "set_do_file_notes"
+NOTES_SCHEMA = {
+    "name": NOTES_TOOL,
+    "description": (
+        "Set the do-file notes of this variable. Each note becomes the "
+        "comment line \"* Note: <note>\" in the block of the variable in the "
+        "do-file, also in the placeholder of a variable that is set to "
+        "missing, skipped or has no proposal. The card shows each note. Use "
+        "this tool when the person asks to add, change or remove a comment, a "
+        "caveat or a note in the do-file. Give the whole list after the "
+        "change: keep each note of card.do_file_notes that the person did not "
+        "ask to change or remove. Write each note with the meaning of the "
+        "person, close to the words of the person. Name no person, and do not "
+        "write \"by the reviewer\". A note holds no respondent value."),
+    "input_schema": {
+        "type": "object",
+        "properties": {"notes": {
+            "type": "array", "items": {"type": "string", "minLength": 1},
+            "description": ("The do-file notes of the variable after the "
+                            "change, in order. An empty list removes every "
+                            "note.")}},
+        "required": ["notes"],
+        "additionalProperties": False,
+    },
+}
+NOTE_ADDED = "The do-file gets this note: {note}"
+NOTE_REMOVED = "The do-file no longer gets this note: {note}"
+NOTES_FAILED = "The do-file notes were not saved: {reason}."
+NOTES_NO_PERSON = ("Only a message of the person can ask for a do-file note. "
+                   "Write your own judgment calls as limitations.")
+NOTES_NOT_A_LIST = "notes must be a list of texts."
 # CHANGED (2026-10-27, the card agent): the turns of the last talk of each
 # variable, {(survey, variable): [turn, ...]}. The next [s] on the same
 # variable in the same run gets them in ``earlier_messages``. The dict lives
@@ -504,8 +552,13 @@ def resolve_facts(facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
     origin = facts.get("origin")
     proposal = facts.get("proposal")
     status = proposal.get("status") if isinstance(proposal, Mapping) else None
+    # CHANGED (2026-10-27, the card agent marks): a card whose proposal
+    # failed its local run (the local-failure card) is unresolved too. Its
+    # safe failure text is the first issue (design section 5.3).
+    failure = facts.get("local_failure")
     if origin not in UNRESOLVED_ORIGINS and not (origin is None
-                                                  and status == "unresolved"):
+                                                  and status == "unresolved") \
+            and not failure:
         return None
     issues: list[str] = []
 
@@ -514,6 +567,7 @@ def resolve_facts(facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if said and said not in issues:
             issues.append(said)
 
+    add(failure)
     add(facts.get("reason"))
     if status == "unresolved":
         for item in proposal.get("limitations") or []:
@@ -546,6 +600,10 @@ class CardConversation(section_session.SectionFillSession):
     # CHANGED (2026-10-08): [s] keeps run_calculation; the find and the fill
     # do not (section_session.SectionFillSession.CALC_MOUNTED).
     CALC_MOUNTED = True
+    # CHANGED (2026-10-27, the card agent marks): the output schema of the
+    # talk keeps the code-only operation shapes, with the line "use it only
+    # when the person asks for it" (section_session.talk_schema).
+    CODE_ONLY_SHAPES = True
 
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
@@ -568,7 +626,16 @@ class CardConversation(section_session.SectionFillSession):
                  talk_log: Any = None,
                  waits_for: Mapping[str, Any] | None = None,
                  resolve: Mapping[str, Any] | None = None,
+                 do_file_notes: Iterable[str] | None = None,
                  **fill_options: Any) -> None:
+        # CHANGED (2026-10-27, do-file notes): ``do_file_notes`` is the list
+        # of the do-file notes of the variable when the card has a variable
+        # folder, else None: then the session offers no NOTES_TOOL. It
+        # exists before the fill __init__, because _person_tools() reads it
+        # there. The talk saves ``do_file_notes`` after each message.
+        self.do_file_notes: list[str] | None = (
+            [str(note) for note in do_file_notes] if do_file_notes is not None
+            else None)
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
         # ``readme`` runs the gated write_readme (readme_tool); None offers
@@ -771,6 +838,11 @@ class CardConversation(section_session.SectionFillSession):
         provider = self._earlier_provider
         if provider is not None and provider.offered():
             tools.append(provider.schema())
+        # CHANGED (2026-10-27, do-file notes): set_do_file_notes, when the
+        # card has a variable folder. It asks no typed yes: the talk confirms
+        # each change in one line.
+        if self.do_file_notes is not None:
+            tools.append(copy.deepcopy(NOTES_SCHEMA))
         return tools
 
     def _calc_person(self) -> bool:
@@ -915,6 +987,8 @@ class CardConversation(section_session.SectionFillSession):
             return "Reading an earlier GLD year"
         if name == README_TOOL:
             return "Preparing a note"
+        if name == NOTES_TOOL:
+            return "Setting the do-file notes"
         if name == section_session.benchmark_tools.SEARCH_ILOSTAT_TOOL:
             return "Searching the ILOSTAT series"
         if name == section_session.benchmark_tools.SEARCH_WDI_TOOL:
@@ -1006,9 +1080,17 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-27, the card agent): each call that runs prints
         its status line first. Every tool is offered in every message, and
         request_change is gone. A submit or repair call goes to the slot
-        with the card events (_revision_call), also on a card that waits."""
+        with the card events (_revision_call), also on a card that waits.
+
+        CHANGED (2026-10-27, the card agent marks): the status line of a
+        comparison tool comes after the yes to the token question, and a no
+        prints no status line. Before, a declined comparison still showed
+        its line, for example "Searching the ILOSTAT series"."""
+        offered = name in COMPARE_TOOLS \
+            and any(tool.get("name") == name for tool in self.tools)
         with self._lock:
-            if not (self._fenced or self.should_stop()):
+            if not (self._fenced or self.should_stop()) \
+                    and not (offered and self._compare_allowed is not True):
                 self._status(name, arguments)
         if name == README_TOOL and self._readme is not None:
             with self._lock:
@@ -1045,8 +1127,7 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-08, no word triggers): the token question of a
         # comparison comes at the first comparison tool that the session
         # offers in a message.
-        if name in COMPARE_TOOLS and self._compare_allowed is None \
-                and any(tool.get("name") == name for tool in self.tools):
+        if offered and self._compare_allowed is None:
             with self._lock:
                 if self._fenced or self.should_stop():
                     return self._stopped_reply()
@@ -1056,6 +1137,8 @@ class CardConversation(section_session.SectionFillSession):
                 if self._fenced:
                     return self._stopped_reply()
                 self._compare_allowed = allowed
+                if allowed and not self.should_stop():
+                    self._status(name, arguments)
         with self._lock:
             if self._fenced:
                 return self._stopped_reply()
@@ -1066,6 +1149,9 @@ class CardConversation(section_session.SectionFillSession):
             # CHANGED (2026-10-06, earlier years): earlier_harmonization.
             if name == EARLIER_TOOL and self._earlier_provider is not None:
                 return self._earlier_call(arguments)
+            # CHANGED (2026-10-27, do-file notes): set_do_file_notes.
+            if name == NOTES_TOOL and self.do_file_notes is not None:
+                return self._notes_call(arguments)
             # CHANGED (2026-10-16, card log step 2): a submit or repair call
             # writes its card events.
             if name in CHANGE_TOOLS:
@@ -1176,6 +1262,39 @@ class CardConversation(section_session.SectionFillSession):
         if answer.line:
             self._earlier_lines.append(answer.line)
         return answer.text
+
+    def _notes_call(self, arguments: Any) -> str:
+        """One call of set_do_file_notes, under the lock (Added 2026-10-27,
+        do-file notes). The list replaces the do-file notes of the session:
+        the safe text of each note (proposal_review.clean_note), each once,
+        in order. A new list is progress, and the same list is no progress.
+        The resolve turn has no person, so it gets NOTES_NO_PERSON: a note
+        comes only on the request of the person. Nothing goes to a file
+        here; the talk saves the list after the message."""
+        if self.should_stop():
+            return self._stopped_reply()
+        if not self._typed:
+            return self._refused(NOTES_NO_PERSON)
+        held = arguments
+        if isinstance(held, str):
+            try:
+                held = json.loads(held)
+            except ValueError:
+                held = None
+        notes = held.get("notes") if isinstance(held, Mapping) else None
+        if not isinstance(notes, list) or not all(isinstance(note, str) for note in notes):
+            return self._refused(NOTES_NOT_A_LIST)
+        cleaned = list(dict.fromkeys(
+            text for note in notes if (text := proposal_review.clean_note(note))))
+        if cleaned == self.do_file_notes:
+            self._made_no_progress()
+        else:
+            self.do_file_notes = cleaned
+            self._made_progress()
+        return section_session._canonical_json({
+            "tool": NOTES_TOOL, "status": "set", "notes": cleaned,
+            "result": ("The do-file gets these notes when this message ends. "
+                       "The app shows each new note to the person.")})
 
     @property
     def earlier_lines(self) -> tuple[str, ...]:
@@ -1322,6 +1441,11 @@ class CardConversation(section_session.SectionFillSession):
             new()
         self._compare_allowed = None
         self.change_reply = None
+        # CHANGED (2026-10-27, the card agent marks): the reason of the last
+        # submit call starts again too. Before, the reason of a refused
+        # submission of an earlier message showed with a later accepted
+        # change and went into its revision_accepted.
+        self.reason_for_change = None
         self._interim_request = None
         self.status_shown = False
 
@@ -1533,11 +1657,14 @@ class CardConversation(section_session.SectionFillSession):
             slots[name] = (fields, draft)
         temporary = (dict(self.crosstab.temporary)
                      if self.crosstab is not None else {})
+        # CHANGED (2026-10-27, do-file notes): and the do-file notes, so a
+        # cut message gives back the notes of before.
         return {"evidence_reads": set(self._evidence_reads), "slots": slots,
                 "temporary": temporary,
                 "person_messages": copy.deepcopy(self.person_messages),
                 "message": self.message, "message_number": self.message_number,
-                "typed": self._typed}
+                "typed": self._typed,
+                "do_file_notes": copy.deepcopy(getattr(self, "do_file_notes", None))}
 
     def _restore(self, saved: Mapping[str, Any]) -> None:
         """Put back the state of _saved_state. A slot that saved a
@@ -1549,6 +1676,8 @@ class CardConversation(section_session.SectionFillSession):
         self.message = saved.get("message")
         self.message_number = saved.get("message_number")
         self._typed = bool(saved.get("typed"))
+        if "do_file_notes" in saved:
+            self.do_file_notes = copy.deepcopy(saved["do_file_notes"])
         self.change_reply = None
         if self.crosstab is not None:
             self.crosstab.temporary = dict(saved.get("temporary") or {})
@@ -1970,6 +2099,59 @@ def _card_resolve(card_root: Path, waits_for: Mapping[str, Any] | None
         return None
 
 
+def _card_notes(card_root: Path) -> list[str] | None:
+    """The saved do-file notes of the variable of the card, or None for a
+    card with no variable folder. A file that cannot be read gives [], so
+    the talk can set the notes again (Added 2026-10-27, do-file notes)."""
+    path = proposal_review.notes_path(card_root)
+    if path is None or not path.parent.is_dir():
+        return None
+    try:
+        return proposal_review.read_notes(path)
+    except proposal_review.ProposalReviewError:
+        return []
+
+
+def _mark_lines(screen: Any, kind: str, text: str) -> None:
+    """One mark line (done, flag or fail) that wraps at its words, with each
+    next line under the first letter of the text and in the color of the
+    mark. No text is cut (Added 2026-10-27, do-file notes)."""
+    said = " ".join(proposal_review._terminal_text(text).split())
+    marks = getattr(screen, "marks", None) or theme.GLYPH_SETS["plain"]
+    lead = len(marks[kind]) + 1 if screen.styled else max(6, len(marks[kind]))
+    pieces = textwrap.wrap(said, width=proposal_review.LINE_LIMIT - 4 - lead,
+                           break_on_hyphens=False) or [said]
+    screen.mark(kind, pieces[0], whole=True)
+    color = {"done": "g", "flag": "y", "fail": "r"}[kind]
+    for piece in pieces[1:]:
+        screen.line(" " * lead + screen.c(color, piece))
+
+
+def _save_notes(screen: Any, card_root: Path, session: Any,
+                saved: list[str] | None) -> list[str] | None:
+    """Save the do-file notes of the session when the message changed them,
+    and confirm each new and each removed note in one line (NOTE_ADDED,
+    NOTE_REMOVED). It returns the saved notes. A failed save prints
+    NOTES_FAILED and keeps the notes of before. Added (2026-10-27, do-file
+    notes)."""
+    current = getattr(session, "do_file_notes", None)
+    if saved is None or current is None or list(current) == list(saved):
+        return saved
+    try:
+        proposal_review.save_do_file_notes(card_root, current)
+        now = proposal_review.do_file_notes(card_root)
+    except (proposal_review.ProposalReviewError, OSError) as error:
+        _mark_lines(screen, "fail", NOTES_FAILED.format(reason=type(error).__name__))
+        return saved
+    for note in now:
+        if note not in saved:
+            _mark_lines(screen, "done", NOTE_ADDED.format(note=note))
+    for note in saved:
+        if note not in now:
+            _mark_lines(screen, "done", NOTE_REMOVED.format(note=note))
+    return now
+
+
 def talk(
     survey: Path | str,
     payload: Any,
@@ -2042,7 +2224,12 @@ def talk(
     run gets them. ``waits_for`` (waits_facts) goes into the opening of a
     card that waits; a change runs, and the dependency check decides.
     Before, a change on such a card was refused, and the line
-    WAITS_NO_CHANGE came after the reply."""
+    WAITS_NO_CHANGE came after the reply.
+
+    CHANGED (2026-10-27, do-file notes): after each message that set the
+    do-file notes (set_do_file_notes), the talk saves them for the variable
+    (proposal_review.save_do_file_notes) and prints one green line for each
+    new or removed note (_save_notes). A cut message saves no note."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -2058,10 +2245,12 @@ def talk(
     # this card, then each turn of this talk (_RECENT).
     key = _recent_key(survey, variable)
     turns: list[dict[str, Any]] = [dict(turn) for turn in _RECENT.get(key, [])]
-    earlier = [dict(turn) for turn in turns]
     resolve = _card_resolve(card_root, waits_for)
     # True until the resolve turn of an unresolved card starts.
     resolve_due = resolve is not None
+    # CHANGED (2026-10-27, do-file notes): the saved do-file notes of the
+    # variable, or None for a card with no variable folder.
+    saved_notes = _card_notes(card_root)
 
     # CHANGED (2026-10-06, earlier years): the provider of the earlier years
     # of this survey (None when the folder name gives no country and year).
@@ -2069,6 +2258,12 @@ def talk(
 
     def start(text: str | None, factory: Callable[..., Any] | None,
               **extra: Any) -> CardConversation:
+        # CHANGED (2026-10-27, the card agent marks): a fresh copy of the
+        # turns at each start, so a session that follows a cut which the
+        # runner cannot rewind (chain_lost) gets the turns of this talk too,
+        # and its message numbers go on. Before, every start passed the copy
+        # of the turns that the talk had at its first message.
+        earlier = [dict(turn) for turn in turns]
         return _start(survey, payload, variable=variable, card_root=card_root,
                       section=section, find=find, message=text,
                       column_loader=column_loader, runner_factory=factory,
@@ -2204,6 +2399,10 @@ def talk(
         # calculation of the message.
         for line in getattr(session, "calc_lines", ()) or ():
             screen.dim(line, 4)
+        # CHANGED (2026-10-27, do-file notes): the do-file notes that the
+        # message set are saved now, and one green line confirms each new
+        # or removed note.
+        saved_notes = _save_notes(screen, card_root, session, saved_notes)
         # CHANGED (2026-10-16, card log step 2): the reply in full, with the
         # tools and the cost of the requests of the message.
         if talk_log is not None:
@@ -2216,6 +2415,12 @@ def talk(
             fields: dict[str, Any] = {"conversation_of": card_root.name}
             if message is not None:
                 fields["human_review_feedback"] = message
+                # CHANGED (2026-10-27, the card agent marks): the UTC date of
+                # the message, so a later note fill names the date of the
+                # note (section_session.NOTE_DATE_FIELD).
+                numbered = getattr(session, "person_messages", None) or []
+                if numbered and numbered[-1].get("at"):
+                    fields[section_session.NOTE_DATE_FIELD] = numbered[-1]["at"]
             section_session.write_fill_task(
                 held["attempt_root"], held["root"], payload, variable=variable,
                 section=section, batch=session.batch_id,
@@ -2400,12 +2605,15 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         root=card_root, variable=variable,
         values=bench.card_values(survey, payload, card_root, section=section,
                                  column_loader=column_loader))
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
+    # (None for a card with no variable folder, which then offers no
+    # set_do_file_notes).
     session = CardConversation(
         card_facts=facts, card_attempt=card_root.name, message=message,
         readme=readme, benchmark_card=card, earlier=earlier,
         earlier_provider=earlier_provider, calc_ask=calc_ask,
         compare_ask=compare_ask, talk_log=talk_log, waits_for=waits_for,
-        resolve=resolve,
+        resolve=resolve, do_file_notes=_card_notes(card_root),
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

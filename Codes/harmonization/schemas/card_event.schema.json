@@ -39,7 +39,7 @@
         "card_shown",
         "person_message", "agent_reply", "change_requested",
         "revision_submitted", "revision_refused", "revision_accepted",
-        "approved", "skipped", "reopened", "retry_requested",
+        "approved", "code_approval", "skipped", "reopened", "retry_requested",
         "result_changed", "exported", "resume_answer"
       ]
     },
@@ -79,6 +79,11 @@
           "description": "Added 2026-10-16. The tools that the requests of one message of an agent_reply used, by name.",
           "type": "array",
           "items": {"type": "string", "minLength": 1, "maxLength": 80}
+        },
+        "directed": {
+          "description": "Added 2026-10-27. The parts of the revised proposal that the person directed, as JSON pointers into the proposal (for example /construction/mapping/0). Only in revision_accepted.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^/[A-Za-z0-9_/]{1,120}$"}
         }
       }
     }
@@ -151,6 +156,41 @@
         }
       },
       "else": {"properties": {"payload": {"not": {"anyOf": [{"required": ["reason_for_change"]}, {"required": ["reason_source"]}]}}}}
+    },
+    {
+      "description": "Added 2026-10-27: the approval of a reused card by code at the end of the whole run. The actor is code. The payload names the reference survey, the gate counts and share, the hash of the plan entry and the checker status, never a data value.",
+      "if": {"properties": {"event": {"const": "code_approval"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "actor": {"const": "code"},
+          "payload": {
+            "required": ["approved_by", "reference", "gate", "plan_entry_sha256"],
+            "properties": {
+              "approved_by": {"const": "code"},
+              "reference": {"type": "string", "minLength": 1, "maxLength": 200},
+              "gate": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "status": {"type": ["string", "null"], "maxLength": 20},
+                  "rows": {"type": ["integer", "null"], "minimum": 0},
+                  "agree": {"type": ["integer", "null"], "minimum": 0},
+                  "share": {"type": ["number", "null"], "minimum": 0},
+                  "text": {"type": ["string", "null"], "maxLength": 400}
+                }
+              },
+              "plan_entry_sha256": {"type": "string", "maxLength": 64},
+              "checker_status": {"type": "string", "maxLength": 20},
+              "kept_from": {"type": "string", "maxLength": 128}
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "Added 2026-10-27: only a revision_accepted names the directed parts.",
+      "if": {"not": {"properties": {"event": {"const": "revision_accepted"}}, "required": ["event"]}},
+      "then": {"properties": {"payload": {"not": {"required": ["directed"]}}}}
     },
     {
       "description": "The answer to the resume question of the run start: yes, fresh or stop, and the changes since the stop (files, variables, dates and counts, never a data value). Added 2026-10-16.",
