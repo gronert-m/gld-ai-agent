@@ -88,7 +88,10 @@ class PageTests(CommandCase):
                       "1 from zero.", page)
         self.assertIn("-- 5. lost source", page)
         self.assertIn("wage_no_compen Wage redo", page)
-        self.assertIn("unitwage ✓ no source variable - review check: its "
+        # CHANGED (2026-10-26, compare layout): the reason under a row is a
+        # point with the dash, so "- check:" follows the row. Before, the
+        # line read "check:" with no dash. The words do not change.
+        self.assertIn("unitwage ✓ no source variable - review - check: its "
                       "partner wage_no_compen is redo.", page)
         self.assertIn("Reuse copies the 2030 choices, faults included.", page)
         # CHANGED (2026-10-07, part B): the run reads the plan now, so the
@@ -98,8 +101,11 @@ class PageTests(CommandCase):
         # no card. The counts below do not change.
         self.assertIn('Next: harmonization "<XYZ 2031 folder>" sends each '
                       "agent variable to its agent.", page)
+        # CHANGED (2026-10-26, compare layout): the second sentence of a flag
+        # is a point under the flag, with the dash. Before, the two
+        # sentences were one paragraph. The words do not change.
         self.assertIn("The fidelity gate cannot run: XYZ 2030 has no harmonized "
-                      "file named XYZ_2030_LFS_V01_M_V02_A_GLD_ALL.dta. Each "
+                      "file named XYZ_2030_LFS_V01_M_V02_A_GLD_ALL.dta. - Each "
                       "reusable variable goes to its agent.", page)
         self.assertNotIn("does not read the plan yet", page)
         self.assertIn("Wrote plan.json, comparison.json and report.md in "
@@ -195,7 +201,9 @@ class PageTests(CommandCase):
         self.assertEqual(0, code, lines)
         # CHANGED (2026-10-09, compare groups): the line is in the section
         # "the answer", indented like the other lines of a section.
-        self.assertIn("         The reference year 2031 is later than the new "
+        # CHANGED (2026-10-26, compare layout): each line of the answer is a
+        # bullet ("* " in the plain form). Before, the line had no bullet.
+        self.assertIn("         * The reference year 2031 is later than the new "
                       "year 2030.", lines)
 
     def test_no_model_module_is_imported(self):
