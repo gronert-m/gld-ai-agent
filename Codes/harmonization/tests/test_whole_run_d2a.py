@@ -310,8 +310,18 @@ class WholeRunD2aTests(unittest.TestCase):
             self.assertEqual("waits_for", task["origin"], variable)
             self.assertIn("lstatus", task["waits_for"], variable)
         # No JOB find and no JOB fill: every JOB variable waits for lstatus.
-        self.assertNotIn("JOB", self.script.sections("section_find_task"))
-        self.assertNotIn("JOB", self.script.sections("section_fill_task"))
+        # CHANGED (2026-10-26, cards at the end): the JOB find and the JOB
+        # fill run once, before the lstatus card, because the lstatus
+        # proposal is a draft then. The assertions were no JOB find and no
+        # JOB fill. The three cards still wait for lstatus (above), and
+        # each keeps the JOB proposal behind it (a new assertion), so the
+        # card pass makes no JOB request. Owner, 2026-10-26: "all the
+        # variable cards would just happen in the end".
+        self.assertEqual(1, self.script.sections("section_find_task").count("JOB"))
+        self.assertEqual(1, self.script.sections("section_fill_task").count("JOB"))
+        for variable in ("nlfreason", "potential_lf", "underemployment"):
+            self.assertIsInstance(self.task(variable).get("model_attempt"), str,
+                                  variable)
 
 
 class CountStepTests(unittest.TestCase):

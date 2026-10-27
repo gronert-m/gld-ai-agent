@@ -346,10 +346,20 @@ class TheScanTests(PausedRunCase):
         self.assertEqual(schema_catalog.agent_variables("DEM"), dem.decided)
         self.assertEqual((), geo.decided)
         self.assertTrue(sur.saved_find and dem.saved_find and geo.saved_find)
+        # CHANGED (2026-10-26, cards at the end): the first run made the
+        # finds and the fills of all 9 agents before its first card, so the
+        # six later agents have a saved payload and a saved find too, and
+        # each open card holds its saved fill (filled). The assertions were
+        # no saved payload and no saved find for the six. Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        self.assertEqual(schema_catalog.agent_variables("GEO"), geo.filled)
         for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE"):
             with self.subTest(code=code):
-                self.assertFalse(scan.agent(code).saved)
-                self.assertFalse(scan.agent(code).saved_find)
+                self.assertTrue(scan.agent(code).saved)
+                self.assertTrue(scan.agent(code).saved_find)
+                self.assertEqual((), scan.agent(code).decided)
+                self.assertEqual(schema_catalog.agent_variables(code),
+                                 scan.agent(code).filled)
         # The section scan reads one agent only.
         self.assertEqual(("GEO",), tuple(
             item.code for item in resume_scan.scan(self.survey, codes=("GEO",)).agents))
@@ -358,7 +368,10 @@ class TheScanTests(PausedRunCase):
         self.first_run()
         add_extra(self.survey)
         scan = resume_scan.scan(self.survey)
-        self.assertEqual(("SUR", "DEM", "GEO"),
+        # CHANGED (2026-10-26, cards at the end): all 9 agents have a saved
+        # payload after the first run, so all 9 are stale. It was ("SUR",
+        # "DEM", "GEO"). The decided counts below do not change.
+        self.assertEqual(schema_catalog.AGENT_CODES,
                          tuple(item.code for item in scan.stale_agents()))
         sur = scan.agent("SUR")
         self.assertEqual((), sur.decided)
@@ -372,13 +385,19 @@ class TheScanTests(PausedRunCase):
 
     def test_a_dataset_that_cannot_be_confirmed_makes_each_pointer_stale(self) -> None:
         self.first_run()
+        # CHANGED (2026-10-26, cards at the end): the first run saves a
+        # payload for all 9 agents, so all 9 are stale, and the other
+        # direction uses the tier 1 run, which has no pointer. The
+        # assertions were the stale agents ("SUR", "DEM", "GEO") and no
+        # saved EDU.
         self.case.dataset.unlink()
         scan = resume_scan.scan(self.survey)
-        self.assertEqual(("SUR", "DEM", "GEO"),
+        self.assertEqual(schema_catalog.AGENT_CODES,
                          tuple(item.code for item in scan.stale_agents()))
         self.assertEqual("assembly", scan.agent("SUR").first_stale().cause)
         # The other direction: an agent with no pointer stays "none".
-        self.assertFalse(scan.agent("EDU").saved)
+        self.assertFalse(resume_scan.scan(self.survey, codes=("TIER1",))
+                         .agent("TIER1").saved)
 
 
 class TheRebuildQuestionTests(PausedRunCase):
@@ -418,9 +437,16 @@ class TheRebuildQuestionTests(PausedRunCase):
         scan = resume_scan.scan(self.survey)
         # CHANGED (2026-10-04, build D2a): DEM has 6 cards, with hsize after
         # age. It had 5. Owner, 2026-10-04: "1 2 6 7".
+        # CHANGED (2026-10-26, cards at the end): the six later agents have a
+        # saved payload now, so they are named too, each with no decided
+        # card. The list ended with "GEO: ...". Owner, 2026-10-26: "all the
+        # variable cards would just happen in the end".
         self.assertEqual([f"SUR: {NEW_EXTRA}; 14 decided cards are not reused",
                           f"DEM: {NEW_EXTRA}; 6 decided cards are not reused",
-                          f"GEO: {NEW_EXTRA}"], run_start.rebuild_lines(scan))
+                          f"GEO: {NEW_EXTRA}",
+                          *(f"{code}: {NEW_EXTRA}"
+                            for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE"))],
+                         run_start.rebuild_lines(scan))
         self.assertEqual("flag  " + run_start.STOPPED_KEPT, lines[-1])
         self.assertEqual(before, payload_folders(self.work))
 
@@ -446,7 +472,12 @@ class TheRebuildQuestionTests(PausedRunCase):
         code, lines, _held = self.front_door("yes", "yes", "fresh", script=script)
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
-        self.assertEqual(["SUR"], script.sections("section_find_task"))
+        # CHANGED (2026-10-26, cards at the end): the finds of every agent
+        # run again before the first SUR card, because fresh rebuilds the 9
+        # stale agents and the fills come first. The assertion was ["SUR"].
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+                         script.sections("section_find_task"))
+        self.assertEqual(1, script.kinds().count("questionnaire_read_task"))
         sur_after = json.loads((self.work / "payloads" / "current-SUR.json")
                                .read_text(encoding="utf-8"))["revision"]
         self.assertNotEqual(sur_before, sur_after)
@@ -511,7 +542,10 @@ class TheRebuildQuestionTests(PausedRunCase):
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         self.assertNotIn("stopped loading", text)
-        self.assertEqual(["SUR"], script.sections("section_find_task"))
+        # CHANGED (2026-10-26, cards at the end): every agent is rebuilt and
+        # runs its find before the first card. The assertion was ["SUR"].
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+                         script.sections("section_find_task"))
 
     def test_an_agent_named_at_the_start_is_rebuilt(self) -> None:
         # The other direction of the safety net: the agent in the set of the
@@ -523,7 +557,17 @@ class TheRebuildQuestionTests(PausedRunCase):
         code = survey_run.run(
             self.survey, say=lines.append, ask=ask, runner_factory=script.factory,
             start=run_start.StartCheck(rebuild=frozenset({"SUR"}), scan=None))
-        self.assertEqual(2, code, "\n".join(lines))
+        # CHANGED (2026-10-26, cards at the end): the fills of the next agents
+        # come before the first SUR card, so the stale DEM payload, which is
+        # not in the set, stops the run (the safety net) after the SUR find.
+        # The assertion was exit 2 at the first SUR card. The rule stays:
+        # SUR, in the set, is rebuilt with no stop, and its find runs.
+        text = "\n".join(lines)
+        self.assertEqual(1, code, text)
+        self.assertNotIn(section_run.REBUILD_MIDRUN.format(code="SUR", cause=NEW_EXTRA),
+                         text)
+        self.assertIn(section_run.REBUILD_MIDRUN.format(code="DEM", cause=NEW_EXTRA),
+                      text)
         self.assertEqual(["SUR"], script.sections("section_find_task"))
 
 

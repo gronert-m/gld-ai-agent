@@ -51,6 +51,7 @@ import code_built
 import compare_translate
 import proposal_executor
 import proposal_review
+import proposal_transport
 import questionnaire_extract
 import run_common
 import schema_catalog
@@ -537,7 +538,16 @@ def proposal_for(payload: Any, variable: str, entry: Mapping[str, Any], *,
             raise ReuseRefused(f"the assembled data has no column {source}")
     approved = shared.get("approved_dependencies") or {}
     dependencies = list(draft.get("dependencies") or [])
-    missing = [name for name in dependencies if name not in approved]
+    # CHANGED (2026-10-26, cards at the end): a dependency that the payload
+    # of the whole run lists as deferred (a proposal of an earlier agent
+    # with no approval yet) gets the pin DRAFT, as a fill proposal does.
+    # Code binds it to the approval at the card. A tier 1 payload has no
+    # such field, so its reused cards do not change.
+    deferred = shared.get("deferred_dependencies") if shared.get("section") != "TIER1" \
+        else None
+    deferred = set(deferred) if isinstance(deferred, list) else set()
+    missing = [name for name in dependencies
+               if name not in approved and name not in deferred]
     if missing:
         raise ReuseRefused(f"{', '.join(missing)} "
                            f"{'has' if len(missing) == 1 else 'have'} no "
@@ -547,7 +557,9 @@ def proposal_for(payload: Any, variable: str, entry: Mapping[str, Any], *,
             variable, draft, source_column=source,
             source_kind=types.get(source) if source else None,
             target_kind=proposal_executor._target_kind(variable),
-            revisions={name: str(approved[name]["result_revision"])
+            revisions={name: (str(approved[name]["result_revision"])
+                              if name in approved
+                              else proposal_transport.DRAFT_DEPENDENCY_REVISION)
                        for name in dependencies},
             reference=str(draft.get("reference") or "the reference do-file"),
             unmapped=schema_catalog.recode_unmapped_rule(variable))

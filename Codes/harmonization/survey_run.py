@@ -42,6 +42,22 @@ line "The run stopped safely before review was completed." does not come,
 because nothing failed: the rerun repeats the interrupted step. Owner (the
 investigation fixes 1 and 2, approved with "yes approve"): "Run the
 command again to retry it."
+
+CHANGED (2026-10-26, cards at the end): the run makes two passes over the
+9 agents. The first pass runs the find and the fills of each agent in
+order, with no card and no stop between the agents (run_agent with the
+phase FILLS). A later agent uses the proposals of the earlier agents with
+the pin DRAFT where it used their approvals, as fill 2 of tier 1 does. The
+second pass shows the cards of each agent in the order of before (the
+phase CARDS). Each card executes and checks at the moment it shows, with
+the approved results of the cards before it, so a changed parent gives
+the new numbers. A stop in the first pass resumes at the agent where it
+stopped, and the saved find and fill steps are not paid again. Owner,
+2026-10-26: "So like all section agents would just run all at once rather
+than stopping" and "all the proposals, all the variable cards would just
+happen in the end". To the risk that a later card shows the numbers of an
+old parent: "I think 2 is the relevant one. The stale benchmarks need to
+be updated".
 """
 from __future__ import annotations
 
@@ -70,6 +86,11 @@ PAUSED_MESSAGE = ("The review is waiting for your decision. Run the command "
 INTERRUPTED_MESSAGE = ("The harmonization run was interrupted. Its completed "
                        "work was kept.")
 FAILED_MESSAGE = "The run stopped safely before review was completed."
+# CHANGED (2026-10-26, cards at the end): the dim line before the first
+# agent and the dim line before the first card.
+NO_STOP_LINE = ("The {count} agents run one after the other, with no stop "
+                "between them. All cards come after the last agent.")
+CARDS_LINE = "The {count} agents are done. The cards follow in agent order."
 # The widest line of the summary, in columns.
 LINE_LIMIT = 99
 
@@ -173,7 +194,11 @@ def run(
     the command. None (a direct call) keeps the old silent rebuild.
 
     CHANGED (2026-10-03, retry question): ``start.retry`` names the agents
-    whose failed find runs again in their pre-pass (owner: "yes")."""
+    whose failed find runs again in their pre-pass (owner: "yes").
+
+    CHANGED (2026-10-26, cards at the end): two passes. The first calls
+    run_agent with the phase FILLS for each agent, the second with the
+    phase CARDS. A pause in the second pass gives exit 2, as before."""
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
     state = section_run.RunState()
@@ -194,15 +219,23 @@ def run(
             summary_line(screen, survey, state)
             return 1
         section_run.replay_saved(survey, state=state, confirmation=confirmation)
-        for agent in schema_catalog.AGENTS:
-            result = section_run.run_agent(
-                survey, agent.code, screen=screen, state=state,
-                confirmation=confirmation, runner_factory=runner_factory,
-                **injectables)
-            if result == "paused":
-                screen.dim(PAUSED_MESSAGE)
-                summary_line(screen, survey, state)
-                return REVIEW_PENDING
+        # CHANGED (2026-10-26, cards at the end): the first pass runs the
+        # find and the fills of the 9 agents in order, with no card between
+        # them. The second pass shows the cards in the order of before.
+        count = len(schema_catalog.AGENTS)
+        screen.dim(NO_STOP_LINE.format(count=count))
+        for phase in (section_run.FILLS, section_run.CARDS):
+            if phase == section_run.CARDS:
+                screen.dim(CARDS_LINE.format(count=count))
+            for agent in schema_catalog.AGENTS:
+                result = section_run.run_agent(
+                    survey, agent.code, screen=screen, state=state,
+                    confirmation=confirmation, runner_factory=runner_factory,
+                    phase=phase, **injectables)
+                if result == "paused":
+                    screen.dim(PAUSED_MESSAGE)
+                    summary_line(screen, survey, state)
+                    return REVIEW_PENDING
         # CHANGED (2026-10-20, the earlier decisions): the list of the cards
         # that an earlier run decided, before the summary line, so the
         # counts hold a decision of a reopened card. Owner, 2026-10-20,

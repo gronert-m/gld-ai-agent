@@ -64,7 +64,17 @@ class ThePageTests(rebuild.PausedRunCase):
         # age. It had 5. Owner, 2026-10-04: "1 2 6 7".
         self.assertIn("DEM   6 decided cards, a saved find", stripped)
         self.assertIn("GEO   0 decided cards, a saved find", stripped)
-        self.assertIn("No saved work for EDU, LS, JOB, IND, OCC and WAGE.", stripped)
+        # CHANGED (2026-10-26, cards at the end): the first run made the
+        # finds and the fills of all 9 agents before its first card, so each
+        # later agent has a row with its saved find, and every open card
+        # holds its saved fill, so the run makes no request. The assertion
+        # was the line "No saved work for EDU, LS, JOB, IND, OCC and WAGE."
+        # Owner, 2026-10-26: "all the variable cards would just happen in
+        # the end".
+        for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE"):
+            self.assertIn(f"{code:<5} 0 decided cards, a saved find", stripped)
+        self.assertNotIn("No saved work", text)
+        self.assertIn(plan_page.NO_REQUEST_LEFT, stripped)
         self.assertIn(RESUME.format(variable="subnatid1"), text)
         self.assertNotIn(plan_page.ALL_DECIDED, text)
         # The old line is gone, and the page of the plan does not show.

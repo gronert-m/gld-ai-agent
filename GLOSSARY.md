@@ -1846,7 +1846,31 @@ only "yes" rebuilds them. A payload that stops loading later in the run,
 for an agent that the question did not name, stops the run with its cause.
 A **gateway error** stops the run with one line that names the agent, the
 step and the status. Since 2026-10-16 the rebuild question is the **resume
-question**.
+question**. Since 2026-10-26 the run makes two passes over the 9 agents. The
+first pass runs the find and the fills of each agent, one after the other,
+with no card and no stop. The second pass shows all the cards, in agent
+order, with each **automatic variable** after its parent. A later agent
+uses the open variables of the earlier agents as **deferred
+dependencies**. A stop in the first pass resumes at the agent where it stopped, and the
+saved finds and fills are not paid again. A rerun whose fills are all done
+starts at the first card with no decision. Owner, 2026-10-26: "all the
+proposals, all the variable cards would just happen in the end".
+
+**Deferred dependency.** A variable of an earlier **agent** that has no
+decision when the payload of a later agent is built in the **whole run**.
+The shared payload lists it in `deferred_dependencies`.
+A proposal of the later agent may name it, and the transport writes the
+pin `DRAFT` in place of a result revision. When the card shows, code binds
+the name to the **approved column** of that moment, and result.json records
+that approval. An approval from an earlier run is no deferred dependency:
+the payload lists it as an approval. A "no source" card, a failed find or
+fill, an unclear key and a stop are deferred dependencies too, so [s] on
+that card can still give the later cards an approved parent. A card that
+waits for its own parent is no deferred dependency, and its later
+dependents wait. A later card with no proposal waits for a deferred
+dependency that gets no approval, as before the cards came at the end.
+Tier 1 uses the same rule for its own variables. The code is
+`run_common._batch_dependency_context`.
 
 **Resume question.** The question at the start of a run when the saved
 work of an agent no longer matches the survey. A flag block in yellow
@@ -2367,7 +2391,10 @@ columns of its **parents**. On a rerun, each approved proposal runs again
 for free, and its result revision must equal the one of approval.json. A
 different revision gives an **unresolved card** ("the approved result
 changed"), and the variables that need it wait. The code is
-`approved_columns.py`.
+`approved_columns.py`. Since 2026-10-26 the **whole run** builds a later
+payload before the cards of the earlier agents, so the payload lists an
+open earlier variable as a **deferred dependency**. The card
+still reads the approved column of the moment it shows.
 
 **Stale approval.** An approval whose result used an earlier result of a
 **parent**. result.json records the revision of each **approved column**

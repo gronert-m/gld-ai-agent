@@ -256,7 +256,13 @@ class TheWholeRunTests(rf.RunCase):
         code, lines, held = self.run_all(script, *self.before("subnatid1"))
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
-        self.assertEqual([], held)
+        # CHANGED (2026-10-26, cards at the end): the GEO fill runs before
+        # the first card, so the stop comes before any card and every answer
+        # stays. The assertion was [] (the cards before subnatid1 took the
+        # answers). Owner, 2026-10-26: "all the variable cards would just
+        # happen in the end".
+        self.assertEqual(self.before("subnatid1"), held)
+        self.assertEqual([], rf.shown_cards(lines))
         self.assertIn(stop_line("GEO", "fill"), lines)
         self.assertNotIn("failed safely", text)
         self.assertNotIn(survey_run.FAILED_MESSAGE, text)
@@ -270,15 +276,20 @@ class TheWholeRunTests(rf.RunCase):
             self.work / json.loads((self.work / "variables" / "urban" / "current.json")
                                    .read_text(encoding="utf-8"))["attempt_ref"]))
         # The rerun repeats the interrupted fill for urban only.
+        # CHANGED (2026-10-26, cards at the end): the rerun shows the cards
+        # from the first one, because the first run showed none, so its
+        # answers hold the cards before subnatid1 too. It had "a", "a". The
+        # LS fill, which the stop left for the rerun, runs after the GEO fill;
+        # the assertion was the fills ["GEO"].
         rerun = rf.RunScript()
-        code, lines, _held = self.run_all(rerun, "a", "a")
+        code, lines, _held = self.run_all(rerun, *self.before("subnatid1"), "a", "a")
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         first = rerun.sessions[0]
         self.assertEqual(("section_fill_task", "GEO"), (first["kind"], first["section"]))
         self.assertEqual(["urban"], [task["variable"]
                                      for task in first["opening"]["tasks"]["variables"]])
-        self.assertEqual(["GEO"], rerun.sections("section_fill_task"))
+        self.assertEqual(["GEO", "LS"], rerun.sections("section_fill_task"))
         for code_name in ("SUR", "DEM", "GEO"):
             self.assertNotIn(code_name, rerun.sections("section_find_task"))
         # CHANGED (2026-10-02, card titles): the card titles are

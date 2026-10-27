@@ -13,8 +13,10 @@
        [2moccupation 3 by model and 1 by code, wage 2 variables[0m
        [2meach agent: one questionnaire read and one fill; at most 300[0m
        [2mrequests in all for harmonization sessions[0m
+       [2mthe agents run one after the other, with no stop; all cards[0m
+       [2mcome after the last agent[0m
   [36m4[0m  calculate and check              [2mfree, local Python[0m
-  [36m5[0m  show one card per variable       [2mfree[0m
+  [36m5[0m  show all cards at the end        [2mfree[0m
   [2m4 automatic variables, by code after their parent[0m
 
   [2mAfter the last GLD variable, the run automatically creates the draft do-file, checks it in Stata[0m

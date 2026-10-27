@@ -210,14 +210,24 @@ class TheJobCardTests(JobRunCase):
                       .read_text())
         # The JOB payload lists the approval, and the transport filled the
         # pin of the whours proposal (the script sent no pin).
+        # CHANGED (2026-10-26, cards at the end): the JOB fill runs before
+        # the lstatus card, so the JOB payload lists lstatus as a deferred
+        # dependency and not as an approval, and the transport writes the
+        # pin DRAFT. The assertions were the approval pin in the
+        # approved_dependencies of the JOB fill and in the whours proposal.
+        # The result keeps the property: result.json below pins the real
+        # approval. Owner, 2026-10-26: "all the variable cards would just
+        # happen in the end".
         pin = approval["identity"]["result_revision"]
         fill = next(item for item in script.sessions
                     if item.get("kind") == "section_fill_task"
                     and item["section"] == "JOB")
-        self.assertEqual(pin, fill["opening"]["shared_payload"][
-            "approved_dependencies"]["lstatus"]["result_revision"])
+        shared = fill["opening"]["shared_payload"]
+        self.assertNotIn("lstatus", shared["approved_dependencies"])
+        self.assertIn("lstatus", shared["deferred_dependencies"])
         proposal = self.record("whours", "proposal.json")
-        self.assertEqual({"lstatus": pin}, proposal["dependency_revisions"])
+        self.assertEqual({"lstatus": proposal_transport.DRAFT_DEPENDENCY_REVISION},
+                         proposal["dependency_revisions"])
         # The whours card passes the employed-universe check with the
         # approved lstatus, and only the employed person keeps hours.
         self.assertEqual("pass", self.finding("whours", "employed_universe")["status"])
@@ -282,9 +292,24 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         # No find and no fill for the four agents after LS.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU"],
+        # CHANGED (2026-10-26, cards at the end): the four agents after LS
+        # run their finds, and JOB its fill, before the lstatus card, because
+        # the lstatus proposal is a draft then. The assertions were the finds
+        # ["SUR", "DEM", "GEO", "EDU"] and the fills ["DEM", "GEO", "LS"],
+        # and a "waits for" card for every later variable. Every later
+        # variable still gets the "waits for" card of before at its card: a
+        # JOB proposal by the parent check, and a variable that the find
+        # marked no_source by the check of a card with no proposal. The
+        # property stays: the card pass makes no request for a later card;
+        # the only request after the fills is the talk of [s]. Owner,
+        # 2026-10-26: "all the variable cards would just happen in the end".
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
                          script.sections("section_find_task"))
-        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
+        self.assertEqual(["DEM", "GEO", "LS", "JOB"],
+                         script.sections("section_fill_task"))
+        kinds = script.kinds()
+        self.assertEqual(["card_conversation_task"],
+                         kinds[kinds.index("card_conversation_task"):])
         later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
                              for name in schema_catalog.agent_variables(code_))]
         # The card names every parent with no approval, so a version
@@ -644,7 +669,17 @@ class TheSameNameTests(JobRunCase):
         # CHANGED (2026-10-05, option B): the assertion was no lstatus
         # session. lstatus has no session now, so the check is that no fill
         # holds the lstatus task (no lstatus proposal is bought).
-        self.assertEqual(0, lstatus_fills(script))
+        # CHANGED (2026-10-26, cards at the end): the LS fill runs before the
+        # age card, while the age proposal is a draft, so one fill holds the
+        # lstatus task. The assertion was 0 fills. The owner accepted that a
+        # later fill is paid before its parent card ("I think 2 is the
+        # relevant one"). The rule of the test stays, and it is checked
+        # more strongly: the lstatus proposal never ran, so no number of
+        # lstatus came from the raw age, and lstatus has no approval.
+        self.assertEqual(1, lstatus_fills(script))
+        model = self.attempt("lstatus").parent / task["model_attempt"]
+        self.assertFalse((model / proposal_review.RESULT_RECORD).exists())
+        self.assertNotEqual("approved", proposal_review.outcome(self.attempt("lstatus")))
 
 
 def lstatus_fills(script: rf.RunScript) -> int:
@@ -710,13 +745,20 @@ class TheDeclaredSameNameTests(JobRunCase):
         self.assertIn("whours approved", text)
         pin = self.record("age", proposal_review.APPROVAL_RECORD)[
             "identity"]["result_revision"]
-        self.assertEqual({"age": pin}, self.record("whours", "proposal.json")[
-            "dependency_revisions"])
+        # CHANGED (2026-10-26, cards at the end): the JOB fill runs before
+        # the age card, so the transport writes the pin DRAFT for the
+        # deferred age. The assertion was the approval pin in the proposal.
+        # The card binds the pin to the approval, and result.json records
+        # that pin (checked below, a new assertion). Owner, 2026-10-26: "all
+        # the variable cards would just happen in the end".
+        self.assertEqual({"age": proposal_transport.DRAFT_DEPENDENCY_REVISION},
+                         self.record("whours", "proposal.json")["dependency_revisions"])
         for check in ("dependencies", "dependency_revision", "input_preservation",
                       "employed_universe"):
             self.assertEqual("pass", self.finding("whours", check)["status"], check)
         result = self.record("whours", proposal_review.RESULT_RECORD)
         self.assertEqual({"age", "lstatus"}, set(result["approved_inputs"]))
+        self.assertEqual(pin, result["approved_inputs"]["age"])
         # Only the third person is employed.
         self.assertEqual(3, result["summary"]["missing_rows"])
         self.rerun_shows_nothing()
@@ -853,8 +895,17 @@ class TheFailedSessionTests(JobRunCase):
         self.assertEqual(1, len(failed))
         # D3: icls_v and every later variable wait for lstatus, and the
         # four agents after LS make no find and no fill.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU"],
+        # CHANGED (2026-10-26, cards at the end): the four agents after LS
+        # run their finds, and JOB its fill, before the lstatus card,
+        # because lstatus has no decision then and [s] on its card can still
+        # give it an approval. The assertion was the finds ["SUR", "DEM",
+        # "GEO", "EDU"]. The property of the test stays: every later
+        # variable waits for lstatus, and the summary line does not change.
+        # The owner accepted that a later fill is paid before its parent
+        # card ("I think 2 is the relevant one").
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
                          script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO", "LS", "JOB"], script.sections("section_fill_task"))
         later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
                              for name in schema_catalog.agent_variables(code_))]
         for variable in later:

@@ -195,9 +195,15 @@ class WholeRunTests(rf.RunCase):
         self.assertEqual(1, lines.count(rf.SURVEY_BOX))
         self.assertEqual([], held)
         # SUR, DEM and GEO reuse every saved step: no find and no fill.
-        self.assertEqual(["EDU", "JOB", "IND", "OCC", "WAGE"],
-                         script.sections("section_find_task"))
-        self.assertEqual(["LS"], script.sections("section_fill_task"))
+        # CHANGED (2026-10-26, cards at the end): every agent reuses its
+        # saved steps, because the first run made the finds and the fills of
+        # all 9 agents before its first card. The assertions were the finds
+        # ["EDU", "JOB", "IND", "OCC", "WAGE"] and the fill ["LS"] of the
+        # agents after the pause. Owner, 2026-10-26: "all the variable cards
+        # would just happen in the end".
+        self.assertEqual([], script.sections("section_find_task"))
+        self.assertEqual([], script.sections("section_fill_task"))
+        self.assertEqual([], script.sessions)
 
     def test_a_pause_gives_exit_2_and_the_summary(self):
         code, lines, _held = self.run_all(rf.RunScript(), "k", "k")
@@ -261,12 +267,26 @@ class WholeRunTests(rf.RunCase):
                                                       **options)
 
         answers = rf.card_answers()
-        code, lines, _held = self.run_all(rf.RunScript(), *answers,
-                                          build_payload=build)
+        code, lines, held = self.run_all(rf.RunScript(), *answers,
+                                         build_payload=build)
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
         self.assertIn("FAIL  The invented JOB payload cannot be built.", text)
         self.assertIn(survey_run.FAILED_MESSAGE, text)
+        # CHANGED (2026-10-26, cards at the end): the JOB payload is built in
+        # the first pass, before any card, so the failure stops the run with
+        # no card and no decision. The assertion was the count line below,
+        # "11 approved, 0 skipped, 21 unresolved, 23 open", with the cards of
+        # the first five agents decided. The property stays: a safe failure
+        # gives exit 1, the FAIL line, the failure line and the summary line,
+        # and no card of JOB or of a later agent shows. Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        self.assertEqual([], boxes(lines))
+        self.assertEqual(answers, held)
+        self.assertIn("TST_2024_LFS: 0 approved, 0 skipped, 0 unresolved, 55 open",
+                      text)
+        self.assertNotIn("empstat", boxes(lines))
+        # The history of the count line of before:
         # The 21 variables of the first five agents are decided, and the 18
         # variables of JOB, IND, OCC and WAGE are open.
         # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
@@ -280,10 +300,8 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-10-04, build D2a): 21 unresolved and 23 open, it was
         # 20 and 20. DEM has hsize, which waits for hhid (unresolved), and JOB
         # has 11 variables (3 more open). Owner, 2026-10-04: "1 2 6 7... I
-        # think pretty much they are all important".
-        self.assertIn("TST_2024_LFS: 11 approved, 0 skipped, 21 unresolved, 23 open",
-                      text)
-        self.assertNotIn("empstat", boxes(lines))
+        # think pretty much they are all important". The line was "11
+        # approved, 0 skipped, 21 unresolved, 23 open".
 
     def test_a_failed_find_gives_find_failed_cards_and_the_next_agent_runs(self):
         # Decision D5: "A failed find makes that agent's variables
@@ -328,7 +346,19 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-10-05, option B): and no fill holds lstatus (the LS
         # fill fills lstatus now; no lstatus session exists).
         self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
-        self.assertEqual([], lstatus_fills(script))
+        # CHANGED (2026-10-26, cards at the end): the LS fill runs before the
+        # age card, while age has no decision and [s] on the age card can
+        # still give it an approval, so one LS fill holds lstatus. The
+        # assertion was no such fill. The owner accepted that a later fill
+        # is paid before its parent card ("I think 2 is the relevant one").
+        # The rule of the test stays at the card: the lstatus proposal never
+        # ran, and the lstatus card waits for age.
+        self.assertEqual(1, len(lstatus_fills(script)))
+        pointer = json.loads((work / "lstatus" / "current.json").read_text())
+        task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+        self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
+        model = (self.work / pointer["attempt_ref"]).parent / task["model_attempt"]
+        self.assertFalse((model / "result.json").exists())
         # The other direction: GEO, the next agent, still runs its find and
         # its fill, and its cards are approved.
         self.assertIn("GEO", script.sections("section_find_task"))

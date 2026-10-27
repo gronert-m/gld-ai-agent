@@ -121,7 +121,13 @@ class TheWaitingTalkTests(JobRunCase):
         # No change session and no fill of whours started.
         self.assertEqual([], rf.change_talks(script))
         self.assertNotIn(card_conversation.CHANGE_SENT, text)
-        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
+        # CHANGED (2026-10-26, cards at the end): the JOB fill of the first
+        # pass runs before the lstatus card, so the fills end with JOB. The
+        # assertion was ["DEM", "GEO", "LS"]. The rule stays: no fill starts
+        # after the talk of [s] (a new assertion).
+        self.assertEqual(["DEM", "GEO", "LS", "JOB"], script.sections("section_fill_task"))
+        kinds = script.kinds()
+        self.assertNotIn("section_fill_task", kinds[kinds.index("card_conversation_task"):])
         self.assertEqual("waits_for", self.record("whours", "task.json")["origin"])
 
 

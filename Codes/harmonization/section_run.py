@@ -175,6 +175,18 @@ line, so the card does not change. A "waits for" card of a variable that
 code makes gives one line with no request. The key [s] says "(billable)"
 only when [s] can make a model call (spawn_billable). Before, [s] kept the
 note on every "waits for" card but the lstatus card.
+
+CHANGED (2026-10-26, cards at the end). Owner, 2026-10-26: "It's not one
+find for all variables. It's just that you have still the 9 agents, like
+the 9 separate find and fill sessions ... And then all the proposals, all
+the variable cards would just happen in the end." The whole run calls
+run_agent two times for each agent (survey_run.py). The phase FILLS runs
+steps 1 to 4 and keeps the payload for the second call. The phase CARDS
+runs step 5. A later payload lists the open variables of the earlier
+agents (deferred_dependencies), so a fill can name such a parent with the
+pin DRAFT, as fill 2 of tier 1 does. Each card
+executes and checks with the approved columns of the moment it shows.
+A --section run and a tier 1 run keep one call (phase None).
 """
 from __future__ import annotations
 
@@ -236,6 +248,12 @@ REVIEW_PENDING = 2
 # Spec R3: "`--section <code>` runs one agent, for tests and reruns."
 SECTIONS = schema_catalog.AGENT_CODES
 AGENT = "section-run"
+# CHANGED (2026-10-26, cards at the end): the two phases of run_agent in the
+# whole run, and the result of the phase FILLS. Owner, 2026-10-26: "all the
+# variable cards would just happen in the end".
+FILLS = "fills"
+CARDS = "cards"
+FILLED = "filled"
 # The limitation text of an unresolved proposal from code, by its origin.
 # CHANGED (2026-09-30, B1 run loop): spec R6 adds four reasons: the find
 # failed, the parent is not approved, the construction cannot run yet, and
@@ -335,6 +353,11 @@ _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
                    GROUP_RULE_COPY, DERIVE_REFUSED)
+# CHANGED (2026-10-26, cards at the end): the origins of a card of the fill
+# pass with no proposal, which the card of the whole run checks for a parent
+# of an earlier agent with no approval (the_card).
+_NO_PROPOSAL = ("no_source", "find_failed", "fill_failed", "fill_stopped",
+                proposal_review.PERSON_STOPPED)
 # CHANGED (2026-10-08, the data-minimum candidates): the origins of a
 # minimum-age attempt that the data-minimum step reads (minimum_step): a model
 # proposal (None) and the no-source card of code, whose proposal names no
@@ -676,6 +699,16 @@ class RunState:
         # earlier run decided and that showed no card in this run, in card
         # order (EarlierCard). earlier_review shows them at the end.
         self.earlier: list[EarlierCard] = []
+        # CHANGED (2026-10-26, cards at the end): the variables of the
+        # earlier agents that have no decision and do not wait for a parent
+        # after their fill (the phase FILLS of run_agent). A later payload
+        # lists them as deferred dependencies, and the pre-pass of a later
+        # agent counts them as open, so their dependents go to the fill.
+        self.open_earlier: set[str] = set()
+        # The payload, the held records (with no column loader) and the
+        # attempt names of the Escape stops of each agent, from its phase
+        # FILLS to its phase CARDS.
+        self.filled: dict[str, tuple[Any, dict[str, Any], set[str]]] = {}
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -726,9 +759,14 @@ def _load_or_build_payload(
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     rebuild: Any = None,
     on_read: Callable[[], None] | None = None,
+    deferred_dependencies: Sequence[str] = (),
 ) -> payload_builder.PayloadBuild:
     """The current payload of the agent, or a new build when it is stale
     or its tasks differ from the payload variables of the agent.
+
+    CHANGED (2026-10-26, cards at the end): ``deferred_dependencies`` names
+    the open variables of the earlier agents. Only a new build gets them,
+    so a current payload keeps its bytes.
 
     CHANGED (2026-10-20, saved profile): ``on_read`` goes to the build. It
     is called just before a full read of the dataset.
@@ -775,7 +813,9 @@ def _load_or_build_payload(
     return payload_builder.build_and_persist_payload(
         survey, section=section, assigned_variables=variables,
         approved_dependencies=dict(approved_dependencies or {}),
-        confirmation=confirmation, on_read=on_read)
+        confirmation=confirmation, on_read=on_read,
+        **({"deferred_dependencies": tuple(deferred_dependencies)}
+           if deferred_dependencies else {}))
 
 
 def _verified_records(payload: payload_builder.PayloadBuild, section: str):
@@ -942,8 +982,13 @@ def _copied_attempt(
         "labor-status proposal" if variable == "lstatus" else f"{variable} proposal")
     if proposal.get("variable") != variable:
         raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
-    inputs = run_common._validation_inputs(payload, proposal, shared, task,
-                                           variable=variable)
+    # CHANGED (2026-10-26, cards at the end): the copy validates with the
+    # trusted names of the payload whose proposals may hold the pin DRAFT
+    # (run_common._batch_dependency_context), as _carried_attempt does.
+    # Before, the copy of such a proposal failed its validation.
+    inputs = run_common._validation_inputs(
+        payload, proposal, shared, task, variable=variable,
+        **run_common._batch_dependency_context(shared))
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": proposal}, **inputs)
     root = run_common._harmonization_root(survey)
@@ -1099,6 +1144,18 @@ def _carried_attempt(
         restamped = copy.deepcopy(dict(saved))
         restamped["input_revision"] = copy.deepcopy(payload.input_revision)
         restamped["shared_payload_sha256"] = task["shared_payload"]["sha256"]
+        # CHANGED (2026-10-26, cards at the end): a DRAFT pin of a parent that
+        # the rebuilt payload approves gets the pin of that approval, so a
+        # kept card of the whole run passes the check of the rebuilt inputs.
+        # A DRAFT pin of a name that the rebuilt payload still defers stays.
+        # Before, every such kept card got the card result_changed.
+        pins = restamped.get("dependency_revisions")
+        approvals = shared.get("approved_dependencies")
+        if isinstance(pins, dict) and isinstance(approvals, Mapping):
+            for name, pin in list(pins.items()):
+                if pin == proposal_transport.DRAFT_DEPENDENCY_REVISION \
+                        and isinstance(approvals.get(name), Mapping):
+                    pins[name] = approvals[name].get("result_revision")
         inputs = run_common._validation_inputs(
             payload, restamped, shared, task, variable=variable,
             **run_common._batch_dependency_context(shared))
@@ -2188,8 +2245,21 @@ def run_agent(
     extract_find: Callable = questionnaire_extract.find_from_extract,
     talk: Callable = card_conversation.talk,
     active_variables: Sequence[str] | None = None,
+    phase: str | None = None,
 ) -> str:
     """Run or resume one agent of the harmonization run.
+
+    CHANGED (2026-10-26, cards at the end): ``phase`` splits the steps of
+    the whole run in two calls. FILLS runs the payload, the replay, the code
+    and reused attempts, the pre-pass, the find and the fills, and returns
+    FILLED with no card. It counts the open variables of the earlier agents
+    as open (state.open_earlier), and a new payload lists them as deferred
+    dependencies. CARDS shows the cards (card_pass)
+    with the payload and the held records of FILLS. None runs both in one
+    call, as before, for --section and tier 1. Owner, 2026-10-26: "It's
+    just that you have still the 9 agents, like the 9 separate find and
+    fill sessions ... And then all the proposals, all the variable cards
+    would just happen in the end."
 
     Added (2026-09-30, B1 run loop). It returns "done" when every variable
     of the agent has a decision and "paused" when a card waits for a
@@ -3625,6 +3695,22 @@ def run_agent(
             if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
                     and derive_step(variable, attempt):
                 continue
+            # CHANGED (2026-10-26, cards at the end): in the whole run, a
+            # card of the fill pass with no proposal (no source, a failed
+            # find or fill, a stop) waits for a parent of an earlier agent
+            # that has no approval now. Before the cards came at the end,
+            # the pre-pass of the agent gave this card and ran no find and
+            # no fill for the variable, so the card is the same as before.
+            # A parent of this agent counts when its own card waits, as in
+            # that pre-pass, where the wait goes down the chain.
+            if phase == CARDS and _origin(attempt) in _NO_PROPOSAL \
+                    and state_record.decision is None:
+                missing = [name for name in store.missing(variable)
+                           if name not in variables
+                           or _origin(state_of(name)[0]) == WAITS_FOR]
+                if any(name not in variables for name in missing):
+                    waits(variable, missing, attempt)
+                    continue
             # D3: a parent that is decided and not approved. A model
             # proposal (or a copy) then gets the card from code, and the
             # model attempt stays. A card from code is unresolved already;
@@ -4636,7 +4722,74 @@ def run_agent(
     # lstatus session of the pilot loop (lstatus_pilot.run) between the
     # cards of minlaborage and icls_v. lstatus has its card in the_card.
 
+    def card_pass() -> str:
+        """Step 5: the card of each variable of the agent in card order.
+        It returns "done" or "paused".
+
+        CHANGED (2026-10-26, cards at the end): the card loop of before,
+        in one closure with no change to its lines, so the phase CARDS of
+        the whole run shows the cards with no payload step and no
+        pre-pass. Owner, 2026-10-26: "all the variable cards would just
+        happen in the end"."""
+        shown: set[tuple[str, ...]] = set()
+        remaining = set(variables)
+        card_order = variables
+        reorder = section == "TIER1"
+        # CHANGED (2026-10-20, the earlier decisions): the decided attempt
+        # of each variable before its card, so a card that an earlier run
+        # decided, and that shows no card now, goes on the list of
+        # earlier_review (state.earlier).
+        before: dict[str, str] = {}
+        for name in variables:
+            found, record = state_of(name)
+            if found is not None and decided(record) is not None:
+                before[name] = found.name
+        while remaining:
+            if reorder:
+                card_order = proposal_transport.validate_batch_dependency_graph(
+                    saved_batch_proposals(), allowed_batch_variables=variables,
+                    approved_variables=store.names())
+                reorder = False
+            variable = next(name for name in card_order if name in remaining)
+            # Step 7 (B2): a group card at its first member.
+            for members in (code_built.CONSTANTS, code_built.KEYS):
+                if variable in members and members not in shown:
+                    shown.add(members)
+                    if group_step(members) == "paused":
+                        return "paused"
+            outcome = the_card(variable)
+            if outcome == "paused":
+                return "paused"
+            if outcome == "reordered":
+                reorder = True
+                continue
+            if variable in before \
+                    and all(item.variable != variable for item in state.earlier):
+                found, record = state_of(variable)
+                kind = decided(record)
+                if found is not None and found.name == before[variable] \
+                        and kind is not None:
+                    state.earlier.append(earlier_card(variable, found, record, kind))
+            # Step 8 (B2): the automatic cards after their parent.
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                if automatic(child, variable) == "paused":
+                    return "paused"
+            remaining.remove(variable)
+        state.attempt = None
+        return "done"
+
     try:
+        # CHANGED (2026-10-26, cards at the end): the phase CARDS of the
+        # whole run. The phase FILLS of this agent ran the payload step,
+        # the replay, the code and reused attempts, the pre-pass, the find
+        # and the fills, so this call shows the cards only. The column
+        # loader is new, so one dataset copy stays in memory at a time.
+        if phase == CARDS and section in state.filled:
+            payload, kept, stopped = state.filled.pop(section)
+            held.update(kept)
+            fresh.update(stopped)
+            held["columns"] = run_common._column_loader(payload)
+            return card_pass()
         # CHANGED (2026-10-01, B4a item 1): a rerun whose saved payload is
         # current says "replaying, free". Owner, 2026-10-01: "The replay
         # lines say "replaying, free"."
@@ -4660,6 +4813,14 @@ def run_agent(
         # to rebuild (decision D8). A custom builder gets no new keyword.
         if build_payload is _load_or_build_payload and state.rebuild is not None:
             options["rebuild"] = state.rebuild
+        # CHANGED (2026-10-26, cards at the end): the drafts of the earlier
+        # agents, in agent order, for a new payload of the phase FILLS. A
+        # custom builder gets no new keyword.
+        deferred = [name for item in schema_catalog.AGENTS for name in item.variables
+                    if name in state.open_earlier and name not in store
+                    and name not in own]
+        if build_payload is _load_or_build_payload and phase == FILLS and deferred:
+            options["deferred_dependencies"] = deferred
         if build_payload is _load_or_build_payload and dataset_words is not None:
             words = dataset_words
             options["on_read"] = lambda: live.tell(
@@ -4715,6 +4876,13 @@ def run_agent(
         # parent is not open for its own dependents, so D3 goes down the
         # chain (lstatus, then industrycat_isic, then isic_version).
         open_names = {name for name in variables if not decided(state_of(name)[1])}
+        # CHANGED (2026-10-26, cards at the end): in the phase FILLS, the
+        # open variables of the earlier agents are open too, because their
+        # cards come later. So their dependents go to the fill, and the
+        # parent check gives "waits for" only for a parent with a decision
+        # and no approval, or a parent that waits itself.
+        if phase == FILLS:
+            open_names |= state.open_earlier
         if LSTATUS in variables and LSTATUS not in store:
             found, state_record = state_of(LSTATUS)
             if decided(state_record) == "approve" and _labor_age_pending(found):
@@ -4839,52 +5007,24 @@ def run_agent(
                                   if len(groups) > 1 else "fill")
                 for variable, note in small:
                     fill_and_mark([variable], note, found)
-        shown: set[tuple[str, ...]] = set()
-        remaining = set(variables)
-        card_order = variables
-        reorder = section == "TIER1"
-        # CHANGED (2026-10-20, the earlier decisions): the decided attempt
-        # of each variable before its card, so a card that an earlier run
-        # decided, and that shows no card now, goes on the list of
-        # earlier_review (state.earlier).
-        before: dict[str, str] = {}
-        for name in variables:
-            found, record = state_of(name)
-            if found is not None and decided(record) is not None:
-                before[name] = found.name
-        while remaining:
-            if reorder:
-                card_order = proposal_transport.validate_batch_dependency_graph(
-                    saved_batch_proposals(), allowed_batch_variables=variables,
-                    approved_variables=store.names())
-                reorder = False
-            variable = next(name for name in card_order if name in remaining)
-            # Step 7 (B2): a group card at its first member.
-            for members in (code_built.CONSTANTS, code_built.KEYS):
-                if variable in members and members not in shown:
-                    shown.add(members)
-                    if group_step(members) == "paused":
-                        return "paused"
-            outcome = the_card(variable)
-            if outcome == "paused":
-                return "paused"
-            if outcome == "reordered":
-                reorder = True
-                continue
-            if variable in before \
-                    and all(item.variable != variable for item in state.earlier):
-                found, record = state_of(variable)
-                kind = decided(record)
-                if found is not None and found.name == before[variable] \
-                        and kind is not None:
-                    state.earlier.append(earlier_card(variable, found, record, kind))
-            # Step 8 (B2): the automatic cards after their parent.
-            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
-                if automatic(child, variable) == "paused":
-                    return "paused"
-            remaining.remove(variable)
-        state.attempt = None
-        return "done"
+        if phase == FILLS:
+            # CHANGED (2026-10-26, cards at the end): the open variables
+            # of this agent are open for the later agents, because their
+            # cards come first. A variable whose card waits for a parent is
+            # not open, as in the pre-pass, where the wait goes down the
+            # chain. The cards wait for the phase CARDS. Before, only an
+            # open variable with a proposal counted, so the dependents of a
+            # failed fill, a "no source" card or an unclear key waited, also
+            # after [s] on that card gave an approval. Owner, 2026-10-26:
+            # "The stale benchmarks need to be updated".
+            state.open_earlier |= {name for name in variables
+                                   if name in open_names
+                                   and _origin(state_of(name)[0]) != WAITS_FOR}
+            state.filled[section] = (
+                payload, {key: value for key, value in held.items()
+                          if key != "columns"}, set(fresh))
+            return FILLED
+        return card_pass()
     finally:
         live.close()
 

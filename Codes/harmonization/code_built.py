@@ -234,8 +234,13 @@ def write_code_attempt(
     if reserved:
         raise CodeBuiltError("The task fields of a code-built attempt are reserved.")
     task = tasks[variable]
-    inputs = run_common._validation_inputs(payload, proposal, shared, task,
-                                           variable=variable)
+    # CHANGED (2026-10-26, cards at the end): the proposal validates with the
+    # trusted names whose pin may be DRAFT (run_common._batch_dependency_
+    # context), so a derived card or a data-minimum card that copies the
+    # DRAFT pin of the model proposal validates. Before, it failed.
+    inputs = run_common._validation_inputs(
+        payload, proposal, shared, task, variable=variable,
+        **run_common._batch_dependency_context(shared))
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": dict(proposal)}, **inputs)
     root = run_common._harmonization_root(Path(survey))

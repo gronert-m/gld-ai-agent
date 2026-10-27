@@ -54,6 +54,7 @@ import resume_scan  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import run_start  # noqa: E402
 import runlog  # noqa: E402
+import schema_catalog  # noqa: E402
 import section_run  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 import test_payload_rebuild as rebuild  # noqa: E402
@@ -625,10 +626,16 @@ class TheRecordTests(ResumeCase):
         first = entries[0]
         self.assertEqual("start_answer", first["kind"])
         self.assertEqual("no", first["typed"])
-        self.assertEqual(["SUR", "DEM", "GEO"], first["agents"])
+        # CHANGED (2026-10-26, cards at the end): the first run saves the
+        # payloads of all 9 agents before its first card, so the record
+        # names all 9 agents. It named ["SUR", "DEM", "GEO"] (here and in
+        # the change). The decided count does not change. Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        agents = list(schema_catalog.AGENT_CODES)
+        self.assertEqual(agents, first["agents"])
         self.assertEqual(20, first["decided"])
         self.assertEqual("subnatid1", first["left_off"])
-        self.assertEqual([{"kind": "questionnaires", "agents": ["SUR", "DEM", "GEO"],
+        self.assertEqual([{"kind": "questionnaires", "agents": agents,
                            "files": [{"path": "Doc/Questionnaires/Extra.pdf",
                                       "change": "added"}]}], first["changes"])
         self.assertIn("Resume question (questionnaires): the answer was stop",

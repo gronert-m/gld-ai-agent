@@ -3589,6 +3589,18 @@ class VariableAgentSession:
         )
         if factory is None:
             raise SectionSessionError("The proposal repair transport is unavailable")
+        # CHANGED (2026-10-26, cards at the end): the names whose proposal
+        # pin may be DRAFT come from the trusted context of the payload
+        # (run_common._batch_dependency_context): the assigned variables of
+        # tier 1, as before, and the deferred dependencies of an agent
+        # payload of the whole run. run_common imports this module, so the
+        # import is here.
+        import run_common  # noqa: PLC0415
+
+        try:
+            batch_context = run_common._batch_dependency_context(self.shared_payload)
+        except run_common.RunError as error:
+            raise SectionSessionError(str(error)) from None
         self.draft = factory(
             expected_variable=variable,
             available_columns=list(self.profiles.names),
@@ -3607,12 +3619,13 @@ class VariableAgentSession:
             ),
             expected_dependency_revisions=dependency_revisions,
             **({
-                "allowed_batch_variables": list(assigned),
-                "deferred_dependencies": [name for name in assigned
-                              if name != variable
-                              and name not in dependency_revisions],
+                "allowed_batch_variables": list(
+                    batch_context["allowed_batch_variables"]),
+                "deferred_dependencies": [
+                    name for name in batch_context["deferred_dependencies"]
+                    if name != variable and name not in dependency_revisions],
                 "batch_proposals": batch_proposals,
-            } if self.shared_payload.get("section") == "TIER1" else {}),
+            } if batch_context else {}),
             # CHANGED (2026-10-01, B4b item 14): the recode label rule.
             semantic_check=self._label_problems,
         )

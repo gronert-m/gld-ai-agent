@@ -267,7 +267,12 @@ class AgentResume:
     a section supplies only a few prerequisite variables.
 
     CHANGED (2026-10-05, option B): ``payloads`` held the LAB payload too,
-    for the agent with a route (LS)."""
+    for the agent with a route (LS).
+
+    CHANGED (2026-10-26, cards at the end): ``filled`` names the variables
+    with no decision whose card needs no fill on a resume (filled), so the
+    maximum of a resume after the fills of the whole run counts no fill for
+    them."""
 
     code: str
     payloads: tuple[PayloadState, ...]
@@ -276,6 +281,7 @@ class AgentResume:
     stale_decided: int = 0
     stale_variables: tuple[str, ...] = field(default=())
     selected_variables: tuple[str, ...] | None = None
+    filled: tuple[str, ...] = ()
 
     @property
     def stale(self) -> bool:
@@ -380,6 +386,29 @@ def decided(survey: Path | str, variable: str, revision: str | None) -> str | No
     if state.decision is None and proposal_review.stopped_by_person(attempt):
         return "skip"
     return None
+
+
+def filled(survey: Path | str, variable: str, revision: str | None) -> bool:
+    """True when the card of a variable with no decision needs no fill on a
+    resume: code makes the variable at its card (a version or hsize), or its
+    current attempt under ``revision`` is past the proposal stage and is no
+    failed-find card, which can get its fill again. Any read error means
+    not filled, so the maximum counts the fill. Added (2026-10-26, cards at
+    the end)."""
+    if variable in schema_catalog.CODE_DERIVED or variable in schema_catalog.CODE_COUNTED:
+        return True
+    if not revision:
+        return False
+    try:
+        attempt = _current_attempt(survey, variable, revision)
+        if attempt is None:
+            return False
+        state = proposal_review.inspect_attempt(attempt)
+        task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a read error means not filled
+        return False
+    return state.next_action != "proposal" and isinstance(task, dict) \
+        and task.get("origin") != "find_failed"
 
 
 def find_path(work: Path, section: str, revision: str) -> Path:
@@ -653,6 +682,7 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
         own = PayloadState(agent.code, "stale", "code", VARIABLES_CHANGED)
     states = [own]
     held: list[str] = []
+    done: list[str] = []
     stale_count = 0
     stale_names: list[str] = []
     sources = _source_records(survey, names)
@@ -671,6 +701,10 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
         elif own.state == "current":
             if decided(survey, variable, own.revision):
                 held.append(variable)
+            elif filled(survey, variable, own.revision):
+                # CHANGED (2026-10-26, cards at the end): an open card
+                # whose fill is saved.
+                done.append(variable)
         elif own.state == "stale":
             stale_names.append(variable)
             if decided(survey, variable, own.revision):
@@ -688,7 +722,8 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
     except Exception:  # noqa: BLE001 - no Work folder means no saved find
         saved_find = False
     return AgentResume(agent.code, tuple(states), tuple(held), saved_find,
-                       stale_count, tuple(stale_names), names if variables is not None else None)
+                       stale_count, tuple(stale_names), names if variables is not None else None,
+                       tuple(done))
 
 
 def scan(survey: Path | str, *, confirmation: Any = None,

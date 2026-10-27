@@ -185,6 +185,11 @@ NO_SAVED_WORK = "No saved work for {names}."
 # them again for free (resume_change), so the row counts them. It said
 # "nothing: <cause>".
 KEPT_ROW = "{code} {cards}, kept after yes; {cause}"
+# CHANGED (2026-10-26, cards at the end): the dim line of row 3 of the page
+# of the whole run. Owner, 2026-10-26: "So like all section agents would
+# just run all at once rather than stopping".
+NO_STOP_ROW = ("the agents run one after the other, with no stop; all cards "
+               "come after the last agent")
 ALL_DECIDED = "Every variable has a decision."
 RESUME_PROMPT = ("Continue where you left off at {variable}? Type yes to "
                  "continue the run for {survey}; any other response spawns an "
@@ -878,11 +883,16 @@ class PlanPage:
         limit = ("each agent: one questionnaire read and one fill; at most "
                  f"{session_limits.max_requests(agents)} requests in all "
                  "for harmonization sessions")
-        for piece in [*counts, *textwrap.wrap(limit, 60)]:
+        # CHANGED (2026-10-26, cards at the end): one dim line says that the
+        # agents run with no stop, and row 5 says that the cards come at the
+        # end. Row 5 was "show one card per variable". Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        for piece in [*counts, *textwrap.wrap(limit, 60),
+                      *textwrap.wrap(NO_STOP_ROW, 60)]:
             s.dim(piece, 7)
         self.row(4, "calculate and check", s.c("dim", "free, local Python"),
                  width=width)
-        self.row(5, "show one card per variable", s.c("dim", "free"), width=width)
+        self.row(5, "show all cards at the end", s.c("dim", "free"), width=width)
         # CHANGED (2026-10-01, B2 new constructions): the B2 waiting line is
         # gone. One dim line names the automatic variables, which code computes
         # after their parent (B2 plan, section 3.4).
@@ -1005,9 +1015,13 @@ class PlanPage:
                 s.dim(piece)
         if scan.all_decided:
             s.line(ALL_DECIDED)
+        # CHANGED (2026-10-26, cards at the end): an open card whose fill is
+        # saved (resume_scan.filled) counts as a decided card here, so a
+        # resume after the fills of the whole run counts no fill for it.
         left = session_limits.requests_left(
             schema_catalog.AGENTS,
-            {agent.code: (*agent.decided, *self._kept_cards(scan, agent))
+            {agent.code: (*agent.decided, *getattr(agent, "filled", ()),
+                          *self._kept_cards(scan, agent))
              for agent in scan.agents},
             {agent.code for agent in scan.agents if agent.saved_find})
         s.dim(REQUESTS_LEFT.format(count=left) if left else NO_REQUEST_LEFT)

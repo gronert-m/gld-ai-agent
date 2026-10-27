@@ -29,6 +29,12 @@ survey. The lstatus-only default goes." The plan page shows the run page
   revision). Three consecutive no-progress responses stop any session. [a] and [k] move to the next card, end-of-input pauses the review,
   and [s] on a model card opens a conversation with its agent (B4b item 13).
   One summary line ends the run.
+  CHANGED (2026-10-26, cards at the end): the 9 agents run their finds and
+  fills one after the other with no stop, and all cards come after the last
+  agent, in agent order. A later agent uses the proposals of the earlier
+  agents where it used their approvals. Each card executes and checks with
+  the approvals of the cards before it. Owner, 2026-10-26: "all the
+  proposals, all the variable cards would just happen in the end".
   ``--plan-only`` previews this scope, confirms the dataset on yes, and
   stops before building a payload or starting a model. Without an assembled
   dataset on the page, the command prints NO_DATASET, saves nothing and
@@ -622,7 +628,11 @@ def continue_with_run(
 
     CHANGED (2026-10-01, B4a item 6): the start check asks the
     questionnaire question first. A stop there returns 0 and starts no
-    paid step. Owner, 2026-10-01: "separate prompt"."""
+    paid step. Owner, 2026-10-01: "separate prompt".
+
+    CHANGED (2026-10-26, cards at the end): survey_run.run runs the finds
+    and fills of the 9 agents first, then all cards. The code here does not
+    change."""
     import run_start  # noqa: PLC0415
     import schema_catalog  # noqa: PLC0415
     import survey_run  # noqa: PLC0415

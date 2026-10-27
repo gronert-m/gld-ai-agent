@@ -526,9 +526,16 @@ def _batch_dependency_context(shared: Mapping[str, Any]) -> dict[str, tuple[str,
     The names come from the hash-checked shared payload, never from a model
     proposal. Variables without an approval when that payload was built are
     the only variables whose saved proposal may carry a ``DRAFT`` pin.
+
+    CHANGED (2026-10-26, cards at the end): the payload of another agent
+    gives its ``deferred_dependencies`` (the whole run): the variables of
+    the earlier agents with no decision when the payload was built. A
+    proposal may name them with a ``DRAFT`` pin. A
+    payload with no such field gives {} as before. Owner, 2026-10-26: "all
+    the proposals, all the variable cards would just happen in the end".
     """
     if shared.get("section") != "TIER1":
-        return {}
+        return _deferred_context(shared)
     assigned = shared.get("assigned_variables")
     approved = shared.get("approved_dependencies")
     if not isinstance(assigned, list) or not assigned \
@@ -540,6 +547,34 @@ def _batch_dependency_context(shared: Mapping[str, Any]) -> dict[str, tuple[str,
         "allowed_batch_variables": tuple(assigned),
         "deferred_dependencies": tuple(
             name for name in assigned if name not in approved),
+    }
+
+
+def _deferred_context(shared: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """The trusted acceptance context of the deferred dependencies of an
+    agent payload, or {} when it has none (Added 2026-10-26, cards at the
+    end). Each name must be a variable of an agent before the agent of the
+    payload, with no approval and no task in the payload."""
+    if "deferred_dependencies" not in shared:
+        return {}
+    import schema_catalog  # noqa: PLC0415
+
+    names = shared.get("deferred_dependencies")
+    assigned = shared.get("assigned_variables")
+    approved = shared.get("approved_dependencies")
+    codes = [agent.code for agent in schema_catalog.AGENTS]
+    section = shared.get("section")
+    earlier = {name for agent in schema_catalog.AGENTS[:codes.index(section)]
+               for name in agent.variables} if section in codes else set()
+    if not isinstance(names, list) or not names \
+            or not all(isinstance(name, str) and name in earlier for name in names) \
+            or len(set(names)) != len(names) \
+            or not isinstance(assigned, list) or not isinstance(approved, Mapping) \
+            or any(name in assigned or name in approved for name in names):
+        raise RunError("The trusted deferred dependency context is incomplete.")
+    return {
+        "allowed_batch_variables": (*names, *assigned),
+        "deferred_dependencies": tuple(names),
     }
 
 

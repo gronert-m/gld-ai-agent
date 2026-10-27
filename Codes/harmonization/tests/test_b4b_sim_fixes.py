@@ -488,8 +488,21 @@ class ThePageTests(rebuild.PausedRunCase):
         # 20, so GEO counts 10 (its fill), EDU, IND, OCC and WAGE count 30,
         # LS counts 50 and JOB counts 40: 10 + 4 * 30 + 50 + 40 = 220. It
         # was 150. Owner, 2026-10-20: "20* and tier 1 200".
-        self.assertIn("at most 220 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-10-26, cards at the end): the first run made the
+        # finds and the fills of all 9 agents before its first card, and
+        # every open card holds its saved fill, so the resumed run makes no
+        # request (resume_scan.filled). The assertion was "at most 220
+        # requests", the finds and the fills of the agents that never ran.
+        # The other direction keeps the maximum: with no saved WAGE payload,
+        # WAGE counts its find (20) and its fill (10). Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        self.assertIn(plan_page.NO_REQUEST_LEFT, self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
+        (self.work / "payloads" / "current-WAGE.json").unlink()
+        code, lines, _held = self.front_door()
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertIn("at most 30 requests for harmonization sessions in this run",
+                      self.stripped(lines))
 
     def test_every_variable_decided_makes_no_request(self):
         ask, lines, _held = self.answers(*rf.card_answers())

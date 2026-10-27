@@ -311,12 +311,20 @@ def policy(answers):
 
 
 def with_lstatus(proposal, opening):
-    """The scope lstatus == 1 with its pin from the opening (invented)."""
+    """The scope lstatus == 1 with its pin from the opening (invented).
+
+    CHANGED (2026-10-26, cards at the end): a payload of the whole run lists
+    an lstatus with no approval yet as a deferred dependency. The scripted
+    agent then sends no pin, as the task tells a model ("Do not invent
+    dependency revisions"), and the transport writes the pin DRAFT. With an
+    approved lstatus the pin comes from the opening, as before. This is a
+    change of the scripted agent only; no assertion changed."""
     pins = opening["shared_payload"]["approved_dependencies"]
     proposal["scope"]["applies_if"] = {"input": {"gld_variable": "lstatus"},
                                        "operator": "eq", "value": 1}
     proposal["dependencies"] = ["lstatus"]
-    proposal["dependency_revisions"] = {"lstatus": pins["lstatus"]["result_revision"]}
+    proposal["dependency_revisions"] = (
+        {"lstatus": pins["lstatus"]["result_revision"]} if "lstatus" in pins else {})
     return proposal
 
 

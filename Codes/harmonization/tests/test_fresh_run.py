@@ -139,7 +139,16 @@ class TheListTests(FreshCase):
         self.assertIn("DEM   1 approved card, 5 unresolved, 1 saved find, 1 saved fill",
                       stripped)
         self.assertIn("GEO   0 approved cards, 1 saved find, 1 saved fill", stripped)
-        self.assertIn("No saved work for EDU, LS, JOB, IND, OCC and WAGE.", stripped)
+        # CHANGED (2026-10-26, cards at the end): the first run made the finds
+        # and the fills of all 9 agents before its first card, so the list
+        # names the saved work of the six later agents too (LS has its saved
+        # extract and its saved find). The assertion was the line "No saved
+        # work for EDU, LS, JOB, IND, OCC and WAGE." Owner, 2026-10-26: "all
+        # the variable cards would just happen in the end".
+        self.assertIn("LS    0 approved cards, 2 saved finds, 1 saved fill", stripped)
+        for code in ("EDU", "JOB", "IND", "OCC", "WAGE"):
+            self.assertIn(f"{code:<5} 0 approved cards, 1 saved find", stripped)
+        self.assertNotIn("No saved work", "\n".join(lines))
         self.assertIn(fresh_run.FIRST_RUN.format(
             count=f"{session_limits.max_requests():,}"), "\n".join(lines))
         self.assertIn(fresh_run.PROMPT + "no", lines)
@@ -350,8 +359,14 @@ class TheFirstRunTests(FreshCase):
         self.assertNotIn("Continue where you left off", text)
         self.assertIn("Type yes to run the 9 agents in order", text)
         self.assertNotIn("replaying, free", text)
-        self.assertEqual(["SUR", "DEM", "GEO"], script.sections("section_find_task"))
-        self.assertEqual(["DEM", "GEO"], script.sections("section_fill_task"))
+        # CHANGED (2026-10-26, cards at the end): the run makes the finds and
+        # the fills of all 9 agents before its first card, so every find and
+        # the LS fill run before the pause at subnatid1. The assertions were
+        # the finds ["SUR", "DEM", "GEO"] and the fills ["DEM", "GEO"]. The
+        # rule stays: every find and fill is paid again, with no replay.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+                         script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
         # CHANGED (2026-10-02, card titles): the card title is
         # rf.plain_title([...]), for example "Demography (DEM) 1/5 - age", and
         # was "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner,
@@ -887,8 +902,13 @@ class TheHeldFolderTests(FreshCase):
         self.assertNotIn("-- the saved run", text)
         self.assertNotIn("Continue where you left off", text)
         self.assertNotIn("replaying, free", text)
-        self.assertEqual(["SUR", "DEM", "GEO"], script.sections("section_find_task"))
-        self.assertEqual(["DEM", "GEO"], script.sections("section_fill_task"))
+        # CHANGED (2026-10-26, cards at the end): every find and the LS fill
+        # run before the first card. The assertions were the finds ["SUR",
+        # "DEM", "GEO"] and the fills ["DEM", "GEO"]. The DEM fill of age
+        # still runs again.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+                         script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
         self.assertIn(rf.plain_title(["age"]), text)
         # A new attempt of age is in the folder, next to the old ones.
         attempts = sorted(path.name for path in (self.age / "attempts").iterdir())

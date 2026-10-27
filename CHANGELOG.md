@@ -20,6 +20,68 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The whole run fills every agent first and shows all cards at the end (hash: pending)
+
+What changed: the whole run (`harmonization "<survey>"` with no
+`--section` and no `--tier`) still has its 9 agents and their 9 separate
+finds and fills, in the same order. But no card shows between the agents
+now. The finds and the fills of the 9 agents run one after the other, and
+then all the cards come, in the order of before: agent by agent, and each
+**automatic variable** after its parent.
+
+- A later agent works from the open variables of the earlier agents where
+  it worked from their approvals. Its payload lists them as **deferred
+  dependencies**, so its fill may name such a variable (for example
+  lstatus for the main job agent). Code binds that name to the approved
+  result when the card shows. Tier 1 used the same rule for its second
+  fill. An approval from an earlier run still counts as an approval.
+- An earlier variable with no proposal yet (a "no source" card, a failed
+  find or fill, an unclear key, a stop) is a deferred dependency too. So
+  when [s] on its card gives it an approval, the later cards use that
+  approval, as before. An earlier variable whose card waits for its own
+  parent is no deferred dependency, and its later dependents wait with no
+  model call.
+- When an earlier variable gets [k] (or has no approval for another
+  reason), a later card that holds no proposal (for example "no source")
+  waits for it, with the same card as before the cards came at the end.
+- Each card makes its numbers, its checks and its benchmark comparison at
+  the moment it shows, with the approvals of the cards before it. So when
+  your decision on a card changes a result (for example a change through
+  [s], or the approval of another version), every later card that uses it
+  shows the numbers of your decision. Its record names the approval that it
+  used, so the stale count of the summary stays right. A construction that
+  does not run on the approved parent gets the card of a local failure,
+  and [s] starts a new fill only after the usual "(billable)" key.
+- A stop in the middle (a gateway error or Ctrl-C) resumes at the agent
+  where it stopped. The saved finds and fills are not paid again. A fill
+  that reaches its request limit does not stop the run, as before: each
+  variable that it left open gets its card. A resumed run whose fills are
+  all done goes straight to the first card with no decision, and its plan
+  page counts no request for those fills.
+- A yes at the resume question keeps a decided card whose proposal names a
+  deferred dependency. The kept card gets the pin of the kept approval of
+  that parent, with no model request.
+- `--section` runs and `--tier 1` runs do not change.
+
+Why: the owner asked for it on 2026-10-26: "So like all section agents
+would just run all at once rather than stopping. So I just have it all in
+one go rather than just waiting for each section to give me the
+proposals." and "It's not one find for all variables. It's just that you
+have still the 9 agents, like the 9 separate find and fill sessions ...
+And then all the proposals, all the variable cards would just happen in
+the end." To the risk that a later card shows the numbers of an old
+parent: "I think 2 is the relevant one. The stale benchmarks need to be
+updated".
+
+What you will see: one dim line before the first agent, "The 9 agents run
+one after the other, with no stop between them. All cards come after the
+last agent.", and one dim line before the first card, "The 9 agents are
+done. The cards follow in agent order." Row 5 of the plan page says "show
+all cards at the end", and row 3 has the dim line "the agents run one
+after the other, with no stop; all cards come after the last agent". A
+later fill can spend requests on a variable whose parent you then skip:
+its card then waits for that parent.
+
 ## The DATA block shows each dataset again, and a semicolon CSV reads (hash: pending)
 
 What changed: two things.

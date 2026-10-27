@@ -94,6 +94,16 @@ CHANGED (2026-10-20, find limit): the two goldens changed once more. Owner,
 write_golden_files() and checked by diff: only "at most 200" becomes "at
 most 300" (line 12 of the plain file and line 14 of the styled file), and
 the fold does not change.
+
+CHANGED (2026-10-26, cards at the end): the two goldens changed once more.
+Owner, 2026-10-26: "So like all section agents would just run all at once
+rather than stopping" and "all the variable cards would just happen in the
+end". Row 3 has two more dim lines, "the agents run one after the other,
+with no stop; all cards" and "come after the last agent", and row 5 says
+"show all cards at the end" (it said "show one card per variable"). The new
+goldens were made with write_golden_files() and checked by diff: only these
+three lines change (lines 14 to 16 of the plain file and lines 16 to 18 of
+the styled file). The prompt keeps its words.
 """
 from __future__ import annotations
 

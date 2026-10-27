@@ -1545,7 +1545,7 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
                   input_revision: InputRevision, shared_sha: str,
                   contract: Mapping[str, Any], output: Mapping[str, Any],
                   dependencies: Mapping[str, Mapping[str, Any]],
-                  has_questionnaires: bool) -> dict[str, Any]:
+                  has_questionnaires: bool, deferred: bool = False) -> dict[str, Any]:
     structured_routing = variable in schema_catalog.STRUCTURED_ROUTE_VARIABLES
     questionnaire_requirements = {
         "policy": (
@@ -1556,6 +1556,10 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
         "structured_routing": structured_routing,
         "captures": list(QUESTIONNAIRE_CAPTURES),
     }
+    # CHANGED (2026-10-26, cards at the end): a payload of the whole run with
+    # deferred dependencies gets the tier 1 sentence for those names. The
+    # other payloads keep their bytes. Owner, 2026-10-26: "you have still
+    # the 9 agents, like the 9 separate find and fill sessions".
     instructions = [
         f"Prepare exactly one proposal for {variable}.",
         "Follow the contract knowledge and conform to the complete output schema.",
@@ -1565,6 +1569,10 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
          "approval. Do not invent dependency revisions; code binds those "
          "references only after the parent is approved."
          if section == "TIER1" else
+         "A draft may reference a variable in deferred_dependencies before its "
+         "approval. Do not invent dependency revisions; code binds those "
+         "references only after the parent is approved."
+         if deferred else
          "Use only dependencies whose approved revision is present in this task."),
     ]
     if has_questionnaires:
@@ -1853,18 +1861,31 @@ def build_and_persist_payload(
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     on_read: Any = None,
+    deferred_dependencies: Sequence[str] = (),
 ) -> PayloadBuild:
     """Build, validate and atomically publish one section payload revision.
 
     CHANGED (2026-10-20, saved profile): the profile of the dataset comes
     from ``_dataset_profile``, so an unchanged dataset is not read again.
-    ``on_read`` is called just before a full read of the dataset."""
+    ``on_read`` is called just before a full read of the dataset.
+
+    CHANGED (2026-10-26, cards at the end): ``deferred_dependencies`` names
+    the variables of earlier agents with no decision yet (the whole run).
+    The shared payload lists them, and each task gets
+    the tier 1 sentence about a draft parent. With no names, the bytes do
+    not change. A name that is approved or assigned is refused."""
     section = str(section).upper()
     if not _SECTION.fullmatch(section):
         raise PayloadBuildError("The section code is invalid.")
     variables = tuple(dict.fromkeys(str(item) for item in assigned_variables))
     if not variables or any(not item for item in variables):
         raise PayloadBuildError("At least one non-empty assigned variable is required.")
+    deferred = tuple(dict.fromkeys(str(item) for item in deferred_dependencies))
+    if any(not item or item in variables or item in (approved_dependencies or {})
+           for item in deferred):
+        raise PayloadBuildError(
+            "A deferred dependency must be a variable with no approval and no task "
+            "in this payload.")
     inputs = _assembly_inputs(survey_dir, confirmation)
 
     # CHANGED (2026-10-20, saved profile): the row key and the period keys
@@ -1954,6 +1975,8 @@ def build_and_persist_payload(
         dependencies=dependencies,
         assembly=assembly,
     )
+    if deferred:
+        shared["deferred_dependencies"] = list(deferred)
     _validate("shared", shared)
     shared_bytes = _json_bytes(shared)
     shared_sha = _sha256(shared_bytes)
@@ -1976,6 +1999,7 @@ def build_and_persist_payload(
             dependencies=dependencies,
             has_questionnaires=bool(questionnaires.get("documents")
                                     or questionnaires.get("files")),
+            deferred=bool(deferred),
         )
         _validate("task", task)
         artifacts[f"tasks/{variable}.json"] = _json_bytes(task)

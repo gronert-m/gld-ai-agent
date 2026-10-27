@@ -11,8 +11,10 @@
 11:23:45      occupation 3 by model and 1 by code, wage 2 variables
 11:23:45      each agent: one questionnaire read and one fill; at most 300
 11:23:45      requests in all for harmonization sessions
+11:23:45      the agents run one after the other, with no stop; all cards
+11:23:45      come after the last agent
 11:23:45 4  calculate and check              free, local Python
-11:23:45 5  show one card per variable       free
+11:23:45 5  show all cards at the end        free
 11:23:45 4 automatic variables, by code after their parent
 
 11:23:45 After the last GLD variable, the run automatically creates the draft do-file, checks it in Stata
