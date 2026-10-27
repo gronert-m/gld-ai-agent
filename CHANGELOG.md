@@ -20,6 +20,41 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The card agent works in one session and puts your word first (hash: pending)
+
+What changed: [s] on a card opens one session. The agent reads,
+calculates, answers and changes the card in the same turn. For each step it
+prints a short dim line under the label "agent", for example "Reading Labor
+Form.pdf, page 1" or "Running a cross-tab of Region by Urban_Rural". When
+the runtime accepts a change, the talk shows the words of the agent, then
+"Applying the change...", and the card comes back with its keys. A message
+has no length limit. Each message gets its 10 requests again, and the agent
+can submit and repair as often as it needs inside them. Three requests in a
+row with no progress stop the message, as before. On an unresolved card,
+[s] starts at once with no typed message, and the agent proposes a
+construction that runs. A talk on a card that waits for a parent can change
+the card, and the check of the parent decides. The prompts and the 51 GLD
+contracts now put your instruction first. When the only source of a
+variable differs from the GLD definition, the fill and the card agent use
+it and write the difference as a limitation, which the card shows as a
+flag. The agent marks each part that you directed with the number of your
+message. Code checks only that the number names a message of the talk,
+and a fill with no note cannot mark its own parts.
+
+Why: you asked for a card agent that works like Claude Code ("When I have
+a variable card agent, should be something like you"), and your coding
+comes first ("I'm responsible for harmonization, not you"). On the best
+source: "Let's just have a flag saying that includes bonuses in the
+proposal rather than having no proposal at all."
+
+What you see differently: [s] has no question step before a change, and no
+"Revised ... proposal received" line. The line "A message holds at most
+4,000 characters." never comes. The next run asks the resume question
+once, because the GLD contracts changed, and yes keeps every decided card.
+The checks, the card and the do-file do not read the mark of a part yet. A
+later change makes the checks skip such a part and writes the do-file
+notes.
+
 ## The card screen: the key [m], the end of the run and a clearer layout (hash: pending)
 
 What changed: five things on the screen of a harmonization run.

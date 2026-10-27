@@ -478,9 +478,11 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         # session comes before the change session. The kinds hold one more
         # conversation, and the test reads the change session
         # (geo_run.change_talks). It read self.case.talks(script)[0].
+        # CHANGED (2026-10-27, the card agent): one session again, so the
+        # kinds hold one conversation. Owner, 2026-10-26: "Yes please".
         self.assertEqual(0, code, text)
         self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task", "card_conversation_task"],
+                          "card_conversation_task"],
                          self.kinds(script))
         talk = geo_run.change_talks(script)[0]["opening"]
         self.assertEqual(["Q10"], [item["id"] for item in
@@ -504,9 +506,10 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         # session comes before the change session. The kinds hold one more
         # conversation, and the test reads the change session
         # (geo_run.change_talks). It read self.case.talks(script)[0].
+        # CHANGED (2026-10-27, the card agent): one session again, so the
+        # kinds hold one conversation. Owner, 2026-10-26: "Yes please".
         self.assertEqual(0, code, text)
-        self.assertEqual(["card_conversation_task", "card_conversation_task"],
-                         self.kinds(second))
+        self.assertEqual(["card_conversation_task"], self.kinds(second))
         talk = geo_run.change_talks(second)[0]["opening"]
         self.assertEqual(["Q10"], [item["id"] for item in
                                    talk["evidence"]["questions"]])
@@ -518,16 +521,17 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         script = geo_run.Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        code, lines = self.case.front_door(script, "yes", "s", NOTE, "a", "k")
+        # CHANGED (2026-10-27, the card agent): the find_failed card is an
+        # unresolved card, so [s] starts the resolve turn at once, and no
+        # message is typed: one conversation. The test typed NOTE and
+        # asserted two conversations. The checks of the evidence are as
+        # before. Owner, 2026-10-26: "Yes please" (on an unresolved card [s]
+        # resolves it).
+        code, lines = self.case.front_door(script, "yes", "s", "a", "k")
         text = "\n".join(lines)
-        # CHANGED (2026-10-08, no word triggers): the talk starts in question
-        # mode, and the scripted agent calls request_change, so a question
-        # session comes before the change session. The kinds hold one more
-        # conversation, and the test reads the change session
-        # (geo_run.change_talks). It read self.case.talks(script)[0].
         self.assertEqual(0, code, text)
-        self.assertEqual(["section_find_task", "card_conversation_task",
-                          "card_conversation_task"], self.kinds(script))
+        self.assertEqual(["section_find_task", "card_conversation_task"],
+                         self.kinds(script))
         self.assertIn(section_run.NO_SAVED_FIND.format(agent="GEO"), lines)
         evidence = geo_run.change_talks(script)[0]["opening"]["evidence"]
         self.assertEqual([], evidence["questions"])

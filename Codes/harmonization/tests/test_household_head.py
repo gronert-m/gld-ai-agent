@@ -724,8 +724,12 @@ class TheMappingTextTests(unittest.TestCase):
         self.assertEqual("User decision", found["other_relatives"]["source_heading"])
         policy = json.loads((schema_catalog.ROOT / "schema-policies.json")
                             .read_text())["relationharm"]
-        self.assertEqual(self.contract()["x-gld"]["semantic_requirements"],
-                         policy["requirements"])
+        # CHANGED (2026-10-27, the card agent): the contract adds the
+        # requirement best_source after the requirements of the policy. It
+        # asserted that the two lists are equal.
+        self.assertEqual([*policy["requirements"],
+                          schema_catalog.BEST_SOURCE_REQUIREMENT],
+                         self.contract()["x-gld"]["semantic_requirements"])
         # The other direction: no text keeps the rule of the linking spouse.
         text = json.dumps(self.contract()["x-gld"]["semantic_requirements"])
         self.assertNotIn("only when the linking spouse", text)
@@ -755,8 +759,10 @@ class TheMappingTextTests(unittest.TestCase):
 
     def test_the_head_rule_replaces_the_rule_of_two_heads(self):
         found = self.requirements()
+        # CHANGED (2026-10-27, the card agent): and best_source, the
+        # requirement that every contract gets.
         self.assertEqual({"country_mapping", "relationship_groups", "other_relatives",
-                          "one_head", "other_members"}, set(found))
+                          "one_head", "other_members", "best_source"}, set(found))
         statement = found["one_head"]["statement"]
         for words in ("do not repair the heads", "exactly one head",
                       "the rank-1 spouse becomes the head",

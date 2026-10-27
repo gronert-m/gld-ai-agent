@@ -188,7 +188,9 @@ class TheSectionRunTests(rf.RunCase):
         self.assertIn("*<_icls_v_>", text)
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual([("question", "icls_v")],
+        # CHANGED (2026-10-27, the card agent): the talk has no mode. It
+        # asserted the mode "question". Owner, 2026-10-26: "Yes please".
+        self.assertEqual([(None, "icls_v")],
                          [(item["opening"].get("mode"), item["opening"]["card"]["variable"])
                           for item in talks])
         self.assertIn("An invented answer of the agent.", text)

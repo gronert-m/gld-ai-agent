@@ -1755,8 +1755,34 @@ def _create_completion(client, kwargs, control, observer, names,
         _waiting(control, 0)
 
 
+def _show_interim(interim, text) -> None:
+    """Give the agent's own text of a reply with tool calls to ``interim``.
+
+    Added (2026-10-27, the card agent). The card talk shows such a text as
+    one status line before the calls run. No hook, an empty text or a hook
+    that fails changes nothing, because the line is only a display."""
+    if interim is None or not str(text or "").strip():
+        return
+    try:
+        interim(str(text))
+    except Exception:  # noqa: BLE001 - the line is only a display
+        pass
+
+
+def _output_text(items) -> str:
+    """The output_text blocks of the message items of a Responses reply."""
+    parts = []
+    for item in items:
+        if getattr(item, "type", None) != "message":
+            continue
+        for block in getattr(item, "content", None) or []:
+            if getattr(block, "type", None) == "output_text":
+                parts.append(getattr(block, "text", "") or "")
+    return "".join(parts)
+
+
 def turn_openai(client, model, messages, tools, dispatch, *, control=None,
-                observer=None, retries=None) -> str:
+                observer=None, retries=None, interim=None) -> str:
     """One user turn against the OpenAI protocol (the bank gateway).
 
     ``messages`` here is OpenAI-shaped: the system prompt is messages[0] and
@@ -1776,6 +1802,10 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
 
     CHANGED (2026-10-03, hotfix): the holder gives each request its own
     retries (_take_server_retry), in place of one budget for the session.
+
+    CHANGED (2026-10-27, the card agent): ``interim``, when given, gets the
+    text of a reply that also holds tool calls, before the calls run. With
+    no hook the turn behaves exactly as before.
     """
     oa_tools = to_openai_tools(tools)
     names = _tool_names(tools)
@@ -1834,6 +1864,10 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                 usage=usage, empty_reply=not msg.content,
                 elapsed_seconds=elapsed, tool_names=names))
             return msg.content or "(the gateway returned an empty reply)"
+        # CHANGED (2026-10-27, the card agent): the agent's own line of a
+        # reply with calls goes to the hook first.
+        if not truncated:
+            _show_interim(interim, msg.content)
         documents = control.pending_documents if control is not None else []
         called = [getattr(getattr(call, "function", None), "name", None)
                   for call in msg.tool_calls]
@@ -1985,7 +2019,8 @@ def _create_response(client, kwargs, control, observer, names,
 
 
 def turn_responses(client, model, state, tools, dispatch, *, control=None,
-                   observer=None, prompt_cache_key=None, retries=None) -> str:
+                   observer=None, prompt_cache_key=None, retries=None,
+                   interim=None) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
@@ -2018,6 +2053,10 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
 
     CHANGED (2026-10-03, hotfix): the holder gives each request its own
     retries (_take_server_retry), in place of one budget for the session.
+
+    CHANGED (2026-10-27, the card agent): ``interim``, when given, gets the
+    output text of a reply that also holds function calls, before the calls
+    run. With no hook the turn behaves exactly as before.
     """
     oa_tools = to_responses_tools(tools)
     names = _tool_names(tools)
@@ -2103,6 +2142,10 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
                 tool_names=names))
             return text or "(the gateway returned an empty reply)"
 
+        # CHANGED (2026-10-27, the card agent): the agent's own line of a
+        # reply with calls goes to the hook first.
+        if not truncated:
+            _show_interim(interim, _output_text(items))
         documents = control.pending_documents if control is not None else []
         called = [getattr(call, "name", None) for call in calls]
         outcomes: list[str] = []
@@ -2425,6 +2468,18 @@ class ChatRunner:
         self._watch["observer"] = observer
         return True
 
+    def set_interim(self, hook) -> bool:
+        """Give ``hook(text)`` the agent's own text of each later reply that
+        also holds tool calls, before the calls run.
+
+        Added (2026-10-27, the card agent): the card talk shows it as a
+        status line. None removes the hook. Returns False when this runner
+        has no holder for it (a custom runner); nothing changes then."""
+        if self._watch is None:
+            return False
+        self._watch["interim"] = hook
+        return True
+
     def set_prep_start(self, started: float) -> bool:
         """Count prep_seconds of request 1 from ``started``, a time on
         start_clock: the start of the session build, or the Enter of an [s]
@@ -2671,9 +2726,11 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
+        # CHANGED (2026-10-27, the card agent): the interim hook of the
+        # runner (set_interim), read at each turn.
         run_turn = lambda text: turn_openai(
             box["client"], model, messages, tools, dispatch, control=control,
-            observer=observed(), retries=watch,
+            observer=observed(), retries=watch, interim=watch.get("interim"),
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -2695,7 +2752,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
             box["client"], model, state, tools, dispatch, control=control,
             observer=observed(),
             prompt_cache_key=watch.get("prompt_cache_key"),
-            retries=watch,
+            retries=watch, interim=watch.get("interim"),
         )
         repair = lambda: repair_responses(state)
 

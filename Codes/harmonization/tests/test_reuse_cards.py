@@ -231,16 +231,20 @@ class ReusedCardTests(ReuseCase):
         # CHANGED (2026-10-08, no word triggers): the talk starts in question
         # mode, and the scripted agent calls request_change, so the kinds
         # hold two conversations. The test asserted one. Both hold the card.
+        # CHANGED (2026-10-27, the card agent): one session again, so one
+        # conversation with no mode, and the line REVISED of the talk. The
+        # test asserted two conversations, the first in question mode, and
+        # "Revised subnatid1 proposal received". Owner, 2026-10-26: "Yes
+        # please" (one session).
         kinds = [item.get("kind") for item in script.sessions]
-        self.assertEqual(["card_conversation_task", "card_conversation_task"],
-                         kinds)
-        self.assertEqual("question", script.sessions[0]["opening"]["mode"])
-        opening = script.sessions[1]["opening"]
+        self.assertEqual(["card_conversation_task"], kinds)
+        opening = script.sessions[0]["opening"]
+        self.assertNotIn("mode", opening)
         self.assertEqual("subnatid1", opening["card"]["variable"])
         task = self.task("subnatid1")
         self.assertEqual("card-conversation", task["agent"])
         self.assertNotEqual("reused", task.get("origin"))
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn("Applying the change...", text)
         self.assertIn("subnatid1 approved", text)
         self.assertEqual("reused", self.task("urban")["origin"])
 

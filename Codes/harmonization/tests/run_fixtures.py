@@ -353,8 +353,9 @@ class RunScript:
         # mode calls request_change, and the agent of change mode submits.
         # Before, the words of the note opened change mode at once. Owner,
         # 2026-10-08: "please no word triggers...".
-        if first.get("mode") == "question":
-            return [CHANGE_REQUEST]
+        # CHANGED (2026-10-27, the card agent): the talk has one session
+        # with no modes, so the scripted agent submits at once. The step of
+        # request_change is gone. Owner, 2026-10-26: "Yes please".
         variable = first["card"]["variable"]
         return [("submit_variable_proposal",
                  {"variable": variable,
@@ -373,16 +374,19 @@ CHANGE_REQUEST = ("request_change", {"reason": "the person asks for a change"})
 def change_then(turns):
     """The talk turns of a test of the change session: the agent of
     question mode calls request_change, and ``turns(opening, first)`` gives
-    the calls of the change session. Every talk starts in question mode."""
-    def talk(opening, first):
-        if first.get("mode") == "question":
-            return [CHANGE_REQUEST]
-        return turns(opening, first)
-    return talk
+    the calls of the change session. Every talk starts in question mode.
+
+    CHANGED (2026-10-27, the card agent): the talk has one session with no
+    modes, so the helper loses the step of request_change and gives the
+    calls of ``turns`` for every turn. The tests that use it keep their
+    assertions. Owner, 2026-10-26: "Yes please"."""
+    return turns
 
 
 def change_talks(script):
-    """The card conversations in change mode: their opening has no mode."""
+    """The card conversations in change mode: their opening has no mode.
+    CHANGED (2026-10-27, the card agent): no opening has a mode now, so this
+    is every conversation."""
     return [item for item in script.sessions
             if item.get("kind") == "card_conversation_task"
             and "mode" not in (item.get("opening") or {})]

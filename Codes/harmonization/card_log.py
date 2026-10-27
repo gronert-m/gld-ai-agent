@@ -85,6 +85,17 @@ revision_accepted waits for the result of the revised attempt
 (release_revision). Its event id is the stable id of acceptance.json, so a
 merge keeps one copy. ``--show VARIABLE`` prints the history of one card
 in plain words (history_lines). It is free and read only.
+
+CHANGED (2026-10-27, the card agent). Owner, 2026-10-26: "Don't add a check
+on what I'm saying." The talk has no length cap now, but the schema keeps a
+person_message text to 4,000 characters (MESSAGE_PART). So a longer message
+goes into several person_message events, in order, with "part" and
+"parts", and no text is cut (message_parts). The rebuild splits a long
+human_review_feedback in the same way. The resolve turn of an unresolved
+card has no typed message, so it writes no person_message, and its
+revision_accepted gives the sentence of the agent or RESOLVE_REASON. The
+field ``mode`` stays "change" for every message of the talk, so the readers
+of the log do not change.
 """
 from __future__ import annotations
 
@@ -170,6 +181,11 @@ REASON_FIELD = "reason_for_change"
 REASON_AGENT = "agent"
 REASON_PERSON = "person_message"
 MAX_REASON_CHARS = 4000
+# CHANGED (2026-10-27, the card agent): the longest text of one
+# person_message event (the schema), and the reason of an accepted revision
+# of the resolve turn that has no sentence of the agent.
+MESSAGE_PART = 4000
+RESOLVE_REASON = "The agent settled the issues of the unresolved card."
 MISSING_TEXT = ". missing"
 KEEP_TEXT = "keep the source code"
 OUTSIDE_TEXT = "outside the codes"
@@ -415,9 +431,20 @@ class TalkLog:
         return self.append(item)
 
     def message(self, mode: str, text: str) -> bool:
-        """person_message: one message that the person typed, in full."""
-        return self.write("person_message", "person",
-                          {"mode": str(mode), "text": str(text)})
+        """person_message: one message that the person typed, in full.
+
+        CHANGED (2026-10-27, the card agent): a message of more than
+        MESSAGE_PART characters gives one event for each part
+        (message_parts), with "part" and "parts". True when every part is
+        written."""
+        parts = message_parts(text)
+        written = True
+        for number, part in enumerate(parts, start=1):
+            payload: dict[str, Any] = {"mode": str(mode), "text": part}
+            if len(parts) > 1:
+                payload.update(part=number, parts=len(parts))
+            written = self.write("person_message", "person", payload) and written
+        return written
 
     def reply(self, mode: str, text: str, tools: Sequence[str],
               spent: Mapping[str, Any] | None) -> bool:
@@ -440,6 +467,23 @@ class TalkLog:
             screen.dim(FAILED_LINE)
         except Exception:  # noqa: BLE001 - the line is only a display
             pass
+
+
+def message_parts(text: Any, size: int = MESSAGE_PART) -> list[str]:
+    """The text in parts of at most ``size`` characters, in order. Added
+    (2026-10-27, the card agent). A part ends at a space or a line end when
+    one is in reach, so a word stays whole. The parts give back the whole
+    text when they are joined, so nothing is cut. A text of ``size`` or
+    fewer characters is one part."""
+    text = str(text)
+    parts: list[str] = []
+    while len(text) > size:
+        cut = max(text.rfind(" ", 0, size + 1), text.rfind("\n", 0, size + 1))
+        cut = cut + 1 if cut > 0 else size
+        parts.append(text[:cut])
+        text = text[cut:]
+    parts.append(text)
+    return [part for part in parts if part] or [text]
 
 
 def _reply_object(reply: Any) -> dict[str, Any]:
@@ -792,7 +836,7 @@ def _read_object(path: Path) -> dict[str, Any] | None:
 
 
 def revision_event(log: TalkLog, attempt_root: Path | str, *,
-                   reason: str | None, last_message: str,
+                   reason: str | None, last_message: str | None,
                    spent: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The revision_accepted event of a revision that the runtime accepted
     in ``attempt_root``, with the card attempt of ``log`` as its parent, or
@@ -803,7 +847,14 @@ def revision_event(log: TalkLog, attempt_root: Path | str, *,
     "person_message". changed is exact_changes of the two proposal.json
     files. The event id is the stable id of acceptance.json, as the
     rebuild gives it, so a merge keeps one copy. moved comes at
-    release_revision, after the result exists."""
+    release_revision, after the result exists.
+
+    CHANGED (2026-10-27, the card agent): ``last_message`` is None in the
+    resolve turn, which has no typed message. The reason is then the
+    sentence of the agent, else RESOLVE_REASON, with reason_source "agent".
+    A last message of more than MAX_REASON_CHARS characters gives no
+    reason_for_change, because the schema holds no longer reason; the
+    person_message events keep the whole message."""
     attempt_root = Path(attempt_root)
     try:
         data = (attempt_root / "acceptance.json").read_bytes()
@@ -828,12 +879,14 @@ def revision_event(log: TalkLog, attempt_root: Path | str, *,
     text = " ".join(str(reason or "").split())
     if text and len(text) <= MAX_REASON_CHARS:
         why, source = text, REASON_AGENT
+    elif last_message is None:
+        why, source = RESOLVE_REASON, REASON_AGENT
     else:
         why, source = str(last_message), REASON_PERSON
-    payload: dict[str, Any] = {
-        "proposal": pointer, REASON_FIELD: why, "reason_source": source,
-        "changed": changed,
-    }
+    payload: dict[str, Any] = {"proposal": pointer}
+    if len(why) <= MAX_REASON_CHARS:
+        payload.update({REASON_FIELD: why, "reason_source": source})
+    payload["changed"] = changed
     if spent is not None:
         payload["cost"] = dict(spent)
     moment = parse_time(acceptance.get("accepted_at_utc"))
@@ -1344,10 +1397,21 @@ class _Builder:
             else:
                 on, on_parent = attempt.id, parent
                 payload = {"mode": "note", "text": feedback}
-            self.emit("person_message", "person", **common, attempt_id=on,
-                      parent=on_parent,
-                      at=self.reader.when(task_path, task.get("started_at_utc")),
-                      source_sha256=self.reader.sha(task_path), payload=payload)
+            # CHANGED (2026-10-27, the card agent): a note of more than
+            # MESSAGE_PART characters gives one event for each part, as the
+            # live log writes it. The first part keeps the id of before.
+            parts = message_parts(feedback)
+            sha = self.reader.sha(task_path)
+            for number, part in enumerate(parts, start=1):
+                held = {**payload, "text": part}
+                if len(parts) > 1:
+                    held.update(part=number, parts=len(parts))
+                self.emit("person_message", "person", **common, attempt_id=on,
+                          parent=on_parent,
+                          at=self.reader.when(task_path, task.get("started_at_utc")),
+                          source_sha256=(sha if number == 1 or sha is None
+                                         else f"{sha}:part{number}"),
+                          payload=held)
 
         cost = self.cost(attempt)
         acceptance = records.get("acceptance.json")
@@ -1755,6 +1819,11 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
     if kind == "person_message":
         lead = {"note": "Your note", "retry": "You asked for a retry"}.get(
             payload.get("mode"), "You said")
+        # CHANGED (2026-10-27, the card agent): a part of a long message
+        # names its number.
+        part, parts = payload.get("part"), payload.get("parts")
+        if isinstance(part, int) and isinstance(parts, int) and parts > 1:
+            lead += f" (part {part} of {parts})"
         return [f"{lead}: {payload.get('text', '')}"]
     if kind == "agent_reply":
         text = _text(payload.get("text"))

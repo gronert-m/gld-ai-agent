@@ -705,32 +705,32 @@ class LaborStatusAgentTests(rf.RunCase):
         # [a]. The test asserted that the lstatus session then got the full
         # questionnaire (READ_FAILED_MESSAGE) after the one read; the
         # lstatus session is gone, and no second read runs.
-        code, lines, _held = self.run_ls(script, "s", NOTE, "a", "k", "k")
+        # CHANGED (2026-10-27, the card agent): the minlaborage card is a
+        # find_failed card, so [s] starts the resolve turn at once, and the
+        # scripted agent submits in it. No message is typed, and one
+        # conversation holds ``resolve``. The test typed NOTE and asserted
+        # two conversations and NOTE as the person_message. The other
+        # checks are as before. Owner, 2026-10-26: "Yes please" (on an
+        # unresolved card [s] resolves it).
+        code, lines, _held = self.run_ls(script, "s", "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(reads))
         self.assertEqual(0, script.kinds().count("section_fill_task"))
         self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
             agent="LS")))
-        # CHANGED (2026-10-08, no word triggers): the talk starts in question
-        # mode, and the scripted agent calls request_change, so a question
-        # session comes before the change session: the test asserted one
-        # conversation and the kinds [read, conversation]. The change
-        # session keeps the other assertions.
-        talks = [item for item in script.sessions
-                 if item["kind"] == "card_conversation_task"]
-        self.assertEqual(2, len(talks))
         talks = rf.change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertNotIn("person_message", talks[0]["opening"])
+        self.assertIn("resolve", talks[0]["opening"])
         self.assertEqual(["minlaborage"], [
             task["variable"] for task in talks[0]["opening"]["tasks"]["variables"]])
         self.assertEqual([], talks[0]["opening"]["evidence"]["questions"])
         self.assertIn("minlaborage approved", text)
         # No second read and no lstatus session.
         self.assertNotIn(OLD_READ_FAILED, text)
-        self.assertEqual(["questionnaire_read_task", "card_conversation_task",
-                          "card_conversation_task"], script.kinds())
+        self.assertEqual(["questionnaire_read_task", "card_conversation_task"],
+                         script.kinds())
 
     def test_a_saved_extract_that_does_not_validate_stops_the_run(self):
         code, _lines, _held = self.run_ls(rf.RunScript(), None)
@@ -892,7 +892,11 @@ class FailedLstatusSessionTests(rf.RunCase):
         # calls request_change first (rf.change_then), and the test reads
         # the change session. It asserted one conversation.
         def change(opening, first):
-            if opening["message_type"] != "card_conversation_task":
+            # CHANGED (2026-10-27, the card agent): the fill_failed card
+            # starts the resolve turn at once, and its scripted agent sends
+            # nothing; NOTE then submits in the same session. The scripted
+            # agent submitted in the opening, which held NOTE before.
+            if "resolve" in opening:
                 return []
             # CHANGED (2026-10-05, option B): the proposal comes from the
             # opening of the conversation (rf.lstatus_proposal); it read the
@@ -916,13 +920,17 @@ class FailedLstatusSessionTests(rf.RunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         self.assertEqual(1, len(self.lstatus_sessions(script)))
+        # CHANGED (2026-10-27, the card agent): one conversation, whose
+        # opening holds ``resolve`` and whose second message is NOTE. The
+        # test asserted two conversations, NOTE as the person_message and
+        # "Revised lstatus proposal received". Owner, 2026-10-26: "Yes
+        # please".
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(2, len(talks))
-        talks = rf.change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
-        self.assertIn("Revised lstatus proposal received", text)
+        self.assertIn("resolve", talks[0]["opening"])
+        self.assertEqual(NOTE, talks[0]["openings"][1]["text"])
+        self.assertIn("Applying the change...", text)
         self.assertIn("set by you in the conversation: " + NOTE, text)
         self.assertIsNone(self.lstatus_origin())
         self.assertIn("LS: 3 approved, 0 skipped, 0 unresolved, 0 open", text)

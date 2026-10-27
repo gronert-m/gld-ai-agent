@@ -862,13 +862,16 @@ class TheConversationTests(unittest.TestCase):
             COMPARE, "yes", QUESTION, "no")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
+        # CHANGED (2026-10-27, the card agent): the one session offers the
+        # submit tool in every message, and request_change is gone. The
+        # test asserted request_change and no submit tool. Owner,
+        # 2026-10-26: "Yes please" (one session).
         compare, plain = offered
         for names in (compare, plain):
             for name in (bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL, bt.SHARES_TOOL,
                          bt.RECORD_TOOL, bt.LOOKUP_TOOL,
-                         card_conversation.CHANGE_TOOL):
+                         "submit_variable_proposal"):
                 self.assertIn(name, names)
-            self.assertNotIn("submit_variable_proposal", names)
         self.assertEqual(2, text.count(stored_compare.CALL_LEAD))
         self.assertEqual(1, text.count(stored_compare.CALL_SKIPPED))
         self.assertNotIn(stored_compare.NOT_STORED, text)
@@ -907,12 +910,17 @@ class TheConversationTests(unittest.TestCase):
         # COMPARE_ONLY (a word of compare); it is now refused with
         # QUESTION_ONLY, because the session is in question mode and the
         # agent did not call request_change. The proposal stays as it is.
+        # CHANGED (2026-10-27, the card agent): code no longer refuses a
+        # submit call in a message that compares. The prompt rule "A
+        # comparison never changes the proposal" holds it, so the scripted
+        # agent of a comparison sends no submit call (compare_turn with no
+        # submit). The test sent one and asserted the refusal QUESTION_ONLY.
+        # The checks that the proposal and the approval do not change are
+        # as before. Owner, 2026-10-26: "Yes please" (one session).
         code, lines, replies, offered, held = self.run_geo(
-            [self.compare_turn(submit=True)], COMPARE, "yes")
+            [self.compare_turn()], COMPARE, "yes")
         self.assertEqual(0, code, "\n".join(lines))
-        # (C) The submit call of a question session is refused.
-        self.assertEqual({"status": "refused", "reason": card_conversation.QUESTION_ONLY},
-                         replies[-1])
+        self.assertFalse(hasattr(card_conversation, "QUESTION_ONLY"))
         self.assertNotIn("Revised urban proposal received", "\n".join(lines))
         attempt = held["attempt"]
         attempts = sorted((self.case.work / "variables" / "urban" / "attempts").iterdir())
@@ -942,8 +950,11 @@ class TheConversationTests(unittest.TestCase):
         code, lines, _replies, offered, _held = self.run_geo(
             [[]], "Recode urban as WDI defines it.")
         self.assertEqual(0, code, "\n".join(lines))
+        # CHANGED (2026-10-27, the card agent): the submit tool comes with
+        # the comparison tools again. It asserted request_change. Owner,
+        # 2026-10-26: "Yes please" (one session).
         self.assertIn(bt.RECORD_TOOL, offered[0])
-        self.assertIn(card_conversation.CHANGE_TOOL, offered[0])
+        self.assertIn("submit_variable_proposal", offered[0])
         self.assertNotIn(stored_compare.QUESTION, "\n".join(lines))
 
     def test_every_message_gets_the_document_tools(self):

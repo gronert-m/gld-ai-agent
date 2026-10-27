@@ -908,6 +908,74 @@ def git_object(rev, path):
     return f'{rev}:{git_path(path)}'
 
 
+# CHANGED (2026-10-27, the card agent): the person's word comes first in
+# every contract. Owner, 2026-10-26: "Override that! I'm already telling you
+# what to do. Don't add a check on what I'm saying. I'm responsible for
+# harmonization, not you." The phrase "User decision record current session
+# overrides" stays, because other tests read it.
+POLICY_PRECEDENCE = (
+    "The instruction of the person on the card, and the person's note in "
+    "human_review_feedback, come first. Requirements marked User decision "
+    "record current session overrides of older guidance. The other "
+    "requirements, the guidance and the cautions guide the agent's own "
+    "proposals. An escalation trigger names a flag for the card. It never "
+    "stops a proposal. The historical construction table is descriptive "
+    "evidence, not permission to weaken GLD definitions.")
+# CHANGED (2026-10-27, the card agent): the best-source rule. Each contract
+# gets it as one more requirement with the heading User decision. Owner,
+# 2026-10-26: "Let's just have a flag saying that includes bonuses in the
+# proposal rather than having no proposal at all." schema-policies.json
+# keeps its bytes. The text is the rule of prompts/section-fill.md.
+BEST_SOURCE_RULE = (
+    "When the only source of a variable differs from the GLD definition, use "
+    "that source. Code the variable from it, and write the difference as a "
+    "limitation: name the GLD rule or the knowledge-page line that the source "
+    "does not meet, and say how the source differs. The card shows the "
+    "limitation as a flag, and the do-file gets it as a note. Leave a variable "
+    "missing only when no source in the data or the documents measures the "
+    "concept. An escalation trigger in the contract guidance is a flag of this "
+    "kind. It never stops a proposal. When a User decision of the contract "
+    "covers the case, the User decision comes first.")
+BEST_SOURCE_REQUIREMENT = {'id': 'best_source', 'statement': BEST_SOURCE_RULE,
+                           'source_heading': 'User decision'}
+# CHANGED (2026-10-27, the card agent): the two generic lines that 40 VAR
+# pages hold in these sections. They told the agent to stop at a mapping
+# with no document. The contract guidance leaves them out; the pages keep
+# them. kb_change skips them when it compares a page with a contract.
+GENERIC_GUIDANCE_LINES = {
+    'Escalation triggers': (
+        'Source categories or units cannot be mapped to the GLD definition '
+        'without an unsupported assumption.',),
+    'Common mistakes': (
+        'Applying an undocumented mapping when the source categories are '
+        'ambiguous.',),
+}
+
+
+def _guidance_text(line):
+    """One guidance line with no bullet mark and one space for each run."""
+    return ' '.join(re.sub(r'^\s*[-*+]\s+', '', str(line or '')).split())
+
+
+def generic_guidance_line(heading, text):
+    """True when ``text`` is a line of GENERIC_GUIDANCE_LINES in the section
+    ``heading``. A bullet mark and the spaces do not count."""
+    return _guidance_text(text) in {
+        _guidance_text(line) for line in GENERIC_GUIDANCE_LINES.get(heading, ())}
+
+
+def contract_guidance(sections):
+    """The guidance of a contract: the page sections with no line of
+    GENERIC_GUIDANCE_LINES. Added (2026-10-27, the card agent)."""
+    kept = {}
+    for heading, text in sections.items():
+        if heading in GENERIC_GUIDANCE_LINES:
+            text = '\n'.join(line for line in str(text).split('\n')
+                             if not generic_guidance_line(heading, line)).strip()
+        kept[heading] = text
+    return kept
+
+
 def load_guidance(variable, sources):
     import yaml
     path = git_path(sources['files'][variable])
@@ -1116,7 +1184,12 @@ def definitions(variable, value):
         input_kinds.insert(1, 'question_id')
     input_ref = {'oneOf': [obj({key: TEXT}) for key in input_kinds]}
     conditions = condition_forms(ref('input'), ref('condition'))
-    evidence_kinds = ['questionnaire','profile','codebook','survey_document','gld_rule','metadata']
+    # CHANGED (2026-10-27, the card agent): person_instruction marks a part
+    # that a message of the person directed. Its reference is "message n".
+    # The transport refuses it in a session with no person
+    # (proposal_transport._person_evidence).
+    evidence_kinds = ['questionnaire','profile','codebook','survey_document','gld_rule','metadata',
+                      PERSON_INSTRUCTION]
     evidence = obj({'id': TEXT, 'kind': {'enum':evidence_kinds},
                     'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
                     'quote': {'type':['string','null']}})
@@ -1289,6 +1362,25 @@ def household_fill_shape():
         'value.'))
 
 
+# CHANGED (2026-10-27, the card agent): the evidence kind of a part that the
+# person directed, and the unmapped value that keeps a source code with no
+# mapping row.
+PERSON_INSTRUCTION = 'person_instruction'
+KEEP_UNMAPPED = 'preserve_nonmissing_source'
+
+
+def unmapped_schema(variable):
+    """The schema of ``unmapped`` of a recode (Added 2026-10-27, the card
+    agent). The schema allows KEEP_UNMAPPED for every variable, so the
+    output schemas change once. validate_proposal still refuses it where
+    recode_unmapped_rule gives missing_and_flag. A later build lets a
+    construction that the person directed keep it."""
+    rule = recode_unmapped_rule(variable)
+    if rule == KEEP_UNMAPPED:
+        return {'const': rule}
+    return {'enum': [rule, KEEP_UNMAPPED]}
+
+
 def recode_unmapped_rule(variable):
     """The rule for a recode row with no mapping, from the output schema.
 
@@ -1427,7 +1519,8 @@ def strategy_shapes(variable, policy=None):
                                           'conversion':{'enum':direct_copy_conversions}}),
         'recode_or_standardize':shape('recode_or_standardize',{'source_id':TEXT,
             'mapping':arr(obj({'source_codes':arr(SCALAR,1),'target':ref('value'),'evidence_refs':refs(1)}),1),
-            'unmapped':{'const':recode_unmapped_rule(variable)}}),
+            # CHANGED (2026-10-27, the card agent): unmapped_schema.
+            'unmapped':unmapped_schema(variable)}),
         'multi_question_construction':shape('multi_question_construction',{
             'routes':arr(ref('route'),1), 'assignment_policy':{'const':'first_conclusive_route'},
             'otherwise':{'const':'unresolved_missing'}, 'unknown_conditions':{'const':'preserve_unknown'}}),
@@ -2151,9 +2244,13 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'related_variables_semantics':'Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.',
             'source_binding_policy':metadata.get('binding'), 'family':policy['family'],
             'literal_constraint_basis':policy.get('literal_constraints'),
-            'policy_precedence':'Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.',
-            'allowed_strategies':policy['strategy_notes'], 'semantic_requirements':policy['requirements'],
-            'guidance':sections,'cautions':policy['cautions'], 'historical_observations':table_row,
+            # CHANGED (2026-10-27, the card agent): POLICY_PRECEDENCE puts the
+            # person first, each contract gets BEST_SOURCE_REQUIREMENT, and
+            # the guidance has no line of GENERIC_GUIDANCE_LINES.
+            'policy_precedence':POLICY_PRECEDENCE,
+            'allowed_strategies':policy['strategy_notes'],
+            'semantic_requirements':[*policy['requirements'], dict(BEST_SOURCE_REQUIREMENT)],
+            'guidance':contract_guidance(sections),'cautions':policy['cautions'], 'historical_observations':table_row,
             'enforcement_note':'Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.'}}
     if metadata_overrides:
         contract['x-gld']['guidance_metadata_overrides'] = metadata_overrides
@@ -2391,6 +2488,18 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
     Draft7Validator(schema).validate(proposal)
+    # CHANGED (2026-10-27, the card agent): the output schema allows
+    # KEEP_UNMAPPED for every recode (unmapped_schema). The rule of the
+    # variable still decides here, as the schema decided before, and the
+    # refusal is repairable.
+    construction=proposal.get('construction')
+    if (isinstance(construction,dict)
+            and construction.get('strategy')=='recode_or_standardize'
+            and 'unmapped' in construction
+            and construction['unmapped']!=recode_unmapped_rule(variable)):
+        _refuse('The recode keeps a code with no mapping row',[('construction','unmapped')],(),
+                'Set unmapped to '+recode_unmapped_rule(variable)
+                +': a code with no mapping row stays missing')
     # CHANGED (2026-10-20, no quote rule): the flags of a check that does not
     # refuse, for the card. Each item holds a kind, a column, the locations
     # and a plain text.

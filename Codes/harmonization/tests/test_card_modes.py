@@ -16,6 +16,12 @@ word of a message picks the mode: every talk starts in question mode, and
 the agent calls request_change for a change. TheWordSortingTests tested
 message_mode, which is gone; TheStartTests replaces it. Each changed test
 says what it asserted before.
+
+CHANGED (2026-10-27, the card agent). Owner, 2026-10-26: "Yes please" to
+one session with no modes. The 11 tests of the two modes are gone (the
+notes in their place name them). The file keeps the test of the word
+rules, the 3 tests of the token question and the 4 tests of the column
+names. test_card_agent.py tests the one session.
 """
 from __future__ import annotations
 
@@ -161,67 +167,14 @@ class TheStartTests(ModeCase):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(benchmark_tools, name))
 
-    def test_every_message_starts_in_question_mode(self):
-        # (W) A change, a question, a comparison and a message with no
-        # special word all open question mode first.
-        for message in (NOTE, QUESTION, "Compare the urban share with WDI and use it.",
-                        NO_WORDS):
-            with self.subTest(message=message):
-                script = Script()
-                script.talk_with = lambda opening, first: []
-                script.talk_reply = REPLY
-                code, lines, text = self.fresh_geo(script, "yes", "s", message,
-                                                   "", "a", "a")
-                self.assertEqual(0, code, text)
-                talks = self.talks(script)
-                self.assertEqual(1, len(talks))
-                self.assertEqual("question", talks[0]["opening"]["mode"])
-
-    def test_a_message_with_no_special_word_gets_every_tool(self):
-        # (W) The document tools, the search tools of the comparison and
-        # request_change come with a message that names none of them, and
-        # with a message that names them all.
-        offered = []
-        for message in (NO_WORDS, "Look up the questionnaire, compare it with "
-                                  "ILOSTAT, and show the 2022 do-file."):
-            script = Script()
-            script.talk_with = lambda opening, first: []
-            script.talk_reply = REPLY
-            code, lines, text = self.fresh_geo(script, "yes", "s", message, "",
-                                               "a", "a")
-            self.assertEqual(0, code, text)
-            talk = self.talks(script)[0]
-            names = talk["offered"][0]
-            self.assertEqual(sorted(tool["name"] for tool in talk["tools"]),
-                             sorted(names))
-            for name in ("search_questionnaire", "read_questionnaire_pages",
-                         benchmark_tools.SEARCH_ILOSTAT_TOOL,
-                         benchmark_tools.SEARCH_WDI_TOOL,
-                         card_conversation.CHANGE_TOOL,
-                         section_session.SUMMARY_TOOL):
-                with self.subTest(message=message, name=name):
-                    self.assertIn(name, names)
-            offered.append(sorted(names))
-        # Both messages get the same tools.
-        self.assertEqual(offered[0], offered[1])
-
-    def test_a_question_with_change_words_does_not_change_the_card(self):
-        # (C) The words "set", "use" and "should be" no longer open change
-        # mode. The agent answers the question, so no change session starts
-        # and the card keeps its one attempt.
-        script = Script()
-        script.talk_with = lambda opening, first: []
-        script.talk_reply = REPLY
-        code, lines, text = self.run_geo(script, "yes", "s", WORDY_QUESTION,
-                                         "", "a", "a")
-        self.assertEqual(0, code, text)
-        talks = self.talks(script)
-        self.assertEqual(1, len(talks))
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertFalse(any(card_conversation.CHANGE_SENT in line for line in lines))
-        self.assertNotIn("Revised subnatid1 proposal received", text)
-        self.assertEqual(1, len(self.attempts("subnatid1")))
-        self.assertNotIn(stored_compare.QUESTION, text)
+    # CHANGED (2026-10-27, the card agent): the tests
+    # test_every_message_starts_in_question_mode,
+    # test_a_message_with_no_special_word_gets_every_tool and
+    # test_a_question_with_change_words_does_not_change_the_card are gone.
+    # They tested question mode and request_change, which the owner
+    # removed with the one session ("Yes please"). test_card_agent.py
+    # tests that every message gets every tool and that a question keeps
+    # the card.
 
 
 class _NoNetwork:
@@ -291,254 +244,13 @@ class TheTokenQuestionTests(ModeCase):
         self.assertEqual("found", found.get("status"), found)
 
 
-class TheQuestionModeTests(ModeCase):
-    def test_a_question_opens_question_mode_with_no_schema_and_no_contract(self):
-        script = Script()
-        script.talk_with = lambda opening, first: []
-        script.talk_reply = REPLY
-        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
-        self.assertEqual(0, code, text)
-        talk = self.talks(script)[0]
-        opening = talk["opening"]
-        self.assertEqual(QUESTION_KEYS, list(opening))
-        self.assertEqual("question", opening["mode"])
-        self.assertEqual(QUESTION, opening["person_message"])
-        self.assertEqual("subnatid1", opening["card"]["variable"])
-        self.assertEqual(self.run_columns(), opening["column_names"])
-        self.assertIn("Region", opening["column_names"])
-        sent = json.dumps(opening)
-        for absent in ("output_schemas", "contract", "packing_rule",
-                       "knowledge", "executable_strategies"):
-            self.assertNotIn(f'"{absent}"', sent)
-        for absent in ("evidence", "shared_payload", "tasks"):
-            self.assertNotIn(absent, opening)
-        # The short prompt, and no fill rule.
-        system = talk["system"]
-        self.assertIn("You cannot change the proposal.", system)
-        self.assertNotIn(section_session.FILL_PROMPT.read_text(
-            encoding="utf-8").splitlines()[0], system)
-        self.assertIn("`request_change`", system)
-        # The data tools and request_change; no submit and no repair tool.
-        names = [tool["name"] for tool in talk["tools"]]
-        self.assertIn(card_conversation.CHANGE_TOOL, names)
-        self.assertIn("read_column_profiles", names)
-        self.assertIn(section_session.SUMMARY_TOOL, names)
-        self.assertFalse(set(names) & card_conversation.CHANGE_TOOLS)
-        self.assertEqual([], column_lists(talk["tools"], self.run_columns()))
-        self.assertEqual(1, len(self.attempts("subnatid1")))
-
-    def test_a_change_opens_change_mode_with_the_full_context(self):
-        # CHANGED (2026-10-08, no word triggers): NOTE opened change mode at
-        # once, and the test asserted one session. NOTE now opens question
-        # mode, the scripted agent calls request_change
-        # (test_section_run.Script), and the second session is the change
-        # session with the full context.
-        script = Script()
-        code, lines, text = self.run_geo(script, "yes", "s", NOTE, "a", "a")
-        self.assertEqual(0, code, text)
-        talks = self.talks(script)
-        self.assertEqual(2, len(talks))
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertIn(card_conversation.CHANGE_SENT, text)
-        talks = talks[1:]
-        opening = talks[0]["opening"]
-        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
-                         list(opening))
-        self.assertIn("output_schemas", opening["tasks"])
-        self.assertIsNotNone(opening["tasks"]["variables"][0]["contract"])
-        self.assertIn("columns", opening["evidence"])
-        self.assertNotIn("mode", opening)
-        self.assertNotIn("You cannot change the proposal.", talks[0]["system"])
-        names = [tool["name"] for tool in talks[0]["tools"]]
-        self.assertTrue(card_conversation.CHANGE_TOOLS <= set(names))
-        self.assertNotIn(card_conversation.CHANGE_TOOL, names)
-        self.assertEqual([], column_lists(talks[0]["tools"], self.run_columns()))
-        self.assertEqual(self.run_columns(), opening["column_names"])
-        self.assertIn("Revised subnatid1 proposal received", text)
-
-
-class TheChangeRequestTests(ModeCase):
-    def script(self):
-        script = Script()
-        script.talk_reply = "Code 3 means Gamma South. I will use that mapping."
-
-        def turns(opening, first):
-            if first.get("mode") == "question":
-                return [(card_conversation.CHANGE_TOOL,
-                         {"reason": "code 3 gets the label Gamma South"})]
-            return [("submit_variable_proposal",
-                     {"variable": "subnatid1",
-                      "proposal": geo.subnatid1_recode()})]
-
-        script.talk_with = turns
-        return script
-
-    def test_a_change_request_opens_change_mode_at_once(self):
-        # CHANGED (2026-10-08): this test was
-        # test_yes_opens_change_mode_with_the_same_message. It typed "yes"
-        # after the token question and asserted the question lines
-        # (CHANGE_LINE, the "about N tokens a request" line, CHANGE_YES).
-        # The owner removed the question ("just send it!!!"), so the change
-        # session starts with no typed yes, and the test asserts that no
-        # question is shown. The rest of the test is the same.
-        script = self.script()
-        code, lines, text = self.run_geo(script, "yes", "s", HIDDEN,
-                                         "a", "a")
-        self.assertEqual(0, code, text)
-        question, change = self.talks(script)
-        self.assertEqual("question", question["opening"]["mode"])
-        self.assertEqual(1, question["requests"])
-        self.assertEqual("noted", question["replies"][0]["status"])
-        self.assertIn(card_conversation.CHANGE_SENT, text)
-        self.assertNotIn("A change sends the full context", text)
-        self.assertNotIn("Type yes to send the message as a change", text)
-        # The handoff now retains the explanation and change reason from
-        # this turn as well as the person's unchanged request.
-        opening = change["opening"]
-        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
-                         list(opening))
-        self.assertEqual(HIDDEN, opening["person_message"])
-        self.assertEqual([{"person_message": HIDDEN, "reply": script.talk_reply,
-                           "agent_change_reason": "code 3 gets the label Gamma South"}],
-                         opening["earlier_messages"])
-        self.assertIn("Revised subnatid1 proposal received", text)
-        self.assertIn("Recalculating and updating the card...", text)
-        self.assertLess(text.index(script.talk_reply),
-                        text.index(card_conversation.CHANGE_SENT))
-        self.assertLess(text.index(card_conversation.CHANGE_SENT),
-                        text.index("Revised subnatid1 proposal received"))
-        task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
-        self.assertEqual(HIDDEN, task["human_review_feedback"])
-        # The message was asked once: code sends it again by itself.
-        self.assertEqual(1, sum(line == ASK + HIDDEN for line in lines))
-
-    # CHANGED (2026-10-08): test_enter_sends_nothing_and_the_question_comes_again
-    # is gone. It typed Enter at the token question of a change and asserted
-    # that nothing was sent. The owner removed that question ("just send
-    # it!!!"), so there is no Enter to type; the test above asserts that the
-    # change session starts at once.
-
-    def test_a_question_with_no_change_request_asks_no_yes(self):
-        script = Script()
-        script.talk_with = lambda opening, first: []
-        script.talk_reply = REPLY
-        code, lines, text = self.run_geo(script, "yes", "s", HIDDEN, "", "a", "a")
-        self.assertEqual(0, code, text)
-        # CHANGED (2026-10-08): CHANGE_LINE and CHANGE_YES are gone with the
-        # token question; a message with no change request shows no
-        # CHANGE_SENT line and starts no second session.
-        self.assertFalse(any(card_conversation.CHANGE_SENT in line for line in lines))
-        self.assertEqual(1, len(self.talks(script)))
-
-    def test_each_mode_offers_its_own_change_tools(self):
-        # CHANGED (2026-10-08, no word triggers): the test also set
-        # _compare_only (a word of compare or benchmark) and asserted that it
-        # took away request_change and the submit tool. The mode is the only
-        # rule now, and every other tool is offered in both modes.
-        session = object.__new__(card_conversation.CardConversation)
-        submit = "submit_variable_proposal"
-        for mode, request, submits in (
-                (card_conversation.QUESTION_MODE, True, False),
-                (card_conversation.CHANGE_MODE, False, True)):
-            with self.subTest(mode=mode):
-                session.mode = mode
-                self.assertEqual(request,
-                                 session._offers(card_conversation.CHANGE_TOOL))
-                self.assertEqual(submits, session._offers(submit))
-                for name in ("search_questionnaire",
-                             benchmark_tools.SEARCH_ILOSTAT_TOOL,
-                             benchmark_tools.RECORD_TOOL,
-                             card_conversation.EARLIER_TOOL):
-                    self.assertTrue(session._offers(name))
-
-    def test_question_mode_refuses_a_submission_and_saves_nothing(self):
-        script = Script()
-        script.talk_with = lambda opening, first: [
-            ("submit_variable_proposal", {"variable": "subnatid1",
-                                          "proposal": geo.subnatid1_recode()})]
-        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "",
-                                         "a", "a")
-        self.assertEqual(0, code, text)
-        talk = self.talks(script)[0]
-        self.assertEqual({"status": "refused",
-                          "reason": card_conversation.QUESTION_ONLY},
-                         talk["replies"][0])
-        self.assertNotIn("Revised subnatid1 proposal received", text)
-        self.assertEqual(1, len(self.attempts("subnatid1")))
-
-
-class TheSwitchTests(ModeCase):
-    def test_a_change_after_a_question_gets_the_earlier_messages_and_variables(self):
-        script = Script()
-
-        def turns(opening, first):
-            # CHANGED (2026-10-08, no word triggers): NOTE opened change mode
-            # by its words. Now the agent of question mode calls
-            # request_change for the second message (NOTE).
-            if first.get("mode") == "question":
-                if opening.get("message_type") == "person_message":
-                    return [(card_conversation.CHANGE_TOOL,
-                             {"reason": "use the region labels"})]
-                return [(section_session.MAKE_TOOL,
-                         {"name": "north", "from": "Region",
-                          "groups": [{"codes": [1, 2], "label": "north"}]})]
-            # The change session can use the temporary variable of the
-            # question session.
-            return [(section_session.CROSSTAB_TOOL,
-                     {"columns": ["tmp_north", "Urban_Rural"]}),
-                    ("submit_variable_proposal",
-                     {"variable": "subnatid1",
-                      "proposal": geo.subnatid1_recode()})]
-
-        script.talk_with = turns
-        script.talk_reply = REPLY
-        message = "Make a group of the regions 1 and 2."
-        code, lines, text = self.run_geo(script, "yes", "s", message, NOTE,
-                                         "a", "a")
-        self.assertEqual(0, code, text)
-        question, change = self.talks(script)
-        self.assertEqual("made", question["replies"][0]["status"],
-                         question["replies"][0])
-        opening = change["opening"]
-        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
-                         list(opening))
-        self.assertEqual([{"person_message": message, "reply": REPLY},
-                          {"person_message": NOTE, "reply": REPLY,
-                           "agent_change_reason": "use the region labels"}],
-                         opening["earlier_messages"])
-        self.assertEqual(NOTE, opening["person_message"])
-        table = change["replies"][0]
-        self.assertNotEqual("refused", table.get("status"), table)
-        self.assertEqual(["tmp_north", "Urban_Rural"], table["columns"])
-        self.assertIn("Revised subnatid1 proposal received", text)
-
-    def test_a_question_after_a_change_stays_in_the_change_session(self):
-        # CHANGED (2026-10-08, no word triggers): NOTE opened change mode by
-        # its words, and the test asserted one session. Now the agent of
-        # question mode calls request_change, and the change session that
-        # follows answers in text. The question after it goes to that change
-        # session, as before.
-        script = Script()
-
-        def turns(opening, first):
-            if first.get("mode") == "question":
-                return [(card_conversation.CHANGE_TOOL,
-                         {"reason": "use the region labels"})]
-            return []
-
-        script.talk_with = turns
-        script.talk_reply = REPLY
-        code, lines, text = self.run_geo(script, "yes", "s", NOTE, QUESTION,
-                                         "", "a", "a")
-        self.assertEqual(0, code, text)
-        talks = self.talks(script)
-        self.assertEqual(2, len(talks))
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        talks = talks[1:]
-        self.assertEqual([*FULL_KEYS[:-1], "earlier_messages", "person_message"],
-                         list(talks[0]["opening"]))
-        self.assertEqual({"message_type": "person_message", "text": QUESTION},
-                         talks[0]["openings"][1])
+# CHANGED (2026-10-27, the card agent): the classes TheQuestionModeTests,
+# TheChangeRequestTests and TheSwitchTests are gone (8 tests). They tested
+# the short opening of question mode, the full opening of change mode,
+# request_change, QUESTION_ONLY, CHANGE_SENT and the switch from a
+# question session to a change session. The owner chose one session
+# ("Yes please"). test_card_agent.py tests the one opening, the question
+# and the change in one turn, and the earlier turns of a later talk.
 
 
 class TheColumnListTests(unittest.TestCase):

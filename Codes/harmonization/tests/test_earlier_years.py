@@ -1193,11 +1193,17 @@ class ConversationGateTests(unittest.TestCase):
         self.assertEqual(0, code, text)
         self.assertEqual(1, talks[0]["requests"])
         self.assertIn(ey.TOOL, script.offered[0])
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertIn(card_conversation.CHANGE_TOOL, script.offered[0])
-        self.assertNotIn("submit_variable_proposal", script.offered[0])
+        # CHANGED (2026-10-27, the card agent): the one session has no mode,
+        # no request_change, and the submit tool in every message. The
+        # opening ends with person_message_number. The test asserted the
+        # mode "question", request_change, no submit tool and person_message
+        # last. Owner, 2026-10-26: "Yes please" (one session).
+        self.assertNotIn("mode", talks[0]["opening"])
+        self.assertFalse(hasattr(card_conversation, "CHANGE_TOOL"))
+        self.assertIn("submit_variable_proposal", script.offered[0])
         # (C) No look-up by code.
-        self.assertEqual("person_message", list(talks[0]["opening"])[-1])
+        self.assertEqual(["person_message", "person_message_number"],
+                         list(talks[0]["opening"])[-2:])
         self.assertNotIn(OLD_PART, talks[0]["opening"])
         self.assertEqual([], talks[0]["replies"])
         self.assertNotIn("Earlier year:", text)
@@ -1253,7 +1259,10 @@ class ConversationGateTests(unittest.TestCase):
         self.assertEqual(0, code, text)
         self.assertEqual([True, True], [ey.TOOL in names for names in script.offered])
         second = talks[0]["openings"][1]
-        self.assertEqual({"message_type": "person_message", "text": ASKED}, second)
+        # CHANGED (2026-10-27, the card agent): a later message holds its
+        # number. Owner, 2026-10-26: "Yes please".
+        self.assertEqual({"message_type": "person_message", "number": 2,
+                          "text": ASKED}, second)
         self.assertEqual(0, text.count(LINE))
 
     def test_compare_with_a_year_offers_every_tool_and_asks_nothing(self):
@@ -1272,9 +1281,12 @@ class ConversationGateTests(unittest.TestCase):
         for name in (section_session.benchmark_tools.SEARCH_ILOSTAT_TOOL,
                      section_session.benchmark_tools.SEARCH_WDI_TOOL):
             self.assertIn(name, offered)
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertIn(card_conversation.CHANGE_TOOL, offered)
-        self.assertNotIn("submit_variable_proposal", offered)
+        # CHANGED (2026-10-27, the card agent): no mode, no request_change,
+        # and the submit tool in every message. It asserted the mode
+        # "question", request_change and no submit tool. Owner, 2026-10-26:
+        # "Yes please" (one session).
+        self.assertNotIn("mode", talks[0]["opening"])
+        self.assertIn("submit_variable_proposal", offered)
         self.assertNotIn(stored_compare.QUESTION, text)
         self.assertNotIn(stored_compare.NOT_STORED, text)
         self.assertEqual(1, talks[0]["requests"])
@@ -1324,10 +1336,13 @@ class ConversationGateTests(unittest.TestCase):
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(talks))
         opening = talks[0]["opening"]
-        self.assertEqual("question", opening["mode"])
+        # CHANGED (2026-10-27, the card agent): the one session has no mode,
+        # and CHANGE_SENT is gone. It asserted the mode "question" and no
+        # CHANGE_SENT. Owner, 2026-10-26: "Yes please" (one session).
+        self.assertNotIn("mode", opening)
         self.assertNotIn(OLD_PART, opening)
         self.assertIn(ey.TOOL, script.offered[0])
-        self.assertNotIn(card_conversation.CHANGE_SENT, text)
+        self.assertFalse(hasattr(card_conversation, "CHANGE_SENT"))
         self.assertEqual(0, text.count(LINE))
 
     def test_a_change_request_keeps_the_tool_in_the_change_session(self):
@@ -1342,22 +1357,22 @@ class ConversationGateTests(unittest.TestCase):
         # asserted the look-up of code (the field earlier_year, year 2022)
         # in both openings and two source lines. The change session now
         # calls the tool itself, and its call gives the one source line.
-        script = SpyScript([[(card_conversation.CHANGE_TOOL,
-                              {"reason": "set the region codes"})], [CALL]])
+        # CHANGED (2026-10-27, the card agent): one session, so the agent
+        # calls the tool in the one session of the change, which has the
+        # tool and the submit tool. The test asserted a question session
+        # with request_change, then a change session, and CHANGE_SENT.
+        # Owner, 2026-10-26: "Yes please" (one session).
+        script = SpyScript([[CALL]])
         code, lines, text, talks = self.run_talk(script, CHANGE)
         self.assertEqual(0, code, text)
-        self.assertEqual(2, len(talks))
-        question, change = (talk["opening"] for talk in talks)
-        self.assertEqual("question", question["mode"])
+        self.assertEqual(1, len(talks))
+        change = talks[0]["opening"]
         self.assertNotIn("mode", change)
         self.assertEqual(CHANGE, change["person_message"])
-        for opening in (question, change):
-            self.assertNotIn(OLD_PART, opening)
-        self.assertIn(card_conversation.CHANGE_SENT, text)
-        self.assertEqual([True, True], [ey.TOOL in names for names in script.offered])
-        self.assertIn(card_conversation.CHANGE_TOOL, script.offered[0])
-        self.assertIn("submit_variable_proposal", script.offered[1])
-        self.assertEqual(2022, talks[1]["replies"][0]["source"]["year"])
+        self.assertNotIn(OLD_PART, change)
+        self.assertEqual([True], [ey.TOOL in names for names in script.offered])
+        self.assertIn("submit_variable_proposal", script.offered[0])
+        self.assertEqual(2022, talks[0]["replies"][0]["source"]["year"])
         self.assertEqual(1, text.count(LINE))
 
     def test_a_call_in_a_message_with_no_year_word_is_answered(self):

@@ -1101,6 +1101,12 @@ class SessionBenchmarks:
             tools.append(report_schema(self.compared, self.reports))
         return tools
 
+    def new_message(self) -> None:
+        """Added (2026-10-27, the card agent): each message of the card talk
+        gets the lookup and report budgets again."""
+        for held in self.state.values():
+            held.lookups, held.report_calls, held.budget_spent = 0, 0, False
+
     def offered(self) -> frozenset[str]:
         return frozenset(tool["name"] for tool in self.schemas())
 

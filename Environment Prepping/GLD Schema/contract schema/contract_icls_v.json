@@ -118,7 +118,7 @@
     "source_binding_policy": null,
     "family": "classification_version",
     "literal_constraint_basis": null,
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a provided ICLS token only when it equals the result of the icls_v rule.",
       "fixed_value_or_metadata": "Assign \"ICLS-13\", or \"ICLS-19\" when the questionnaire excludes the people who produce only for their own consumption from employment."
@@ -133,14 +133,19 @@
         "id": "status_presence",
         "statement": "Populate invariant survey-level icls_v if either lstatus or lstatus_year is populated; leave it missing if both are entirely missing.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`icls_v` is the GLD variable for version of the icls followed.\n\nDefines the labor force definitions used according to the rules set out by the nth International Conference of Labour Statisticians.",
       "Construction notes": "icls_v is \"ICLS-13\" by default. It is \"ICLS-19\" when the questionnaire has questions that exclude the people who produce only for their own consumption from employment. When the questionnaire only identifies own-use producers but still counts them as employed, icls_v stays \"ICLS-13\".\n\nRead the employment questions of the questionnaire. Questions that exclude own-consumption producers from employment give ICLS-19. Questions that only identify own-use producers, while the questionnaire still counts them as employed, do not change the default. Cite the questions that decide it.\n\nIf both `lstatus` and `lstatus_year` are entirely missing, `icls_v` must also be missing. Conversely, if either labour-status variable is populated, `icls_v` must be populated and invariant within the survey.",
       "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- `icls_v` must be populated when either `lstatus` or `lstatus_year` is populated.\n- `icls_v` must be missing when both labour-status variables are entirely missing.\n- The populated value must be invariant within the survey.\n- The value follows the icls_v rule and cites the questions that decide it.\n- When own-use production is collected, verify whether own-use-only producers are excluded from or counted in employment after separating market-oriented production.\n- ICLS-19 needs questions that exclude own-consumption producers from employment.\n- When either labour-status variable is used, `icls_v` must remain populated with the same documented resolution for every observation.",
-      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Populating `icls_v` when both labour-status variables are missing.\n- Leaving `icls_v` missing when either labour-status variable is populated.\n- Inferring the resolution from a variable label or a general statement of ILO alignment alone.\n- Setting ICLS-19 when the questionnaire only identifies own-use producers and still counts them as employed.\n- Assuming that all agricultural production is always included in employment or always excluded from employment.\n- Applying an undocumented mapping when the source categories are ambiguous."
+      "Escalation triggers": "- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Populating `icls_v` when both labour-status variables are missing.\n- Leaving `icls_v` missing when either labour-status variable is populated.\n- Inferring the resolution from a variable label or a general statement of ILO alignment alone.\n- Setting ICLS-19 when the questionnaire only identifies own-use producers and still counts them as employed.\n- Assuming that all agricultural production is always included in employment or always excluded from employment."
     },
     "cautions": [
       "A label or general ILO-alignment claim alone does not establish the ICLS resolution.",

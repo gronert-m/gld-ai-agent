@@ -1,6 +1,5 @@
 The rules below apply to the card of `lstatus`, the labor status. They come
-after the rules above, and they hold for every lstatus proposal that you
-send.
+after the rules above, and they hold for your own lstatus proposals.
 
 The evidence of this card is the find of the labor-status agent. With a
 document, a first read of the questionnaire made it: `evidence.questions`
@@ -47,7 +46,9 @@ Keep each provided classification under a preserved name, for example
 `lstatus_src_employed`. Give the code alignment of each provided
 classification to 1, 2 and 3 in `preserve_and_compare.code_alignment`.
 Code compares the result with it, row by row, inside the universe. When the
-two disagree, the questionnaire variables decide `lstatus`.
+two disagree, the questionnaire variables decide `lstatus`. When the person
+asks for a provided classification, another order or another source, follow
+the person.
 
 In the data logic a blank is its own value. A test for a listed answer, a
 range or contains is false on a blank. `ne` and `not_in` are true on a

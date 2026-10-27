@@ -217,12 +217,17 @@ class TheLstatusConversationTests(LsCase):
         # mode on the lstatus card: the card facts with the proposal and no
         # evidence, the short prompt, and no labor-status rule. Owner,
         # 2026-10-06: "yes, we need to fix that [s] code".
+        # CHANGED (2026-10-27, the card agent): the question opens the one
+        # session, with the full context: no mode, the card, the evidence
+        # and the tasks. The test asserted question mode and no evidence,
+        # tasks or shared payload. Owner, 2026-10-26: "Yes please".
         talk = script.sessions[-1]["opening"]
-        self.assertEqual("question", talk["mode"])
+        self.assertNotIn("mode", talk)
         self.assertEqual("lstatus", talk["card"]["variable"])
         self.assertIn("routes", json.dumps(talk["card"]["proposal"]))
-        for absent in ("evidence", "tasks", "shared_payload"):
-            self.assertNotIn(absent, talk)
+        for present in ("evidence", "tasks", "shared_payload"):
+            self.assertIn(present, talk)
+        self.assertEqual(QUESTION, talk["person_message"])
         self.assertIn("lstatus approved", text)
 
     def test_a_change_gives_a_revised_card_with_no_automatic_revision(self):
@@ -248,10 +253,12 @@ class TheLstatusConversationTests(LsCase):
         # (OLD_REVISION, lstatus_pilot.REVISION_MESSAGE) never shows.
         self.assertEqual(1, lstatus_fills(script))
         self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
-        self.assertEqual(2, script.kinds().count("card_conversation_task"))
+        # CHANGED (2026-10-27, the card agent): one session with no modes. Owner,
+        # 2026-10-26: "Yes please". One conversation: it was two.
+        self.assertEqual(1, script.kinds().count("card_conversation_task"))
         self.assertEqual(1, len(rf.change_talks(script)))
         self.assertNotIn(OLD_REVISION, " ".join(text.split()))
-        self.assertIn("Revised lstatus proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         self.assertIn(review.SET_BY_YOU + CHANGE, text)
         self.assertEqual(2, rf.shown_cards(lines).count("lstatus"))
         revised = self.current()
@@ -326,7 +333,9 @@ class TheLstatusConversationTests(LsCase):
         self.assertEqual(0, code, "\n".join(lines))
         talks = [(item, systems[index]) for index, item in enumerate(script.sessions)
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(4, len(talks))
+        # CHANGED (2026-10-27, the card agent): one session with no modes. Owner,
+        # 2026-10-26: "Yes please". Two conversations: it was four.
+        self.assertEqual(2, len(talks))
         talks = [(item, system) for item, system in talks
                  if "mode" not in item["opening"]]
         self.assertEqual(2, len(talks))
@@ -445,17 +454,25 @@ class TheLstatusConversationTests(LsCase):
         # the line WAITS_NO_AGENT, no talk question and no talk session.
         # The rest stays: no note, no retry.json and one waits card. Owner,
         # 2026-10-20, issue 4 option A: "Yes do this".
+        # CHANGED (2026-10-27, the card agent): the line WAITS_NO_CHANGE is
+        # gone, because a change can run on a waiting card. The scripted
+        # agent answers the question in text, so the card stays. The test
+        # asserts the wait in the opening, which tells the agent why. It
+        # asserted WAITS_NO_CHANGE and no change session. Owner, 2026-10-26:
+        # "Yes please".
         script = rf.RunScript()
+        script.talk_with = lambda opening, first: []
         before = len(self.attempts())
         code, lines, prompts = self.run_ls(script, "k", "s", QUESTION, "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="lstatus", names="minlaborage", them="it has"), text)
+        talk, = [item for item in script.sessions
+                 if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(["minlaborage"], talk["opening"]["waits_for"]["parents"])
+        self.assertNotIn(card_conversation.REVISED, text)
         self.assertNotIn(review._NOTE_PROMPT, prompts)
         self.assertEqual(2, prompts.count(card_conversation.TALK_QUESTION))
         self.assertEqual(1, script.kinds().count("card_conversation_task"))
-        self.assertEqual([], rf.change_talks(script))
         waits = self.current()
         self.assertEqual("waits_for", json.loads(
             (waits / "task.json").read_text())["origin"])
@@ -523,8 +540,10 @@ class TheLstatusConversationTests(LsCase):
         code, lines, prompts = self.run_ls(script, "a", "s", CHANGE, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(["section_fill_task", "card_conversation_task",
-                          "card_conversation_task"], script.kinds())
+        # CHANGED (2026-10-27, the card agent): one session with no modes. Owner,
+        # 2026-10-26: "Yes please". One conversation: it was two.
+        self.assertEqual(["section_fill_task", "card_conversation_task"],
+                         script.kinds())
         self.assertNotIn(review._NOTE_PROMPT, prompts)
         talk = rf.change_talks(script)[0]["opening"]
         self.assertEqual("labor_age_rule", talk["card"]["origin"])
@@ -633,8 +652,9 @@ class TheReadRuleTests(LsCase):
         code, lines, _prompts = self.run_ls(again, "s", CHANGE, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(["card_conversation_task", "card_conversation_task"],
-                         again.kinds())
+        # CHANGED (2026-10-27, the card agent): one session with no modes. Owner,
+        # 2026-10-26: "Yes please". One conversation: it was two.
+        self.assertEqual(["card_conversation_task"], again.kinds())
         self.assertIn(section_run.NO_SAVED_FIND.format(agent="LS"), text)
         talk = rf.change_talks(again)[0]["opening"]
         self.assertEqual([], talk["evidence"]["questions"])
@@ -667,12 +687,19 @@ class TheReadRuleTests(LsCase):
         # CHANGED (2026-10-08, no word triggers): the talk starts in question
         # mode, and the default scripted agent calls request_change, so the
         # kinds hold two conversations. The test asserted one.
-        code, lines, _prompts = self.run_ls(again, "s", MINIMUM, "a", "k", "k")
+        # CHANGED (2026-10-27, the card agent): the minlaborage card is a
+        # find_failed card, so [s] starts the resolve turn at once, with no
+        # typed message, and one conversation. The test typed MINIMUM and
+        # asserted two conversations. Owner, 2026-10-26: "Yes please" (on an
+        # unresolved card [s] resolves it).
+        code, lines, _prompts = self.run_ls(again, "s", "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("questionnaire_read_task", again.kinds())
-        self.assertEqual(["card_conversation_task", "card_conversation_task"],
-                         again.kinds())
+        self.assertEqual(["card_conversation_task"], again.kinds())
+        talk = again.sessions[0]["opening"]
+        self.assertIn("resolve", talk)
+        self.assertNotIn("person_message", talk)
         self.assertEqual("find_failed", json.loads(
             (self.current() / "task.json").read_text())["origin"])
 

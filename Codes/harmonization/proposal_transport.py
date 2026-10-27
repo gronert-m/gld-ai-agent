@@ -551,9 +551,14 @@ def _submit_draft(
     # CHANGED (2026-09-29, check cleanup): code fills the task identity from
     # the trusted payload, so the model no longer copies it.
     _fill_task_identity(candidate, session)
+    # CHANGED (2026-10-27, the card agent): the structure of the marks of
+    # the person. The draft is kept, so the agent can repair a refused mark.
+    refusal = _person_evidence(candidate, session)
     # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
+    if refusal is not None:
+        raise refusal
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
@@ -594,8 +599,13 @@ def _repair_draft(
     # A patch may touch an identity field. The fill puts the trusted value
     # back.
     _fill_task_identity(candidate, session)
+    # CHANGED (2026-10-27, the card agent): a patch may add or change a mark
+    # of the person, so its structure is checked again.
+    refusal = _person_evidence(candidate, session)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
+    if refusal is not None:
+        raise refusal
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
@@ -744,6 +754,79 @@ def _fill_task_identity(proposal: dict[str, Any],
                 break
         else:
             proposal["dependency_revisions"] = pins
+
+
+# CHANGED (2026-10-27, the card agent): the refusals of a mark of the person
+# (_person_evidence). Each one is repairable.
+PERSON_NO_PERSON = ("Only a message of the person can be cited as "
+                    "person_instruction.")
+PERSON_BAD_REFERENCE = ('The reference of a person_instruction item is '
+                        '"message n", with n from 1 to {count}.')
+PERSON_NO_TEXT = "A person_instruction item has page null and quote null."
+_MESSAGE_REFERENCE = re.compile(r"message\s+([0-9]{1,6})", re.IGNORECASE)
+
+
+def _person_evidence(proposal: dict[str, Any],
+                     session: ProposalDraftSession) -> "_CandidateValidationError | None":
+    """Check the structure of each evidence item of kind person_instruction,
+    and write its reference in the form of code. The refusal, or None.
+
+    Added (2026-10-27, the card agent). Owner, 2026-10-26: "I'm responsible
+    for harmonization, not you." The agent marks a part that the person
+    directed with such an item. Code reads no word of a message. It checks
+    three things:
+
+    - A session with no person (``person_basis`` False, or no
+      ``person_messages``) refuses every such item. A fill, the second look
+      and the resolve turn before the first typed message have no person.
+      So no fill can mark its own parts.
+    - The reference is "message n", with n from 1 to the count of
+      ``person_messages``, or the text that code wrote for that n.
+    - The page and the quote are null, so the proposal holds no text that
+      the person typed.
+
+    ``session.person_messages`` holds one reference text for each message,
+    in order, for example "card talk of 2026-10-27, message 2" or "note of
+    2026-10-27". Code writes that text in place of "message n". The do-file
+    note reads it."""
+    evidence = proposal.get("evidence")
+    if not isinstance(evidence, list):
+        return None
+    texts = [str(text) for text in getattr(session, "person_messages", ()) or ()]
+    person = bool(getattr(session, "person_basis", False)) and bool(texts)
+    problems: list[tuple[str, str]] = []
+    for index, item in enumerate(evidence):
+        if not isinstance(item, dict) \
+                or item.get("kind") != schema_catalog.PERSON_INSTRUCTION:
+            continue
+        if not person:
+            problems.append((PERSON_NO_PERSON, f"/evidence/{index}/kind"))
+            continue
+        if item.get("page") is not None or item.get("quote") is not None:
+            problems.append((PERSON_NO_TEXT, f"/evidence/{index}"))
+            continue
+        reference = item.get("reference")
+        number = None
+        if isinstance(reference, str):
+            found = _MESSAGE_REFERENCE.fullmatch(reference.strip())
+            if found is not None:
+                number = int(found.group(1))
+            elif reference in texts:
+                number = texts.index(reference) + 1
+        if number is None or not 1 <= number <= len(texts):
+            problems.append((PERSON_BAD_REFERENCE.format(count=len(texts)),
+                             f"/evidence/{index}/reference"))
+            continue
+        item["reference"] = texts[number - 1]
+    if not problems:
+        return None
+    rules = list(dict.fromkeys(rule for rule, _pointer in problems))
+    pointers = list(dict.fromkeys(pointer for _rule, pointer in problems))
+    return _CandidateValidationError(
+        " ".join(rules) + " (PersonInstructionError at proposal:"
+        + ",".join(pointers[:MAX_REPORTED_LOCATIONS]) + ")",
+        locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
+        error_count=len(problems))
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
