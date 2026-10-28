@@ -39,8 +39,13 @@ class FullExportRunTests(unittest.TestCase):
         original = result.path.read_text(encoding="utf-8")
         age = re.search(r"(?ms)^\s*\*<_age_>\n(.*?)^\s*\*</_age_>", original)
         self.assertIsNotNone(age)
+        # CHANGED (2026-10-28, readable code): the new execution writes the
+        # plain form, where the line that reads the age source starts with
+        # gen. The compiled form had a replace line. The test took the
+        # replace line only.
         compute = [line for line in age[1].splitlines()
-                   if line.lstrip().startswith("replace ") and " = age if " in line]
+                   if line.lstrip().startswith(("replace ", "gen "))
+                   and " = age if " in line]
         self.assertEqual(1, len(compute))
         correct = compute[0]
         broken = correct.replace(" = age if ", " = gld_missing_age_source if ", 1)

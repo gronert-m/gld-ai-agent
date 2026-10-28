@@ -609,6 +609,9 @@ class _Compiler:
         # separate counter keeps the names of the other temporaries stable.
         self.asked_vars: dict[str, str] = {}
         self.asked_serial = 0
+        # Added (2026-10-28, readable code): the flag line of a block that
+        # keeps the compiled form (_plain_lines sets it), or None.
+        self.plain_flag: str | None = None
 
     def source_kind(self, source: str) -> str:
         source = _name(source)
@@ -1125,6 +1128,27 @@ class _Compiler:
             condition = self.test({"source_id": source}, "in", codes)
             self.lines.append(f"replace {target} = {_literal(row['target'])} if ({guard}) & ({condition}) == 1")
 
+    @staticmethod
+    def interval_rows(construction: Mapping[str, Any]) -> list[dict]:
+        """The code map rows of a band imputation: one row for each band
+        code, with the number of the band.
+
+        CHANGED (2026-10-28, readable code): the loop moved here from
+        compile, so the plain form (_Plain.imputation) reads the same rows.
+        The rows do not change."""
+        rows = []
+        for interval in construction["intervals"]:
+            lower, upper = interval["lower"], interval["upper"]
+            if lower is None:
+                if construction["open_lower_rule"] != "zero_if_documented_nonnegative":
+                    raise UnsupportedConstruction("Unsupported open lower interval")
+                lower = 0
+            value = lower if upper is None else (lower + upper) / 2
+            if construction["closed_band_rule"] == "lower_integer_median":
+                value = math.floor(value)
+            rows.append({"source_codes": [interval["source_code"]], "target": value})
+        return rows
+
     def compile(self) -> list[str]:
         p = self.proposal
         self.validate_dependencies()
@@ -1186,18 +1210,7 @@ class _Compiler:
         elif strategy == "imputation":
             if c["method"] == "donor_mean":
                 raise UnsupportedConstruction("Donor-mean imputation needs the approved donor execution plan")
-            rows = []
-            for interval in c["intervals"]:
-                lower, upper = interval["lower"], interval["upper"]
-                if lower is None:
-                    if c["open_lower_rule"] != "zero_if_documented_nonnegative":
-                        raise UnsupportedConstruction("Unsupported open lower interval")
-                    lower = 0
-                value = lower if upper is None else (lower + upper) / 2
-                if c["closed_band_rule"] == "lower_integer_median":
-                    value = math.floor(value)
-                rows.append({"source_codes": [interval["source_code"]], "target": value})
-            self.mapping(target, c["band_source_id"], rows, guard)
+            self.mapping(target, c["band_source_id"], self.interval_rows(c), guard)
         elif strategy == "multi_question_construction":
             previous: list[str] = []
             for route in c["routes"]:
@@ -2018,6 +2031,496 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
 
 
 # ---------------------------------------------------------------------------
+# the plain form (2026-10-28, readable code)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, readable code). Owner, 2026-10-26: "let's also figure
+# out a way to handle the to have like a readable code, because that's
+# really annoying to have all the temp var in there", and "why we cannot
+# automatically create readable version of the code". The plain form writes
+# gen and replace ... if lines on the GLD name, with no tempvar and no
+# macro. _Compiler.compile still runs first, so every validation and every
+# refusal stays. _plain_lines keeps each readable form of before
+# (_readable_lines, then _section_readable_lines) with its bytes. The other
+# blocks of seven kinds get the plain form: the fixed value, the copy, the
+# retained column, the recode, the crosswalk, the band imputation and the
+# expression.
+#
+# The rules of the plain form:
+# - The universe test is the test of _Readable, as in the route forms. The
+#   block starts with "* Universe: <test>" and ends with
+#   "replace <variable> = . if !(<test>)". A test on "" reads as a blank,
+#   as the approved route forms read it. The compiled form never matched
+#   such a test.
+# - A copy keeps the guard of the compiled form: !missing() and one test
+#   for each declared missing code. A lossless conversion keeps the two
+#   forms of the compiled form (capture confirm, if and else), so a column
+#   of either type runs as before. A code map row tests its codes only,
+#   because a blank never matches a code. A declared missing code gets no
+#   test, and one comment line names it.
+# - The storage types are those of the compiled form: strL for a text and
+#   double for a number.
+# - An assert line keeps the universe test, because the compiled assert
+#   reads only the rows in the universe.
+# - A helper column has a name that starts with "_", as _hh_row does. A
+#   name that the assembly holds already gets a number.
+# - Each condition stays inside the Stata limits of _check_limits and of
+#   schema_catalog (STATA_EXPRESSION_COST and STATA_EXPRESSION_NUMBERS).
+# - A block that does not fit keeps the compiled form. Its first code line
+#   is one flag comment of at most 80 columns (_FLAG_HEAD and a reason of
+#   _FLAG_WORDS). The flag does not stop the run.
+# - A block with an operation, a household fill or the head rule keeps the
+#   compiled form with no flag for now. The plain form of these kinds comes
+#   later.
+# A saved block keeps its bytes, because the export reads the saved block.
+# So only a new execution writes the plain form.
+
+_FLAG_HEAD = "* This block keeps the compiled form: "
+# The reason of each _NotReadable that the plain writer can meet, in plain
+# words. A flag line has at most 80 columns.
+_FLAG_WORDS = {
+    "unresolved": "a test has an undecided part.",
+    "unknown input": "a question has no matched column.",
+    "question form": "a question test has no plain form.",
+    "no stored-code map": "a question has no stored-code map.",
+    "blank question code": "a question has a blank code.",
+    "cycle": "the skip rules of the questions loop.",
+    "contains": "a multi-answer test has no plain form.",
+    "question pair": "a test compares two questions.",
+    "ordered text pair": "a range test compares two texts.",
+    "not a condition": "a test has no plain form.",
+    "too many tokens": "a test is too long for Stata.",
+    "too many numbers": "too many numbers in one test.",
+    "too many strings": "too many texts in one test.",
+    "text too long": "a test is too long for Stata.",
+    "long word": "a word is too long for one line.",
+    "formula size": "the formula is too long for Stata.",
+    "formula numbers": "too many numbers in the formula.",
+    "routes": "the routes have no plain form.",
+}
+_FLAG_OTHER = "the plain writer cannot read this block."
+# The Stata cost of each token of a condition or a formula, from the comment
+# of schema_catalog.STATA_EXPRESSION_COST (measured on Stata 19.0 MP,
+# 2026-10-27). A function that the measure did not name costs 3, the cost of
+# missing(), the largest cost that it names. A string literal costs 2, as a
+# column does.
+_COST_TOKEN = re.compile(r'"[^"]*"|[A-Za-z_][A-Za-z0-9_]*\(?'
+                         r'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+'
+                         r'|==|!=|<=|>=|[-+*/^<>&|!]|\.')
+_COST_FUNCTION = {"missing(": 3, "round(": 2, "min(": 2, "max(": 2,
+                  "cond(": 2, "floor(": 1}
+_COST_OTHER_FUNCTION = 3
+# A helper name holds at most 32 characters in Stata.
+_STATA_NAME_SIZE = 32
+
+
+def _stata_cost(text: str) -> tuple[int, int]:
+    """The Stata cost of one condition or formula and its count of distinct
+    numbers. The missing value . counts as one number, and a minus sign is
+    an operator of its own."""
+    cost, numbers = 0, set()
+    for token in _COST_TOKEN.findall(text):
+        if token.endswith("("):
+            cost += _COST_FUNCTION.get(token, _COST_OTHER_FUNCTION)
+        elif token[0].isdigit() or (token[0] == "." and len(token) > 1):
+            cost += 2
+            numbers.add(float(token))
+        elif token == ".":
+            cost += 2
+            numbers.add(".")
+        elif token[0] in '"_' or token[0].isalpha():
+            cost += 2
+        else:
+            cost += 1
+    return cost, len(numbers)
+
+
+def _plain_limits(text: str, *, formula: bool = False) -> None:
+    """Refuse a condition or a formula of the plain form past the Stata
+    limits. A condition also keeps the limits of _check_limits."""
+    if not formula:
+        _check_limits(text)
+    cost, numbers = _stata_cost(text)
+    if cost > schema_catalog.STATA_EXPRESSION_COST:
+        raise _NotReadable("formula size" if formula else "text too long")
+    if numbers > schema_catalog.STATA_EXPRESSION_NUMBERS:
+        raise _NotReadable("formula numbers" if formula else "too many numbers")
+
+
+def _comment_lines(text: str) -> list[str]:
+    """One comment, folded at 80 columns, with "*   " on a folded line."""
+    import textwrap  # noqa: PLC0415
+
+    return textwrap.wrap("* " + text, width=_READABLE_WIDTH,
+                         subsequent_indent="*   ", break_on_hyphens=False)
+
+
+def _comment_safe(text: str) -> bool:
+    """True for a text that cannot end a comment or join the next line."""
+    return not any(mark in text for mark in ("/*", "*/", "//"))
+
+
+def _route_reason(compiler: "_Compiler") -> str:
+    """The reason that the route writers of today refuse the routes: the
+    first _NotReadable of the universe test or of a route test, else
+    "routes"."""
+    readable = _Readable(compiler)
+    try:
+        scope = readable.truth(compiler.proposal["scope"]["applies_if"], True)
+        for route in compiler.proposal["construction"].get("routes") or []:
+            _check_limits(_join([scope, readable.truth(route["when"], True)], "&")[0])
+    except _NotReadable as error:
+        return error.args[0] if error.args else "routes"
+    except (UnsupportedConstruction, KeyError, TypeError):
+        return "routes"
+    return "routes"
+
+
+class _Plain:
+    """The plain lines of one block (2026-10-28, readable code).
+
+    The lines read the GLD name as the target. A column of the assembly with
+    the GLD name, when it is not the retained column, gets the helper
+    _new_<variable> first, and the last lines drop the assembled column and
+    rename the helper. _NotReadable keeps the compiled form with a flag."""
+
+    def __init__(self, compiler: "_Compiler"):
+        self.compiler = compiler
+        self.readable = _Readable(compiler)
+        proposal = compiler.proposal
+        self.construction = proposal.get("construction") or {}
+        self.strategy = self.construction.get("strategy")
+        self.variable = compiler.variable
+        self.string = compiler.kind == "string"
+        self.blank = '""' if self.string else "."
+        self.storage = "strL" if self.string else "double"
+        self.expected = "string" if self.string else "numeric"
+        # The same preserved names as _Compiler.compile, in the same order.
+        preservation = proposal.get("preserve_and_compare") or {}
+        self.preserved = list({entry["source_id"]: _name(entry["name"])
+                               for entry in preservation.get("preserved_names")
+                               or []}.items())
+        self.self_same = (self.strategy == "verified_gld_variable_retained"
+                          and self.construction.get("source_id") == self.variable)
+        self.helpers: list[str] = []
+        self.scope: tuple = _TRUE
+        self.target = self.variable
+
+    # -- names and tests -------------------------------------------------
+
+    def helper(self, name: str) -> str:
+        """A free helper name: ``name``, or ``name`` with a number."""
+        taken = (set(self.compiler.available_columns) | set(self.compiler.sources)
+                 | set(self.helpers) | {alias for _, alias in self.preserved})
+        stem = name[:_STATA_NAME_SIZE]
+        found, number = stem, 1
+        while found in taken:
+            number += 1
+            found = stem[:_STATA_NAME_SIZE - len(str(number))] + str(number)
+        self.helpers.append(found)
+        return found
+
+    def known(self, source: str) -> tuple:
+        """The test that a column holds a value: !missing() and one test for
+        each declared missing code, as in _Compiler.known."""
+        source = _name(source)
+        parts = [(f"!missing({source})", "atom", ())]
+        for code in self.compiler.sources.get(source, {}).get("missing_codes", []):
+            if code is not None:
+                parts.append((f"{source} != {_literal(code)}", "atom", ()))
+        return _join(parts, "&")
+
+    def command(self, head: str, test: tuple | None = None,
+                width: int = _READABLE_WIDTH) -> list[str]:
+        """One command, with the if condition ``test`` (a test of _join),
+        wrapped at ``width``. A condition past the Stata limits raises
+        _NotReadable."""
+        if test is None or test[1] == "true":
+            return _wrap(head, width)
+        if test[1] == "false":
+            return _wrap(f"{head} if 0", width)
+        _plain_limits(test[0])
+        return _wrap(f"{head} if {test[0]}", width)
+
+    @staticmethod
+    def comments(*texts: str) -> list[str]:
+        return [line for text in texts for line in _comment_lines(text)]
+
+    def code_comment(self, source: str, code: Any) -> list[str]:
+        """The comment line of a mapped code that is a declared missing
+        code, or a blank text, so the row gives it no test."""
+        if isinstance(code, str) and code == "":
+            return self.comments(f'the code "" of {source} is a blank, so it maps '
+                                 "to no value")
+        text = (f"{source} == {_literal(code)} is a declared missing code, so it "
+                "maps to no value")
+        if not _comment_safe(text) or len(text) + 2 > _READABLE_WIDTH:
+            text = f"a declared missing code of {source} maps to no value"
+        return self.comments(text)
+
+    # -- the parts of every block ------------------------------------------
+
+    def start(self) -> list[str]:
+        if self.target == self.variable and not self.self_same:
+            return [f"confirm new variable {self.variable}"]
+        return []
+
+    def universe_comment(self) -> list[str]:
+        if self.scope[1] == "true":
+            return []
+        if self.scope[1] == "false":
+            return ["* Universe: no row"]
+        text = self.scope[0]
+        # An open /* in a * comment line hides the lines after it (measured
+        # in Stata, see _readable_lines).
+        lines = _comment_lines("Universe: " + text) if _comment_safe(text) else []
+        if not lines or len(lines) > 3:
+            return ["* Universe: the test on the line that clears the other rows"]
+        return lines
+
+    def universe_clear(self, target: str | None = None) -> list[str]:
+        target = target or self.target
+        if self.scope[1] == "true":
+            return []
+        lines = ["* clear the rows outside the universe"]
+        if self.scope[1] == "false":
+            return lines + [f"replace {target} = {self.blank}"]
+        return lines + self.command(f"replace {target} = {self.blank}",
+                                    _negate(self.scope))
+
+    def finish(self) -> list[str]:
+        lines = []
+        if not self.self_same:
+            lines += [f"clonevar {alias} = {raw}" for raw, alias in self.preserved]
+        if self.target != self.variable:
+            lines += [f"drop {self.variable}", f"rename {self.target} {self.variable}"]
+        others = [name for name in self.helpers if name != self.target]
+        if others:
+            lines.append("drop " + " ".join(others))
+        return lines
+
+    # -- the kinds ---------------------------------------------------------
+
+    def fixed(self) -> list[str]:
+        value = _literal(self.construction["value"])
+        return [*self.start(),
+                *self.command(f"gen {self.storage} {self.target} = {value}"),
+                *self.universe_clear()]
+
+    def either(self, test: str, first: list[str], second: list[str]) -> list[str]:
+        """The two forms of a lossless conversion, as in _Compiler.copy:
+        ``first`` when ``test`` passes, else ``second``."""
+        return [f"capture {test}", "if _rc == 0 {",
+                *(f"    {line}" for line in first), "}", "else {",
+                *(f"    {line}" for line in second), "}"]
+
+    def copy_lines(self, source: str, conversion: str) -> list[str]:
+        """The lines that make the target from one column, with the guard and
+        the conversion of _Compiler.copy.
+
+        An identity copy drops the confirm line when the trusted column type
+        is the type of the target, because gen stops on a column of the
+        other type too. A lossless conversion keeps the two forms of the
+        compiled form, one for a number column and one for a text column,
+        because the compiled form takes a column of either type with no
+        stop."""
+        target = self.target
+        known = self.known(source)
+        checked = _join([known, self.scope], "&")
+        inner = _READABLE_WIDTH - 4
+        if conversion == "identity":
+            lines = [] if self.compiler.types.get(source) == self.expected else [
+                f"confirm {self.expected} variable {source}"]
+            return lines + self.command(f"gen {self.storage} {target} = {source}", known)
+        if conversion == "lossless_numeric":
+            number = self.command(f"gen double {target} = {source}", known, inner)
+            text = [*self.command(f"assert !missing(real({source}))", checked, inner),
+                    *self.command(f"gen double {target} = real({source})", known, inner)]
+            return self.either(f"confirm numeric variable {source}", number, text)
+        if conversion == "lossless_string":
+            text = self.command(f"gen strL {target} = {source}", known, inner)
+            number = [*self.command(f"gen strL {target} = strtrim(strofreal("
+                                    f'{source}, "%24.17g"))', known, inner),
+                      *self.command(f"assert real({target}) == {source}", checked, inner)]
+            return self.either(f"confirm string variable {source}", text, number)
+        raise UnsupportedConstruction("Unsupported conversion: " + conversion)
+
+    def keep(self, source: str) -> list[str]:
+        """The retained column: a blank and a declared missing code become
+        blank, as `replace <variable> = <result>` of the compiled form."""
+        lines = [f"clonevar {alias} = {raw}" for raw, alias in self.preserved]
+        lines += self.comments(f"keep the assembled {source}: a blank or a declared "
+                               "missing code becomes blank")
+        if self.compiler.types.get(source) != self.expected:
+            lines.append(f"confirm {self.expected} variable {source}")
+        parts = [(f"missing({source})", "atom", ())]
+        for code in self.compiler.sources.get(source, {}).get("missing_codes", []):
+            if code is not None:
+                parts.append((f"{source} == {_literal(code)}", "atom", ()))
+        lines += self.command(f"replace {source} = {self.blank}", _join(parts, "|"))
+        return lines + self.universe_clear(source)
+
+    def copy(self) -> list[str]:
+        source = _name(self.construction["source_id"])
+        if self.self_same:
+            return self.keep(source)
+        conversion = self.construction.get("conversion", "identity")
+        words = [f"{self.variable} is a copy of {source}"]
+        if self.target != self.variable:
+            words.append(f"{self.target} holds the copy until the last lines replace "
+                         f"the assembled {self.variable}")
+        return [*self.comments(*words), *self.start(),
+                *self.copy_lines(source, conversion), *self.universe_clear()]
+
+    def map_rows(self, source: str, rows: Iterable[Mapping[str, Any]]) -> list[str]:
+        """One replace line for each row of a code map. A blank text code
+        and a declared missing code get no test, as in the compiled form,
+        where the guard of _Compiler.known refuses them."""
+        source = _name(source)
+        declared = {_stata_code_key(code) for code in
+                    self.compiler.sources.get(source, {}).get("missing_codes", [])
+                    if code is not None}
+        kind = self.compiler.source_kind(source)
+        lines: list[str] = []
+        for row in rows:
+            codes = []
+            for code in row["source_codes"]:
+                if (isinstance(code, str) and code == "") \
+                        or _stata_code_key(code) in declared:
+                    lines += self.code_comment(source, code)
+                else:
+                    codes.append(code)
+            if not codes:
+                continue
+            if len(codes) > _INLIST_STRINGS:
+                test = self.readable.inlist(source, codes, kind, False)
+            else:
+                test = _join([(f"{source} == {_literal(code)}", "atom", ())
+                              for code in codes], "|")
+            lines += self.command(f"replace {self.target} = {_literal(row['target'])}",
+                                  test)
+        return lines
+
+    def code_map(self, source: str, rows: list, *words: str) -> list[str]:
+        return [*self.comments(*words), *self.start(),
+                f"gen {self.storage} {self.target} = {self.blank}",
+                *self.map_rows(source, rows), *self.universe_clear()]
+
+    def recode(self) -> list[str]:
+        source = _name(self.construction["source_id"])
+        rows = self.construction["mapping"]
+        if self.construction.get("unmapped") != "preserve_nonmissing_source":
+            # The words of the GEO recode (_section_readable_lines).
+            return self.code_map(source, rows, f"{self.variable} from {source}: a code "
+                                 "with no row stays missing")
+        conversion = "lossless_string" if self.string else "identity"
+        return [*self.comments(f"{self.variable} from {source}: a code with no row "
+                               "keeps its value"),
+                *self.start(), *self.copy_lines(source, conversion),
+                *self.map_rows(source, rows), *self.universe_clear()]
+
+    def crosswalk(self) -> list[str]:
+        source = _name(self.construction["source_id"])
+        rows = self.compiler.crosswalks[self.construction["crosswalk_reference"]]
+        return self.code_map(source, rows,
+                             f"{self.variable} from {source} by the rows of a crosswalk",
+                             "a code with no row stays missing")
+
+    def imputation(self) -> list[str]:
+        source = _name(self.construction["band_source_id"])
+        rows = self.compiler.interval_rows(self.construction)
+        return self.code_map(source, rows,
+                             f"{self.variable} from the bands of {source}: each band "
+                             "code gives one number",
+                             "a code with no row stays missing")
+
+    def guard(self, node: Mapping[str, Any]) -> tuple:
+        """The test that every input of an expression holds a value, and
+        that no divisor is 0, as the guard of _Compiler.expression."""
+        if "literal" in node:
+            return _TRUE if node["literal"] is not None else _FALSE
+        if "input" in node:
+            value = node["input"]
+            name = self.compiler.input(value)
+            if "source_id" in value:
+                return self.known(name)
+            return (f"!missing({name})", "atom", ())
+        parts = [self.guard(argument) for argument in node["arguments"]]
+        if node["operator"] == "divide":
+            parts += [(f"{self.compiler.expression(argument)[0]} != 0", "atom", ())
+                      for argument in node["arguments"][1:]]
+        return _join(parts, "&")
+
+    def expression(self) -> list[str]:
+        node = self.construction["expression"]
+        text = self.compiler.expression(node)[0]
+        _plain_limits(text, formula=True)
+        words = f"{self.variable} from a formula: a blank input gives a blank value"
+        if node.get("operator") == "divide":
+            words += ", and so does a divisor of 0"
+        return [*self.comments(words), *self.start(),
+                *self.command(f"gen {self.storage} {self.target} = {text}",
+                              self.guard(node)),
+                *self.universe_clear()]
+
+    def lines(self) -> list[str] | None:
+        """The plain lines of the block, or None for a block that keeps the
+        compiled form with no flag: an unresolved proposal, an operation, a
+        household fill and the head rule."""
+        proposal = self.compiler.proposal
+        construction = self.construction
+        if (proposal.get("status") == "unresolved" or not construction
+                or not isinstance(construction, Mapping)
+                or construction.get("operation") is not None
+                or construction.get("household_fill") is not None
+                or self.variable == "relationharm"):
+            return None
+        kinds = {"fixed_value_or_metadata": self.fixed,
+                 "direct_copy": self.copy,
+                 "verified_gld_variable_retained": self.copy,
+                 "recode_or_standardize": self.recode,
+                 "classification_crosswalk": self.crosswalk,
+                 "imputation": self.imputation,
+                 "calculation_or_derivation": self.expression}
+        if self.strategy == "multi_question_construction":
+            raise _NotReadable(_route_reason(self.compiler))
+        if self.strategy not in kinds:
+            return None
+        self.scope = self.readable.truth(proposal["scope"]["applies_if"], True)
+        if self.compiler.target_exists and not self.self_same:
+            self.target = self.helper(f"_new_{self.variable}")
+        body = kinds[self.strategy]()
+        return [*self.universe_comment(), *body, *self.finish()]
+
+
+def _plain_lines(compiler: "_Compiler") -> list[str] | None:
+    """The construction lines of a block in a readable or plain form, or
+    None to keep the compiled form.
+
+    Added (2026-10-28, readable code). The readable writers of before run
+    first, in the order of before, so their blocks keep their bytes. Every
+    other block goes to _Plain. A block that does not fit keeps the compiled
+    form, and compiler.plain_flag holds its flag line."""
+    readable = _readable_lines(compiler)
+    if readable is None:
+        readable = _section_readable_lines(compiler)
+    if readable is not None:
+        return readable
+    compiler.plain_flag = None
+    # An unresolved proposal keeps its placeholder line with no flag.
+    if compiler.proposal.get("status") == "unresolved":
+        return None
+    try:
+        return _Plain(compiler).lines()
+    except (_NotReadable, UnsupportedConstruction, KeyError, TypeError,
+            ValueError) as error:
+        reason = error.args[0] if isinstance(error, _NotReadable) and error.args \
+            else None
+        compiler.plain_flag = _FLAG_HEAD + _FLAG_WORDS.get(reason, _FLAG_OTHER)
+        return None
+
+
+# ---------------------------------------------------------------------------
 # the code notes of a block (2026-10-27, the card agent marks)
 # ---------------------------------------------------------------------------
 #
@@ -2152,13 +2655,21 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     # CHANGED (2026-09-29, card): the compiler runs first, so every
     # validation and every UnsupportedConstruction stays as before. Then a
     # decidable labor-status proposal gets the readable form.
+    # CHANGED (2026-09-30, GEO section run): a GEO proposal gets its
+    # readable form when that form is safe.
     lines = compiler.compile()
-    readable = _readable_lines(compiler)
-    if readable is None:
-        # CHANGED (2026-09-30, GEO section run): a GEO proposal gets its
-        # readable form when that form is safe.
-        readable = _section_readable_lines(compiler)
-    body = list(readable or lines)
+    # CHANGED (2026-10-28, readable code): _plain_lines runs the readable
+    # writers of before in the order of before, and then the plain form of
+    # the other kinds. Owner, 2026-10-26: "why we cannot automatically
+    # create readable version of the code". A block that keeps the compiled
+    # form gets its flag line first, after the notes.
+    plain = _plain_lines(compiler)
+    if plain is not None:
+        body = list(plain)
+    else:
+        body = list(lines)
+        if compiler.plain_flag:
+            body.insert(0, compiler.plain_flag)
     if labor_age_rule:
         # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is missing
         # when age is below minlaborage or blank". The fixed line of the
@@ -2179,7 +2690,9 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     # CHANGED (2026-10-27, the card agent marks): the code notes come before
     # the code of the block (_note_lines). A proposal with no limitation gets
     # none, so its block keeps its bytes. CHANGED (2026-10-27, do-file
-    # notes): a mark of the person gives no note line.
+    # notes): a mark of the person gives no note line. CHANGED (2026-10-28,
+    # readable code): the flag line of a compiled block comes after the
+    # notes, so the order is the notes, the flag and the code.
     body = [*_note_lines(proposal), *body]
     return "\n".join(body) + "\n"
 

@@ -141,14 +141,26 @@ class TheNoReviewerLineTests(unittest.TestCase):
 
     def test_a_mark_with_no_limitation_keeps_the_bytes_of_the_goldens(self):
         # The goldens are the blocks of 83e3270f (test_person_marks.py).
+        # CHANGED (2026-10-28, readable code): the goldens of the fixed value,
+        # the copy and the recode are blocks of the compiled form, so these
+        # three kinds render the compiled form (render_compiled). The plain
+        # form of the marked proposal must equal the plain form of the same
+        # proposal with no mark. The test asserted the render of before for
+        # all five kinds.
+        compiled = {"fixed", "copy", "recode"}
         for kind, (proposal, types) in self.cases().items():
             with self.subTest(kind=kind):
                 marked = marks.mark(copy.deepcopy(proposal), marks.WHOLE)
                 self.assertTrue(adapter.schema_catalog.person_parts(marked))
                 golden = (marks.GOLDEN / f"notes-none-{kind}.do").read_bytes()
-                rendered = adapter_tests.render(marked, column_types=types or None)
+                write = adapter_tests.render_compiled if kind in compiled \
+                    else adapter_tests.render
+                rendered = write(marked, column_types=types or None)
                 self.assertEqual(golden, rendered.encode("utf-8"))
                 self.assertEqual([], adapter._note_lines(marked))
+                self.assertEqual(
+                    adapter_tests.render(copy.deepcopy(proposal), column_types=types or None),
+                    adapter_tests.render(marked, column_types=types or None))
 
     def test_a_mark_with_a_limitation_keeps_the_note_lines_only(self):
         proposal = marks.mark(marks.educat7(), marks.ROW0)

@@ -41,7 +41,7 @@ import template_adapter  # noqa: E402
 from test_construction_stata_parity import setup_lines  # noqa: E402
 from test_geo_stata_parity import assertion_lines  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import both_forms, form_texts, render  # noqa: E402
 
 NAN = float("nan")
 PASSED = "RUN_PARITY_PASSED"
@@ -187,23 +187,27 @@ class TranslatedCaseTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class ReuseStataParityTests(unittest.TestCase):
+    # CHANGED (2026-10-28, readable code): each case runs the plain form of
+    # its block and then the compiled form (_plain_lines patched to None)
+    # when the two texts differ. The other direction runs each form alone.
+
     def test_the_reference_block_python_and_stata_give_the_same_rows(self):
         text = ["clear all", "set more off"]
         for case in CASES:
-            lines, _values = case_lines(case)
-            text += lines
+            text += both_forms(lambda: case_lines(case)[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
     def test_a_python_row_that_differs_fails_in_stata(self):
         for case in CASES:
-            with self.subTest(case=case[0]):
-                text = ["clear all", "set more off", *case_lines(case, wrong=True)[0],
-                        f'display "{PASSED}"']
-                output = run_stata("\n".join(text) + "\n")
-                self.assertNotIn(f"\n{PASSED}\n", output)
-                self.assertIn("assertion is false", output)
+            for form, lines in form_texts(lambda: case_lines(case, wrong=True)[0]):
+                with self.subTest(case=case[0], form=form):
+                    text = ["clear all", "set more off", *lines,
+                            f'display "{PASSED}"']
+                    output = run_stata("\n".join(text) + "\n")
+                    self.assertNotIn(f"\n{PASSED}\n", output)
+                    self.assertIn("assertion is false", output)
 
 
 if __name__ == "__main__":

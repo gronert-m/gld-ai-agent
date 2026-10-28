@@ -54,7 +54,7 @@ from test_fixed_rules import lstatus_proposal  # noqa: E402
 from run_fixtures import age_copy  # noqa: E402
 from test_geo_stata_parity import assertion_lines, setup_lines  # noqa: E402
 from test_schema_catalog import base, classification, source  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import both_forms, form_texts, render  # noqa: E402
 from test_variable_executor import copy_proposal, industry_recode  # noqa: E402
 
 NAN = float("nan")
@@ -321,6 +321,12 @@ def run_stata(text: str) -> str:
         return output
 
 
+# CHANGED (2026-10-28, readable code): each Stata test runs the plain form of
+# the blocks and then the compiled form (_plain_lines patched to None), when
+# the two texts differ (both_forms, form_texts). The other direction runs
+# each form alone, so each form must refuse the wrong rows.
+
+
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class RunStataParityTests(unittest.TestCase):
     def test_python_and_stata_give_the_same_rows(self):
@@ -342,19 +348,24 @@ class RunStataParityTests(unittest.TestCase):
             # Each case keeps at least one code with no mapping row.
             mapped = {row["target"] for row in proposal["construction"]["mapping"]}
             kept += sum(value is not None and value not in mapped for value in values)
-            block = render(proposal, column_types=types, available_columns=set(columns))
-            text += [f"* case: {name}",
-                     *setup_lines({**columns, **employed}, {**types, "lstatus": "numeric"}),
-                     block.rstrip("\n"), *assertion_lines(variable, values)]
+            forms = form_texts(lambda: render(proposal, column_types=types,
+                                              available_columns=set(columns)))
+            self.assertEqual(2, len(forms), name)
+            for form, block in forms:
+                text += [f"* case: {name}, the {form} form",
+                         *setup_lines({**columns, **employed},
+                                      {**types, "lstatus": "numeric"}),
+                         block.rstrip("\n"), *assertion_lines(variable, values)]
         self.assertGreaterEqual(kept, 4)
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
     def test_the_fixed_lines_and_the_labor_age_rule_give_the_same_rows(self):
-        text, cleared = fixed_case_text()
+        _text, cleared = fixed_case_text()
         # Each case clears at least one row with a fixed line.
         self.assertGreaterEqual(cleared, len(FIXED_CASES))
+        text = both_forms(lambda: fixed_case_text()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
@@ -363,12 +374,12 @@ class RunStataParityTests(unittest.TestCase):
         # The other direction: the values with the fixed lines pending
         # differ from the Stata rows, so the do-file stops.
         for case in FIXED_CASES[:2]:
-            with self.subTest(case=case[0]):
-                text, _cleared = fixed_case_text([case], wrong=True)
-                text.append(f'display "{PASSED}"')
-                output = run_stata("\n".join(text) + "\n")
-                self.assertNotIn(f"\n{PASSED}\n", output)
-                self.assertIn("assertion is false", output)
+            for form, text in form_texts(lambda: fixed_case_text([case], wrong=True)[0]):
+                with self.subTest(case=case[0], form=form):
+                    text.append(f'display "{PASSED}"')
+                    output = run_stata("\n".join(text) + "\n")
+                    self.assertNotIn(f"\n{PASSED}\n", output)
+                    self.assertIn("assertion is false", output)
 
     def test_a_job_scope_on_the_approved_lstatus_gives_the_same_rows(self):
         # Added (2026-09-30, B1 run loop, stage 3). Spec R5: "The do-file
@@ -376,11 +387,12 @@ class RunStataParityTests(unittest.TestCase):
         # later block reads it."
         blocks = template_adapter.Template.from_path().blocks
         self.assertLess(blocks["lstatus"].start, blocks["whours"].start)
-        text, results = chained_text()
+        _text, results = chained_text()
         # The labor-age rule clears the 10-year-old and the blank age; the
         # scope and the fixed line keep whours for the employed only.
         self.assertEqual([1, None, 3, 1, None, 1], results["lstatus"])
         self.assertEqual([40, None, None, None, None, 50], results["whours"])
+        text = both_forms(lambda: chained_text()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
@@ -388,11 +400,12 @@ class RunStataParityTests(unittest.TestCase):
     def test_a_job_copy_without_the_approved_lstatus_fails_in_stata(self):
         # The other direction: Python rows made with no lstatus keep the
         # hours of people who are not employed, so the do-file stops.
-        text, _results = chained_text(wrong=True)
-        text.append(f'display "{PASSED}"')
-        output = run_stata("\n".join(text) + "\n")
-        self.assertNotIn(f"\n{PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        for form, text in form_texts(lambda: chained_text(wrong=True)[0]):
+            with self.subTest(form=form):
+                text.append(f'display "{PASSED}"')
+                output = run_stata("\n".join(text) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
     def test_a_later_block_reads_the_gld_age_in_place_of_the_raw_age(self):
         # Added (2026-10-01, B1 run loop, verifier round 1). Spec R5: "Apply
@@ -400,11 +413,12 @@ class RunStataParityTests(unittest.TestCase):
         # that Python and Stata give the same rows."
         blocks = template_adapter.Template.from_path().blocks
         self.assertLess(blocks["age"].start, blocks["lstatus"].start)
-        text, lstatus = same_name_text()
+        _text, lstatus = same_name_text()
         # The code 99 is a blank GLD age, so the rule also clears the third
         # person (decision D1: "missing when age is below minlaborage or
         # blank").
         self.assertEqual([1, None, None, 1, 1, 1], lstatus)
+        text = both_forms(lambda: same_name_text()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
@@ -412,12 +426,14 @@ class RunStataParityTests(unittest.TestCase):
     def test_python_rows_from_the_raw_age_fail_in_stata(self):
         # The other direction: with the raw age, Python keeps the third
         # person (99 is above 15), and the do-file stops.
-        text, lstatus = same_name_text(wrong=True)
+        _text, lstatus = same_name_text(wrong=True)
         self.assertEqual([1, None, 3, 1, 1, 1], lstatus)
-        text.append(f'display "{PASSED}"')
-        output = run_stata("\n".join(text) + "\n")
-        self.assertNotIn(f"\n{PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        for form, text in form_texts(lambda: same_name_text(wrong=True)[0]):
+            with self.subTest(form=form):
+                text.append(f'display "{PASSED}"')
+                output = run_stata("\n".join(text) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
     def test_a_declared_age_reads_the_gld_age_in_place_of_the_raw_age(self):
         # Added (2026-10-01, B1 run loop, verifier round 2). Spec R5: "The
@@ -426,8 +442,9 @@ class RunStataParityTests(unittest.TestCase):
         # the fifth person (lstatus 2).
         blocks = template_adapter.Template.from_path().blocks
         self.assertLess(blocks["age"].start, blocks["whours"].start)
-        text, whours = declared_text()
+        _text, whours = declared_text()
         self.assertEqual([40, None, None, None, None, 50], whours)
+        text = both_forms(lambda: declared_text()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
@@ -435,12 +452,14 @@ class RunStataParityTests(unittest.TestCase):
     def test_python_rows_from_a_declared_raw_age_fail_in_stata(self):
         # The other direction: with the raw age, Python keeps the hours of
         # the third person (99 is above 15), and the do-file stops.
-        text, whours = declared_text(wrong=True)
+        _text, whours = declared_text(wrong=True)
         self.assertEqual([40, None, 35, None, None, 50], whours)
-        text.append(f'display "{PASSED}"')
-        output = run_stata("\n".join(text) + "\n")
-        self.assertNotIn(f"\n{PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        for form, text in form_texts(lambda: declared_text(wrong=True)[0]):
+            with self.subTest(form=form):
+                text.append(f'display "{PASSED}"')
+                output = run_stata("\n".join(text) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
     def test_a_wrong_python_row_fails_in_stata(self):
         # The other direction: the do-file stops when one asserted row
@@ -451,19 +470,24 @@ class RunStataParityTests(unittest.TestCase):
             proposal, columns, column_types=types).result.after["industry_orig"]
         wrong = list(values)
         wrong[1] = "0025"
-        block = render(proposal, column_types=types, available_columns=set(columns))
         # CHANGED (2026-10-09, the lstatus group): the data holds lstatus
         # for the line `replace industry_orig = "" if lstatus != 1` of the
         # block. Every invented person is employed. Before, the data had no
         # lstatus.
         employed = {"lstatus": [1.0] * len(values)}
-        text = ["clear all", "set more off",
-                *setup_lines({**columns, **employed}, {**types, "lstatus": "numeric"}),
-                block.rstrip("\n"), *assertion_lines("industry_orig", wrong),
-                f'display "{PASSED}"']
-        output = run_stata("\n".join(text) + "\n")
-        self.assertNotIn(f"\n{PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        forms = form_texts(lambda: render(proposal, column_types=types,
+                                          available_columns=set(columns)))
+        self.assertEqual(2, len(forms))
+        for form, block in forms:
+            with self.subTest(form=form):
+                text = ["clear all", "set more off",
+                        *setup_lines({**columns, **employed},
+                                     {**types, "lstatus": "numeric"}),
+                        block.rstrip("\n"), *assertion_lines("industry_orig", wrong),
+                        f'display "{PASSED}"']
+                output = run_stata("\n".join(text) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
 
 class StataBatchFlagTests(unittest.TestCase):

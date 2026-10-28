@@ -259,7 +259,13 @@ class TheTargetTests(unittest.TestCase):
         # the Stata form.
         block = adapter_tests.render(mark(educat7(9), ROW0),
                                      column_types={COLUMN: "numeric"})
-        self.assertIn("replace `gld_result2' = 9 if", block)
+        # CHANGED (2026-10-28, readable code): the render gives the plain
+        # form, so the directed target is in the line of its row. The
+        # compiled form (render_compiled) keeps the assertion of before.
+        self.assertIn(f"replace educat7 = 9 if {COLUMN} == 1\n", block)
+        compiled = adapter_tests.render_compiled(mark(educat7(9), ROW0),
+                                                 column_types={COLUMN: "numeric"})
+        self.assertIn("replace `gld_result2' = 9 if", compiled)
         compiler = adapter._Compiler(
             educat7(9), available_columns=frozenset({COLUMN}), template_order={},
             approved_dependency_revisions={}, column_types={COLUMN: "numeric"})
@@ -831,7 +837,12 @@ class TheOwnersCaseTests(AttemptCase):
         for words in ("reviewer", "Coded by", "card talk", "by you", "person"):
             self.assertNotIn(words, block)
         self.assertNotIn("* Note:", block)
-        self.assertTrue(block.splitlines()[1].startswith("\ttempvar"), block)
+        # CHANGED (2026-10-28, readable code): a new execution writes the
+        # plain form, so the code starts with the head line of the recode.
+        # The test asserted the first tempvar line of the compiled form. It
+        # still proves that no note line comes before the code.
+        self.assertEqual(f"\t* educat7 from {COLUMN}: a code with no row stays missing",
+                         block.splitlines()[1], block)
 
     def test_the_same_card_with_no_mark_has_no_words_and_no_note(self):
         # The other direction: an agent proposal of the same mapping.
@@ -1068,10 +1079,20 @@ class TheGoldenTests(unittest.TestCase):
                  "recode": (adapter_tests.recode(), {"raw_value": "numeric"}),
                  "routes": (routes, {"q1": "numeric", "q2": "numeric"}),
                  "geo-recode": (geo.urban_recode(), {"Urban_Rural": "numeric"})}
+        # CHANGED (2026-10-28, readable code): the goldens of the fixed value,
+        # the copy and the recode are blocks of the compiled form, so these
+        # three kinds render the compiled form (render_compiled). The other
+        # two kinds keep their readable form. The test asserted the render
+        # of before for all five. The plain blocks of the same three
+        # fixtures have their own bytes in the golden
+        # plain-writer-plain.json (test_plain_writer.py).
+        compiled = {"fixed", "copy", "recode"}
         for kind, (proposal, types) in cases.items():
             with self.subTest(kind=kind):
                 golden = (GOLDEN / f"notes-none-{kind}.do").read_bytes()
-                rendered = adapter_tests.render(proposal, column_types=types or None)
+                write = adapter_tests.render_compiled if kind in compiled \
+                    else adapter_tests.render
+                rendered = write(proposal, column_types=types or None)
                 self.assertEqual(golden, rendered.encode("utf-8"))
                 self.assertEqual([], adapter._note_lines(proposal))
 

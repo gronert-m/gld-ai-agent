@@ -1,4 +1,9 @@
-"""Optional execution check: set GLD_STATA_EXE to a Stata console executable."""
+"""Optional execution check: set GLD_STATA_EXE to a Stata console executable.
+
+CHANGED (2026-10-28, readable code): each case runs the plain block and then
+the compiled block (_plain_lines patched to None), with the same rows and the
+same assertions. A compiled block that equals the plain block runs once.
+"""
 import copy
 import os
 from pathlib import Path
@@ -8,13 +13,13 @@ import time
 import unittest
 
 try:
-    from .test_template_adapter import calculation, constant, recode, render
+    from .test_template_adapter import calculation, constant, form_texts, recode, render
     from .test_schema_catalog import (
         age_bands, age_exact, industry_original, lstatus_routing,
     )
     from .test_arithmetic import arithmetic_proposal, col, num
 except ImportError:
-    from test_template_adapter import calculation, constant, recode, render
+    from test_template_adapter import calculation, constant, form_texts, recode, render
     from test_schema_catalog import (
         age_bands, age_exact, industry_original, lstatus_routing,
     )
@@ -68,6 +73,7 @@ class StataConstructionTests(unittest.TestCase):
         cases.append(('clear\ninput str8 raw_value\n"18"\n"045"\n""\nend\n', numeric,
                       'assert age == 18 in 1\nassert age == 45 in 2\nassert missing(age) in 3'))
         text = 'clear all\nset more off\n'
+        runs = 0
         source_types = {
             'age': {'raw_value': 'numeric'},
             'male': {'raw_value': 'numeric'},
@@ -82,7 +88,10 @@ class StataConstructionTests(unittest.TestCase):
                 types = {'raw_value': 'string'}
             else:
                 types = source_types[proposal['variable']]
-            text += setup + render(proposal, column_types=types) + assertions + '\n'
+            forms = form_texts(lambda: render(proposal, column_types=types))
+            for _form, block in forms:
+                text += setup + block + assertions + '\n'
+            runs += len(forms)
         text += 'display "ADAPTER_SMOKE_PASSED"\n'
         with tempfile.TemporaryDirectory(prefix='gld-adapter-') as directory:
             folder = Path(directory)
@@ -100,6 +109,8 @@ class StataConstructionTests(unittest.TestCase):
                         break
                 time.sleep(.1)
             self.assertIn('\nADAPTER_SMOKE_PASSED\n', output, output[-6000:])
+        # The plain cases also ran their compiled block.
+        self.assertGreater(runs, len(cases))
 
 
 if __name__ == '__main__':

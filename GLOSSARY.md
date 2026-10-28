@@ -1677,6 +1677,27 @@ each route, then one line that clears the people outside the universe. The
 routes of relationharm keep the earlier form, because its block ends with the
 head rule.
 
+**Compiled form.** The form of a saved Stata block that the compiler writes. It
+holds temporary names (`tempvar gld_scope1`, `` `gld_result2' ``), a test of
+four states for each condition and a `rename` of the result at the end. From
+2026-10-28 a block keeps it only when it has no **readable Stata form** and no
+**plain form (Stata block)**.
+
+**Plain form (Stata block).** The form of a saved Stata block with no temporary
+name, from 2026-10-28. It writes `gen` and `replace ... if` lines on the GLD
+name, as a person writes Stata. A new run of a variable gives it to a block of
+a fixed value, a copy, a retained column, a recode, a crosswalk, a band
+imputation or the expression form. A universe gives the block its first line `*
+Universe: <test>` and its last line `replace <variable> = . if !(<test>)`. A
+declared missing code gets no test, and one comment line names it. A block that
+does not fit keeps the **compiled form**, and its first code line is one flag,
+for example "* This block keeps the compiled form: too many numbers in one
+test." A block with an operation, a household fill outside the GEO blocks or
+the head rule keeps the compiled form with no flag for now. A saved block keeps
+its bytes, because the export reads the saved block. The **Plain form** of a
+review screen (below) is another term. Owner, 2026-10-26: "why we cannot
+automatically create readable version of the code".
+
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as
 limitations. Only the rows that no supported route classifies stay missing. The

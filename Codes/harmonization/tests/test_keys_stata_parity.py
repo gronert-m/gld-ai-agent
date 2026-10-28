@@ -35,7 +35,7 @@ from test_geo_stata_parity import assertion_lines  # noqa: E402
 from test_keys import master  # noqa: E402
 from test_run_stata_parity import PASSED, run_stata  # noqa: E402
 from test_schema_catalog import base  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import both_forms, form_texts, render  # noqa: E402
 
 NAN = float("nan")
 
@@ -107,19 +107,23 @@ class KeysStataParityTests(unittest.TestCase):
                          executor.execute_variable(found["pid"], CASES[0][3],
                                                    column_types=CASES[0][4])
                          .result.after["pid"])
-        text = case_text()
+        # CHANGED (2026-10-28, readable code): the plain form of the blocks
+        # and then the compiled form (_plain_lines patched to None) when
+        # the two texts differ. The keys are an operation, which keeps the
+        # compiled form for now, so its two texts are one text.
+        text = both_forms(case_text)
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
     def test_a_python_row_that_differs_fails_in_stata(self):
         for case in CASES:
-            with self.subTest(case=case[0]):
-                text = case_text([case], wrong=True)
-                text.append(f'display "{PASSED}"')
-                output = run_stata("\n".join(text) + "\n")
-                self.assertNotIn(f"\n{PASSED}\n", output)
-                self.assertIn("assertion is false", output)
+            for form, text in form_texts(lambda: case_text([case], wrong=True)):
+                with self.subTest(case=case[0], form=form):
+                    text.append(f'display "{PASSED}"')
+                    output = run_stata("\n".join(text) + "\n")
+                    self.assertNotIn(f"\n{PASSED}\n", output)
+                    self.assertIn("assertion is false", output)
 
 
 if __name__ == "__main__":

@@ -46,7 +46,9 @@ from test_lstatus_universe import (  # noqa: E402
     potential_lf_recode)
 from test_run_stata_parity import unitwage_recode  # noqa: E402
 from test_schema_catalog import age_exact, base, source  # noqa: E402
-from test_template_adapter import output_schema, render, render_batch  # noqa: E402
+from test_template_adapter import (  # noqa: E402
+    output_schema, render, render_batch, render_compiled,
+)
 from test_variable_card import pointer, write_json  # noqa: E402
 
 NAN = float("nan")
@@ -208,9 +210,15 @@ class TheDoFileTests(unittest.TestCase):
         line = 'replace industry_orig = "" if lstatus != 1'
         self.assertEqual(1, block.count(line))
         # The line comes after the construction and before the label line
-        # of the block.
-        self.assertLess(block.index("rename"), block.index(line))
+        # of the block. CHANGED (2026-10-28, readable code): the plain form
+        # ends its construction with the closing brace of the two forms of
+        # the conversion, so the test finds that brace. It found the rename
+        # of the compiled form before. The compiled form keeps the order.
+        self.assertLess(block.rindex("\t}\n"), block.index(line))
         self.assertLess(block.index(line), block.index("label var industry_orig"))
+        compiled = render_compiled(industry_copy(), column_types=TYPES,
+                                   available_columns={"ind"})
+        self.assertLess(compiled.index("rename"), compiled.index(line))
 
     def test_a_number_gets_the_number_line(self):
         block = render(unitwage_recode(), column_types={"period": "numeric"},
@@ -280,7 +288,9 @@ class TheExecutorTests(unittest.TestCase):
 class TheStataTests(unittest.TestCase):
     """The rendered industry_orig block gives the Python values in Stata."""
 
-    def text(self, *, wrong=False):
+    def text(self, *, wrong=False, passed=True):
+        """CHANGED (2026-10-28, readable code): ``passed`` False leaves out
+        the last display line, so two forms can share one do-file."""
         import test_construction_stata_parity as parity  # noqa: PLC0415
         from test_geo_stata_parity import assertion_lines  # noqa: PLC0415
 
@@ -291,26 +301,38 @@ class TheStataTests(unittest.TestCase):
         block = render(industry_copy(), column_types=TYPES, available_columns={"ind"})
         lines = ["clear all", "set more off",
                  *parity.setup_lines({"ind": INDUSTRY, "lstatus": LSTATUS}, TYPES),
-                 block.rstrip("\n"), *assertion_lines("industry_orig", values),
-                 f'display "{parity.PASSED}"']
+                 block.rstrip("\n"), *assertion_lines("industry_orig", values)]
+        if passed:
+            lines.append(f'display "{parity.PASSED}"')
         return "\n".join(lines) + "\n", values
+
+    # CHANGED (2026-10-28, readable code): the do-file runs the plain block
+    # and then the compiled block (_plain_lines patched to None). The other
+    # direction runs each form alone.
 
     def test_python_and_stata_agree(self):
         import test_construction_stata_parity as parity  # noqa: PLC0415
+        from test_template_adapter import form_texts  # noqa: PLC0415
 
-        text, values = self.text()
+        _text, values = self.text()
         self.assertEqual(["0111", "4711", None, None, None], values)
+        forms = form_texts(lambda: self.text(passed=False)[0])
+        self.assertEqual(2, len(forms))
+        text = "".join(part for _form, part in forms) + f'display "{parity.PASSED}"\n'
         output = parity.run_stata(text)
         self.assertIn(f"\n{parity.PASSED}\n", output, output[-6000:])
 
     def test_python_without_the_rule_fails_in_stata(self):
         import test_construction_stata_parity as parity  # noqa: PLC0415
+        from test_template_adapter import form_texts  # noqa: PLC0415
 
-        text, values = self.text(wrong=True)
+        _text, values = self.text(wrong=True)
         self.assertEqual(INDUSTRY, values)
-        output = parity.run_stata(text)
-        self.assertNotIn(f"\n{parity.PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        for form, text in form_texts(lambda: self.text(wrong=True)[0]):
+            with self.subTest(form=form):
+                output = parity.run_stata(text)
+                self.assertNotIn(f"\n{parity.PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
 
 class GroupCardCase(UniverseCase):

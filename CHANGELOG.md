@@ -20,6 +20,71 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Most do-file blocks are plain Stata with no temporary names (hash: pending)
+
+What changed: a new execution writes the **plain form (Stata block)** of a
+block. The plain form has `gen` and `replace ... if` lines on the GLD name. It
+has no `tempvar` line and no name such as `` `gld_result2' ``. Seven kinds of
+block get it: the fixed value, the copy, the retained column, the recode, the
+crosswalk, the band imputation and the expression form of a calculation.
+The test suite renders 2,961 blocks that had temporary names. 2,630 of them
+(89%) get the plain form now. 313 blocks of the later kinds below keep the
+compiled form, and 18 blocks keep it with the flag.
+
+- A block with a universe starts with `* Universe: <test>`. Its last code line
+  is `replace <variable> = . if !(<test>)`, as in the approved category routes.
+- A copy keeps the test for a blank and for each declared missing code, for
+  example `gen double whours = hours if !missing(hours) & hours != 99`. A
+  copy that turns a number into a text, or a text into a number, keeps the
+  two branches of before (`capture confirm`, `if` and `else`), so a column of
+  either type runs as before.
+- A recode row tests its codes only. A declared missing code gets no test,
+  and one comment line names it.
+- The readable blocks of before keep each byte: the lstatus routes, the
+  category routes, the number routes and the GEO blocks.
+- A block that does not fit keeps the **compiled form**. Its first code line
+  is one flag, for example "* This block keeps the compiled form: too many
+  numbers in one test." The flag does not stop the run. The "* Note:" lines
+  stay first, before the flag.
+- A block with an operation (for example concatenate_padded or arithmetic), a
+  household fill outside the GEO blocks or the head rule of relationharm
+  keeps the compiled form with no flag for now. These kinds get the plain
+  form later.
+- An approval that you saved before keeps its saved block, and the export
+  reads that block. So the do-file of an earlier approval does not change.
+  Only a new run of a variable writes the plain form. An approval of a
+  result that ran before this change keeps its compiled block. So one
+  do-file can hold both forms.
+
+One value changes. A universe that tests a text column against "" now
+matches the rows where the column is blank. The approved lstatus and
+category route forms read "" this way. The compiled form never matched such
+a test. An invented example: whours copies hours, the universe is
+`form == ""`, and 4 invented rows hold hours 40 and form "", "a", "", "a".
+The compiled form gives whours no value on any row. The plain form gives a
+value to rows 1 and 3, as the Python executor does. The opposite test
+changes too. With the universe `form != ""` and the same 4 rows, the
+compiled form gives a value to all 4 rows. The plain form gives a value
+to rows 2 and 4 only, as the executor does. A list that holds "", for
+example `form in ["", "a"]`, reads the "" as a blank in the same way.
+A row where form holds spaces only still gets no value in Stata, because
+Stata reads spaces as a value. The executor
+reads them as a blank, so that row stays a known difference. A universe that
+tests a value of spaces only, for example `form == "   "`, reads as a blank
+too. It now matches the rows of "", and no longer the rows that hold those
+spaces.
+
+Why: you asked on 2026-10-26 for "a readable code, because that's really
+annoying to have all the temp var in there", and "why we cannot
+automatically create readable version of the code".
+
+What you see differently: [c] on a card and the exported do-file show short
+plain blocks for these kinds. For example, a fixed value is two lines:
+`confirm new variable survname` and `gen strL survname = "LFS"`. A block that
+keeps the compiled form shows the flag line first, after its notes. Stata
+gives the same rows in both forms, except a universe test on "" or on a text
+of spaces only.
+
 ## The stops of the harmonization run flag and go on (hash: pending)
 
 What changed: the harmonization run stopped, refused or gave up in places
