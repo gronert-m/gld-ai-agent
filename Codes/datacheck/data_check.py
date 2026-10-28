@@ -2459,6 +2459,36 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
     return summary
 
 
+def copy_counts(survey_dir: Path) -> dict[str, int]:
+    """The two counts of two copies of one dataset, with no report and no
+    record: duplicate_file_groups and possible_variant_groups.
+
+    Added 2026-10-28 (the stop for two copies). The courtesy check of
+    harmonization-prep calls it when data-check ran again and left no
+    record that the readiness rule can read: an unreadable data log, a
+    crash or a timeout. These two counts are the stop of the rule that
+    waits for the owner's decision.
+
+    The steps are the steps of run_data_check that the two counts read: the
+    gate, the inventory, duplicate_groups and possible_variant_groups. The
+    routing, the rescue merges and the comparison of each name
+    (process_stem) do not change the list of files or their names, sizes
+    and digests, so they are left out. They are the slow part of the check.
+    Nothing is written, and no data value is kept.
+    """
+    raw_folder, _harm = infer_folders(survey_dir, need_harmonized=False)
+    original_dir = raw_folder / "Data" / "Original"
+    stata_dir = raw_folder / "Data" / "Stata"
+    if not gate(original_dir, stata_dir).proceed:
+        return {"duplicate_file_groups": 0, "possible_variant_groups": 0}
+    records = inventory(original_dir, stata_dir)
+    cache = ProfileCache()
+    duplicates = duplicate_groups(records, cache)
+    variants = possible_variant_groups(records, cache, duplicates)
+    return {"duplicate_file_groups": len(duplicates),
+            "possible_variant_groups": len(variants)}
+
+
 # ---------------------------------------------------------------------------
 # Output: the same content three ways, per the repo convention, plus the
 # conversion log and the saved profiles. Everything lands in

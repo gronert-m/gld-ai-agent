@@ -1297,7 +1297,9 @@ def leaving_out_unreadable():
     2026-10-27, check audit). The entry points of the run use it as a
     decorator: harmonize.run and harmonize.export_command, survey_run.run,
     section_run.run, run_start.check and resume_scan.scan. The payload
-    build and the payload load leave the file out with no switch."""
+    build and the payload load leave the file out with no switch.
+    CHANGED (2026-10-28, unreadable questionnaire): harmonize_compare.run
+    turns it on around the packet of the reuse assessment too."""
     global _LEAVE_OUT_UNREADABLE
     _LEAVE_OUT_UNREADABLE += 1
     try:

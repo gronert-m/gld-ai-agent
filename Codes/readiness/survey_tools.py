@@ -4625,8 +4625,12 @@ class SurveyTools:
                     f"{target.name}/Doc and identical; nothing to copy. "
                     "Nothing in the master moved or changed.")
             return "\n".join([head] + notes)
+        # CHANGED (2026-10-28, panel words): with a doc check that did not
+        # end PROCEED, the panel and the question do not call the Doc
+        # "settled", because the flag of the panel says that it is not.
+        settled = not state_flag
         self._panel("promote doc", [
-            doc_check.promotion_question(manifest),
+            doc_check.promotion_question(manifest, settled=settled),
             *[f"  copy: {shown}" for _, _, shown in manifest.to_copy],
             *[f"  {line}"
               for line in doc_check.promotion_move_lines(manifest)],
@@ -4635,7 +4639,8 @@ class SurveyTools:
               if state_flag else []),
         ])
         try:
-            answer = confirm("  Type yes to copy the settled Doc: ")
+            answer = confirm("  Type yes to copy the settled Doc: "
+                             if settled else "  Type yes to copy the Doc: ")
         except EOFError:
             answer = ""
         if not ui.is_yes(answer):

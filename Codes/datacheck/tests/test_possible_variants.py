@@ -573,5 +573,60 @@ class TestTheReportAndTheScreen(DataCheckCase):
         self.assertEqual({vf.TEXT_LABELLED, vf.VALUE_LABELLED}, set(calls))
 
 
+class TestTheCopyCounts(DataCheckCase):
+    """Added 2026-10-28 (the stop for two copies). copy_counts gives the
+    two counts of two copies of one dataset that the whole check gives,
+    with no report and no record. The courtesy check of prep uses it when
+    data-check left no record that the readiness rule can read."""
+
+    KEYS = ("duplicate_file_groups", "possible_variant_groups")
+
+    def counts_of_the_check(self):
+        counts = self.check()["counts"]
+        return {key: int(counts.get(key) or 0) for key in self.KEYS}
+
+    def assert_same_counts(self):
+        counts = data_check.copy_counts(self.folders["survey"])
+        self.assertEqual(self.counts_of_the_check(), counts)
+        return counts
+
+    def test_copies_give_the_counts_of_the_whole_check(self):
+        self.dta(self.data, vf.VALUE_LABELLED, value_labels=True)
+        self.dta(vf.as_text_labels(self.data), vf.TEXT_LABELLED)
+        shutil.copy(self.folders["stata"] / vf.VALUE_LABELLED,
+                    self.folders["stata"] / "EPHPM COPIA.dta")
+        # A raw source in Data/Original that the rescue merges can reach.
+        vf.write_csv(self.data, self.folders["original"] / vf.RAW_SOURCE)
+        counts = self.assert_same_counts()
+        self.assertEqual({"duplicate_file_groups": 1,
+                          "possible_variant_groups": 1}, counts)
+
+    def test_one_dataset_or_unrelated_files_give_zero(self):
+        # The other direction: correct folders give no count.
+        self.dta(self.data, vf.VALUE_LABELLED, value_labels=True)
+        self.assertEqual({"duplicate_file_groups": 0,
+                          "possible_variant_groups": 0}, self.assert_same_counts())
+        self.dta(vf.unrelated(self.data), "otro modulo.dta")
+        self.dta(vf.other_numbers(self.data), "otro.dta")
+        self.assertEqual({"duplicate_file_groups": 0,
+                          "possible_variant_groups": 0}, self.assert_same_counts())
+
+    def test_it_writes_nothing_and_skips_the_comparison_of_each_name(self):
+        self.dta(self.data, vf.VALUE_LABELLED, value_labels=True)
+        shutil.copy(self.folders["stata"] / vf.VALUE_LABELLED,
+                    self.folders["stata"] / "EPHPM COPIA.dta")
+        before = sorted(path for path in Path(self._tmp.name).rglob("*"))
+        with mock.patch.object(data_check, "process_stem",
+                               side_effect=AssertionError("no comparison")):
+            counts = data_check.copy_counts(self.folders["survey"])
+        self.assertEqual(1, counts["duplicate_file_groups"])
+        self.assertEqual(before, sorted(path for path in Path(self._tmp.name).rglob("*")))
+        self.assertFalse(self.meta.exists())
+
+    def test_nothing_delivered_gives_zero(self):
+        self.assertEqual({"duplicate_file_groups": 0, "possible_variant_groups": 0},
+                         data_check.copy_counts(self.folders["survey"]))
+
+
 if __name__ == "__main__":
     unittest.main()

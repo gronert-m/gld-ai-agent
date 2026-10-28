@@ -33,6 +33,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 import compare_fixtures as fx  # noqa: E402
 import harmonize_compare as hc  # noqa: E402
 import plan_page  # noqa: E402
+import proposal_review as review  # noqa: E402
 import test_compare_groups as groups  # noqa: E402
 import test_compare_readable_page as readable  # noqa: E402
 
@@ -466,18 +467,62 @@ class AssessmentPageTests(unittest.TestCase):
 
     def test_the_closing_lines_have_white_space_and_the_key_line_its_spaces(self):
         part = block(self.lines, "-- review one variable at a time")[1:]
+        # CHANGED (2026-10-28, compare keys): the key line holds "[m] set to
+        # missing" after [k], as the card screen does. It was "[a] approve
+        # [s] ask agent   [k] skip   [c] show code".
         self.assertEqual(["         Each card shows the approach, source mapping, changes "
                           "and current-year",
                           "         results. Approve accepts the mapping and result together.",
                           "",
-                          "         [a] approve   [s] ask agent   [k] skip   [c] show code",
+                          "         [a] approve   [s] ask agent   [k] skip   "
+                          "[m] set to missing   [c] show code",
                           "",
                           f'         Next: harmonization "{self.container}"'], part[:6])
         # Two one-line closing lines stay together.
         self.assertEqual(["         Assessment and reuse plan saved in XYZ/reuse."], part[6:])
         self.assertIn("\x1b[36m[a]\x1b[0m approve   \x1b[36m[s]\x1b[0m ask agent", self.styled)
+        self.assertIn("\x1b[36m[k]\x1b[0m skip   \x1b[36m[m]\x1b[0m set to missing   "
+                      "\x1b[36m[c]\x1b[0m show code", self.styled)
         self.assertIn("\x1b[36mNext\x1b[0m: harmonization", self.styled)
         self.assertIn("\x1b[2mXYZ/reuse\x1b[0m.", self.styled)
+
+    def test_the_keys_are_the_keys_of_the_card_in_its_order(self):
+        """Added (2026-10-28, compare keys). The keys of the page come in the
+        order of the card screen (proposal_review._key_row), and [m] has the
+        words of the card."""
+        page_keys = re.findall(r"\[(\w)\]", next(
+            line for line in self.lines if line.strip().startswith("[a] approve")))
+        card = review._key_row(plan_page.Screen(say=lambda _line: None,
+                                                plain=True), approvable=True)
+        self.assertEqual(re.findall(r"\[(\w)\]", card), page_keys)
+        self.assertIn("[m] set to missing", card)
+        self.assertIn("[m] set to missing", "\n".join(self.lines))
+
+    def path_page(self, folder: str) -> list[str]:
+        lines: list[str] = []
+        page = hc._Page(plan_page.Screen(say=lines.append))
+        page.lines(hc._path_lines(page, "Assessment and reuse plan saved in", folder))
+        return lines
+
+    def test_a_path_longer_than_the_line_stays_whole_on_its_own_line(self):
+        """Added (2026-10-28, whole path). A path longer than the line is one
+        piece on its own line. Before, it broke inside a word. The folder
+        names are invented."""
+        folder = "/" + "a_long_folder_name/" * 6 + "Work/harmonization-compare/reuse"
+        self.assertGreater(len(folder) + hc.INDENT, hc.LINE_LIMIT)
+        self.assertEqual(["         Assessment and reuse plan saved in",
+                          "         " + folder + "."], self.path_page(folder))
+        spaced = "C:/Users/someone/OneDrive - Invented Org/" + "folder/" * 8 + "reuse"
+        self.assertEqual(["         Assessment and reuse plan saved in",
+                          "         " + spaced + "."], self.path_page(spaced))
+
+    def test_a_short_path_stays_on_the_line_of_its_words(self):
+        # The other direction: a path that fits keeps the one line of before.
+        self.assertEqual(["         Assessment and reuse plan saved in XYZ/reuse."],
+                         self.path_page("XYZ/reuse"))
+        mid = "/" + "folder/" * 4 + "reuse"
+        self.assertEqual(["         Assessment and reuse plan saved in " + mid + "."],
+                         self.path_page(mid))
 
     def test_a_long_folder_wraps_under_its_line_with_a_blank_line_before_it(self):
         lines: list[str] = []

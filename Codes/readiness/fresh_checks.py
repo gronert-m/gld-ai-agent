@@ -24,7 +24,13 @@ Two callers use this module.
     OK and has no "stops" field (a record from before 2026-10-02). The
     rule then decides on the new record, so two copies of one dataset in
     Data/Stata still stop prep. When data-check fails again, the rule
-    names the gap as a flag, and prep goes on. A survey with no
+    names the gap as a flag, and prep goes on. CHANGED (2026-10-28, the
+    stop for two copies): when data-check fails again and leaves no record
+    that the rule can read, the courtesy check counts two copies of one
+    dataset in this process (data_check.copy_counts) and holds counts
+    above zero for the rule (readiness_rule.hold_found_copies). So two
+    copies still stop prep after an unreadable log, a crash or a timeout.
+    Every other gap stays a flag. A survey with no
     harmonization-readiness folder gets no new folder for a clean result:
     data-check runs into a temporary folder, and only a record of two
     copies of one dataset goes into the metadata folder. A missing or
@@ -441,12 +447,18 @@ def rerun_doc_check(*, doc_dir: Path | str | None, docs_dir: Path | str,
 
 @dataclass
 class Courtesy:
-    """The answer of courtesy_check. ``lines`` go on the screen."""
+    """The answer of courtesy_check. ``lines`` go on the screen.
+
+    CHANGED (2026-10-28, the stop for two copies): ``copies`` holds the
+    counts of two copies of one dataset that the courtesy check found in
+    this process when data-check left no record that the rule can read
+    (readiness_rule.hold_found_copies). It is {} otherwise."""
 
     ran: bool = False
     lines: list[str] = field(default_factory=list)
     before: dict[str, str | None] = field(default_factory=dict)
     after: dict[str, str | None] = field(default_factory=dict)
+    copies: dict[str, int] = field(default_factory=dict)
 
 
 def _recorded_state(metadata_dir: Path | str, which: str) -> str | None:
@@ -506,14 +518,14 @@ def _data_gap(records: _Records) -> str:
     the data record. With no record, a log that the run cannot read, or
     a record that is not OK and has no "stops" field, the rule cannot see
     them. Added 2026-10-27 (check audit), for the stop that waits for the
-    owner's decision."""
+    owner's decision. CHANGED (2026-10-28, the stop for two copies): the
+    rule reads the record in the same way (readiness_rule.record_answers)."""
     if records.data_unreadable:
         return GAP_UNREADABLE
     entry = records.data_entry
     if entry is None:
         return GAP_NO_RECORD
-    if (entry.get("state") != readiness_rule.CLEAN_STATE["data"]
-            and not isinstance(entry.get("stops"), dict)):
+    if not readiness_rule.record_answers(entry, False):
         return GAP_NO_COUNTS
     return ""
 
@@ -570,6 +582,9 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
     could not; prep then decides on the old record.
     """
     metadata_dir = Path(metadata_dir)
+    # Added 2026-10-28 (the stop for two copies): each courtesy check starts
+    # with no held counts of two copies for this folder.
+    readiness_rule.drop_found_copies(metadata_dir)
     records = _read_records(metadata_dir)
     before = dict(records.states)
     result = Courtesy(before=before)
@@ -587,6 +602,7 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
         result.lines.append(
             f"Courtesy check: {gap}, so prep ran data-check: "
             f"{_data_words(before['data'], data_after, code)}.")
+        _hold_copies_without_record(survey, metadata_dir, result)
         return result
     doc_dir = Path(doc_dir) if doc_dir else readiness_rule.find_doc_dir(survey)
     doc = rerun_doc_check(
@@ -607,21 +623,96 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
         result.lines.append(doc.said.replace(
             "The old doc check record stands.",
             "Prep decides on the old doc check record."))
+    # Added 2026-10-28 (the stop for two copies): a record from before
+    # 2026-10-02 has no "stops" field. When data-check fails again, that
+    # record stays, and it cannot tell two copies either.
+    _hold_copies_without_record(survey, metadata_dir, result)
     return result
+
+
+# The courtesy line of two copies of one dataset that data-check found in
+# this process with no record (added 2026-10-28, the stop for two copies).
+COPIES_FOUND_LINE = ("Courtesy check: data-check left no record that the "
+                     "readiness rule can read. A copy count in this process "
+                     "found {detail}, so prep stops until you decide.")
+
+
+def _hold_copies_without_record(survey: Path | str, metadata_dir: Path,
+                                result: Courtesy) -> None:
+    """Look for two copies of one dataset when the new data record still
+    cannot tell them (added 2026-10-28, the stop for two copies).
+
+    data-check ran again, and the record of the rule still has a gap
+    (_data_gap): the log cannot be read, data-check crashed or timed out
+    and wrote no record, or the old record has no "stops" field. Then the
+    two counts of data_check.copy_counts run in this process. They read the
+    names, the sizes, the digests and the headers of the data files, and
+    the profiles of the .dta files that look alike. Counts above zero go to
+    readiness_rule.hold_found_copies, so the rule stops prep in this
+    process, and one courtesy line says so. When the counts are zero or
+    cannot be found, nothing changes: the rule names the gap as a flag."""
+    if not _data_gap(_read_records(metadata_dir)):
+        return
+    counts, error = _copies_here(survey)
+    if not error:
+        _hold(metadata_dir, counts, result)
+
+
+def _hold(metadata_dir: Path, counts: dict[str, int],
+          result: Courtesy) -> None:
+    """Hold the counts of two copies above zero for the rule, and add the
+    one courtesy line (added 2026-10-28, the stop for two copies). Zero
+    counts hold nothing and add no line."""
+    readiness_rule.hold_found_copies(metadata_dir, counts)
+    result.copies = readiness_rule.found_copies(metadata_dir)
+    if not result.copies:
+        return
+    detail = "; ".join(f"{number} {readiness_rule.DATA_STOP_WORDS[key]}"
+                       for key, number in result.copies.items())
+    result.lines.append(COPIES_FOUND_LINE.format(detail=detail))
+
+
+def _copies_here(survey: Path | str) -> tuple[dict[str, int], str]:
+    """(the counts of STOP_KEYS above zero, "") from data_check.copy_counts
+    in this process, or ({}, the error name) when it could not run. It
+    writes nothing, and its warnings stay off the screen. Added 2026-10-28
+    (the stop for two copies)."""
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    import warnings  # noqa: PLC0415
+
+    try:
+        if str(DATACHECK_DIR) not in sys.path:
+            sys.path.insert(0, str(DATACHECK_DIR))
+        import data_check  # noqa: PLC0415
+
+        with contextlib.redirect_stdout(io.StringIO()), \
+                warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            counts = data_check.copy_counts(Path(survey).resolve())
+        return ({key: int(counts.get(key) or 0)
+                 for key in readiness_rule.STOP_KEYS
+                 if int(counts.get(key) or 0) > 0}, "")
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - a flag
+        return {}, type(error).__name__
 
 
 # The datacheck folder, for the data-check that runs in this process.
 DATACHECK_DIR = HERE.parent / "datacheck"
 
 
-def _data_check_here(survey: Path | str) -> tuple[str | None, list[str], str]:
+def _data_check_here(survey: Path | str
+                     ) -> tuple[str | None, dict[str, int], str]:
     """data-check in this process, into a temporary folder that is removed
-    after the run. (the state word, the stop keys above zero, "") or
-    (None, [], the error name) when the check could not run.
+    after the run. (the state word, the counts of the stop keys above zero,
+    "") or (None, {}, the error name) when the check could not run.
 
     Added 2026-10-27 (check audit), for a survey with no
     harmonization-readiness folder. The run writes nothing into the
-    survey, and its screen text and warnings are kept off the screen."""
+    survey, and its screen text and warnings are kept off the screen.
+    CHANGED (2026-10-28, the stop for two copies): it gives the counts of
+    the stop keys, not only their names, so the courtesy check can hold
+    them (readiness_rule.hold_found_copies)."""
     import contextlib  # noqa: PLC0415
     import io  # noqa: PLC0415
     import tempfile  # noqa: PLC0415
@@ -639,12 +730,13 @@ def _data_check_here(survey: Path | str) -> tuple[str | None, list[str], str]:
             summary = data_check.run_data_check(Path(survey).resolve(),
                                                 Path(scratch))
         counts = summary.get("counts") or {}
-        keys = [key for key in readiness_rule.STOP_KEYS
-                if data_check.open_count(counts, key) > 0]
+        copies = {key: data_check.open_count(counts, key)
+                  for key in readiness_rule.STOP_KEYS
+                  if data_check.open_count(counts, key) > 0}
         status = summary.get("status", "")
-        return data_check.STATUS_WORDS.get(status, status), keys, ""
+        return data_check.STATUS_WORDS.get(status, status), copies, ""
     except (Exception, SystemExit) as error:  # noqa: BLE001 - a flag
-        return None, [], type(error).__name__
+        return None, {}, type(error).__name__
 
 
 def _courtesy_without_folder(survey: Path | str, metadata_dir: Path,
@@ -660,19 +752,31 @@ def _courtesy_without_folder(survey: Path | str, metadata_dir: Path,
     the stop that waits for the owner. Otherwise prep keeps no data-check
     record, and the rule names the missing record as a flag. With no .dta
     in Data/Stata, nothing runs, because the rule stops on that itself.
+
+    CHANGED (2026-10-28, the stop for two copies): when the run for the
+    record fails (a crash or a timeout) and leaves no record, the counts of
+    the run in this process are held (readiness_rule.hold_found_copies), so
+    the rule still stops prep. Before, the rule then had no record, and the
+    two copies gave only a flag.
     """
     if not readiness_rule.has_stata_dta(readiness_rule.find_master(survey)):
         return result
     result.ran = True
-    state, keys, error = _data_check_here(survey)
+    state, copies, error = _data_check_here(survey)
     head = f"Courtesy check: {GAP_NO_RECORD}, so prep ran data-check:"
     if error:
         result.after = {"data": None, "doc": result.before["doc"]}
         result.lines.append(
             f"{head} data-check could not run ({error}) and wrote no "
             "record.")
+        # Added 2026-10-28 (the stop for two copies): the two counts alone
+        # skip the slow steps of the check, so they can run when the whole
+        # check crashed.
+        copies, scan_error = _copies_here(survey)
+        if not scan_error:
+            _hold(metadata_dir, copies, result)
         return result
-    if not keys:
+    if not copies:
         result.after = {"data": None, "doc": result.before["doc"]}
         result.lines.append(
             f"{head} data-check says {state} and found no second copy of "
@@ -683,6 +787,10 @@ def _courtesy_without_folder(survey: Path | str, metadata_dir: Path,
     code, data_after = rerun_data_check(survey, metadata_dir)
     result.after = {"data": data_after, "doc": result.before["doc"]}
     result.lines.append(f"{head} {_data_words(None, data_after, code)}.")
+    if _data_gap(_read_records(metadata_dir)):
+        # Added 2026-10-28 (the stop for two copies): the run for the
+        # record left no record that the rule can read.
+        _hold(metadata_dir, copies, result)
     return result
 
 
