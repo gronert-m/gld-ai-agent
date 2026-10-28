@@ -3941,13 +3941,31 @@ and manifest. Later repair drafts get separate numbered iterations. It is
 a draft while active variables still need a decision or a valid
 construction. Explicit skips and variables outside the run's scope receive
 missing values. The template may remove columns that are entirely missing.
+CHANGED (2026-10-27, check audit): the candidate has the standard GLD file
+name, the name of the _A_GLD folder with `_ALL.do`. When the folder names
+do not give it, the candidate has a **fallback name** and a flag.
+
+**Fallback name.** The file name of an **export candidate** whose folder
+names give no standard GLD file name. It is the level_2_harm local, or else
+the survey folder name, with only letters, digits, "_" and "-", and then
+`_ALL.do`. Stata checks the candidate for free, but it stays in Work, and
+no paid repair starts for it. Added (2026-10-27, check audit).
 
 **Export verification.** Local Stata runs of the compact assembly and
 candidate, with output redirected into Work. Code compares their datasets
 with the confirmed assembly and approved Python results, aligned by the
 unique assembly key. Only a complete candidate that passes can be copied
 to Programs. Labels and deliberately missing variables are checked too.
-The exact destination is never overwritten.
+The exact destination is never overwritten. CHANGED (2026-10-27, check
+audit): a label that differs is a **label flag**, and the candidate still
+passes. Only a candidate with the standard GLD file name goes to Programs.
+
+**Label flag.** One line of the export report for a label of the final
+dataset that differs from its expected label. The expected label is the
+label of the GLD template, or the label of the source column of a
+preserved alias. Two examples: "age: the variable label differs from the GLD template." and
+"lstatus: the value labels differ from the GLD template in 3 codes." It
+holds no label text. Added (2026-10-27, check audit).
 
 **Export repair.** An agent uses the existing World Bank connection to
 inspect a failing generated code block and propose mechanical corrections.
@@ -3955,6 +3973,10 @@ Each accepted correction is saved before Stata runs again. The session
 has at most 10 requests and 3 repair drafts, and stops after 3 requests
 without progress. It cannot revise approvals. Full logs stay local; the
 agent receives code, approved construction details and value-free errors.
+CHANGED (2026-10-27, check audit): a gap in the **request log** of the
+repair is a flag, in `log_flags` of `repair-summary.json`. A candidate that
+passes Stata still goes to Programs. A log that cannot be saved still stops
+the repair.
 
 ## The fidelity run
 

@@ -156,6 +156,17 @@ def apply_edits(result, text, edits):
     return updated
 
 
+# Added (2026-10-27, check audit): the flags of a gap in the request log of
+# the repair. Before, a gap kept a do-file that passed Stata in Work. The log
+# is the record of the paid requests, and it does not protect the do-file.
+# So the do-file goes to Programs, and the gap is a flag. A log that cannot be
+# saved still stops the repair, so no paid request goes unrecorded. Owner,
+# 2026-10-26: "checks flag, never block".
+LOG_UNSAVED = "The repair request log could not be saved."
+LOG_GAP = "The repair request log is incomplete. It has {logged} of {requests} requests."
+LOG_OVER = "The repair used {requests} requests, more than its limit of {limit}."
+
+
 def _progress_signature(report):
     diagnostic = dict(report.get("repair") or {})
     diagnostic.pop("candidate_line", None)
@@ -180,6 +191,10 @@ class RepairSession:
         self.refusals = 0
         self.stopped = False
         self.audit_complete = True
+        # Added (2026-10-27, check audit): the flags of a gap in the request
+        # log (LOG_UNSAVED, LOG_GAP, LOG_OVER). audit_complete is False when
+        # there is one.
+        self.log_flags: list[str] = []
         self.stop_reason = ""
         self._progress = False
         self._seen_blocks = set()
@@ -202,9 +217,14 @@ class RepairSession:
             self.request_log(record)
         except Exception:
             self.stopped = True
-            self.audit_complete = False
-            self.stop_reason = "The repair request log could not be saved."
+            self._log_flag(LOG_UNSAVED)
+            self.stop_reason = LOG_UNSAVED
             raise
+
+    def _log_flag(self, text):
+        self.audit_complete = False
+        if text not in self.log_flags:
+            self.log_flags.append(text)
 
     def _current_text(self):
         text = self.result.path.read_text(encoding="utf-8")
@@ -331,14 +351,20 @@ class RepairSession:
         finally:
             usage = self.runner.usage() if self.runner is not None else {}
             requests = usage.get("requests", 0)
-            if self.request_log.records != requests or requests > MAX_REQUESTS:
-                self.audit_complete = False
-                self.stop_reason = "The repair request log is incomplete; the draft is kept for review."
+            # CHANGED (2026-10-27, check audit): a gap in the log is a flag
+            # (log_flags), and the stop reason keeps the reason of the stop.
+            # Before, the stop reason said "the draft is kept for review".
+            if self.request_log.records != requests:
+                self._log_flag(LOG_GAP.format(logged=self.request_log.records,
+                                              requests=requests))
+            if requests > MAX_REQUESTS:
+                self._log_flag(LOG_OVER.format(requests=requests, limit=MAX_REQUESTS))
             if not self.stop_reason and self.report.get("status") != "passed":
                 self.stop_reason = "The repair ended or reached its limit without a verified do-file."
             summary = {"repair_drafts": self.repairs, "stop_reason": self.stop_reason,
                        "latest_candidate": str(self.result.path),
                        "verification": self.report.get("status"),
-                       "usage": usage, "audit_complete": self.audit_complete}
+                       "usage": usage, "audit_complete": self.audit_complete,
+                       "log_flags": list(self.log_flags)}
             (self.root / "repair-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         return self.result, self.report
