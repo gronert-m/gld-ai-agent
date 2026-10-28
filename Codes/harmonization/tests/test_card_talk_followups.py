@@ -80,6 +80,11 @@ GLD years and published figures when it judges them useful. Esc stops this
 message." The other lines and the text-table files did not change. The
 tests of the look-up words now assert that every message offers the
 document tools; each changed test says what it asserted before.
+
+CHANGED (2026-10-28, card bullets): in talk-screen-styled.txt only lines 7
+to 9 changed. The bullet of each list item is "\x1b[36m • " (the cyan of
+the card bullets) in place of "\x1b[1;33m • " (bold yellow). The words and
+every other line, and the other three golden files, did not change.
 """
 from __future__ import annotations
 
@@ -277,9 +282,39 @@ class TheGoldenScreensTests(unittest.TestCase):
         golden = (GOLDEN / "talk-screen-styled.txt").read_text(encoding="utf-8")
         with newer_rich():
             text = talk_screen("styled")
-        self.assertIn("\x1b[1;33m • \x1b[0m1 Alpha", text)
+        # CHANGED (2026-10-28, card bullets): the bullet is the cyan of the
+        # card screen. It was "\x1b[1;33m • " (bold yellow). A newer rich
+        # still gives the same golden, because the theme sets the bullet.
+        self.assertIn("\x1b[36m • \x1b[0m1 Alpha", text)
+        self.assertNotIn("\x1b[1;33m", text)
         self.assertEqual(golden, text,
                          "talk-screen-styled.txt differs with a newer rich")
+
+    def test_the_list_marks_of_the_reply_box_are_the_card_blue(self):
+        """Added (2026-10-28, card bullets). The bullet and the number of a
+        list item in the reply box are cyan, as the bullets of the card
+        screen, and the words are the words of the chat style. The chats
+        keep their own style (ui.reply_theme): the other direction."""
+        try:
+            from rich.console import Console  # noqa: PLC0415
+        except ImportError:
+            self.skipTest("rich is needed")
+        import io  # noqa: PLC0415
+        import ui  # noqa: PLC0415 - Codes/readiness
+
+        reply = "Two lists:\n\n- Alpha\n- Beta\n\n1. Gamma\n2. Delta"
+        card = "\n".join(card_conversation.panel_lines(reply, 60))
+        self.assertIn("\x1b[36m • \x1b[0mAlpha", card)
+        self.assertIn("\x1b[36m 1 \x1b[0mGamma", card)
+        self.assertNotIn("\x1b[1;33m", card)
+        buffer = io.StringIO()
+        Console(file=buffer, width=60, force_terminal=True,
+                color_system="standard", highlight=False, emoji=False,
+                legacy_windows=False, theme=ui.reply_theme()).print(
+                    ui.reply_panel(reply))
+        chat = buffer.getvalue().rstrip("\n")
+        self.assertIn("\x1b[1;33m • \x1b[0mAlpha", chat)
+        self.assertEqual(ESCAPE.sub("", chat), ESCAPE.sub("", card))
 
 
 # ---------------------------------------------------------------------------

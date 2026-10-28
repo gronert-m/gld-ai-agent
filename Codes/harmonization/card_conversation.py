@@ -373,6 +373,12 @@ HARMONIZATION_RECORDS = "harmonization"
 QUESTION_COLOR = theme.QUESTION_COLOR
 AGENT_LABEL = "agent"
 REPLY_BAR = "│ "
+# Added (2026-10-28, card bullets): the rich styles of the list marks in the
+# reply box of the card talk (panel_lines). They are the cyan "c" of the
+# bullets of the card screen, which the console shows as blue. The other
+# markdown styles stay ui.REPLY_STYLES, as in the chats.
+LIST_MARK_STYLES = {"markdown.item.bullet": "cyan",
+                    "markdown.item.number": "cyan"}
 # CHANGED (2026-10-08, no word triggers): every message offers the document
 # tools, the comparison tools and, when a year is in reach, the tool of
 # another GLD year. The agent decides whether to read. The word lists
@@ -1941,9 +1947,15 @@ def panel_lines(reply: str, width: int) -> list[str] | None:
     CHANGED (2026-10-10, kb-c7-win2): the console takes ui.reply_theme(),
     the markdown styles of rich 13.7.1. With a newer rich the list bullets
     were bold, not bold yellow, and talk-screen-styled.txt failed on the
-    owner's Windows laptop."""
+    owner's Windows laptop.
+
+    CHANGED (2026-10-28, card bullets): the bullet and the number of a list
+    item take the blue of the bullets of the card screen (LIST_MARK_STYLES).
+    They were bold yellow, the style of the chat replies, and yellow is the
+    color of a flag on the card. The words do not change."""
     try:
         from rich.console import Console  # noqa: PLC0415
+        from rich.theme import Theme  # noqa: PLC0415
         import ui  # noqa: PLC0415 - Codes/readiness
     except ImportError:
         return None
@@ -1952,7 +1964,8 @@ def panel_lines(reply: str, width: int) -> list[str] | None:
     buffer = io.StringIO()
     console = Console(file=buffer, width=width, force_terminal=True,
                       color_system="standard", highlight=False, emoji=False,
-                      legacy_windows=False, theme=ui.reply_theme())
+                      legacy_windows=False,
+                      theme=Theme({**ui.REPLY_STYLES, **LIST_MARK_STYLES}))
     console.print(ui.reply_panel(text))
     return buffer.getvalue().rstrip("\n").split("\n")
 

@@ -900,6 +900,207 @@ class TestThePrepGate(Case):
         self.assertEqual(0, code, screen)
         self.assertIn("the doc check REVIEW -> PROCEED", screen)
 
+    # Added 2026-10-28 (the stop for two copies): when data-check fails
+    # again and writes no record, two copies of one dataset still stop
+    # prep. The courtesy check counts them in its own process. One .dta
+    # still goes on with the flag (test_a_data_check_that_fails_again_is_a_flag).
+    def failing_data_check(self):
+        return mock.patch.object(fresh_checks, "DATA_CHECK",
+                                 self.tmp / "no such data_check.py")
+
+    def test_two_copies_still_stop_prep_when_data_check_fails_again(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        with self.failing_data_check():
+            code, screen = self.prep(s)
+        flat = " ".join(screen.split())
+        self.assertEqual(1, code, screen)
+        self.assertIn("so prep ran data-check: data-check failed (exit 2) and "
+                      "wrote no record.", flat)
+        self.assertIn("A copy count in this process found 1 duplicate "
+                      "file group(s) in the data folders, so prep stops until "
+                      "you decide.", flat)
+        self.assertIn("not run:", screen)
+        self.assertIn("duplicate file group", screen)
+        self.assertEqual(0, s.runs("data"))
+
+    def test_no_readiness_folder_two_copies_and_a_failing_record_still_stop(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        shutil.rmtree(s.meta.parent)
+        with self.failing_data_check():
+            code, screen = self.prep(s)
+        flat = " ".join(screen.split())
+        self.assertEqual(1, code, screen)
+        self.assertIn("data-check failed (exit 2) and wrote no record.", flat)
+        self.assertIn("so prep stops until you decide.", flat)
+        self.assertIn("duplicate file group", screen)
+
+    def test_force_still_passes_the_held_stop(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        with self.failing_data_check():
+            code, screen = self.prep(s, "--force")
+        self.assertEqual(0, code, screen)
+        self.assertIn("--force given, proceeding anyway", screen)
+
+
+class TestTheHeldCopies(Case):
+    """Added 2026-10-28 (the stop for two copies). The courtesy check holds
+    the counts of two copies of one dataset when data-check left no record
+    that the rule can read: a crash, a timeout or an unreadable log. Each
+    rule is tested in both directions."""
+
+    def courtesy(self, s: Survey, **options):
+        return self.quiet(fresh_checks.courtesy_check, s.survey, s.meta,
+                          s.docs, confirm=self.boom, **options)
+
+    def two_copies(self) -> Survey:
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        return s
+
+    def test_a_timeout_with_two_copies_stops(self):
+        for copies in (True, False):
+            with self.subTest(copies=copies):
+                s = self.two_copies() if copies else self.make()
+                with mock.patch.object(fresh_checks, "rerun_data_check",
+                                       return_value=(-1, None)):
+                    result = self.courtesy(s)
+                decision = readiness_rule.decide_readiness(s.meta, s.survey)
+                self.assertIn("data-check failed (exit -1) and wrote no "
+                              "record", result.lines[0])
+                if copies:
+                    self.assertEqual({"duplicate_file_groups": 1}, result.copies)
+                    self.assertEqual(2, len(result.lines), result.lines)
+                    self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+                    self.assertEqual(
+                        ["a copy count found 1 duplicate file group(s) in the "
+                         "data folders after a data-check run that left no "
+                         "record that this rule can read"], decision.stops)
+                    self.assertIn(readiness_rule.STEP_BY_STOP[
+                        "duplicate_file_groups"], decision.next_steps)
+                else:
+                    self.assertEqual({}, result.copies)
+                    self.assertEqual(1, len(result.lines), result.lines)
+                    self.assertEqual(readiness_rule.READY, decision.verdict)
+                    self.assertEqual([], decision.stops)
+
+    def test_a_lasting_read_fault_with_two_copies_stops(self):
+        s = self.two_copies()
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        real = Path.read_text
+
+        def read_text(path: Path, *args, **kwargs) -> str:
+            if path.name == "data_log.jsonl":
+                raise OSError(22, "Invalid argument")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read_text), \
+                mock.patch.object(runlog, "sleep"):
+            result = self.courtesy(s)
+            decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(2, len(result.lines), result.lines)
+        self.assertIn("so prep stops until you decide.", result.lines[1])
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+        self.assertIn("duplicate file group", " ".join(decision.stops))
+        # The flag of the unreadable log stays too.
+        self.assertTrue(any("data_log.jsonl" in flag
+                            for flag in decision.flags), decision.flags)
+
+    def test_an_old_record_and_a_failed_rerun_with_two_copies_stop(self):
+        # Both records are not clean, so both checks run again. The old
+        # data record has no "stops" field and stays when data-check fails.
+        for doc in ({"state": "PROCEED"}, {"state": "REVIEW"}):
+            with self.subTest(doc=doc):
+                s = self.two_copies()
+                s.old_data_record("REVIEW")
+                s.record(doc=doc)
+                with mock.patch.object(fresh_checks, "DATA_CHECK",
+                                       self.tmp / "no such data_check.py"):
+                    result = self.courtesy(s)
+                decision = readiness_rule.decide_readiness(s.meta, s.survey)
+                self.assertEqual(1, s.runs("data"))
+                self.assertEqual({"duplicate_file_groups": 1}, result.copies)
+                self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+
+    def test_a_working_rerun_holds_nothing(self):
+        # The other direction: data-check writes its record, and the rule
+        # reads the stop from the record, not from the held counts.
+        s = self.two_copies()
+        result = self.courtesy(s)
+        self.assertEqual({}, result.copies)
+        self.assertEqual({}, readiness_rule.found_copies(s.meta))
+        self.assertEqual(1, s.runs("data"))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+        self.assertNotIn("after a data-check run that left no record",
+                         " ".join(decision.stops))
+
+    def test_a_record_that_answers_wins_over_held_counts(self):
+        s = self.make()
+        readiness_rule.hold_found_copies(s.meta, {"duplicate_file_groups": 2})
+        self.addCleanup(readiness_rule.drop_found_copies, s.meta)
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, readiness_rule.decide_readiness(
+            s.meta, s.survey).verdict)
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.READY, decision.verdict, decision.stops)
+        # A new courtesy check starts with no held counts.
+        readiness_rule.hold_found_copies(s.meta, {"duplicate_file_groups": 2})
+        self.courtesy(s)
+        self.assertEqual({}, readiness_rule.found_copies(s.meta))
+
+    def test_only_the_counts_of_two_copies_are_held(self):
+        # A data disagreement clears only on a person's decision in
+        # data-check, so it is never held: it gives no stop here.
+        s = self.make()
+        self.addCleanup(readiness_rule.drop_found_copies, s.meta)
+        readiness_rule.hold_found_copies(s.meta, {"names_disagreed": 2,
+                                                  "possible_variant_groups": 0})
+        self.assertEqual({}, readiness_rule.found_copies(s.meta))
+        readiness_rule.hold_found_copies(s.meta, {"possible_variant_groups": 1,
+                                                  "names_disagreed": 3})
+        self.assertEqual({"possible_variant_groups": 1},
+                         readiness_rule.found_copies(s.meta))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+        self.assertNotIn("disagreed", " ".join(decision.stops))
+
+    def test_no_readiness_folder_and_a_crash_of_the_whole_check(self):
+        # With no readiness folder, data-check first runs in this process.
+        # When that run crashes, the two counts alone still find the copy.
+        for copies in (True, False):
+            with self.subTest(copies=copies):
+                s = self.two_copies() if copies else self.make()
+                shutil.rmtree(s.meta.parent)
+                with mock.patch.object(fresh_checks, "_data_check_here",
+                                       return_value=(None, {}, "ValueError")):
+                    result = self.courtesy(s)
+                decision = readiness_rule.decide_readiness(s.meta, s.survey)
+                self.assertIn("data-check could not run (ValueError) and wrote "
+                              "no record.", result.lines[0])
+                self.assertFalse(s.meta.exists())
+                if copies:
+                    self.assertEqual({"duplicate_file_groups": 1}, result.copies)
+                    self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+                else:
+                    self.assertEqual({}, result.copies)
+                    self.assertEqual(1, len(result.lines))
+                    self.assertEqual(readiness_rule.READY, decision.verdict)
+
+    def test_a_count_that_cannot_run_holds_nothing_and_stays_a_flag(self):
+        s = self.two_copies()
+        with mock.patch.object(fresh_checks, "rerun_data_check",
+                               return_value=(-2, None)), \
+                mock.patch.object(fresh_checks, "_copies_here",
+                                  return_value=({}, "OSError")):
+            result = self.courtesy(s)
+        self.assertEqual({}, result.copies)
+        self.assertEqual(1, len(result.lines))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.READY, decision.verdict)
+
 
 # ---------------------------------------------------------------------------
 # harmonization-readiness: the reruns after an agent

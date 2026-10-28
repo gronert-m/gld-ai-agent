@@ -952,7 +952,9 @@ record (since 2026-10-27). So two copies of one dataset still stop prep.
 For a survey with no `Work/harmonization-readiness` folder, data-check
 runs into a temporary folder, and prep makes that folder only for a
 record of two copies of one dataset. When data-check fails again, the
-rule names the gap as a **readiness flag**. A doc record that was never written or that the run cannot read
+rule names the gap as a **readiness flag**. Since 2026-10-28, two copies
+of one dataset still stop prep then: the courtesy check counts them in
+its own process, with no record, and one line says what it found. A doc record that was never written or that the run cannot read
 runs nothing. The rule names it as a **readiness flag**, and prep goes on
 (since 2026-10-27; before, prep said to run harmonization-readiness
 first). A doc check that cannot run is said in one line, and the rule

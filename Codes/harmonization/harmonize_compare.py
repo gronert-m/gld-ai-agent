@@ -1315,6 +1315,22 @@ def new_source_rows(result: Any, review: list[dict[str, Any]],
     return rows
 
 
+def _path_lines(page: _Page, head: str, path: Any) -> list[list[Segment]]:
+    """``head``, the path in dim and a period, at INDENT.
+
+    Added (2026-10-28, whole path). The text folds only between the words of
+    ``head``. When the whole text does not fit on one line, the path goes on
+    its own line in one piece, also when it is longer than the line, so the
+    person can copy it. Before, text_lines broke a path that was longer than
+    the line inside a word."""
+    path = str(path)
+    if len(head) + len(path) + 2 <= PROSE - INDENT:
+        return page.text_lines([(head + " ", None), (path, "dim"), (".", None)],
+                               INDENT)
+    return (page.text_lines([(head, None)], INDENT)
+            + [[(" " * INDENT, None), (path, "dim"), (".", None)]])
+
+
 def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
                     assessment: dict[str, Any], folder: Path, *,
                     next_line: bool = True) -> None:
@@ -1422,17 +1438,20 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
     page.blank()
     # The key line keeps its three spaces between two keys. The keys are blue,
     # as a question to the person is.
+    # CHANGED (2026-10-28, compare keys): [m] set to missing follows [k], in
+    # the order and the words of the card screen (proposal_review._key_row).
+    # Owner, 2026-10-26: "a s k c and m for missing".
     keys: list[Segment] = [(" " * INDENT, None)]
     for index, (key, word) in enumerate((("[a]", "approve"), ("[s]", "ask agent"),
-                                         ("[k]", "skip"), ("[c]", "show code"))):
+                                         ("[k]", "skip"), ("[m]", "set to missing"),
+                                         ("[c]", "show code"))):
         keys += [("   " if index else "", None), (key, "c"), (" " + word, None)]
     page.put(keys)
     page.blank()
     # CHANGED (2026-10-27, from the comparison to the run): with the run
     # page after this page (``next_line`` False), the line "Next:" is gone,
     # because the run page asks the next step.
-    saved = page.text_lines([("Assessment and reuse plan saved in ", None),
-                             (str(folder), "dim"), (".", None)], INDENT)
+    saved = _path_lines(page, "Assessment and reuse plan saved in", folder)
     if not next_line:
         page.items([saved])
         return
@@ -1495,6 +1514,33 @@ def _consent(screen: plan_page.Screen, reference: inventory.Survey,
         screen.line(f"{drafted} decision{'s' if many else ''} of an earlier "
                     f"session {'are' if many else 'is'} saved. The agent "
                     f"goes on from {'them' if many else 'it'}.")
+
+
+# Added (2026-10-28, unreadable questionnaire): the flag line of a
+# questionnaire PDF that the reuse assessment leaves out, in the words of
+# the flag line of the harmonization run (section_run.UNREADABLE_PDF).
+UNREADABLE_PDF = ("{name} of {label} cannot be read as a PDF, so the reuse "
+                  "assessment does not get it. Replace the file to use it.")
+
+
+def unreadable_lines(result: compare_plan.Result) -> list[str]:
+    """One flag line for each questionnaire PDF of the two years that the
+    packet leaves out (payload_builder.unreadable_questionnaires): the
+    reference year first, then the target year. Added (2026-10-28,
+    unreadable questionnaire). A list that fails gives no line, because the
+    assessment goes on without the file in any case."""
+    import payload_builder  # noqa: PLC0415 - the model path only
+
+    lines: list[str] = []
+    for survey, master in ((result.reference, result.ref_master),
+                           (result.new, result.new_master)):
+        try:
+            names = payload_builder.unreadable_questionnaires(master)
+        except Exception:  # noqa: BLE001 - no flag line
+            names = []
+        lines += [UNREADABLE_PDF.format(name=name, label=survey.label)
+                  for name in names]
+    return lines
 
 
 def _flag_wrapped(screen: plan_page.Screen, text: str) -> None:
@@ -1657,9 +1703,22 @@ def run(argv: list[str], *, say: Callable[[str], Any] | None = None,
     # Import the model path only after local input checks have succeeded.
     import compare_assessment
     import compare_session
+    import payload_builder  # noqa: PLC0415 - the model path, as above
 
     try:
-        packet = compare_assessment.build_packet(result)
+        # CHANGED (2026-10-28, unreadable questionnaire): the packet is
+        # built with the switch of the harmonization run on
+        # (payload_builder.leaving_out_unreadable). A questionnaire PDF that
+        # pypdf cannot open, or that has no page, stays out of the packet,
+        # and one flag line names it (unreadable_lines). Before, the packet
+        # build raised PayloadBuildError, and the command stopped with
+        # "Reuse assessment stopped". Owner, 2026-10-26: "Stop being so
+        # anal". Prep runs in its own process, so its label fill still gets
+        # the error for such a PDF.
+        with payload_builder.leaving_out_unreadable():
+            packet = compare_assessment.build_packet(result)
+        for line in unreadable_lines(result):
+            _flag_wrapped(screen, line)
         # CHANGED (2026-10-22, reuse review fix): a saved assessment follows
         # its files. When an input that the model saw changed, the saved
         # assessment still loads. One flag line names the changed files, and

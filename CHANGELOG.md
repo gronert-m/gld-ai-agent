@@ -20,6 +20,70 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Nine small fixes from the later list of the night (hash: pending)
+
+What changed:
+
+- **harmonize-compare and an unreadable questionnaire.** A questionnaire
+  PDF that pypdf cannot open, or that has no page, stays out of the reuse
+  assessment. One flag line names it, for example "Broken.pdf of XYZ 2031
+  cannot be read as a PDF, so the reuse assessment does not get it.
+  Replace the file to use it." (an invented name). The line comes before
+  the billable question of the assessment. When prep runs first under one
+  question for prep and the assessment, the line comes after that
+  question. The command goes on. Before, it stopped with "Reuse assessment
+  stopped: Questionnaire PDF cannot be read". The harmonization run does
+  the same since the stops of the run became flags. harmonization-prep
+  does not change: its label fill still gets the error for such a PDF.
+- **Two copies of one dataset after a failed data-check.** At the gate of
+  harmonization-prep, the courtesy check runs data-check again when the
+  data record cannot answer the readiness rule. When that run fails again
+  (a log that cannot be read, a crash or a timeout), the courtesy check now
+  counts two copies of one dataset in its own process. It reads the names,
+  sizes, sha256 digests and headers of the data files, and the profiles of
+  the .dta files that look alike. It writes nothing. When it finds a copy,
+  prep stops until you decide, as it does with a data-check record of two
+  copies. One line says so: "A copy count in this process found 1
+  duplicate file group(s) in the data folders, so prep stops until you
+  decide." The copy count is not a whole data-check run. Before, the gap was only a flag, and prep went on with both
+  copies. One .dta still goes on with the flag. A data disagreement of a
+  .dta and its source still clears only on your decision in data-check.
+- **The promote panel.** In the readiness chat, promote_doc said "The doc
+  check is settled." above the flag that the doc check ended REVIEW. When
+  the last doc check did not end PROCEED, the panel now starts with "Copy
+  Doc into ..." and the question is "Type yes to copy the Doc:". After
+  PROCEED, the words do not change.
+- **The bullets of the card talk.** The reply box of [s] painted the
+  bullets and the numbers of a list bold yellow, the style of the chat
+  replies. They are the blue of the card bullets now. Yellow stays the
+  color of a flag. The words do not change, and the chats keep their style.
+- **The keys of the compare page.** The key line lists "[m] set to
+  missing" after "[k] skip", as every card does.
+- **A long path on the compare page.** The line "Assessment and reuse plan
+  saved in <folder>" broke a long path inside a word. A path that does not
+  fit now goes whole on its own line, also when it is longer than the line,
+  so you can copy it.
+- **Two tests.** A test of the export check looked for "999" in a report
+  that holds a random sha256, so it could fail by chance. It now takes the
+  sha256 and the temporary folder out first. The test of the quote
+  normalization (curly quotes, ligatures, accents, dashes, a word broken at
+  the margin and a soft hyphen) is back, with the other direction: a quote
+  with other words is not found.
+- **Comments.** Four comments of the readiness rule described stops that
+  are flags now, or said that the courtesy check reads the field
+  rerun_doc. They now say what the code does.
+
+Why: you asked on 2026-10-28 to "try to do everything" on the later list.
+The questionnaire fix and the stop for two copies follow your rule "checks
+flag, never block": the command goes on, and the stop that waits for your
+decision stays reachable.
+
+What you see differently: harmonize-compare shows a flag line for a broken
+questionnaire PDF and goes on. Prep can stop with the new courtesy line
+when data-check fails and two copies are there. The promote panel says
+"settled" only after PROCEED. The [s] reply box has blue bullets. The
+compare page shows [m] and keeps a long folder path whole.
+
 ## Most do-file blocks are plain Stata with no temporary names (hash: pending)
 
 What changed: a new execution writes the **plain form (Stata block)** of a

@@ -717,7 +717,10 @@ class CommonTests(unittest.TestCase):
     # pinned the counts checked_quotes, missing_evidence and
     # unmatched_evidence of that finding. The quote normalization keeps its
     # tests through the label rule (source_labels) and test_document_access.
-    # Owner, 2026-10-26: "Stop being so anal."
+    # Owner, 2026-10-26: "Stop being so anal." CHANGED (2026-10-28, the
+    # normalization test comes back): those tests do not test the PDF
+    # artifacts, so test_quote_normalization_reads_past_pdf_extraction_artifacts
+    # below tests them again.
     def test_no_evidence_finding_for_any_quote(self):
         p = proposal(); p['evidence'][0]['kind'] = 'questionnaire'
         p['evidence'][0]['quote'] = 'How old are you?'
@@ -735,6 +738,41 @@ class CommonTests(unittest.TestCase):
         # gets its review count.
         r = result('age', [20, 250], p=p)
         self.assertEqual('review', finding(r, 'type_domain')['status'])
+
+    def test_quote_normalization_reads_past_pdf_extraction_artifacts(self):
+        """Added (2026-10-28, the normalization test comes back). The finding
+        evidence is gone, but its normalization (_normal) stays: the label
+        rule (source_labels) and the code-built cards (code_built._found_in)
+        look up a quote with it. The cases of the test that went with the
+        finding, and the other direction: a quote with other words is not
+        found. Every text is invented."""
+        def found(quote, extracted):
+            return checks._normal(quote) in checks._normal(extracted)
+
+        cases = [
+            ("worker's status", 'worker’s status'),
+            ('office', 'ofﬁce'),
+            ('Café', 'Café'),
+            ('LAST BIRTHDAY?', 'last birthday?'),
+            ('self-employed', 'self–employed'),
+            ('last birthday?', 'last birth-\n day?'),
+            ('cooperate', 'co­operate'),
+            ('"How old are you?"', '“How old are you?”'),
+            ('How old  are\nyou?', 'How old are you?'),
+        ]
+        for quote, extracted in cases:
+            with self.subTest(quote=quote, extracted=extracted):
+                self.assertTrue(found(quote, extracted))
+        other = [
+            ("worker's status", 'workers status'),
+            ('Café', 'Cafe'),
+            ('last birthday?', 'next birthday?'),
+            ('self-employed', 'self employed'),
+            ('How old are you?', ''),
+        ]
+        for quote, extracted in other:
+            with self.subTest(quote=quote, extracted=extracted):
+                self.assertFalse(found(quote, extracted))
 
     def test_provided_comparison_uses_reviewed_code_alignment(self):
         p = proposal()

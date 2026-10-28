@@ -23,6 +23,13 @@ so anal", and his rule "checks flag, never block". The two stops:
      (needs_human). Prep can merge or append the same records twice. This
      stop waits for the owner's decision.
 
+CHANGED (2026-10-28, the stop for two copies): the second stop also comes
+from counts that prep's courtesy check found in the same process, when
+data-check ran again and left no record that the rule can read (an
+unreadable data log, a crash or a timeout). The courtesy check keeps them
+with hold_found_copies. A record that can tell two copies wins over them.
+Before, the rule then had no record, and two copies gave only a flag.
+
 The flags are the items that stopped prep before: a data-check run that
 is not OK for another reason, a doc check that is not PROCEED or never
 ran, documents that the doc check left unfiled, waivers that changed after
@@ -103,6 +110,18 @@ READY, NEEDS_HUMAN, NOT_READY = "ready", "needs_human", "not_ready"
 # twice. This stop waits for the owner's decision. Every other count is a
 # flag.
 STOP_KEYS = ("duplicate_file_groups", "possible_variant_groups")
+# Added 2026-10-28 (the stop for two copies): the counts of STOP_KEYS that
+# the courtesy check of prep found in this process, by the metadata folder
+# (hold_found_copies). The courtesy check holds them when data-check ran
+# again and left no record that the rule can read: an unreadable data log,
+# a crash or a timeout. Before, the rule then had no record, and two copies
+# of one dataset gave only a flag. The counts live in this process only,
+# because prep calls the courtesy check and then decide_readiness in one
+# process, and the rule reads no file for them.
+_FOUND_COPIES: dict[str, dict[str, int]] = {}
+# The stop sentence of held counts (added 2026-10-28).
+FOUND_COPIES_REASON = ("a copy count found {detail} after a data-check run "
+                       "that left no record that this rule can read")
 # The readiness record in the metadata folder (write_record).
 RECORD_FILENAME = "readiness_assessment.json"
 
@@ -271,8 +290,11 @@ class Readiness:
     flags: list[str] = field(default_factory=list)
     stops: list[str] = field(default_factory=list)
     # True when the doc check should run again before a decision, for
-    # example after a change of the waivers. The courtesy check of prep
-    # reads it.
+    # example after a change of the waivers. The verdict then names the
+    # step STEP_RERUN_DOC. CHANGED (2026-10-28, stale comments): this
+    # comment said that the courtesy check of prep reads the field. It
+    # does not. The courtesy check runs the doc check only when both
+    # records exist and one is not clean (fresh_checks.courtesy_check).
     rerun_doc: bool = False
 
     @property
@@ -417,10 +439,15 @@ def last_check_state(metadata_dir: Path | str, which: str) -> str | None:
 
 
 def readiness_gate(data_state: str | None, doc_state: str | None) -> str:
-    """Why prep should not proceed on the two states, or "" when both are clean.
+    """The sentence of each state that is not clean, or "" when both are clean.
 
     A pure function, so the state part of the rule is testable without a
     survey, a log file or a terminal. decide_readiness uses the same words.
+
+    CHANGED (2026-10-28, stale comments): the first line said "Why prep
+    should not proceed on the two states". Since 2026-10-27 (check audit),
+    a state that is not clean is a flag, and prep goes on. Only no .dta and
+    two copies of one dataset stop prep (decide_readiness).
     """
     problems = []
     if data_state != CLEAN_STATE["data"]:
@@ -564,6 +591,82 @@ def _decide_data(result: Readiness, entry: dict[str, Any] | None,
     result._step(STEP_RERUN_DATA)
 
 
+def _copies_key(metadata_dir: Path | str) -> str:
+    return str(Path(metadata_dir).resolve())
+
+
+def hold_found_copies(metadata_dir: Path | str,
+                      counts: dict[str, Any]) -> None:
+    """Keep the counts of two copies of one dataset that the courtesy check
+    found, for decide_readiness in this process (added 2026-10-28).
+
+    Only the counts of STOP_KEYS above zero are kept. No such count drops
+    the held counts of the folder."""
+    held: dict[str, int] = {}
+    for key in STOP_KEYS:
+        try:
+            number = int((counts or {}).get(key) or 0)
+        except (TypeError, ValueError):
+            number = 0
+        if number > 0:
+            held[key] = number
+    if held:
+        _FOUND_COPIES[_copies_key(metadata_dir)] = held
+    else:
+        _FOUND_COPIES.pop(_copies_key(metadata_dir), None)
+
+
+def drop_found_copies(metadata_dir: Path | str) -> None:
+    """Forget the held counts of the folder (added 2026-10-28). The courtesy
+    check calls it first, so each courtesy check starts with none."""
+    _FOUND_COPIES.pop(_copies_key(metadata_dir), None)
+
+
+def found_copies(metadata_dir: Path | str) -> dict[str, int]:
+    """The held counts of the folder, {} when none (added 2026-10-28)."""
+    return dict(_FOUND_COPIES.get(_copies_key(metadata_dir), {}))
+
+
+def record_answers(entry: dict[str, Any] | None, unreadable: bool) -> bool:
+    """True when the data record can tell two copies of one dataset.
+
+    The rule finds them only in the "stops" field of the record. A record
+    that the run cannot read, no record, and a record that is not OK and
+    has no "stops" field cannot tell them. Added 2026-10-28, from
+    fresh_checks._data_gap, so the two places read the record the same
+    way."""
+    if unreadable or entry is None:
+        return False
+    return (entry.get("state") == CLEAN_STATE["data"]
+            or isinstance(entry.get("stops"), dict))
+
+
+def _decide_found_copies(result: Readiness, metadata_dir: Path,
+                         entry: dict[str, Any] | None,
+                         unreadable: bool) -> None:
+    """The stop of the held counts, when the data record cannot tell two
+    copies of one dataset (added 2026-10-28, the stop for two copies).
+
+    A record that can tell them wins over the held counts, because it is
+    the newest result of data-check. The stop waits for the owner's
+    decision, as the stop of a record does. A data disagreement is not
+    held here: it clears only on a person's decision in data-check."""
+    if record_answers(entry, unreadable):
+        return
+    counts = found_copies(metadata_dir)
+    if not counts:
+        return
+    detail = "; ".join(f"{counts[key]} {DATA_STOP_WORDS[key]}"
+                       for key in STOP_KEYS if key in counts)
+    reason = FOUND_COPIES_REASON.format(detail=detail)
+    result.other_reasons.append(reason)
+    result._stop(reason, NEEDS_HUMAN)
+    for key in _STEP_ORDER:
+        if key in counts:
+            result._step(STEP_BY_STOP[key])
+    result._step(STEP_RERUN_DATA)
+
+
 def _plain(value: Any) -> str:
     """One line of printable text from a record field."""
     text = " ".join(str(value or "").split())
@@ -629,7 +732,9 @@ def _decide_doc(result: Readiness, entry: dict[str, Any] | None) -> bool:
             result._step(STEP_REVIEW)
         rerun = True
     # An entry written before the field existed has no "unfiled". It is
-    # read as nothing recorded, so an older record is not stopped by it.
+    # read as nothing recorded, so an older record gets no flag for it.
+    # CHANGED (2026-10-28, stale comments): the comment said "is not
+    # stopped by it". An unfiled document is a flag now, never a stop.
     unfiled = entry.get("unfiled")
     if unfiled == "unknown":
         reason = "the last doc check did not record its unfiled documents"
@@ -660,9 +765,12 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
     # flag now. The chat still refuses to write to a corrupt store. A
     # waiver whose file changed after the waiver still counts, with a
     # flag, because a record follows its file (the owner's rule of
-    # 2026-10-17). A change of the waivers sets rerun_doc, so prep's
-    # courtesy check runs the free doc check again. The owner: "checks
-    # flag, never block".
+    # 2026-10-17). A change of the waivers sets rerun_doc, and the verdict
+    # names the step that runs the doc check again. The owner: "checks
+    # flag, never block". CHANGED (2026-10-28, stale comments): this
+    # comment said that prep's courtesy check then runs the free doc check
+    # again. The courtesy check does not read rerun_doc. It runs the doc
+    # check only when both records exist and one is not clean.
     store = metadata_dir / "waivers.json"
     entries, store_error = _read_store(store)
     rerun = False
@@ -894,6 +1002,11 @@ def decide_readiness(metadata_dir: Path | str, survey: Path | str,
         _decide_data(result, data_entry, master)
     else:
         _decide_unreadable(result, "data", data_error, master)
+    # Added 2026-10-28 (the stop for two copies): the counts that the
+    # courtesy check found in this process when data-check left no record
+    # that the rule can read.
+    _decide_found_copies(result, metadata_dir, data_entry,
+                         data_error is not None)
     if doc_error is None:
         rerun_doc = _decide_doc(result, doc_entry)
     else:

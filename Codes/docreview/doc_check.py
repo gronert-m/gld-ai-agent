@@ -3623,14 +3623,21 @@ def _container_rel(path: Path, container: Path) -> str:
         return Path(path).name
 
 
-def promotion_question(manifest: PromotionManifest) -> str:
+def promotion_question(manifest: PromotionManifest, *,
+                       settled: bool = True) -> str:
     """The one offer sentence, shared by the close and the chat verb.
 
     CHANGED (2026-10-20, exact mirror): the sentence also counts the files
     that move to the archive and the files that are replaced, so one yes
     covers the copies and the moves. promotion_move_lines names each
-    file."""
-    text = (f"The doc check is settled. Copy Doc into "
+    file.
+
+    CHANGED (2026-10-28, panel words): ``settled`` False leaves out "The
+    doc check is settled." The chat verb gives False when the last doc
+    check did not end PROCEED, because its panel then shows a flag that
+    says so. Before, the panel said "settled" above that flag."""
+    head = "The doc check is settled. " if settled else ""
+    text = (f"{head}Copy Doc into "
             f"{manifest.target.name}/Doc? {len(manifest.to_copy)} "
             f"file(s) to copy, {len(manifest.already_there)} already "
             "there and identical.")

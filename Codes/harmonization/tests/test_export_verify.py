@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +18,21 @@ import pandas as pd
 import pyreadstat
 
 import export_verify as verify
+
+
+def shown_text(report, folder: str) -> str:
+    """The text of a report with its random parts taken out.
+
+    Added (2026-10-28, a test that failed by chance). The sha256 of the
+    candidate depends on the temporary folder, and a path holds the random
+    name of that folder. So both can hold "999" by chance, and neither is a
+    value of the data. Each run of 64 hex characters becomes "<sha256>", and
+    the temporary folder becomes "<tmp>"."""
+    text = json.dumps(report)
+    for name in sorted({folder, os.path.realpath(folder)}, key=len, reverse=True):
+        text = text.replace(json.dumps(name)[1:-1], "<tmp>")
+    return re.sub(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])",
+                  "<sha256>", text)
 
 
 class ExportFixture(unittest.TestCase):
@@ -77,10 +93,31 @@ class TestValues(ExportFixture):
         report = self.finish(changed=True)
         self.assertEqual("failed", report["status"])
         self.assertIn("age", report["reason"])
-        self.assertNotIn("999", json.dumps(report))
+        # CHANGED (2026-10-28, a test that failed by chance): the check read
+        # "999" in the whole report, and a random sha256 or folder name could
+        # hold those digits. It reads the report with those parts taken out
+        # now (shown_text). The value 999 still must not show anywhere else.
+        self.assertNotIn("999", shown_text(report, self.tmp.name))
         self.assertTrue(report["repairable"])
         self.assertEqual("final_compare", report["repair"]["phase"])
         self.assertEqual("age", report["repair"]["block"])
+
+    def test_the_shown_text_finds_a_value_but_not_a_random_part(self):
+        """Added (2026-10-28, a test that failed by chance). The two
+        directions of shown_text: "999" inside a sha256 or inside the name of
+        the temporary folder is not found, and a value in any other text or
+        number of the report is found. The folder name is invented."""
+        folder = os.path.join(tempfile.gettempdir(), "tmpab999cd")
+        hashed = "999" + "a" * 61
+        self.assertNotIn("999", shown_text({"candidate_sha256": hashed}, folder))
+        self.assertNotIn("999", shown_text(
+            {"path": os.path.join(folder, "TST.verification.json")}, folder))
+        for leaked in ({"reason": "age is 999 in row 2."}, {"value": 999},
+                       {"repair": {"messages": ["age: 999.0"]}},
+                       {"path": os.path.join(folder, "TST_999.json")},
+                       {"candidate_sha256": hashed + " 999"}):
+            with self.subTest(leaked=leaked):
+                self.assertIn("999", shown_text(leaked, folder))
 
     def test_missing_and_nonunique_keys_never_fall_back_to_row_position(self):
         for keys in ((), ("absent",), ("age",)):

@@ -229,6 +229,46 @@ class TestTheVerbRefuses(PromoteDocCase):
         self.assertFalse(any("not PROCEED" in line for line in lines))
         self.assertNotIn("Are you sure you want to proceed?", lines)
 
+    def panel_and_prompt(self) -> tuple[list[str], list[str]]:
+        """The panel lines and the prompts of one promote_doc, answered no."""
+        from unittest import mock
+
+        panels: list[list[str]] = []
+        prompts: list[str] = []
+
+        def confirm(prompt: str) -> str:
+            prompts.append(prompt)
+            return "no"
+
+        with mock.patch.object(survey_tools_mod.ui, "confirm_panel",
+                               lambda _action, lines: panels.append(lines)):
+            self.tools().promote_doc(confirm=confirm)
+        return panels[0], prompts
+
+    # Added 2026-10-28 (panel words): the panel says "settled" only when
+    # the last doc check ended PROCEED. Before, it said "The doc check is
+    # settled." above the flag that the doc check ended REVIEW.
+    def test_the_panel_says_settled_only_after_proceed(self):
+        # No record first: each later record is the newest run.
+        for state in (None, "REVIEW", "BLOCKED"):
+            with self.subTest(state=state):
+                if state is not None:
+                    self.record_doc_state(state)
+                lines, prompts = self.panel_and_prompt()
+                text = "\n".join(lines)
+                self.assertNotIn("settled", text)
+                self.assertTrue(lines[0].startswith(f"Copy Doc into {GLD}/Doc?"),
+                                lines[0])
+                self.assertIn("The copy takes the Doc as it is now.", text)
+                self.assertEqual(["  Type yes to copy the Doc: "], prompts)
+
+    def test_a_proceed_state_keeps_the_settled_words(self):
+        self.record_doc_state("PROCEED")
+        lines, prompts = self.panel_and_prompt()
+        self.assertTrue(lines[0].startswith(
+            f"The doc check is settled. Copy Doc into {GLD}/Doc?"), lines[0])
+        self.assertEqual(["  Type yes to copy the settled Doc: "], prompts)
+
     def test_the_master_rooted_chat_refuses_with_the_plain_sentence(self):
         # The doc-check agent is rooted at the _M folder, and the
         # _A_GLD sibling sits outside it. The verb refuses; _inside is

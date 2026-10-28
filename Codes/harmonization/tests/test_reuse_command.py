@@ -412,5 +412,93 @@ class ReuseCommandTests(unittest.TestCase):
                           " ".join(" ".join(lines).split()))
 
 
+# Added (2026-10-28, unreadable questionnaire): a questionnaire PDF that
+# pypdf cannot open stays out of the packet of the reuse assessment, one flag
+# line names it, and the command goes on. Before, the command stopped with
+# "Reuse assessment stopped". Owner, 2026-10-26: "Stop being so anal". Every
+# file here is invented.
+class TheUnreadableQuestionnaireTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.pair = fx.make_pair(Path(self._tmp.name))
+        self.folder = self.pair.new_master / "Doc" / "Questionnaires"
+        self.folder.mkdir(parents=True, exist_ok=True)
+        from pypdf import PdfWriter  # noqa: PLC0415
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=300, height=300)
+        with (self.folder / "Form.pdf").open("wb") as handle:
+            writer.write(handle)
+        self.packets = []
+        self.switch = []
+
+    def broken(self):
+        (self.folder / "Broken.pdf").write_bytes(b"%PDF-1.4 this is not a pdf")
+
+    def run_command(self):
+        import compare_assessment  # noqa: PLC0415
+        import payload_builder  # noqa: PLC0415
+
+        real = compare_assessment.build_packet
+
+        def build(result):
+            self.switch.append(payload_builder.leaves_out_unreadable())
+            packet = real(result)
+            self.packets.append(packet)
+            return packet
+
+        lines = []
+        with mock.patch.object(compare_assessment, "build_packet", build):
+            code = cli.run([str(self.pair.reference), str(self.pair.new)],
+                           ask=lambda _: "yes", say=lines.append,
+                           runner_factory=ScriptedRunner)
+        return code, " ".join(" ".join(lines).split())
+
+    def names(self):
+        return sorted(Path(item["ref"]).name for item in self.packets[-1]["documents"])
+
+    def test_the_command_goes_on_with_one_flag_line(self):
+        self.broken()
+        code, text = self.run_command()
+        self.assertEqual(0, code, text)
+        self.assertNotIn("Reuse assessment stopped", text)
+        self.assertEqual(1, text.count("Broken.pdf of "), text)
+        self.assertEqual(1, text.count("cannot be read as a PDF, so the reuse "
+                                       "assessment does not get it. Replace the "
+                                       "file to use it."), text)
+        self.assertTrue((self.pair.reuse / "assessment.json").is_file())
+        self.assertEqual(["Form.pdf"], self.names())
+        self.assertEqual([True], self.switch)
+
+    def test_the_switch_is_off_after_the_packet_and_prep_keeps_its_error(self):
+        import payload_builder  # noqa: PLC0415
+
+        self.broken()
+        self.run_command()
+        self.assertFalse(payload_builder.leaves_out_unreadable())
+        with self.assertRaisesRegex(payload_builder.PayloadBuildError,
+                                    "Questionnaire PDF cannot be read: Broken.pdf"):
+            payload_builder.questionnaire_manifest(self.pair.new_master)
+
+    def test_with_the_switch_off_the_command_still_stops(self):
+        # The other direction: the switch is what lets the command go on.
+        import payload_builder  # noqa: PLC0415
+
+        self.broken()
+        with mock.patch.object(payload_builder, "leaves_out_unreadable",
+                               return_value=False):
+            code, text = self.run_command()
+        self.assertEqual(1, code, text)
+        self.assertIn("Reuse assessment stopped: Questionnaire PDF cannot be read: "
+                      "Broken.pdf", text)
+
+    def test_a_readable_set_gives_no_flag_line(self):
+        code, text = self.run_command()
+        self.assertEqual(0, code, text)
+        self.assertNotIn("cannot be read as a PDF", text)
+        self.assertEqual(["Form.pdf"], self.names())
+
+
 if __name__ == "__main__":
     unittest.main()
