@@ -20,6 +20,105 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The stops of the harmonization run flag and go on (hash: pending)
+
+What changed: the harmonization run stopped, refused or gave up in places
+that protect no execution, no respondent data, no consent and no security.
+Each such place is a flag, a question or an unresolved card now, and the
+run goes on.
+
+- An error inside one agent no longer stops the whole run. The run shows
+  the FAIL line, gives each variable of that agent with no card an
+  unresolved card "fill failed" with the type of the error, and goes on
+  with the next agent. The card holds the type of the error and fixed
+  words, never the text of the error. An agent that stops before its
+  payload exists gets one dim line, and its variables stay open. In a run
+  of one agent with its prerequisites, the same happens for each
+  prerequisite. A gateway error, Ctrl-C and the error of the last agent of
+  a one-agent run still stop the run.
+- A find that fails asks at once: "Type yes to run the <agent> find again
+  now (Enter skips)", with the billable line. A yes runs the find again in
+  this run. Enter, another answer and the end of input give the unresolved
+  cards, as before, and the next run runs the find again with no question.
+  The question comes at most once for each agent in a run, and it does not
+  come for a find that the yes at the start of the run already ran again.
+- A saved find or a saved questionnaire extract that does not pass the
+  check of this run moves into a new folder of `Work/harmonization/archive`,
+  with one flag line. Nothing is deleted. The retry question then asks
+  before a new paid find. Before, the run stopped and said to delete the
+  file.
+- A saved payload that stops loading during the run gets the resume
+  question for that agent: yes keeps the saved work for free, fresh builds
+  the agent again (billable), and stop stops the run with the saved work
+  kept. After a stop, the do-file step does not start, and the exit code
+  is 0. Before, the run stopped with the exit code 1.
+- A questionnaire PDF that pypdf cannot open, or that has no page, stays
+  out of the payload. The plan page marks it "cannot be read", and the run
+  shows one flag line before the first find: "<file> cannot be read as a
+  PDF, so no find and no fill gets it." Before, the payload build stopped
+  the run. harmonization-prep does not change: its label fill still
+  stops its document list for such a PDF, so its older label proposer
+  does not run with no document.
+- The questionnaire question keeps your yes for the same files, in
+  `Work/harmonization/questionnaires_confirmed.json` (paths and sha256
+  only). It asks again only when a file is new, gone or changed. The new
+  answer "leave out <file name>" moves that file and its copies into the
+  Archive of its Doc/Questionnaires folder, and the question shows again
+  for the files that stay. A name that is taken there gets a number.
+- A bad value of `GLD_ATTACH_MAX_PAGES` gives one flag line, and the run
+  uses the default of 25 pages. On Windows, a refusal to reserve Ctrl-C
+  for copying gives one flag line that says Ctrl-C can stop the run, and
+  the command starts.
+- An approved result whose new run gives another result, for example after
+  a parent changed, gets a free copy of the same proposal. The card shows
+  the new result with one NOTES flag, and [a] approves it with no model
+  call. Before, the card was unresolved, and only a paid [s] could help.
+- The reopen of a card at the end of the run is never refused. A card that
+  changed opens as it is now. A saved card that does not pass the check of
+  this run opens as an unresolved card with the reason and [s].
+- When only the person-line part of the confirmed key of prep is not
+  clear, code builds hhid from the household parts, and only pid gets the
+  card "keys unclear". Before, hhid got that card too, and hsize and
+  relationharm waited for hhid.
+- With no confirmed key of prep, the key check of wave, panel, hhid and pid
+  uses the row key of the payload and gives one review line that names the
+  columns of the row key: "prep gave no confirmed key, so the key check
+  uses the row key of the payload". [a] stays open. Before, the check was blocked, and [a] was refused.
+- The questionnaire read of LS drops one bad item, as the find does since
+  the first wave of these fixes, and one dim line counts the dropped items.
+  A read whose every question is at fault keeps the repair.
+- The plan page of a run and of one agent shows each flag of the readiness
+  record (`readiness_assessment.json`) as one point in the block
+  "readiness flags", before the one yes.
+
+These stay, because they keep the do-file correct: the export still keeps
+the do-file a draft when Stata cannot write a construction (for example
+lstatus routes) and when a declared input comes later in the pinned GLD
+template. The card now says both before [a], as a flag in NOTES: "Stata
+cannot write these routes, so the do-file stays a draft until they change"
+and "The export holds <variable>, so the do-file stays a draft", followed
+by the line of the export: "approved input <later> appears after
+<variable> in the pinned template; revise the proposal or template before
+verification".
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rules "checks flag, never block" and "Override that!
+I'm already telling you what to do." The stops that stay protect a guard:
+Ctrl-C, the gateway, the typed yes before a paid step, respondent data and
+the files that Stata needs.
+
+What you see differently: a run with a broken agent, a bad saved find, a
+broken questionnaire PDF or a payload that stops loading goes on to the
+cards. A failed find asks you once. A mailbox run no longer stops at the
+questionnaire question when the files did not change. Fewer cards say
+"Unresolved: approval is unavailable", for example the wave card with no
+prep key and the card of a changed result. The plan page lists the
+readiness flags, and the lstatus card says before [a] when the do-file will
+stay a draft. Two lines are new on the screen when they apply: the flag line
+of a bad saved find that moved to the archive, and the retry question of a
+failed find. The exit code of a run with a broken agent is 0 or 2 now, so
+the do-file step runs after the cards.
+
 ## The checks of a card flag and no longer refuse [a] (hash: pending)
 
 What changed: the content checks of a card that refused [a], and the rules

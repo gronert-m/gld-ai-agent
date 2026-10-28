@@ -567,11 +567,15 @@ class SectionRunTests(unittest.TestCase):
         script = Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        code, lines = self.front_door(script, "yes", "k", "k")
+        # CHANGED (2026-10-27, check audit): the failed find asks the retry
+        # question at once, and Enter ("") skips it. The answers were "yes",
+        # "k", "k". Owner, 2026-10-26: "Stop being so anal".
+        code, lines = self.front_door(script, "yes", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("The GEO find gave no valid result. Its variables get "
                       "unresolved cards.", text)
+        self.assertIn(section_run.FIND_AGAIN_PROMPT.format(agent="GEO"), lines)
         self.assertEqual([], self.fills(script))
         for variable in GEO:
             task = json.loads((self.current(variable) / "task.json").read_text())
@@ -608,7 +612,10 @@ class SectionRunTests(unittest.TestCase):
         # person_message. One conversation now holds ``resolve`` and no
         # person_message. The other checks are as before. Owner, 2026-10-26:
         # "Yes please" (on an unresolved card [s] resolves it).
-        code, lines = self.front_door(script, "yes", "s", "a", "k")
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find first, so one find runs. Owner,
+        # 2026-10-26: "Stop being so anal".
+        code, lines = self.front_door(script, "yes", "", "s", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(finds))
@@ -648,7 +655,10 @@ class SectionRunTests(unittest.TestCase):
             "questions": [], "shortlist": {}})]
         script.talk_with = lambda opening, first: []
         script.talk_reply = "No source in the data measures the region."
-        code, lines = self.front_door(script, "yes", "s", "", "k", "k")
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find first. Owner, 2026-10-26: "Stop being
+        # so anal".
+        code, lines = self.front_door(script, "yes", "", "s", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, text.count("The GEO find gave no valid result."

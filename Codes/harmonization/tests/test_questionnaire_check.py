@@ -15,6 +15,7 @@ start happen. Each rule is tested in both directions.
 from __future__ import annotations
 
 import functools
+import json
 import os
 from pathlib import Path
 import shutil
@@ -281,6 +282,51 @@ class ManifestTests(unittest.TestCase):
                                     "questionnaire set changed"):
             builder.load_current_payload(self.case.survey)
 
+    def test_an_unreadable_pdf_stays_out_and_the_build_goes_on(self) -> None:
+        """Added (2026-10-27, check audit). A PDF that pypdf cannot open, or
+        a PDF with no page, stays out of the manifest, and the payload
+        builds. The build stopped before. Owner, 2026-10-26: "Stop being so
+        anal"."""
+        (self.folder / "Broken.pdf").write_bytes(b"%PDF-1.4 this is not a pdf")
+        built = self.case.build()
+        shared, _tasks = builder.load_verified_payload_records(built, ("lstatus",))
+        names = [Path(item["ref"]).name
+                 for item in shared["questionnaires"]["documents"]]
+        self.assertNotIn("Broken.pdf", names)
+        self.assertEqual(2, len(names))
+        self.assertEqual(["Broken.pdf"],
+                         builder.unreadable_questionnaires(self.case.survey))
+        # The saved payload stays current while the file stays as it is.
+        self.assertEqual(built.revision,
+                         builder.load_current_payload(self.case.survey).revision)
+        # The other direction: a readable PDF in its place joins the
+        # manifest, so the payload is stale.
+        payload_fixtures._write_pdf(self.folder / "Broken.pdf", 2)
+        self.assertEqual([], builder.unreadable_questionnaires(self.case.survey))
+        with self.assertRaisesRegex(builder.PayloadBuildError,
+                                    "questionnaire set changed"):
+            builder.load_current_payload(self.case.survey)
+
+    def test_a_file_that_changes_during_the_build_still_stops_it(self) -> None:
+        """Added (2026-10-27, check audit). The guard next to the change: the
+        manifest binds the exact bytes that the agents cite, so a file that
+        changes while the build reads it still stops the build."""
+        calls = {"count": 0}
+        real = builder._fingerprint
+
+        def changing(path):
+            found = real(path)
+            if Path(path).name == "Labor Form.pdf":
+                calls["count"] += 1
+                if calls["count"] == 2:
+                    return (found[0] + 1, found[1])
+            return found
+
+        with mock.patch.object(builder, "_fingerprint", side_effect=changing):
+            with self.assertRaisesRegex(builder.PayloadBuildError,
+                                        "changed while the payload was built"):
+                builder.questionnaire_manifest(self.case.survey)
+
     def test_a_default_copy_name_leaves_the_payload_current(self) -> None:
         """Added (2026-10-01, B4a round 1). A copy with a default copy name
         leaves the saved payload current, so the saved work stays free."""
@@ -444,7 +490,11 @@ class StartCheckTests(unittest.TestCase):
 
     LEAD = ("3 questionnaire files go to every find (23 pages). Confirm that "
             "they all belong to GEO_2024_LFS.")
-    PROMPT = "Type yes to use all 3 files; any other answer stops the run. "
+    # CHANGED (2026-10-27, check audit): the prompt names the answer "leave
+    # out <file name>". It was "Type yes to use all 3 files; any other answer
+    # stops the run. " Owner, 2026-10-26: "Stop being so anal".
+    PROMPT = ("Type yes to use all 3 files, or leave out <file name> to set one "
+              "aside; any other answer stops the run. ")
     # CHANGED (2026-10-02, benchmarks): the two benchmark questions come last
     # in the start check: the fetch question (this fixture has no
     # benchmarks.json) and the lookup question. Owner, 2026-10-02: "ok do
@@ -472,6 +522,9 @@ class StartCheckTests(unittest.TestCase):
     def test_yes_goes_on(self) -> None:
         for answer in ("yes", "YES", "  Yes  "):
             with self.subTest(answer=answer):
+                # CHANGED (2026-10-27, check audit): a yes is saved for the
+                # same files, so each answer starts with no saved yes.
+                run_start.confirmed_path(self.survey).unlink(missing_ok=True)
                 result, lines, asked = self.check(answer)
                 # CHANGED (2026-10-01, B4a item 3): see assert_goes_on.
                 self.assert_goes_on(result)
@@ -526,6 +579,78 @@ class StartCheckTests(unittest.TestCase):
         self.assert_goes_on(
             run_start.check(self.survey, screen, None, codes=("GEO",)))
         self.assertEqual(self.BENCHMARK_PROMPTS, asked)
+
+    # -- the saved yes and the leave-out answer (Added 2026-10-27, check
+    # audit). Owner, 2026-10-26: "Stop being so anal".
+
+    def test_a_yes_is_kept_for_the_same_files(self) -> None:
+        result, _lines, asked = self.check("yes")
+        self.assert_goes_on(result)
+        self.assertTrue(run_start.confirmed_path(self.survey).is_file())
+        # The next run with the same files asks nothing and says why.
+        result, lines, asked = self.check()
+        self.assert_goes_on(result)
+        self.assertNotIn(self.PROMPT, asked)
+        self.assertFalse(any(line.startswith("flag  " + self.LEAD) for line in lines))
+        day = run_start.confirmed_day(
+            self.survey, qset.read_set(self.survey))
+        self.assertIn(run_start.QUESTIONNAIRES_KEPT.format(count=3, day=day),
+                      [line.strip() for line in lines])
+        record = json.loads(run_start.confirmed_path(self.survey).read_text())
+        self.assertEqual({"schema_version", "survey", "confirmed_at_utc", "files"},
+                         set(record))
+        self.assertEqual({"ref", "sha256"}, set(record["files"][0]))
+
+    def test_a_changed_set_asks_again(self) -> None:
+        self.check("yes")
+        # A new file changes the set, so the question comes again.
+        (self.folder / "Other.docx").write_bytes(b"other questions")
+        result, lines, asked = self.check(None)
+        self.assertIsNone(result)
+        self.assertTrue(asked[0].startswith("Type yes to use all 4 files"))
+        self.assertIn("flag  " + run_start.STOPPED, lines)
+
+    def test_leave_out_moves_one_file_and_asks_again(self) -> None:
+        result, lines, asked = self.check("leave out lfs-refusal-sheet.pdf", "yes")
+        self.assert_goes_on(result)
+        archive = self.folder / run_start.ARCHIVE_FOLDER
+        self.assertTrue((archive / "LFS-Refusal-Sheet.pdf").is_file())
+        self.assertFalse((self.folder / "LFS-Refusal-Sheet.pdf").exists())
+        # The done line folds under its first letter, and the path stays whole.
+        start = lines.index("ok    LFS-Refusal-Sheet.pdf moved to")
+        self.assertEqual(run_start.LEFT_OUT.format(
+            name="LFS-Refusal-Sheet.pdf", folder=plan_page.durable(str(archive))),
+            " ".join(line.strip() for line in lines[start:start + 3])[6:].strip()
+            .replace("ok    ", "", 1))
+        self.assertTrue(all(line.startswith("      ") for line in lines[start + 1:start + 3]))
+        self.assertEqual(3, len(qset.read_set(self.survey).files) + 1)
+        self.assertTrue(asked[1].startswith("Type yes to use all 2 files"))
+        self.assertNotIn("flag  " + run_start.STOPPED, lines)
+
+    def test_leave_out_down_to_one_file_goes_on(self) -> None:
+        result, _lines, asked = self.check("leave out LFS-Refusal-Sheet.pdf",
+                                           "Leave  Out LFS-Household-Roster.pdf")
+        self.assert_goes_on(result)
+        self.assertEqual(1, qset.read_set(self.survey).count)
+        self.assertEqual(2, sum(prompt.startswith("Type yes to use all")
+                                for prompt in asked))
+
+    def test_leave_out_an_unknown_name_changes_nothing(self) -> None:
+        result, lines, asked = self.check("leave out Nothing.pdf", None)
+        self.assertIsNone(result)
+        self.assertIn("flag  " + run_start.LEAVE_OUT_UNKNOWN.format(name="Nothing.pdf"),
+                      lines)
+        self.assertEqual(3, qset.read_set(self.survey).count)
+        self.assertFalse((self.folder / run_start.ARCHIVE_FOLDER).exists())
+        self.assertEqual(2, len(asked[:2]))
+
+    def test_leave_out_never_overwrites_an_archived_file(self) -> None:
+        archive = self.folder / run_start.ARCHIVE_FOLDER
+        archive.mkdir()
+        (archive / "LFS-Refusal-Sheet.pdf").write_bytes(b"older copy")
+        self.check("leave out LFS-Refusal-Sheet.pdf", None)
+        self.assertEqual(b"older copy", (archive / "LFS-Refusal-Sheet.pdf").read_bytes())
+        self.assertTrue((archive / "LFS-Refusal-Sheet-2.pdf").is_file())
 
     def test_the_copies_are_named_before_the_prompt(self) -> None:
         shutil.copyfile(self.folder / "LFS-Main-Questionnaire.pdf",

@@ -923,8 +923,9 @@ metadata folder. The **readiness rule** writes it on each decision of the
 chat and at the end of harmonization-readiness. harmonization-prep writes
 nothing into that folder. The record holds the verdict, the stops
 (`unresolved`), the **readiness flags**, the next steps, the two states,
-the waivers and the caveats, never a data value. A later step reads the
-flags from it for the plan page of the harmonization run. Added
+the waivers and the caveats, never a data value. The **plan page** of a run
+and of one agent reads the flags and the stops from it and shows each one
+as a point in the block "readiness flags" before the one yes. Added
 2026-10-27; before, only the chat wrote it.
 
 **Fresh checks.** The checks that run again after an agent of
@@ -1948,7 +1949,9 @@ agent. Any other answer, an empty line and the end of input stop the run
 before any paid step. Each answer goes in the **start log** and in the
 **card log**. The code is `run_start.py` and `resume_change.py`. Owner,
 2026-10-15: "it should flag and say, something has changed... mention what
-file changed exactly".
+file changed exactly". Since 2026-10-27 the same question also comes during
+the run, for an agent whose saved payload stops loading after the start,
+with the same three answers. Before, the run stopped there.
 
 **Kept card.** A saved card that the **resume question**'s yes copies for
 the new inputs. The copy names the saved card in `task.json`
@@ -1976,7 +1979,10 @@ number reopens the card: a free copy of the decided attempt (task.json
 whose parent is approved now, shows with its normal keys. The new decision
 goes in the copy (`approval.json` or `skip.json`), `current.json` names the
 copy, and the old attempt keeps its record. The list shows no data value
-and makes no model call.
+and makes no model call. Since 2026-10-27 a reopen is never refused: a card
+that changed since the list showed opens as it is now, and a saved card
+that does not pass the check of the run opens as an **unresolved card**
+with the reason and `s`.
 
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
@@ -2118,12 +2124,25 @@ closed operations (a later version of the app)"), an **operation** that
 code builds only, a
 date **operation** on a column that is no Stata date, a confirmed key of
 prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
-problem), and an approved result that changed. The counts keep unresolved
+problem), and an approved result that changed. Since 2026-10-27 an approved
+result that changed gets a **changed-result copy** in place of this card,
+and the card "the approved result changed" stays for a copy that the check
+refuses and for a reopened card that does not pass the check of the run.
+Since 2026-10-27 an agent that stops with an error gives each of its
+variables with no card an unresolved card `fill_failed` with the type of
+the error, and the run goes on. The counts keep unresolved
 apart from skipped. Build B4a adds one reason: a fill that stopped before
 it finished the variable ("not looked at" or "not finished", see **Not
 looked at**). Since 2026-10-06 one more reason exists: the person stopped
 the variable during the fill ("stopped by you during the fill", see
 **Variable stop**).
+
+**Changed-result copy.** The free copy of an approved proposal whose new
+run gave another result, for example after a parent changed. `task.json`
+has the origin `result_changed_copy` (a proposal that code built keeps
+`code_built`) and a flag that NOTES shows, which starts "A new run of the
+approved <variable> proposal gave another result". The card is a normal card,
+and `a` approves the new result with no model call. Added 2026-10-27.
 
 **Not looked at.** The reason on the **unresolved card** of a variable that
 a **fill session** did not finish, because the fill stopped at its request
@@ -3301,13 +3320,17 @@ another copy. A default copy name holds the name of the original
 ("X - Copy.pdf", "X copy.pdf", "X (1).pdf", "Copy of X.pdf"), so the
 original stays the kept file, and a new copy leaves the saved work
 current. With two or more files, a separate question comes after the yes
-of the page and before any paid step: "Type yes to use all <n> files; any
-other answer stops the run." Another answer stops the run with "The
-run stopped before any paid step." and names the Doc/Questionnaires
-folders, so the person can move a file out. The question comes on every
-run. Added in build B4a (owner, 2026-10-01: "please confirm they will be
-used? PLease ensure no duplicate questionnaire to avoid token waste", and
-"separate prompt").
+of the page and before any paid step: "Type yes to use all <n> files, or
+leave out <file name> to set one aside; any other answer stops the run."
+The answer `leave out <file name>` moves that file, and each copy of it,
+into the Archive of its own Doc/Questionnaires folder, and the question
+shows again for the files that stay. Another answer stops the run with
+"The run stopped before any paid step." and names the Doc/Questionnaires
+folders. A yes is saved in `Work/harmonization/questionnaires_confirmed.json`
+with the path and the sha256 of each file, so the question comes again only
+when a file is new, gone or changed (2026-10-27). Added in build B4a (owner,
+2026-10-01: "please confirm they will be used? PLease ensure no duplicate
+questionnaire to avoid token waste", and "separate prompt").
 
 **Column index.** One line per column of the assembled dataset: the
 name, the variable label, the storage type, the count of distinct values

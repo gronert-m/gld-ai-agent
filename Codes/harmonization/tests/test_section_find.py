@@ -400,8 +400,12 @@ class SectionFindTests(unittest.TestCase):
                 change(bad)
                 saved.write_text(json.dumps(bad), encoding="utf-8")
                 paid = mock.Mock(side_effect=AssertionError("paid"))
+                # CHANGED (2026-10-27, check audit): the text no longer says
+                # "Delete it to run the find again", because the run moves
+                # the file into the archive (section_run). Owner, 2026-10-26:
+                # "Stop being so anal".
                 with self.assertRaisesRegex(qx.SavedFindError,
-                                            "Delete it to run the find again"):
+                                            "The saved section find is not valid"):
                     qx.find_or_load(self.root, build, section="GEO",
                                     runner_factory=paid)
                 paid.assert_not_called()

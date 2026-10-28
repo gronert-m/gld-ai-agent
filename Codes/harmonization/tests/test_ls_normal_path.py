@@ -471,10 +471,26 @@ class SavedWorkTests(lf.ParityCase):
                           "cards are not reused"], run_start.rebuild_lines(scan))
 
     def test_no_yes_keeps_every_file_and_sends_no_request(self):
+        # CHANGED (2026-10-27, check audit): the run asks the resume question
+        # for LS in place of the stop, and the end of input is the answer
+        # stop, so the exit code is 0. It was 1. The property of the test
+        # stays: with no yes, every file is kept and no request runs. Owner,
+        # 2026-10-26: "Stop being so anal".
+        # The question records its answer in the card log and the start log,
+        # as at the start of a run, so the comparison leaves those two logs
+        # out.
+        logs = ("card-log.jsonl", "start_log.jsonl", "start_log.md")
+
+        def saved(files):
+            return {name: data for name, data in files.items()
+                    if Path(name).name not in logs}
+
         before = lf.files_of(self.work)
         code, lines, _held = self.run_ls(None, ())
-        self.assertEqual(1, code, "\n".join(lines))
-        self.assertEqual(before, lf.files_of(self.work))
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertIn("flag  " + run_start.STOPPED_KEPT, lines)
+        self.assertEqual(saved(before), saved(lf.files_of(self.work)))
+        self.assertEqual(set(saved(before)), set(saved(lf.files_of(self.work))))
 
     def test_a_yes_replays_the_saved_extract_and_fills_the_three_cards(self):
         lab_files = {name: data for name, data in lf.files_of(self.work).items()
