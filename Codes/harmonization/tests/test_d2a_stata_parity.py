@@ -37,9 +37,12 @@ for _folder in (HERE, HERE.parent):
 import constructions  # noqa: E402
 import labor_fixtures as lf  # noqa: E402
 import proposal_executor as executor  # noqa: E402
+import template_adapter  # noqa: E402
 from test_geo_stata_parity import assertion_lines, setup_lines  # noqa: E402
 from test_hsize_count import count_proposal  # noqa: E402
-from test_template_adapter import both_forms, form_texts, render  # noqa: E402
+from test_template_adapter import (  # noqa: E402
+    block_form, both_forms, form_texts, render,
+)
 
 PASSED = "D2A_PARITY_PASSED"
 ROWS = 300
@@ -145,9 +148,9 @@ def labor_case(name, build, seed, *, wrong=False) -> tuple[list[str], list]:
 class D2aStataParityTests(unittest.TestCase):
     # CHANGED (2026-10-28, readable code): each case runs the plain form of
     # its block and then the compiled form (_plain_lines patched to None)
-    # when the two texts differ. The labor routes have two forms. hsize is
-    # an operation, which keeps the compiled form for now, so its two texts
-    # are one text. The other direction runs each form alone.
+    # when the two texts differ. The labor routes have two forms, and hsize
+    # has two forms too since the second step of the plain form. The other
+    # direction runs each form alone.
 
     def test_python_and_stata_give_the_same_rows(self):
         text = ["clear all", "set more off"]
@@ -184,18 +187,36 @@ class D2aStataParityTests(unittest.TestCase):
     def test_the_sort_back_keeps_each_row_in_its_place(self):
         # Without the sort back, the rows stay sorted by hhid, and the
         # assertions of the Python rows fail.
+        # CHANGED (2026-10-28, readable code): the test runs in both forms.
+        # The compiled form drops the sort of constructions._count_lines, as
+        # before. The plain form drops the sort of _Plain.household_count.
+        # Before, the test patched _count_lines alone, and the render of the
+        # plain form kept its sort back.
         real = constructions._count_lines
+        plain = template_adapter._Plain.household_count
 
         def unsorted(*args, **kwargs):
             return [line for line in real(*args, **kwargs)
                     if not line.startswith("sort ")]
 
-        with mock.patch.object(constructions, "_count_lines", unsorted):
-            lines, _values = hsize_case("string", 3)
-        self.assertFalse(any(line.startswith("sort `gld_row") for line in lines))
-        text = ["clear all", "set more off", *lines, f'display "{PASSED}"']
-        output = run_stata("\n".join(text) + "\n")
-        self.assertNotIn(f"\n{PASSED}\n", output)
+        def plain_unsorted(self, name):
+            return [line for line in plain(self, name) if not line.startswith("sort ")]
+
+        for form, patch, mark in (
+                ("compiled", mock.patch.object(constructions, "_count_lines", unsorted),
+                 "sort `gld_row"),
+                ("plain", mock.patch.object(template_adapter._Plain, "household_count",
+                                            plain_unsorted), "sort _hh_row")):
+            with self.subTest(form=form):
+                with block_form(form), patch:
+                    lines, _values = hsize_case("string", 3)
+                self.assertFalse(any(line.strip().startswith(mark) for line in lines))
+                self.assertEqual(form == "plain", not any(
+                    "tempvar" in line for line in lines))
+                text = ["clear all", "set more off", *lines, f'display "{PASSED}"']
+                output = run_stata("\n".join(text) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
 
 if __name__ == "__main__":

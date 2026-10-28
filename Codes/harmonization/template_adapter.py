@@ -1742,6 +1742,10 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
 # variables whose routes get the readable form. relationharm keeps the
 # compiled form, because its block ends with the head rule
 # (_Compiler.household_head), which the readable form does not hold.
+# CHANGED (2026-10-28, readable code): relationharm stays out of this set,
+# but _Plain.head_routes now gives its routes the category route form and
+# puts the head rule at the end of the block. Owner, 2026-10-26: "why we
+# cannot automatically create readable version of the code".
 # CHANGED (2026-10-05, the number routes): ROUTE_VARIABLES holds the number
 # route variables too. They have no codes, so they get _number_route_lines.
 _NUMBER_READABLE = frozenset(schema_catalog.NUMBER_ROUTE_VARIABLES)
@@ -1904,6 +1908,9 @@ _SECTION_READABLE = frozenset({"subnatid1", "urban"})
 # CHANGED (2026-09-30, household fill): the helper columns of the readable
 # household fill. A block with an assembled column of one of these names
 # keeps the compiled form, which uses tempvars.
+# CHANGED (2026-10-28, readable code): the GEO writer still refuses such a
+# block, but _Plain then writes it with a numbered helper, for example
+# _hh_row2, so the block gets the plain form.
 _HOUSEHOLD_HELPERS = ("_hh_row", "_hh_first", "_hh_values")
 
 
@@ -2069,11 +2076,30 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
 # - A block that does not fit keeps the compiled form. Its first code line
 #   is one flag comment of at most 80 columns (_FLAG_HEAD and a reason of
 #   _FLAG_WORDS). The flag does not stop the run.
-# - A block with an operation, a household fill or the head rule keeps the
-#   compiled form with no flag for now. The plain form of these kinds comes
-#   later.
 # A saved block keeps its bytes, because the export reads the saved block.
 # So only a new execution writes the plain form.
+#
+# CHANGED (2026-10-28, readable code): the second step. The 13 operations of
+# schema_catalog.OPERATIONS, a household fill outside the GEO blocks and the
+# head rule of relationharm get the plain form too. Before, they kept the
+# compiled form with no flag. Owner, 2026-10-26: "that's really annoying to
+# have all the temp var in there". The rules of the second step:
+# - An operation keeps the Stata text of constructions.stata_lines. Only the
+#   target, the scope term and the names change: a temporary name becomes a
+#   helper that starts with "_". A formula keeps the text of
+#   constructions._stata_formula with each cond().
+# - The block makes the value on every row. Then the line
+#   "replace <variable> = . if !(<test>)" clears the rows outside the
+#   universe. A household fill and the head rule come after that line, so
+#   they read the rows of the universe only, as in the compiled form. Their
+#   scope term stays in the lines that write a value.
+# - The routes of relationharm get the readable form of the category routes
+#   (_category_route_lines), and the head rule comes at the end of the block.
+# - divide_by_periods counts the periods with egen total(), so no stored
+#   result r(N) goes into a variable. The compare reader reads N as an
+#   unknown name.
+# - A writer fault gives the compiled form with the flag. It never stops the
+#   run.
 
 _FLAG_HEAD = "* This block keeps the compiled form: "
 # The reason of each _NotReadable that the plain writer can meet, in plain
@@ -2097,6 +2123,9 @@ _FLAG_WORDS = {
     "formula size": "the formula is too long for Stata.",
     "formula numbers": "too many numbers in the formula.",
     "routes": "the routes have no plain form.",
+    # CHANGED (2026-10-28, readable code): the reason of an operation that
+    # has no plain writer. Every operation of the closed set has one now.
+    "operation": "the operation has no plain form.",
 }
 _FLAG_OTHER = "the plain writer cannot read this block."
 # The Stata cost of each token of a condition or a formula, from the comment
@@ -2205,6 +2234,10 @@ class _Plain:
         self.helpers: list[str] = []
         self.scope: tuple = _TRUE
         self.target = self.variable
+        # CHANGED (2026-10-28, readable code): the helper that holds the row
+        # order (_hh_row). The household fill and the head rule share it,
+        # because each part sorts the rows back to it.
+        self.row: str | None = None
 
     # -- names and tests -------------------------------------------------
 
@@ -2294,10 +2327,62 @@ class _Plain:
             lines += [f"clonevar {alias} = {raw}" for raw, alias in self.preserved]
         if self.target != self.variable:
             lines += [f"drop {self.variable}", f"rename {self.target} {self.variable}"]
+        return lines + self.drop_helpers()
+
+    def drop_helpers(self) -> list[str]:
+        """Write the last line, which drops the helpers of the block.
+
+        CHANGED (2026-10-28, readable code): the line wraps at 80 columns,
+        because the head rule has 11 helpers. A line of 80 columns or less
+        keeps its bytes."""
         others = [name for name in self.helpers if name != self.target]
-        if others:
-            lines.append("drop " + " ".join(others))
-        return lines
+        return _wrap("drop " + " ".join(others)) if others else []
+
+    def row_lines(self) -> list[str]:
+        """Write the line that keeps the row order in the helper _hh_row,
+        once for each block. The household fill and the head rule sort the
+        rows back to it, so the next part reads the rows in the same order."""
+        if self.row is not None:
+            return []
+        self.row = self.helper("_hh_row")
+        return [f"gen long {self.row} = _n"]
+
+    @staticmethod
+    def atom(text: str) -> tuple:
+        """Make one test of _join."""
+        return text, "atom", ()
+
+    def line(self, head: str, test: tuple | None = None,
+             width: int = _READABLE_WIDTH) -> list[str]:
+        """Write one command of the second step, as command does, with a
+        better break. A line past ``width`` breaks before "if" when the
+        command part and the if part each fit one line. Else _wrap breaks
+        it, as in command. The writers of the first step keep command, so
+        their blocks keep their bytes."""
+        lines = self.command(head, test, width)
+        if len(lines) == 1 or test is None or test[1] in ("true", "false"):
+            return lines
+        rest = f"if {test[0]}"
+        if len(head) + len(" ///") > width or len(rest) + 4 > width:
+            return lines
+        return [f"{head} ///", f"    {rest}"]
+
+    def inner(self, head: str, test: tuple | None = None) -> list[str]:
+        """Write one command inside the braces of an if block. It has at
+        most 76 columns, so the indent of 4 spaces keeps the line inside 80
+        columns."""
+        return self.line(head, test, _READABLE_WIDTH - 4)
+
+    @staticmethod
+    def listed(names: Iterable[str], word: str = "and") -> str:
+        """Write the names as words: "a", "a and b", "a, b and c"."""
+        names = list(names)
+        return names[0] if len(names) == 1 else (
+            ", ".join(names[:-1]) + f" {word} " + names[-1])
+
+    @staticmethod
+    def indent(lines: Iterable[str]) -> list[str]:
+        return [f"    {line}" for line in lines]
 
     # -- the kinds ---------------------------------------------------------
 
@@ -2365,7 +2450,12 @@ class _Plain:
         if self.self_same:
             return self.keep(source)
         conversion = self.construction.get("conversion", "identity")
-        words = [f"{self.variable} is a copy of {source}"]
+        # CHANGED (2026-10-28, readable code): a copy of the assembled column
+        # with the GLD name says "the assembled <name>". Before, the comment
+        # read "age is a copy of age".
+        words = [f"{self.variable} is a copy of the assembled {source}"
+                 if source == self.variable
+                 else f"{self.variable} is a copy of {source}"]
         if self.target != self.variable:
             words.append(f"{self.target} holds the copy until the last lines replace "
                          f"the assembled {self.variable}")
@@ -2463,18 +2553,456 @@ class _Plain:
                               self.guard(node)),
                 *self.universe_clear()]
 
+    # -- the operations (2026-10-28, readable code) ------------------------
+    #
+    # Added (2026-10-28, readable code). One writer for each operation of
+    # schema_catalog.OPERATIONS. Each writer keeps the Stata text of
+    # constructions.stata_lines, with the GLD name as the target, with no
+    # scope term and with a helper in place of each temporary name. The last
+    # line of each writer clears the rows outside the universe.
+    # _Compiler.compile ran first, so every check of the operation passed.
+
+    def operation(self, name: Any) -> list[str]:
+        writers = {"date_year": self.date_part, "date_month": self.date_part,
+                   "pad_two_digit": self.pad, "pad_full": self.pad,
+                   "concatenate_padded": self.join,
+                   "isic_broad_group": self.isic_group,
+                   "isco_major_group": self.isco_group,
+                   "divide_by_periods": self.periods,
+                   "band_midpoint": self.bands, "crosswalk": self.table,
+                   "household_count": self.household_count,
+                   "data_minimum": self.youngest, "arithmetic": self.arithmetic}
+        writer = writers.get(name) if isinstance(name, str) else None
+        if writer is None:
+            raise _NotReadable("operation")
+        return writer(name)
+
+    def code_text(self, source: str, code: str, *, dot: bool = False) -> list[str]:
+        """Make the helper ``code`` hold the text of a code column, in the
+        two forms of constructions._pad_lines: the trimmed text of a text
+        column (with no first dot when ``dot``, as the crosswalk reads a
+        code), and the digits of a number column."""
+        known = self.known(source)
+        text = self.inner(f"gen strL {code} = strtrim({source})", known)
+        if dot:
+            text += self.inner(f'replace {code} = subinstr({code}, ".", "", 1)')
+        number = self.inner(f'gen strL {code} = strtrim(strofreal({source}, '
+                            '"%24.17g"))', known)
+        return self.either(f"confirm string variable {source}", text, number)
+
+    def digits(self, code: str, width: int) -> list[str]:
+        """A code text of digits only and of at most ``width`` digits gets
+        zeros on the left to ``width``. Another text becomes blank."""
+        return [*self.line(f'replace {code} = ""', self.atom(
+                    f'!regexm({code}, "^[0-9]+$") | strlen({code}) > {width}')),
+                *self.line(f'replace {code} = substr("{"0" * width}", 1, '
+                              f'{width} - strlen({code})) + {code}',
+                              self.atom(f'{code} != ""'))]
+
+    def date_part(self, name: str) -> list[str]:
+        """Write date_year and date_month (constructions._date_lines). The local
+        _format holds the display format of the column. Its macro stands
+        inside a string only."""
+        operations = _operations()
+        source = _name(self.construction["source_id"])
+        part = "year" if name == "date_year" else "month"
+        low, high = operations.STATA_DAY_MIN, operations.STATA_DAY_MAX
+        known = self.known(source)
+        day = _join([known, self.atom(f"{source} == floor({source})"),
+                     self.atom(f"inrange({source}, {low}, {high})")], "&")
+        clock = _join([known, self.atom(f"inrange(dofc({source}), {low}, {high})")],
+                      "&")
+        return [*self.comments(f"{self.variable} is the {part} of {source}, a daily "
+                               "date (%td) or a datetime (%tc)"),
+                *self.start(),
+                f"local _format : format {source}",
+                'if regexm("`_format\'", "^%-?td") {',
+                *self.indent(self.inner(f"gen double {self.target} = {part}({source})",
+                                        day)),
+                "}",
+                'else if regexm("`_format\'", "^%-?tc") {',
+                *self.indent(self.inner(
+                    f"gen double {self.target} = {part}(dofc({source}))", clock)),
+                "}",
+                "else {",
+                *self.indent(self.inner(
+                    f'display as error "{source} is not a Stata date column"')),
+                "    exit 459",
+                "}",
+                *self.universe_clear()]
+
+    def pad(self, name: str) -> list[str]:
+        """Write pad_two_digit and pad_full (constructions._pad_lines)."""
+        source = _name(self.construction["source_id"])
+        width = int(self.construction["width"])
+        code = self.helper("_code")
+        if name == "pad_two_digit":
+            words = (f"{self.variable} is the first two digits of the code in {source} "
+                     f"and 00, after zeros on the left to {width} digits")
+            value = f'substr({code}, 1, 2) + "00"'
+        else:
+            words = (f"{self.variable} is the code in {source} with zeros on the left "
+                     f"to {width} digits")
+            value = code
+        return [*self.comments(words, f"a value that is not a code of at most {width} "
+                               "digits stays missing"),
+                *self.start(), *self.code_text(source, code),
+                *self.digits(code, width),
+                *self.line(f"gen strL {self.target} = {value}",
+                              self.atom(f'{code} != ""')),
+                *self.universe_clear()]
+
+    def join(self, name: str) -> list[str]:
+        """Write concatenate_padded (constructions._join_lines). The zeros of a
+        part are as many as its width, because the assert line stops a
+        longer part first."""
+        parts = self.construction["parts"]
+        separator = _literal(self.construction.get("separator", "-"))
+        pieces, lines = [], []
+        for number, part in enumerate(parts, start=1):
+            source = _name(part["source_id"])
+            width = int(part["width"])
+            piece = self.helper(f"_part{number}")
+            pieces.append(piece)
+            known = self.atom(f"!missing({source})")
+            lines += self.either(
+                f"confirm string variable {source}", [f"gen strL {piece} = {source}"],
+                [*self.inner(f"assert {source} == floor({source}) & abs({source}) "
+                             "< 2^53", known),
+                 *self.inner(f'gen strL {piece} = strtrim(strofreal({source}, '
+                             '"%24.17g"))', known)])
+            lines += [f"assert ustrlen({piece}) <= {width}",
+                      *self.line(f'replace {piece} = substr("{"0" * width}", 1, '
+                                    f'{width} - ustrlen({piece})) + {piece}',
+                                    self.atom(f'{piece} != ""'))]
+        described = self.listed(f"{_name(part['source_id'])} ({int(part['width'])} "
+                                "digits)" for part in parts)
+        present = _join([self.atom(f'{piece} != ""') for piece in pieces], "&")
+        return [*self.comments(f"{self.variable} joins {described} with {separator}",
+                               "each part gets zeros on the left to its width, and a "
+                               "blank part gives a blank value"),
+                *self.start(), *lines,
+                *self.line(f"gen strL {self.target} = "
+                              + f" + {separator} + ".join(pieces), present),
+                *self.universe_clear()]
+
+    def isic_group(self, name: str) -> list[str]:
+        """Write isic_broad_group (constructions._isic_lines). The helper
+        _division holds the first two digits of a code of four digits."""
+        operations = _operations()
+        detail = _name(self.construction["detail_variable"])
+        version = self.construction["version"]
+        target = self.target
+        lines = [*self.comments(f"{self.variable} from {detail}: the group of the code "
+                                f"in {version}", "a code with no group stays missing"),
+                 f"confirm string variable {detail}", *self.start()]
+        if version == "isic_2":
+            lines.append(f"gen double {target} = .")
+            for value, pattern in ((f"real(substr({detail}, 1, 1))", "^[1-8][0-9][0-9][0-9]$"),
+                                   ("9", "^91[0-9][0-9]$"), ("10", "^9[2-6][0-9][0-9]$"),
+                                   ("10", "^00[0-9][0-9]$")):
+                lines += self.line(f"replace {target} = {value}",
+                                      self.atom(f'regexm({detail}, "{pattern}")'))
+            return lines + self.universe_clear()
+        division = self.helper("_division")
+        lines += self.line(f"gen strL {division} = substr({detail}, 1, 2)",
+                              self.atom(f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'))
+        lines.append(f"gen double {target} = .")
+        groups = operations.INDUSTRYCAT10[version]
+        sections = operations.ISIC_SECTIONS[version]
+        for group in sorted(set(groups.values())):
+            letters = [letter for letter, value in groups.items() if value == group]
+            divisions = [f"{division_code:02d}" for letter in letters
+                         for division_code in range(sections[letter][0],
+                                                    sections[letter][1] + 1)]
+            test = _join([self.readable.inlist(division, divisions, "string", False),
+                          self.readable.inlist(detail, letters, "string", False)], "|")
+            lines += [*self.comments(f"group {group}: the section"
+                                     f"{'s' if len(letters) > 1 else ''} "
+                                     + ", ".join(letters)),
+                      *self.line(f"replace {target} = {group}", test)]
+        return lines + self.universe_clear()
+
+    def isco_group(self, name: str) -> list[str]:
+        """Write isco_major_group (constructions._isco_lines)."""
+        detail = _name(self.construction["detail_variable"])
+        return [*self.comments(f"{self.variable} from {detail}: the first digit gives "
+                               "the major group, and 0 gives 10",
+                               "another code stays missing"),
+                f"confirm string variable {detail}", *self.start(),
+                *self.line(f"gen double {self.target} = real(substr({detail}, 1, 1))",
+                              self.atom(f'regexm({detail}, "^[1-9][0-9][0-9][0-9]$")')),
+                *self.line(f"replace {self.target} = 10",
+                              self.atom(f'regexm({detail}, "^0[0-9][0-9][0-9]$")')),
+                *self.universe_clear()]
+
+    def periods(self, name: str) -> list[str]:
+        """Write divide_by_periods (constructions._period_lines). egen total()
+        counts the periods in the helper _periods. The stored result r(N)
+        goes into no variable, because the compare reader reads N as a name
+        that it does not know."""
+        source = _name(self.construction["source_id"])
+        period = _name(self.construction["period_id"])
+        value = self.helper("_period_value")
+        tag = self.helper("_period_tag")
+        count = self.helper("_periods")
+        return [*self.comments(f"{self.variable} is {source} divided by the number of "
+                               f"periods in {period}",
+                               "a blank period or a period of spaces is no period"),
+                *self.start(),
+                *self.either(f"confirm string variable {period}",
+                             self.inner(f'gen byte {value} = strtrim({period}) != ""'),
+                             self.inner(f"gen byte {value} = !missing({period})")),
+                *self.line(f"egen byte {tag} = tag({period})", self.atom(value)),
+                *self.line(f"egen double {count} = total({tag})"),
+                *self.line("quietly count", self.atom(f"{tag} == 1")),
+                "if r(N) == 0 {",
+                *self.indent(self.inner(
+                    f'display as error "The period column {period} has no value"')),
+                "    exit 459",
+                "}",
+                *self.line(f"gen double {self.target} = {source} / {count}",
+                              self.known(source)),
+                *self.universe_clear()]
+
+    def bands(self, name: str) -> list[str]:
+        """Write band_midpoint (constructions._band_lines): the rows of a code map,
+        then 0 for a non-paid worker."""
+        operations = _operations()
+        source = _name(self.construction["source_id"])
+        rows = [{"source_codes": list(band["source_codes"]),
+                 "target": operations.band_number(band)}
+                for band in self.construction["bands"]]
+        paid = operations.NON_PAID
+        return [*self.comments(f"{self.variable} from the bands of {source}: a band gives "
+                               "its midpoint, and the open top band its lower bound",
+                               f"a non-paid worker (empstat {paid}) gets 0"),
+                *self.start(), f"gen double {self.target} = .",
+                *self.map_rows(source, rows),
+                *self.line(f"replace {self.target} = 0",
+                              self.atom(f"empstat == {paid}")),
+                *self.universe_clear()]
+
+    def table(self, name: str) -> list[str]:
+        """Write crosswalk (constructions._crosswalk_lines): one line for each
+        chunk of 9 source codes of one target. A split code and a code that
+        is not in the table get no line."""
+        operations = _operations()
+        source = _name(self.construction["source_id"])
+        links = operations.crosswalk_links(self.construction, self.variable)
+        reference = self.construction["table"]
+        width = operations.CROSSWALK_WIDTH
+        code = self.helper("_code")
+        reference = (f"the bundled table {reference}" if _NAME.fullmatch(reference)
+                     else "a bundled table")
+        lines = [*self.comments(f"{self.variable} from {source} by {reference}",
+                                "a code with one target gets it, and a split code or a "
+                                "code that is not in the table stays missing"),
+                 *self.start(), *self.code_text(source, code, dot=True),
+                 *self.digits(code, width), f'gen strL {self.target} = ""']
+        by_target: dict[str, list[str]] = {}
+        for source_code, targets in links.items():
+            if len(targets) == 1:
+                by_target.setdefault(targets[0], []).append(source_code)
+        for value in sorted(by_target):
+            codes = sorted(by_target[value])
+            for start in range(0, len(codes), _INLIST_STRINGS):
+                lines += self.line(
+                    f"replace {self.target} = {_literal(value)}",
+                    self.readable.inlist(code, codes[start:start + _INLIST_STRINGS],
+                                         "string", False))
+        return lines + self.universe_clear()
+
+    def household_count(self, name: str) -> list[str]:
+        """Write household_count (constructions._count_lines). The sort on _hh_row
+        gives back the order of the rows."""
+        key = _name(self.construction["key_variable"])
+        return [*self.comments(f"{self.variable} is the number of people with the same "
+                               f"{key}", f"a person with a blank {key} gets no value"),
+                *self.start(), *self.row_lines(),
+                *self.line(f"bysort {key}: gen double {self.target} = _N",
+                              self.atom(f"!missing({key})")),
+                f"sort {self.row}", *self.universe_clear()]
+
+    def youngest(self, name: str) -> list[str]:
+        """Write data_minimum (constructions._minimum_lines)."""
+        source = _name(self.construction["source_id"])
+        age = _name(self.construction["age_variable"])
+        answer = self.helper("_answer")
+        known = self.known(source)
+        text = _join([known, self.atom(f'strtrim({source}) != ""')], "&")
+        _plain_limits(text[0])
+        return [*self.comments(f"{self.variable} is the youngest {age} of the people who "
+                               f"answer {source}", "a blank, a text of spaces and a "
+                               "declared missing code are no answer"),
+                *self.start(),
+                *self.either(f"confirm string variable {source}",
+                             self.inner(f"gen byte {answer} = {text[0]}"),
+                             self.inner(f"gen byte {answer} = {known[0]}")),
+                *self.line(f"quietly summarize {age}",
+                              _join([self.atom(f"{answer} == 1"),
+                                     self.atom(f"!missing({age})")], "&")),
+                "if r(N) == 0 {",
+                *self.indent(self.inner(
+                    f'display as error "Nobody has an answer to {source}"')),
+                "    exit 459",
+                "}",
+                f"gen double {self.target} = r(min)", *self.universe_clear()]
+
+    def arithmetic(self, name: str) -> list[str]:
+        """Write arithmetic (constructions._arithmetic_lines). The formula keeps
+        the text of constructions._stata_formula with each cond(). The test
+        keeps the terms of the compiled form: one for each declared missing
+        code, !missing() for each column of the rule blank, and at least one
+        column with a value."""
+        operations = _operations()
+        formula = self.construction.get("formula")
+        nodes = operations.formula_columns(formula)
+        names = list(dict.fromkeys(node["source_id"] for node in nodes))
+        rules: dict[str, str] = {}
+        for node in nodes:
+            rules.setdefault(node["source_id"], node["if_blank"])
+        text = operations._stata_formula(formula)
+        _plain_limits(text, formula=True)
+        terms = []
+        for column in names:
+            for code in (self.compiler.sources.get(column) or {}).get("missing_codes") or []:
+                if code is not None:
+                    terms.append(self.atom(
+                        f"{column} != {operations.number_codes(column, [code])[0]!r}"))
+        coded = bool(terms)
+        terms += [self.atom(f"!missing({column})") for column in names
+                  if rules[column] == "blank"]
+        terms.append(_join([self.atom(f"!missing({column})") for column in names], "|"))
+        blank = [column for column in names if rules[column] == "blank"]
+        zero = [column for column in names if rules[column] == "zero"]
+        words = [f"{self.variable} from a formula of {self.listed(names)}"]
+        if coded:
+            words.append("a declared missing code gives a blank value")
+        if blank:
+            words.append(f"a blank {self.listed(blank, 'or')} gives a blank value")
+        if zero:
+            words.append(f"a blank {self.listed(zero, 'or')} counts as 0, but a row "
+                         "with no value in any column stays blank")
+        if '"divide"' in json.dumps(formula):
+            words.append("a divisor of 0 gives a blank value")
+        return [*self.comments(*words), *self.start(),
+                *self.line(f"gen double {self.target} = {text}", _join(terms, "&")),
+                *self.universe_clear()]
+
+    # -- the household parts (2026-10-28, readable code) -------------------
+
+    def fill(self, fill: Mapping[str, Any]) -> list[str]:
+        """Write the household fill (_Compiler.household_fill) after the line
+        that clears the rows outside the universe. A row outside the
+        universe has no value then, so it adds no value to its household.
+        The replace line keeps the scope term, so it fills the rows of the
+        universe only. With no universe, the lines are the lines of the GEO
+        form (_household_fill_lines)."""
+        names = [_name(key) for key in fill["key_source_ids"]]
+        if not names:
+            raise UnsupportedConstruction("A household fill needs a key column")
+        target = self.target
+        row = self.row_lines()
+        first = self.helper("_hh_first")
+        values = self.helper("_hh_values")
+        by = " ".join(names)
+        complete = _join([self.atom(f"!missing({name})") for name in names], "&")
+        pick = "[_N]" if self.string else "[1]"
+        head = f"* fill from the household ({', '.join(names)})"
+        if len(head) > _READABLE_WIDTH:
+            head = "* fill from the household (the key columns below)"
+        counted = _join([self.atom(f"!missing({target})"), complete], "&")
+        filled = _join([self.atom(f"missing({target})"), self.atom(f"{values} == 1"),
+                        self.scope, complete], "&")
+        return [head, "* a member with no value takes the household's one value",
+                *row,
+                *self.line(f"bysort {by} {target}: gen byte {first} = _n == 1 & "
+                              + counted[0]),
+                *self.line(f"bysort {by}: egen {values} = total({first})"),
+                *self.line(f"bysort {by} ({target}): replace {target} = "
+                              f"{target}{pick}", filled),
+                f"sort {self.row}"]
+
+    def head_rule(self) -> list[str]:
+        """Write the head rule of relationharm (_Compiler.household_head), with a
+        helper in place of each temporary name. The sex rank keeps its
+        cond(). The member test holds the scope term."""
+        head, spouse, other = (checker_layer.HEAD_CODE, checker_layer.SPOUSE_CODE,
+                               checker_layer.OTHER_RELATIVES_CODE)
+        target = self.target
+        lines = ["* GLD house style: each household (hhid) gets exactly one head.",
+                 f"* No head: the spouse ({spouse}) becomes the head, else the rank-1 "
+                 "member.",
+                 f"* Two or more heads: the rank-1 head stays, the others get {other}.",
+                 "* Rank: a known sex and age first, then male, then older, then the "
+                 "lowest pid.", *self.row_lines()]
+        names = {purpose: self.helper(name) for purpose, name in (
+            ("member", "_member"), ("known", "_known"), ("heads", "_heads"),
+            ("spouses", "_spouses"), ("candidate", "_candidate"),
+            ("sex", "_sex_rank"), ("older", "_minus_age"),
+            ("incomplete", "_incomplete"), ("nopid", "_no_pid"), ("first", "_first"))}
+        h = names
+        member = _join([self.scope, self.atom("!missing(hhid)")], "&")
+        _plain_limits(member[0])
+        return lines + [
+            *self.line(f"gen byte {h['member']} = {member[0]}"),
+            *self.line(f"bysort hhid: egen {h['known']} = total({h['member']} & "
+                          f"!missing({target}))"),
+            *self.line(f"by hhid: egen {h['heads']} = total({h['member']} & "
+                          f"{target} == {head})"),
+            *self.line(f"by hhid: egen {h['spouses']} = total({h['member']} & "
+                          f"{target} == {spouse})"),
+            "* The candidates: the heads, else the spouses, else every member.",
+            *self.line(f"gen byte {h['candidate']} = {h['member']} & "
+                          f"{h['known']} > 0 & {h['heads']} != 1"),
+            *self.line(f"replace {h['candidate']} = {h['candidate']} & "
+                          f"{target} == {head}", self.atom(f"{h['heads']} > 1")),
+            *self.line(f"replace {h['candidate']} = {h['candidate']} & "
+                          f"{target} == {spouse}",
+                          self.atom(f"{h['heads']} == 0 & {h['spouses']} > 0")),
+            *self.line(f"gen byte {h['sex']} = cond(male == 1, 0, cond(male == 0, "
+                          "1, 2))"),
+            f"gen double {h['older']} = -age",
+            *self.line(f"gen byte {h['incomplete']} = {h['sex']} == 2 | missing(age)"),
+            f"gen byte {h['nopid']} = missing(pid)",
+            *self.line(f"sort hhid {h['candidate']} {h['incomplete']} {h['sex']} "
+                          f"{h['older']} {h['nopid']} pid {self.row}"),
+            *self.line(f"by hhid {h['candidate']}: gen byte {h['first']} = "
+                          f"_n == 1 & {h['candidate']}"),
+            *self.line(f"replace {target} = {other}",
+                          self.atom(f"{h['candidate']} & !{h['first']} & "
+                                    f"{h['heads']} > 1")),
+            *self.line(f"replace {target} = {head}", self.atom(h["first"])),
+            f"sort {self.row}"]
+
+    def head_routes(self) -> list[str]:
+        """Write the routes of relationharm: the readable form of the category
+        routes (_category_route_lines), then the head rule at the end of the
+        block. A route that the category form refuses keeps the compiled
+        form with the flag of _route_reason."""
+        if self.compiler.target_exists:
+            raise _NotReadable("routes")
+        routes = _category_route_lines(self.compiler)
+        if routes is None:
+            raise _NotReadable(_route_reason(self.compiler))
+        self.scope = self.readable.truth(self.compiler.proposal["scope"]["applies_if"],
+                                         True)
+        return [*routes, *self.head_rule(), *self.drop_helpers()]
+
     def lines(self) -> list[str] | None:
-        """The plain lines of the block, or None for a block that keeps the
-        compiled form with no flag: an unresolved proposal, an operation, a
-        household fill and the head rule."""
+        """The plain lines of the block, or None for an unresolved proposal,
+        which keeps its placeholder line.
+
+        CHANGED (2026-10-28, readable code): an operation, a household fill
+        and the head rule get the plain form too. Before, they kept the
+        compiled form with no flag."""
         proposal = self.compiler.proposal
         construction = self.construction
         if (proposal.get("status") == "unresolved" or not construction
-                or not isinstance(construction, Mapping)
-                or construction.get("operation") is not None
-                or construction.get("household_fill") is not None
-                or self.variable == "relationharm"):
+                or not isinstance(construction, Mapping)):
             return None
+        operation = construction.get("operation")
         kinds = {"fixed_value_or_metadata": self.fixed,
                  "direct_copy": self.copy,
                  "verified_gld_variable_retained": self.copy,
@@ -2482,15 +3010,32 @@ class _Plain:
                  "classification_crosswalk": self.crosswalk,
                  "imputation": self.imputation,
                  "calculation_or_derivation": self.expression}
-        if self.strategy == "multi_question_construction":
+        if self.strategy == "multi_question_construction" and operation is None:
+            if self.variable == "relationharm":
+                return self.head_routes()
             raise _NotReadable(_route_reason(self.compiler))
-        if self.strategy not in kinds:
-            return None
+        if operation is None and self.strategy not in kinds:
+            raise _NotReadable("strategy")
         self.scope = self.readable.truth(proposal["scope"]["applies_if"], True)
         if self.compiler.target_exists and not self.self_same:
             self.target = self.helper(f"_new_{self.variable}")
-        body = kinds[self.strategy]()
+        body = (self.operation(operation) if operation is not None
+                else kinds[self.strategy]())
+        fill = construction.get("household_fill")
+        if fill is not None:
+            body += self.fill(fill)
+        if self.variable == "relationharm":
+            body += self.head_rule()
         return [*self.universe_comment(), *body, *self.finish()]
+
+
+def _operations():
+    """Return the module constructions, which holds the rules of the operations."""
+    try:
+        from . import constructions  # noqa: PLC0415
+    except ImportError:
+        import constructions  # noqa: PLC0415
+    return constructions
 
 
 def _plain_lines(compiler: "_Compiler") -> list[str] | None:
@@ -2512,8 +3057,10 @@ def _plain_lines(compiler: "_Compiler") -> list[str] | None:
         return None
     try:
         return _Plain(compiler).lines()
-    except (_NotReadable, UnsupportedConstruction, KeyError, TypeError,
-            ValueError) as error:
+    # CHANGED (2026-10-28, readable code): each fault of the writer gives the
+    # compiled form with the flag, so a fault never stops a run. Before, five
+    # kinds of error did, and another error stopped the render.
+    except Exception as error:  # noqa: BLE001
         reason = error.args[0] if isinstance(error, _NotReadable) and error.args \
             else None
         compiler.plain_flag = _FLAG_HEAD + _FLAG_WORDS.get(reason, _FLAG_OTHER)

@@ -29,6 +29,16 @@ lines on the GLD name. These tests check it in both directions:
 The Stata runs of the same kinds are in test_plain_stata_parity.py. Every
 column, code, label and value is invented. No model call and no network
 call happen.
+
+CHANGED (2026-10-28, readable code): the tests of the second step
+(TheSecondStepTests) check the 13 operations, the household fill outside
+the GEO blocks and the head rule of relationharm (plain_writer_fixtures
+.PLAIN_2): no mark and no flag, lines of at most 80 columns, the compiled
+form of today in the golden plain-writer-today-2.json (written at 24da5783),
+the plain golden plain-writer-plain-2.json, a writer fault that gives the
+flag, the Stata limits, the helper names, the count of the periods with
+egen, the cond() of a formula and of the sex rank, and the order of the
+fill and the head rule after the universe clear.
 """
 from __future__ import annotations
 
@@ -214,21 +224,29 @@ class TheFallbackTests(unittest.TestCase):
         self.assertEqual(["* Note: Invented caveat.", "* whours is a copy of hours"],
                          lines[:2])
 
-    def test_a_kind_of_later_keeps_the_compiled_form_with_no_flag(self):
-        # A household fill with a universe, the head rule and an operation
-        # keep the compiled form of today, with no flag line.
+    def test_a_kind_of_the_second_step_gets_the_plain_form(self):
+        # CHANGED (2026-10-28, readable code): a household fill with a
+        # universe, the head rule and an operation get the plain form now,
+        # with no flag line. Before, this test asserted that they keep the
+        # compiled form with no flag. The compiled form of each one stays
+        # under test with _plain_lines patched to None.
         from test_household_fill import with_fill  # noqa: PLC0415
         import geo_fixtures as geo  # noqa: PLC0415
         filled = with_fill(geo.urban_recode())
         filled["sources"].append(fx.source("worked"))
         filled["scope"]["applies_if"] = fx.WORKED
-        text = construction(filled, {**fx.FILL_TYPES, "worked": "numeric"})
-        self.assertTrue(compiled_marks(text))
-        self.assertNotIn(adapter._FLAG_HEAD.strip(), text)
         from test_template_adapter import calculation  # noqa: PLC0415
-        text = construction(calculation(), {"raw_value": "numeric"})
-        self.assertTrue(compiled_marks(text))
-        self.assertNotIn(adapter._FLAG_HEAD.strip(), text)
+        for proposal, types in ((filled, {**fx.FILL_TYPES, "worked": "numeric"}),
+                                (calculation(), {"raw_value": "numeric"}),
+                                (fx.relationharm_recode(), fx.HEAD_TYPES)):
+            with self.subTest(variable=proposal["variable"]):
+                text = construction(copy.deepcopy(proposal), types)
+                self.assertEqual([], compiled_marks(text), text)
+                self.assertNotIn(adapter._FLAG_HEAD.strip(), text)
+                with mock.patch.object(adapter, "_plain_lines", return_value=None):
+                    compiled = construction(copy.deepcopy(proposal), types)
+                self.assertTrue(compiled_marks(compiled))
+                self.assertNotIn(adapter._FLAG_HEAD.strip(), compiled)
 
     def test_an_unresolved_proposal_keeps_its_placeholder(self):
         from test_schema_catalog import unresolved  # noqa: PLC0415
@@ -331,6 +349,167 @@ class ThePlainRuleTests(unittest.TestCase):
             text = construction(copy.deepcopy(proposal), types)
         self.assertEqual(adapter._FLAG_HEAD + adapter._FLAG_WORDS["routes"],
                          text.splitlines()[0])
+
+
+TODAY_2_GOLDEN = GOLDEN / "plain-writer-today-2.json"
+PLAIN_2_GOLDEN = GOLDEN / "plain-writer-plain-2.json"
+
+
+class TheSecondStepTests(unittest.TestCase):
+    """Added (2026-10-28, readable code): the second step gives the plain
+    form to the 13 operations, to a household fill outside the GEO blocks and
+    to the head rule of relationharm (plain_writer_fixtures.PLAIN_2)."""
+
+    def test_each_case_has_no_mark_and_no_flag(self):
+        for name, build, types, extra in fx.PLAIN_2:
+            with self.subTest(case=name):
+                text = render_case(build, types, extra)
+                self.assertEqual([], compiled_marks(text), text)
+                self.assertNotIn(adapter._FLAG_HEAD.strip(), text)
+                self.assertTrue(compiled_marks(compiled_case(build, types, extra)))
+
+    def test_each_construction_line_fits_80_columns(self):
+        for name, build, types, extra in fx.PLAIN_2:
+            with self.subTest(case=name):
+                proposal = build()
+                context = trusted([proposal], column_types=types or None,
+                                  available_columns=extra.get("available_columns"))
+                context["proposal_schema"] = output_schema(proposal["variable"])
+                for line in adapter.render_construction(proposal, **context).splitlines():
+                    self.assertLessEqual(len(line), adapter._READABLE_WIDTH, line)
+
+    def test_the_compiled_form_keeps_the_bytes_of_today(self):
+        # The golden holds the block of today of each case, written at
+        # 24da5783 before template_adapter.py changed. The compiled form
+        # (_plain_lines patched to None) must keep each byte.
+        golden = json.loads(TODAY_2_GOLDEN.read_text(encoding="utf-8"))
+        self.assertEqual("24da5783", golden["commit"])
+        self.assertEqual(len(fx.PLAIN_2), len(golden["blocks"]))
+        rendered = {name: compiled_case(build, types, extra)
+                    for name, build, types, extra in fx.PLAIN_2}
+        self.assertEqual([], changed_blocks(golden["blocks"], rendered))
+        # Each block of today was a compiled block with no flag.
+        for name, text in golden["blocks"].items():
+            self.assertTrue(compiled_marks(text), name)
+            self.assertNotIn(adapter._FLAG_HEAD.strip(), text)
+
+    def test_the_plain_blocks_keep_their_bytes(self):
+        golden = json.loads(PLAIN_2_GOLDEN.read_text(encoding="utf-8"))["blocks"]
+        rendered = {name: render_case(build, types, extra)
+                    for name, build, types, extra in fx.PLAIN_2}
+        self.assertEqual([], changed_blocks(golden, rendered))
+        name = fx.PLAIN_2[0][0]
+        rendered[name] = rendered[name].replace("worked == 1", "worked == 2", 1)
+        self.assertEqual([name], changed_blocks(golden, rendered))
+
+    def test_a_writer_fault_gives_the_compiled_form_with_the_flag(self):
+        # A fault of any kind in the writer of an operation gives the
+        # compiled form with the flag, and the render goes on.
+        for fault in (AttributeError("invented"), IndexError("invented"),
+                      ZeroDivisionError("invented")):
+            with self.subTest(fault=type(fault).__name__):
+                with mock.patch.object(adapter._Plain, "household_count",
+                                       side_effect=fault):
+                    text = construction(fx.household_count())
+                code = [line for line in text.splitlines()
+                        if not line.startswith("* Note:")]
+                self.assertEqual(adapter._FLAG_HEAD + adapter._FLAG_OTHER, code[0])
+                self.assertTrue(compiled_marks(text))
+        # An operation with no plain writer gets its own flag words.
+        with mock.patch.object(adapter._Plain, "operation",
+                               side_effect=adapter._NotReadable("operation")):
+            text = construction(fx.household_count())
+        self.assertIn(adapter._FLAG_HEAD + "the operation has no plain form.\n", text)
+
+    def test_a_line_past_the_stata_limits_keeps_the_compiled_form(self):
+        # A universe of 260 numbers passes the limit of 250 numbers of
+        # _check_limits in the line that clears the other rows, so the block
+        # of an operation keeps the compiled form with the flag.
+        wide = {"input": {"source_id": "form"}, "operator": "in",
+                "value": list(range(1, 261))}
+        text = construction(fx.with_scope(fx.household_count(), wide, "form"),
+                            {"form": "numeric"})
+        code = text.splitlines()
+        self.assertEqual(adapter._FLAG_HEAD + "too many numbers in one test.", code[0])
+        self.assertTrue(compiled_marks(text))
+        # The other direction: 200 numbers fit, so the block is plain.
+        text = construction(fx.with_scope(fx.household_count(), {
+            **wide, "value": list(range(1, 201))}, "form"), {"form": "numeric"})
+        self.assertEqual([], compiled_marks(text), text)
+        # A formula past the cost of one Stata expression keeps the compiled
+        # form too (the plain limit of a formula).
+        with self.assertRaisesRegex(adapter._NotReadable, "formula size"):
+            adapter._plain_limits(" + ".join(["h1"] * 801), formula=True)
+
+    def test_the_helper_names_get_a_number_and_go_in_the_last_line(self):
+        name, build, types, extra = next(case for case in fx.PLAIN_2
+                                         if "helper name" in case[0])
+        proposal = build()
+        context = trusted([proposal], column_types=types, **extra)
+        context["proposal_schema"] = output_schema(proposal["variable"])
+        text = adapter.render_construction(proposal, **context)
+        self.assertIn("gen long _hh_row2 = _n\n", text, name)
+        self.assertIn("sort _hh_row2\n", text)
+        self.assertTrue(text.endswith("drop _hh_row2 _hh_first _hh_values\n"), text)
+        # The head rule drops its eleven helpers in one line, folded at 80
+        # columns.
+        text = construction(fx.relationharm_recode(), fx.HEAD_TYPES)
+        self.assertTrue(text.endswith(
+            "drop _hh_row _member _known _heads _spouses _candidate _sex_rank "
+            "_minus_age ///\n    _incomplete _no_pid _first\n"), text)
+
+    def test_the_periods_are_counted_with_egen_and_no_stored_result(self):
+        text = construction(fx.periods(), fx.WEIGHT_TYPES)
+        self.assertIn("egen double _periods = total(_period_tag)\n", text)
+        self.assertIn("gen double weight = wgt / _periods if !missing(wgt) & "
+                      "wgt != -99\n", text)
+        self.assertNotIn("= r(N)", text)
+        self.assertNotIn("local ", text)
+
+    def test_a_formula_keeps_its_cond_and_no_missing_inside_missing(self):
+        text = construction(fx.arithmetic(), fx.HOURS_TYPES)
+        self.assertIn("cond(!missing(h3), h3, 0)", text)
+        self.assertNotIn("missing(missing(", text.replace(" ", ""))
+        self.assertNotIn("!missing(cond(", text)
+        text = construction(fx.arithmetic(fx.SMALLER, fx.WORKED), fx.HOURS_TYPES)
+        self.assertIn("cond(((h1) >= .) | ((60.0) >= .), ., min(h1, 60.0))", text)
+        self.assertIn("replace whours = . if !(worked == 1)\n", text)
+        # The sex rank of the head rule keeps its cond().
+        text = construction(fx.relationharm_recode(), fx.HEAD_TYPES)
+        self.assertIn("gen byte _sex_rank = cond(male == 1, 0, cond(male == 0, 1, 2))\n",
+                      text)
+
+    def test_the_fill_and_the_head_rule_come_after_the_universe_clear(self):
+        text = construction(fx.scoped_fill(), fx.FILL_SCOPE_TYPES)
+        lines = text.splitlines()
+        clear = lines.index("replace urban = . if !(!missing(Age) & Age >= 15)")
+        self.assertLess(clear, lines.index("gen long _hh_row = _n"))
+        self.assertIn("& _hh_values == 1 & !missing(Age) & Age >= 15 & !missing(hhid)",
+                      text)
+        text = construction(fx.relationharm_scoped(), fx.HEAD_TYPES)
+        lines = text.splitlines()
+        self.assertLess(lines.index("replace relationharm = . if !(inhh == 1)"),
+                        lines.index("gen byte _member = inhh == 1 & !missing(hhid)"))
+        # The routes of relationharm keep the head rule at the end of the
+        # block, after the category routes.
+        text = construction(fx.relationharm_routes(fx.INHH), fx.HEAD_TYPES)
+        lines = text.splitlines()
+        self.assertEqual("gen byte relationharm = .", lines[1])
+        self.assertLess(lines.index("replace relationharm = . if !(inhh == 1)"),
+                        lines.index("* GLD house style: each household (hhid) gets "
+                                    "exactly one head."))
+        self.assertEqual(["replace relationharm = 1 if _first", "sort _hh_row"],
+                         lines[-4:-2])
+        self.assertTrue(lines[-2].startswith("drop _hh_row _member"), lines[-2])
+
+    def test_a_relationharm_route_that_the_category_form_refuses_gets_the_flag(self):
+        proposal = fx.relationharm_routes()
+        proposal["construction"]["routes"][0]["when"] = {
+            "unresolved": True, "reason": "Invented undecided route."}
+        text = construction(proposal, fx.HEAD_TYPES)
+        self.assertEqual(adapter._FLAG_HEAD + adapter._FLAG_WORDS["unresolved"],
+                         text.splitlines()[0])
+        self.assertTrue(compiled_marks(text))
 
 
 if __name__ == "__main__":

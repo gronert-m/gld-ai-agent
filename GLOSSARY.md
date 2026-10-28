@@ -1673,9 +1673,10 @@ labor-status route can be decided. It has one `replace` command for each route
 and gives the same result as the executor. A proposal with an undecided route
 keeps the earlier form with temporary variables. From 2026-10-04 the routes
 of another category variable get a readable form too: one `replace` line for
-each route, then one line that clears the people outside the universe. The
-routes of relationharm keep the earlier form, because its block ends with the
-head rule.
+each route, then one line that clears the people outside the universe. From
+2026-10-28 the routes of relationharm get this form too, and the **head rule**
+follows at the end of the block. Before, they kept the earlier form, because
+the block ends with the head rule.
 
 **Compiled form.** The form of a saved Stata block that the compiler writes. It
 holds temporary names (`tempvar gld_scope1`, `` `gld_result2' ``), a test of
@@ -1687,16 +1688,28 @@ four states for each condition and a `rename` of the result at the end. From
 name, from 2026-10-28. It writes `gen` and `replace ... if` lines on the GLD
 name, as a person writes Stata. A new run of a variable gives it to a block of
 a fixed value, a copy, a retained column, a recode, a crosswalk, a band
-imputation or the expression form. A universe gives the block its first line `*
-Universe: <test>` and its last line `replace <variable> = . if !(<test>)`. A
-declared missing code gets no test, and one comment line names it. A block that
-does not fit keeps the **compiled form**, and its first code line is one flag,
-for example "* This block keeps the compiled form: too many numbers in one
-test." A block with an operation, a household fill outside the GEO blocks or
-the head rule keeps the compiled form with no flag for now. A saved block keeps
-its bytes, because the export reads the saved block. The **Plain form** of a
-review screen (below) is another term. Owner, 2026-10-26: "why we cannot
-automatically create readable version of the code".
+imputation or the expression form. Since 2026-10-28, it also gives it to the 13
+operations, to a **household fill** outside the GEO blocks and to the **head
+rule** of `relationharm`. A universe gives the block its first line `*
+Universe: <test>` and the line `replace <variable> = . if !(<test>)`. A
+household fill and the head rule come after that line. A declared missing code
+gets no test, and one comment line names it. A **helper column (Stata block)**
+holds one step of an operation, of a fill or of the head rule, and the last
+line of the block drops it. A block that does not fit keeps the **compiled
+form**, and its first code line is one flag, for example "* This block keeps
+the compiled form: too many numbers in one test." A saved block keeps its
+bytes, because the export reads the saved block. The **Plain form** of a review
+screen (below) is another term. Owner, 2026-10-26: "why we cannot automatically
+create readable version of the code".
+
+**Helper column (Stata block).** A column that a **plain form (Stata block)**
+makes for one step and drops in its last line, for example `_code` (the text
+of a code), `_part1` (one part of a key), `_periods` (the count of the
+periods) or `_hh_row` (the order of the rows). Its name starts with "_", as
+the approved `_hh_row` of the GEO fill does. A name that the assembly holds
+already gets a number, for example `_hh_row2`. It takes the place of a
+temporary name of the **compiled form**. The term **Helper (of an earlier
+year)** names another thing: a name of the do-file of an earlier year.
 
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as

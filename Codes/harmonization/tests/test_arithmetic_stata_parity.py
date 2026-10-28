@@ -190,8 +190,8 @@ class StorageTypeParityTests(unittest.TestCase):
     def test_python_and_stata_give_the_same_rows(self):
         # CHANGED (2026-10-28, readable code): each case runs the plain form
         # of its block and then the compiled form (_plain_lines patched to
-        # None) when the two texts differ. The arithmetic operation keeps
-        # the compiled form for now, so its two texts are one text.
+        # None) when the two texts differ. The arithmetic operation has two
+        # forms since the second step of the plain form, so both forms run.
         text = ["clear all", "set more off"]
         rows = 0
         for case in CASES:

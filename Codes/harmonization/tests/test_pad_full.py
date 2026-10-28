@@ -208,13 +208,23 @@ class TheRuleLineTests(unittest.TestCase):
                          review._operation_line(two["construction"], "industrycat_isic"))
 
     def test_the_stata_block_keeps_every_digit(self):
-        block = render(full_proposal(), column_types={"raw_value": "numeric"})
+        # CHANGED (2026-10-28, readable code): pad_full gets the plain form
+        # now. The compiled line is read on render_compiled, with the same
+        # regex. The plain block gives the target the padded code of the
+        # helper _code. Before, the regex read the render.
+        from test_template_adapter import render_compiled  # noqa: PLC0415
+        block = render_compiled(full_proposal(), column_types={"raw_value": "numeric"})
         self.assertRegex(block, r"replace `gld_result\d+' = `gld_code\d+' if ")
         self.assertNotIn('+ "00"', block)
         self.assertNotIn("Unresolved", block)
-        # The other direction: the two-digit block adds "00".
-        self.assertIn('+ "00" if', render(pad_proposal(),
-                                          column_types={"raw_value": "numeric"}))
+        block = render(full_proposal(), column_types={"raw_value": "numeric"})
+        self.assertIn('gen strL industrycat_isic = _code if _code != ""\n', block)
+        self.assertNotIn('+ "00"', block)
+        self.assertNotIn("Unresolved", block)
+        # The other direction: the two-digit block adds "00" in both forms.
+        for form in (render, render_compiled):
+            self.assertIn('+ "00" if', form(pad_proposal(),
+                                            column_types={"raw_value": "numeric"}))
 
 
 def fit(kind, codes, width=4):

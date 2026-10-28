@@ -972,13 +972,22 @@ class TypeTests(unittest.TestCase):
             column_types={"h1": "numeric", "h2": "numeric"}).result.after["whours"])
 
     def test_the_block_keeps_the_template_line(self):
-        rendered = render(arithmetic_proposal("whours", HOURS),
-                          column_types={"h1": "numeric", "h2": "numeric"},
-                          available_columns={"h1", "h2"})
-        self.assertIn("replace whours = . if lstatus != 1", rendered)
+        # CHANGED (2026-10-28, readable code): the arithmetic operation gets
+        # the plain form now. The compiled line is read on render_compiled,
+        # with the same text. The plain line keeps the formula and the same
+        # terms, with no scope term. Before, both assertions read the render.
+        from test_template_adapter import render_compiled  # noqa: PLC0415
+        arguments = dict(column_types={"h1": "numeric", "h2": "numeric"},
+                         available_columns={"h1", "h2"})
+        compiled = render_compiled(arithmetic_proposal("whours", HOURS), **arguments)
+        rendered = render(arithmetic_proposal("whours", HOURS), **arguments)
+        for block in (compiled, rendered):
+            self.assertIn("replace whours = . if lstatus != 1", block)
+            self.assertNotIn("hours per day", block)
         self.assertIn("(h1 * h2) if (`gld_scope1' == 1) & !missing(h1) & !missing(h2) "
-                      "& (!missing(h1) | !missing(h2))", rendered)
-        self.assertNotIn("hours per day", rendered)
+                      "& (!missing(h1) | !missing(h2))", compiled)
+        self.assertIn("gen double whours = (h1 * h2) ///\n\t    if !missing(h1) & "
+                      "!missing(h2) & (!missing(h1) | !missing(h2))\n", rendered)
 
 
 class CheckerTests(unittest.TestCase):

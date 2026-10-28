@@ -702,16 +702,28 @@ class StataFormTests(unittest.TestCase):
                 self.assertNotIn("Unresolved", block)
 
     def test_a_derived_block_reads_the_detailed_column(self):
-        block = render(derived_proposal(), column_types={}, available_columns=set())
+        # CHANGED (2026-10-28, readable code): the derived operations get
+        # the plain form now. The assertions of the compiled lines read
+        # render_compiled, with the same text. The plain block gets the same
+        # checks on its logical lines, where /// joins a folded line. Before,
+        # the assertions read the render.
+        from test_template_adapter import render_compiled  # noqa: PLC0415
+        compiled = render_compiled(derived_proposal(), column_types={},
+                                   available_columns=set())
+        plain = render(derived_proposal(), column_types={}, available_columns=set())
+        logical = plain.replace(" ///\n\t    ", " ")
         # Under ISIC Rev. 4 the divisions of P (85) and Q (86 to 88) and the
         # letters P and Q give 10.
-        tens = [line for line in block.splitlines() if " = 10 if " in line]
-        self.assertTrue(any('"85", "86", "87", "88"' in line for line in tens))
-        self.assertIn('inlist(industrycat_isic, "P", "Q", "R", "S", "T", "U")', block)
-        self.assertIn("replace industrycat10 = . if lstatus != 1", block)
-        block = render(derived_proposal("occup", "isco_1988"), column_types={},
-                       available_columns=set())
-        self.assertIn('real(substr(occup_isco, 1, 1))', block)
+        for block in (compiled, logical):
+            tens = [line for line in block.splitlines() if " = 10 if " in line]
+            self.assertTrue(any('"85", "86", "87", "88"' in line for line in tens))
+            self.assertIn('inlist(industrycat_isic, "P", "Q", "R", "S", "T", "U")', block)
+            self.assertIn("replace industrycat10 = . if lstatus != 1", block)
+        self.assertIn("inlist(_division, ", logical)
+        for form in (render_compiled, render):
+            block = form(derived_proposal("occup", "isco_1988"), column_types={},
+                         available_columns=set())
+            self.assertIn('real(substr(occup_isco, 1, 1))', block)
 
     def test_a_date_block_on_a_text_column_is_refused(self):
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,

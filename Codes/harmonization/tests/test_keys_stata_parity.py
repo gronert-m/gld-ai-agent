@@ -109,8 +109,8 @@ class KeysStataParityTests(unittest.TestCase):
                          .result.after["pid"])
         # CHANGED (2026-10-28, readable code): the plain form of the blocks
         # and then the compiled form (_plain_lines patched to None) when
-        # the two texts differ. The keys are an operation, which keeps the
-        # compiled form for now, so its two texts are one text.
+        # the two texts differ. The keys are an operation, which has two
+        # forms since the second step of the plain form, so both forms run.
         text = both_forms(case_text)
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")

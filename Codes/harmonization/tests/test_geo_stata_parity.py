@@ -160,8 +160,11 @@ FILL_CASES = [
                                      conversion="identity")), True),
     ("a household key of two columns with a text part",
      lambda: with_fill(geo.subnatid1_recode(), ("hhid", "hhtext")), True),
+    # CHANGED (2026-10-28, readable code): the fill with a scope gets the
+    # plain form now, so it is readable, and the case also runs the compiled
+    # form. Before, it kept the compiled form, and this line expected False.
     ("urban recode with a household fill and the scope Age >= 15",
-     scoped_urban_fill, False),
+     scoped_urban_fill, True),
 ]
 
 # (name, proposal, extra columns, whether the block must be readable)

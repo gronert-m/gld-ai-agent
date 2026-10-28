@@ -624,7 +624,13 @@ class TemplateAdapterTests(unittest.TestCase):
                 'approval_scope': 'complete',
             },
         }
-        self.assertIn('(year >= 2024)', render(
+        # CHANGED (2026-10-28, readable code): the arithmetic operation gets
+        # the plain form now, so the compiled text '(year >= 2024)' is read
+        # on render_compiled. The plain form tests the universe on its last
+        # line. Before, this assertion read the render.
+        self.assertIn('(year >= 2024)', render_compiled(
+            p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
+        self.assertIn('replace int_year = . if !(!missing(year) & year >= 2024)\n', render(
             p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
 
         approved['year']['result_revision'] = 'e' * 64
@@ -639,7 +645,10 @@ class TemplateAdapterTests(unittest.TestCase):
             render(p, approved_dependencies=approved)
         approved['year']['result_revision'] = 'c' * 64
         approved['year']['shared_payload_sha256'] = 'e' * 64
-        self.assertIn('(year >= 2024)', render(
+        # CHANGED (2026-10-28, readable code): render_compiled, as above.
+        self.assertIn('(year >= 2024)', render_compiled(
+            p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
+        self.assertIn('!(!missing(year) & year >= 2024)', render(
             p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
         approved['year']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
         with self.assertRaisesRegex(ValueError, 'trusted revision'):

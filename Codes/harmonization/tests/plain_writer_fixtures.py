@@ -425,3 +425,238 @@ def _age_bands():
 def _wage_brackets():
     from test_schema_catalog import wage_brackets  # noqa: PLC0415
     return wage_brackets()
+
+
+# ---------------------------------------------------------------------------
+# the plain cases of the second step (2026-10-28, readable code)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, readable code). The second step gives the plain form to
+# the 13 operations of schema_catalog.OPERATIONS, to a household fill
+# outside the GEO blocks and to the head rule of relationharm. PLAIN_2 holds
+# one or more cases of each kind. The golden plain-writer-today-2.json holds
+# the block of today of each case, written at 24da5783 before
+# template_adapter.py changed. The golden plain-writer-plain-2.json holds the
+# plain block. Every column, code and value here is invented.
+
+
+def with_scope(proposal, scope, *extra):
+    """The proposal with the universe ``scope`` on the invented columns
+    ``extra``."""
+    proposal = copy.deepcopy(proposal)
+    known = {item["id"] for item in proposal["sources"]}
+    proposal["sources"] += [source(name) for name in extra if name not in known]
+    proposal["scope"]["applies_if"] = scope
+    return proposal
+
+
+def with_codes(proposal, *codes):
+    """The proposal with the declared missing codes ``codes`` on its first
+    source."""
+    proposal = copy.deepcopy(proposal)
+    proposal["sources"][0]["missing_codes"] = list(codes)
+    return proposal
+
+
+def date_year():
+    from test_constructions import date_proposal  # noqa: PLC0415
+    return with_scope(with_codes(date_proposal(), 99), WORKED, "worked")
+
+
+def date_month():
+    from test_constructions import date_proposal  # noqa: PLC0415
+    return date_proposal("int_month", "date_month", "IntTime")
+
+
+def two_digits():
+    from test_constructions import pad_proposal  # noqa: PLC0415
+    return with_codes(pad_proposal(), 99)
+
+
+def full_detail():
+    from test_pad_full import full_proposal  # noqa: PLC0415
+    return with_scope(with_codes(full_proposal("occup_isco"), "99"), WORKED, "worked")
+
+
+def joined_parts():
+    from test_constructions import join_proposal  # noqa: PLC0415
+    return join_proposal()
+
+
+def joined_with_scope():
+    from test_constructions import join_proposal  # noqa: PLC0415
+    return with_scope(join_proposal("pid", (("DiaryID", "household", 4),
+                                            ("MemberNo", "person line", 2))),
+                      WORKED, "worked")
+
+
+def isic_group(version="isic_4", scope=None):
+    from test_constructions import derived_proposal  # noqa: PLC0415
+    proposal = derived_proposal("industrycat10", version)
+    return with_scope(proposal, scope, "worked") if scope else proposal
+
+
+def isco_group():
+    from test_constructions import derived_proposal  # noqa: PLC0415
+    return derived_proposal("occup", "isco_2008")
+
+
+def periods():
+    from test_weight_rule import period_proposal  # noqa: PLC0415
+    return with_codes(period_proposal(), -99)
+
+
+def bands():
+    from test_band_midpoint import band_proposal  # noqa: PLC0415
+    return with_codes(band_proposal(), 9)
+
+
+def table_crosswalk():
+    from test_crosswalk import crosswalk_proposal  # noqa: PLC0415
+    return crosswalk_proposal("occup_isco", "isco88_isco08", missing=["9999"])
+
+
+def household_count():
+    from test_hsize_count import count_proposal  # noqa: PLC0415
+    return count_proposal()
+
+
+def household_count_with_scope():
+    return with_scope(household_count(), WORKED, "worked")
+
+
+def youngest_number():
+    from test_minimum_ages import from_data  # noqa: PLC0415
+    return from_data("minlaborage", "q1", missing=[9])
+
+
+def youngest_text():
+    from test_minimum_ages import from_data  # noqa: PLC0415
+    return from_data("ed_mod_age", "t1", missing=["X"])
+
+
+# The invented formula of the arithmetic cases: h1 x h2 + h3, where h1 and h2
+# have the rule blank and h3 the rule zero. 99 is a declared missing code of
+# h2.
+FORMULA = {"add": [{"multiply": [
+    {"source_id": "h1", "unit": "hours per day", "if_blank": "blank"},
+    {"source_id": "h2", "unit": "days per week", "if_blank": "blank"}]},
+    {"source_id": "h3", "unit": "hours", "if_blank": "zero"}]}
+# The invented formula of a minimum: the smaller of h1 and 60.
+SMALLER = {"minimum": [{"source_id": "h1", "unit": "hours", "if_blank": "blank"},
+                       {"number": 60}]}
+
+
+def arithmetic(formula=None, scope=None):
+    from test_arithmetic import arithmetic_proposal  # noqa: PLC0415
+    proposal = arithmetic_proposal("whours", FORMULA if formula is None else formula,
+                                   {"h2": [99]})
+    return with_scope(proposal, scope, "worked") if scope else proposal
+
+
+def scoped_fill():
+    """urban with a household fill and the universe Age >= 15 (the case of
+    test_geo_stata_parity)."""
+    return with_scope(with_fill(geo.urban_recode()),
+                      {"input": {"source_id": "Age"}, "operator": "ge", "value": 15},
+                      "Age")
+
+
+def text_fill():
+    """subnatid1, a copy of a text column with a household fill of two keys
+    and the universe Age >= 15."""
+    return with_scope(with_fill(copy_proposal(column="Region_name",
+                                              conversion="identity"),
+                                ("hhid", "hhtext")),
+                      {"input": {"source_id": "Age"}, "operator": "ge", "value": 15},
+                      "Age")
+
+
+def plain_fill():
+    """urban with a household fill and no universe."""
+    return with_fill(geo.urban_recode())
+
+
+def relationharm_recode():
+    from test_household_head import relationharm_recode as recode  # noqa: PLC0415
+    return recode()
+
+
+def relationharm_scoped():
+    return with_scope(relationharm_recode(),
+                      {"input": {"source_id": "inhh"}, "operator": "eq", "value": 1},
+                      "inhh")
+
+
+RELATIONSHIP = ((1, "Head"), (2, "Spouse"), (3, "Child"), (4, "Parent"),
+                (5, "Other relative"), (6, "Not a relative"))
+
+
+def relationharm_routes(scope=None):
+    """relationharm routes over the invented question R1 (column rel), one
+    route for each code, and an optional universe."""
+    questions = [rf.question("R1", "What is the relationship to the head?",
+                             RELATIONSHIP, page=3)]
+    bindings = [rf.binding("R1", "rel", tuple(code for code, _ in RELATIONSHIP))]
+    routes = [rf.route(code, label.lower(), rf.test("R1", code))
+              for code, label in RELATIONSHIP]
+    sources = ("rel", "inhh") if scope else ("rel",)
+    return rf.routes_proposal("relationharm", questions, bindings, routes,
+                              sources=sources, scope=scope)
+
+
+INHH = {"input": {"source_id": "inhh"}, "operator": "eq", "value": 1}
+HEAD_TYPES = {"rel": "numeric", "inhh": "numeric"}
+FILL_SCOPE_TYPES = {**FILL_TYPES, "Age": "numeric"}
+DATE_TYPES = {"IntDate": "numeric", "IntTime": "numeric", "worked": "numeric"}
+CODE_TYPES = {"raw_value": "numeric", "worked": "numeric"}
+TEXT_CODE_TYPES = {"raw_value": "string", "worked": "numeric"}
+JOIN_TYPES = {"DiaryID": "numeric", "QuarterNo": "string", "MemberNo": "numeric",
+              "worked": "numeric"}
+WEIGHT_TYPES = {"wgt": "numeric", "quarter": "string"}
+HOURS_TYPES = {"h1": "numeric", "h2": "numeric", "h3": "numeric", "worked": "numeric"}
+# The detailed GLD column of a derived case is no column of the assembly.
+DERIVED = {"available_columns": {"worked"}}
+NO_COLUMNS = {"available_columns": set()}
+
+# (name, proposal builder, column types, other render arguments)
+PLAIN_2 = [
+    ("the year of a date with a declared missing code and a universe", date_year,
+     DATE_TYPES, {}),
+    ("the month of a date", date_month, DATE_TYPES, {}),
+    ("two digits of a number code with a declared missing code", two_digits,
+     CODE_TYPES, {}),
+    ("the full code of a text with a declared missing code and a universe",
+     full_detail, TEXT_CODE_TYPES, {}),
+    ("hhid joins a number part and a text part", joined_parts, JOIN_TYPES, {}),
+    ("pid joins two number parts with a universe", joined_with_scope, JOIN_TYPES, {}),
+    ("industrycat10 of ISIC Rev. 4", isic_group, {}, DERIVED),
+    ("industrycat10 of ISIC Rev. 3.1 with a universe",
+     lambda: isic_group("isic_3.1", WORKED), {"worked": "numeric"}, DERIVED),
+    ("industrycat10 of ISIC Rev. 2", lambda: isic_group("isic_2"), {}, DERIVED),
+    ("occup of the ISCO major groups", isco_group, {}, DERIVED),
+    ("weight divided by the periods", periods, WEIGHT_TYPES, {}),
+    ("wage from earnings bands", bands, {"wband": "numeric"}, {}),
+    ("occup_isco through a bundled table", table_crosswalk,
+     {"raw_value": "string"}, {}),
+    ("hsize, the people of each approved hhid", household_count, {}, NO_COLUMNS),
+    ("hsize with a universe", household_count_with_scope, {"worked": "numeric"}, {}),
+    ("minlaborage from the data of a number", youngest_number, {"q1": "numeric"}, {}),
+    ("ed_mod_age from the data of a text", youngest_text, {"t1": "string"}, {}),
+    ("whours from a formula with a declared missing code", arithmetic,
+     HOURS_TYPES, {}),
+    ("whours from a minimum with a universe", lambda: arithmetic(SMALLER, WORKED),
+     HOURS_TYPES, {}),
+    ("urban with a household fill and a universe", scoped_fill,
+     FILL_SCOPE_TYPES, {}),
+    ("subnatid1 copy of a text with a fill of two keys and a universe", text_fill,
+     FILL_SCOPE_TYPES, {}),
+    ("urban with a household fill and a helper name in the assembly", plain_fill,
+     FILL_TYPES, {"available_columns": {"Urban_Rural", "hhid", "_hh_row"}}),
+    ("relationharm recode with the head rule", relationharm_recode, HEAD_TYPES, {}),
+    ("relationharm recode with a universe and the head rule", relationharm_scoped,
+     HEAD_TYPES, {}),
+    ("relationharm routes with the head rule", relationharm_routes, HEAD_TYPES, {}),
+    ("relationharm routes with a universe and the head rule",
+     lambda: relationharm_routes(INHH), HEAD_TYPES, {}),
+]

@@ -20,6 +20,76 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The operations, the household fill and the head rule are plain Stata too (hash: pending)
+
+What changed: a new execution writes the **plain form (Stata block)** for
+the three kinds that still kept the compiled form with no flag after the
+entry below ("Most do-file blocks are plain Stata with no temporary
+names"):
+
+- the 13 operations: date_year, date_month, pad_two_digit, pad_full,
+  concatenate_padded, isic_broad_group, isco_major_group,
+  divide_by_periods, band_midpoint, crosswalk, household_count,
+  data_minimum and arithmetic;
+- a **household fill** outside the GEO blocks, for example a fill with a
+  universe or a fill that the GEO form refuses;
+- the **head rule** of relationharm, after a recode, a copy, a fixed value
+  or the routes.
+
+The test suite renders 3,318 blocks that had temporary names before the
+two changes of 2026-10-28. 3,078 of them get the plain form now, and 448
+of these are blocks of the three kinds above: 356 blocks of an operation, 72 blocks of the head rule
+and 20 blocks of a household fill. 20 blocks keep the compiled form with the
+flag, and no block keeps it with no flag. The other 220 blocks come from
+tests that switch the plain writer off on purpose, so they keep the
+compiled form.
+
+- An operation keeps the Stata lines of before. Only the target, the scope
+  term and the names change. Each temporary name becomes a **helper column
+  (Stata block)** with a name that starts with "_", for example `_code`,
+  `_part1` or `_period_tag`. A name that the assembly holds already gets a
+  number, for example `_hh_row2`. The last line of the block drops the
+  helpers.
+- A formula of the arithmetic operation keeps its text with each `cond()`.
+  The head rule keeps its sex rank `cond(male == 1, 0, cond(male == 0, 1, 2))`.
+- The weight of divide_by_periods counts the periods with
+  `egen double _periods = total(_period_tag)`. So the compare reader knows
+  every name of the block and gives no X2 flag. The compiled form gave the
+  flag, because of its macro.
+- A household fill and the head rule come after the line that clears the
+  rows outside the universe. So a value outside the universe does not count
+  for the household, as in the compiled form.
+- The routes of relationharm get the readable form of the category routes,
+  and the head rule comes at the end of the block.
+- A block that does not fit keeps the compiled form with one flag line, as
+  before. Now each fault of the plain writer gives the flag, and the run
+  goes on. Before, only five kinds of fault gave the flag.
+- The comment of a copy of the assembled column with the GLD name now reads
+  "* age is a copy of the assembled age". Before, it read "* age is a copy
+  of age".
+
+One value changes, the same change as in the entry below. A universe that tests a
+text column against "" now matches the rows where the column is blank, as
+the Python executor reads it. Now this holds for the three kinds above too.
+An invented example: hsize counts the people of each hhid, the universe is
+`form == ""`, and 3 invented rows of one household hold form "", "a" and
+"". The compiled form gives hsize no value on any row. The plain form gives
+the value 3 to rows 1 and 3, as the executor does. A row where form holds
+spaces only still gets no value in Stata, as in the entry below.
+
+Why: you asked on 2026-10-26 for "a readable code, because that's really
+annoying to have all the temp var in there", and "why we cannot
+automatically create readable version of the code".
+
+What you see differently: [c] on a card and the exported do-file show plain
+blocks for these kinds. For example, the code lines of hsize are
+`confirm new variable hsize`, `gen long _hh_row = _n`,
+`bysort hhid: gen double hsize = _N if !missing(hhid)`, `sort _hh_row` and
+`drop _hh_row`. An approval that you saved before keeps its saved block, so
+the do-file of an earlier approval does not change. Stata gives the same
+rows in both forms, except a universe test on "" or on a text of spaces
+only.
+
 ## Most do-file blocks are plain Stata with no temporary names (hash: pending)
 
 What changed: a new execution writes the **plain form (Stata block)** of a
@@ -28,8 +98,7 @@ has no `tempvar` line and no name such as `` `gld_result2' ``. Seven kinds of
 block get it: the fixed value, the copy, the retained column, the recode, the
 crosswalk, the band imputation and the expression form of a calculation.
 The test suite renders 2,961 blocks that had temporary names. 2,630 of them
-(89%) get the plain form now. 313 blocks of the later kinds below keep the
-compiled form, and 18 blocks keep it with the flag.
+(89%) get the plain form now.
 
 - A block with a universe starts with `* Universe: <test>`. Its last code line
   is `replace <variable> = . if !(<test>)`, as in the approved category routes.
@@ -46,10 +115,6 @@ compiled form, and 18 blocks keep it with the flag.
   is one flag, for example "* This block keeps the compiled form: too many
   numbers in one test." The flag does not stop the run. The "* Note:" lines
   stay first, before the flag.
-- A block with an operation (for example concatenate_padded or arithmetic), a
-  household fill outside the GEO blocks or the head rule of relationharm
-  keeps the compiled form with no flag for now. These kinds get the plain
-  form later.
 - An approval that you saved before keeps its saved block, and the export
   reads that block. So the do-file of an earlier approval does not change.
   Only a new run of a variable writes the plain form. An approval of a

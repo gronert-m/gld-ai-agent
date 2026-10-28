@@ -218,8 +218,8 @@ MISSING_DATA = {"rel": [3.0, 3.0, 3.0, 1.0, 1.0],
 class HeadStataParityTests(unittest.TestCase):
     # CHANGED (2026-10-28, readable code): the cases run the plain form of
     # the blocks and then the compiled form (_plain_lines patched to None)
-    # when the two texts differ. The head rule keeps the compiled form for
-    # now, so its two texts are one text.
+    # when the two texts differ. The head rule has two forms since the
+    # second step of the plain form, so both forms run.
 
     def test_python_and_stata_give_the_same_heads(self):
         _text, rows = all_cases()

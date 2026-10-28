@@ -536,8 +536,11 @@ class VariableExecutorTests(unittest.TestCase):
             (preserved, {"Urban_Rural", "urban"}, True),
             (missing_code, None, True),
             (retained_proposal(), {"urban"}, True),
-            # A household fill keeps the compiled form for now.
-            (filled, {"Urban_Rural", "hhid", "_hh_row"}, False),
+            # CHANGED (2026-10-28, readable code): a household fill with a
+            # helper name in the assembly gets the plain form now, and the
+            # helper gets a number (_hh_row2). Before, it kept the compiled
+            # form, and this line expected False.
+            (filled, {"Urban_Rural", "hhid", "_hh_row"}, True),
         ]
         for proposal, available, plain in compiled:
             with self.subTest(compiled=proposal["construction"]["strategy"]):
@@ -548,6 +551,10 @@ class VariableExecutorTests(unittest.TestCase):
                 block = render(proposal, column_types=TYPES,
                                available_columns=available)
                 self.assertEqual(plain, "tempvar" not in block, block)
+        block = render(filled, column_types=TYPES,
+                       available_columns={"Urban_Rural", "hhid", "_hh_row"})
+        self.assertIn("gen long _hh_row2 = _n", block)
+        self.assertIn("drop _hh_row2 _hh_first _hh_values", block)
 
     def test_the_geo_form_never_answers_for_another_variable(self):
         for variable in ("lstatus", "male", "age"):

@@ -26,6 +26,16 @@ now reads as a blank, as the approved route forms read it:
 
 The fixture of each kind is in plain_writer_fixtures.py. Every column, code
 and value is invented. No model call and no network call happen.
+
+CHANGED (2026-10-28, readable code): the cases of the second step (CASES_2)
+run in the same do-file: each of the 13 operations, a household fill with a
+universe, a fill of two keys, a fill with a helper name in the assembly and
+the head rule after a recode and after the routes of relationharm. The
+Python executor gives the reference rows of each case. The rows of the fill
+hold a household with one value, with two values, with a value outside the
+universe and with a blank key part. The rows of the head rule hold a
+household with one head, with no head, with two and three heads and with a
+spouse who becomes head. Each form must also refuse a changed value.
 """
 from __future__ import annotations
 
@@ -34,6 +44,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -274,6 +285,325 @@ CASES = [
 CASES_BY_NAME = {case.name: case for case in CASES}
 
 
+# ---------------------------------------------------------------------------
+# the cases of the second step (2026-10-28, readable code)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, readable code). The second step gives the plain form to
+# the 13 operations, to a household fill outside the GEO blocks and to the
+# head rule of relationharm. Each case of CASES_2 holds its own rows. The
+# Python executor gives the reference rows of every case, with the approved
+# GLD columns (for example hhid, age or lstatus) as approved columns, as the
+# run gives them. The do-file also checks that the rows keep their order
+# (rowid) and that the plain block drops its helpers.
+
+
+class Case2(NamedTuple):
+    """One case of the second step. ``data`` gives every column of the data
+    (the source columns and the approved columns). ``approved`` names the
+    approved GLD columns, which are no columns of the assembly."""
+    name: str
+    proposal: Callable[[], dict]
+    data: Callable[[], dict]
+    types: dict
+    approved: tuple = ()
+    formats: dict = {}
+
+
+def isic_rows(version: str) -> list:
+    from test_construction_stata_parity import isic_rows as rows  # noqa: PLC0415
+    return rows(version)
+
+
+def rows_of(seed: int, options: list, count: int) -> list:
+    """``count`` invented values picked from ``options``."""
+    pick = random.Random(seed)
+    return [pick.choice(options) for _ in range(count)]
+
+
+def isic_data(version: str, seed: int) -> dict:
+    codes = isic_rows(version)
+    return {"industrycat_isic": codes,
+            "worked": rows_of(seed, [1.0, 1.0, 2.0, NAN], len(codes)),
+            "lstatus": [1.0] * (len(codes) - 1) + [2.0]}
+
+
+def fill_rows() -> dict:
+    """The invented rows of the fill cases. Households of hhid (Age >= 15 is
+    the universe):
+
+    1: two adults with one value and an adult with no value (it fills).
+    2: two adults with two values and an adult with no value (no fill).
+    3: an adult with no value and a child with a value: the child is outside
+    the universe, so the household has no value (no fill).
+    4: an adult with a value, a child with another value and an adult with no
+    value: only the adult value counts (it fills).
+    5: one adult with no value (no fill).
+    A row with a blank hhid and no value (no fill).
+    6: an adult with no value and a blank hhtext, and an adult with a value.
+    The fill on hhid fills the first adult. The fill on hhid and hhtext does
+    not, because a key part is blank.
+    7: a child with no value and an adult with a value: the child stays blank,
+    because the fill writes the rows of the universe only.
+    """
+    return {
+        "hhid": [1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5, NAN, 6, 6, 7, 7],
+        "hhtext": ["a", "a", "a", "b", "b", "b", "c", "c", "d", "d", "d", "e", "f",
+                   "", "h", "g", "g"],
+        "Urban_Rural": [1.0, 1.0, NAN, 1.0, 2.0, NAN, NAN, 2.0, 1.0, 2.0, NAN, NAN,
+                        NAN, NAN, 2.0, NAN, 2.0],
+        "Region_name": ["Alpha", "Alpha", "", "Alpha", "Beta", "", "", "Beta", "Alpha",
+                        "Beta", "", "", "", "", "Beta", "", "Beta"],
+        "Age": [30, 40, 50, 35, 36, 50, 20, 10, 60, 12, 45, 33, 70, 25, 44, 9, 41],
+    }
+
+
+def fill_collision_rows() -> dict:
+    """The fill rows with no universe, and a column _hh_row of the assembly
+    that holds invented numbers."""
+    rows = fill_rows()
+    return {"hhid": rows["hhid"], "Urban_Rural": rows["Urban_Rural"],
+            "_hh_row": [float(100 - row) for row in range(len(rows["hhid"]))]}
+
+
+def head_rows(scope: bool = False) -> dict:
+    """The invented households of test_household_head (one head, no head, a
+    spouse who becomes head, two spouses, two and three heads, a missing sex
+    or age, a tie, no relationharm value and no hhid). With ``scope``, inhh
+    leaves out some members."""
+    from test_household_head import people_columns  # noqa: PLC0415
+    source, approved = people_columns(numbers=True)
+    rows = {**source, **approved}
+    if scope:
+        rows["inhh"] = rows_of(61, [1.0, 1.0, 1.0, 2.0], len(source["rel"]))
+    return rows
+
+
+HEAD_DATA_TYPES = {"rel": "numeric", "inhh": "numeric", "hhid": "string",
+                   "pid": "string", "male": "numeric", "age": "numeric"}
+HEAD_APPROVED = ("hhid", "pid", "male", "age")
+
+
+def days(*parts):
+    from test_constructions import days as stata_day  # noqa: PLC0415
+    return stata_day(*parts)
+
+
+def millis(*parts):
+    from test_constructions import millis as stata_time  # noqa: PLC0415
+    return stata_time(*parts)
+
+
+def date_rows() -> dict:
+    import constructions  # noqa: PLC0415
+    return {"IntDate": [days(2024, 3, 15), days(1959, 12, 31), NAN,
+                        days(2024, 1, 1) + 0.5, float(constructions.STATA_DAY_MAX + 1),
+                        99.0, float(constructions.STATA_DAY_MIN),
+                        float(constructions.STATA_DAY_MAX), days(2001, 7, 4),
+                        days(1999, 1, 1)],
+            "worked": [1.0, 1.0, 2.0, 1.0, 1.0, 1.0, NAN, 1.0, 1.0, 2.0]}
+
+
+def time_rows() -> dict:
+    return {"IntTime": [millis(2024, 12, 31, 23), -1.0, NAN,
+                        millis(2023, 2, 28, 12) + 0.5, millis(1600, 6, 1)]}
+
+
+def hours_formula_rows(seed: int) -> dict:
+    return {"h1": column(seed, [8.0, 4.5, NAN, 0.0, 75.0]),
+            "h2": column(seed + 1, [5.0, 99.0, NAN, 2.0]),
+            "h3": column(seed + 2, [1.0, NAN, 3.5]),
+            "worked": column(seed + 3, [1.0, 2.0, NAN]),
+            "lstatus": column(seed + 4, [1.0, 1.0, 2.0])}
+
+
+CODE_DATA = {"raw_value": "numeric", "worked": "numeric", "lstatus": "numeric"}
+TEXT_DATA = {"raw_value": "string", "worked": "numeric", "lstatus": "numeric"}
+
+CASES_2 = [
+    Case2("the year of a date with a declared missing code and a universe",
+          fx.date_year, date_rows, {"IntDate": "numeric", "worked": "numeric"},
+          formats={"IntDate": "%td"}),
+    Case2("the month of a date", fx.date_month, time_rows, {"IntTime": "numeric"},
+          formats={"IntTime": "%tcDD/NN/CCYY_HH:MM"}),
+    Case2("two digits of a number code with a declared missing code", fx.two_digits,
+          lambda: {"raw_value": [111.0, 4510.0, 1.5, 12345.0, NAN, 99.0, 9811.0, -5.0,
+                                 0.0],
+                   "lstatus": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0]},
+          CODE_DATA, ("lstatus",)),
+    Case2("the full code of a text with a declared missing code and a universe",
+          fx.full_detail,
+          lambda: {"raw_value": ["111", " 0111 ", "A1", "12345", "", "99", "5112", "  ",
+                                 "0110"],
+                   "worked": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, NAN, 1.0],
+                   "lstatus": [1.0] * 9}, TEXT_DATA, ("lstatus",)),
+    Case2("hhid joins a number part and a text part", fx.joined_parts,
+          lambda: {"DiaryID": [12.0, 12.0, 345.0, NAN, 7.0],
+                   "QuarterNo": ["1", "Q2", "1", "1", ""]},
+          {"DiaryID": "numeric", "QuarterNo": "string"}),
+    Case2("pid joins two number parts with a universe", fx.joined_with_scope,
+          lambda: {"DiaryID": [12.0, 12.0, 345.0, 7.0, 8.0],
+                   "MemberNo": [1.0, 10.0, 3.0, NAN, 2.0],
+                   "worked": [1.0, 2.0, 1.0, 1.0, NAN]},
+          {"DiaryID": "numeric", "MemberNo": "numeric", "worked": "numeric"}),
+    Case2("industrycat10 of ISIC Rev. 4", fx.isic_group,
+          lambda: isic_data("isic_4", 62),
+          {"industrycat_isic": "string", "worked": "numeric", "lstatus": "numeric"},
+          ("industrycat_isic", "lstatus")),
+    Case2("industrycat10 of ISIC Rev. 3.1 with a universe",
+          lambda: fx.isic_group("isic_3.1", fx.WORKED), lambda: isic_data("isic_3.1", 63),
+          {"industrycat_isic": "string", "worked": "numeric", "lstatus": "numeric"},
+          ("industrycat_isic", "lstatus")),
+    Case2("industrycat10 of ISIC Rev. 2", lambda: fx.isic_group("isic_2"),
+          lambda: isic_data("isic_2", 64),
+          {"industrycat_isic": "string", "worked": "numeric", "lstatus": "numeric"},
+          ("industrycat_isic", "lstatus")),
+    Case2("occup of the ISCO major groups", fx.isco_group,
+          lambda: {"occup_isco": ["5112", "0110", "9999", "51", "", "X100", "1000",
+                                  "8350"],
+                   "lstatus": [1.0] * 7 + [2.0]},
+          {"occup_isco": "string", "lstatus": "numeric"}, ("occup_isco", "lstatus")),
+    Case2("weight divided by the periods", fx.periods,
+          lambda: {"wgt": [1234.5, 987.25, NAN, -99.0, 1000.0 / 3.0, 456.0, 0.1],
+                   "quarter": ["Q1", "Q2", "Q3", "", "  ", "Q1", "Q2"]},
+          {"wgt": "numeric", "quarter": "string"}),
+    Case2("wage from earnings bands", fx.bands,
+          lambda: {"wband": [1.0, 2.0, 3.0, NAN, 9.0, 7.0, 2.0, NAN, 1.0],
+                   "lstatus": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0],
+                   "empstat": [1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0]},
+          {"wband": "numeric", "lstatus": "numeric", "empstat": "numeric"},
+          ("lstatus", "empstat")),
+    Case2("occup_isco through a bundled table", fx.table_crosswalk,
+          lambda: {"raw_value": ["1110", "110", "1141", "5120", "9999", "", "0110",
+                                 "1210", " 1110 ", "12.10"],
+                   "lstatus": [1.0] * 9 + [2.0]},
+          {"raw_value": "string", "lstatus": "numeric"}, ("lstatus",)),
+    Case2("hsize, the people of each approved hhid", fx.household_count,
+          lambda: {"x": [1.0] * 8, "hhid": [3.0, 1.0, 3.0, 2.0, 3.0, NAN, 1.0, 2.0]},
+          {"x": "numeric", "hhid": "numeric"}, ("hhid",)),
+    Case2("hsize with a universe", fx.household_count_with_scope,
+          lambda: {"worked": [1.0, 1.0, 2.0, 1.0, NAN, 1.0, 1.0, 1.0],
+                   "hhid": ["h3", "h1", "h3", "h2", "h3", "", "h1", "h2"]},
+          {"worked": "numeric", "hhid": "string"}, ("hhid",)),
+    Case2("minlaborage from the data of a number", fx.youngest_number,
+          lambda: {"q1": [9.0, NAN, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0],
+                   "age": [2.0, 3.0, 6.0, 6.0, 7.0, 9.0, 40.0, NAN]},
+          {"q1": "numeric", "age": "numeric"}, ("age",)),
+    Case2("ed_mod_age from the data of a text", fx.youngest_text,
+          lambda: {"t1": ["X", "  ", "", "yes", "no", "yes"],
+                   "age": [3.0, 4.0, 5.0, 7.0, 8.0, NAN]},
+          {"t1": "string", "age": "numeric"}, ("age",)),
+    Case2("whours from a formula with a declared missing code", fx.arithmetic,
+          lambda: hours_formula_rows(65), {**fx.HOURS_TYPES, "lstatus": "numeric"},
+          ("lstatus",)),
+    Case2("whours from a minimum with a universe",
+          lambda: fx.arithmetic(fx.SMALLER, fx.WORKED), lambda: hours_formula_rows(70),
+          {**fx.HOURS_TYPES, "lstatus": "numeric"}, ("lstatus",)),
+    Case2("urban with a household fill and a universe", fx.scoped_fill,
+          lambda: {key: fill_rows()[key] for key in ("hhid", "Urban_Rural", "Age")},
+          {"hhid": "numeric", "Urban_Rural": "numeric", "Age": "numeric"}),
+    Case2("subnatid1 copy of a text with a fill of two keys and a universe",
+          fx.text_fill,
+          lambda: {key: fill_rows()[key] for key in ("hhid", "hhtext", "Region_name",
+                                                     "Age")},
+          {"hhid": "numeric", "hhtext": "string", "Region_name": "string",
+           "Age": "numeric"}),
+    Case2("urban with a household fill and a helper name in the assembly",
+          fx.plain_fill, fill_collision_rows,
+          {"hhid": "numeric", "Urban_Rural": "numeric", "_hh_row": "numeric"}),
+    Case2("relationharm recode with the head rule", fx.relationharm_recode, head_rows,
+          HEAD_DATA_TYPES, HEAD_APPROVED),
+    Case2("relationharm recode with a universe and the head rule",
+          fx.relationharm_scoped, lambda: head_rows(True), HEAD_DATA_TYPES,
+          HEAD_APPROVED),
+    Case2("relationharm routes with the head rule", fx.relationharm_routes, head_rows,
+          HEAD_DATA_TYPES, HEAD_APPROVED),
+    Case2("relationharm routes with a universe and the head rule",
+          lambda: fx.relationharm_routes(fx.INHH), lambda: head_rows(True),
+          HEAD_DATA_TYPES, HEAD_APPROVED),
+]
+CASES_2_BY_NAME = {case.name: case for case in CASES_2}
+
+
+def split_data(case: Case2, data: dict) -> tuple[dict, dict]:
+    """The source columns (the assembly) and the approved columns."""
+    before = {name: values for name, values in data.items() if name not in case.approved}
+    approved = {name: values for name, values in data.items() if name in case.approved}
+    return before, approved
+
+
+def executor_rows_2(case: Case2, data: dict) -> list:
+    """The reference rows of one case of the second step."""
+    before, approved = split_data(case, data)
+    proposal = case.proposal()
+    execution = executor.execute_variable(
+        proposal, copy.deepcopy(before),
+        column_types={name: case.types[name] for name in before},
+        column_formats=case.formats or None, approved_columns=approved or None)
+    return list(execution.result.after[proposal["variable"]])
+
+
+def blocks_2(case: Case2) -> tuple[str, str]:
+    """The plain block and the compiled block of one case of the second step.
+    The assembly holds the source columns only."""
+    before, _approved = split_data(case, case.data())
+    types = {name: case.types[name] for name in before}
+    plain = render(case.proposal(), column_types=types or None,
+                   available_columns=set(before))
+    with mock.patch.object(template_adapter, "_plain_lines", return_value=None):
+        compiled = render(case.proposal(), column_types=types or None,
+                          available_columns=set(before))
+    return plain, compiled
+
+
+HELPER = re.compile(r"^\s*(?:by(?:sort)? [^:]*:\s*)?(?:gen|egen)\s+(?:[a-zA-Z]+\d*\s+)?"
+                    r"(_[A-Za-z0-9_]+)\s*=", re.M)
+
+
+def helpers_of(block: str, data: dict) -> list[str]:
+    """The helper columns that the plain block makes: a gen or egen name
+    that starts with "_" and is not a column of the data."""
+    return sorted({name for name in HELPER.findall(block) if name not in data})
+
+
+def data_lines(data: dict, types: dict, formats: dict) -> list[str]:
+    rows = len(next(iter(data.values())))
+    lines = ["clear", f"set obs {rows}"]
+    for name, values in data.items():
+        text = types.get(name) == "string"
+        lines.append(f'gen strL {name} = ""' if text else f"gen double {name} = .")
+        for row, value in enumerate(values, start=1):
+            if not blank(value):
+                lines.append(f"replace {name} = {literal(value)} in {row}")
+        if formats.get(name):
+            lines.append(f"format {name} {formats[name]}")
+    return lines + ["gen long rowid = _n"]
+
+
+def case_2_lines(number: int, case: Case2, *, wrong: bool = True) -> list[list[str]]:
+    """The do-file lines of both forms of one case: [plain lines, compiled
+    lines]."""
+    proposal = case.proposal()
+    variable = proposal["variable"]
+    string = template_adapter._value_kind(variable) == "string"
+    data = case.data()
+    values = executor_rows_2(case, data)
+    plain, compiled = blocks_2(case)
+    parts = []
+    for form, block in (("plain", plain), ("compiled", compiled)):
+        text = [f"* ==== case 2.{number}: {case.name}, the {form} form",
+                *data_lines(data, case.types, case.formats), block.rstrip("\n"),
+                *assertion_lines(variable, values, string), "assert rowid == _n"]
+        if wrong:
+            text += wrong_lines(variable, values, string)
+        if form == "plain":
+            for helper in helpers_of(block, data):
+                text += [f"capture confirm variable {helper}", "assert _rc != 0"]
+        text.append(f'display "CASE_OK {form} 2.{number}"')
+        parts.append(text)
+    return parts
+
+
 def executor_columns(case: Case, columns: dict) -> tuple[dict, dict | None]:
     """The inputs of the executor: the rows without lstatus, and the
     approved lstatus when the variable is not lstatus."""
@@ -392,6 +722,12 @@ def parity_do_file() -> tuple[str, int]:
                     text += [f"capture confirm variable {helper}", "assert _rc != 0"]
             text.append(f'display "CASE_OK {form} {number}"')
             count += 1
+    # CHANGED (2026-10-28, readable code): the cases of the second step run
+    # in the same do-file, after the cases of the first step.
+    for number, case in enumerate(CASES_2, start=1):
+        for part in case_2_lines(number, case):
+            text += part
+            count += 1
     text.append(f'display "{PASSED}"')
     return "\n".join(text) + "\n", count
 
@@ -466,6 +802,85 @@ class ThePlainCaseTests(unittest.TestCase):
                     self.assertTrue(any(blank(value) for value in values))
 
 
+class TheSecondStepCaseTests(unittest.TestCase):
+    """Added (2026-10-28, readable code): the checks of the cases of the
+    second step that need no Stata."""
+
+    def test_each_kind_of_the_second_step_has_a_case(self):
+        import schema_catalog  # noqa: PLC0415
+        operations = {case.proposal()["construction"].get("operation")
+                      for case in CASES_2}
+        self.assertEqual(set(schema_catalog.OPERATIONS), operations - {None})
+        names = [case.proposal() for case in CASES_2]
+        self.assertTrue(any(p["construction"].get("household_fill") for p in names))
+        routes = [p for p in names if p["variable"] == "relationharm"
+                  and p["construction"]["strategy"] == "multi_question_construction"]
+        self.assertTrue(routes)
+        self.assertEqual({case.name for case in CASES_2}, {name for name, *_ in fx.PLAIN_2})
+
+    def test_each_case_has_a_plain_block_and_a_compiled_block(self):
+        for case in CASES_2:
+            with self.subTest(case=case.name):
+                plain, compiled = blocks_2(case)
+                self.assertTrue(compiled_marks(compiled), compiled)
+                self.assertNotIn(template_adapter._FLAG_HEAD, plain)
+                self.assertEqual([], compiled_marks(plain), plain)
+                self.assertNotIn(template_adapter._FLAG_HEAD, compiled)
+
+    def test_each_case_meets_a_value_and_a_blank(self):
+        for case in CASES_2:
+            with self.subTest(case=case.name):
+                values = executor_rows_2(case, case.data())
+                self.assertTrue(any(not blank(value) for value in values))
+                if not case.name.startswith(("minlaborage", "ed_mod_age")):
+                    self.assertTrue(any(blank(value) for value in values))
+
+    def test_the_fill_and_head_rows_meet_each_household_form(self):
+        # The fill: one value fills, two values do not, a value outside the
+        # universe does not count, and a blank key part does not fill.
+        case = CASES_2_BY_NAME["urban with a household fill and a universe"]
+        values = executor_rows_2(case, case.data())
+        self.assertEqual(1.0, values[2])       # household 1 fills
+        self.assertTrue(blank(values[5]))      # household 2 has two values
+        self.assertTrue(blank(values[6]))      # household 3: the child is outside
+        self.assertTrue(blank(values[7]))      # the child keeps no value
+        self.assertEqual(1.0, values[10])      # household 4: the adult value
+        self.assertTrue(blank(values[12]))     # a blank hhid
+        self.assertEqual(0.0, values[13])      # household 6 fills on hhid
+        self.assertTrue(blank(values[15]))     # household 7: the child stays blank
+        case = CASES_2_BY_NAME["subnatid1 copy of a text with a fill of two keys and "
+                               "a universe"]
+        values = executor_rows_2(case, case.data())
+        self.assertEqual("Alpha", values[2])
+        self.assertTrue(blank(values[13]))     # a blank key part: no fill
+        # The head rule: a spouse becomes head (b), two heads keep one (e),
+        # no spouse gives the rank-1 member (d).
+        case = CASES_2_BY_NAME["relationharm recode with the head rule"]
+        from test_household_head import EXPECTED  # noqa: PLC0415
+        self.assertEqual(EXPECTED, executor_rows_2(case, case.data()))
+        case = CASES_2_BY_NAME["relationharm routes with the head rule"]
+        self.assertEqual(EXPECTED, executor_rows_2(case, case.data()))
+
+    def test_the_plain_block_drops_its_helpers_in_its_last_line(self):
+        # One drop line names every helper, and no later line of the block
+        # reads a helper.
+        for case in CASES_2:
+            with self.subTest(case=case.name):
+                plain, _compiled = blocks_2(case)
+                helpers = set(helpers_of(plain, case.data()))
+                if not helpers:
+                    continue
+                lines = [line.strip() for line in plain.replace(" ///\n", " ")
+                         .splitlines()]
+                drops = [index for index, line in enumerate(lines)
+                         if line.startswith("drop _")]
+                self.assertEqual(1, len(drops), plain)
+                self.assertEqual(helpers, set(lines[drops[0]].split()[1:]))
+                for line in lines[drops[0] + 1:]:
+                    self.assertFalse(set(re.findall(r"\b_[A-Za-z0-9_]+\b", line))
+                                     & helpers, line)
+
+
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class PlainStataParityTests(unittest.TestCase):
     def test_both_forms_give_the_reference_rows_and_a_changed_value_fails(self):
@@ -475,7 +890,33 @@ class PlainStataParityTests(unittest.TestCase):
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
         self.assertEqual(count, sum(1 for line in output.splitlines()
                                     if line.startswith("CASE_OK ")))
-        self.assertEqual(2 * len(CASES), count)
+        # CHANGED (2026-10-28, readable code): the count holds the cases of
+        # the second step too. Before, it was 2 * len(CASES).
+        self.assertEqual(2 * (len(CASES) + len(CASES_2)), count)
+
+    def test_a_changed_row_of_the_second_step_stops_the_run(self):
+        # The other direction for the head rule and the household fill, with
+        # no capture: Stata refuses the changed row in each form.
+        for name in ("relationharm routes with a universe and the head rule",
+                     "urban with a household fill and a universe",
+                     "weight divided by the periods"):
+            case = CASES_2_BY_NAME[name]
+            data = case.data()
+            values = executor_rows_2(case, data)
+            row = next(index for index, value in enumerate(values) if not blank(value))
+            values[row] = values[row] + 1
+            variable = case.proposal()["variable"]
+            for form, block in zip(("plain", "compiled"), blocks_2(case)):
+                with self.subTest(case=name, form=form):
+                    text = "\n".join(["clear all", *data_lines(data, case.types,
+                                                               case.formats),
+                                      block.rstrip("\n"),
+                                      *assertion_lines(variable, values, False),
+                                      f'display "{PASSED}"']) + "\n"
+                    with tempfile.TemporaryDirectory(prefix="gld-plain-parity-") as directory:
+                        output = run_stata(text, Path(directory))
+                    self.assertIn("assertion is false", output, output[-3000:])
+                    self.assertNotIn(f"\n{PASSED}\n", output)
 
     def test_a_changed_expected_value_stops_the_run(self):
         # The other direction, with no capture: Stata refuses the row.

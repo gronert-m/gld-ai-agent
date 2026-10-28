@@ -308,8 +308,8 @@ def chained_text() -> tuple[list[str], list, list]:
 
 # CHANGED (2026-10-28, readable code): each Stata test runs the plain form of
 # the blocks and then the compiled form (_plain_lines patched to None), when
-# the two texts differ (both_forms, form_texts). An operation keeps the
-# compiled form for now, so its two texts are one text and run once.
+# the two texts differ (both_forms, form_texts). An operation has two forms
+# since the second step of the plain form, so both forms run.
 
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
