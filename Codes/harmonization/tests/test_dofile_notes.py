@@ -303,17 +303,25 @@ class ThePlaceholderTests(unittest.TestCase):
 
     def test_a_variable_set_to_missing_reads_set_to_missing(self):
         text = export_do._placeholder(self.template, "male", review.MISSING_REASON)
-        self.assertEqual("\t* Export placeholder: set to missing.", text.splitlines()[1])
+        # CHANGED (2026-10-28, readable export): the placeholder comment reads
+        # "* Set to missing" or "* Not harmonized: <reason>", with no final
+        # period. It read "* Export placeholder: <words>." Owner, 2026-10-28:
+        # "Avoid ai sounding comments or prose."
+        self.assertEqual("\t* Set to missing", text.splitlines()[1])
         self.assertNotIn("reviewer", text)
         self.assertIn("\tgen double male = .", text)
 
     def test_another_reason_keeps_its_words_and_the_notes_follow_the_line(self):
         plain = export_do._placeholder(self.template, "male", "skipped")
-        self.assertEqual("\t* Export placeholder: skipped.", plain.splitlines()[1])
+        # CHANGED (2026-10-28, readable export): the placeholder comment reads
+        # "* Set to missing" or "* Not harmonized: <reason>", with no final
+        # period. It read "* Export placeholder: <words>." Owner, 2026-10-28:
+        # "Avoid ai sounding comments or prose."
+        self.assertEqual("\t* Not harmonized: skipped", plain.splitlines()[1])
         self.assertEqual(plain, export_do._placeholder(self.template, "male", "skipped", []))
         noted = export_do._placeholder(self.template, "male", "skipped", [CAVEAT, OTHER])
         rows = noted.splitlines()
-        self.assertEqual(["*<_male_>", "\t* Export placeholder: skipped.",
+        self.assertEqual(["*<_male_>", "\t* Not harmonized: skipped",
                           "\t* Note: " + CAVEAT, "\t* Note: " + OTHER], rows[:4])
         self.assertEqual(plain.splitlines()[2:], rows[4:])
 
@@ -506,7 +514,11 @@ class TheMissingCardTests(NotesRunCase):
         result = export_do.export_survey(self.survey)
         self.assertEqual(review.MISSING_REASON, result.pending["male"])
         block = block_of(result.path.read_text(), "male")
-        self.assertEqual(["*<_male_>", "\t* Export placeholder: set to missing.",
+        # CHANGED (2026-10-28, readable export): the placeholder comment reads
+        # "* Set to missing" or "* Not harmonized: <reason>", with no final
+        # period. It read "* Export placeholder: <words>." Owner, 2026-10-28:
+        # "Avoid ai sounding comments or prose."
+        self.assertEqual(["*<_male_>", "\t* Set to missing",
                           "\t* Note: " + CAVEAT, "\tcapture drop male"],
                          block.splitlines()[:4])
         for words in ("reviewer", "by you", "person"):
@@ -527,13 +539,17 @@ class TheMissingCardTests(NotesRunCase):
         self.assertIn(ADDED, lines)
         result = export_do.export_survey(self.survey)
         text = result.path.read_text()
-        self.assertEqual(["*<_marital_>", "\t* Export placeholder: skipped.",
+        # CHANGED (2026-10-28, readable export): the placeholder comment reads
+        # "* Set to missing" or "* Not harmonized: <reason>", with no final
+        # period. It read "* Export placeholder: <words>." Owner, 2026-10-28:
+        # "Avoid ai sounding comments or prose."
+        self.assertEqual(["*<_marital_>", "\t* Not harmonized: skipped",
                           "\t* Note: " + CAVEAT], block_of(text, "marital").splitlines()[:3])
         # The other direction: male is set to missing with no talk, so its
         # placeholder has no note, and it has no notes file.
         male = block_of(text, "male")
         self.assertNotIn("* Note:", male)
-        self.assertIn("\t* Export placeholder: set to missing.", male)
+        self.assertIn("\t* Set to missing", male)
         self.assertFalse(self.notes_file("male").exists())
 
 

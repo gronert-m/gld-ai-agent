@@ -20,6 +20,71 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The exported do-file writes each approved block in plain Stata (hash: pending)
+
+What changed:
+
+- The export renders each approved block again from its approved proposal,
+  in the **plain form (Stata block)**: `gen` and `replace ... if` lines on the
+  GLD name, with no tempvar. An approval that you saved before the plain form
+  kept its compiled block, so its do-file had tempvars. Now the do-file has
+  the plain block. The saved approval does not change. The export writes no
+  file into an attempt folder.
+- The do-file keeps the saved block in three cases: the new render fails,
+  the new block is the saved block, or the new block keeps the tempvars (for
+  example a condition with more than 250 numbers). A render that fails gives
+  one flag line on the screen and in report.md, and the export goes on. An
+  automatic block and the placeholder of a variable with no approval keep
+  their text.
+- Each "* Note:" line of the saved block stays. A note that the new block
+  lacks goes after the open tag, with one flag that names the variable. An
+  old note line "Coded by the reviewer ..." goes, with no flag.
+- export.json gives the form of each approved block, "plain" or "saved",
+  with the reason of a saved block. It also gives the sha256 of the block in
+  the do-file (dofile_block_sha256). block_sha256 stays the sha256 of
+  rendered-block.do. report.md has a section "Plain form" with the counts
+  and the flags.
+- Stata checks the do-file for free, as before. When the check fails and the
+  do-file holds plain blocks, the export builds the do-file again with the
+  saved blocks and checks it again, before any repair. First it tries the
+  saved block of the variable that Stata names. It uses at most 2 more
+  checks. A plain block never starts a paid repair. One flag names each
+  variable that went back to its saved block. The drafts of these checks are
+  in the run folder, in saved-blocks-1 and saved-blocks-2.
+- The export puts back a raw column with **helper columns (Stata block)**:
+  `_raw_<name>` holds the raw column after the assembly, and `_hold_<name>`
+  holds the approved column while a later block reads the raw one. They were
+  the tempvars gld_export_raw_N and gld_export_hold_N. A name that the data
+  holds gets a number, for example `_raw_age2`. The raw copies are dropped
+  before the final keep. A repair cannot use these names.
+- The comments of a block read like the comments that a harmonizer types. A
+  fixed value, a copy, a recode, a code map, a formula and the universe line
+  have no comment, because the code says it. The lines "* Universe: ..." and
+  "* clear the rows outside the universe" are gone. A comment stays where the
+  code does not give the reason, for example "* One head per household",
+  "* Divide wgt by the number of periods in quarter", "* Household size:
+  people with the same hhid", "* 99 is a missing code" and "* Route 1:
+  Employed". The flag of a block with tempvars reads "* Kept with tempvars:
+  more than 250 numbers in one condition". A placeholder reads "* Not
+  harmonized: skipped" or "* Set to missing". The "* Note:" lines keep their
+  words.
+- Three small fixes of the plain form. A line of 77 to 80 columns stays one
+  line. Before, it broke in two. The block of the year or the month of a
+  date has the type check `confirm numeric variable <column>` of the
+  compiled block again, so a text column stops with the same error, r(7).
+  The same block clears the local `_format` at its end.
+
+Why: you asked on 2026-10-28: "at the end, when we have the codes ready, we
+would convert them all to a readable code". About the comment "a code with
+no row stays missing" you said: "Avoid ai sounding comments or prose."
+
+What you see differently: the exported do-file shows plain blocks with short
+comments, also for the approvals of before. When Stata does not pass a plain
+block, the screen shows a flag such as "Stata did not pass the plain form of
+male, so the do-file uses the saved block of the approval." [c] on a card
+shows the block of its approval, as before. A new run writes the new
+comments.
+
 ## The operations, the household fill and the head rule are plain Stata too (hash: pending)
 
 What changed: a new execution writes the **plain form (Stata block)** for

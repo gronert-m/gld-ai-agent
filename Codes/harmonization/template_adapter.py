@@ -584,6 +584,67 @@ def _check_global_preservation_names(proposals: Iterable[dict], template: Templa
             aliases[alias] = variable
 
 
+# ---------------------------------------------------------------------------
+# the comments of a block (2026-10-28, readable export)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, readable export). Owner, 2026-10-28, about the comment
+# "a code with no row stays missing": "Ok pls dont sound AI like this one is
+# so bas ... Avoid ai sounding comments or prose." A comment that code writes
+# into a block reads like a comment that a GLD harmonizer types. It is short,
+# it starts with a capital letter, and it has no final period. A fixed value,
+# a copy, a recode, a code map, a formula and the universe line get no
+# comment, because the code says it. A comment stays where the code does not
+# give the reason: the household fill, the head rule, an operation with a
+# helper, a declared missing code with no replace line and the routes. The
+# "* Note:" lines keep their words.
+
+UNRESOLVED_COMMENT = "* Unresolved: no approved code yet"
+
+
+def head_comments(other: Any) -> list[str]:
+    """The comment lines of the head rule. ``other`` is the code that a
+    second head gets."""
+    return ["* One head per household",
+            "* No head: the spouse becomes the head, else the first in the ranking",
+            f"* More than one head: the first in the ranking stays, the others get "
+            f"{other}",
+            "* Ranking: known sex and age first, then male, then older, then "
+            "lowest pid"]
+
+
+def fill_comment(variable: str, keys: Iterable[str]) -> str:
+    """The comment line of a household fill, for example "* Fill missing
+    urban from the household (hhid)". A line past 80 columns leaves out the
+    key names."""
+    line = f"* Fill missing {variable} from the household ({', '.join(keys)})"
+    return line if len(line) <= _READABLE_WIDTH \
+        else f"* Fill missing {variable} from the household"
+
+
+def _capital(text: str, names: Iterable[str] = ()) -> str:
+    """``text`` with a capital first letter and no final period. A text whose
+    first word is a column or variable name of ``names`` keeps its first
+    letter, because Stata names are case sensitive."""
+    text = text.strip().rstrip(".").rstrip()
+    first = text.split(" ", 1)[0].rstrip(",;:")
+    if text and text[0].islower() and first.isalpha() and first not in set(names):
+        text = text[0].upper() + text[1:]
+    return text
+
+
+def keeps_compiled_form(block: str) -> bool:
+    """True when the code lines of ``block`` keep the compiled form: the
+    flag line of the compiled form (_FLAG_HEAD), or a tempvar line.
+    Added (2026-10-28, readable export) for the export, which keeps the
+    saved block of such a render."""
+    for line in block.splitlines():
+        code = line.strip()
+        if code.startswith(_FLAG_HEAD.strip()) or re.match(r"tempvar\b", code):
+            return True
+    return False
+
+
 class _Compiler:
     def __init__(self, proposal: dict, *, available_columns: frozenset[str],
                  template_order: Mapping[str, int],
@@ -1055,14 +1116,10 @@ class _Compiler:
                 "The head rule needs hhid, pid, male and age before " + self.variable)
         head, spouse, other = (checker_layer.HEAD_CODE, checker_layer.SPOUSE_CODE,
                                checker_layer.OTHER_RELATIVES_CODE)
-        self.lines.extend([
-            "* GLD house style: each household (hhid) gets exactly one head.",
-            f"* No head: the spouse ({spouse}) becomes the head, else the rank-1 "
-            "member.",
-            f"* Two or more heads: the rank-1 head stays, the others get {other}.",
-            "* Rank: a known sex and age first, then male, then older, then the "
-            "lowest pid.",
-        ])
+        # CHANGED (2026-10-28, readable export): the comments read like the
+        # comments of a GLD harmonizer (head_comments). Owner, 2026-10-28:
+        # "Avoid ai sounding comments or prose."
+        self.lines.extend(head_comments(other))
         order = self.temp("hh_row", "long", "_n")
         names = {}
         for purpose in ("member", "known", "heads", "spouses", "candidate",
@@ -1078,7 +1135,6 @@ class _Compiler:
             f"by hhid: egen {t['heads']} = total({t['member']} & {target} == {head})",
             f"by hhid: egen {t['spouses']} = total({t['member']} & "
             f"{target} == {spouse})",
-            "* The candidates: the heads, else the spouses, else every member.",
             f"generate byte {t['candidate']} = {t['member']} & {t['known']} > 0 "
             f"& {t['heads']} != 1",
             f"replace {t['candidate']} = {t['candidate']} & {target} == {head} "
@@ -1159,7 +1215,11 @@ class _Compiler:
                 raise UnsupportedConstruction(
                     "Unresolved proposal cannot replace an existing target safely: " + self.variable)
             missing = '""' if self.kind == "string" else "."
-            return ["* Unresolved: no construction approved; retain a missing placeholder.",
+            # CHANGED (2026-10-28, readable export): the comment reads like
+            # the comment of a GLD harmonizer. It read "Unresolved: no
+            # construction approved; retain a missing placeholder." Owner,
+            # 2026-10-28: "Avoid ai sounding comments or prose."
+            return [UNRESOLVED_COMMENT,
                     f"generate {'strL' if self.kind == 'string' else 'double'} {self.variable} = {missing}"]
         scope = self.temp("scope", "byte", self.condition(p["scope"]["applies_if"]))
         target = self.temp("result", "strL" if self.kind == "string" else "double", '""' if self.kind == "string" else ".")
@@ -1622,6 +1682,12 @@ def _wrap(text: str, width: int = _READABLE_WIDTH) -> list[str]:
     break goes at the lowest parenthesis depth, then before & or |, then
     at the latest place. A line never ends with & or |. A continuation line
     starts with 4 spaces. A word too long for one line raises _NotReadable.
+
+    CHANGED (2026-10-28, readable export): the rest of the line stays one
+    line when it fits the width. Before, the loop used the limit of a
+    broken line (the width less " ///") also for the last part, so a line
+    of 77 to 80 columns broke in two. Owner, 2026-10-28: "we would convert
+    those codes into like a readable format".
     """
     limit = width - len(" ///")
     words = _words_of(text)
@@ -1629,6 +1695,10 @@ def _wrap(text: str, width: int = _READABLE_WIDTH) -> list[str]:
     first = 0
     while first < len(words):
         prefix = "    " if lines else ""
+        rest = prefix + " ".join(word for word, _ in words[first:])
+        if len(rest) <= width:
+            lines.append(rest)
+            break
         end, length = first, len(prefix)
         while end < len(words):
             extra = len(words[end][0]) + (1 if end > first else 0)
@@ -1658,6 +1728,17 @@ def _route_label(route: Mapping[str, Any]) -> str:
     if isinstance(label, str) and _SAFE_LABEL.fullmatch(label.strip()):
         return label.strip()
     return _ROUTE_WORDS[route["assign"]["value"]]
+
+
+def _route_comment(number: int, label: str, compiler: "_Compiler") -> str:
+    """The comment line of one route, for example "* Route 1: Employed".
+
+    Added (2026-10-28, readable export). The label gets a capital first
+    letter and no final period (_capital), unless its first word is a
+    column or GLD name. Owner, 2026-10-28: "Avoid ai sounding comments or
+    prose." """
+    names = {*compiler.sources, *compiler.available_columns, *compiler.template_order}
+    return f"* Route {number}: {_capital(label, names)}"
 
 
 def _check_limits(condition: str) -> None:
@@ -1708,17 +1789,10 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
     try:
         readable = _Readable(compiler)
         scope = readable.truth(proposal["scope"]["applies_if"], True)
-        universe = "all rows" if scope[1] == "true" else scope[0]
-        # An open /* in a * comment line hides the lines after it (measured
-        # in Stata). The replace commands hold the exact scope test.
-        if any(mark in universe for mark in ("/*", "*/", "//")):
-            universe = "the scope test in each route"
-        head = "* Universe: "
-        if len(head) + len(universe) > _READABLE_WIDTH:
-            # A cut text can end inside a string literal. Stata ignores an
-            # open quote in a * line (measured).
-            universe = universe[:_READABLE_WIDTH - len(head) - 3] + "..."
-        lines = [head + universe, f"confirm new variable {compiler.variable}",
+        # CHANGED (2026-10-28, readable export): the line "* Universe:
+        # <test>" is gone, because each replace line holds the universe
+        # test. Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        lines = [f"confirm new variable {compiler.variable}",
                  f"gen byte {compiler.variable} = ."]
         for number, route in enumerate(construction["routes"], start=1):
             value = route["assign"].get("value")
@@ -1729,7 +1803,8 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
                           condition], "&")
             _check_limits(test[0])
             text = f"replace {compiler.variable} = {_literal(value)} if {test[0]}"
-            lines += [f"* Route {number}: {_route_label(route)}", *_wrap(text)]
+            lines += [_route_comment(number, _route_label(route), compiler),
+                      *_wrap(text)]
         for entry in proposal["preserve_and_compare"]["preserved_names"]:
             lines.append(f"clonevar {_name(entry['name'])} = "
                          f"{_name(entry['source_id'])}")
@@ -1815,8 +1890,8 @@ def _category_route_lines(compiler: "_Compiler") -> list[str] | None:
             test = _join([(f"{variable} == {empty}", "atom", ()), condition], "&")
             _check_limits(test[0])
             text = f"replace {variable} = {_literal(value)} if {test[0]}"
-            lines += [f"* Route {number}: {_category_label(route, variable)}",
-                      *_wrap(text)]
+            lines += [_route_comment(number, _category_label(route, variable),
+                                     compiler), *_wrap(text)]
         if scope[1] != "true":
             outside = _negate(scope)
             _check_limits(outside[0])
@@ -1863,27 +1938,32 @@ def _number_route_lines(compiler: "_Compiler") -> list[str] | None:
                 if compiler.source_kind(column) != "numeric":
                     raise _NotReadable("route column kind")
                 parts.append(readable.blank({"source_id": column}, False))
-                value, words = column, f"the value of {column}"
+                # CHANGED (2026-10-28, readable export): the words of a
+                # route with no label start with a capital letter: "Value
+                # of <column>", "No value" and "Value <number>". They were
+                # "the value of <column>", "a blank" and "value <number>".
+                # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+                value, words = column, f"Value of {column}"
                 stops.append(condition)
             elif assign.get("value") is None:
                 # CHANGED (2026-10-07, the later list, item g): a route that
                 # gives a blank (the open top band of firmsize_u). The result
                 # stays ".", so the later routes also test that this route
                 # is false, as after a route column.
-                value, words = ".", "a blank"
+                value, words = ".", "No value"
                 stops.append(condition)
             else:
                 fixed = assign["value"]
                 if isinstance(fixed, bool) or not isinstance(fixed, (int, float)):
                     raise _NotReadable("route value")
                 value = _literal(fixed)
-                words = f"value {value}"
+                words = f"Value {value}"
             test = _join(parts, "&")
             _check_limits(test[0])
             label = route.get("label")
             if not (isinstance(label, str) and _SAFE_LABEL.fullmatch(label.strip())):
                 label = words
-            lines += [f"* Route {number}: {label.strip()}",
+            lines += [_route_comment(number, label, compiler),
                       *_wrap(f"replace {variable} = {value} if {test[0]}")]
         if scope[1] != "true":
             outside = _negate(scope)
@@ -1930,12 +2010,13 @@ def _household_fill_lines(compiler: "_Compiler",
     by = " ".join(names)
     complete = " & ".join(f"!missing({name})" for name in names)
     pick = "[_N]" if compiler.kind == "string" else "[1]"
-    head = f"* fill from the household ({', '.join(names)})"
-    if len(head) > _READABLE_WIDTH:
-        head = "* fill from the household (the key columns below)"
+    # CHANGED (2026-10-28, readable export): one comment in the voice of a
+    # GLD harmonizer (fill_comment). It had two lines, "* fill from the
+    # household (<keys>)" and "* a member with no value takes the
+    # household's one value". Owner, 2026-10-28: "Avoid ai sounding
+    # comments or prose."
     return [
-        head,
-        "* a member with no value takes the household's one value",
+        fill_comment(variable, names),
         "gen long _hh_row = _n",
         *_wrap(f"bysort {by} {variable}: gen byte _hh_first = _n == 1 & "
                f"!missing({variable}) & {complete}"),
@@ -1989,8 +2070,11 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
                 return None
             declared = {_stata_code_key(code) for code in codes}
             empty = '""' if string else "."
-            lines = [f"* {variable} from {source}: a code with no row stays missing",
-                     new, f"gen {kind} {variable} = {empty}"]
+            # CHANGED (2026-10-28, readable export): the comment "* <variable>
+            # from <column>: a code with no row stays missing" is gone, because
+            # the replace lines say it. Owner, 2026-10-28: "Ok pls dont sound
+            # AI like this one is so bas: a code with no row stays missing."
+            lines = [new, f"gen {kind} {variable} = {empty}"]
             for row in construction["mapping"]:
                 listed = row["source_codes"]
                 if any(code is None
@@ -2076,8 +2160,9 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
 # - A block that does not fit keeps the compiled form. Its first code line
 #   is one flag comment of at most 80 columns (_FLAG_HEAD and a reason of
 #   _FLAG_WORDS). The flag does not stop the run.
-# A saved block keeps its bytes, because the export reads the saved block.
-# So only a new execution writes the plain form.
+# CHANGED (2026-10-28, readable export): the export renders each approved
+# block again, so the do-file of an earlier approval gets the plain form
+# too. The saved block in the attempt folder keeps its bytes.
 #
 # CHANGED (2026-10-28, readable code): the second step. The 13 operations of
 # schema_catalog.OPERATIONS, a household fill outside the GEO blocks and the
@@ -2100,34 +2185,50 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
 #   unknown name.
 # - A writer fault gives the compiled form with the flag. It never stops the
 #   run.
+#
+# CHANGED (2026-10-28, readable export): the comments of the plain form read
+# like the comments of a GLD harmonizer (see "the comments of a block"). The
+# lines "* Universe: <test>" and "* clear the rows outside the universe" are
+# gone, because the last replace line shows the universe. The simple kinds
+# get no comment. Owner, 2026-10-28: "Avoid ai sounding comments or prose."
 
-_FLAG_HEAD = "* This block keeps the compiled form: "
+# CHANGED (2026-10-28, readable export): the owner calls the compiled form
+# the code with "temp var", so the flag line names the tempvars, for example
+# "* Kept with tempvars: more than 250 numbers in one condition". A reason
+# has no final period, as a comment of a GLD harmonizer. The flag read "*
+# This block keeps the compiled form: too many numbers in one test." Owner,
+# 2026-10-28: "Avoid ai sounding comments or prose."
+_FLAG_HEAD = "* Kept with tempvars: "
 # The reason of each _NotReadable that the plain writer can meet, in plain
 # words. A flag line has at most 80 columns.
 _FLAG_WORDS = {
-    "unresolved": "a test has an undecided part.",
-    "unknown input": "a question has no matched column.",
-    "question form": "a question test has no plain form.",
-    "no stored-code map": "a question has no stored-code map.",
-    "blank question code": "a question has a blank code.",
-    "cycle": "the skip rules of the questions loop.",
-    "contains": "a multi-answer test has no plain form.",
-    "question pair": "a test compares two questions.",
-    "ordered text pair": "a range test compares two texts.",
-    "not a condition": "a test has no plain form.",
-    "too many tokens": "a test is too long for Stata.",
-    "too many numbers": "too many numbers in one test.",
-    "too many strings": "too many texts in one test.",
-    "text too long": "a test is too long for Stata.",
-    "long word": "a word is too long for one line.",
-    "formula size": "the formula is too long for Stata.",
-    "formula numbers": "too many numbers in the formula.",
-    "routes": "the routes have no plain form.",
+    "unresolved": "a condition has an undecided part",
+    "unknown input": "a question has no matched column",
+    "question form": "a question test of this type",
+    "no stored-code map": "a question has no map of its stored codes",
+    "blank question code": "a question has a blank code",
+    "cycle": "the skip rules of the questions loop",
+    "contains": "a test on a question with many answers",
+    "question pair": "a test compares two questions",
+    "ordered text pair": "a range test on two text columns",
+    "not a condition": "a condition of an unknown type",
+    "too many tokens": "a condition is too long for Stata",
+    "too many numbers": f"more than {_CONDITION_NUMBERS} numbers in one condition",
+    "too many strings": f"more than {_CONDITION_STRINGS} texts in one condition",
+    "text too long": "a condition is too long for Stata",
+    "long word": "a word is too long for one line",
+    "formula size": "the formula is too long for Stata",
+    "formula numbers": "too many numbers in the formula",
+    "routes": "routes of this type",
     # CHANGED (2026-10-28, readable code): the reason of an operation that
     # has no plain writer. Every operation of the closed set has one now.
-    "operation": "the operation has no plain form.",
+    "operation": "an operation with no readable form",
 }
-_FLAG_OTHER = "the plain writer cannot read this block."
+_FLAG_OTHER = "the readable form failed"
+# Added (2026-10-28, readable export): the words of an ISIC version in the
+# comment of isic_broad_group.
+_ISIC_WORDS = {"isic_4": "ISIC Rev. 4", "isic_3.1": "ISIC Rev. 3.1",
+               "isic_3": "ISIC Rev. 3", "isic_2": "ISIC Rev. 2"}
 # The Stata cost of each token of a condition or a formula, from the comment
 # of schema_catalog.STATA_EXPRESSION_COST (measured on Stata 19.0 MP,
 # 2026-10-27). A function that the measure did not name costs 3, the cost of
@@ -2281,15 +2382,19 @@ class _Plain:
 
     def code_comment(self, source: str, code: Any) -> list[str]:
         """The comment line of a mapped code that is a declared missing
-        code, or a blank text, so the row gives it no test."""
+        code, or a blank text, so the row gives it no test.
+
+        CHANGED (2026-10-28, readable export): the words of a GLD
+        harmonizer, for example "* 99 is a missing code". They read "*
+        raw_value == 99 is a declared missing code, so it maps to no
+        value". Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        ``source`` stays a parameter for the callers."""
         if isinstance(code, str) and code == "":
-            return self.comments(f'the code "" of {source} is a blank, so it maps '
-                                 "to no value")
-        text = (f"{source} == {_literal(code)} is a declared missing code, so it "
-                "maps to no value")
-        if not _comment_safe(text) or len(text) + 2 > _READABLE_WIDTH:
-            text = f"a declared missing code of {source} maps to no value"
-        return self.comments(text)
+            return ['* A blank answer stays missing']
+        text = f"* {_literal(code)} is a missing code"
+        if not _comment_safe(text) or len(text) > _READABLE_WIDTH:
+            text = "* Missing codes stay missing"
+        return [text]
 
     # -- the parts of every block ------------------------------------------
 
@@ -2299,27 +2404,25 @@ class _Plain:
         return []
 
     def universe_comment(self) -> list[str]:
-        if self.scope[1] == "true":
-            return []
-        if self.scope[1] == "false":
-            return ["* Universe: no row"]
-        text = self.scope[0]
-        # An open /* in a * comment line hides the lines after it (measured
-        # in Stata, see _readable_lines).
-        lines = _comment_lines("Universe: " + text) if _comment_safe(text) else []
-        if not lines or len(lines) > 3:
-            return ["* Universe: the test on the line that clears the other rows"]
-        return lines
+        """CHANGED (2026-10-28, readable export): no line. The line "*
+        Universe: <test>" is gone, because the last replace line of the
+        block shows the universe test. Owner, 2026-10-28: "Avoid ai
+        sounding comments or prose." """
+        return []
 
     def universe_clear(self, target: str | None = None) -> list[str]:
+        """The replace line that clears the variable outside the universe.
+
+        CHANGED (2026-10-28, readable export): the comment "* clear the
+        rows outside the universe" is gone, because the line says it.
+        Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        """
         target = target or self.target
         if self.scope[1] == "true":
             return []
-        lines = ["* clear the rows outside the universe"]
         if self.scope[1] == "false":
-            return lines + [f"replace {target} = {self.blank}"]
-        return lines + self.command(f"replace {target} = {self.blank}",
-                                    _negate(self.scope))
+            return [f"replace {target} = {self.blank}"]
+        return self.command(f"replace {target} = {self.blank}", _negate(self.scope))
 
     def finish(self) -> list[str]:
         lines = []
@@ -2432,10 +2535,14 @@ class _Plain:
 
     def keep(self, source: str) -> list[str]:
         """The retained column: a blank and a declared missing code become
-        blank, as `replace <variable> = <result>` of the compiled form."""
+        blank, as `replace <variable> = <result>` of the compiled form.
+
+        CHANGED (2026-10-28, readable export): no comment, because the code
+        says it. The comment read "* keep the assembled <name>: a blank or a
+        declared missing code becomes blank". Owner, 2026-10-28: "Avoid ai
+        sounding comments or prose." The same holds for the copy, the
+        recodes, the code maps and the formula below."""
         lines = [f"clonevar {alias} = {raw}" for raw, alias in self.preserved]
-        lines += self.comments(f"keep the assembled {source}: a blank or a declared "
-                               "missing code becomes blank")
         if self.compiler.types.get(source) != self.expected:
             lines.append(f"confirm {self.expected} variable {source}")
         parts = [(f"missing({source})", "atom", ())]
@@ -2450,17 +2557,12 @@ class _Plain:
         if self.self_same:
             return self.keep(source)
         conversion = self.construction.get("conversion", "identity")
-        # CHANGED (2026-10-28, readable code): a copy of the assembled column
-        # with the GLD name says "the assembled <name>". Before, the comment
-        # read "age is a copy of age".
-        words = [f"{self.variable} is a copy of the assembled {source}"
-                 if source == self.variable
-                 else f"{self.variable} is a copy of {source}"]
-        if self.target != self.variable:
-            words.append(f"{self.target} holds the copy until the last lines replace "
-                         f"the assembled {self.variable}")
-        return [*self.comments(*words), *self.start(),
-                *self.copy_lines(source, conversion), *self.universe_clear()]
+        # CHANGED (2026-10-28, readable export): no comment. The comment read
+        # "* <variable> is a copy of <column>", with one more line for the
+        # helper _new_<variable>.
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        return [*self.start(), *self.copy_lines(source, conversion),
+                *self.universe_clear()]
 
     def map_rows(self, source: str, rows: Iterable[Mapping[str, Any]]) -> list[str]:
         """One replace line for each row of a code map. A blank text code
@@ -2491,38 +2593,34 @@ class _Plain:
                                   test)
         return lines
 
-    def code_map(self, source: str, rows: list, *words: str) -> list[str]:
-        return [*self.comments(*words), *self.start(),
-                f"gen {self.storage} {self.target} = {self.blank}",
+    def code_map(self, source: str, rows: list) -> list[str]:
+        """CHANGED (2026-10-28, readable export): no comment words. A recode,
+        a crosswalk and a band imputation gave one or two lines, for example
+        "* educat7 from EduLevel: a code with no row stays missing". Owner,
+        2026-10-28: "Ok pls dont sound AI like this one is so bas: a code
+        with no row stays missing."
+        """
+        return [*self.start(), f"gen {self.storage} {self.target} = {self.blank}",
                 *self.map_rows(source, rows), *self.universe_clear()]
 
     def recode(self) -> list[str]:
         source = _name(self.construction["source_id"])
         rows = self.construction["mapping"]
         if self.construction.get("unmapped") != "preserve_nonmissing_source":
-            # The words of the GEO recode (_section_readable_lines).
-            return self.code_map(source, rows, f"{self.variable} from {source}: a code "
-                                 "with no row stays missing")
+            return self.code_map(source, rows)
         conversion = "lossless_string" if self.string else "identity"
-        return [*self.comments(f"{self.variable} from {source}: a code with no row "
-                               "keeps its value"),
-                *self.start(), *self.copy_lines(source, conversion),
+        return [*self.start(), *self.copy_lines(source, conversion),
                 *self.map_rows(source, rows), *self.universe_clear()]
 
     def crosswalk(self) -> list[str]:
         source = _name(self.construction["source_id"])
         rows = self.compiler.crosswalks[self.construction["crosswalk_reference"]]
-        return self.code_map(source, rows,
-                             f"{self.variable} from {source} by the rows of a crosswalk",
-                             "a code with no row stays missing")
+        return self.code_map(source, rows)
 
     def imputation(self) -> list[str]:
         source = _name(self.construction["band_source_id"])
         rows = self.compiler.interval_rows(self.construction)
-        return self.code_map(source, rows,
-                             f"{self.variable} from the bands of {source}: each band "
-                             "code gives one number",
-                             "a code with no row stays missing")
+        return self.code_map(source, rows)
 
     def guard(self, node: Mapping[str, Any]) -> tuple:
         """The test that every input of an expression holds a value, and
@@ -2545,10 +2643,7 @@ class _Plain:
         node = self.construction["expression"]
         text = self.compiler.expression(node)[0]
         _plain_limits(text, formula=True)
-        words = f"{self.variable} from a formula: a blank input gives a blank value"
-        if node.get("operator") == "divide":
-            words += ", and so does a divisor of 0"
-        return [*self.comments(words), *self.start(),
+        return [*self.start(),
                 *self.command(f"gen {self.storage} {self.target} = {text}",
                               self.guard(node)),
                 *self.universe_clear()]
@@ -2612,8 +2707,17 @@ class _Plain:
                      self.atom(f"inrange({source}, {low}, {high})")], "&")
         clock = _join([known, self.atom(f"inrange(dofc({source}), {low}, {high})")],
                       "&")
-        return [*self.comments(f"{self.variable} is the {part} of {source}, a daily "
-                               "date (%td) or a datetime (%tc)"),
+        # CHANGED (2026-10-28, readable export): three changes. The comment
+        # is "* Year of the date in <column>" (it read "<variable> is the
+        # year of <column>, a daily date (%td) or a datetime (%tc)"). The
+        # line "confirm numeric variable <column>" of the compiled form
+        # (constructions._date_lines) is back, so a text column stops the
+        # block with the type error of the compiled form. The last line
+        # clears the local _format, so the local does not stay after the
+        # block. Owner, 2026-10-28: "we would convert those codes into like
+        # a readable format".
+        return [f"* {part.capitalize()} of the date in {source}",
+                f"confirm numeric variable {source}",
                 *self.start(),
                 f"local _format : format {source}",
                 'if regexm("`_format\'", "^%-?td") {',
@@ -2629,24 +2733,37 @@ class _Plain:
                     f'display as error "{source} is not a Stata date column"')),
                 "    exit 459",
                 "}",
-                *self.universe_clear()]
+                *self.universe_clear(),
+                'local _format ""']
+
+    def code_name(self, source: str) -> str:
+        """The words of the code of a pad operation: "the ISIC code", "the
+        ISCO code", or "the code in <column>" for another variable (Added
+        2026-10-28, readable export)."""
+        for word in ("isic", "isco"):
+            if word in self.variable:
+                return f"the {word.upper()} code"
+        return f"the code in {source}"
 
     def pad(self, name: str) -> list[str]:
-        """Write pad_two_digit and pad_full (constructions._pad_lines)."""
+        """Write pad_two_digit and pad_full (constructions._pad_lines).
+
+        CHANGED (2026-10-28, readable export): one comment in the voice of a
+        GLD harmonizer, for example "* First two digits of the ISIC code".
+        It had two lines, the second "a value that is not a code of at most
+        4 digits stays missing".
+        Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        """
         source = _name(self.construction["source_id"])
         width = int(self.construction["width"])
         code = self.helper("_code")
         if name == "pad_two_digit":
-            words = (f"{self.variable} is the first two digits of the code in {source} "
-                     f"and 00, after zeros on the left to {width} digits")
+            words = f"* First two digits of {self.code_name(source)}"
             value = f'substr({code}, 1, 2) + "00"'
         else:
-            words = (f"{self.variable} is the code in {source} with zeros on the left "
-                     f"to {width} digits")
+            words = f"* Pad {self.code_name(source)} with zeros to {width} digits"
             value = code
-        return [*self.comments(words, f"a value that is not a code of at most {width} "
-                               "digits stays missing"),
-                *self.start(), *self.code_text(source, code),
+        return [words, *self.start(), *self.code_text(source, code),
                 *self.digits(code, width),
                 *self.line(f"gen strL {self.target} = {value}",
                               self.atom(f'{code} != ""')),
@@ -2675,13 +2792,17 @@ class _Plain:
                       *self.line(f'replace {piece} = substr("{"0" * width}", 1, '
                                     f'{width} - ustrlen({piece})) + {piece}',
                                     self.atom(f'{piece} != ""'))]
-        described = self.listed(f"{_name(part['source_id'])} ({int(part['width'])} "
-                                "digits)" for part in parts)
+        # CHANGED (2026-10-28, readable export): one comment in the voice of
+        # a GLD harmonizer, for example '* Join DiaryID and QuarterNo with
+        # "-", each padded with zeros'. It had two lines, the second about a
+        # blank part. Owner, 2026-10-28: "Avoid ai sounding comments or
+        # prose."
+        described = self.listed(_name(part["source_id"]) for part in parts)
+        words = f"Join {described} with {separator}, each padded with zeros"
+        if not _comment_safe(words):
+            words = "Join the parts, each padded with zeros"
         present = _join([self.atom(f'{piece} != ""') for piece in pieces], "&")
-        return [*self.comments(f"{self.variable} joins {described} with {separator}",
-                               "each part gets zeros on the left to its width, and a "
-                               "blank part gives a blank value"),
-                *self.start(), *lines,
+        return [*self.comments(words), *self.start(), *lines,
                 *self.line(f"gen strL {self.target} = "
                               + f" + {separator} + ".join(pieces), present),
                 *self.universe_clear()]
@@ -2693,8 +2814,14 @@ class _Plain:
         detail = _name(self.construction["detail_variable"])
         version = self.construction["version"]
         target = self.target
-        lines = [*self.comments(f"{self.variable} from {detail}: the group of the code "
-                                f"in {version}", "a code with no group stays missing"),
+        # CHANGED (2026-10-28, readable export): one comment in the voice of
+        # a GLD harmonizer, for example "* Industry group from the ISIC Rev.
+        # 4 code". It had two lines, and each group had the line "* group
+        # <n>: the sections <letters>". The inlist() of each group holds its
+        # section letters. Owner, 2026-10-28: "Avoid ai sounding comments or
+        # prose."
+        label = _ISIC_WORDS.get(version, "ISIC")
+        lines = [f"* Industry group from the {label} code",
                  f"confirm string variable {detail}", *self.start()]
         if version == "isic_2":
             lines.append(f"gen double {target} = .")
@@ -2717,18 +2844,18 @@ class _Plain:
                                                     sections[letter][1] + 1)]
             test = _join([self.readable.inlist(division, divisions, "string", False),
                           self.readable.inlist(detail, letters, "string", False)], "|")
-            lines += [*self.comments(f"group {group}: the section"
-                                     f"{'s' if len(letters) > 1 else ''} "
-                                     + ", ".join(letters)),
-                      *self.line(f"replace {target} = {group}", test)]
+            lines += self.line(f"replace {target} = {group}", test)
         return lines + self.universe_clear()
 
     def isco_group(self, name: str) -> list[str]:
-        """Write isco_major_group (constructions._isco_lines)."""
+        """Write isco_major_group (constructions._isco_lines).
+
+        CHANGED (2026-10-28, readable export): one comment, "* Major group
+        from the first digit of the ISCO code". It had two lines.
+        Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        """
         detail = _name(self.construction["detail_variable"])
-        return [*self.comments(f"{self.variable} from {detail}: the first digit gives "
-                               "the major group, and 0 gives 10",
-                               "another code stays missing"),
+        return ["* Major group from the first digit of the ISCO code",
                 f"confirm string variable {detail}", *self.start(),
                 *self.line(f"gen double {self.target} = real(substr({detail}, 1, 1))",
                               self.atom(f'regexm({detail}, "^[1-9][0-9][0-9][0-9]$")')),
@@ -2746,9 +2873,11 @@ class _Plain:
         value = self.helper("_period_value")
         tag = self.helper("_period_tag")
         count = self.helper("_periods")
-        return [*self.comments(f"{self.variable} is {source} divided by the number of "
-                               f"periods in {period}",
-                               "a blank period or a period of spaces is no period"),
+        # CHANGED (2026-10-28, readable export): one comment, for example "*
+        # Divide wgt by the number of periods in quarter". It had two lines,
+        # the second about a blank period.
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        return [*self.comments(f"Divide {source} by the number of periods in {period}"),
                 *self.start(),
                 *self.either(f"confirm string variable {period}",
                              self.inner(f'gen byte {value} = strtrim({period}) != ""'),
@@ -2774,10 +2903,10 @@ class _Plain:
                  "target": operations.band_number(band)}
                 for band in self.construction["bands"]]
         paid = operations.NON_PAID
-        return [*self.comments(f"{self.variable} from the bands of {source}: a band gives "
-                               "its midpoint, and the open top band its lower bound",
-                               f"a non-paid worker (empstat {paid}) gets 0"),
-                *self.start(), f"gen double {self.target} = .",
+        # CHANGED (2026-10-28, readable export): no comment, as for the band
+        # imputation. It had two lines of rules about the bands.
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        return [*self.start(), f"gen double {self.target} = .",
                 *self.map_rows(source, rows),
                 *self.line(f"replace {self.target} = 0",
                               self.atom(f"empstat == {paid}")),
@@ -2795,9 +2924,11 @@ class _Plain:
         code = self.helper("_code")
         reference = (f"the bundled table {reference}" if _NAME.fullmatch(reference)
                      else "a bundled table")
-        lines = [*self.comments(f"{self.variable} from {source} by {reference}",
-                                "a code with one target gets it, and a split code or a "
-                                "code that is not in the table stays missing"),
+        # CHANGED (2026-10-28, readable export): one comment, for example "*
+        # Map raw_value through the bundled table isco88_isco08". It had two
+        # lines, the second a rule about the split codes.
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        lines = [*self.comments(f"Map {source} through {reference}"),
                  *self.start(), *self.code_text(source, code, dot=True),
                  *self.digits(code, width), f'gen strL {self.target} = ""']
         by_target: dict[str, list[str]] = {}
@@ -2817,8 +2948,11 @@ class _Plain:
         """Write household_count (constructions._count_lines). The sort on _hh_row
         gives back the order of the rows."""
         key = _name(self.construction["key_variable"])
-        return [*self.comments(f"{self.variable} is the number of people with the same "
-                               f"{key}", f"a person with a blank {key} gets no value"),
+        # CHANGED (2026-10-28, readable export): one comment, "* Household
+        # size: people with the same <key>". It had two lines, the second a
+        # rule about a blank key.
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        return [f"* Household size: people with the same {key}",
                 *self.start(), *self.row_lines(),
                 *self.line(f"bysort {key}: gen double {self.target} = _N",
                               self.atom(f"!missing({key})")),
@@ -2832,9 +2966,11 @@ class _Plain:
         known = self.known(source)
         text = _join([known, self.atom(f'strtrim({source}) != ""')], "&")
         _plain_limits(text[0])
-        return [*self.comments(f"{self.variable} is the youngest {age} of the people who "
-                               f"answer {source}", "a blank, a text of spaces and a "
-                               "declared missing code are no answer"),
+        # CHANGED (2026-10-28, readable export): one comment, for example "*
+        # Youngest age of the people who answer q1". It had two lines, the
+        # second a rule about a blank answer.
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        return [*self.comments(f"Youngest {age} of the people who answer {source}"),
                 *self.start(),
                 *self.either(f"confirm string variable {source}",
                              self.inner(f"gen byte {answer} = {text[0]}"),
@@ -2870,23 +3006,14 @@ class _Plain:
                 if code is not None:
                     terms.append(self.atom(
                         f"{column} != {operations.number_codes(column, [code])[0]!r}"))
-        coded = bool(terms)
         terms += [self.atom(f"!missing({column})") for column in names
                   if rules[column] == "blank"]
         terms.append(_join([self.atom(f"!missing({column})") for column in names], "|"))
-        blank = [column for column in names if rules[column] == "blank"]
-        zero = [column for column in names if rules[column] == "zero"]
-        words = [f"{self.variable} from a formula of {self.listed(names)}"]
-        if coded:
-            words.append("a declared missing code gives a blank value")
-        if blank:
-            words.append(f"a blank {self.listed(blank, 'or')} gives a blank value")
-        if zero:
-            words.append(f"a blank {self.listed(zero, 'or')} counts as 0, but a row "
-                         "with no value in any column stays blank")
-        if '"divide"' in json.dumps(formula):
-            words.append("a divisor of 0 gives a blank value")
-        return [*self.comments(*words), *self.start(),
+        # CHANGED (2026-10-28, readable export): no comment, as for the
+        # expression form. It had up to five lines of rules about a blank
+        # column, a declared missing code and a divisor of 0. Owner,
+        # 2026-10-28: "Avoid ai sounding comments or prose."
+        return [*self.start(),
                 *self.line(f"gen double {self.target} = {text}", _join(terms, "&")),
                 *self.universe_clear()]
 
@@ -2909,14 +3036,13 @@ class _Plain:
         by = " ".join(names)
         complete = _join([self.atom(f"!missing({name})") for name in names], "&")
         pick = "[_N]" if self.string else "[1]"
-        head = f"* fill from the household ({', '.join(names)})"
-        if len(head) > _READABLE_WIDTH:
-            head = "* fill from the household (the key columns below)"
         counted = _join([self.atom(f"!missing({target})"), complete], "&")
         filled = _join([self.atom(f"missing({target})"), self.atom(f"{values} == 1"),
                         self.scope, complete], "&")
-        return [head, "* a member with no value takes the household's one value",
-                *row,
+        # CHANGED (2026-10-28, readable export): one comment (fill_comment),
+        # as in the GEO form. Owner, 2026-10-28: "Avoid ai sounding comments
+        # or prose."
+        return [fill_comment(self.variable, names), *row,
                 *self.line(f"bysort {by} {target}: gen byte {first} = _n == 1 & "
                               + counted[0]),
                 *self.line(f"bysort {by}: egen {values} = total({first})"),
@@ -2931,12 +3057,10 @@ class _Plain:
         head, spouse, other = (checker_layer.HEAD_CODE, checker_layer.SPOUSE_CODE,
                                checker_layer.OTHER_RELATIVES_CODE)
         target = self.target
-        lines = ["* GLD house style: each household (hhid) gets exactly one head.",
-                 f"* No head: the spouse ({spouse}) becomes the head, else the rank-1 "
-                 "member.",
-                 f"* Two or more heads: the rank-1 head stays, the others get {other}.",
-                 "* Rank: a known sex and age first, then male, then older, then the "
-                 "lowest pid.", *self.row_lines()]
+        # CHANGED (2026-10-28, readable export): the comments of head_comments,
+        # as in the compiled form, and no line "* The candidates: ...".
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        lines = [*head_comments(other), *self.row_lines()]
         names = {purpose: self.helper(name) for purpose, name in (
             ("member", "_member"), ("known", "_known"), ("heads", "_heads"),
             ("spouses", "_spouses"), ("candidate", "_candidate"),
@@ -2953,7 +3077,6 @@ class _Plain:
                           f"{target} == {head})"),
             *self.line(f"by hhid: egen {h['spouses']} = total({h['member']} & "
                           f"{target} == {spouse})"),
-            "* The candidates: the heads, else the spouses, else every member.",
             *self.line(f"gen byte {h['candidate']} = {h['member']} & "
                           f"{h['known']} > 0 & {h['heads']} != 1"),
             *self.line(f"replace {h['candidate']} = {h['candidate']} & "

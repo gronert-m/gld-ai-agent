@@ -103,7 +103,11 @@ def _validation_code(text: str, row_key: tuple[str, ...] = (),
         if (text.count(expected) != 1 or text.count(OUTPUT_SETUP_BEGIN) != 1
                 or text.count(OUTPUT_SETUP_END) != 1):
             raise ExportVerificationError("The generated output-directory setup changed.")
-        text = text.replace(expected, "* Output directories are not created during verification.", 1)
+        # CHANGED (2026-10-28, readable export): the comment of the check copy
+        # reads like a comment of a GLD harmonizer. It read "* Output
+        # directories are not created during verification."
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        text = text.replace(expected, "* The check makes no output folder", 1)
     elif OUTPUT_SETUP_BEGIN in text or OUTPUT_SETUP_END in text:
         raise ExportVerificationError("The generated output-directory setup has no pinned directories.")
     lines = text.splitlines()
@@ -125,7 +129,10 @@ def _validation_code(text: str, row_key: tuple[str, ...] = (),
         raise ExportVerificationError("A valid stable assembly row key is required.")
     prefix = "\n".join(lines[:assembly]) + "\n"
     lines[keep + 1] += " " + " ".join([ROW_TOKEN, *key_tokens])
-    lines[save + 1] = "* Final save supplied by the isolated verification runner."
+    # CHANGED (2026-10-28, readable export): the words of the comment. They
+    # were "* Final save supplied by the isolated verification runner."
+    # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+    lines[save + 1] = "* The check saves the final data in its own folder"
     lines[assembly + 1:assembly + 1] = [f"generate long {ROW_TOKEN} = _n", *(
         f"clonevar {token} = {key}" for key, token in zip(row_key, key_tokens))]
     final = "\n".join(lines) + "\n"

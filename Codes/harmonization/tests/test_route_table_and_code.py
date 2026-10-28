@@ -255,10 +255,15 @@ class ReadableFormTests(unittest.TestCase):
         # (template_adapter._note_lines). The list started with the universe
         # line. Owner, 2026-10-26: "A departure from a GLD rule is a flag on
         # the card plus a note in the do-file."
+        # CHANGED (2026-10-28, readable export): the line "* Universe: all
+        # rows" is gone, because each replace line holds the universe test,
+        # and the route label starts with a capital letter. The list held
+        # '* Universe: all rows' and '* Route 1: worked on the farm'. Owner,
+        # 2026-10-28: "Avoid ai sounding comments or prose."
         self.assertEqual([
             '* Note: Other employment and unemployment paths omitted from this example.',
-            '* Universe: all rows', 'confirm new variable lstatus',
-            'gen byte lstatus = .', '* Route 1: worked on the farm',
+            'confirm new variable lstatus',
+            'gen byte lstatus = .', '* Route 1: Worked on the farm',
             'replace lstatus = 1 if lstatus == . & q1 == 1 & q2 == 1',
             'replace lstatus = . if age < minlaborage',
             'label var lstatus "Labor status"',
@@ -290,8 +295,12 @@ class ReadableFormTests(unittest.TestCase):
             'input': {'source_id': 'status_text'}, 'operator': 'in', 'value': ['A', None]}
         block = flat(render(p, column_types={**TYPES, 'age_years': 'numeric',
                                              'status_text': 'string'}))
-        self.assertIn('* Universe: !missing(age_years) & age_years != 99 & age_years >= 15',
-                      block)
+        # CHANGED (2026-10-28, readable export): the block has no line "*
+        # Universe: ...", so the test reads the universe test in the replace
+        # lines. It read the same test in the line "* Universe: ...".
+        self.assertNotIn('* Universe', block)
+        self.assertIn('if lstatus == . & !missing(age_years) & age_years != 99 '
+                      '& age_years >= 15', block)
         self.assertIn('(missing(age_years) | age_years == 99 | age_years >= 20)', block)
         self.assertIn('(status_text == "A" | missing(status_text))', block)
         self.assertNotIn('status_text == .', block)
@@ -339,8 +348,11 @@ class ReadableFormTests(unittest.TestCase):
                 self.assertEqual(readable, 'gen byte lstatus = .' in block)
 
     def test_the_route_comment_uses_a_safe_label_or_the_gld_words(self):
-        for label, shown in (('unemployed, searched', 'unemployed, searched'),
-                             ('ends /* a comment', 'employed'), (None, 'employed')):
+        # CHANGED (2026-10-28, readable export): the comment starts the label
+        # with a capital letter. The test expected "unemployed, searched" and
+        # "employed".
+        for label, shown in (('unemployed, searched', 'Unemployed, searched'),
+                             ('ends /* a comment', 'Employed'), (None, 'Employed')):
             with self.subTest(label=label):
                 p = lstatus_routing()
                 if label is not None:
@@ -355,7 +367,14 @@ class ReadableFormTests(unittest.TestCase):
         p['scope']['applies_if'] = {
             'input': {'source_id': 'region'}, 'operator': 'ne', 'value': 'a/*b'}
         block = render(p, column_types={**TYPES, 'region': 'string'})
-        self.assertIn('\t* Universe: the scope test in each route\n', block)
+        # CHANGED (2026-10-28, readable export): the block has no universe
+        # comment, so no comment can hold the test. The test asserted the line
+        # "* Universe: the scope test in each route". No comment line holds
+        # "/*", and the replace lines hold the test.
+        self.assertNotIn('* Universe', block)
+        self.assertFalse([line for line in block.splitlines()
+                          if line.strip().startswith('*') and '/*' in line
+                          and not line.strip().startswith(('*<_', '*</_'))])
         self.assertIn('region != "a/*b"', block)
         before = {'region': ['a/*b', 'x', '', 'x'], 'q1': [1, 1, 1, 2], 'q2': [2, 2, 2, 1]}
         run = executor.execute_lstatus(p, before)
@@ -367,16 +386,24 @@ class ReadableFormTests(unittest.TestCase):
                       'assert lstatus == 1 in 3\nassert lstatus == 2 in 4\n')
             run_stata(self, setup + block, checks)
 
-    def test_a_long_universe_comment_is_cut(self):
+    def test_a_long_universe_stays_whole_in_the_code(self):
+        # CHANGED (2026-10-28, readable export): the block has no universe
+        # comment, so no universe text is cut. The test was
+        # test_a_long_universe_comment_is_cut, and it asserted the comment
+        # "* Universe: inlist(code, 1, 2, 3, ..." of 80 columns that ended
+        # with "...". Now each replace line holds the whole test, folded at
+        # 80 columns, with no "...".
         p = routes_proposal()
         p['sources'].append(source('code'))
         p['scope']['applies_if'] = {
             'input': {'source_id': 'code'}, 'operator': 'in', 'value': list(range(1, 61))}
         block = render(p, column_types={**TYPES, 'code': 'numeric'})
-        comment = next(line.strip() for line in block.splitlines() if '* Universe:' in line)
-        self.assertLessEqual(len(comment), 80)
-        self.assertTrue(comment.endswith('...'), comment)
-        self.assertTrue(comment.startswith('* Universe: inlist(code, 1, 2, 3, '), comment)
+        self.assertNotIn('* Universe', block)
+        self.assertNotIn('...', block)
+        self.assertIn('inlist(code, ' + ', '.join(str(n) for n in range(1, 61)) + ')',
+                      flat(block))
+        for line in block.splitlines():
+            self.assertLessEqual(len(line.expandtabs(8)), 88, line)
 
     def test_an_existing_target_keeps_the_form_of_today(self):
         p = lstatus_routing()

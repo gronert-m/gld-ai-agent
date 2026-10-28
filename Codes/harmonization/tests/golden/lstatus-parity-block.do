@@ -1,14 +1,12 @@
 *<_lstatus_>
-	* Universe: !missing(age) & age >= 10
 	confirm new variable lstatus
 	gen byte lstatus = .
-	* Route 1: employed
-	replace lstatus = 1 if lstatus == . & !missing(age) & age >= 10 ///
-	    & q_work == 1
-	* Route 2: unemployed, searched
+	* Route 1: Employed
+	replace lstatus = 1 if lstatus == . & !missing(age) & age >= 10 & q_work == 1
+	* Route 2: Unemployed, searched
 	replace lstatus = 2 if lstatus == . & !missing(age) & age >= 10 ///
 	    & q_work == 2 & q_search == 1 & q_avail == 1
-	* Route 3: outside, no search
+	* Route 3: Outside, no search
 	replace lstatus = 3 if lstatus == . & !missing(age) & age >= 10 ///
 	    & q_work == 2 & q_search == 2
 	clonevar lstatus_src_nso = nso_status

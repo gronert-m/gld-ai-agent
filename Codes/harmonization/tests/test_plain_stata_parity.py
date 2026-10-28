@@ -935,5 +935,88 @@ class PlainStataParityTests(unittest.TestCase):
         self.assertNotIn(f"\n{PASSED}\n", output)
 
 
+# ---------------------------------------------------------------------------
+# three small fixes (2026-10-28, readable export)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, readable export). The fixes of template_adapter.py: a line
+# that fits 80 columns stays one line (_wrap), the plain block of a date part
+# has the type check of the compiled block, and it clears the local _format at
+# its end. Each one gets a Stata run in both directions.
+
+DATE_CASE = "the year of a date with a declared missing code and a universe"
+
+
+def without_clear(block: str) -> str:
+    """The plain date block of before the fix: no line that clears _format."""
+    return block.replace('\tlocal _format ""\n', "")
+
+
+def without_check(block: str, source: str) -> str:
+    """The plain date block of before the fix: no type check."""
+    return block.replace(f"\tconfirm numeric variable {source}\n", "")
+
+
+@unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
+class TheSmallFixStataTests(unittest.TestCase):
+    def run_lines(self, lines: list[str]) -> str:
+        with tempfile.TemporaryDirectory(prefix="gld-plain-parity-") as directory:
+            return run_stata("\n".join(lines) + "\n", Path(directory))
+
+    def test_a_line_of_80_columns_runs_as_one_line(self):
+        case = CASES_2_BY_NAME[DATE_CASE]
+        plain, _compiled = blocks_2(case)
+        widths = [len(line.lstrip("\t")) for line in plain.splitlines()]
+        self.assertIn(80, widths)
+        self.assertLessEqual(max(widths), 80)
+        lines = ["clear all"]
+        for part in case_2_lines(1, case):
+            lines += part
+        output = self.run_lines([*lines, f'display "{PASSED}"'])
+        self.assertIn(f"\n{PASSED}\n", output, output[-3000:])
+        self.assertIn("CASE_OK plain 2.1", output)
+        # The other direction: a changed row of the same block stops the run.
+        data = case.data()
+        values = executor_rows_2(case, data)
+        row = next(index for index, value in enumerate(values) if not blank(value))
+        values[row] += 1
+        output = self.run_lines(["clear all", *data_lines(data, case.types, case.formats),
+                                 plain.rstrip("\n"),
+                                 *assertion_lines("int_year", values, False),
+                                 f'display "{PASSED}"'])
+        self.assertIn("assertion is false", output, output[-3000:])
+        self.assertNotIn(f"\n{PASSED}\n", output)
+
+    def test_the_date_block_clears_its_local_and_the_old_block_does_not(self):
+        case = CASES_2_BY_NAME[DATE_CASE]
+        plain, _compiled = blocks_2(case)
+        self.assertIn('\tlocal _format ""\n', plain)
+        data = data_lines(case.data(), case.types, case.formats)
+        output = self.run_lines(["clear all", *data, plain.rstrip("\n"),
+                                 'assert "`_format\'" == ""',
+                                 "drop int_year", without_clear(plain).rstrip("\n"),
+                                 'assert "`_format\'" == "%td"',
+                                 f'display "{PASSED}"'])
+        self.assertIn(f"\n{PASSED}\n", output, output[-3000:])
+
+    def test_a_text_date_column_stops_with_the_error_of_the_compiled_block(self):
+        case = CASES_2_BY_NAME[DATE_CASE]
+        plain, compiled = blocks_2(case)
+        data = ["clear all", "set obs 2", 'gen strL IntDate = "2024-03-15"',
+                "gen double worked = 1"]
+        codes = {}
+        for form, block in (("plain", plain), ("compiled", compiled),
+                            ("plain of before", without_check(plain, "IntDate"))):
+            output = self.run_lines([*data, block.rstrip("\n"), f'display "{PASSED}"'])
+            self.assertNotIn(f"\n{PASSED}\n", output, form)
+            # The log repeats the code of the stop at the end of the do-file.
+            codes[form] = set(re.findall(r"^r\((\d+)\);$", output, re.M))
+        # The plain block stops on the type check with r(7), as the compiled
+        # block does. The plain block of before reached the error branch,
+        # r(459).
+        self.assertEqual({"plain": {"7"}, "compiled": {"7"}, "plain of before": {"459"}},
+                         codes)
+
+
 if __name__ == "__main__":
     unittest.main()

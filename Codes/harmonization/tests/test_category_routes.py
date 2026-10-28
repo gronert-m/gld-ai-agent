@@ -425,7 +425,10 @@ class RouteCardTests(RouteCase):
         root = self.attempt(mockup_proposal(), mockup_rows())
         block = (root / "rendered-block.do").read_text()
         self.assertIn("gen byte educat7 = .", block)
-        self.assertIn("* Route 1: no education", block)
+        # CHANGED (2026-10-28, readable export): the route comment starts the
+        # label with a capital letter. It read "* Route 1: no education".
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        self.assertIn("* Route 1: No education", block)
         # E1 is asked at age 6 and over, so each route tests the age too.
         self.assertIn("replace educat7 = 1 if educat7 == . & !missing(age) & "
                       "age >= 6 & e1 == 2", block)

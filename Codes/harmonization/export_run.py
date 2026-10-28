@@ -20,6 +20,55 @@ LOG_GAP_NOTE = ("The do-file goes to Programs when it passes Stata. "
                 "repair-summary.json in the run folder records the gap.")
 # The width of a screen line (plan_page.LINE_LIMIT).
 LINE_LIMIT = 99
+# Added (2026-10-28, readable export): the flag line of the blocks that went
+# back to their saved block because Stata did not pass their plain form, and
+# the folders of the drafts of that check. The check is free. A plain block
+# never starts a paid repair or a model call.
+# CHANGED (2026-10-28, readable export, check round 2): the words are true
+# also when every plain block goes back after the second check.
+SAVED_FLAG = ("Stata did not pass the draft with the plain blocks, so the do-file "
+              "uses {blocks} of {names}.")
+SAVED_FOLDER = "saved-blocks-{number}"
+# The most free Stata checks of the drafts with saved blocks, after the
+# first check.
+MAX_SAVED_CHECKS = 2
+
+
+def _names(names) -> str:
+    """"a", "a and b" or "a, b and c"."""
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _saved_blocks(result, report, verify, event):
+    """Build the draft again with the saved blocks when the first Stata check
+    of a draft with plain blocks fails, and check it again, for free.
+
+    Added (2026-10-28, readable export). Owner, 2026-10-28: "we would convert
+    those codes into like a readable format". The first try keeps the saved
+    block of the variable that the report names, when it is a plain block
+    and the draft has other plain blocks. Then every plain block goes back to
+    its saved block. There are at most MAX_SAVED_CHECKS more checks. It
+    returns (the result, its report, the variables that went back). With
+    no failed check or no plain block, it returns the same result and no
+    variable, and no Stata check runs."""
+    plain = [record.variable for record in getattr(result, "records", ())
+             if getattr(record, "form", "") == export_do.FORM_PLAIN]
+    if report.get("status") != "failed" or not plain:
+        return result, report, []
+    named = (report.get("repair") or {}).get("block")
+    tries = [[named]] if named in plain and len(plain) > 1 else []
+    tries.append(plain)
+    root = result.path.parent.parent
+    for number, names in enumerate(tries[:MAX_SAVED_CHECKS], start=1):
+        result = export_do.export_survey(
+            result.survey, run_dir=root / SAVED_FOLDER.format(number=number),
+            saved={name: export_do.STATA_REASON for name in names})
+        event("saved_blocks", candidate=str(result.path), variables=list(names))
+        report = verify(result)
+        if report.get("status") == "passed":
+            return result, report, names
+    return result, report, plain
 
 
 def _labels_flag(count: int) -> str:
@@ -92,6 +141,11 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         event("draft_created", candidate=str(result.path))
         screen.line(f"Draft: {result.path}")
         screen.line(f"Run folder: {root}")
+        # CHANGED (2026-10-28, readable export): the flags of the plain form,
+        # for example a render that failed. A flag does not stop the export.
+        # Owner, 2026-10-26: "checks flag, never block".
+        for flag in getattr(result, "form_flags", ()):
+            _flag(screen, flag)
         # CHANGED (2026-10-27, check audit): folder names that give no
         # standard GLD file name are a flag. The draft keeps a fallback name
         # in Work, Stata still checks it, and no paid repair starts, because
@@ -106,6 +160,20 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
                        f"use up to {session_limits.MAX_EXPORT_REQUESTS} billable requests and save up to "
                        f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts.")
         report = verify(result)
+        # CHANGED (2026-10-28, readable export): when the first check fails
+        # and the draft holds plain blocks, the draft is built again with the
+        # saved blocks and checked again, for free, before the repair path.
+        # So a plain block never starts a paid repair.
+        # Owner, 2026-10-28: "we would convert those codes into like
+        # a readable format".
+        result, report, reverted = _saved_blocks(result, report, verify, event)
+        if reverted:
+            _flag(screen, SAVED_FLAG.format(
+                names=_names(reverted),
+                blocks="the saved block" if len(reverted) == 1 else "the saved blocks"))
+            screen.line(f"Draft: {result.path}")
+            name_flag = getattr(result, "name_flag", "")
+            publishable = result.status == "ready_for_verification" and not name_flag
         if report.get("status") == "failed":
             diagnostic = report.get("repair") or {}
             codes = ", ".join(f"r({code})" for code in diagnostic.get("r_codes", []))

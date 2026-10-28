@@ -841,8 +841,12 @@ class TheOwnersCaseTests(AttemptCase):
         # plain form, so the code starts with the head line of the recode.
         # The test asserted the first tempvar line of the compiled form. It
         # still proves that no note line comes before the code.
-        self.assertEqual(f"\t* educat7 from {COLUMN}: a code with no row stays missing",
-                         block.splitlines()[1], block)
+        # CHANGED (2026-10-28, readable export): a recode has no comment, so
+        # the code starts with the confirm line. The test asserted the line
+        # "* educat7 from <column>: a code with no row stays missing". Owner,
+        # 2026-10-28: "Ok pls dont sound AI like this one is so bas: a code
+        # with no row stays missing."
+        self.assertEqual("\tconfirm new variable educat7", block.splitlines()[1], block)
 
     def test_the_same_card_with_no_mark_has_no_words_and_no_note(self):
         # The other direction: an agent proposal of the same mapping.
