@@ -301,7 +301,12 @@ count. Before the approval, the card says that it is not weighted yet.
   filter and for blank, the people who answered anyway, and the reason;
   then each printed step with its page; then the flag "Check the chain
   before you approve". The data table and the GLD map stay as in the
-  mockup.
+  mockup. CHANGED (2026-10-27, check audit): a step above 2% of answered
+  anyway has a flag line, and a step with no column has the flag "no column
+  of a question is in the data". The fill refused both before. A step whose
+  routes the person directed shows the count as "answered anyway: ..." with
+  no flag mark. A step with no asked_if reads "E3: the step names no answer
+  of E1 (from the data; route 2)".
 - potential_lf, underemployment and nlfreason (build D2a): LOGIC ends with
   the rule line of the owner's rule, then the template lines of the
   universe, on the route card and on a recode card. potential_lf: "rule: 1
@@ -761,6 +766,25 @@ unless the rule names a card.
    - A review finding gives no line. The approved default: the review
      lines do not move to NOTES. The flags inside LOGIC and NUMBERS stay,
      because they come from the checker metrics.
+   - CHANGED (2026-10-27, check audit): a content check that gave fail
+     gives review with its count now, so [a] stays open, and NUMBERS shows
+     one flag line for it, for example "a blank identifier: 2 people", "no
+     head, or more than one head: 3 households", "differs from the
+     documented value 2023: 4 people" or "the construction differs from the
+     weight rule: wgt is an annual weight: weight is a copy of wgt". The
+     review of classification_inventory names the columns that the
+     candidates leave out, and original_industry_zero gives its count. A
+     group card puts the member name first in NUMBERS, and the pair card of
+     a version puts its line in NOTES. Owner, 2026-10-17: "checks flag,
+     never block".
+   - CHANGED (2026-10-27, check audit): a flag of the fill is one note with
+     the flag mark in NOTES: "The find marked <variable> as one question,
+     but the proposal uses routes.", the flag of a route whose chain comes
+     from the questionnaire when the documents print no skip rule, "Route
+     N: no document prints the filter of E2, and the route has no data step
+     for it." and "The proposal cites no question, although the survey has
+     a questionnaire." These were refusals of the fill. A route or a
+     construction that the person directed gets no such flag.
 2. The block labels (WHAT, SOURCE, LOGIC, MAP, NUMBERS, NOTES, and
    COMPARE when a card has comparison rows) are blue in the styled screen:
    the same color as the title box and the verdict rule (ANSI 36, which

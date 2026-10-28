@@ -273,6 +273,10 @@ class TheCheckTests(unittest.TestCase):
                                                  if rule is not None else None))
         return finding(result, "weight_rule")
 
+    # CHANGED (2026-10-27, check audit): a construction that differs from the
+    # verdict gave "fail". It gives review with the metric differs, and [a]
+    # stays open (item CF-02, owner: "Override that! I'm already telling you
+    # what to do."). The messages and the pass of the rule do not change.
     def test_annual(self):
         self.assertEqual("pass", self.check("weight", copy_proposal(),
                                             facts("annual"))["status"])
@@ -282,27 +286,28 @@ class TheCheckTests(unittest.TestCase):
         self.assertEqual("pass", self.check("weight", retained,
                                             facts("annual", source="weight"))["status"])
         found = self.check("weight", period_proposal(), facts("annual"))
-        self.assertEqual("fail", found["status"])
+        self.assertEqual(("review", True), (found["status"], found["metrics"]["differs"]))
         self.assertEqual("wgt is an annual weight: weight is a copy of wgt.",
                          found["message"])
         found = self.check("weight_q", copy_proposal("weight_q"), facts("annual"))
-        self.assertEqual(("fail", "wgt is an annual weight, so weight_q stays missing."),
+        self.assertEqual(("review", "wgt is an annual weight, so weight_q stays missing."),
                          (found["status"], found["message"]))
 
     def test_period(self):
         self.assertEqual("pass", self.check("weight", period_proposal(),
                                             facts("period"))["status"])
         found = self.check("weight", copy_proposal(), facts("period"))
-        self.assertEqual("fail", found["status"])
+        self.assertEqual("review", found["status"])
         self.assertEqual("wgt is a weight for each quarter period: weight is wgt / 4 "
                          "(divide_by_periods).", found["message"])
-        # The other period column fails too.
-        self.assertEqual("fail", self.check("weight", period_proposal(period="month"),
-                                            facts("period"))["status"])
+        # The other period column gives the review too.
+        self.assertEqual("review", self.check("weight", period_proposal(period="month"),
+                                              facts("period"))["status"])
         self.assertEqual("pass", self.check("weight_q", copy_proposal("weight_q"),
                                             facts("period"))["status"])
         found = self.check("weight_q", copy_proposal("weight_q", column="other"),
                            facts("period"))
+        self.assertEqual("review", found["status"])
         self.assertEqual("wgt is a weight for each quarter period: weight_q is a copy "
                          "of wgt.", found["message"])
 
@@ -458,18 +463,28 @@ class ThePeriodCardTests(twc.WeightRunCase):
         write_benchmarks(self.work, {"SP.POP.TOTL": 10.0, "SP.POP.1564.TO": 2.0,
                                      "SP.POP.65UP.TO": 1.0})
 
-    def test_a_copy_of_a_period_weight_fails_under_the_verdict(self):
+    # CHANGED (2026-10-27, check audit): the test asserted the fail line
+    # "FAIL weight rule: ..." under the verdict and "A fail result cannot be
+    # approved." after [a]. The check gives review now (item CF-02, owner:
+    # "checks flag, never block"), so the card shows one flag line with the
+    # construction of the rule, and [a] approves the copy that the agent
+    # wrote. The message, the rule line and the ratios do not change.
+    def test_a_copy_of_a_period_weight_gets_a_flag_under_the_verdict(self):
+        # [a] approves the card at once, so the run takes one answer fewer
+        # than the refused [a] and its "k" took.
         card, text, _script = self.run_sur(lambda opening: twc.weight_retained(),
                                            "k", "k", "k", "k", "k", "k", "a", "k",
-                                           "k", "k")
+                                           "k")
         # CHANGED (2026-10-09, the lstatus group): the check line wraps at
         # words under its text, in place of one line cut with "..." at the
         # card width (item 15). Owner rule since 2026-10-08: "we don't like
         # trunctation.... dont put ...". The assertion was the cut line
         # "... weight is weight / 2 (divide_by_per...". checker.json holds
         # the whole message, and the card now shows it whole too.
-        self.assertIn("FAIL weight rule: weight is a weight for each quarter period: "
-                      "weight is weight / 2 (divide_by_periods).", " ".join(text.split()))
+        self.assertIn("the construction differs from the weight rule: weight is a "
+                      "weight for each quarter period: weight is weight / 2 "
+                      "(divide_by_periods)", " ".join(card.split()))
+        self.assertNotIn("FAIL weight rule", text)
         self.assertNotIn("(divide_by_per...", text)
         checker = json.loads(next(
             (self.work / "variables" / "weight" / "attempts").glob("*/checker.json")
@@ -478,8 +493,9 @@ class ThePeriodCardTests(twc.WeightRunCase):
                        if item["check"] == "weight_rule")
         self.assertEqual("weight is a weight for each quarter period: weight is "
                          "weight / 2 (divide_by_periods).", message)
-        self.assertIn("A fail result cannot be approved.", text)
-        self.assertIn("weight skipped for now", text)
+        self.assertNotIn("A fail result cannot be approved.", text)
+        self.assertIn("Ready for your decision", card)
+        self.assertIn("weight approved", text)
         flat = " ".join(card.split())
         self.assertIn("rule: a weight for each quarter period (k = 2). Each period sum "
                       "is within 10% of the population aged 15 and over, so weight_q = "
@@ -812,9 +828,11 @@ class TheWeightQPageTests(unittest.TestCase):
         # The page says the same.
         notes = weight_q_sections(WEIGHT_Q_PAGE.read_bytes())["Construction notes"]
         self.assertIn(MONTH, _flat(notes))
-        # The other direction: an annual weight still fails in weight_q.
+        # The other direction: an annual weight still gets the review in
+        # weight_q. CHANGED (2026-10-27, check audit): it was "fail" (item
+        # CF-02, owner: "checks flag, never block").
         found = self.check("weight_q", copy_proposal("weight_q"), facts("annual"))
-        self.assertEqual("fail", found["status"])
+        self.assertEqual(("review", True), (found["status"], found["metrics"]["differs"]))
 
 
 class TheCardTextTests(unittest.TestCase):

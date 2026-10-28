@@ -191,35 +191,47 @@ class TheKeyCheckTests(unittest.TestCase):
                                 ctx=self.context(variable) if ctx is None else ctx)
         return {item["check"]: item for item in result["findings"]}
 
-    def test_a_blank_key_fails_identifier_blank(self):
+    # CHANGED (2026-10-27, check audit): the key checks give review with
+    # their counts, and the test asserted "fail" (item CF-10, owner: "checks
+    # flag, never block"). The counts, the pass of good keys and the
+    # other direction do not change.
+    def test_a_blank_key_gives_the_review_of_identifier_blank(self):
         good = self.find("hhid", ["10001-1", "10001-1", "20002-2", "00003-4"])
         self.assertEqual("pass", good["identifier_blank"]["status"])
         bad = self.find("hhid", ["10001-1", "10001-1", "", "00003-4"])
-        self.assertEqual(("fail", 1), (bad["identifier_blank"]["status"],
+        self.assertEqual(("review", 1), (bad["identifier_blank"]["status"],
                                        bad["identifier_blank"]["metrics"]["affected_rows"]))
 
-    def test_a_repeated_pid_fails_pid_unique(self):
+    # CHANGED (2026-10-27, check audit): the key checks give review with
+    # their counts, and the test asserted "fail" (item CF-10, owner: "checks
+    # flag, never block"). The counts, the pass of good keys and the
+    # other direction do not change.
+    def test_a_repeated_pid_gives_the_review_of_pid_unique(self):
         good = self.find("pid", ["a", "b", "c", "d"])
         self.assertEqual("pass", good["pid_unique"]["status"])
         bad = self.find("pid", ["a", "a", "c", "d"])
-        self.assertEqual(("fail", 1), (bad["pid_unique"]["status"],
+        self.assertEqual(("review", 1), (bad["pid_unique"]["status"],
                                        bad["pid_unique"]["metrics"]["affected_rows"]))
         # The other direction: without unique_pid the check does not run
         # (wave and the B1 context).
         self.assertNotIn("pid_unique", self.find("pid", ["a", "a", "c", "d"],
                                                  ctx={"person_keys": ["DiaryID"]}))
 
+    # CHANGED (2026-10-27, check audit): the key checks give review with
+    # their counts, and the test asserted "fail" (item CF-10, owner: "checks
+    # flag, never block"). The counts, the pass of good keys and the
+    # other direction do not change.
     def test_one_household_shares_one_hhid(self):
         good = self.find("hhid", ["10001-1", "10001-1", "20002-2", "00003-4"])
         self.assertEqual("pass", good["hhid_household"]["status"])
         self.assertEqual(3, good["hhid_household"]["metrics"]["households"])
         # Two members of one household with two hhid values.
         split = self.find("hhid", ["10001-1", "10001-9", "20002-2", "00003-4"])
-        self.assertEqual(("fail", 2), (split["hhid_household"]["status"],
+        self.assertEqual(("review", 2), (split["hhid_household"]["status"],
                                        split["hhid_household"]["metrics"]["affected_rows"]))
         # Two households that share one hhid (a collision).
         shared = self.find("hhid", ["10001-1", "10001-1", "10001-1", "00003-4"])
-        self.assertEqual(("fail", 3), (shared["hhid_household"]["status"],
+        self.assertEqual(("review", 3), (shared["hhid_household"]["status"],
                                        shared["hhid_household"]["metrics"]["affected_rows"]))
 
     def test_a_household_in_two_quarters_passes(self):
@@ -231,11 +243,14 @@ class TheKeyCheckTests(unittest.TestCase):
                           columns=columns)
         self.assertEqual("pass", found["hhid_household"]["status"])
         # The other direction: without the period part in household_keys
-        # the same diary fails.
+        # the same diary gets the review with its count. CHANGED (2026-10-27,
+        # check audit): it was "fail" (item CF-10, owner: "checks flag,
+        # never block").
         ctx = {**self.context("hhid"), "household_keys": ["DiaryID"]}
         found = self.find("hhid", ["00005-1", "00005-2", "00005-2", "00006-1"],
                           columns=columns, ctx=ctx)
-        self.assertEqual("fail", found["hhid_household"]["status"])
+        self.assertEqual("review", found["hhid_household"]["status"])
+        self.assertEqual(3, found["hhid_household"]["metrics"]["affected_rows"])
 
     def test_without_the_key_plan_the_new_checks_do_not_run(self):
         found = self.find("hhid", ["a", "", "c", "d"], ctx={})

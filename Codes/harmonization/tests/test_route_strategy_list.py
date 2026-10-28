@@ -478,9 +478,12 @@ class ThePromptTests(unittest.TestCase):
                  "routes only when the find marked it \"several questions\"")
         self.assertIn(first, text)
         self.assertLess(text.index(rule), text.index(first))
+        # CHANGED (2026-10-27, check audit): routes for such a variable get a
+        # flag on the card. The prompt said "The runtime refuses routes for
+        # it." (item PC-10, owner: "checks flag, never block").
         self.assertIn("A variable marked \"one question\", or with no "
                       "classification, keeps the copy, the recode or the fixed "
-                      "value. The runtime refuses routes for it.", text)
+                      "value. Routes for it get a flag on the card.", text)
         self.assertNotIn("—", text)
 
     def test_the_talk_rule_names_the_list(self):

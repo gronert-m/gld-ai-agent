@@ -228,18 +228,27 @@ class SavedPartTests(LayoutCase):
         bad = copy.deepcopy(found)
         bad["layout_variables"][0]["sheet"] = "Record 9"
         runners: list = []
+        dims: list[str] = []
         saved = qx.find_or_load(
             self.root, build, section="GEO",
             runner_factory=geo.factory(runners, [[(qx.FIND_TOOL, bad)],
-                                                 [(qx.FIND_TOOL, found)]]))
-        self.assertEqual(found, saved)
-        # The live check reads the sheets of the listed workbook.
-        self.assertEqual("repair_required", runners[0].replies[0][0]["status"])
-        self.assertIn("/layout_variables/0/sheet (unknown sheet)",
-                      runners[0].replies[0][0]["locations"])
-        self.assertEqual("accepted", runners[0].replies[1][0]["status"])
-        self.assertEqual(found, qx.load_saved_find(self.root, build,
-                                                   section="GEO"))
+                                                 [(qx.FIND_TOOL, found)]]),
+            dim=dims.append)
+        # CHANGED (2026-10-27, check audit): the test asserted that the
+        # unknown sheet asks for a repair of the whole find, and that the
+        # second submission is saved. One bad item no longer refuses the
+        # whole find (item FD-01, owner: "checks flag, never block"): the
+        # live check still reads the sheets of the listed workbook, finds
+        # the unknown sheet and drops that layout entry, and the rest is
+        # accepted at once with one dim line.
+        kept = copy.deepcopy(found)
+        kept["layout_variables"] = kept["layout_variables"][1:]
+        self.assertEqual(kept, saved)
+        self.assertEqual([[{"status": "accepted"}]], runners[0].replies)
+        self.assertEqual(["The GEO find gave 1 item that the check cannot use, so the "
+                          "check drops it: 1 layout entry."], dims)
+        self.assertEqual(kept, qx.load_saved_find(self.root, build,
+                                                  section="GEO"))
         # The other direction: a saved layout item with an unknown document.
         path = qx.find_path(self.work, "GEO", build.revision)
         record = json.loads(path.read_text(encoding="utf-8"))

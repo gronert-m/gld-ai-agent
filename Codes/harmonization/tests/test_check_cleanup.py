@@ -1050,7 +1050,7 @@ class CheckerLineTests(unittest.TestCase):
                 messages = ' '.join(item['message'] for item in report['findings'])
                 self.assertNotIn('reviewed code alignment', messages)
 
-    def test_an_approved_labor_age_still_fails_a_young_worker(self):
+    def test_an_approved_labor_age_still_counts_a_young_worker(self):
         p = skip_proposal(('WORK',))
         p['dependencies'] = ['age', 'minlaborage']
         p['dependency_revisions'] = {'age': 'c' * 64, 'minlaborage': 'c' * 64}
@@ -1074,7 +1074,10 @@ class CheckerLineTests(unittest.TestCase):
         report = checks.check_result('lstatus', before, after, proposal=p,
                                      context=context(3, **extra))
         age_check = finding(report, 'labor_age_universe')
-        self.assertEqual('fail', age_check['status'])
+        # CHANGED (2026-10-27, check audit): the check gives review with its
+        # count; it gave fail (item CF-08, owner: "checks flag, never
+        # block"). The count of the young worker stays.
+        self.assertEqual('review', age_check['status'])
         self.assertEqual(1, age_check['metrics']['affected_rows'])
 
 

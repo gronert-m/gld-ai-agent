@@ -874,23 +874,43 @@ class SeenTests(DocCase):
         find["questions"][1]["page"] = page
         return long_id, find
 
-    def test_a_cited_page_must_be_read(self):
+    def find_with_dims(self, build, requests):
+        """The find, its runners and its dim lines."""
+        runners: list = []
+        dims: list[str] = []
+        find = qx.find_or_load(self.root, build, section="GEO",
+                               runner_factory=factory(runners, requests),
+                               say=lambda text: None, dim=dims.append)
+        return find, runners, dims
+
+    # CHANGED (2026-10-27, check audit): the test asserted that a find whose
+    # questions cite a page that the find did not read gets the repair "Read
+    # each page marked 'page not read'", and that the find is accepted after
+    # the read. One bad item no longer refuses the whole find (item FD-01,
+    # owner: "checks flag, never block"): the check drops the two questions
+    # and the question ids that named them, one dim line counts them, and
+    # the rest is accepted at once. The other direction: after the read, the
+    # questions stay.
+    def test_a_question_on_a_page_that_the_find_did_not_read_is_dropped(self):
         # (C) and (W) Test 13.
         build = self.build()
         documents = self.documents(build)
         long_id, find = self.long_find(documents)
-        _result, runners = self.run_find(build, [
-            [(qx.FIND_TOOL, find)],
+        result, runners, dims = self.find_with_dims(build, [[(qx.FIND_TOOL, find)]])
+        self.assertEqual([[{"status": "accepted"}]], runners[0].replies)
+        self.assertEqual([], result["questions"])
+        self.assertEqual([[], []], [entry["question_ids"]
+                                    for entry in result["shortlist"].values()])
+        self.assertEqual(["The GEO find gave 4 items that the check cannot use, so "
+                          "the check drops them: 2 questions, 1 question id of "
+                          "subnatid1 and 1 question id of urban."], dims)
+        for path in self.work.glob("sections/GEO/find/*.json"):
+            path.unlink()
+        result, runners = self.run_find(build, [
             [(PAGES_TOOL, {"document_id": long_id, "pages": [5]})],
             [(qx.FIND_TOOL, find)]])
-        replies = runners[0].replies
-        self.assertEqual("repair_required", replies[0][0]["status"])
-        self.assertEqual(["/questions/0/page (page not read)",
-                          "/questions/1/page (page not read)"],
-                         replies[0][0]["locations"])
-        self.assertIn("Read each page marked 'page not read'",
-                      replies[0][0]["detail"])
-        self.assertEqual("accepted", replies[2][0]["status"])
+        self.assertEqual(find, result)
+        self.assertEqual("accepted", runners[0].replies[1][0]["status"])
 
     def test_a_logged_question_does_not_count_as_a_read(self):
         # (C) Test 13: a logged id on the page, with no read.
@@ -905,9 +925,12 @@ class SeenTests(DocCase):
             "page": 5, "sheet": None, "kind": "question", "source": "find:LAB",
             "payload_revision": "a" * 64, "grounding": "verified",
             "item": geo.question("Q10", 5)}])
-        runners = self.failed_find(build, [[(qx.FIND_TOOL, find)]])
-        self.assertIn("/questions/0/page (page not read)",
-                      runners[0].replies[0][0]["locations"])
+        # CHANGED (2026-10-27, check audit): the find failed with "page not
+        # read". The check drops the question now (item FD-01), so the
+        # logged id still does not count as a read: the question is gone.
+        result, _runners, dims = self.find_with_dims(build, [[(qx.FIND_TOOL, find)]])
+        self.assertNotIn("Q10", [item["id"] for item in result["questions"]])
+        self.assertEqual(1, len(dims))
 
     def test_a_page_of_an_attached_pdf_needs_no_read(self):
         # (W) Test 13: Short.pdf and Long.pdf total 32 pages; with a limit
@@ -944,11 +967,15 @@ class SeenTests(DocCase):
         unseen = copy.deepcopy(seen)
         unseen["layout_variables"][0]["name"] = "set"
         unseen["layout_variables"][0]["label"] = "Invented settlement code"
-        runners = self.failed_find(build, [
+        # CHANGED (2026-10-27, check audit): the find failed with "row not
+        # read". The check drops the layout entry now (item FD-01, owner:
+        # "checks flag, never block"), and the rest is accepted.
+        result, _runners, dims = self.find_with_dims(build, [
             [(FILE_TOOL, {"document_id": book_id, "search": "reg"})],
             [(qx.FIND_TOOL, unseen)]])
-        self.assertEqual(["/layout_variables/0/name (row not read)"],
-                         runners[0].replies[1][0]["locations"])
+        self.assertEqual([], result["layout_variables"])
+        self.assertEqual(["The GEO find gave 1 item that the check cannot use, so "
+                          "the check drops it: 1 layout entry."], dims)
 
 
 class LastRequestTests(DocCase):

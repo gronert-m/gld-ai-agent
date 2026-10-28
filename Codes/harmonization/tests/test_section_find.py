@@ -228,10 +228,17 @@ class SectionFindTests(unittest.TestCase):
         # Fewer errors each time, also above 40: every submission is
         # progress, and the fifth one is accepted. Each invented question id
         # of the shortlist is one error.
+        # CHANGED (2026-10-27, check audit): the check drops an unknown
+        # question id now and keeps the rest of the find (item FD-01, owner:
+        # "checks flag, never block"). So each find here also gives subnatid1
+        # one invented column, its only column, which the check cannot drop.
+        # The find then still asks for the repair, and the counts grow by
+        # one. The progress rule that the case tests does not change.
         def unknown_ids(count):
             find = geo.good_find()
             find["shortlist"]["urban"]["question_ids"] = [
                 f"QX{index}" for index in range(count)]
+            find["shortlist"]["subnatid1"]["columns"] = ["invented_missing"]
             return find
 
         runners = []
@@ -244,9 +251,9 @@ class SectionFindTests(unittest.TestCase):
         self.assertEqual(qx.MAX_READ_REQUESTS, runners[0].max_requests)
         self.assertTrue(qx.find_path(self.work, "GEO", build.revision).exists())
         replies = runners[0].replies
-        self.assertEqual(60, replies[0][0]["error_count"])
-        self.assertEqual(60, len(replies[0][0]["locations"]))
-        self.assertEqual(45, replies[1][0]["error_count"])
+        self.assertEqual(61, replies[0][0]["error_count"])
+        self.assertEqual(61, len(replies[0][0]["locations"]))
+        self.assertEqual(46, replies[1][0]["error_count"])
         # The limit: each request searches a listed file for a new text, so
         # each one is progress, and the find stops at MAX_READ_REQUESTS.
         import openpyxl

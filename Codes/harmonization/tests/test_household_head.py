@@ -520,7 +520,10 @@ class TheCheckerTests(unittest.TestCase):
         return checker_layer.check_result("relationharm", dict(source), after,
                                           proposal=relationharm_recode(), context=ctx)
 
-    def test_the_result_of_the_rule_passes_and_two_heads_fail(self):
+    # CHANGED (2026-10-27, check audit): a household with two heads or no
+    # head gives review with its count, and the test asserted "fail" (item
+    # CF-09, owner: "checks flag, never block"). Both directions stay.
+    def test_the_result_of_the_rule_passes_and_two_heads_give_a_review(self):
         found = finding(self.check(list(EXPECTED)), "household_heads")
         self.assertEqual(("pass", 0, 1), (found["status"],
                                           found["metrics"]["affected_households"],
@@ -528,11 +531,11 @@ class TheCheckerTests(unittest.TestCase):
         wrong = list(EXPECTED)
         wrong[12] = 1  # household e gets two heads again
         found = finding(self.check(wrong), "household_heads")
-        self.assertEqual(("fail", 1), (found["status"],
-                                       found["metrics"]["affected_households"]))
+        self.assertEqual(("review", 1), (found["status"],
+                                         found["metrics"]["affected_households"]))
         wrong = list(EXPECTED)
         wrong[3] = 2  # household b has no head
-        self.assertEqual("fail", finding(self.check(wrong), "household_heads")["status"])
+        self.assertEqual("review", finding(self.check(wrong), "household_heads")["status"])
 
     def test_the_outside_replay_applies_the_rule(self):
         source, _columns = people_columns()

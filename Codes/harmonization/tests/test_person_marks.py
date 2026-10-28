@@ -374,25 +374,32 @@ class TheRuleSkipTests(unittest.TestCase):
         refused(self, self.route(), "Unknown questionnaire response code in a condition")
         catalog.validate_proposal(mark(self.route(), ("construction", "routes", 0)))
 
-    def test_the_data_step_limit_skips_a_directed_route(self):
+    # CHANGED (2026-10-27, check audit): the test asserted that step_problems
+    # skips the refusal of a directed route and keeps it for the others, and
+    # that a step with no column stops a directed route. The audit removed
+    # step_problems (item PC-03, owner: "checks flag, never block"): the card
+    # flags a step above the limit, and the steps of directed routes get the
+    # same count with no flag mark. A step with no column keeps its flag.
+    def test_the_data_step_flag_skips_a_directed_route(self):
         rows = chain_tests.step_rows(100, 100, 100, 3)
-        plain = chain_tests.data_chain_proposal()
-        found = route_chain.step_problems(plain, rows)
-        self.assertIn(("Data step 1 of route 4 is refused: 3 of 100 people outside "
-                       "its condition answered E3 (3.0%), above 2%. Mark the step "
-                       "no_skip with a reason, or change asked_if.",
-                       "/construction/routes/3/data_steps/0"), found)
-        directed = mark(chain_tests.data_chain_proposal(), ("construction", "routes", 3))
-        kept = route_chain.step_problems(directed, rows)
-        self.assertEqual([], [text for text, pointer in kept
-                              if pointer.startswith("/construction/routes/3/")])
-        # The routes that the person did not direct keep the limit.
-        self.assertEqual([item for item in found
-                          if not item[1].startswith("/construction/routes/3/")], kept)
-        # A step with no column still stops a directed route.
-        missing = {"e1": rows["e1"]}
-        self.assertTrue(any("no matched column" in text for text, _ in
-                            route_chain.step_problems(directed, missing)))
+
+        def lines(proposal, columns=rows):
+            counts = route_chain.step_counts(proposal, columns)
+            return " ".join(" ".join(review.chain_step_lines(
+                plan_page.Screen(say=lambda _line: None), proposal,
+                {"diagnostics": {"chain_steps": counts}})).split())
+
+        plain = lines(chain_tests.data_chain_proposal())
+        self.assertIn("3 of the 100 people outside the condition answered (3.0%), "
+                      "above 2%", plain)
+        directed = mark(chain_tests.data_chain_proposal(), WHOLE)
+        shown = lines(directed)
+        self.assertNotIn("above 2%", shown)
+        self.assertIn("answered anyway: 3 of the 100 people outside the condition "
+                      "(3.0%)", shown)
+        # A step with no column keeps its flag on a directed route.
+        self.assertIn("no column of a question is in the data",
+                      lines(directed, {"e1": rows["e1"]}))
 
     def test_the_alias_of_the_column_with_the_gld_name(self):
         # The input guard: the assembled data holds a column educat7. A
@@ -583,15 +590,19 @@ class TheNeverWorseTests(unittest.TestCase):
         for path in (ROW0, ("construction", "mapping", 5), WHOLE):
             self.assertEqual(plain, self.heads(household.EXPECTED, path), path)
 
-    def test_a_real_second_head_still_fails_with_a_mark(self):
+    # CHANGED (2026-10-27, check audit): household_heads gives review with its
+    # count, and the test asserted "fail" (item CF-09, owner: "checks flag,
+    # never block"). The never-worse rule that the test proves does not
+    # change: the plain finding stays with a mark.
+    def test_a_real_second_head_still_counts_with_a_mark(self):
         import test_household_head as household
         values = list(household.EXPECTED)
         values[1] = 1  # a second head in household a, a row of code 2
         plain = self.heads(values)
-        self.assertEqual(("fail", 1), (plain["status"], plain["metrics"]["affected_households"]))
+        self.assertEqual(("review", 1), (plain["status"], plain["metrics"]["affected_households"]))
         self.assertEqual(plain, self.heads(values, ("construction", "mapping", 5)))
         # A mark on the row of the fault: the view is worse (more households
-        # with no head), so the plain fail stays.
+        # with no head), so the plain finding stays.
         self.assertEqual(plain, self.heads(values, ("construction", "mapping", 1)))
         # A whole mark: in the view no household has a value, and such a
         # household does not count. The view is better, so it stays.
@@ -622,10 +633,13 @@ class TheNeverWorseTests(unittest.TestCase):
                           "identifier_blank": ("pass", 0)}, plain)
         self.assertEqual(plain, self.hhid(["a", "a", "b", "c"], marked=True))
 
-    def test_a_real_blank_hhid_still_fails_with_a_mark(self):
+    # CHANGED (2026-10-27, check audit): identifier_blank gives review with its
+    # count, and the test asserted "fail" (item CF-10, owner: "checks flag,
+    # never block"). The never-worse rule of the test does not change.
+    def test_a_real_blank_hhid_still_counts_with_a_mark(self):
         plain = self.hhid(["a", "", "b", "c"], marked=False)
         self.assertEqual({"identifier_missing": ("review", 1),
-                          "identifier_blank": ("fail", 1)}, plain)
+                          "identifier_blank": ("review", 1)}, plain)
         self.assertEqual(plain, self.hhid(["a", "", "b", "c"], marked=True))
 
     @staticmethod

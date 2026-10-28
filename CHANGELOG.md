@@ -20,6 +20,65 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The checks of a card flag and no longer refuse [a] (hash: pending)
+
+What changed: the content checks of a card that refused [a], and the rules
+that refused a fill or a find, now give a flag with a count. [a] stays open.
+
+- These content checks give review with their count, where they gave fail:
+  the stored codes that a subnatid1 or urban recode does not map, a weight
+  construction that differs from the weight rule, a potential_lf or
+  underemployment code that needs a blank answer, the three labor status
+  checks (the age universe, the priority of employment and an unknown
+  route), the household heads, the blank household ids, the household
+  size, and the hhid and pid checks. A survey constant or a version that
+  differs from its documented value gives review that names the
+  documented value, and a value that you directed gives no line.
+- The card shows one flag line for each such review, for example "no head,
+  or more than one head: 3 households" or "differs from the documented
+  value 2023: 4 people". The constants card and the keys card show the lines
+  in NUMBERS with the name of the variable first, and the card of a version
+  pair shows its line in NOTES. The card now also shows the two reviews of
+  the classification card: the columns that the candidates leave out, and
+  the zero codes that the result loses or changes.
+- The fill accepts routes for a variable that the find marked "one
+  question", a chain from the questionnaire when no document prints a skip
+  rule, and a proposal that cites no question. Each one gets a flag in
+  NOTES. A route or a construction that you directed gets no flag.
+- A data step no longer stops the fill. A step where more than 2% of the
+  people outside its condition answered, and a step with no column, show
+  their counts with a flag in LOGIC. A step of a route that you directed
+  shows the count with no flag. The do-file runs the same routes, because
+  the do-file never reads a data step.
+- One bad item no longer refuses the whole find. The check drops an
+  unknown column, an unknown or repeated question id, a question with a
+  page outside its document or a page that the find did not read, and a
+  bad layout entry, and it keeps the rest. One dim line counts the items
+  that it dropped. A shortlist entry keeps at least one column, so an entry
+  with no known column still gets the repair. The questionnaire read of LS
+  keeps the repair for now.
+- The agent can leave `dependencies` out of a proposal. Code writes the
+  list from the proposal, as the fill prompt says. A used GLD variable with
+  no approved result is still refused.
+
+These checks still refuse [a]: a code outside the list of its revision, a
+reversed interval and a wage with no unit (they wait for your decision),
+and the checks that keep the do-file correct, for example a value of the
+wrong type or a result that differs from its proposal.
+
+Why: you asked for the audit of every check that blocks you ("Stop being so
+anal") and set the rules "checks flag, never block" and "Override that! I'm
+already telling you what to do." None of these checks keeps the do-file from
+running in Stata, and a count shows the same rows.
+
+What you see differently: fewer cards say "Approval is unavailable for this
+result", and [a] approves a card with a flag, for example a weight copy that
+you asked for. Fewer fills and finds end as "not finished" after one rule or
+one bad item. The automatic paid revision no longer starts for these
+checks, because they no longer fail. The do-file gets one "Note:" line for
+each flag of the fill, as for the label flags. The next run asks the resume
+question once for every agent, because the output schemas changed.
+
 ## Fewer checks of little value, and one progress rule in place of the repair budget (hash: pending)
 
 What changed: the harmonization run lost checks that changed no number, and
@@ -64,7 +123,7 @@ the agents lost their budget of one submission and two repairs.
   fixed line education_completion, and seven checks that never ran because
   no caller gave their context. classification_inventory and
   original_industry_zero give review with the names or the count, and
-  [a] stays open. The card does not show these two reviews yet. With no saved find, classification_inventory gives no line.
+  [a] stays open. With no saved find, classification_inventory gives no line.
   original_industry_zero also counts a zero that becomes another code, for
   example 9999, because the proposal check no longer refuses that mapping.
   A reused industry_orig card that loses or changes the zero is now built

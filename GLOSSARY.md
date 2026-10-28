@@ -1416,8 +1416,9 @@ shortlisted variable one of two kinds, with a one-line reason that names the
 questions. "one question": one question gives the value, so the fill uses a
 copy, a recode or a fixed value. "several questions": the value needs two or
 more questions, so the fill may use routes. With no classification the
-variable is "one question". The fill check refuses routes for a "one
-question" variable. A recode of a "several questions" variable is allowed,
+variable is "one question". Routes for a "one question" variable get a flag
+in NOTES (they were refused until 2026-10-27). A recode of a "several
+questions" variable is allowed,
 and its card shows a flag such as "the find named 3 questions (E1, E2, E3);
 the proposal uses 1". The card of a "several questions" variable has the
 WHAT line "built from 3 questions (E1, E2, E3)". In the [s] conversation the
@@ -1434,9 +1435,10 @@ of the filter column, and for blank, the people and the people who answered
 the question. The agent cannot type a count. People outside the condition
 of the step who answered count as answered anyway (the word of the universe
 block, here for one step) when they are at most 2% of the people outside the
-condition; above 2% code refuses the step unless the agent marks it "no
-skip" with a reason. Owner, 2026-10-04: "if no questionnaire, then it
-should imply the route based on the missing, or near missing responses".
+condition; above 2% the card flags the step unless the agent marks it "no
+skip" with a reason (code refused the step until 2026-10-27). Owner,
+2026-10-04: "if no questionnaire, then it should imply the route based on
+the missing, or near missing responses".
 
 **Decision order of the chain.** Before the fill, code reads the file names
 of Doc/Questionnaires. A name with no codebook word is a questionnaire, and

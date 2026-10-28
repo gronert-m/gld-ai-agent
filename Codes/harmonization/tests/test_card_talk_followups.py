@@ -841,14 +841,19 @@ class TheDirectInstructionTests(GeoTalkCase):
 
         proposal = age_exact()
         self.assertEqual([], proposal["questions"])
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as caught:
-            session("age", ["raw_value"], proposal, False).submit(
-                {"variable": "age", "proposal": proposal})
-        self.assertIn("/questions", caught.exception.locations)
+        # CHANGED (2026-10-27, check audit): with no person, the rule gave a
+        # refusal at /questions. It gives a flag now (item PC-11, owner:
+        # "checks flag, never block"): the proposal is accepted with one
+        # flag limitation. With the person, it gets no flag.
+        accepted, _validation = session("age", ["raw_value"], proposal, False).submit(
+            {"variable": "age", "proposal": proposal})
+        self.assertEqual([proposal_transport.NO_QUESTION_FLAG],
+                         [item["issue"] for item in accepted["limitations"]])
         accepted, validation = session("age", ["raw_value"], proposal, True).submit(
             {"variable": "age", "proposal": proposal})
         self.assertTrue(validation["schema_valid"])
         self.assertEqual([], accepted["questions"])
+        self.assertEqual([], accepted["limitations"])
         # The binding rule of a cited question does not change.
         routing = json.loads((HERE / "schema_fixtures" / "lstatus-routing.json")
                              .read_text(encoding="utf-8"))

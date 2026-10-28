@@ -67,14 +67,18 @@ class GeoCheckTests(unittest.TestCase):
         self.assertEqual("pass", findings(geo.urban_recode())[
             "geography_code_coverage"][0]["status"])
 
-    def test_an_unmapped_code_fails_the_coverage_check(self):
+    # CHANGED (2026-10-27, check audit): the test asserted "fail". The check
+    # gives review with the count of the rows and the column (item CF-01,
+    # owner: "checks flag, never block"), so [a] stays open. The count, the
+    # column and the pass of a full recode (the test above) do not change.
+    def test_an_unmapped_code_gives_a_review_with_its_count(self):
         # The recode has no row for the stored code 99.
         found = findings(geo.subnatid1_recode())["geography_code_coverage"][0]
-        self.assertEqual("fail", found["status"])
+        self.assertEqual("review", found["status"])
         self.assertEqual({"affected_rows": 1, "source": "Region"}, found["metrics"])
         urban = geo.urban_recode()
         urban["construction"]["mapping"].pop()
-        self.assertEqual("fail", findings(urban)[
+        self.assertEqual("review", findings(urban)[
             "geography_code_coverage"][0]["status"])
 
     def test_a_declared_missing_code_is_not_counted(self):

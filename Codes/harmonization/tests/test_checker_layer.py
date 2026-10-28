@@ -1023,10 +1023,12 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual((0, 2, 0), (f['metrics']['affected_households'],
                                      f['metrics']['households'],
                                      f['metrics']['no_relationship_households']))
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # 'fail' (item CF-09, owner: "checks flag, never block").
         f = finding(heads([1, 1, 2], ['h', 'h', 'h']), 'household_heads')
-        self.assertEqual(('fail', 1), (f['status'], f['metrics']['affected_households']))
+        self.assertEqual(('review', 1), (f['status'], f['metrics']['affected_households']))
         f = finding(heads([2, 3, 1], ['h', 'h', 'k']), 'household_heads')
-        self.assertEqual(('fail', 1), (f['status'], f['metrics']['affected_households']))
+        self.assertEqual(('review', 1), (f['status'], f['metrics']['affected_households']))
         f = finding(heads([None, None, 1], ['h', 'h', 'k']), 'household_heads')
         self.assertEqual(('pass', 1), (f['status'],
                                        f['metrics']['no_relationship_households']))
@@ -1048,7 +1050,11 @@ class SpecializedTests(unittest.TestCase):
         # The household size check next to it holds.
         self.assertEqual('pass', finding(r, 'household_size_consistency')['status'])
         r = result('hsize', [4, 3], columns={'hhid': ['h', 'h']})
-        self.assertEqual('fail', finding(r, 'household_size_consistency')['status'])
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # 'fail' (item CF-09, owner: "checks flag, never block").
+        self.assertEqual(('review', 1), (
+            finding(r, 'household_size_consistency')['status'],
+            finding(r, 'household_size_consistency')['metrics']['affected_households']))
         for columns in ({'age': [12]}, {}):
             with self.subTest(columns=columns):
                 r = result('marital', [1], columns=columns,
@@ -1120,7 +1126,11 @@ class SpecializedTests(unittest.TestCase):
     def test_labor_employment_priority(self):
         p = proposal('lstatus-routing')
         r = result('lstatus', [2], columns={'q1': [1], 'q2': [1]}, p=p)
-        self.assertEqual(finding(r, 'employment_priority')['status'], 'fail')
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # 'fail' (item CF-08, owner: "Override that! I'm already telling you
+        # what to do.").
+        self.assertEqual(finding(r, 'employment_priority')['status'], 'review')
+        self.assertEqual(finding(r, 'employment_priority')['metrics']['affected_rows'], 1)
 
     def test_employed_job_universe_includes_unknown(self):
         for var in ('empstat', 'ocusec', 'contract', 'underemployment', 'whours', 'wage_no_compen'):

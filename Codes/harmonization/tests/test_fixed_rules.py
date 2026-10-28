@@ -426,9 +426,11 @@ class CheckerReplayTests(unittest.TestCase):
                 self.assertEqual("pass", finding(report, "labor_age_universe")["status"])
                 self.assertEqual("pass", finding(report, "mapping")["status"])
         report = self.lstatus_report([1, 1, N], age=[30, 10, N])
-        self.assertEqual("fail", finding(report, "labor_age_universe")["status"])
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # "fail" (item CF-08, owner: "checks flag, never block").
+        self.assertEqual("review", finding(report, "labor_age_universe")["status"])
         report = self.lstatus_report([1, N, 1], age=[30, 10, N])
-        self.assertEqual("fail", finding(report, "labor_age_universe")["status"])
+        self.assertEqual("review", finding(report, "labor_age_universe")["status"])
         # Without the approved columns the check does not run.
         report = self.lstatus_report([1, 1, 1], age=[30, 10, N], approved=())
         self.assertNotIn("labor_age_universe",

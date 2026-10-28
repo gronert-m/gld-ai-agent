@@ -759,6 +759,33 @@ def _group_blocking_lines(screen: plan_page.Screen,
             for line in proposal_review.fail_lines(screen, f"{name}: {text}")]
 
 
+def _review_flag_lines(screen: plan_page.Screen,
+                       records: Sequence[tuple[str, Path, dict, dict, dict]],
+                       *, skip: Sequence[str] = ()) -> list[str]:
+    """One flag line for each review of a content check of a member, with
+    the name of the member first, for example "year: differs from the
+    documented value 2023: 4 people" (proposal_review.content_review_text).
+    ``skip`` names the checks whose count another line of the card shows.
+
+    Added (2026-10-27, check audit). These checks gave fail, and the verdict
+    printed their lines. They give review now, so [a] stays open, and this
+    line shows the count in NUMBERS. Owner, 2026-10-17: "checks flag, never
+    block"."""
+    lines: list[str] = []
+    for name, _root, proposal, _result, checker in records:
+        report = checker.get("report") if isinstance(checker, Mapping) else None
+        for finding in (report if isinstance(report, Mapping) else {}).get(
+                "findings") or []:
+            if not isinstance(finding, Mapping) or finding.get("check") in skip:
+                continue
+            text = proposal_review.content_review_text(finding, proposal)
+            if text is not None:
+                lines += proposal_review.flag_fold(
+                    screen, "flag", f"{name}: {text}",
+                    proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
+    return lines
+
+
 def _summary_rows(result: Mapping[str, Any]) -> tuple[int, int, int | None]:
     """(rows, blank rows, distinct values) of a result summary."""
     summary = result.get("summary") if isinstance(result, Mapping) else None
@@ -831,6 +858,9 @@ def render_constants_card(screen: plan_page.Screen,
     if not numbers:
         numbers = [f"{proposal_review._rows(total)}; each constant has one value and "
                    "no blank row"]
+    # CHANGED (2026-10-27, check audit): the flag line of a value that
+    # differs from its documented value (metadata_value gives review now).
+    numbers += _review_flag_lines(screen, records)
     proposal_review._block(screen, "NUMBERS", numbers)
     # CHANGED (2026-10-26, screen layout): one bullet for each note.
     notes = [CONSTANTS_NOTE]
@@ -923,11 +953,17 @@ def render_keys_card(screen: plan_page.Screen,
             numbers.append(proposal_review._flagged(
                 screen, "flag", "pid uniqueness: not checked"))
         elif repeated:
+            # CHANGED (2026-10-27, check audit): pid_unique gives review, so
+            # the line has the flag mark. A saved fail keeps the fail mark.
             numbers.append(proposal_review._flagged(
-                screen, "fail",
+                screen, "fail" if found.get("status") == "fail" else "flag",
                 f"pid is not unique: {proposal_review._rows(repeated, 'repeated')}"))
         else:
             numbers.append("pid is unique")
+    # CHANGED (2026-10-27, check audit): the flag lines of the key checks
+    # that give review now (identifier_blank, hhid_household, person_key).
+    # The line of pid_unique is above.
+    numbers += _review_flag_lines(screen, records, skip=("pid_unique",))
     proposal_review._block(screen, "NUMBERS", numbers)
     notes = []
     for name, root, *_rest in records:
