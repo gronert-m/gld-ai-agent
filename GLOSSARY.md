@@ -3960,7 +3960,7 @@ The exact destination is never overwritten. CHANGED (2026-10-27, check
 audit): a label that differs is a **label flag**, and the candidate still
 passes. Only a candidate with the standard GLD file name goes to Programs.
 
-**Label flag.** One line of the export report for a label of the final
+**Label difference.** One line of the export report for a label of the final
 dataset that differs from its expected label. The expected label is the
 label of the GLD template, or the label of the source column of a
 preserved alias. Two examples: "age: the variable label differs from the GLD template." and

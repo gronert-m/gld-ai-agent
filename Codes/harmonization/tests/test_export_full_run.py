@@ -198,7 +198,9 @@ class FullExportRunTests(unittest.TestCase):
         self.assertIn("flag 2 labels differ from the expected labels.", said)
         self.assertNotIn("The agent is checking", said)
         self.assertEqual(result.path.read_bytes(), result.programs_path.read_bytes())
-        self.assertIn("### Label flags", result.report_path.read_text())
+        # CHANGED (2026-10-28, night merge): the heading is "Label differences",
+        # because "Label flag" already names a card line. Same assertion.
+        self.assertIn("### Label differences", result.report_path.read_text())
 
     def test_folder_names_with_no_standard_name_pass_stata_and_stay_in_work(self):
         # Added (2026-10-27, check audit): such folder names stopped the

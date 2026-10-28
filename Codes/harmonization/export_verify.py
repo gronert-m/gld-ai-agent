@@ -336,7 +336,9 @@ VARIABLE_LABEL_FLAG = "{name}: the variable label differs from {origin}."
 VALUE_LABELS_FLAG = "{name}: the value labels differ from {origin} in {count} {codes}."
 ORIGIN_TEMPLATE = "the GLD template"
 ORIGIN_SOURCE = "its source column"
-LABEL_FLAGS_HEAD = "Label flags"
+# CHANGED (2026-10-28, night merge): "Label differences", because
+# "Label flag" already names the NOTES line of the recode label rule.
+LABEL_FLAGS_HEAD = "Label differences"
 LABEL_FLAGS_NOTE = ("The do-file keeps these labels. A label difference does not "
                     "change a value, so the do-file can go to Programs.")
 # Added (2026-10-27, check audit): the refusal of a draft with no standard
