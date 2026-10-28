@@ -204,9 +204,13 @@ class TheFallbackTests(unittest.TestCase):
                                  [line for line in text.splitlines() if line != flag])
 
     def test_every_flag_line_fits_80_columns(self):
+        # CHANGED (2026-10-28, readable export): a flag has no final period,
+        # as a comment of a GLD harmonizer. The test asserted that each
+        # reason ends with ".". Owner, 2026-10-28: "Avoid ai sounding
+        # comments or prose."
         for words in [*adapter._FLAG_WORDS.values(), adapter._FLAG_OTHER]:
             self.assertLessEqual(len(adapter._FLAG_HEAD + words), 80, words)
-            self.assertTrue(words.endswith("."))
+            self.assertFalse(words.endswith("."), words)
 
     def test_the_notes_come_first_then_the_flag_then_the_code(self):
         proposal = fx.too_many_numbers()
@@ -217,11 +221,14 @@ class TheFallbackTests(unittest.TestCase):
         self.assertTrue(lines[1].startswith(adapter._FLAG_HEAD), lines[1])
         self.assertTrue(lines[2].startswith("tempvar"), lines[2])
         # A plain block keeps the notes first too, with no flag.
+        # CHANGED (2026-10-28, readable export): a copy has no comment, so the
+        # code follows the note. The test asserted the comment "* whours is a
+        # copy of hours" as the second line.
         proposal = fx.copy_of("whours", "hours")
         proposal["limitations"] = [{"affected_refs": [], "issue": "Invented caveat.",
                                     "needed_evidence": "None."}]
         lines = construction(proposal, fx.NUMBER).splitlines()
-        self.assertEqual(["* Note: Invented caveat.", "* whours is a copy of hours"],
+        self.assertEqual(["* Note: Invented caveat.", "confirm new variable whours"],
                          lines[:2])
 
     def test_a_kind_of_the_second_step_gets_the_plain_form(self):
@@ -252,8 +259,11 @@ class TheFallbackTests(unittest.TestCase):
         from test_schema_catalog import unresolved  # noqa: PLC0415
         text = construction(unresolved("whours"))
         # The note of the limitation of the fixture comes first.
-        self.assertEqual(["* Unresolved: no construction approved; retain a missing "
-                          "placeholder.", "generate double whours = ."],
+        # CHANGED (2026-10-28, readable export): the comment reads "*
+        # Unresolved: no approved code yet". It read "* Unresolved: no
+        # construction approved; retain a missing placeholder."
+        self.assertEqual(["* Unresolved: no approved code yet",
+                          "generate double whours = ."],
                          text.splitlines()[1:3])
         self.assertNotIn(adapter._FLAG_HEAD.strip(), text)
 
@@ -262,7 +272,10 @@ class ThePlainRuleTests(unittest.TestCase):
     def test_a_universe_test_on_a_blank_text_reads_as_a_blank(self):
         proposal = fx.copy_of("whours", "hours", scope=fx.FORM_BLANK, extra=("form",))
         text = construction(proposal, {"hours": "numeric", "form": "string"})
-        self.assertIn("* Universe: missing(form)\n", text)
+        # CHANGED (2026-10-28, readable export): the block has no line "*
+        # Universe: ...", because the replace line shows the test. The test
+        # asserted the line "* Universe: missing(form)".
+        self.assertNotIn("* Universe", text)
         self.assertIn("replace whours = . if !(missing(form))\n", text)
         # The compiled form tests form == "" only on a form with a value, so
         # it is never true.
@@ -274,8 +287,10 @@ class ThePlainRuleTests(unittest.TestCase):
         proposal = fx.recode_of("male", "raw_value", [((1,), 1), ((2, 9), 0)],
                                 codes=[9])
         text = construction(proposal, fx.NUMBER)
-        self.assertIn("* raw_value == 9 is a declared missing code, so it maps to no "
-                      "value\n", text)
+        # CHANGED (2026-10-28, readable export): the comment reads "* 9 is a
+        # missing code". It read "* raw_value == 9 is a declared missing
+        # code, so it maps to no value".
+        self.assertIn("* 9 is a missing code\n", text)
         self.assertIn("replace male = 0 if raw_value == 2\n", text)
         self.assertNotIn("raw_value == 9 |", text)
         # A row whose only code is declared missing gets no replace line.
@@ -306,21 +321,21 @@ class ThePlainRuleTests(unittest.TestCase):
         scope = {"input": {"source_id": "form"}, "operator": "eq", "value": "a/*b"}
         proposal = fx.copy_of("whours", "hours", scope=scope, extra=("form",))
         text = construction(proposal, {"hours": "numeric", "form": "string"})
-        self.assertIn("* Universe: the test on the line that clears the other rows\n",
-                      text)
-        self.assertNotIn("* Universe: form", text)
+        # CHANGED (2026-10-28, readable export): no universe text goes into a
+        # comment now, because the block has no line "* Universe: ...". The
+        # test asserted the line "* Universe: the test on the line that
+        # clears the other rows" for this test, and two comment lines for a
+        # long universe. The unsafe text stays in the code line only.
+        self.assertEqual([], [line for line in text.splitlines() if line.startswith("*")])
         self.assertIn('replace whours = . if !(form == "a/*b")\n', text)
-        # A long universe text folds over comment lines and is never cut.
+        # A long universe text stays in the code line, and is never cut.
         scope = {"any": [{"input": {"source_id": "form"}, "operator": "eq",
                           "value": f"answer{number}"} for number in range(1, 7)]}
         proposal = fx.copy_of("whours", "hours", scope=scope, extra=("form",))
         text = construction(proposal, {"hours": "numeric", "form": "string"})
-        comment = [line for line in text.splitlines() if line.startswith("*")
-                   and "copy" not in line and "clear" not in line]
-        self.assertEqual(2, len(comment), comment)
-        self.assertTrue(comment[1].startswith("*   "), comment)
+        self.assertEqual([], [line for line in text.splitlines() if line.startswith("*")])
         self.assertNotIn("...", text)
-        self.assertIn('"answer6"', " ".join(comment))
+        self.assertIn('"answer6"', text)
 
     def test_a_test_past_the_stata_limits_keeps_the_compiled_form(self):
         # x 2, == 1 and the missing value . 2, which counts as one number.
@@ -419,7 +434,9 @@ class TheSecondStepTests(unittest.TestCase):
         with mock.patch.object(adapter._Plain, "operation",
                                side_effect=adapter._NotReadable("operation")):
             text = construction(fx.household_count())
-        self.assertIn(adapter._FLAG_HEAD + "the operation has no plain form.\n", text)
+        # CHANGED (2026-10-28, readable export): the words of the flag. They
+        # were "the operation has no plain form."
+        self.assertIn(adapter._FLAG_HEAD + "an operation with no readable form\n", text)
 
     def test_a_line_past_the_stata_limits_keeps_the_compiled_form(self):
         # A universe of 260 numbers passes the limit of 250 numbers of
@@ -430,7 +447,10 @@ class TheSecondStepTests(unittest.TestCase):
         text = construction(fx.with_scope(fx.household_count(), wide, "form"),
                             {"form": "numeric"})
         code = text.splitlines()
-        self.assertEqual(adapter._FLAG_HEAD + "too many numbers in one test.", code[0])
+        # CHANGED (2026-10-28, readable export): the words of the flag. They
+        # were "too many numbers in one test."
+        self.assertEqual(adapter._FLAG_HEAD + "more than 250 numbers in one condition",
+                         code[0])
         self.assertTrue(compiled_marks(text))
         # The other direction: 200 numbers fit, so the block is plain.
         text = construction(fx.with_scope(fx.household_count(), {
@@ -495,9 +515,11 @@ class TheSecondStepTests(unittest.TestCase):
         text = construction(fx.relationharm_routes(fx.INHH), fx.HEAD_TYPES)
         lines = text.splitlines()
         self.assertEqual("gen byte relationharm = .", lines[1])
+        # CHANGED (2026-10-28, readable export): the first comment of the head
+        # rule is "* One head per household". It was "* GLD house style: each
+        # household (hhid) gets exactly one head."
         self.assertLess(lines.index("replace relationharm = . if !(inhh == 1)"),
-                        lines.index("* GLD house style: each household (hhid) gets "
-                                    "exactly one head."))
+                        lines.index("* One head per household"))
         self.assertEqual(["replace relationharm = 1 if _first", "sort _hh_row"],
                          lines[-4:-2])
         self.assertTrue(lines[-2].startswith("drop _hh_row _member"), lines[-2])
@@ -510,6 +532,221 @@ class TheSecondStepTests(unittest.TestCase):
         self.assertEqual(adapter._FLAG_HEAD + adapter._FLAG_WORDS["unresolved"],
                          text.splitlines()[0])
         self.assertTrue(compiled_marks(text))
+
+
+# ---------------------------------------------------------------------------
+# the voice of the comments (2026-10-28, readable export)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, readable export). Owner, 2026-10-28, about the comment
+# "* educat7 from EduLevel: a code with no row stays missing": "Ok pls dont
+# sound AI like this one is so bas: a code with no row stays missing. Avoid
+# ai sounding comments or prose." A comment that code writes reads like a
+# comment that a GLD harmonizer types: short, a capital letter first, no
+# final period, and none of the shapes below. The "* Note:" lines keep their
+# words, so the check skips them.
+
+BANNED_COMMENTS = (
+    ("a sentence about rows", re.compile(r"\brows?\b", re.I)),
+    ("so it maps to no value", re.compile(r"\bso it maps to no value\b", re.I)),
+    ("GLD house style", re.compile(r"\bGLD house style\b", re.I)),
+    ("The candidates:", re.compile(r"\bThe candidates:", re.I)),
+    ("is a copy of", re.compile(r"\bis a copy of\b", re.I)),
+    ("<variable> from <column>: <rule>", re.compile(r"^\*\s+\w+ from \w+:")),
+    ("universe test", re.compile(r"\buniverse test\b", re.I)),
+    ("a stock word", re.compile(
+        r"\b(delv\w*|leverag\w*|utiliz\w*|harness\w*|robust|seamless\w*|crucial\w*|"
+        r"pivotal|paramount|landscape|realm|unlock\w*|empower\w*|elevat\w*|"
+        r"streamlin\w*|foster\w*|holistic\w*|synerg\w*|showcas\w*|underscor\w*|"
+        r"worth noting|serves as|plays a \w+ role)\b", re.I)),
+    ("an em-dash", re.compile("\u2014")),
+)
+
+
+def generated_comments(text: str) -> list[str]:
+    """The comment lines that code wrote into construction lines: each line
+    that starts with "*", but not a "* Note:" line or its folded "*   "
+    lines."""
+    found, note = [], False
+    for line in text.splitlines():
+        code = line.strip()
+        if not code.startswith("*"):
+            note = False
+            continue
+        if code.startswith(adapter.NOTE_FIRST + adapter.NOTE_WORD):
+            note = True
+            continue
+        if note and code.startswith(adapter.NOTE_NEXT):
+            continue
+        note = False
+        found.append(code)
+    return found
+
+
+def comment_faults(text: str) -> list[str]:
+    """The faults of the generated comments of ``text``: a banned shape, a
+    first letter that is no capital (a digit or a quote may start a code),
+    and a final period."""
+    faults = []
+    for comment in generated_comments(text):
+        faults += [f"{name}: {comment}" for name, pattern in BANNED_COMMENTS
+                   if pattern.search(comment)]
+        if comment.startswith(adapter.NOTE_NEXT):
+            continue
+        words = comment[1:].strip()
+        if not (words[:1].isupper() or words[:1].isdigit() or words[:1] == '"'):
+            faults.append("no capital letter first: " + comment)
+        if words.endswith("."):
+            faults.append("a final period: " + comment)
+    return faults
+
+
+def case_lines(build, types, extra) -> str:
+    """The construction lines of one case, with its own assembly columns."""
+    proposal = build()
+    context = trusted([proposal], column_types=types or None,
+                      available_columns=extra.get("available_columns"))
+    context["proposal_schema"] = output_schema(proposal["variable"])
+    other = {key: value for key, value in extra.items() if key != "available_columns"}
+    return adapter.render_construction(proposal, **context, **other)
+
+
+def every_case() -> dict[str, str]:
+    """The construction lines of every case of READABLE, PLAIN, PLAIN_2 and
+    FALLBACK, and of the compiled form of each one."""
+    cases = [*((name, build, types, {}, context) for name, build, types, context
+               in fx.READABLE),
+             *((name, build, types, extra, None) for name, build, types, extra in fx.PLAIN),
+             *((name, build, types, extra, None) for name, build, types, extra
+               in fx.PLAIN_2),
+             *((name, build, types, extra, None) for name, build, types, extra, _words
+               in fx.FALLBACK)]
+    texts = {}
+    for name, build, types, extra, context in cases:
+        with fx.readable_context(context):
+            texts[name] = case_lines(build, types, extra)
+            with mock.patch.object(adapter, "_plain_lines", return_value=None):
+                texts[name + " (compiled)"] = case_lines(build, types, extra)
+    return texts
+
+
+class TheCommentVoiceTests(unittest.TestCase):
+    def test_no_generated_comment_has_a_banned_shape(self):
+        texts = every_case()
+        self.assertEqual(2 * (len(fx.READABLE) + len(fx.PLAIN) + len(fx.PLAIN_2)
+                              + len(fx.FALLBACK)), len(texts))
+        for name, text in texts.items():
+            with self.subTest(case=name):
+                self.assertEqual([], comment_faults(text), text)
+        # The cases hold the comments of the steps that are not plain from the
+        # code, so the check reads real comments.
+        comments = {line for text in texts.values() for line in generated_comments(text)}
+        for kept in ("* One head per household", "* Divide wgt by the number of "
+                     "periods in quarter", "* Household size: people with the same hhid",
+                     "* Year of the date in IntDate", "* First two digits of the ISIC code",
+                     "* 9 is a missing code", "* Route 1: Employed",
+                     "* Fill missing urban from the household (hhid)",
+                     "* No head: the spouse becomes the head, else the first in the "
+                     "ranking"):
+            self.assertIn(kept, comments)
+
+    def test_the_check_finds_each_banned_shape(self):
+        # The other direction: an invented comment of each shape, and the
+        # comments of before, are faults. A "* Note:" line is not checked.
+        planted = ["* clear the rows outside the universe",
+                   '* the code "" of raw_value is a blank, so it maps to no value',
+                   "* GLD house style: each household (hhid) gets exactly one head.",
+                   "* The candidates: the heads, else the spouses",
+                   "* whours is a copy of hours",
+                   "* educat7 from EduLevel: a code with no row stays missing",
+                   "* Universe test of the block",
+                   "* We leverage the code map", "* One head \u2014 always"]
+        for line in planted:
+            with self.subTest(line=line):
+                self.assertTrue(comment_faults(line), line)
+        self.assertEqual(["no capital letter first: * route 1: employed"],
+                         comment_faults("* route 1: employed"))
+        self.assertEqual(["a final period: * Route 1: Employed."],
+                         comment_faults("* Route 1: Employed."))
+        self.assertEqual([], comment_faults("* Note: a code with no row stays missing."))
+        self.assertEqual([], comment_faults('* 99 is a missing code\n* "NA" is a missing code'))
+
+    def test_a_label_keeps_a_column_name_and_loses_a_final_period(self):
+        names = {"q1", "age"}
+        self.assertEqual("Employed", adapter._capital("employed", names))
+        self.assertEqual("Higher, not university",
+                         adapter._capital("higher, not university", names))
+        self.assertEqual("q1 is 1", adapter._capital("q1 is 1", names))
+        self.assertEqual("age 15 and over", adapter._capital("age 15 and over", names))
+        self.assertEqual("Band Below 1,000", adapter._capital("band Below 1,000.", names))
+
+
+# ---------------------------------------------------------------------------
+# three small fixes (2026-10-28, readable export)
+# ---------------------------------------------------------------------------
+
+
+class TheWrapTests(unittest.TestCase):
+    """Added (2026-10-28, readable export): a line that fits the width stays
+    one line. The loop used the limit of a broken line (the width less "
+    ///") also for the last part, so a line of 77 to 80 columns broke."""
+
+    def test_a_line_that_fits_the_width_stays_one_line(self):
+        for size in (76, 77, 78, 79, 80):
+            text = "replace x = 1 if " + "a" * (size - len("replace x = 1 if "))
+            with self.subTest(size=size):
+                self.assertEqual(size, len(text))
+                self.assertEqual([text], adapter._wrap(text))
+        line = "replace firmsize_u = f2 if firmsize_u == . & f1 == 1 & !missing(f2) & f2 != 9999"
+        self.assertEqual(80, len(line))
+        self.assertEqual([line], adapter._wrap(line))
+
+    def test_a_line_past_the_width_still_breaks(self):
+        line = ("replace firmsize_u = f2 if firmsize_u == . & f1 == 1 & !missing(f2) "
+                "& f2 != 99999")
+        self.assertEqual(81, len(line))
+        lines = adapter._wrap(line)
+        self.assertEqual(2, len(lines))
+        self.assertTrue(lines[0].endswith(" ///"))
+        self.assertTrue(lines[1].startswith("    "))
+        self.assertTrue(all(len(part) <= 80 for part in lines), lines)
+        self.assertEqual(line, " ".join(part.removesuffix(" ///").strip() for part in lines))
+        # A rest line of 4 spaces and 76 columns is 80 columns, so it stays one
+        # line after a break too.
+        words = "replace x = 1 if " + " & ".join(["abcdefgh == 1"] * 10)
+        for part in adapter._wrap(words):
+            self.assertLessEqual(len(part), 80, part)
+
+
+class TheDatePartTests(unittest.TestCase):
+    """Added (2026-10-28, readable export): the plain block of a date part
+    has the type check of the compiled block, and it clears the local
+    _format at its end."""
+
+    def test_the_plain_block_has_the_type_check_of_the_compiled_block(self):
+        for build in (fx.date_year, fx.date_month):
+            with self.subTest(case=build.__name__):
+                source = build()["construction"]["source_id"]
+                lines = construction(build(), fx.DATE_TYPES).splitlines()
+                check = f"confirm numeric variable {source}"
+                self.assertEqual(1, lines.count(check))
+                self.assertLess(lines.index(check),
+                                lines.index(f"local _format : format {source}"))
+                with mock.patch.object(adapter, "_plain_lines", return_value=None):
+                    compiled = construction(build(), fx.DATE_TYPES).splitlines()
+                self.assertEqual(1, compiled.count(check))
+
+    def test_the_plain_block_clears_the_local_at_its_end(self):
+        for build in (fx.date_year, fx.date_month):
+            with self.subTest(case=build.__name__):
+                lines = construction(build(), fx.DATE_TYPES).splitlines()
+                self.assertEqual('local _format ""', lines[-1])
+                self.assertEqual(1, sum(line.startswith("local _format") and
+                                        line != 'local _format ""' for line in lines))
+        # The other direction: no other operation clears a local, because no
+        # other plain block defines one.
+        text = construction(fx.periods(), fx.WEIGHT_TYPES)
+        self.assertNotIn("local ", text)
 
 
 if __name__ == "__main__":

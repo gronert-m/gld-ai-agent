@@ -1682,9 +1682,13 @@ the block ends with the head rule.
 
 **Compiled form.** The form of a saved Stata block that the compiler writes. It
 holds temporary names (`tempvar gld_scope1`, `` `gld_result2' ``), a test of
-four states for each condition and a `rename` of the result at the end. From
-2026-10-28 a block keeps it only when it has no **readable Stata form** and no
-**plain form (Stata block)**.
+four states for each condition and a `rename` of the result at the end. The
+owner calls it the code with "temp var". From 2026-10-28 a block keeps it only
+when it has no **readable Stata form** and no **plain form (Stata block)**. Its
+first code line is then one flag, for example "* Kept with tempvars: more than
+250 numbers in one condition". From the same day, the exported do-file keeps a
+saved block of the compiled form only when the new render keeps it too, when
+the new render fails, or when Stata does not pass the plain block.
 
 **Plain form (Stata block).** The form of a saved Stata block with no temporary
 name, from 2026-10-28. It writes `gen` and `replace ... if` lines on the GLD
@@ -1692,17 +1696,22 @@ name, as a person writes Stata. A new run of a variable gives it to a block of
 a fixed value, a copy, a retained column, a recode, a crosswalk, a band
 imputation or the expression form. Since 2026-10-28, it also gives it to the 13
 operations, to a **household fill** outside the GEO blocks and to the **head
-rule** of `relationharm`. A universe gives the block its first line `*
-Universe: <test>` and the line `replace <variable> = . if !(<test>)`. A
-household fill and the head rule come after that line. A declared missing code
-gets no test, and one comment line names it. A **helper column (Stata block)**
+rule** of `relationharm`. A universe gives the block the line `replace
+<variable> = . if !(<test>)`. A household fill and the head rule come after
+that line. A declared missing code gets no test, and one comment line names
+it, for example "* 99 is a missing code". A **helper column (Stata block)**
 holds one step of an operation, of a fill or of the head rule, and the last
 line of the block drops it. A block that does not fit keeps the **compiled
-form**, and its first code line is one flag, for example "* This block keeps
-the compiled form: too many numbers in one test." A saved block keeps its
-bytes, because the export reads the saved block. The **Plain form** of a review
-screen (below) is another term. Owner, 2026-10-26: "why we cannot automatically
-create readable version of the code".
+form**, and its first code line is one flag, for example "* Kept with
+tempvars: more than 250 numbers in one condition". The comments read like the
+comments that a harmonizer types: a simple kind has no comment, and a step
+that the code does not explain has one short line. The export renders each
+approved block again in the plain form and writes it into the do-file. The
+saved block of the approval keeps its bytes, and export.json gives the form
+of each block. The **Plain form** of a review screen (below) is another term.
+Owner, 2026-10-26: "why we cannot automatically create readable version of
+the code". Owner, 2026-10-28: "we would convert those codes into like a
+readable format".
 
 **Helper column (Stata block).** A column that a **plain form (Stata block)**
 makes for one step and drops in its last line, for example `_code` (the text
@@ -1710,8 +1719,12 @@ of a code), `_part1` (one part of a key), `_periods` (the count of the
 periods) or `_hh_row` (the order of the rows). Its name starts with "_", as
 the approved `_hh_row` of the GEO fill does. A name that the assembly holds
 already gets a number, for example `_hh_row2`. It takes the place of a
-temporary name of the **compiled form**. The term **Helper (of an earlier
-year)** names another thing: a name of the do-file of an earlier year.
+temporary name of the **compiled form**. The export has two helpers of its
+own, from 2026-10-28: `_raw_<name>`, a copy of a raw column with a GLD name
+after the assembly, and `_hold_<name>`, the approved column while a later
+block reads the raw one. The export drops the raw copies before the final
+keep. The term **Helper (of an earlier year)** names another thing: a name of
+the do-file of an earlier year.
 
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as

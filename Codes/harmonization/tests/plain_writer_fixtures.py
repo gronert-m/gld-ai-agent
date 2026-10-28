@@ -409,11 +409,14 @@ def _catalog_fixture(name):
     return getattr(test_schema_catalog, name)()
 
 # (name, proposal builder, column types, other render arguments, flag words)
+# CHANGED (2026-10-28, readable export): the flag words read like a comment of
+# a GLD harmonizer, with no final period. They were "too many numbers in one
+# test." and "a test has an undecided part."
 FALLBACK = [
     ("a universe with too many numbers", too_many_numbers, NUMBER, {},
-     "too many numbers in one test."),
+     "more than 250 numbers in one condition"),
     ("lstatus routes with an undecided route", undecided_lstatus,
-     {"q1": "numeric", "q2": "numeric"}, {}, "a test has an undecided part."),
+     {"q1": "numeric", "q2": "numeric"}, {}, "a condition has an undecided part"),
 ]
 
 

@@ -120,11 +120,27 @@ def _compute_lines(snippet):
         raise ValueError("The replacement fails the Stata execution guard.")
 
 
+def _helper_names(result) -> tuple[str, ...]:
+    """The helper columns of the export (export_do.ExportResult.helpers):
+    the raw copies _raw_<name> and the holds _hold_<name> around the
+    approved blocks. Added (2026-10-28, readable export)."""
+    return tuple(getattr(result, "helpers", ()) or ())
+
+
 def apply_edits(result, text, edits):
-    """Apply exact whole-line patches within approved blocks only."""
+    """Apply exact whole-line patches within approved blocks only.
+
+    CHANGED (2026-10-28, readable export): the helper columns of the export
+    were tempvars, which an edit could not name. They are plain names now
+    (_raw_<name>, _hold_<name>), so an edit that names one is refused. Their
+    lines stay outside the approved blocks, so no edit can change them.
+    Owner, 2026-10-26: "that's really annoying to have all the
+    temp var in there".
+    """
     if not isinstance(edits, list) or not 1 <= len(edits) <= 8:
         raise ValueError("Submit between 1 and 8 edits.")
     spans = _blocks(result, text)
+    helpers = _helper_names(result)
     changes = []
     for edit in edits:
         if not isinstance(edit, dict) or set(edit) != {"block", "before", "after"}:
@@ -134,6 +150,9 @@ def apply_edits(result, text, edits):
             raise ValueError("The edit must name an approved editable block.")
         _compute_lines(before)
         _compute_lines(after)
+        if any(re.search(rf"(?<![A-Za-z0-9_]){re.escape(helper)}(?![A-Za-z0-9_])", after)
+               for helper in helpers):
+            raise ValueError("Edits cannot use the helper columns of the export.")
         if before == after:
             raise ValueError("The edit makes no change.")
         start, end = spans[name]

@@ -1,5 +1,4 @@
 *<_urban_>
-	* urban from Urban_Rural: a code with no row stays missing
 	confirm new variable urban
 	gen double urban = .
 	replace urban = 1 if Urban_Rural == 1

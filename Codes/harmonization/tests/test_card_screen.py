@@ -586,11 +586,15 @@ class TheRecordsTests(RunCase):
         # person. It read "set to missing by the reviewer.". The saved reason
         # keeps its words (the pending reason above). Owner, 2026-10-27: "Not
         # say or log that it was done by me."
-        self.assertIn("* Export placeholder: set to missing.", block)
+        # CHANGED (2026-10-28, readable export): the placeholder comment reads
+        # "* Set to missing" or "* Not harmonized: <reason>", with no final
+        # period. It read "* Export placeholder: <words>." Owner, 2026-10-28:
+        # "Avoid ai sounding comments or prose."
+        self.assertIn("* Set to missing\n", block)
         self.assertNotIn("reviewer", block)
         self.assertIn('gen strL icls_v = ""', block)
         skipped = re.search(r"\*<_subnatid1_>.*?\*</_subnatid1_>", text, flags=re.S).group(0)
-        self.assertIn("* Export placeholder: skipped.", skipped)
+        self.assertIn("* Not harmonized: skipped\n", skipped)
         self.assertEqual("ready_for_verification", result.status, result.pending)
         manifest = json.loads(result.manifest_path.read_text())
         self.assertEqual(1, manifest["pending_counts"]["missing"])

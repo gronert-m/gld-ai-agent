@@ -116,6 +116,28 @@ class Patches(Fixture):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 repair.apply_edits(self.result, self.text, edits)
 
+    def test_an_edit_that_names_a_helper_of_the_export_is_refused(self):
+        # Added (2026-10-28, readable export): the raw copies and the holds of
+        # the export are plain columns now (_raw_<name>, _hold_<name>), where
+        # they were tempvars that no edit could name. An edit that names one
+        # is refused, and an edit with a name that only starts the same way
+        # passes. The names are invented.
+        result = replace(self.result, helpers=('_hold_age', '_raw_age'))
+        for after in ('gen double age = _raw_age', 'replace age = _hold_age + 0',
+                      'drop _raw_age'):
+            with self.subTest(after=after), self.assertRaisesRegex(
+                    ValueError, 'helper columns of the export'):
+                repair.apply_edits(result, self.text,
+                                   [{**self.patch['edits'][0], 'after': after}])
+        fixed = repair.apply_edits(result, self.text,
+                                   [{**self.patch['edits'][0],
+                                     'after': 'gen double age = _raw_age2'}])
+        self.assertIn('gen double age = _raw_age2', fixed)
+        # With no helper, the same edit passes, as before.
+        self.assertIn('gen double age = _raw_age', repair.apply_edits(
+            self.result, self.text, [{**self.patch['edits'][0],
+                                      'after': 'gen double age = _raw_age'}]))
+
     def test_assembly_remains_editable_after_first_patch(self):
         edits = [{'block': 'assembly', 'before': 'gen byte helper = 1', 'after': 'gen byte helper = 2'}]
         text = repair.apply_edits(self.result, self.text, edits)
