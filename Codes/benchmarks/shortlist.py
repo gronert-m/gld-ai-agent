@@ -787,6 +787,34 @@ def part_rates(cache: Mapping[str, Any] | None, variable: str, year: int,
     return rates
 
 
+def population_15(cache: Mapping[str, Any] | None, year: Any) -> dict[str, Any] | None:
+    """The ILOSTAT population aged 15 and older of one year, or None (Added
+    2026-10-28, second look).
+
+    The series is POP_XWAP_SEX_AGE_NB_A (the working-age population, aged
+    15+, of the labour force survey), the total of the lstatus count table.
+    The fetch keeps its count for each year of the window ("by_year"), so
+    no new request is needed. The answer is {"year", "people", "id",
+    "data_source"}. None when the cache holds no such year, or the series
+    has no value. Owner, 2026-10-28: "given teh conditions that the counts
+    are the same for all over 15 with the 15+ population reported by ILO".
+    Reading never touches the network, and no WDI figure is read."""
+    table = COUNT_TABLES["lstatus"]
+    item = next((entry for entry in table_series("lstatus")
+                 if entry.get("part") == table["ilo_total"]), None)
+    used = _year(year)
+    if item is None or used is None or not held(cache):
+        return None
+    block = cache[BLOCK].get("series")
+    entry = block.get(key(item)) if isinstance(block, Mapping) else None
+    if not isinstance(entry, Mapping) or entry.get("status") != FOUND:
+        return None
+    found = _part_values([item], [entry]).get(item["part"], {}).get(used)
+    if found is None:
+        return None
+    return {"year": used, "people": found[0], "id": item["id"], "data_source": found[1]}
+
+
 # ---------------------------------------------------------------------------
 # the search of the agent: the shortlist first
 # ---------------------------------------------------------------------------
@@ -823,5 +851,6 @@ def search_hits(variables: Sequence[str], source: str, words: Any) -> list[dict[
 
 __all__ = ["BLOCK", "COUNT_TABLES", "MEASURES", "REPLACED", "SERIES", "UNIT",
            "VARIABLES", "count_table", "count_values", "counts_held", "counts_values",
-           "held", "key", "measure_rows", "own_requests", "people", "rate_values",
+           "held", "key", "measure_rows", "own_requests", "people", "population_15",
+           "rate_values",
            "row_values", "search_hits", "series_of", "stored", "table_series", "wdi_ids"]

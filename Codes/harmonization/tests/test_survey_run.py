@@ -1152,9 +1152,17 @@ class EntryTests(unittest.TestCase):
         # section_session.MAX_FILL_REQUESTS for every agent. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
+        # CHANGED (2026-10-28, second look): the fill of each agent also
+        # counts the user lens (2) and one second look with the fill limit
+        # of the agent, so ``fill`` is fill_requests + LENS_REQUESTS +
+        # fill_requests. One more fill request then adds two for each agent
+        # except JOB. The sum had the fill only, and the patched case
+        # asserted expected + len(schema_catalog.AGENTS) - 1. Owner,
+        # 2026-10-28: "Yes, good Lets try to do everything".
         expected = 0
         for agent in schema_catalog.AGENTS:
-            fill = session_limits.fill_requests(agent.code)
+            fill = (2 * session_limits.fill_requests(agent.code)
+                    + session_limits.LENS_REQUESTS)
             if not agent.extract_find:
                 expected += (questionnaire_extract.SectionFindSession.MAX_REQUESTS
                              + fill)
@@ -1178,7 +1186,7 @@ class EntryTests(unittest.TestCase):
         # assertion was expected + len(schema_catalog.AGENTS).
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
-            self.assertEqual(expected + len(schema_catalog.AGENTS) - 1,
+            self.assertEqual(expected + 2 * (len(schema_catalog.AGENTS) - 1),
                              survey_run.max_requests())
 
 

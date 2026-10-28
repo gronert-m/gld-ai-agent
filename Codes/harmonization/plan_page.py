@@ -184,6 +184,25 @@ FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
 # CHANGED (2026-10-06, Escape stops one variable): the line under the fill
 # row of the section page (section_run.STOP_HELP is the line of the fill).
 FILL_ESCAPE = "Esc stops one variable while the fill runs."
+# CHANGED (2026-10-28, second look): the lines of row 3 of the page of the
+# whole run, and the line under the fill row of a section page. The stop
+# after 3 requests with no progress is section_session.MAX_CONSECUTIVE_NO_
+# PROGRESS; the page imports no session module, so the value is here too.
+MAX_NO_PROGRESS = 3
+LOOK_ROWS = (
+    "each agent: one questionnaire read and one fill; after each fill, code "
+    "computes the draft results with no request",
+    "the user lens reads the draft results and the ILOSTAT rows as a user of "
+    "the data would, in at most {lens} requests",
+    "then one second look works again on the variables of that fill that the "
+    "lens flags, that have no proposal or no value, or whose ILOSTAT rate "
+    "differs by more than its limit",
+    "the second look has the fill limit of the agent and stops after {stalls} "
+    "requests with no progress",
+    "at most {count} requests in all for harmonization sessions",
+)
+FILL_LOOK = ("After each fill, a user lens of at most {lens} requests, then one second "
+             "look of at most {limit} requests on the variables that it or code flags.")
 # CHANGED (2026-10-21, tier 1 in one run): the word of the count of the fill
 # sessions on the fill row, "Two sessions, one after the other" for tier 1.
 FILL_COUNT = {2: "Two", 3: "Three"}
@@ -1039,14 +1058,21 @@ class PlanPage:
             else:
                 counts.append(part + ",")
         counts[-1] = counts[-1][:-1]
-        limit = ("each agent: one questionnaire read and one fill; at most "
-                 f"{session_limits.max_requests(agents)} requests in all "
-                 "for harmonization sessions")
+        # CHANGED (2026-10-28, second look): row 3 names the draft results,
+        # the user lens and the second look after each fill, and the
+        # maximum holds them (session_limits.max_requests). It said "each
+        # agent: one questionnaire read and one fill; at most 300 requests
+        # in all for harmonization sessions". Owner, 2026-10-28: "Yes, good
+        # Lets try to do everything".
+        limits = [text.format(lens=session_limits.LENS_REQUESTS,
+                              stalls=MAX_NO_PROGRESS,
+                              count=session_limits.max_requests(agents))
+                  for text in LOOK_ROWS]
         # CHANGED (2026-10-26, cards at the end): one dim line says that the
         # agents run with no stop, and row 5 says that the cards come at the
         # end. Row 5 was "show one card per variable". Owner, 2026-10-26:
         # "all the variable cards would just happen in the end".
-        for piece in [*counts, *textwrap.wrap(limit, 60),
+        for piece in [*counts, *(line for text in limits for line in textwrap.wrap(text, 60)),
                       *textwrap.wrap(NO_STOP_ROW, 60)]:
             s.dim(piece, 7)
         self.row(4, "calculate and check", s.c("dim", "free, local Python"),
@@ -1407,12 +1433,17 @@ class PlanPage:
             # 20 each, so the three sessions have 200 + 20 + 20 = 240. The
             # line said "At most 220 requests for these two harmonization
             # sessions".
+            # CHANGED (2026-10-28, second look): and after each fill a user
+            # lens of 2 requests and one second look of 20, so the count is
+            # 200 + 2 x (20 + 2 + 20) = 284 (session_limits.max_requests).
+            # The line said "At most 240 requests for these three
+            # harmonization sessions."
             fills = len(schema_catalog.TIER1_FILLS)
-            limit = (session_limits.find_requests(name)
-                     + fills * session_limits.fill_requests(name))
-            sessions = str(FILL_COUNT.get(fills + 1, fills + 1)).lower()
-            s.dim(f"At most {limit} requests for these {sessions} "
-                  "harmonization sessions.")
+            limit = session_limits.max_requests([schema_catalog.TIER1_AGENT])
+            count = str(FILL_COUNT.get(fills, fills)).lower()
+            s.dim(f"At most {limit} requests for these harmonization sessions: one "
+                  f"find, {count} fills, and a user lens and a second look after "
+                  "each fill.")
             s.dim("Fill 1 ends with lstatus and icls_v.")
             s.dim("Fill 2 is a new session for the variables that need lstatus, "
                   "with the drafts of fill 1.")
@@ -1476,6 +1507,12 @@ class PlanPage:
         # names the key that stops one variable of the fill. Owner,
         # 2026-10-06: "Yes, create a key to stop one variable".
         s.dim(FILL_ESCAPE, 4)
+        # CHANGED (2026-10-28, second look): one more line names the user
+        # lens and the second look after each fill, with their limits.
+        for piece in textwrap.wrap(FILL_LOOK.format(
+                lens=session_limits.LENS_REQUESTS,
+                limit=session_limits.look_requests(name)), LINE_LIMIT - 6):
+            s.dim(piece, 4)
         self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
         self.row(6, "show one card per variable", s.c("dim", "free"))
         s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")

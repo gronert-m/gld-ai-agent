@@ -251,6 +251,7 @@ import code_cards  # noqa: E402
 import constructions  # noqa: E402
 import data_checks  # noqa: E402
 import document_access  # noqa: E402
+import draft_results  # noqa: E402
 import escape_keys  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
@@ -270,6 +271,7 @@ import reuse_cards  # noqa: E402
 import route_chain  # noqa: E402
 import run_common  # noqa: E402
 import schema_catalog  # noqa: E402
+import second_look  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
@@ -1187,6 +1189,46 @@ class RunState:
         # retry question in this run.
         self.said_once: set[str] = set()
         self.retried: set[str] = set()
+        # CHANGED (2026-10-28, second look): the draft results of the run
+        # (draft_results.DraftStore), in memory only, next to the approved
+        # columns. The step after each fill of a fill group puts the draft
+        # of each variable of the agent here, so a later agent reads the
+        # drafts of its parents. Owner, 2026-10-28: "Yes, good Lets try to
+        # do everything".
+        self.drafts = draft_results.DraftStore(self.approved)
+        # CHANGED (2026-10-28, second look): the state of the user lens and
+        # the second looks of the run (second_look.RunLooks): the stop after
+        # 3 sessions in a row with no answer or after a gateway error.
+        self.looks = second_look.RunLooks()
+
+
+def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
+               variables: Sequence[str], names: Sequence[str],
+               noted: Sequence[str], column_loader: Callable[[], Mapping[str, Any]],
+               screen: Any) -> bool:
+    """Compute the draft results of one agent right after one fill (Added
+    2026-10-28, second look). It returns True when the drafts are there.
+
+    The step makes no model request and writes no file
+    (draft_results.compute_agent). It never stops the run: a fault gives
+    one dim line, the agent keeps no draft, and the run goes on. A
+    Ctrl-C still goes up to the caller. ``names`` are the variables of the
+    fill, whose triggers code computes, and ``noted`` the variables with a
+    note of the person."""
+    drafts = getattr(state, "drafts", None)
+    if drafts is None:
+        drafts = state.drafts = draft_results.DraftStore(state.approved)
+    drafts.bind(state.approved)
+    try:
+        draft_results.compute_agent(
+            survey, payload, section=section, variables=variables, drafts=drafts,
+            column_loader=column_loader, names=names, noted=noted,
+            context=benchmark_tools.context_of(survey))
+    except Exception:  # noqa: BLE001 - the draft step never stops a run
+        drafts.drop(variables)
+        screen.dim(draft_results.FAULT_LINE.format(agent=section))
+        return False
+    return True
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -1516,6 +1558,13 @@ def _copied_attempt(
     }, root=root)
     section_session._atomic_json(copy_root / "proposal.json", validated, root=root)
     reuse_cards.copy_assessment(attempt, copy_root)
+    # CHANGED (2026-10-28, second look): the free copy keeps the record of a
+    # second look of the same proposal, so its card keeps the NOTES lines and
+    # the column "before".
+    looked = proposal_review.second_look_record(attempt)
+    if looked is not None:
+        section_session._atomic_json(copy_root / proposal_review.SECOND_LOOK_FILE,
+                                     looked, root=root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -3073,9 +3122,12 @@ def run_agent(
             return
         variable = Path(root).parent.parent.name
         try:
+            # CHANGED (2026-10-28, second look): a card that the second look
+            # changed gets the column "before", the draft of the fill.
             stored_compare.refresh(survey, payload_of(variable), root,
                                    section=section_of(variable),
-                                   column_loader=loader_of(variable))
+                                   column_loader=loader_of(variable),
+                                   before=second_look.before_record(root))
         except Exception:  # noqa: BLE001 - the card shows with no stored part
             pass
 
@@ -4220,6 +4272,52 @@ def run_agent(
                         whole=True)
         elif not failed:
             screen.mark("done", f"Revised {names[0]} proposal received", whole=True)
+
+    def look_after(names: list[str], found: Mapping[str, Any],
+                   noted: list[str]) -> None:
+        """The user lens and the second look of one fill (Added 2026-10-28,
+        second look). Owner, 2026-10-28: "Yes, good Lets try to do
+        everything" and "Ok so all defaults".
+
+        It runs right after the draft step of the fill, before the next
+        fill or agent, so a corrected result reaches the later agents. The
+        second look takes the fill options of the agent: the drafts of fill
+        1 for tier 1, and the labor universe and the column index for LS. A
+        variable that the second look changed gets its draft again, with
+        no request. The run stops the lens and the second looks after 3
+        sessions in a row with no answer, and at once on a gateway error
+        (second_look.after_fill); the fills and the cards go on. A resumed
+        run reaches this step only after a fill of that run, and
+        --plan-only never reaches it."""
+        looks = getattr(state, "looks", None)
+        if looks is None:
+            looks = state.looks = second_look.RunLooks()
+        if looks.stopped is not None or not second_look.offered(runner_factory):
+            return
+        options: dict[str, Any] = {}
+        try:
+            if section == "TIER1":
+                options["batch_proposals"] = saved_batch_proposals()
+            if extract_agent:
+                universe = labor_universe()
+                if universe is not None:
+                    options["labor_universe"] = universe
+                options["column_index"] = True
+        except Exception as error:  # noqa: BLE001 - the fills and the cards go on
+            screen.dim(second_look.LOOK_FAULT.format(agent=section,
+                                                     error=type(error).__name__))
+            looks.answered(False)
+            return
+        live.label = section
+        changed = second_look.after_fill(
+            survey, payload, section=section, names=names, variables=variables,
+            find=found, drafts=state.drafts, looks=looks, runner_factory=runner_factory,
+            column_loader=held["columns"], status=tell, screen=screen,
+            step=lambda name: live.step(name, child_screen.WAITING), **options)
+        if changed:
+            draft_step(survey, payload, section, state=state, variables=variables,
+                       names=[], noted=noted, column_loader=held["columns"],
+                       screen=screen)
 
     def saved_extract_of() -> Mapping[str, Any] | None:
         """The questionnaire extract of the LS payload with no model request
@@ -6404,6 +6502,25 @@ def run_agent(
                     fill_and_mark(names, None, found,
                                   f"fill {number} of {len(groups)}"
                                   if len(groups) > 1 else "fill")
+                    # CHANGED (2026-10-28, second look): right after each
+                    # fill, code computes the draft result of each variable
+                    # of the agent, with no request (draft_step). The
+                    # triggers read the variables of this fill group, the
+                    # "no source" cards included. A run with its own
+                    # execution or its own payload (a test) has no draft.
+                    # Owner, 2026-10-28: "Ok so all defaults".
+                    if default_checks and isinstance(payload, payload_builder.PayloadBuild):
+                        group = next((items for items in schema_catalog.fill_groups(section)
+                                      if names[0] in items), names)
+                        looked = [name for name in needed if name in group]
+                        noted = [name for name, _note in small]
+                        if draft_step(survey, payload, section, state=state,
+                                      variables=variables, names=looked, noted=noted,
+                                      column_loader=held["columns"], screen=screen):
+                            # CHANGED (2026-10-28, second look): the user
+                            # lens and the second look of this fill, before
+                            # the next fill or agent (look_after).
+                            look_after(looked, found, noted)
                 for variable, note in small:
                     fill_and_mark([variable], note, found)
         if phase == FILLS:

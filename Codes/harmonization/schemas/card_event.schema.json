@@ -40,7 +40,7 @@
         "person_message", "agent_reply", "change_requested",
         "revision_submitted", "revision_refused", "revision_accepted",
         "approved", "code_approval", "skipped", "reopened", "retry_requested",
-        "result_changed", "exported", "resume_answer"
+        "result_changed", "exported", "second_look", "resume_answer"
       ]
     },
     "actor": {"enum": ["model", "code", "person"]},
@@ -203,6 +203,23 @@
             "properties": {
               "answer": {"enum": ["yes", "fresh", "stop"]},
               "changes": {"type": "array", "items": {"type": "object"}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "Added 2026-10-28: the second look of one variable after its fill. The payload names the triggers, the outcome (changed, kept or stopped), the kind of cause and the requests of the session, never a data value.",
+      "if": {"properties": {"event": {"const": "second_look"}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "actor": {"const": "model"},
+          "payload": {
+            "required": ["triggers", "outcome", "cost"],
+            "properties": {
+              "triggers": {"type": "array", "items": {"enum": ["no_proposal", "no_value", "ilostat_gap", "user_lens"]}},
+              "outcome": {"enum": ["changed", "kept", "stopped"]},
+              "cause_kind": {"type": ["string", "null"], "maxLength": 40}
             }
           }
         }

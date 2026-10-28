@@ -104,6 +104,16 @@ with no stop; all cards" and "come after the last agent", and row 5 says
 goldens were made with write_golden_files() and checked by diff: only these
 three lines change (lines 14 to 16 of the plain file and lines 16 to 18 of
 the styled file). The prompt keeps its words.
+
+CHANGED (2026-10-28, second look): the two goldens changed once more. Owner,
+2026-10-28: "Yes, good Lets try to do everything". Row 3 names the draft
+results, the user lens and the second look after each fill, and the maximum
+is 300 + 9 x 2 + (8 x 10 + 20) = 418 (session_limits.max_requests). The new
+goldens were made with write_golden_files() and checked by diff: only the
+two lines "each agent: one questionnaire read and one fill; at most 300" and
+"requests in all for harmonization sessions" become ten lines (lines 12 to
+21 of the plain file and lines 14 to 23 of the styled file). The prompt
+keeps its words.
 """
 from __future__ import annotations
 
@@ -199,8 +209,17 @@ class RunPlanPageTests(unittest.TestCase):
         # now comes from max_requests() (200), because one constant of 10 is
         # the limit of every session. Owner, 2026-10-01: "I think request
         # calls limits are problematic, we should limit it all to 10."
-        self.assertIn("     each agent: one questionnaire read and one fill; at most "
-                      f"{session_limits.max_requests()}", body)
+        # CHANGED (2026-10-28, second look): row 3 names the draft results,
+        # the user lens and the second look after each fill, and the maximum
+        # has its own line. The assertion was "     each agent: one
+        # questionnaire read and one fill; at most <maximum>". Owner,
+        # 2026-10-28: "Yes, good Lets try to do everything".
+        self.assertIn("     each agent: one questionnaire read and one fill; after each",
+                      body)
+        self.assertIn(f"     at most {session_limits.max_requests()} requests in all for "
+                      "harmonization sessions", body)
+        self.assertIn("     then one second look works again on the variables of that",
+                      body)
         self.assertIn("4 automatic variables, by code after their parent", body)
         # CHANGED (2026-10-04, build D2a): the waiting list is empty, so no
         # waiting line shows. It asserted "waiting for build D: 4 variables".
@@ -305,15 +324,24 @@ class RunPlanPageTests(unittest.TestCase):
         # request gives 1 more. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
+        # CHANGED (2026-10-28, second look): the second look after each fill
+        # has the fill limit of its agent, so one more fill request gives 16
+        # more (8 fills and 8 second looks), and one more JOB fill request
+        # gives 2 more. The assertions were before + 8 and before + 1.
         before = session_limits.max_requests()
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
             text = self.text()
-        self.assertIn(f"at most {before + 8}", text)
+        self.assertIn(f"at most {before + 16}", text)
         with mock.patch.object(session_limits, "JOB_FILL_REQUESTS",
                                session_limits.JOB_FILL_REQUESTS + 1):
             text = self.text()
-        self.assertIn(f"at most {before + 1}", text)
+        self.assertIn(f"at most {before + 2}", text)
+        # The user lens counts 2 requests after each of the 9 fills.
+        with mock.patch.object(session_limits, "LENS_REQUESTS",
+                               session_limits.LENS_REQUESTS + 1):
+            text = self.text()
+        self.assertIn(f"at most {before + 9}", text)
         agents = tuple(agent for agent in schema_catalog.AGENTS
                        if agent.code != "WAGE")
         with mock.patch.object(schema_catalog, "AGENTS", agents):
@@ -421,8 +449,16 @@ class RunPlanPageTests(unittest.TestCase):
         # sessions. The assertions were "At most 220 requests for these two
         # harmonization sessions." and "One session, at most 20 requests.
         # [s] on a card".
-        self.assertIn("At most 240 requests for these three harmonization "
-                      "sessions.", words)
+        # CHANGED (2026-10-28, second look): and a user lens of 2 requests and
+        # a second look of 20 after each fill, 200 + 2 x (20 + 2 + 20) = 284.
+        # The assertion was "At most 240 requests for these three
+        # harmonization sessions."
+        self.assertIn("At most 284 requests for these harmonization sessions: one "
+                      "find, two fills, and a user lens and a second look after each "
+                      "fill.", words)
+        self.assertIn("After each fill, a user lens of at most 2 requests, then one "
+                      "second look of at most 20 requests on the variables that it or "
+                      "code flags.", words)
         self.assertIn("One session, at most 200 requests, the PDFs attached once.", words)
         self.assertIn("Two sessions, one after the other, at most 20 requests "
                       "each. [s] on a card", words)
@@ -443,12 +479,17 @@ class RunPlanPageTests(unittest.TestCase):
         # CHANGED (2026-10-21, tier 1 in one run): two fills of 21 give
         # 200 + 21 + 21 = 242, and 150 + 20 + 20 = 190. The assertions were
         # "At most 221 requests" and "At most 170 requests".
+        # CHANGED (2026-10-28, second look): each fill also counts a user lens
+        # of 2 and a second look with the fill limit, so two fills of 21 give
+        # 200 + 2 x (21 + 2 + 21) = 288, and a find of 150 gives 150 + 2 x
+        # (20 + 2 + 20) = 234. The assertions were "At most 242 requests" and
+        # "At most 190 requests".
         with mock.patch.object(session_limits, "TIER1_FILL_REQUESTS", 21):
             changed = self.text(section="TIER1", whole_run=False)
-        self.assertIn("At most 242 requests", changed)
+        self.assertIn("At most 288 requests", changed)
         with mock.patch.object(session_limits, "TIER1_FIND_REQUESTS", 150):
             changed = " ".join(self.text(section="TIER1", whole_run=False).split())
-        self.assertIn("At most 190 requests", changed)
+        self.assertIn("At most 234 requests", changed)
         self.assertIn("One session, at most 150 requests, the PDFs", changed)
 
     def test_job_plan_discloses_missing_prerequisites_and_normal_approvals(self):

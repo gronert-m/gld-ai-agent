@@ -424,16 +424,26 @@ class ReadWithNoQuestionTests(lf.ParityCase):
         self.assertEqual(["questionnaire_read_task", "section_find_task",
                           "section_fill_task"], script.kinds())
         ls = next(agent for agent in catalog.AGENTS if agent.code == "LS")
+        # CHANGED (2026-10-28, second look): the fill also counts the user
+        # lens and one second look with the fill limit (after_fill_requests).
+        # The ceilings were the read, the find and the fill only. The
+        # sessions of this run do not change, because its scripted runner
+        # does not answer the second look (second_look.offered).
         ceilings = (session_limits.MAX_READ_REQUESTS
                     + session_limits.MAX_READ_REQUESTS
-                    + session_limits.MAX_FILL_REQUESTS)
+                    + session_limits.MAX_FILL_REQUESTS
+                    + session_limits.after_fill_requests("LS"))
         self.assertEqual(ceilings, session_limits.max_requests([ls]))
         self.assertEqual(ceilings, session_limits.requests_left([ls], {}, ()))
 
     def test_an_agent_with_no_extract_find_counts_one_find(self):
         # The other direction: every other agent makes one find and one fill.
+        # CHANGED (2026-10-28, second look): and the user lens and the second
+        # look after its fill. The sum was the find and the fill only.
         geo = next(agent for agent in catalog.AGENTS if agent.code == "GEO")
         self.assertEqual(session_limits.MAX_READ_REQUESTS
+                         + session_limits.MAX_FILL_REQUESTS
+                         + session_limits.LENS_REQUESTS
                          + session_limits.MAX_FILL_REQUESTS,
                          session_limits.max_requests([geo]))
 

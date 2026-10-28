@@ -2890,13 +2890,22 @@ class FlagNote(str):
     """One whole note of the NOTES block that carries the flag mark."""
 
 
+class DimNote(str):
+    """One whole note of the NOTES block that shows dim (Added 2026-10-28,
+    second look): the line of a second look that stopped."""
+
+
 # The tags of a note: the words before ": " at the start of a note. A tag of
 # up to SHORT_TAG characters takes the column of TAG_COLUMN characters, so
 # the text of every such note starts in one column, as in the mockup
 # ("needed  ", "limit   "). A longer tag is followed by two spaces.
+# CHANGED (2026-10-28, second look): the tags of the points of a second look
+# (found, cause, change, before, after and total), as in the mockups of the
+# design. Owner, 2026-10-28: "Yes, good Lets try to do everything".
 NOTE_TAGS = ("needed", "limit", "basis", "version basis", "Stata", "routes",
              "rename", "head rule", "Own-use production",
-             SET_BY_YOU.rstrip(": "), DO_FILE_TAG)
+             SET_BY_YOU.rstrip(": "), DO_FILE_TAG,
+             "found", "cause", "change", "before", "after", "total")
 SHORT_TAG = 6
 TAG_COLUMN = 8
 LONG_TAG = 20
@@ -2964,6 +2973,14 @@ def notes_lines(screen: plan_page.Screen, notes: Sequence[str], *,
             mark = screen.marks["flag"]
             held = bullet_lines(screen, screen.c("y", mark) + " ", text,
                                 shown=len(mark) + 1, width=BLOCK_TEXT_WIDTH)
+        elif isinstance(note, DimNote):
+            # CHANGED (2026-10-28, second look): a dim note is laid out as a
+            # note with no tag, and the bullet and the text show dim.
+            lead = len(screen.marks["bullet"]) + 1
+            pieces = textwrap.wrap(text, max(20, BLOCK_TEXT_WIDTH - lead),
+                                   break_on_hyphens=False) or [""]
+            held = [screen.c("dim", screen.marks["bullet"] + " " + pieces[0]),
+                    *(" " * lead + screen.c("dim", piece) for piece in pieces[1:])]
         else:
             tag, rest = note_parts(text, tags)
             if tag is None:
@@ -8589,7 +8606,9 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # the rebuilt inputs flags the old rules and a changed number.
     notes = carried_notes(screen, root, task) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
-    notes = _with_last_request(root, notes)
+    # CHANGED (2026-10-28, second look): the lines of a second look come
+    # before it, so NOTES starts with them.
+    notes = _with_second_look(root, _with_last_request(root, notes))
     if notes:
         _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("")
@@ -9017,7 +9036,9 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
     # placeholder block.
     notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
-    notes = _with_last_request(root, notes)
+    # CHANGED (2026-10-28, second look): the lines of a second look come
+    # before it, so NOTES starts with them.
+    notes = _with_second_look(root, _with_last_request(root, notes))
     if notes:
         _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("")
@@ -9133,7 +9154,9 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # last, as on every card.
     notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
-    notes = _with_last_request(root, notes)
+    # CHANGED (2026-10-28, second look): the lines of a second look come
+    # before it, so NOTES starts with them.
+    notes = _with_second_look(root, _with_last_request(root, notes))
     if notes:
         _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("")
@@ -9283,6 +9306,12 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         notes = []
     if notes:
         facts["do_file_notes"] = notes
+    # CHANGED (2026-10-28, second look): the record of the second look of the
+    # card, with the fill's proposal of a changed card, so the talk can give
+    # the fill's version back. A card with no second look has no such fact.
+    looked = second_look_facts(root)
+    if looked is not None:
+        facts["second_look"] = looked
     return facts
 
 
@@ -9858,6 +9887,168 @@ def do_file_note_lines(attempt_root: Path | str) -> list[str]:
         return [DO_FILE_NOTE + note for note in do_file_notes(attempt_root)]
     except ProposalReviewError:
         return [FlagNote(NOTES_UNREADABLE)]
+
+
+# ---------------------------------------------------------------------------
+# the lines of a second look (2026-10-28, second look)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, second look). Owner, 2026-10-28: "Yes, good Lets try to
+# do everything" and "If the gap is driven by valid inclusions, then we need
+# to accommodate those in our harmonization. If they are based on some
+# assumptions or definitions, then we need to flag them." The second look
+# (second_look.py) writes SECOND_LOOK_FILE into the attempt of the card: the
+# new attempt of a changed card, or the fill's attempt of a card that it kept
+# or that it did not finish. NOTES starts with its lines. Each judgment call
+# of the second look is a limitation of its proposal, so the card shows it
+# as a "limit" line and the do-file writes it as a "* Note:" line. These
+# lines are for the card only, and the do-file gets none of them.
+
+SECOND_LOOK_FILE = "second-look.json"
+SECOND_LOOK_CHANGED = "changed"
+SECOND_LOOK_KEPT = "kept"
+SECOND_LOOK_STOPPED = "stopped"
+SECOND_LOOK_UNCITED = "the second look cites no question or data fact for this change"
+SECOND_LOOK_CHANGE = "second look changed this card"
+SECOND_LOOK_KEEP = "second look kept this card: {reason}"
+SECOND_LOOK_STOP = ("second look stopped: {stop}. The fill's proposal stays.")
+# The words of the kind of cause, for the line "cause".
+SECOND_LOOK_CAUSES = {
+    "valid_inclusion": "a valid inclusion that the second look added",
+    "implied_answer": "an answer that the survey implies, which the second look added",
+    "other_fault": "a fault of the fill's proposal",
+    "assumption_or_definition": "an assumption or a definition of ILOSTAT, which the "
+                                "second look flagged with a do-file note",
+    "total_gap": ("our people aged 15 and older differ from the ILOSTAT population, so "
+                  "the weights or the age universe can cause the gap"),
+    "true_result": "the result is right",
+    "no_fix": "the documents and the data give no fix",
+}
+# The kinds of a keep that give the flag mark (the others give a plain line).
+_FLAGGED_KEEPS = frozenset({"assumption_or_definition", "total_gap", "no_fix"})
+
+
+def second_look_record(attempt_root: Path | str) -> dict[str, Any] | None:
+    """SECOND_LOOK_FILE of an attempt, or None when it has none or it
+    cannot be read."""
+    try:
+        path = _artifact_path(Path(attempt_root), SECOND_LOOK_FILE)
+        if not path.is_file():
+            return None
+        record = _read_json(path)
+    except (ProposalReviewError, OSError, ValueError):
+        return None
+    return record if record.get("schema_version") == "1.0" else None
+
+
+def _second_look_total(check: Mapping[str, Any]) -> str:
+    """One total check of a second look in plain words (the words of
+    second_look.total_words)."""
+    try:
+        from . import second_look  # noqa: PLC0415
+    except ImportError:
+        import second_look  # noqa: PLC0415
+    return second_look.total_words(check)
+
+
+def second_look_lines(attempt_root: Path | str) -> list[str]:
+    """The NOTES lines of the second look of a card, first in NOTES, or []
+    for a card with no second look.
+
+    A changed card has the flag "second look changed this card", with the
+    verdict of an ILOSTAT gap, then found, cause, change, before and after,
+    the total check of an ILOSTAT gap, and one flag for the changed parts
+    that cite no question or data fact. A kept card has "second look kept
+    this card: <reason>", with the flag mark for an assumption or a
+    definition, a total gap or no fix, then found, cause and the total
+    check. A second look that did not finish gives one dim line. Each text
+    holds names, codes, labels, shares, counts and fixed words only."""
+    record = second_look_record(attempt_root)
+    if record is None:
+        return []
+    outcome = record.get("outcome")
+    found = [_terminal_text(text).strip() for text in record.get("found") or []
+             if isinstance(text, str) and text.strip()]
+    kind = record.get("cause_kind")
+    ilostat = any(isinstance(item, Mapping) and item.get("kind") == "ilostat_gap"
+                  for item in record.get("triggers") or [])
+    totals = [check for check in record.get("totals") or [] if isinstance(check, Mapping)]
+    notes: list[str] = []
+    if outcome == SECOND_LOOK_STOPPED:
+        stop = _terminal_text(record.get("stop")).strip() or "it did not finish"
+        return [DimNote(SECOND_LOOK_STOP.format(stop=stop))]
+    if outcome == SECOND_LOOK_CHANGED:
+        verdict = _terminal_text(record.get("verdict")).strip()
+        notes.append(FlagNote(SECOND_LOOK_CHANGE + (f": {verdict}" if verdict else "")))
+    elif outcome == SECOND_LOOK_KEPT:
+        reason = _terminal_text(record.get("reason")).strip()
+        verdict = _terminal_text(record.get("verdict")).strip()
+        line = SECOND_LOOK_KEEP.format(reason=reason or "no reason")
+        if verdict:
+            line = f"{line} ({verdict})"
+        notes.append(FlagNote(line) if kind in _FLAGGED_KEEPS else line)
+    else:
+        return []
+    if found:
+        notes.append("found: " + " ".join(found))
+    cause = _terminal_text(record.get("cause")).strip()
+    words = SECOND_LOOK_CAUSES.get(kind) if isinstance(kind, str) else None
+    if words and cause:
+        notes.append(f"cause: {words}: {cause}")
+    elif words:
+        notes.append(f"cause: {words}")
+    elif cause:
+        notes.append(f"cause: {cause}")
+    if outcome == SECOND_LOOK_CHANGED:
+        change = _terminal_text(record.get("change")).strip()
+        if change:
+            notes.append("change: " + change)
+        before = _terminal_text(record.get("before")).strip()
+        after = _terminal_text(record.get("after")).strip()
+        if before:
+            notes.append("before: " + before)
+        if after:
+            notes.append("after: " + after)
+    if ilostat:
+        for check in record.get("totals_after") or totals:
+            if not isinstance(check, Mapping):
+                continue
+            text = "total: " + _second_look_total(check)
+            notes.append(FlagNote(text) if check.get("status") == "different" else text)
+    uncited = [str(part) for part in record.get("uncited") or [] if isinstance(part, str)]
+    if uncited:
+        notes.append(FlagNote(f"{SECOND_LOOK_UNCITED}: {', '.join(uncited)}"))
+    fault = _terminal_text(record.get("note_fault")).strip()
+    if fault:
+        notes.append(FlagNote(fault))
+    return notes
+
+
+def _with_second_look(root: Path, notes: list[str]) -> list[str]:
+    """The notes with the lines of the second look first (Added 2026-10-28,
+    second look)."""
+    return [*second_look_lines(root), *notes]
+
+
+def second_look_facts(attempt_root: Path | str) -> dict[str, Any] | None:
+    """The fact second_look of the card talk ([s]): the record of the
+    second look with no ILOSTAT table, and the fill's proposal of a changed
+    card, so the talk can give the fill's version back. None for a card
+    with no second look (Added 2026-10-28, second look)."""
+    root = Path(attempt_root)
+    record = second_look_record(root)
+    if record is None:
+        return None
+    facts = {key: value for key, value in record.items() if key != "before_ilostat"}
+    fill = record.get("fill_attempt")
+    if record.get("outcome") in {SECOND_LOOK_CHANGED, SECOND_LOOK_KEPT} \
+            and isinstance(fill, str) and fill != root.name \
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", fill):
+        try:
+            facts["fill_proposal"] = _accepted_proposal(root.parent / fill)
+        except (ProposalReviewError, OSError, ValueError):
+            facts["fill_proposal"] = None
+    return facts
 
 
 def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
